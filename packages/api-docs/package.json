@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/api-docs",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The Fyrqo API reference page: rendered from the OpenAPI 3.2 document, Prismora-styled, with search and \"Try it\".",
   "keywords": [
     "fyrqo",

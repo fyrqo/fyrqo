@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/adapter-node",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fyrqo adapter for Node.js 20+: a single self-contained node:http server.",
   "keywords": [
     "fyrqo",
