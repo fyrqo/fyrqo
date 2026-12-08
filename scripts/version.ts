@@ -33,7 +33,7 @@ if (import.meta.main) {
     const after = syncCargo(before, version)
     if (after !== before) writeFileSync(p, after)
   }
-  run(['cargo', 'update', '--workspace', '--offline'])
+  run(['cargo', 'update', '--workspace']) // online: a fresh CI runner has no local crates index
   // bun.lock records each workspace package's version: keep it in the same commit.
   if (!process.argv.includes('--cargo')) run(['bun', 'install'])
   console.log(`crates: ${version}`)
