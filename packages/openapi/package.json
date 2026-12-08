@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/openapi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "OpenAPI 3.2 for Fyrqo: s.* schemas (JSON Schema 2020-12, Standard Schema), validated routes with RFC 9457 problems, the document, and a typed client.",
   "keywords": [
     "fyrqo",

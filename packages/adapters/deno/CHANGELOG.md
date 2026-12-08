@@ -1,5 +1,13 @@
 # @fyrqo/adapter-deno
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [87cca62]
+  - @fyrqo/serve@0.1.1
+  - @fyrqo/adapter-utils@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes

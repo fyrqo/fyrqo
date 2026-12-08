@@ -1,0 +1,10 @@
+# @fyrqo/realtime
+
+## 0.1.1
+
+### Patch Changes
+
+- 87cca62: `@fyrqo/serve`: a streamed request body over `limits.bodyBytes` no longer leaves an unhandled promise rejection behind; it gets a clean 413. READMEs for `@fyrqo/serve`, `fmt`, `data`, `openapi`, `api-docs`, `realtime` and `adapter-rust`. First release through trusted publishing (OIDC) with provenance.
+- Updated dependencies [87cca62]
+  - @fyrqo/openapi@0.1.1
+  - @fyrqo/spec@0.1.1

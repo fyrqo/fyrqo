@@ -1,5 +1,13 @@
 # @fyrqo/router
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [87cca62]
+  - @fyrqo/data@0.1.1
+  - @fyrqo/core@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes

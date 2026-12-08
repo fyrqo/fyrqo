@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/adapter-static",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fyrqo adapter for static hosting: prerenders every page to HTML (GitHub Pages, Cloudflare Pages, Netlify, Vercel, S3).",
   "keywords": [
     "fyrqo",
