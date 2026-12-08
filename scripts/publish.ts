@@ -163,7 +163,7 @@ function main(): number {
       continue
     }
     console.log(`\nPublishing ${id}`)
-    const flags = ['--access', 'public', ...(ci ? ['--provenance'] : [])]
+    const flags = ['--access', 'public', ...(ci ? ['--provenance'] : ['--auth-type=web'])]
     if (run([...cli, 'publish', s.tarball, ...flags]).code !== 0) {
       console.error(
         `\nStopped at ${id}. Fix the error above and run it again: published versions are skipped.`,

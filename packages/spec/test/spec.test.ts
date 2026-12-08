@@ -49,4 +49,4 @@ test('the generated files are up to date', () => {
   const r = Bun.spawnSync(['bun', join(import.meta.dir, '..', 'gen.ts'), '--check'])
   expect(r.stderr.toString()).toBe('')
   expect(r.exitCode).toBe(0)
-})
+}, 60_000) // runs the generator and rustfmt: slower than the 5 s default on CI runners
