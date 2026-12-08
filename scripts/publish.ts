@@ -78,11 +78,25 @@ function run(cmd: string[], cwd = root, quiet = false): { code: number; out: str
   return { code: r.exitCode, out: quiet ? `${r.stdout}${r.stderr}` : '' }
 }
 
+/** Asks the registry itself: `npm view` output can carry warnings that break a text comparison. */
+export async function isPublished(
+  name: string,
+  version: string,
+  registry = 'https://registry.npmjs.org',
+): Promise<boolean> {
+  const res = await fetch(`${registry}/${name.replace('/', '%2f')}/${version}`, {
+    headers: { accept: 'application/json' },
+  })
+  if (res.status === 404) return false
+  if (!res.ok) throw new Error(`npm registry: ${res.status} for ${name}@${version}`)
+  return ((await res.json()) as { version?: string }).version === version
+}
+
 function npm(): string[] {
   return Bun.which('npm') ? ['npm'] : ['bunx', 'npm@latest']
 }
 
-function main(): number {
+async function main(): Promise<number> {
   const args = new Set(process.argv.slice(2))
   const dryRun = args.has('--dry-run')
   const ci = args.has('--ci')
@@ -157,8 +171,7 @@ function main(): number {
   const skipped: string[] = []
   for (const s of staged) {
     const id = `${s.name}@${s.version}`
-    const have = run([...cli, 'view', id, 'version'], root, true)
-    if (have.code === 0 && have.out.trim() === s.version) {
+    if (await isPublished(s.name, s.version)) {
       skipped.push(id)
       continue
     }
@@ -183,4 +196,4 @@ function main(): number {
   return 0
 }
 
-if (import.meta.main) process.exit(main())
+if (import.meta.main) process.exit(await main())
