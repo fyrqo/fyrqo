@@ -89,7 +89,7 @@ jobs:
           cache-directories: ~/.cache/fyrqo/cargo-target
       # The Rust Worker build runs wasm-bindgen, which must match the version in Cargo.lock.
       - run: cargo install wasm-bindgen-cli --locked --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - uses: denoland/setup-deno@v2
@@ -150,7 +150,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - uses: denoland/setup-deno@v2
