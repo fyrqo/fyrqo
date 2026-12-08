@@ -168,17 +168,24 @@ export function createServer(
     let exceeded = false
     if (request.body && declared === null) {
       let seen = 0
-      const counted = request.body.pipeThrough(
-        new TransformStream<Uint8Array, Uint8Array>({
-          transform(chunk, controller) {
-            seen += chunk.byteLength
-            if (seen > limit) {
-              exceeded = true
-              controller.error(new BodyTooLarge(`Request body over ${limit} bytes`))
-            } else controller.enqueue(chunk)
-          },
-        }),
-      )
+      // A pull-based wrapper, not pipeThrough: a pipe left running after the error rejects
+      // with nobody listening, which some hosts report as an unhandled rejection.
+      const reader = request.body.getReader()
+      const counted = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          const { done, value } = await reader.read()
+          if (done) return controller.close()
+          seen += value.byteLength
+          if (seen > limit) {
+            exceeded = true
+            void reader.cancel().catch(() => {})
+            controller.error(new BodyTooLarge(`Request body over ${limit} bytes`))
+          } else controller.enqueue(value)
+        },
+        cancel(reason) {
+          return reader.cancel(reason)
+        },
+      })
       request = new Request(request, { body: counted, duplex: 'half' } as RequestInit)
     }
 

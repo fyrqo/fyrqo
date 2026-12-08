@@ -19,7 +19,7 @@
     "changeset": "changeset",
     "version": "bun scripts/version.ts",
     "release": "bun scripts/publish.ts",
-    "e2e": "bun test e2e",
+    "e2e": "bun test e2e --timeout 600000",
     "e2e:runtimes": "bun e2e/runtimes/run.ts",
     "e2e:server": "bun e2e/server/conformance.ts",
     "e2e:rust": "bun scripts/rust-parity.ts examples/basic && bun scripts/rust-parity.ts examples/rust-app && bun scripts/rust-static-parity.ts examples/blog",

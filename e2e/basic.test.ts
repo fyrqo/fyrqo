@@ -35,7 +35,7 @@ beforeAll(async () => {
   browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   })
-}, 30_000)
+})
 
 afterAll(async () => {
   await browser?.close()

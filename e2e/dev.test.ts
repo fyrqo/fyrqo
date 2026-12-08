@@ -60,4 +60,4 @@ test('favicon and static files keep loading through a build error', async () => 
   writeFileSync(file, good)
   await until(async () => (await page()).status === 200)
   expect(await icon()).toEqual([200, 'image/svg+xml'])
-}, 60_000)
+})

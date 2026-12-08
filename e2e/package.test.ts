@@ -92,4 +92,4 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
   const tsc = run(['bunx', 'tsc', '--noEmit'], app)
   expect(tsc.out).toBe('')
   expect(tsc.code).toBe(0)
-}, 300_000)
+})

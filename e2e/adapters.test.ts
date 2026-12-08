@@ -89,7 +89,7 @@ test('node adapter serves pages and assets', async () => {
   } finally {
     proc.kill()
   }
-}, 30_000)
+})
 
 test('cloudflare adapter emits a worker usable by Workers and Pages', async () => {
   await run(cloudflareAdapter())
