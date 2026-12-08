@@ -25,6 +25,11 @@ describe('publish problems', () => {
     description: 'd',
     ...over,
   })
+  test('a package without a README is refused', () => {
+    expect(problems(m({}), new Map(), false)).toEqual([
+      "x: no README.md (it is the package's page on npm)",
+    ])
+  })
   test('missing licence or description, or a private dependency', () => {
     const all = new Map([['secret', m({ name: 'secret', private: true })]])
     expect(problems(m({}), all)).toEqual([])

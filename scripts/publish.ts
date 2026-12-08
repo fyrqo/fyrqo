@@ -12,7 +12,7 @@
  *
  * npm itself: `npm` on the PATH if there is one, otherwise `bunx npm@latest` (no Node needed).
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const root = join(import.meta.dir, '..')
@@ -58,8 +58,9 @@ export function order(pkgs: Pkg[]): Pkg[] {
 }
 
 /** What would make a package unusable once published. */
-export function problems(m: Manifest, all: Map<string, Manifest>): string[] {
+export function problems(m: Manifest, all: Map<string, Manifest>, hasReadme = true): string[] {
   const found: string[] = []
+  if (!hasReadme) found.push(`${m.name}: no README.md (it is the package's page on npm)`)
   if (!m.license) found.push(`${m.name}: no license`)
   if (!m.description) found.push(`${m.name}: no description`)
   for (const field of FIELDS)
@@ -108,7 +109,9 @@ async function main(): Promise<number> {
     manifests.set(m.name, { ...m, dir: dirname(rel) })
   }
   const pub = [...manifests.values()].filter((m) => !m.private)
-  const found = pub.flatMap((m) => problems(m, manifests))
+  const found = pub.flatMap((m) =>
+    problems(m, manifests, existsSync(join(root, m.dir, 'README.md'))),
+  )
   if (found.length > 0) {
     console.error(`Can't publish:\n  ${found.join('\n  ')}`)
     return 1
