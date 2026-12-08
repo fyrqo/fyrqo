@@ -1,3 +1,7 @@
+# Opens a "version packages" PR from changesets; merging it publishes every package whose version
+# isn't on npm yet (scripts/publish.ts --ci). npm trusted publishing (OIDC): no npm token is stored.
+# Each package on npmjs.com → Settings → Trusted publishing → GitHub Actions: repository fyrqo/fyrqo,
+# workflow release.yml, environment npm, "Allow npm publish" ticked. See CONTRIBUTING.md → Releasing.
 name: Release
 
 on:
@@ -15,6 +19,7 @@ jobs:
   release:
     if: github.repository == 'fyrqo/fyrqo'
     runs-on: ubuntu-latest
+    environment: npm
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -22,7 +27,7 @@ jobs:
           bun-version: latest
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24 # npm 11.5+ for trusted publishing
           registry-url: https://registry.npmjs.org
       # `bun run version` also moves the crates to the new version (Cargo.lock included).
       - uses: dtolnay/rust-toolchain@stable
@@ -36,5 +41,3 @@ jobs:
           commit: "chore: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: true

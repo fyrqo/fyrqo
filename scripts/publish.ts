@@ -1,92 +1,186 @@
 /**
- * Publishes every public package that isn't on npm yet (`changeset publish`).
+ * Publishes every public package whose version isn't on npm yet, in dependency order.
  *
- * `changeset publish` runs `npm publish`, which (unlike `bun publish` or pnpm) doesn't rewrite
- * `workspace:*` dependencies: packages would be published with deps no one can install. This
- * pins them to the exact versions being released, publishes, then restores the manifests.
+ *   bun run release:npm         # you, on your machine: logs in through the browser, then publishes
+ *   bun run release:dry         # build and pack only: tarballs + order in .publish/, nothing sent
+ *   bun scripts/publish.ts --ci # the release workflow: npm trusted publishing (OIDC) + provenance
  *
- *   bun scripts/publish.ts            # what CI's release job runs
- *   bun scripts/publish.ts --dry-run  # build types, rewrite, check, print, restore
+ * Packages are packed with `bun pm pack` (it pins `workspace:*` to real versions) into
+ * `.publish/tarballs/`, and `.publish/order.json` lists them dependencies-first. The tarballs are
+ * what gets published, so the working tree is never rewritten. Versions already on npm are
+ * skipped, so a run that stopped half way can simply be run again.
+ *
+ * npm itself: `npm` on the PATH if there is one, otherwise `bunx npm@latest` (no Node needed).
  */
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 const root = join(import.meta.dir, '..')
-const dryRun = process.argv.includes('--dry-run')
+const out = join(root, '.publish')
 const FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'] as const
 
-interface Manifest {
+export interface Manifest {
   name: string
   version: string
   private?: boolean
+  license?: string
+  description?: string
   [field: string]: unknown
 }
 
-const files = [...new Bun.Glob('packages/**/package.json').scanSync(root)]
-  .filter((f) => !f.includes('node_modules'))
-  .map((f) => join(root, f))
-const originals = new Map(files.map((f) => [f, readFileSync(f, 'utf8')]))
-const manifests = new Map(files.map((f) => [f, JSON.parse(originals.get(f) as string) as Manifest]))
-const versions = new Map([...manifests.values()].map((m) => [m.name, m.version]))
-
-/** Pins `workspace:` ranges to the released version; returns problems found. */
-export function pin(manifest: Manifest, known: Map<string, string>): string[] {
-  const problems: string[] = []
-  for (const field of FIELDS) {
-    const deps = manifest[field] as Record<string, string> | undefined
-    if (!deps) continue
-    for (const [name, range] of Object.entries(deps)) {
-      if (!range.startsWith('workspace:')) continue
-      const version = known.get(name)
-      if (!version) {
-        problems.push(`${manifest.name}: ${name} is not a workspace package`)
-        continue
-      }
-      const spec = range.slice('workspace:'.length)
-      deps[name] = spec === '^' || spec === '~' ? `${spec}${version}` : version
-    }
-  }
-  return problems
+export interface Pkg {
+  name: string
+  version: string
+  dir: string
+  deps: string[]
 }
 
-let code = 0
-try {
-  // Declarations (`dist/*.d.ts`) are built for each release, never committed.
-  const types = Bun.spawnSync(['bun', join(root, 'scripts', 'build-types.ts')], {
-    cwd: root,
-    stdio: ['ignore', 'inherit', 'inherit'],
+/** Dependencies first; throws on a cycle. */
+export function order(pkgs: Pkg[]): Pkg[] {
+  const byName = new Map(pkgs.map((p) => [p.name, p]))
+  const done = new Set<string>()
+  const visiting = new Set<string>()
+  const sorted: Pkg[] = []
+  const visit = (p: Pkg, path: string[]) => {
+    if (done.has(p.name)) return
+    if (visiting.has(p.name)) throw new Error(`Dependency cycle: ${[...path, p.name].join(' → ')}`)
+    visiting.add(p.name)
+    for (const d of p.deps) {
+      const dep = byName.get(d)
+      if (dep) visit(dep, [...path, p.name])
+    }
+    visiting.delete(p.name)
+    done.add(p.name)
+    sorted.push(p)
+  }
+  for (const p of [...pkgs].sort((a, b) => a.name.localeCompare(b.name))) visit(p, [])
+  return sorted
+}
+
+/** What would make a package unusable once published. */
+export function problems(m: Manifest, all: Map<string, Manifest>): string[] {
+  const found: string[] = []
+  if (!m.license) found.push(`${m.name}: no license`)
+  if (!m.description) found.push(`${m.name}: no description`)
+  for (const field of FIELDS)
+    for (const name of Object.keys((m[field] as Record<string, string>) ?? {}))
+      if (all.get(name)?.private) found.push(`${m.name} depends on private ${name}`)
+  return found
+}
+
+function run(cmd: string[], cwd = root, quiet = false): { code: number; out: string } {
+  const r = Bun.spawnSync(cmd, {
+    cwd,
+    stdin: 'inherit',
+    stdout: quiet ? 'pipe' : 'inherit',
+    stderr: quiet ? 'pipe' : 'inherit',
   })
-  if (types.exitCode !== 0) throw new Error('Building declarations failed')
-  const problems: string[] = []
-  for (const [file, manifest] of manifests) {
-    if (manifest.private) continue
-    problems.push(...pin(manifest, versions))
-    for (const field of FIELDS) {
-      const deps = manifest[field] as Record<string, string> | undefined
-      for (const [name, range] of Object.entries(deps ?? {}))
-        if (range.startsWith('workspace:')) problems.push(`${manifest.name}: ${name}@${range}`)
-      for (const name of Object.keys(deps ?? {})) {
-        const dep = [...manifests.values()].find((m) => m.name === name)
-        if (dep?.private) problems.push(`${manifest.name} depends on private ${name}`)
-      }
-    }
-    writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
-  }
-  if (problems.length > 0) throw new Error(`Can't publish:\n  ${problems.join('\n  ')}`)
-  if (dryRun) {
-    for (const m of manifests.values())
-      if (!m.private) console.log(`${m.name}@${m.version}`, JSON.stringify(m.dependencies ?? {}))
-  } else {
-    const proc = Bun.spawn(['bunx', 'changeset', 'publish'], {
-      cwd: root,
-      stdio: ['inherit', 'inherit', 'inherit'],
-    })
-    code = await proc.exited
-  }
-} catch (e) {
-  console.error(e instanceof Error ? e.message : e)
-  code = 1
-} finally {
-  for (const [file, text] of originals) writeFileSync(file, text)
+  return { code: r.exitCode, out: quiet ? `${r.stdout}${r.stderr}` : '' }
 }
-process.exit(code)
+
+function npm(): string[] {
+  return Bun.which('npm') ? ['npm'] : ['bunx', 'npm@latest']
+}
+
+function main(): number {
+  const args = new Set(process.argv.slice(2))
+  const dryRun = args.has('--dry-run')
+  const ci = args.has('--ci')
+
+  const manifests = new Map<string, Manifest & { dir: string }>()
+  for (const rel of new Bun.Glob('packages/**/package.json').scanSync(root)) {
+    if (rel.includes('node_modules')) continue
+    const m = JSON.parse(readFileSync(join(root, rel), 'utf8')) as Manifest
+    manifests.set(m.name, { ...m, dir: dirname(rel) })
+  }
+  const pub = [...manifests.values()].filter((m) => !m.private)
+  const found = pub.flatMap((m) => problems(m, manifests))
+  if (found.length > 0) {
+    console.error(`Can't publish:\n  ${found.join('\n  ')}`)
+    return 1
+  }
+  const pkgs = order(
+    pub.map((m) => ({
+      name: m.name,
+      version: m.version,
+      dir: m.dir,
+      deps: FIELDS.flatMap((f) => Object.keys((m[f] as Record<string, string>) ?? {})),
+    })),
+  )
+
+  // Declarations (`dist/*.d.ts`) are built for each release, never committed.
+  console.log('Building declarations…')
+  if (run(['bun', join(root, 'scripts', 'build-types.ts')], root, true).code !== 0) {
+    console.error('Building declarations failed: run `bun scripts/build-types.ts` to see why.')
+    return 1
+  }
+
+  rmSync(out, { recursive: true, force: true })
+  const tarballs = join(out, 'tarballs')
+  mkdirSync(tarballs, { recursive: true })
+  const staged: { name: string; version: string; tarball: string }[] = []
+  for (const p of pkgs) {
+    const packed = run(
+      ['bun', 'pm', 'pack', '--destination', tarballs, '--quiet'],
+      join(root, p.dir),
+      true,
+    )
+    const tarball = join(tarballs, `${p.name.replace('@', '').replace('/', '-')}-${p.version}.tgz`)
+    if (packed.code !== 0) {
+      console.error(`Packing ${p.name} failed:\n${packed.out}`)
+      return 1
+    }
+    const manifest = run(['tar', 'xzf', tarball, '-O', 'package/package.json'], root, true).out
+    if (manifest.includes('workspace:')) {
+      console.error(`${p.name}: the packed package.json still has a workspace: dependency`)
+      return 1
+    }
+    staged.push({ name: p.name, version: p.version, tarball })
+  }
+  writeFileSync(join(out, 'order.json'), `${JSON.stringify(staged, null, 2)}\n`)
+  console.log(
+    `Packed ${staged.length} packages into .publish/tarballs (order: .publish/order.json)`,
+  )
+
+  if (dryRun) {
+    for (const s of staged) console.log(`  ${s.name}@${s.version}`)
+    return 0
+  }
+
+  const cli = npm()
+  if (!ci && run([...cli, 'whoami'], root, true).code !== 0) {
+    console.log('\nnpm: not logged in. Opening the npm login in your browser…')
+    if (run([...cli, 'login', '--auth-type=web']).code !== 0) return 1
+  }
+
+  const published: string[] = []
+  const skipped: string[] = []
+  for (const s of staged) {
+    const id = `${s.name}@${s.version}`
+    const have = run([...cli, 'view', id, 'version'], root, true)
+    if (have.code === 0 && have.out.trim() === s.version) {
+      skipped.push(id)
+      continue
+    }
+    console.log(`\nPublishing ${id}`)
+    const flags = ['--access', 'public', ...(ci ? ['--provenance'] : [])]
+    if (run([...cli, 'publish', s.tarball, ...flags]).code !== 0) {
+      console.error(
+        `\nStopped at ${id}. Fix the error above and run it again: published versions are skipped.`,
+      )
+      return 1
+    }
+    published.push(id)
+    // changesets/action reads these lines to create the GitHub releases.
+    if (ci && run(['git', 'tag', id], root, true).code === 0) console.log(`New tag: ${id}`)
+  }
+
+  console.log(`\nPublished ${published.length}, already on npm ${skipped.length}.`)
+  if (!ci && published.length > 0)
+    console.log(
+      'If your npm account stages publishes, approve them at https://www.npmjs.com → Staged Packages (or `npm stage approve`).',
+    )
+  return 0
+}
+
+if (import.meta.main) process.exit(main())

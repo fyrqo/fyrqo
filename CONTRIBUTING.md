@@ -72,6 +72,24 @@ Scopes are package names without the `@fyrqo/` prefix.
 
 ## Releasing (maintainers)
 
-Changesets opens a "Version Packages" PR on `main`. All npm packages and the Rust crates share one version (Changesets `fixed`); `bun run version` moves the crates with them. Merging it publishes to npm with provenance (the `NPM_TOKEN` repository secret must be set).
+All npm packages and the Rust crates share one version (Changesets `fixed`); `bun run version` moves the crates with them.
 
-`bun run release` (what CI runs) builds `.d.ts` declarations into each package's `dist/`, pins `workspace:*` dependencies to the released versions, runs `changeset publish` (which needs `npm` on the PATH) and restores the manifests. `bun scripts/publish.ts --dry-run` does everything except publishing. `e2e/package.test.ts` installs the packed packages into a fresh app, so a broken package fails CI before it reaches npm.
+`scripts/publish.ts` builds the `.d.ts` declarations, packs every public package with `bun pm pack` (which pins `workspace:*`) into `.publish/tarballs/`, writes the dependency order to `.publish/order.json`, then publishes the tarballs in that order. Versions already on npm are skipped, so a run that stopped half way can be run again. It uses `npm` from the PATH, or `bunx npm@latest` when there is none. `e2e/package.test.ts` installs the packed packages into a fresh app, so a broken package fails CI before it reaches npm.
+
+| Command | Does |
+| --- | --- |
+| `bun run release:dry` | build and pack only; nothing is sent |
+| `bun run release:npm` | from your machine: opens the npm login in the browser if you aren't logged in, then publishes |
+| `bun run release` | what the release workflow runs: trusted publishing (OIDC) with provenance |
+
+### First release (by hand, once)
+
+1. `bun run release:npm`. Log in on the page it opens. If the account stages publishes, approve each version at npmjs.com → Staged Packages (or `npm stage approve`).
+2. For each package on npmjs.com → Settings → Trusted publishing → GitHub Actions: repository `fyrqo/fyrqo`, workflow `release.yml`, environment `npm`, and tick "Allow npm publish" (without it the workflow can only stage). Then set "Require two-factor authentication and disallow tokens".
+3. GitHub → repository Settings → Environments → create `npm` (optionally with a required reviewer).
+
+### Every release after that
+
+Changesets opens a "chore: version packages" PR on `main`. Merging it runs `bun run release` in `.github/workflows/release.yml`, with no token stored anywhere.
+
+Crates go to crates.io by hand, after npm, in this order: `fyrqo-macros`, `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` (`cargo publish -p <name>`).
