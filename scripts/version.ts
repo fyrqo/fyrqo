@@ -1,5 +1,5 @@
 /**
- * `changeset version`, then the same version for the Rust crates. npm packages and crates are
+ * `changeset version`, then the same version for the Rust crates and in bun.lock. npm packages and crates are
  * released in lockstep (Changesets `fixed`; the CLI pins the crates with `=<its version>`), so
  * the Cargo workspace version and the crates' pins on each other follow the CLI's version.
  *
@@ -34,5 +34,7 @@ if (import.meta.main) {
     if (after !== before) writeFileSync(p, after)
   }
   run(['cargo', 'update', '--workspace', '--offline'])
+  // bun.lock records each workspace package's version: keep it in the same commit.
+  if (!process.argv.includes('--cargo')) run(['bun', 'install'])
   console.log(`crates: ${version}`)
 }
