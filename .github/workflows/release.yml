@@ -28,7 +28,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: bun install --frozen-lockfile
       - run: bun run lint && bun run typecheck && bun run test && bun run size
-      - uses: changesets/action@v1
+      - uses: changesets/action@v2
         with:
           version: bun run version
           publish: bun run release
