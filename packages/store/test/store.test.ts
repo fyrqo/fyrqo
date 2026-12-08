@@ -263,6 +263,8 @@ describe('helpers', () => {
   })
 
   test('searchParam mirrors the URL', () => {
+    // Test files share one page: start from a known URL whatever ran before.
+    history.replaceState(null, '', '/page?x=1')
     const q = searchParam('q', '')
     const x = searchParam('x')
     expect(x.value).toBe('1')

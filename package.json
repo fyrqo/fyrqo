@@ -13,7 +13,7 @@
     "format": "biome check --write .",
     "typecheck": "bun run sync && tsc -p tsconfig.json --noEmit",
     "test": "bun test packages scripts",
-    "test:coverage": "bun test packages scripts --coverage",
+    "test:coverage": "bun test packages scripts --coverage --coverage-reporter=text --coverage-reporter=lcov && bun scripts/coverage-check.ts",
     "size": "bun scripts/size-check.ts",
     "brand:export": "bun scripts/brand-export.ts",
     "changeset": "changeset",

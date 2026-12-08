@@ -227,3 +227,16 @@ test('compiles realtime channels: handlers get `conn`, the contract is skipped',
   expect(app.code).toContain('conn.to(&')
   expect(app.code).toContain('conn.query(&')
 })
+
+test('module kinds are the same for Windows paths', async () => {
+  const { moduleKind } = await import('../src/rust/module.ts')
+  for (const [posix, kind] of [
+    ['/a/src/hooks.ts', 'hooks'],
+    ['/a/src/channels/chat.ts', 'channel'],
+    ['/a/src/routes/blog/+page.tsx', 'page'],
+    ['/a/src/lib/util.ts', 'module'],
+  ] as const) {
+    expect(moduleKind(posix)).toBe(kind)
+    expect(moduleKind(`D:${posix.replaceAll('/', '\\')}`)).toBe(kind)
+  }
+})

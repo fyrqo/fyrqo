@@ -109,10 +109,12 @@ function runtimePair(init: Node | null): string | undefined {
 }
 
 export function moduleKind(file: string): ModuleKind {
-  const m = ROUTE_FILE.exec(file.split('\\').join('/'))
+  // Windows paths use backslashes: every check below sees / only.
+  const path = file.split('\\').join('/')
+  const m = ROUTE_FILE.exec(path)
   if (!m) {
-    if (/(^|\/)hooks\.ts$/.test(file)) return 'hooks'
-    if (/(^|\/)src\/channels\/[^/]+\.ts$/.test(file.split('\\').join('/'))) return 'channel'
+    if (/(^|\/)hooks\.ts$/.test(path)) return 'hooks'
+    if (/(^|\/)src\/channels\/[^/]+\.ts$/.test(path)) return 'channel'
     return 'module'
   }
   return (

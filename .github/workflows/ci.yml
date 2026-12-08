@@ -59,6 +59,13 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      # examples/basic calls a Rust crate: the edge adapters build it to Wasm.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: ~/.cache/fyrqo/cargo-target
       - run: bun install --frozen-lockfile
       - run: bun run e2e
         env:
