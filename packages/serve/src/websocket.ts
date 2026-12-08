@@ -1,0 +1,183 @@
+/**
+ * WebSocket upgrades for apps behind @fyrqo/serve. The app calls
+ * `platform.upgradeWebSocket(request)` (the Deno API shape) and gets `{ socket, response }`;
+ * each host binding implements it: Bun (`server.upgrade`), Deno (`Deno.upgradeWebSocket`),
+ * Node (RFC 6455 over the `upgrade` event, below).
+ */
+import { createHash } from 'node:crypto'
+import type { Duplex } from 'node:stream'
+
+export interface ServerSocket {
+  send(text: string): void
+  close(code?: number, reason?: string): void
+  addEventListener(type: 'message', fn: (e: { data: unknown }) => void): void
+  addEventListener(type: 'close', fn: () => void): void
+}
+
+export type UpgradeWebSocket = (request: Request) => { socket: ServerSocket; response: Response }
+
+/** A socket whose sends wait until the host has opened the connection. */
+export class SocketShim implements ServerSocket {
+  private out: ((text: string) => void) | null = null
+  private closeFn: ((code?: number, reason?: string) => void) | null = null
+  private queue: string[] = []
+  private listeners = {
+    message: new Set<(e: { data: unknown }) => void>(),
+    close: new Set<() => void>(),
+  }
+  private closed = false
+
+  open(send: (text: string) => void, close: (code?: number, reason?: string) => void): void {
+    this.out = send
+    this.closeFn = close
+    for (const t of this.queue.splice(0)) send(t)
+  }
+  send(text: string): void {
+    if (this.closed) return
+    if (this.out) this.out(text)
+    else this.queue.push(text)
+  }
+  close(code?: number, reason?: string): void {
+    this.closeFn?.(code, reason)
+  }
+  addEventListener(
+    type: 'message' | 'close',
+    fn: ((e: { data: unknown }) => void) | (() => void),
+  ): void {
+    ;(this.listeners[type] as Set<typeof fn>).add(fn)
+  }
+  message(data: unknown): void {
+    for (const fn of this.listeners.message) fn({ data })
+  }
+  ended(): void {
+    if (this.closed) return
+    this.closed = true
+    for (const fn of this.listeners.close) fn()
+  }
+}
+
+/** The status of a finished upgrade (Deno and Workers answer with a real 101). */
+export const UPGRADED = 101
+
+const upgradedResponses = new WeakSet<Response>()
+
+/**
+ * The response a host's `upgradeWebSocket` returns: the binding finishes the handshake itself.
+ * A 200 placeholder, since Node's `Response` refuses status 101.
+ */
+export function upgradedResponse(): Response {
+  const r = new Response(null, { status: 200 })
+  upgradedResponses.add(r)
+  return r
+}
+
+/** Whether `response` means "upgraded" (a marker from `upgradedResponse()`, or a real 101). */
+export function isUpgraded(response: Response): boolean {
+  return response.status === UPGRADED || upgradedResponses.has(response)
+}
+
+const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+
+export function acceptKey(key: string): string {
+  return createHash('sha1')
+    .update(key + GUID)
+    .digest('base64')
+}
+
+/**
+ * RFC 6455 server framing for Node's `upgrade` event: text and binary messages, fragments,
+ * ping/pong, close, client masking required, and a message size limit.
+ */
+export function nodeWebSocket(socket: Duplex, head: Buffer, maxBytes: number): SocketShim {
+  const shim = new SocketShim()
+  let buf: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0)
+  let parts: Buffer[] = []
+  let partsLen = 0
+  let ended = false
+
+  const frame = (opcode: number, payload: Buffer): Buffer => {
+    const len = payload.length
+    const header =
+      len < 126
+        ? Buffer.from([0x80 | opcode, len])
+        : len < 65536
+          ? Buffer.from([0x80 | opcode, 126, len >> 8, len & 255])
+          : (() => {
+              const h = Buffer.alloc(10)
+              h[0] = 0x80 | opcode
+              h[1] = 127
+              h.writeBigUInt64BE(BigInt(len), 2)
+              return h
+            })()
+    return Buffer.concat([header, payload])
+  }
+  const end = (code = 1000): void => {
+    if (ended) return
+    ended = true
+    const body = Buffer.alloc(2)
+    body.writeUInt16BE(code)
+    socket.end(frame(0x8, body))
+    shim.ended()
+  }
+  shim.open(
+    (text) => {
+      if (!ended && socket.writable) socket.write(frame(0x1, Buffer.from(text)))
+    },
+    (code) => end(code ?? 1000),
+  )
+  socket.on('data', (chunk: Buffer) => {
+    buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk])
+    for (;;) {
+      if (buf.length < 2) return
+      const b0 = buf[0] as number
+      const b1 = buf[1] as number
+      const fin = (b0 & 0x80) !== 0
+      const opcode = b0 & 0x0f
+      if ((b0 & 0x70) !== 0 || (b1 & 0x80) === 0) return end(1002) // RSV bits, unmasked client frame
+      let len = b1 & 0x7f
+      let at = 2
+      if (len === 126) {
+        if (buf.length < 4) return
+        len = buf.readUInt16BE(2)
+        at = 4
+      } else if (len === 127) {
+        if (buf.length < 10) return
+        const big = buf.readBigUInt64BE(2)
+        if (big > BigInt(maxBytes)) return end(1009)
+        len = Number(big)
+        at = 10
+      }
+      if (len > maxBytes || partsLen + len > maxBytes) return end(1009)
+      if (buf.length < at + 4 + len) return
+      const mask = buf.subarray(at, at + 4)
+      const payload = Buffer.alloc(len)
+      for (let i = 0; i < len; i++)
+        payload[i] = (buf[at + 4 + i] as number) ^ (mask[i & 3] as number)
+      buf = buf.subarray(at + 4 + len)
+      if (opcode === 0x8) return end(1000)
+      if (opcode === 0x9) {
+        socket.write(frame(0xa, payload))
+        continue
+      }
+      if (opcode === 0xa) continue
+      if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
+        parts.push(payload)
+        partsLen += len
+        if (fin) {
+          const all = Buffer.concat(parts)
+          parts = []
+          partsLen = 0
+          shim.message(all.toString('utf8'))
+        }
+        continue
+      }
+      return end(1002)
+    }
+  })
+  socket.on('close', () => {
+    ended = true
+    shim.ended()
+  })
+  socket.on('error', () => socket.destroy())
+  return shim
+}

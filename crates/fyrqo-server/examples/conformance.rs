@@ -1,0 +1,89 @@
+//! The conformance app on fyrqo-server (the same endpoints as `e2e/server/js-server.ts`).
+
+use fyrqo::{Body, Platform, Request, Response};
+use fyrqo_server::{FetchFn, ServeOptions};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// A Fyrqo app with one channel, `echo`, for the WebSocket check.
+fn channels() -> &'static fyrqo::App {
+    static APP: std::sync::OnceLock<fyrqo::App> = std::sync::OnceLock::new();
+    APP.get_or_init(|| {
+        let echo = fyrqo::realtime::Channel::new("echo")
+            .handler("say", fyrqo::realtime::handler_fn(|_conn, data| async move { Ok(data) }));
+        fyrqo::App::builder().channel(echo).build().expect("channel app")
+    })
+}
+
+async fn app(request: Request, platform: Arc<dyn Platform>) -> Response {
+    let path = request.uri().path().to_string();
+    if path.starts_with("/_fyrqo/ch/") {
+        return channels().fetch(request, platform).await;
+    }
+    match path.as_str() {
+        "/echo" => {
+            let method = request.method().to_string();
+            match request.into_body().bytes(None).await {
+                Ok(b) => fyrqo::json(&serde_json::json!({ "method": method, "body": String::from_utf8_lossy(&b) })),
+                Err(e) => std::panic::panic_any(e.to_string()),
+            }
+        }
+        "/stream" => {
+            let s = futures_util::stream::unfold(0, |i| async move {
+                if i == 3 {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                Some((Ok::<_, fyrqo::body::BoxError>(bytes::Bytes::from(format!("chunk{i}\n"))), i + 1))
+            });
+            let mut r = http::Response::new(Body::stream(s));
+            r.headers_mut().insert("content-type", "text/plain; charset=utf-8".parse().unwrap());
+            r.headers_mut().insert("x-accel-buffering", "no".parse().unwrap());
+            r
+        }
+        "/slow" => {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            fyrqo::text("done", 200)
+        }
+        "/cookies" => {
+            let mut r = fyrqo::text("c", 200);
+            r.headers_mut().append("set-cookie", "a=1".parse().unwrap());
+            r.headers_mut().append("set-cookie", "b=2".parse().unwrap());
+            r
+        }
+        "/big" => {
+            let mut r = fyrqo::text("a".repeat(4000), 200);
+            r.headers_mut().insert("content-type", "text/plain; charset=utf-8".parse().unwrap());
+            r
+        }
+        "/env" => fyrqo::json(&serde_json::json!({ "mode": platform.env("FYRQO_MODE") })),
+        "/whoami" => {
+            fyrqo::json(&serde_json::json!({ "url": request.uri().to_string(), "ip": platform.client_address() }))
+        }
+        "/panic" => panic!("boom"),
+        _ => fyrqo::text("Not found", 404),
+    }
+}
+
+fn main() -> std::io::Result<()> {
+    let options = ServeOptions::from_json(
+        &serde_json::json!({
+            "host": "127.0.0.1",
+            "static": { "dir": std::env::var("CONFORMANCE_STATIC").unwrap_or_default() },
+            "health": true,
+            "requestId": true,
+            "trustProxy": 1,
+            "limits": { "bodyBytes": 1000 },
+            "shutdown": { "timeout": 3000 }
+        })
+        .to_string(),
+    )
+    .map_err(std::io::Error::other)?;
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    rt.block_on(async move {
+        let running = fyrqo_server::serve(Arc::new(FetchFn(app)), options, std::env::args().skip(1).collect()).await?;
+        println!("ready {}", running.addr.port());
+        running.wait().await;
+        Ok(())
+    })
+}

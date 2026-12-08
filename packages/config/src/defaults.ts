@@ -1,0 +1,156 @@
+/**
+ * Every Fyrqo default, in one place. Each one is an option somewhere: change it in
+ * `fyrqo.config.ts`, a CLI flag or an environment variable, never here.
+ * Named constants (not one object) so browser bundles only keep what they use.
+ * The Rust runtime mirrors these values; a parity test keeps them identical.
+ */
+
+// Project layout
+export const SRC_DIR = 'src'
+export const OUT_DIR = 'dist'
+export const PUBLIC_DIR = 'public'
+
+// Runtime matrix
+export const RUNTIME = 'ts' as const
+export const MODE = 'app' as const
+export const RUST_CRATE = 'server'
+/** Cargo target dir shared by every project, so crates compile once (`~` is the home dir). */
+export const RUST_TARGET_DIR = '~/.cache/fyrqo/cargo-target'
+/** Name of the native server binary in `dist/server`. */
+export const RUST_BINARY = 'app'
+/** Cloudflare's Worker size limit on the free plan (gzip); the Rust Worker build warns past it. */
+export const CLOUDFLARE_WORKER_MAX_GZIP = 3 * 1024 * 1024
+/** Build the Rust runtime with optimizations (`cargo build --release`). */
+export const RUST_RELEASE = true
+/** Directory (under the project root) where the generated Rust crate is written. */
+export const RUST_GEN_DIR = '.fyrqo/rust'
+/** Base image of the Dockerfile adapter-rust writes (glibc, no shell). */
+export const RUST_DOCKER_IMAGE = 'gcr.io/distroless/cc-debian12'
+
+// Environment variables that override options at deploy time
+export const ENV_MODE = 'FYRQO_MODE'
+export const ENV_RUNTIME = 'FYRQO_RUNTIME'
+export const ENV_STAGE = 'FYRQO_ENV'
+export const ENV_PORT = 'PORT'
+export const ENV_HOST = 'HOST'
+
+// Servers
+/** Dev server port: "FYRQ" on a phone keypad. Preview uses the next one. */
+export const DEV_PORT = 3977
+/** How many ports dev/preview try when the port is taken. */
+export const PORT_ATTEMPTS = 20
+/** Production server port when neither the option nor `$PORT` is set. */
+export const SERVER_PORT = 3000
+export const SERVER_HOST = '0.0.0.0'
+
+// Fyrqo Server (@fyrqo/serve and the Rust fyrqo-server)
+/** Largest request body accepted, in bytes (413 above it). */
+export const BODY_LIMIT = 10 * 1024 * 1024
+/** Milliseconds a client may take to send the request headers (slowloris protection). */
+export const HEADERS_TIMEOUT = 30_000
+/** Milliseconds a client may take to send the whole request. */
+export const REQUEST_TIMEOUT = 60_000
+/** Seconds an idle keep-alive connection stays open. */
+export const KEEP_ALIVE_TIMEOUT = 5
+/** Milliseconds in-flight requests get to finish on shutdown before connections are closed. */
+export const SHUTDOWN_TIMEOUT = 10_000
+export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
+/** Health check path, when `health` is enabled. */
+export const HEALTH_PATH = '/_fyrqo/health'
+/** Request id header, when `requestId` is enabled. */
+export const REQUEST_ID_HEADER = 'x-request-id'
+/** Responses under this many bytes are sent uncompressed. */
+export const COMPRESS_MIN_BYTES = 512
+export const COMPRESS_ENCODINGS = ['br', 'gzip'] as const
+/** Brotli quality for dynamic responses / for hashed assets (compressed once, then cached). */
+export const BROTLI_QUALITY = 5
+export const BROTLI_QUALITY_STATIC = 11
+/** Gzip level for dynamic responses / for hashed assets. */
+export const GZIP_LEVEL = 6
+export const GZIP_LEVEL_STATIC = 9
+/** Hashed assets kept compressed in memory. */
+export const COMPRESS_CACHE_ENTRIES = 1000
+/** Media types worth compressing. */
+export const COMPRESSIBLE =
+  '^(text/|application/(javascript|json|xml|rss\\+xml|atom\\+xml|manifest\\+json|problem\\+json|ld\\+json|wasm)|image/svg\\+xml)'
+export const INDEX_FILE = 'index.html'
+
+// Build
+/** CSS at or under this many bytes is inlined into `<head>`. */
+export const INLINE_CSS_LIMIT = 14_000
+/** CSS assets (fonts, images) under this many bytes stay inline as data URLs. */
+export const CSS_ASSET_INLINE_LIMIT = 2048
+/** Latin font files preloaded from CSS. */
+export const FONT_PRELOADS = 3
+/** Brotli KB budget for one page's island JS. */
+export const BUDGET_CLIENT_JS = 30
+/** Brotli KB budget for CSS. */
+export const BUDGET_CSS = 20
+
+// Static assets and caching
+/** URL prefix of hashed build assets. */
+export const ASSETS_PREFIX = '/_fyrqo/'
+export const CACHE_IMMUTABLE = 'public, max-age=31536000, immutable'
+export const CACHE_REVALIDATE = 'public, max-age=0, must-revalidate'
+export const CACHE_PAGE = 'no-cache'
+
+// Documents
+export const LANG = 'en'
+export const SPECULATION_EAGERNESS = 'moderate' as const
+export const VIEW_TRANSITIONS = true
+
+// Rendering
+/** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */
+export const RENDER_TIMEOUT = 10_000
+export const REDIRECT_STATUS = 303
+
+// ISR
+export const ISR_MAX_ENTRIES = 500
+/** Seconds a stale ISR page may be served while it regenerates (CDN `stale-while-revalidate`). */
+export const ISR_STALE_WHILE_REVALIDATE = 86_400
+
+// Client navigation
+export const NAV_PREFETCH = 'hover' as const
+export const NAV_VIEW_TRANSITION = true
+/** Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. */
+export const NAV_SHOW_AFTER = 120
+/** Milliseconds a prefetched page stays fresh. */
+export const NAV_PREFETCH_TTL = 30_000
+
+// CORS (off unless `backend.cors` is set)
+export const CORS_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
+/** Seconds browsers may cache a preflight answer. */
+export const CORS_MAX_AGE = 600
+
+// Stores
+export const STORE_VERSION = 1
+export const STORE_DEBOUNCE = 0
+
+// Languages: TypeScript and Rust only
+/** The app's tsconfig, relative to the project root. */
+export const TSCONFIG = 'tsconfig.json'
+/** Source extensions that are refused (plain JavaScript). */
+export const JS_EXTENSIONS = ['.js', '.jsx', '.mjs', '.cjs'] as const
+/** Compiler options a Fyrqo app's tsconfig must enable. */
+export const STRICT_OPTIONS = ['strict', 'exactOptionalPropertyTypes'] as const
+/** Server-side TS must stay translatable to Rust (checked live in dev). */
+export const PORTABLE = true
+
+// OpenAPI and the API reference page (both off unless enabled)
+export const OPENAPI_ENABLED = false
+/** Serve the document over HTTP (when enabled); `false` only writes it at build time. */
+export const OPENAPI_SERVE = true
+export const OPENAPI_PATH = '/openapi.json'
+export const API_DOCS_ENABLED = false
+export const API_DOCS_PATH = '/docs/api'
+export const API_DOCS_TRY_IT = true
+/** Where `api.docs.staticExport` writes the page, relative to the output directory. */
+export const API_DOCS_STATIC_OUT = 'api-docs/index.html'
+
+// Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
+export const CHANNEL_PREFIX = '/_fyrqo/ch/'
+/** Milliseconds between SSE keep-alive comments. */
+export const REALTIME_HEARTBEAT = 25_000
+/** Largest accepted channel message, in bytes. */
+export const REALTIME_MAX_MESSAGE_BYTES = 65_536
+export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const

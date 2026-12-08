@@ -1,0 +1,63 @@
+---
+title: Realtime
+description: Typed channels with events, RPC, rooms and presence over WebSocket or SSE, the same on both runtimes, plus WebRTC signalling.
+section: Data & server
+order: 10
+---
+
+# Realtime
+
+A file in `src/channels/` is a channel, served at `/_fyrqo/ch/<name>`. It exports a typed contract and a handler per event or call:
+
+```ts title="src/channels/chat.ts"
+import { s } from 'fyrqo/openapi'
+import { type Conn, channel } from 'fyrqo/realtime'
+import { error } from 'fyrqo/server'
+
+export const contract = channel({
+  client: { send: s.object({ room: s.string(), text: s.string().min(1).max(500) }) },
+  server: { message: s.object({ from: s.string(), text: s.string() }) },
+  rpc: { history: { input: s.object({ room: s.string() }), output: s.array(s.unknown()) } },
+})
+
+export async function join(conn: Conn) {
+  if (!conn.locals.user) throw error(401) // refuses the connection
+  conn.join('lobby')
+}
+
+export async function send(conn: Conn, msg: { room: string; text: string }) {
+  conn.to(msg.room).emit('message', { from: conn.id, text: msg.text })
+}
+
+export async function history(conn: Conn, input: { room: string }) {
+  return [] // the RPC's reply
+}
+```
+
+```ts title="an island"
+import { connect } from 'fyrqo/realtime'
+import type { contract } from '../channels/chat.ts'
+
+const chat = connect<typeof contract>('chat')
+chat.on('message', (m) => console.log(m.from, m.text))
+chat.emit('send', { room: 'lobby', text: 'hi' })
+const past = await chat.rpc.history({ room: 'lobby' })
+```
+
+- **`conn`:** `id`, `locals` (from `hooks.ts`), `url`, `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
+- **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).
+- **Transports:** WebSocket, falling back to SSE + POST through any proxy. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat` and `maxMessageBytes` are [options](/docs/config).
+- **Security:** cross-site connections are refused (403), like cross-site forms.
+
+| Host | WebSocket | SSE |
+| --- | --- | --- |
+| Rust server, Bun, Node, Deno | yes | yes |
+| Cloudflare (TS) | yes | yes |
+| Cloudflare (Rust) | not yet (needs Durable Objects) | yes, within an isolate |
+| Tauri app with the Rust runtime | IPC, no network | |
+
+Rooms live in the server's memory: run one instance, or use sticky sessions. A pub/sub adapter for several instances is on the [roadmap](/docs/roadmap).
+
+## WebRTC
+
+`peer(chat, { to: otherId, initiator: true })` returns an `RTCPeerConnection` whose offers, answers and ICE candidates travel over the channel; add data channels or media tracks to it as usual. Relay the `signal` event in your channel, as `examples/basic` does. Servers only signal; media and data go browser to browser.

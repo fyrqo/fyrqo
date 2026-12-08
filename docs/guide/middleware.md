@@ -1,0 +1,55 @@
+---
+title: Middleware
+description: One handle function in src/hooks.ts runs for every request, for auth, locals, redirects and response headers.
+section: Data & server
+order: 8
+---
+
+# Middleware
+
+Export `handle` from `src/hooks.ts` and it runs **for every request**: pages, endpoints, form posts and error pages. It gets the request before routing and decides what to do with it:
+
+```ts title="src/hooks.ts"
+import type { Handle } from 'fyrqo/server'
+import { redirect } from 'fyrqo/server'
+import { userFromSession } from './lib/auth.ts'
+
+export const handle: Handle = async ({ ctx, resolve }) => {
+  // 1. Share data with every loader, action and endpoint.
+  ctx.locals.user = await userFromSession(ctx.request)
+
+  // 2. Guard whole sections.
+  if (ctx.url.pathname.startsWith('/admin') && !ctx.locals.user) throw redirect('/login')
+
+  // 3. Render the page (or run the endpoint)...
+  const response = await resolve(ctx)
+
+  // 4. ...and change the response.
+  response.headers.set('x-frame-options', 'DENY')
+  return response
+}
+```
+
+Loaders read it back from `locals`:
+
+```ts title="src/routes/account/+page.tsx"
+export const loader = ({ locals }: RequestContext) => ({ name: (locals.user as User).name })
+```
+
+## What `handle` can do
+
+| | |
+| --- | --- |
+| Continue | `return resolve(ctx)` |
+| Answer itself | `return new Response('Too many requests', { status: 429 })` |
+| Redirect | `throw redirect('/login')` |
+| Show an error page | `throw error(403, 'Admins only')`: renders the nearest `+error` page |
+| Change the response | `const res = await resolve(ctx)`, then `res.headers.set(…)` |
+
+`ctx` has `request`, `url`, `locals`, `platform` (Cloudflare bindings and the like) and `setHeader`. Route `params` don't exist yet: routing happens inside `resolve`.
+
+## Notes
+
+- **Prerendered pages and static files skip `handle`**: hosts serve them as files. `handle` runs once for each prerendered page at build time (with no cookies), never per visitor. Protect pages with a login by keeping them server-rendered.
+- Keep it fast: it runs before every response. Load data in loaders, which run in parallel.
+- There's one `hooks.ts` per app. To compose several steps, call them in order inside `handle`.

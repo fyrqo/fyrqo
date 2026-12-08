@@ -1,0 +1,77 @@
+/**
+ * Which CI areas a change touches, so each workflow job runs only when it has something to check.
+ *
+ *   bun scripts/affected.ts <base ref>   prints `ts=…`, `rust=…`, `docs=…` (for $GITHUB_OUTPUT)
+ *
+ * Anything unknown, a workflow change, or a failed diff (first push, shallow clone) means "all".
+ */
+export interface Areas {
+  /** TS packages, examples, e2e, scripts: lint, typecheck, unit/browser/adapter tests, sizes. */
+  ts: boolean
+  /** Crates and everything generated into them: cargo fmt/clippy/test, wasm, publish dry-run. */
+  rust: boolean
+  /** The user docs (docs/guide): the generated config table, and a site rebuild. */
+  docs: boolean
+}
+
+const ALL: Areas = { ts: true, rust: true, docs: true }
+
+/** Shared by both runtimes: a change here must be checked on both sides. */
+const BOTH = [
+  /^packages\/spec\//,
+  /^packages\/config\//,
+  /^packages\/compiler\/src\/rust\//,
+  /^packages\/cli\/src\/(rust|crates)\.ts$/,
+  /^packages\/adapters\/(rust|cloudflare)\//,
+  /^packages\/targets\/tauri\//,
+  /^examples\//,
+  /^e2e\/(server|runtimes)\//,
+  /^scripts\/(rust-parity|gen-defaults|affected)\.ts$/,
+]
+const RUST = [/^crates\//, /^Cargo\.(toml|lock)$/, /^\.cargo\//, /^rust-toolchain/]
+const TS = [
+  /^packages\//,
+  /^e2e\//,
+  /^scripts\//,
+  /^package\.json$/,
+  /^bun\.lock$/,
+  /^tsconfig.*\.json$/,
+  /^biome\.json$/,
+  /^lighthouserc\.json$/,
+  /^lefthook\.yml$/,
+  /^\.changeset\//,
+]
+const DOCS = [/^docs\/guide\//]
+/** Text nothing builds from. */
+const INERT = [
+  /\.md$/,
+  /^LICENSE$/,
+  /^brand\//,
+  /^\.github\/(ISSUE_TEMPLATE|CODEOWNERS|PULL_REQUEST)/,
+]
+
+export function affected(files: string[]): Areas {
+  const out: Areas = { ts: false, rust: false, docs: false }
+  for (const f of files) {
+    const any = (rules: RegExp[]): boolean => rules.some((r) => r.test(f))
+    if (any(DOCS)) out.docs = true
+    else if (any(BOTH)) {
+      out.ts = true
+      out.rust = true
+    } else if (any(RUST)) out.rust = true
+    else if (any(TS)) out.ts = true
+    else if (!any(INERT)) return ALL // workflows, root config, anything new: check everything
+  }
+  return out
+}
+
+if (import.meta.main) {
+  const base = process.argv[2]
+  const diff =
+    base && !/^0+$/.test(base)
+      ? Bun.spawnSync(['git', 'diff', '--name-only', `${base}...HEAD`], { stderr: 'ignore' })
+      : undefined
+  const areas =
+    diff?.exitCode === 0 ? affected(diff.stdout.toString().split('\n').filter(Boolean)) : ALL
+  for (const [k, v] of Object.entries(areas)) console.log(`${k}=${v}`)
+}

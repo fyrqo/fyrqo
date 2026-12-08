@@ -1,0 +1,388 @@
+/**
+ * Fine-grained reactivity: push-pull, glitch-free, with ownership for disposal.
+ *
+ * Algorithm: a write marks direct observers DIRTY and their transitive observers CHECK.
+ * Before reading or running, a CHECK node asks its sources to update first and only
+ * re-runs if one of them actually changed. Effects are queued and flushed after the
+ * outermost batch, so every effect sees a consistent graph and runs at most once per flush.
+ */
+
+const CLEAN = 0
+const CHECK = 1
+const DIRTY = 2
+type State = typeof CLEAN | typeof CHECK | typeof DIRTY
+
+type Cleanup = () => void
+
+/** Ownership scope: disposes child computations and cleanups, carries context values. */
+export class Owner {
+  owner: Owner | null
+  children: Owner[] | null = null
+  cleanups: Cleanup[] | null = null
+  context: Map<symbol, unknown> | null = null
+  disposed = false
+
+  constructor(owner: Owner | null) {
+    this.owner = owner
+    if (owner) {
+      owner.children ??= []
+      owner.children.push(this)
+    }
+  }
+
+  /** Runs and clears child disposals and cleanups, keeping the owner itself alive. */
+  reset(): void {
+    const children = this.children
+    const cleanups = this.cleanups
+    this.children = null
+    this.cleanups = null
+    if (children) for (const child of children) child.dispose()
+    if (cleanups) for (const fn of cleanups) fn()
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.reset()
+  }
+}
+
+let currentOwner: Owner | null = null
+let currentObserver: Computation<unknown> | null = null
+let batchDepth = 0
+let queue: Computation<unknown>[] = []
+
+interface Source {
+  observers: Set<Computation<unknown>>
+}
+
+function track(source: Source & object): void {
+  const observer = currentObserver
+  if (observer && !observer.disposed) {
+    observer.sources.add(source)
+    source.observers.add(observer)
+  }
+}
+
+/** A writable reactive value. */
+export class Signal<T> implements Source {
+  observers: Set<Computation<unknown>> = new Set()
+  private _value: T
+
+  constructor(value: T) {
+    this._value = value
+  }
+
+  get value(): T {
+    track(this)
+    return this._value
+  }
+
+  set value(next: T) {
+    if (Object.is(next, this._value)) return
+    this._value = next
+    batch(() => {
+      for (const o of this.observers) o.mark(DIRTY)
+    })
+  }
+
+  /** Reads without subscribing. */
+  peek(): T {
+    return this._value
+  }
+
+  /** Sets the value from the previous one. */
+  update(fn: (prev: T) => T): void {
+    this.value = fn(this._value)
+  }
+
+  /** Serializes to the plain value, so signals can be passed through JSON. */
+  toJSON(): T {
+    return this._value
+  }
+}
+
+/** A derived value (when `effect` is false) or a side effect (when true). */
+export class Computation<T> extends Owner implements Source {
+  observers: Set<Computation<unknown>> = new Set()
+  sources: Set<Source> = new Set()
+  state: State = DIRTY
+  readonly fn: (prev: T | undefined) => T
+  readonly effect: boolean
+  _value: T | undefined = undefined
+
+  constructor(fn: (prev: T | undefined) => T, effect: boolean) {
+    super(currentOwner)
+    this.fn = fn
+    this.effect = effect
+  }
+
+  get value(): T {
+    if (this.disposed) return this._value as T
+    track(this)
+    this.update()
+    return this._value as T
+  }
+
+  peek(): T {
+    this.update()
+    return this._value as T
+  }
+
+  mark(state: State): void {
+    if (this.state >= state || this.disposed) return
+    const wasClean = this.state === CLEAN
+    this.state = state
+    if (!wasClean) return
+    if (this.effect) queue.push(this as Computation<unknown>)
+    for (const o of this.observers) o.mark(CHECK)
+  }
+
+  update(): void {
+    if (this.state === CHECK) {
+      for (const source of this.sources) {
+        if (source instanceof Computation) {
+          // A derived value that fails goes to the error boundary it was created under.
+          try {
+            source.update()
+          } catch (e) {
+            handleError(source, e)
+          }
+          if ((this.state as State) === DIRTY) break
+        }
+      }
+    }
+    if (this.state === DIRTY) this.run()
+    this.state = CLEAN
+  }
+
+  private run(): void {
+    this.reset()
+    for (const source of this.sources) source.observers.delete(this as Computation<unknown>)
+    this.sources.clear()
+    const prevOwner = currentOwner
+    const prevObserver = currentObserver
+    currentOwner = this
+    currentObserver = this as Computation<unknown>
+    let next: T
+    try {
+      next = this.fn(this._value)
+    } finally {
+      currentOwner = prevOwner
+      currentObserver = prevObserver
+    }
+    if (!Object.is(next, this._value)) {
+      this._value = next
+      for (const o of this.observers) o.state = DIRTY
+    }
+  }
+
+  override dispose(): void {
+    if (this.disposed) return
+    super.dispose()
+    for (const source of this.sources) source.observers.delete(this as Computation<unknown>)
+    this.sources.clear()
+    this.observers.clear()
+  }
+}
+
+/** Context key under which an `ErrorBoundary` registers its handler. */
+export const ERROR: unique symbol = Symbol('fyrqo.error')
+
+/** Passes an error to the nearest boundary above `owner`, or rethrows it. */
+export function handleError(owner: Owner | null, e: unknown): void {
+  for (let o = owner; o; o = o.owner) {
+    const h = o.context?.get(ERROR) as ((e: unknown) => void) | undefined
+    if (h) {
+      h(e)
+      return
+    }
+  }
+  throw e
+}
+
+function flush(): void {
+  while (queue.length > 0) {
+    const pending = queue
+    queue = []
+    for (const c of pending) {
+      if (c.disposed) continue
+      try {
+        c.update()
+      } catch (e) {
+        handleError(c, e)
+      }
+    }
+  }
+}
+
+/** Creates a writable signal. */
+export function signal<T>(value: T): Signal<T> {
+  return new Signal(value)
+}
+
+/** A read-only reactive value. */
+export interface ReadonlySignal<T> {
+  readonly value: T
+  peek(): T
+}
+
+/** Creates a lazily evaluated, cached derived value. */
+export function computed<T>(fn: (prev: T | undefined) => T): ReadonlySignal<T> {
+  return new Computation(fn, false)
+}
+
+/** Runs `fn` now and again whenever a signal it read changes. Returns a disposer. */
+export function effect(fn: () => void): () => void {
+  const c = new Computation<void>(fn, true)
+  c.update()
+  return () => c.dispose()
+}
+
+/** Groups writes so effects run once, after the outermost batch completes. */
+export function batch<T>(fn: () => T): T {
+  batchDepth++
+  try {
+    return fn()
+  } finally {
+    if (--batchDepth === 0) {
+      batchDepth++
+      try {
+        flush()
+      } finally {
+        batchDepth--
+      }
+    }
+  }
+}
+
+/** Reads signals inside `fn` without subscribing the current computation. */
+export function untrack<T>(fn: () => T): T {
+  const prev = currentObserver
+  currentObserver = null
+  try {
+    return fn()
+  } finally {
+    currentObserver = prev
+  }
+}
+
+/** Registers a cleanup that runs when the current owner re-runs or is disposed. */
+export function onCleanup(fn: Cleanup): void {
+  if (!currentOwner) return
+  currentOwner.cleanups ??= []
+  currentOwner.cleanups.push(fn)
+}
+
+/** Creates a detached ownership scope. Everything created inside lives until `dispose`. */
+export function createRoot<T>(
+  fn: (dispose: () => void) => T,
+  owner: Owner | null = currentOwner,
+): T {
+  const root = new Owner(null)
+  root.owner = owner
+  const prevOwner = currentOwner
+  const prevObserver = currentObserver
+  currentOwner = root
+  currentObserver = null
+  try {
+    return fn(() => root.dispose())
+  } finally {
+    currentOwner = prevOwner
+    currentObserver = prevObserver
+  }
+}
+
+/** Returns the active owner, for libraries that need to re-enter it later. */
+export function getOwner(): Owner | null {
+  return currentOwner
+}
+
+/** Runs `fn` with `owner` as the active owner. */
+export function runWithOwner<T>(owner: Owner | null, fn: () => T): T {
+  const prev = currentOwner
+  currentOwner = owner
+  try {
+    return fn()
+  } finally {
+    currentOwner = prev
+  }
+}
+
+/** True for objects with a reactive `.value` (signals and computeds). */
+export function isSignal(v: unknown): v is ReadonlySignal<unknown> {
+  return v instanceof Signal || v instanceof Computation
+}
+
+/**
+ * Merges prop objects into one whose getters resolve lazily, last source wins. Keeps reactive
+ * getters on the sources reactive.
+ */
+export function mergeProps<T extends object[]>(...sources: T): UnionToIntersection<T[number]> {
+  const target = {} as Record<PropertyKey, unknown>
+  for (const source of sources) {
+    for (const key of Reflect.ownKeys(source)) {
+      Object.defineProperty(target, key, {
+        enumerable: true,
+        configurable: true,
+        get() {
+          for (let i = sources.length - 1; i >= 0; i--) {
+            const s = sources[i] as Record<PropertyKey, unknown>
+            if (key in s) return s[key]
+          }
+          return undefined
+        },
+      })
+    }
+  }
+  return target as UnionToIntersection<T[number]>
+}
+
+type UnionToIntersection<U> = (U extends unknown ? (x: U) => void : never) extends (
+  x: infer I,
+) => void
+  ? I
+  : never
+
+/**
+ * A render scope. The server runs each request's render inside a fresh scope so module-level
+ * state (stores) is isolated per request. In the browser there is no scope.
+ */
+export interface Scope {
+  readonly data: Map<unknown, unknown>
+}
+
+let scope: Scope | null = null
+
+/** Runs `fn` with `s` as the active scope. */
+export function runInScope<T>(s: Scope, fn: () => T): T {
+  const prev = scope
+  scope = s
+  try {
+    return fn()
+  } finally {
+    scope = prev
+  }
+}
+
+/** The active render scope (server only), or `null` in the browser. */
+export function currentScope(): Scope | null {
+  return scope
+}
+
+/**
+ * Runs `fn` after the current client render has been inserted into the document. Return a
+ * function to clean up when the owner is disposed. Does nothing during server rendering.
+ */
+export function onMount(fn: () => undefined | (() => void)): void {
+  if (scope || typeof document === 'undefined') return
+  const owner = currentOwner
+  queueMicrotask(() => {
+    if (owner?.disposed) return
+    const cleanup = untrack(fn)
+    if (typeof cleanup === 'function' && owner) {
+      owner.cleanups ??= []
+      owner.cleanups.push(cleanup)
+    }
+  })
+}

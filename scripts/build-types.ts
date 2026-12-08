@@ -1,0 +1,61 @@
+/**
+ * Emits `.d.ts` declarations for every public package into `<package>/dist/`.
+ *
+ * Packages publish their TypeScript source (bundled by `fyrqo build` with Bun) plus these
+ * declarations, which every export points at with a `types` condition. A user's TypeScript
+ * reads the declarations, so it works whatever their tsconfig (no `allowImportingTsExtensions`
+ * needed, no type errors from our sources under stricter settings).
+ *
+ *   bun scripts/build-types.ts          # build
+ *   bun scripts/build-types.ts --check  # also verify every export has its declaration
+ */
+import { cpSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const root = join(import.meta.dir, '..')
+const out = join(root, '.fyrqo', 'types')
+
+rmSync(out, { recursive: true, force: true })
+const tsc = Bun.spawnSync(['bunx', 'tsc', '-p', 'tsconfig.build.json'], {
+  cwd: root,
+  stdio: ['ignore', 'inherit', 'inherit'],
+})
+if (tsc.exitCode !== 0) throw new Error('Declaration build failed')
+
+type Exports = Record<string, string | { types?: string; default?: string }>
+const problems: string[] = []
+let count = 0
+for (const rel of new Bun.Glob('packages/**/package.json').scanSync(root)) {
+  if (rel.includes('node_modules')) continue
+  const dir = join(root, dirname(rel))
+  const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
+    name: string
+    private?: boolean
+    exports?: Exports
+    bin?: unknown
+  }
+  if (pkg.private || !pkg.exports) continue
+  const from = join(out, dirname(rel).replace(/^packages\//, ''), 'src')
+  if (!existsSync(from)) {
+    // create-fyrqo is a CLI with no importable API; any other package must have declarations.
+    if (!pkg.bin)
+      problems.push(`${pkg.name}: no declarations built (add it to tsconfig.build.json)`)
+    continue
+  }
+  rmSync(join(dir, 'dist'), { recursive: true, force: true })
+  cpSync(from, join(dir, 'dist'), { recursive: true })
+  count++
+  for (const [entry, target] of Object.entries(pkg.exports)) {
+    // JSON files are typed by TypeScript itself (resolveJsonModule).
+    if (typeof target === 'string' && target.endsWith('.json')) continue
+    const types = typeof target === 'string' ? undefined : target.types
+    if (!types) problems.push(`${pkg.name} "${entry}": no types condition`)
+    else if (!existsSync(join(dir, types)))
+      problems.push(`${pkg.name} "${entry}": missing ${types}`)
+  }
+}
+if (problems.length > 0) {
+  console.error(`Declarations incomplete:\n  ${problems.join('\n  ')}`)
+  process.exit(1)
+}
+console.log(`types: ${count} packages`)

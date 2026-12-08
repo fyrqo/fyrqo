@@ -1,0 +1,68 @@
+/**
+ * Writes `crates/fyrqo/tests/fixtures/fmt.json`: `fyrqo/fmt` calls and their TS output. The
+ * Rust `fyrqo::fmt` must return the same (`cargo test`); the TS test checks the file is current.
+ */
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { bytes, date, number, plural, toTime } from '../packages/fmt/src/index.ts'
+
+const fmt = { number, plural, toTime, date, bytes }
+
+type Call = [keyof typeof fmt, ...unknown[]]
+
+export const calls: Call[] = [
+  ['number', 0],
+  ['number', 7],
+  ['number', 999],
+  ['number', 1000],
+  ['number', 1234567.891],
+  ['number', -9876543.21],
+  ['number', 1234.5, { decimals: 2 }],
+  ['number', 1234.565, { decimals: 2 }],
+  ['number', 0.5, { decimals: 0 }],
+  ['number', 1e21],
+  ['number', 1234567, { separator: ' ', point: ',' }],
+  ['number', 1234.5, { decimals: 1, separator: '.', point: ',' }],
+  ['number', 0.1 + 0.2],
+  ['plural', 0, 'post'],
+  ['plural', 1, 'post'],
+  ['plural', 2, 'post'],
+  ['plural', 1500, 'visit'],
+  ['plural', 3, 'child', 'children'],
+  ['toTime', '2026-12-08'],
+  ['toTime', '2026-12-08T10:30:00Z'],
+  ['toTime', '2026-12-08T10:30:00.5Z'],
+  ['toTime', '2026-12-08T10:30+02:00'],
+  ['toTime', '2026-12-08T10:30:15.123456-05:30'],
+  ['toTime', '2026-02-31'],
+  ['toTime', 'not a date'],
+  ['date', '2026-12-08'],
+  ['date', '2026-12-08T10:30:15Z', 'DD MMM YYYY, HH:mm:ss'],
+  ['date', '2026-12-08', 'ddd D MMMM YYYY'],
+  ['date', 0, 'YYYY-MM-DD HH:mm'],
+  ['date', -86400000, 'D/M/YYYY'],
+  ['date', '2024-02-29', '[Day] D [of] MMMM'],
+  ['date', 1733659200123, 'YYYY-MM-DDTHH:mm:ss'],
+  ['date', 'nope'],
+  ['bytes', 0],
+  ['bytes', 1023],
+  ['bytes', 1024],
+  ['bytes', 1536],
+  ['bytes', 10 * 1024 * 1024 + 1],
+  ['bytes', 5.5 * 1024 ** 3],
+  ['bytes', 2 * 1024 ** 5],
+]
+
+export function cases(): { call: string; args: unknown[]; out: unknown }[] {
+  return calls.map(([name, ...args]) => {
+    const f = fmt[name] as (...a: unknown[]) => unknown
+    const out = f(...args)
+    return { call: name, args, out: typeof out === 'number' && Number.isNaN(out) ? 'NaN' : out }
+  })
+}
+
+if (import.meta.main) {
+  const file = join(import.meta.dir, '..', 'crates', 'fyrqo', 'tests', 'fixtures', 'fmt.json')
+  writeFileSync(file, `${JSON.stringify(cases(), null, 2)}\n`)
+  console.log(`wrote ${file}`)
+}

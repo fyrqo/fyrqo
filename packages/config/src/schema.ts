@@ -1,0 +1,170 @@
+/**
+ * A tiny declarative option schema: enough to reject unknown or mistyped options with the exact
+ * path, and to generate the options reference in the docs.
+ */
+export type Spec =
+  | { type: 'string' | 'number' | 'boolean' | 'function' | 'any'; doc?: string; default?: unknown }
+  | {
+      type: 'enum'
+      values: readonly (string | number | boolean)[]
+      doc?: string
+      default?: unknown
+    }
+  | { type: 'array'; of: Spec; doc?: string; default?: unknown }
+  | { type: 'object'; keys: Record<string, Spec>; open?: boolean; doc?: string }
+  | { type: 'record'; of: Spec; doc?: string }
+  | { type: 'union'; of: Spec[]; doc?: string; default?: unknown }
+  /** Any of the above, or `{ dev, preview, production }` of it. */
+  | { type: 'env'; of: Spec; doc?: string; default?: unknown }
+
+export interface Issue {
+  path: string
+  message: string
+}
+
+const STAGES = ['dev', 'preview', 'production']
+
+/** A spec as a short type, e.g. `"ts" | "rust"` or `string[]`. */
+export function describe(spec: Spec): string {
+  switch (spec.type) {
+    case 'enum':
+      return spec.values.map((v) => JSON.stringify(v)).join(' | ')
+    case 'array':
+      return `${describe(spec.of)}[]`
+    case 'union':
+      return spec.of.map(describe).join(' | ')
+    case 'env':
+      return `${describe(spec.of)} (or per stage)`
+    case 'record':
+      return `object of ${describe(spec.of)}`
+    default:
+      return spec.type
+  }
+}
+
+function distance(a: string, b: string): number {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0] as number
+    row[0] = i
+    for (let j = 1; j <= b.length; j++) {
+      const cur = row[j] as number
+      row[j] = Math.min(cur + 1, (row[j - 1] as number) + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1))
+      prev = cur
+    }
+  }
+  return row[b.length] as number
+}
+
+function check(value: unknown, spec: Spec, path: string, out: Issue[]): void {
+  if (value === undefined) return
+  const fail = (): void => {
+    out.push({
+      path,
+      message: `expected ${describe(spec)}, got ${JSON.stringify(value) ?? typeof value}`,
+    })
+  }
+  switch (spec.type) {
+    case 'any':
+      return
+    case 'string':
+    case 'number':
+    case 'boolean':
+    case 'function':
+      if (typeof value !== spec.type || (spec.type === 'number' && Number.isNaN(value))) fail()
+      return
+    case 'enum':
+      if (!spec.values.includes(value as never)) fail()
+      return
+    case 'array':
+      if (!Array.isArray(value)) {
+        fail()
+        return
+      }
+      value.forEach((v, i) => {
+        check(v, spec.of, `${path}[${i}]`, out)
+      })
+      return
+    case 'union': {
+      for (const s of spec.of) {
+        const inner: Issue[] = []
+        check(value, s, path, inner)
+        if (!inner.length) return
+      }
+      // Report the closest branch's issues when one has the right shape.
+      const objectBranch = spec.of.find((s) => s.type === 'object')
+      if (objectBranch && value && typeof value === 'object' && !Array.isArray(value)) {
+        check(value, objectBranch, path, out)
+        return
+      }
+      fail()
+      return
+    }
+    case 'env': {
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const keys = Object.keys(value)
+        if (keys.length && keys.every((k) => STAGES.includes(k))) {
+          for (const k of keys)
+            check((value as Record<string, unknown>)[k], spec.of, `${path}.${k}`, out)
+          return
+        }
+      }
+      check(value, spec.of, path, out)
+      return
+    }
+    case 'record':
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        fail()
+        return
+      }
+      for (const [k, v] of Object.entries(value)) check(v, spec.of, `${path}.${k}`, out)
+      return
+    case 'object': {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        fail()
+        return
+      }
+      for (const [k, v] of Object.entries(value)) {
+        const child = spec.keys[k]
+        const at = path ? `${path}.${k}` : k
+        if (child) check(v, child, at, out)
+        else if (!spec.open) {
+          const near = Object.keys(spec.keys)
+            .map((key) => [key, distance(key.toLowerCase(), k.toLowerCase())] as const)
+            .filter(([, d]) => d <= 2)
+            .sort((a, b) => a[1] - b[1])[0]
+          out.push({
+            path: at,
+            message: `unknown option${near ? ` (did you mean "${near[0]}"?)` : ''}`,
+          })
+        }
+      }
+    }
+  }
+}
+
+/** Every problem with `value` against `spec`; empty when it is valid. */
+export function validate(value: unknown, spec: Spec, path = ''): Issue[] {
+  const out: Issue[] = []
+  check(value, spec, path, out)
+  return out
+}
+
+/** Throws one readable error listing every problem. */
+export function assertValid(value: unknown, spec: Spec, what: string): void {
+  const issues = validate(value, spec)
+  if (!issues.length) return
+  const lines = issues.map((i) => `  - ${i.path || '(root)'}: ${i.message}`).join('\n')
+  throw new Error(`[fyrqo] Invalid ${what}:\n${lines}`)
+}
+
+/** Flattens a schema into `[path, spec]` rows, for generated docs. */
+export function entries(spec: Spec, path = ''): [string, Spec][] {
+  if (spec.type !== 'object') return [[path, spec]]
+  return Object.entries(spec.keys).flatMap(([k, s]) => {
+    const at = path ? `${path}.${k}` : k
+    return s.type === 'object'
+      ? [[at, s] as [string, Spec], ...entries(s, at)]
+      : [[at, s] as [string, Spec]]
+  })
+}

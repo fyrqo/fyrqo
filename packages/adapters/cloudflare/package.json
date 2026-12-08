@@ -1,0 +1,41 @@
+{
+  "name": "@fyrqo/adapter-cloudflare",
+  "version": "0.1.0",
+  "description": "Fyrqo adapter for Cloudflare Workers (static assets) and Cloudflare Pages.",
+  "keywords": [
+    "fyrqo",
+    "web framework",
+    "islands",
+    "signals",
+    "ssr",
+    "adapter",
+    "cloudflare"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/adapters/cloudflare"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@fyrqo/adapter-utils": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

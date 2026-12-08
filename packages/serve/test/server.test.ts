@@ -1,0 +1,215 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer } from '../src/server.ts'
+import type { LogEntry, Platform } from '../src/types.ts'
+
+const dir = mkdtempSync(join(tmpdir(), 'fyrqo-server-'))
+writeFileSync(join(dir, 'robots.txt'), 'User-agent: *')
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+const echo = async (request: Request, p: Platform): Promise<Response> =>
+  Response.json({
+    url: request.url,
+    ip: p.clientAddress,
+    id: p.requestId,
+    env: p.env,
+    host: p.host,
+    body: request.body ? await request.text() : null,
+  })
+
+describe('server pipeline', () => {
+  test('static files first, then the app; WinterTC { fetch } apps get (request, env, ctx)', async () => {
+    const s = createServer(
+      { fetch: (r, env) => Response.json({ path: new URL(r.url).pathname, env }) },
+      { static: { dir }, env: { FYRQO_MODE: 'api' } },
+    )
+    expect(await (await s.fetch(new Request('http://x/robots.txt'))).text()).toBe('User-agent: *')
+    expect(await (await s.fetch(new Request('http://x/api'))).json()).toEqual({
+      path: '/api',
+      env: { FYRQO_MODE: 'api' },
+    })
+  })
+  test('the platform has the client address, id and host', async () => {
+    const s = createServer(echo, {}, { host: 'bun' })
+    const body = await (
+      await s.fetch(new Request('http://x/'), { remoteAddress: '1.2.3.4' })
+    ).json()
+    expect(body).toMatchObject({ ip: '1.2.3.4', host: 'bun', env: {} })
+    expect(body.id).toBeUndefined()
+  })
+  test('trustProxy: URL and client address from forwarded headers; ignored without it', async () => {
+    const headers = { forwarded: 'for=9.9.9.9;proto=https;host=app.example' }
+    const trusted = createServer(echo, { trustProxy: true })
+    const t = await (
+      await trusted.fetch(new Request('http://internal:3000/p?q=1', { headers }), {
+        remoteAddress: '10.0.0.1',
+      })
+    ).json()
+    expect(t).toMatchObject({ url: 'https://app.example/p?q=1', ip: '9.9.9.9' })
+    const plain = createServer(echo)
+    const p = await (
+      await plain.fetch(new Request('http://internal:3000/p', { headers }), {
+        remoteAddress: '10.0.0.1',
+      })
+    ).json()
+    expect(p).toMatchObject({ url: 'http://internal:3000/p', ip: '10.0.0.1' })
+    // A forged host that isn't a host name is ignored.
+    const evil = await (
+      await trusted.fetch(
+        new Request('http://internal/p', { headers: { 'x-forwarded-host': 'a b/c' } }),
+      )
+    ).json()
+    expect(evil.url).toBe('http://internal/p')
+  })
+  test('request ids: generated, or reused from a trusted proxy if well-formed; custom header', async () => {
+    const s = createServer(echo, { requestId: true })
+    const res = await s.fetch(new Request('http://x/'))
+    const id = res.headers.get('x-request-id') as string
+    expect(id).toMatch(/^[0-9a-f-]{36}$/)
+    expect((await res.json()).id).toBe(id)
+    const viaProxy = createServer(echo, { requestId: { header: 'x-trace' }, trustProxy: 1 })
+    expect(
+      (
+        await viaProxy.fetch(new Request('http://x/', { headers: { 'x-trace': 'abc-123' } }))
+      ).headers.get('x-trace'),
+    ).toBe('abc-123')
+    const bad = await viaProxy.fetch(
+      new Request('http://x/', { headers: { 'x-trace': 'has spaces' } }),
+    )
+    expect(bad.headers.get('x-trace')).not.toBe('has spaces')
+    // Without trust, a client-sent id is not reused.
+    const untrusted = await s.fetch(
+      new Request('http://x/', { headers: { 'x-request-id': 'mine' } }),
+    )
+    expect(untrusted.headers.get('x-request-id')).not.toBe('mine')
+  })
+  test('health: off by default; on, a custom path, or per stage; 503 while draining', async () => {
+    expect(
+      (await createServer(echo).fetch(new Request('http://x/_fyrqo/health'))).headers.get(
+        'content-type',
+      ),
+    ).toContain('json')
+    const off = await (await createServer(echo).fetch(new Request('http://x/_fyrqo/health'))).json()
+    expect(off.url).toBeDefined()
+    const s = createServer(echo, { health: true })
+    const ok = await s.fetch(new Request('http://x/_fyrqo/health'))
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toEqual({ status: 'ok' })
+    s.drain()
+    expect(s.draining).toBe(true)
+    const draining = await s.fetch(new Request('http://x/_fyrqo/health'))
+    expect(draining.status).toBe(503)
+    expect(draining.headers.get('connection')).toBe('close')
+    const custom = createServer(echo, { health: { path: '/healthz' } })
+    expect((await custom.fetch(new Request('http://x/healthz'))).status).toBe(200)
+    const perStage = createServer(echo, { health: { dev: true, production: false } })
+    expect(
+      (await (await perStage.fetch(new Request('http://x/_fyrqo/health'))).json()).url,
+    ).toBeDefined()
+  })
+  test('body limit: declared and streamed bodies over it get 413; under it pass through', async () => {
+    const s = createServer(echo, { limits: { bodyBytes: 10 } })
+    const declared = await s.fetch(
+      new Request('http://x/', {
+        method: 'POST',
+        body: 'x'.repeat(11),
+        headers: { 'content-length': '11' },
+      }),
+    )
+    expect(declared.status).toBe(413)
+    const stream = (n: number): ReadableStream<Uint8Array> =>
+      new ReadableStream({
+        start(c) {
+          for (let i = 0; i < n; i++) c.enqueue(new Uint8Array(4))
+          c.close()
+        },
+      })
+    const streamed = await s.fetch(
+      new Request('http://x/', { method: 'POST', body: stream(4), duplex: 'half' } as RequestInit),
+    )
+    expect(streamed.status).toBe(413)
+    const ok = await s.fetch(
+      new Request('http://x/', { method: 'POST', body: stream(2), duplex: 'half' } as RequestInit),
+    )
+    expect(ok.status).toBe(200)
+  })
+  test('app errors become a plain 500; compression applies to app responses', async () => {
+    const boom = createServer(() => {
+      throw new Error('boom')
+    })
+    const res = await boom.fetch(new Request('http://x/'))
+    expect(res.status).toBe(500)
+    expect(await res.text()).toBe('Internal Server Error')
+    const text = createServer(
+      () => new Response('a'.repeat(2000), { headers: { 'content-type': 'text/plain' } }),
+    )
+    expect(
+      (
+        await text.fetch(new Request('http://x/', { headers: { 'accept-encoding': 'br' } }))
+      ).headers.get('content-encoding'),
+    ).toBe('br')
+    const none = createServer(
+      () => new Response('a'.repeat(2000), { headers: { 'content-type': 'text/plain' } }),
+      { compression: false },
+    )
+    expect(
+      (
+        await none.fetch(new Request('http://x/', { headers: { 'accept-encoding': 'br' } }))
+      ).headers.get('content-encoding'),
+    ).toBeNull()
+  })
+  test('logs: off by default; json, text or a custom writer', async () => {
+    const entries: LogEntry[] = []
+    const s = createServer(echo, { logs: { write: (e) => entries.push(e) }, requestId: true })
+    await s.fetch(new Request('http://x/a?b=1'), { remoteAddress: '1.1.1.1' })
+    expect(entries[0]).toMatchObject({ method: 'GET', path: '/a?b=1', status: 200, ip: '1.1.1.1' })
+    expect(entries[0]?.id).toMatch(/^[0-9a-f-]{36}$/)
+    const lines: string[] = []
+    const log = console.log
+    console.log = (m: string) => lines.push(m)
+    try {
+      await createServer(echo, { logs: true }).fetch(new Request('http://x/j'))
+      await createServer(echo, { logs: { format: 'text' } }).fetch(new Request('http://x/t'))
+    } finally {
+      console.log = log
+    }
+    expect(JSON.parse(lines[0] as string).path).toBe('/j')
+    expect(lines[1]).toMatch(/^GET \/t 200 [\d.]+ms$/)
+  })
+  test('in-flight tracking and waitUntil: idle() waits for both', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    let background = false
+    const s = createServer(async (_r, p) => {
+      p.waitUntil(
+        gate.then(() => {
+          background = true
+        }),
+      )
+      p.ctx.waitUntil(Promise.reject(new Error('logged, not thrown')))
+      return new Response('ok')
+    })
+    const error = console.error
+    console.error = () => {}
+    try {
+      const res = await s.fetch(new Request('http://x/'))
+      expect(await res.text()).toBe('ok')
+      expect(s.inflight).toBe(0)
+      let idle = false
+      const waiting = s.idle().then(() => {
+        idle = true
+      })
+      await Bun.sleep(5)
+      expect(idle).toBe(false)
+      release()
+      await waiting
+      expect(background).toBe(true)
+    } finally {
+      console.error = error
+    }
+  })
+})

@@ -1,0 +1,52 @@
+{
+  "name": "fyrqo-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "packages/adapters/*",
+    "packages/targets/*",
+    "examples/*"
+  ],
+  "scripts": {
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "bun run sync && tsc -p tsconfig.json --noEmit",
+    "test": "bun test packages scripts",
+    "test:coverage": "bun test packages scripts --coverage",
+    "size": "bun scripts/size-check.ts",
+    "brand:export": "bun scripts/brand-export.ts",
+    "changeset": "changeset",
+    "version": "bun scripts/version.ts",
+    "release": "bun scripts/publish.ts",
+    "e2e": "bun test e2e",
+    "e2e:runtimes": "bun e2e/runtimes/run.ts",
+    "e2e:server": "bun e2e/server/conformance.ts",
+    "e2e:rust": "bun scripts/rust-parity.ts examples/basic && bun scripts/rust-parity.ts examples/rust-app && bun scripts/rust-static-parity.ts examples/blog",
+    "gen": "bun scripts/gen-defaults.ts && bun packages/spec/gen.ts && bun scripts/gen-config-docs.ts",
+    "gen:check": "bun scripts/gen-defaults.ts --check && bun packages/spec/gen.ts --check && bun scripts/gen-config-docs.ts --check",
+    "standards": "bun scripts/standards.ts --latest",
+    "bench": "bun scripts/bench.ts",
+    "crates:check": "cargo publish --workspace --dry-run --allow-dirty",
+    "sync": "bun packages/cli/bin/fyrqo.ts sync --root examples/basic && bun packages/cli/bin/fyrqo.ts sync --root examples/rust-app"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@changesets/cli": "^3.1.0",
+    "@fyrqo/adapter-aws-lambda": "workspace:*",
+    "@fyrqo/adapter-cloudflare": "workspace:*",
+    "@fyrqo/adapter-deno": "workspace:*",
+    "@fyrqo/adapter-netlify": "workspace:*",
+    "@fyrqo/adapter-node": "workspace:*",
+    "@fyrqo/adapter-vercel": "workspace:*",
+    "@types/bun": "^1.4.5",
+    "ajv": "8",
+    "lefthook": "^2.3.2",
+    "playwright-core": "^1.65.2",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "license": "MIT"
+}

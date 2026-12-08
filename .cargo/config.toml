@@ -1,0 +1,3 @@
+# Fits small machines: limit parallel jobs. Override with CARGO_BUILD_JOBS.
+[build]
+jobs = 4

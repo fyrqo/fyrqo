@@ -1,0 +1,46 @@
+{
+  "name": "@fyrqo/core",
+  "version": "0.1.0",
+  "description": "Fyrqo fine-grained reactivity: signals, computed, effects, context and control flow.",
+  "keywords": [
+    "fyrqo",
+    "web framework",
+    "islands",
+    "signals",
+    "ssr",
+    "reactivity",
+    "jsx"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/core"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/jsx-runtime.d.ts",
+      "default": "./src/jsx-runtime.ts"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/jsx-runtime.d.ts",
+      "default": "./src/jsx-runtime.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

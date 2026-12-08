@@ -1,0 +1,46 @@
+//! # Fyrqo Server for Rust
+//!
+//! Runs a [`fyrqo::App`] — or any fetch-style handler — natively on hyper and tokio, with the
+//! same features, options and defaults as `@fyrqo/serve` on Bun, Node and Deno: static files
+//! (ranges, ETag/304), brotli/gzip, body limits and timeouts, `trustProxy`, request ids, a
+//! health endpoint, access logs, graceful shutdown, and `--port`/`--host`/`--mode` flags.
+//!
+//! ```no_run
+//! # async fn run(app: fyrqo::App) -> std::io::Result<()> {
+//! let running = fyrqo_server::serve(std::sync::Arc::new(app), Default::default(), std::env::args().skip(1).collect()).await?;
+//! println!("listening on {}", running.url());
+//! running.wait().await;
+//! # Ok(()) }
+//! ```
+
+pub mod args;
+pub mod compress;
+pub mod files;
+pub mod host;
+pub mod options;
+pub mod proxy;
+pub mod server;
+pub mod service;
+pub mod spec;
+#[cfg(feature = "sqlite")]
+pub mod sqlite;
+pub mod start;
+mod ws;
+
+pub use host::{Running, serve};
+pub use options::ServeOptions;
+pub use server::{Fetch, FetchFn, LogEntry, Server, ServerPlatform};
+pub use service::FetchService;
+pub use start::start;
+
+/// Runs `app` until a shutdown signal: reads `server.json` options if given and the process
+/// arguments. The usual `main` of a Fyrqo Rust app.
+pub fn run(app: impl Fetch, options: ServeOptions) -> std::io::Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    rt.block_on(async move {
+        let running = serve(std::sync::Arc::new(app), options, std::env::args().skip(1).collect()).await?;
+        println!("fyrqo listening on {}", running.url());
+        running.wait().await;
+        Ok(())
+    })
+}

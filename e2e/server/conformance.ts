@@ -1,0 +1,395 @@
+/**
+ * One conformance suite for Fyrqo's servers: @fyrqo/serve on Bun, Node and Deno, and the Rust
+ * fyrqo-server. Each runs the same app (`js-server.ts` / `examples/conformance.rs`) and must
+ * answer every check the same way. Servers run one at a time (small machines).
+ *
+ *   bun e2e/server/conformance.ts                # all
+ *   bun e2e/server/conformance.ts rust bun       # some
+ */
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { brotliDecompressSync } from 'node:zlib'
+
+const root = join(import.meta.dir, '..', '..')
+const work = mkdtempSync(join(tmpdir(), 'fyrqo-conformance-'))
+const site = join(work, 'site')
+mkdirSync(join(site, '_fyrqo'), { recursive: true })
+writeFileSync(join(site, 'file.txt'), '0123456789')
+writeFileSync(join(site, 'about.html'), '<h1>about</h1>')
+writeFileSync(join(site, '_fyrqo', 'app-1.js'), `console.log(${JSON.stringify('x'.repeat(2000))})`)
+writeFileSync(join(site, '.secret'), 'no')
+
+async function bundle(target: 'node'): Promise<string> {
+  const out = join(work, 'bundle')
+  const r = await Bun.build({
+    entrypoints: [join(import.meta.dir, 'js-server.ts')],
+    outdir: out,
+    target,
+    format: 'esm',
+    naming: 'server.mjs',
+  })
+  if (!r.success) throw new Error(r.logs.join('\n'))
+  return join(out, 'server.mjs')
+}
+
+const cargoBin = join(process.env.HOME ?? '', '.cargo', 'bin')
+
+const servers: Record<string, () => Promise<string[]>> = {
+  bun: async () => ['bun', join(import.meta.dir, 'js-server.ts')],
+  node: async () => ['node', await bundle('node')],
+  deno: async () => ['deno', 'run', '-A', await bundle('node')],
+  rust: async () => {
+    const r = Bun.spawnSync(
+      ['cargo', 'build', '-q', '-p', 'fyrqo-server', '--example', 'conformance'],
+      {
+        cwd: root,
+        env: { ...process.env, PATH: `${cargoBin}:${process.env.PATH}` },
+        stderr: 'inherit',
+      },
+    )
+    if (r.exitCode !== 0) throw new Error('cargo build failed')
+    return [join(root, 'target', 'debug', 'examples', 'conformance')]
+  },
+}
+
+type Check = [string, (base: string) => Promise<true | string>]
+const ok = (cond: boolean, why: unknown): true | string => (cond ? true : String(why))
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+const checks: Check[] = [
+  [
+    'WebSocket channel (upgrade, frames, RPC)',
+    async (b) => {
+      const ws = new WebSocket(`${b.replace('http', 'ws')}/_fyrqo/ch/echo`)
+      const frames: Record<string, unknown>[] = []
+      ws.onmessage = (e) => frames.push(JSON.parse(String(e.data)))
+      const opened = await new Promise<boolean>((resolve) => {
+        ws.onopen = () => resolve(true)
+        ws.onerror = () => resolve(false)
+      })
+      if (!opened) return 'did not open'
+      ws.send(JSON.stringify({ t: 'rpc', id: 1, m: 'say', d: { x: 'é'.repeat(300) } }))
+      ws.send('{"t":"ping"}')
+      for (let i = 0; i < 100 && frames.length < 3; i++) await Bun.sleep(10)
+      ws.close()
+      const [hello, reply, pong] = frames
+      return ok(
+        hello?.t === 'hello' &&
+          JSON.stringify(reply) ===
+            JSON.stringify({ t: 'rpc', id: 1, d: { x: 'é'.repeat(300) } }) &&
+          pong?.t === 'pong',
+        JSON.stringify(frames).slice(0, 300),
+      )
+    },
+  ],
+  [
+    'static file + validators',
+    async (b) => {
+      const r = await fetch(`${b}/file.txt`)
+      const t = await r.text()
+      return ok(
+        t === '0123456789' &&
+          r.headers.get('content-length') === '10' &&
+          /^W\//.test(r.headers.get('etag') ?? '') &&
+          !!r.headers.get('last-modified') &&
+          r.headers.get('accept-ranges') === 'bytes' &&
+          r.headers.get('content-type') === 'text/plain; charset=utf-8',
+        [t, ...r.headers],
+      )
+    },
+  ],
+  [
+    'pretty URL → .html',
+    async (b) => ok((await (await fetch(`${b}/about`)).text()) === '<h1>about</h1>', 'no'),
+  ],
+  [
+    'If-None-Match → 304',
+    async (b) => {
+      const tag = (await fetch(`${b}/file.txt`)).headers.get('etag') ?? ''
+      const r = await fetch(`${b}/file.txt`, { headers: { 'if-none-match': tag } })
+      return ok(r.status === 304, r.status)
+    },
+  ],
+  [
+    'If-Modified-Since → 304',
+    async (b) => {
+      const lm = (await fetch(`${b}/file.txt`)).headers.get('last-modified') ?? ''
+      return ok(
+        (await fetch(`${b}/file.txt`, { headers: { 'if-modified-since': lm } })).status === 304,
+        lm,
+      )
+    },
+  ],
+  [
+    'Range → 206',
+    async (b) => {
+      const r = await fetch(`${b}/file.txt`, { headers: { range: 'bytes=3-4' } })
+      return ok(
+        r.status === 206 &&
+          (await r.text()) === '34' &&
+          r.headers.get('content-range') === 'bytes 3-4/10',
+        r.status,
+      )
+    },
+  ],
+  [
+    'bad Range → 416',
+    async (b) => {
+      const r = await fetch(`${b}/file.txt`, { headers: { range: 'bytes=50-60' } })
+      return ok(r.status === 416 && r.headers.get('content-range') === 'bytes */10', r.status)
+    },
+  ],
+  [
+    'HEAD has headers, no body',
+    async (b) => {
+      const r = await fetch(`${b}/file.txt`, { method: 'HEAD' })
+      return ok(r.headers.get('content-length') === '10' && (await r.text()) === '', r.status)
+    },
+  ],
+  [
+    'hashed assets immutable + compressed',
+    async (b) => {
+      const r = await fetch(`${b}/_fyrqo/app-1.js`, {
+        headers: { 'accept-encoding': 'br' },
+        decompress: false,
+      } as RequestInit)
+      const body = brotliDecompressSync(Buffer.from(await r.arrayBuffer())).toString()
+      return ok(
+        r.headers.get('cache-control') === 'public, max-age=31536000, immutable' &&
+          r.headers.get('content-encoding') === 'br' &&
+          body.startsWith('console.log'),
+        [...r.headers],
+      )
+    },
+  ],
+  [
+    'dotfiles and traversal refused',
+    async (b) => {
+      const a = await fetch(`${b}/.secret`)
+      const c = await fetch(`${b}/%2e%2e/%2e%2e/etc/passwd`)
+      return ok(a.status === 404 && c.status === 404, [a.status, c.status])
+    },
+  ],
+  [
+    'POST body reaches the app',
+    async (b) => {
+      const j = await (await fetch(`${b}/echo`, { method: 'POST', body: 'hi' })).json()
+      return ok(j.method === 'POST' && j.body === 'hi', JSON.stringify(j))
+    },
+  ],
+  [
+    'declared oversize body → 413',
+    async (b) => {
+      const r = await fetch(`${b}/echo`, { method: 'POST', body: 'x'.repeat(2000) })
+      return ok(r.status === 413, r.status)
+    },
+  ],
+  [
+    'streamed oversize body → 413',
+    async (b) => {
+      const body = new ReadableStream({
+        start(c) {
+          for (let i = 0; i < 5; i++) c.enqueue(new Uint8Array(400))
+          c.close()
+        },
+      })
+      const r = await fetch(`${b}/echo`, { method: 'POST', body, duplex: 'half' } as RequestInit)
+      return ok(r.status === 413, r.status)
+    },
+  ],
+  [
+    'streams arrive chunk by chunk',
+    async (b) => {
+      const r = await fetch(`${b}/stream`)
+      const reader = (r.body as ReadableStream<Uint8Array>).getReader()
+      const t0 = performance.now()
+      const first = new TextDecoder().decode((await reader.read()).value)
+      const firstAt = performance.now() - t0
+      let rest = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        rest += new TextDecoder().decode(value)
+      }
+      const all = first + rest
+      return ok(all === 'chunk0\nchunk1\nchunk2\n' && firstAt < 150, [JSON.stringify(all), firstAt])
+    },
+  ],
+  [
+    'compressed stream decodes',
+    async (b) => {
+      const r = await fetch(`${b}/stream`, { headers: { 'accept-encoding': 'gzip' } })
+      return ok(
+        r.headers.get('content-encoding') === 'gzip' &&
+          (await r.text()) === 'chunk0\nchunk1\nchunk2\n',
+        [...r.headers],
+      )
+    },
+  ],
+  [
+    'brotli + vary on text',
+    async (b) => {
+      const r = await fetch(`${b}/big`, {
+        headers: { 'accept-encoding': 'br' },
+        decompress: false,
+      } as RequestInit)
+      const text = brotliDecompressSync(Buffer.from(await r.arrayBuffer())).toString()
+      return ok(
+        r.headers.get('content-encoding') === 'br' &&
+          r.headers.get('vary') === 'accept-encoding' &&
+          text === 'a'.repeat(4000),
+        [...r.headers],
+      )
+    },
+  ],
+  [
+    'no accept-encoding → identity',
+    async (b) => {
+      const r = await fetch(`${b}/big`, { headers: { 'accept-encoding': 'identity' } })
+      return ok(!r.headers.get('content-encoding') && (await r.text()).length === 4000, [
+        ...r.headers,
+      ])
+    },
+  ],
+  [
+    'several Set-Cookie headers',
+    async (b) => {
+      const r = await fetch(`${b}/cookies`)
+      return ok(
+        JSON.stringify(r.headers.getSetCookie()) === '["a=1","b=2"]',
+        r.headers.getSetCookie(),
+      )
+    },
+  ],
+  [
+    'health endpoint',
+    async (b) => {
+      const r = await fetch(`${b}/_fyrqo/health`)
+      return ok(
+        r.status === 200 &&
+          (await r.text()) === '{"status":"ok"}' &&
+          r.headers.get('cache-control') === 'no-store',
+        r.status,
+      )
+    },
+  ],
+  [
+    'request id generated',
+    async (b) =>
+      ok(UUID.test((await fetch(`${b}/file.txt`)).headers.get('x-request-id') ?? ''), 'no uuid'),
+  ],
+  [
+    'request id reused from a trusted proxy',
+    async (b) => {
+      const r = await fetch(`${b}/file.txt`, { headers: { 'x-request-id': 'abc-123' } })
+      return ok(r.headers.get('x-request-id') === 'abc-123', r.headers.get('x-request-id'))
+    },
+  ],
+  [
+    'forwarded proto/host/for',
+    async (b) => {
+      const j = await (
+        await fetch(`${b}/whoami`, {
+          headers: {
+            'x-forwarded-for': '6.6.6.6, 9.9.9.9',
+            'x-forwarded-proto': 'https',
+            'x-forwarded-host': 'app.example',
+          },
+        })
+      ).json()
+      return ok(j.url === 'https://app.example/whoami' && j.ip === '9.9.9.9', JSON.stringify(j))
+    },
+  ],
+  [
+    '--mode reaches the app as an env binding',
+    async (b) => {
+      const j = await (await fetch(`${b}/env`)).json()
+      return ok(j.mode === 'api', JSON.stringify(j))
+    },
+  ],
+  [
+    'app errors → 500',
+    async (b) => {
+      const r = await fetch(`${b}/panic`)
+      return ok(r.status === 500 && (await r.text()) === 'Internal Server Error', r.status)
+    },
+  ],
+  [
+    'concurrent requests',
+    async (b) => {
+      const all = await Promise.all(
+        Array.from({ length: 50 }, () => fetch(`${b}/file.txt`).then((r) => r.text())),
+      )
+      return ok(
+        all.every((t) => t === '0123456789'),
+        'mismatch',
+      )
+    },
+  ],
+]
+
+async function run(name: string): Promise<boolean> {
+  console.log(`\n== ${name}`)
+  const cmd = await servers[name]?.()
+  if (!cmd) throw new Error(`unknown server ${name}`)
+  const proc = Bun.spawn([...cmd, '--port', '0', '--mode', 'api'], {
+    env: { ...process.env, CONFORMANCE_STATIC: site },
+    stdout: 'pipe',
+    stderr: 'ignore',
+  })
+  const reader = proc.stdout.getReader()
+  let out = ''
+  const deadline = Date.now() + 120_000
+  while (!/ready (\d+)/.test(out)) {
+    if (Date.now() > deadline) throw new Error(`${name} did not start: ${out}`)
+    const { done, value } = await reader.read()
+    if (done) throw new Error(`${name} exited: ${out}`)
+    out += new TextDecoder().decode(value)
+  }
+  const port = /ready (\d+)/.exec(out)?.[1]
+  const base = `http://127.0.0.1:${port}`
+  let failed = 0
+  try {
+    for (const [label, check] of checks) {
+      let result: true | string
+      try {
+        result = await check(base)
+      } catch (e) {
+        result = String(e)
+      }
+      if (result === true) console.log(`✓ ${label}`)
+      else {
+        failed++
+        console.log(`✗ ${label}  — ${result}`)
+      }
+    }
+    // Graceful shutdown: SIGTERM while a request is in flight; it must still complete.
+    const pending = fetch(`${base}/slow`).then(
+      (r) => r.text(),
+      (e) => String(e),
+    )
+    await Bun.sleep(100)
+    proc.kill('SIGTERM')
+    const [text, code] = await Promise.all([pending, proc.exited])
+    if (text === 'done' && code === 0) console.log('✓ SIGTERM drains in-flight requests')
+    else {
+      failed++
+      console.log(`✗ SIGTERM drains in-flight requests  — ${text} exit ${code}`)
+    }
+  } finally {
+    proc.kill('SIGKILL')
+  }
+  console.log(failed ? `${failed} FAILED` : 'ALL PASS')
+  return failed === 0
+}
+
+const wanted = process.argv.slice(2)
+const names = wanted.length ? wanted : Object.keys(servers)
+const failed: string[] = []
+for (const n of names) if (!(await run(n))) failed.push(n)
+if (failed.length) {
+  console.log(`\nFAILED: ${failed.join(', ')}`)
+  process.exit(1)
+}
+console.log('\nall servers conform')

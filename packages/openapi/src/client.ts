@@ -1,0 +1,134 @@
+/**
+ * A typed client for the app's API: `createClient().get('/api/users/{id}', { params: { id } })`.
+ * Types come from `.fyrqo/types/api.d.ts` (written by `fyrqo build` / `fyrqo sync`), which
+ * fills in `ApiPaths`. Works in islands, separate frontends (api mode) and Tauri apps.
+ */
+
+/** Filled in by the generated `.fyrqo/types/api.d.ts`. */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface ApiPaths {}
+
+/** Named schemas (`components.schemas`), filled in by the generated declarations. */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface ApiSchemas {}
+
+export interface Operation {
+  params?: Record<string, unknown>
+  query?: Record<string, unknown>
+  body?: unknown
+  response: unknown
+}
+
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
+type PathsWith<P, M extends Method> = {
+  [K in keyof P]: P[K] extends Record<M, Operation> ? K : never
+}[keyof P] &
+  string
+type OpOf<P, K extends keyof P, M extends Method> = P[K] extends Record<M, infer O> ? O : never
+type Args<O> = (O extends { params: infer X } ? { params: X } : { params?: undefined }) &
+  (O extends { query: infer X } ? { query?: X } : { query?: undefined }) &
+  (O extends { body: infer X } ? { body: X } : { body?: undefined }) & {
+    headers?: HeadersInit
+    signal?: AbortSignal
+  }
+type Res<O> = O extends { response: infer R } ? R : unknown
+
+export interface ClientOptions {
+  /** Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. */
+  baseUrl?: string
+  headers?: HeadersInit
+  fetch?: typeof fetch
+}
+
+/** A non-2xx answer; `problem` is the RFC 9457 body when the server sent one. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly problem: {
+      title?: string
+      detail?: string
+      errors?: { path: string; message: string }[]
+    } | null,
+    readonly response: Response,
+  ) {
+    super(problem?.detail ?? problem?.title ?? `HTTP ${status}`)
+    this.name = 'ApiError'
+  }
+}
+
+/** Untyped calls (no `ApiPaths` yet, or `createClient<any>()`). */
+type Loose = {
+  params?: Record<string, unknown>
+  query?: Record<string, unknown>
+  body?: unknown
+  headers?: HeadersInit
+  signal?: AbortSignal
+}
+
+export type Client<P> = 0 extends 1 & P
+  ? // biome-ignore lint/suspicious/noExplicitAny: untyped calls return what the server sent.
+    { [M in Method]: (path: string, args?: Loose) => Promise<any> }
+  : {
+      [M in Method]: <K extends PathsWith<P, M>>(
+        path: K,
+        ...args: keyof Args<OpOf<P, K, M>> extends never ? [] : [Args<OpOf<P, K, M>>?]
+      ) => Promise<Res<OpOf<P, K, M>>>
+    }
+
+/** Fills `{name}` segments and appends the query (arrays repeat the key). */
+export function buildUrl(
+  base: string,
+  path: string,
+  params: Record<string, unknown> = {},
+  query: Record<string, unknown> = {},
+): string {
+  const filled = path.replace(/\{([^}]+)\}/g, (_m, k: string) =>
+    encodeURIComponent(String(params[k] ?? '')),
+  )
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(query)) {
+    if (v === undefined || v === null) continue
+    for (const x of Array.isArray(v) ? v : [v]) qs.append(k, String(x))
+  }
+  const q = qs.toString()
+  return `${base.replace(/\/$/, '')}${filled}${q ? `?${q}` : ''}`
+}
+
+export function createClient<P = ApiPaths>(options: ClientOptions = {}): Client<P> {
+  const f = options.fetch ?? globalThis.fetch.bind(globalThis)
+  const base = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
+  const call =
+    (method: Method) =>
+    async (
+      path: string,
+      args: {
+        params?: Record<string, unknown>
+        query?: Record<string, unknown>
+        body?: unknown
+        headers?: HeadersInit
+        signal?: AbortSignal
+      } = {},
+    ) => {
+      const headers = new Headers(options.headers)
+      for (const [k, v] of new Headers(args.headers)) headers.set(k, v)
+      headers.set('accept', 'application/json')
+      const init: RequestInit = { method: method.toUpperCase(), headers }
+      if (args.signal) init.signal = args.signal
+      if (args.body !== undefined) {
+        headers.set('content-type', 'application/json')
+        init.body = JSON.stringify(args.body)
+      }
+      const res = await f(buildUrl(base, path, args.params, args.query), init)
+      const type = res.headers.get('content-type') ?? ''
+      const data = type.includes('json') ? await res.json() : await res.text()
+      if (!res.ok) throw new ApiError(res.status, typeof data === 'object' ? data : null, res)
+      return data
+    }
+  return {
+    get: call('get'),
+    post: call('post'),
+    put: call('put'),
+    patch: call('patch'),
+    delete: call('delete'),
+  } as unknown as Client<P>
+}

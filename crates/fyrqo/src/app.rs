@@ -1,0 +1,1299 @@
+//! The app: routes, layouts, loaders, actions, endpoints, hooks, error pages, ISR. A port of
+//! `@fyrqo/server` `createHandler`, answering the same requests with the same responses.
+
+use crate::cache::{CacheEntry, CacheStore, MemoryCache, cache_key};
+use crate::cors::{is_preflight, preflight, with_cors};
+use crate::defaults as d;
+use crate::html::{SWAP_SCRIPT, escape, etag, not_modified, tag};
+use crate::js::Value;
+use crate::options::{AppOptions, ClientManifest, Css};
+use crate::render::{IslandUse, Render};
+use crate::response::{Buffered, html, json_status, redirect, text};
+use crate::router::{Matcher, Params, PrefixMatcher};
+use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
+use bytes::Bytes;
+use futures_util::future::{FutureExt, Shared};
+use futures_util::stream::{FuturesUnordered, StreamExt};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use indexmap::IndexMap;
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+
+macro_rules! shared_fn {
+    ($(#[$m:meta])* $name:ident = $($sig:tt)*) => {
+        $(#[$m])*
+        #[cfg(not(target_arch = "wasm32"))]
+        pub type $name = Arc<dyn $($sig)* + Send + Sync>;
+        $(#[$m])*
+        #[cfg(target_arch = "wasm32")]
+        pub type $name = Arc<dyn $($sig)*>;
+    };
+}
+
+shared_fn!(/// A loader or action: `(ctx) -> data`.
+    LoadFn = Fn(Arc<Ctx>) -> BoxFuture<'static, Result<Value>>);
+shared_fn!(/// A component render: `(render, props) -> HTML`.
+    RenderFn = Fn(Render, Value) -> BoxFuture<'static, Result<Value>>);
+shared_fn!(/// `head` export: `({ params, url, data }) -> { title, description, meta, links }`.
+    HeadFn = Fn(&Value) -> Value);
+shared_fn!(/// An endpoint method handler.
+    HandlerFn = Fn(Arc<Ctx>) -> BoxFuture<'static, Result<Response>>);
+shared_fn!(/// `handle` from hooks: call `next.resolve(ctx)` to continue.
+    HookFn = Fn(Arc<Ctx>, Next) -> BoxFuture<'static, Result<Response>>);
+
+/// A `+page`.
+#[derive(Clone)]
+pub struct PageModule {
+    pub render: RenderFn,
+    pub load: Option<LoadFn>,
+    pub action: Option<LoadFn>,
+    pub head: Option<HeadFn>,
+    /// `export const ssr = false`: a client-only page.
+    pub ssr: bool,
+    pub revalidate: Option<f64>,
+    pub cache: Option<String>,
+    pub prerender: bool,
+    /// Island id/name for a client-only page.
+    pub client: Option<(String, String)>,
+}
+
+impl PageModule {
+    pub fn new(render: RenderFn) -> PageModule {
+        PageModule {
+            render,
+            load: None,
+            action: None,
+            head: None,
+            ssr: true,
+            revalidate: None,
+            cache: None,
+            prerender: false,
+            client: None,
+        }
+    }
+}
+
+/// A `+layout`.
+#[derive(Clone)]
+pub struct LayoutModule {
+    pub render: RenderFn,
+    pub load: Option<LoadFn>,
+    pub head: Option<HeadFn>,
+}
+
+/// An error page (`+error` / `+404`) with its layouts.
+#[derive(Clone)]
+pub struct Boundary {
+    pub page: PageModule,
+    pub layouts: Vec<Arc<LayoutModule>>,
+}
+
+/// A `+server` file: handlers by method.
+#[derive(Clone, Default)]
+pub struct EndpointModule {
+    pub handlers: IndexMap<String, HandlerFn>,
+}
+
+/// One route.
+#[derive(Clone)]
+pub struct Route {
+    pub id: String,
+    pub pattern: String,
+    pub page: Option<PageModule>,
+    pub layouts: Vec<Arc<LayoutModule>>,
+    pub loading: Option<RenderFn>,
+    pub error: Option<Arc<Boundary>>,
+    pub not_found: Option<Arc<Boundary>>,
+    pub endpoint: Option<EndpointModule>,
+}
+
+impl Route {
+    pub fn new(pattern: &str) -> Route {
+        Route {
+            id: pattern.to_string(),
+            pattern: pattern.to_string(),
+            page: None,
+            layouts: Vec::new(),
+            loading: None,
+            error: None,
+            not_found: None,
+            endpoint: None,
+        }
+    }
+}
+
+/// Error pages for URLs that match no route, by folder.
+#[derive(Clone)]
+pub struct Fallback {
+    pub pattern: String,
+    pub error: Option<Arc<Boundary>>,
+    pub not_found: Option<Arc<Boundary>>,
+}
+
+/// Continues a request past `handle` in hooks.
+pub struct Next {
+    app: Arc<Inner>,
+}
+
+impl Next {
+    pub async fn resolve(&self, ctx: Arc<Ctx>) -> Response {
+        self.app.dispatch(ctx).await
+    }
+}
+
+/// Head data collected from layouts and the page.
+#[derive(Clone, Debug, Default)]
+pub struct HeadData {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub meta: Vec<Vec<(String, String)>>,
+    pub links: Vec<Vec<(String, String)>>,
+}
+
+impl HeadData {
+    fn merge(&mut self, h: &Value) {
+        if !matches!(h, Value::Object(_)) {
+            return;
+        }
+        let title = h.get("title");
+        if !matches!(title, Value::Undefined) {
+            self.title = Some(title.to_js_string());
+        }
+        let desc = h.get("description");
+        if !matches!(desc, Value::Undefined) {
+            self.description = Some(desc.to_js_string());
+        }
+        let attrs = |v: &Value| v.entries().into_iter().map(|(k, v)| (k, v.to_js_string())).collect::<Vec<_>>();
+        self.meta.extend(h.get("meta").items().iter().map(attrs));
+        self.links.extend(h.get("links").items().iter().map(attrs));
+    }
+}
+
+struct Inner {
+    matcher: Matcher<Arc<Route>>,
+    hooks: Option<HookFn>,
+    fallbacks: Vec<(PrefixMatcher, Fallback)>,
+    not_found: Option<PageModule>,
+    manifest: Arc<ClientManifest>,
+    options: AppOptions,
+    trusted: Vec<String>,
+    store: Arc<dyn CacheStore>,
+    kv: Arc<dyn crate::data::KvStore>,
+    db: Option<Arc<dyn crate::data::Database>>,
+    /// `route()` input schemas by `"METHOD /pattern"`.
+    operations: HashMap<String, crate::schema::Operation>,
+    /// `src/channels/<name>.ts`, by name.
+    channels: HashMap<String, Arc<crate::realtime::Channel>>,
+    regenerating: Mutex<HashMap<String, Shared<BoxFuture<'static, Option<CacheEntry>>>>>,
+}
+
+/// A Fyrqo app: a WinterTC-style fetch handler (`app.fetch(request, platform)`).
+#[derive(Clone)]
+pub struct App {
+    inner: Arc<Inner>,
+}
+
+/// Builds an [`App`].
+#[derive(Default)]
+pub struct AppBuilder {
+    routes: Vec<Route>,
+    hooks: Option<HookFn>,
+    fallbacks: Vec<Fallback>,
+    not_found: Option<PageModule>,
+    manifest: ClientManifest,
+    options: AppOptions,
+    store: Option<Arc<dyn CacheStore>>,
+    kv: Option<Arc<dyn crate::data::KvStore>>,
+    db: Option<Arc<dyn crate::data::Database>>,
+    operations: HashMap<String, crate::schema::Operation>,
+    channels: Vec<crate::realtime::Channel>,
+    channel_schemas: HashMap<String, crate::realtime::ContractSchemas>,
+}
+
+/// Wraps a typed loader/action into a [`LoadFn`].
+pub fn data_fn<F, Fut, T>(f: F) -> LoadFn
+where
+    F: Fn(Arc<Ctx>) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+    Fut: Future<Output = Result<T>> + MaybeSend + 'static,
+    T: serde::Serialize + 'static,
+{
+    let f = Arc::new(f);
+    Arc::new(move |ctx| {
+        let f = f.clone();
+        Box::pin(async move { f(ctx).await.map(|t| to_value(&t)) })
+    })
+}
+
+/// A [`RenderFn`] from an async render function (what the TSX compiler generates).
+pub fn render_fn<F, Fut>(f: F) -> RenderFn
+where
+    F: Fn(Render, Value) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+    Fut: Future<Output = Result<Value>> + MaybeSend + 'static,
+{
+    Arc::new(move |r, p| Box::pin(f(r, p)))
+}
+
+/// A [`LoadFn`] from an async loader or action returning a JS value.
+pub fn load_fn<F, Fut>(f: F) -> LoadFn
+where
+    F: Fn(Arc<Ctx>) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+    Fut: Future<Output = Result<Value>> + MaybeSend + 'static,
+{
+    Arc::new(move |ctx| Box::pin(f(ctx)))
+}
+
+/// A [`HandlerFn`] from an async endpoint handler.
+pub fn handler_fn<F, Fut>(f: F) -> HandlerFn
+where
+    F: Fn(Arc<Ctx>) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+    Fut: Future<Output = Result<Response>> + MaybeSend + 'static,
+{
+    Arc::new(move |ctx| Box::pin(f(ctx)))
+}
+
+/// A [`HookFn`] from an async `handle`.
+pub fn hook_fn<F, Fut>(f: F) -> HookFn
+where
+    F: Fn(Arc<Ctx>, Next) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+    Fut: Future<Output = Result<Response>> + MaybeSend + 'static,
+{
+    Arc::new(move |ctx, next| Box::pin(f(ctx, next)))
+}
+
+/// A [`HeadFn`] from a `head` export (a function of `{ params, url, data }`, or a constant).
+pub fn head_fn<F>(f: F) -> HeadFn
+where
+    F: Fn(Value) -> Result<Value> + MaybeSend + crate::MaybeSync + 'static,
+{
+    Arc::new(move |v| f(v.clone()).unwrap_or_default())
+}
+
+fn boxed<F, Fut, T>(f: F) -> impl Fn(Arc<Ctx>) -> BoxFuture<'static, Result<T>>
+where
+    F: Fn(Arc<Ctx>) -> Fut + 'static,
+    Fut: Future<Output = Result<T>> + MaybeSend + 'static,
+{
+    move |ctx| Box::pin(f(ctx))
+}
+
+impl AppBuilder {
+    fn route_mut(&mut self, pattern: &str) -> &mut Route {
+        if let Some(i) = self.routes.iter().position(|r| r.pattern == pattern) {
+            return &mut self.routes[i];
+        }
+        self.routes.push(Route::new(pattern));
+        self.routes.last_mut().expect("just pushed")
+    }
+
+    /// Adds (or replaces) a whole route, e.g. one the TSX compiler generated.
+    pub fn route(mut self, route: Route) -> Self {
+        self.routes.retain(|r| r.pattern != route.pattern);
+        self.routes.push(route);
+        self
+    }
+
+    /// An API handler: `.api(Method::GET, "/api/users/[id]", get_user)`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn api<F, Fut>(mut self, method: Method, pattern: &str, f: F) -> Self
+    where
+        F: Fn(Arc<Ctx>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Response>> + Send + 'static,
+    {
+        let r = self.route_mut(pattern);
+        r.endpoint.get_or_insert_with(EndpointModule::default).handlers.insert(method.to_string(), Arc::new(boxed(f)));
+        self
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub fn api<F, Fut>(mut self, method: Method, pattern: &str, f: F) -> Self
+    where
+        F: Fn(Arc<Ctx>) -> Fut + 'static,
+        Fut: Future<Output = Result<Response>> + 'static,
+    {
+        let r = self.route_mut(pattern);
+        r.endpoint.get_or_insert_with(EndpointModule::default).handlers.insert(method.to_string(), Arc::new(boxed(f)));
+        self
+    }
+
+    /// The loader of a page route (returns any `Serialize` data, available as `data` in TSX).
+    pub fn loader<F, Fut, T>(mut self, pattern: &str, f: F) -> Self
+    where
+        F: Fn(Arc<Ctx>) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+        Fut: Future<Output = Result<T>> + MaybeSend + 'static,
+        T: serde::Serialize + 'static,
+    {
+        let load = data_fn(f);
+        if let Some(page) = self.route_mut(pattern).page.as_mut() {
+            page.load = Some(load);
+        }
+        self
+    }
+
+    /// The action of a page route (form posts).
+    pub fn action<F, Fut, T>(mut self, pattern: &str, f: F) -> Self
+    where
+        F: Fn(Arc<Ctx>) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+        Fut: Future<Output = Result<T>> + MaybeSend + 'static,
+        T: serde::Serialize + 'static,
+    {
+        let action = data_fn(f);
+        if let Some(page) = self.route_mut(pattern).page.as_mut() {
+            page.action = Some(action);
+        }
+        self
+    }
+
+    /// `handle` (hooks): runs for every request.
+    pub fn hooks(mut self, f: HookFn) -> Self {
+        self.hooks = Some(f);
+        self
+    }
+    pub fn fallback(mut self, f: Fallback) -> Self {
+        self.fallbacks.push(f);
+        self
+    }
+    pub fn not_found(mut self, page: PageModule) -> Self {
+        self.not_found = Some(page);
+        self
+    }
+    pub fn manifest(mut self, m: ClientManifest) -> Self {
+        self.manifest = m;
+        self
+    }
+    pub fn options(mut self, o: AppOptions) -> Self {
+        self.options = o;
+        self
+    }
+    /// Where ISR pages are cached. Default: in memory.
+    pub fn cache(mut self, store: Arc<dyn CacheStore>) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// The store behind `ctx.kv` (default: in memory).
+    pub fn kv(mut self, kv: Arc<dyn crate::data::KvStore>) -> Self {
+        self.kv = Some(kv);
+        self
+    }
+
+    /// The database behind `ctx.db`.
+    pub fn db(mut self, db: Arc<dyn crate::data::Database>) -> Self {
+        self.db = Some(db);
+        self
+    }
+
+    /// A realtime channel (`src/channels/<name>.ts`), served at `/_fyrqo/ch/<name>`.
+    pub fn channel(mut self, channel: crate::realtime::Channel) -> Self {
+        self.channels.push(channel);
+        self
+    }
+
+    /// Channel contracts (`channels.json`): incoming messages are validated against them.
+    pub fn channel_schemas(mut self, schemas: HashMap<String, crate::realtime::ContractSchemas>) -> Self {
+        self.channel_schemas = schemas;
+        self
+    }
+
+    /// Input schemas for `route()` endpoints (`operations.json`): validated before the handler.
+    pub fn operations(mut self, operations: HashMap<String, crate::schema::Operation>) -> Self {
+        self.operations = operations;
+        self
+    }
+
+    pub fn build(self) -> std::result::Result<App, String> {
+        if let Some(c) = self.options.cors_options() {
+            c.check()?;
+        }
+        let mut trusted = self.options.trusted_origins.clone();
+        if let Some(c) = self.options.cors_options() {
+            trusted.extend(c.origins.iter().filter(|o| *o != "*").cloned());
+        }
+        let max = self
+            .options
+            .isr
+            .as_ref()
+            .and_then(|i| i.max_entries)
+            .map_or(usize::try_from(d::ISR_MAX_ENTRIES).unwrap_or(500), |n| usize::try_from(n).unwrap_or(usize::MAX));
+        // Deepest folder first, like the TS build's fallbacks.
+        let mut fallbacks = self.fallbacks;
+        fallbacks.sort_by_key(|f| std::cmp::Reverse(f.pattern.split('/').filter(|s| !s.is_empty()).count()));
+        Ok(App {
+            inner: Arc::new(Inner {
+                matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),
+                hooks: self.hooks,
+                fallbacks: fallbacks.into_iter().map(|f| (PrefixMatcher::new(&f.pattern), f)).collect(),
+                not_found: self.not_found,
+                manifest: Arc::new(self.manifest),
+                options: self.options,
+                trusted,
+                store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
+                kv: self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new())),
+                db: self.db,
+                operations: self.operations,
+                channels: {
+                    let mut schemas = self.channel_schemas;
+                    self.channels
+                        .into_iter()
+                        .map(|c| {
+                            let c = match schemas.remove(&c.name) {
+                                Some(s) if c.schemas.is_none() => c.schemas(s),
+                                _ => c,
+                            };
+                            (c.name.clone(), Arc::new(c))
+                        })
+                        .collect()
+                },
+                regenerating: Mutex::new(HashMap::new()),
+            }),
+        })
+    }
+}
+
+const SECURITY_HEADERS: [(&str, &str); 2] =
+    [("x-content-type-options", "nosniff"), ("referrer-policy", "strict-origin-when-cross-origin")];
+const ENDPOINT_METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+fn header_str<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    h.get(name).and_then(|v| v.to_str().ok())
+}
+
+fn set_header(h: &mut HeaderMap, name: &str, value: &str) {
+    if let (Ok(k), Ok(v)) = (HeaderName::try_from(name), HeaderValue::from_str(value)) {
+        h.insert(k, v);
+    }
+}
+
+fn wants_html(h: &HeaderMap) -> bool {
+    header_str(h, "accept").unwrap_or("").contains("text/html")
+}
+
+fn is_form(method: &Method, h: &HeaderMap) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return false;
+    }
+    let t = header_str(h, "content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    t.is_empty() || t == "application/x-www-form-urlencoded" || t == "multipart/form-data" || t == "text/plain"
+}
+
+fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
+    if let Some(origin) = ctx.header("origin") {
+        return origin != ctx.url.origin() && !trusted.iter().any(|t| t == origin);
+    }
+    ctx.header("sec-fetch-site") == Some("cross-site")
+}
+
+fn with_status(mut r: Response, status: u16) -> Response {
+    *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    r
+}
+
+/// Copies headers set during the request (cookies...) onto an early response.
+fn with_headers(mut r: Response, set: &HeaderMap) -> Response {
+    for (k, v) in set {
+        if *k == header::SET_COOKIE || !r.headers().contains_key(k) {
+            r.headers_mut().append(k.clone(), v.clone());
+        }
+    }
+    r
+}
+
+fn html_response(body: String, status: u16, mut headers: HeaderMap) -> Response {
+    let mut r = html(body, status);
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    for (k, v) in SECURITY_HEADERS {
+        if !headers.contains_key(k) {
+            set_header(&mut headers, k, v);
+        }
+    }
+    *r.headers_mut() = headers;
+    r
+}
+
+fn plain_error(status: u16, message: &str, headers: HeaderMap) -> Response {
+    html_response(
+        format!(
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{status}</title></head><body><h1>{status}</h1><p>{}</p></body></html>",
+            escape(message)
+        ),
+        status,
+        headers,
+    )
+}
+
+fn loader_script(m: &ClientManifest, is_async: bool) -> String {
+    format!(
+        "<script type=\"module\"{}>{}</script>",
+        if is_async { " async" } else { "" },
+        replace_ci(&m.loader, "</script", "<\\/script")
+    )
+}
+
+fn replace_ci(s: &str, needle: &str, with: &str) -> String {
+    let lower = s.to_ascii_lowercase();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while let Some(at) = lower[i..].find(needle) {
+        out.push_str(&s[i..i + at]);
+        out.push_str(with);
+        i += at + needle.len();
+    }
+    out.push_str(&s[i..]);
+    out
+}
+
+fn document_start(
+    o: &AppOptions,
+    m: &ClientManifest,
+    head: &HeadData,
+    islands: &[IslandUse],
+    streaming: bool,
+) -> String {
+    let nav = o.client_navigation();
+    let mut h = String::from(
+        "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+    );
+    h.push_str(&format!("<title>{}</title>", escape(head.title.as_deref().unwrap_or(""))));
+    if let Some(desc) = head.description.as_deref().filter(|s| !s.is_empty()) {
+        h.push_str(&tag("meta", &[("name", "description"), ("content", desc)]));
+    }
+    fn attrs(a: &[(String, String)]) -> Vec<(&str, &str)> {
+        a.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
+    }
+    for m in &head.meta {
+        h.push_str(&tag("meta", &attrs(m)));
+    }
+    for l in &head.links {
+        h.push_str(&tag("link", &attrs(l)));
+    }
+    let mut style =
+        if o.view_transitions == Some(false) { String::new() } else { "@view-transition{navigation:auto}".into() };
+    if !islands.is_empty() || nav.is_some() || streaming {
+        style.push_str("fyrqo-island{display:contents}");
+    }
+    if nav.is_some() {
+        style.push_str("fyrqo-outlet{display:contents}");
+    }
+    if streaming {
+        style.push_str("fyrqo-suspense{display:contents}");
+    }
+    if let Some(Css::Inline { inline }) = &m.css {
+        style.push_str(inline);
+    }
+    if !style.is_empty() {
+        h.push_str(&format!("<style>{}</style>", replace_ci(&style, "</style", "<\\/style")));
+    }
+    for href in &m.fonts {
+        h.push_str(&tag(
+            "link",
+            &[("rel", "preload"), ("href", href), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "")],
+        ));
+    }
+    if let Some(Css::Href { href }) = &m.css {
+        h.push_str(&tag("link", &[("rel", "stylesheet"), ("href", href)]));
+    }
+    let mut preload: Vec<&str> = Vec::new();
+    for i in islands.iter().filter(|i| i.strategy == "load") {
+        if !preload.contains(&i.url.as_str()) {
+            preload.push(&i.url);
+        }
+    }
+    for href in preload {
+        h.push_str(&tag("link", &[("rel", "modulepreload"), ("href", href)]));
+    }
+    if let (Some(nav), Some(router)) = (&nav, &m.router) {
+        let mut settings: Vec<(String, Value)> = nav.entries().into_iter().filter(|(k, _)| k != "mode").collect();
+        settings.retain(|(k, _)| k != "build" && k != "loading");
+        settings.push(("build".into(), Value::str(m.build.clone().unwrap_or_default())));
+        if let Some(l) = &m.loading {
+            settings.push(("loading".into(), Value::str(l.as_str())));
+        }
+        let content = Value::object(settings).to_json().unwrap_or_default();
+        h.push_str(&tag("meta", &[("name", "fyrqo-nav"), ("content", &content)]));
+        h.push_str(&format!("<script type=\"module\" src=\"{}\"></script>", escape(router)));
+    }
+    let prerender_off = o.prerender.as_ref().is_some_and(crate::spec::Toggle::is_off);
+    if !prerender_off && !o.dev && nav.is_none() {
+        let eagerness =
+            o.prerender.as_ref().and_then(crate::spec::Toggle::on).map_or(d::SPECULATION_EAGERNESS, |p| p.as_str());
+        h.push_str(&format!(
+            "<script type=\"speculationrules\">{{\"prerender\":[{{\"where\":{{\"and\":[{{\"href_matches\":\"/*\"}},{{\"not\":{{\"selector_matches\":\"[data-no-prerender]\"}}}}]}},\"eagerness\":{}}}]}}</script>",
+            Value::str(eagerness).to_json().unwrap_or_default()
+        ));
+    }
+    if let Some(extra) = &o.head {
+        h.push_str(extra);
+    }
+    format!(
+        "<!doctype html><html lang=\"{}\"><head>{h}</head><body>{}",
+        escape(o.lang.as_deref().unwrap_or(d::LANG)),
+        if streaming { SWAP_SCRIPT } else { "" }
+    )
+}
+
+impl App {
+    /// The `realtime` app options.
+    pub fn realtime_options(&self) -> Option<&crate::realtime::RealtimeOptions> {
+        self.inner.options.realtime.as_ref()
+    }
+
+    /// A realtime channel by name (`src/channels/<name>.ts`), for in-process transports.
+    pub fn channel(&self, name: &str) -> Option<Arc<crate::realtime::Channel>> {
+        self.inner.channels.get(name).cloned()
+    }
+
+    pub fn builder() -> AppBuilder {
+        AppBuilder::default()
+    }
+
+    /// Handles one request (the WinterTC `fetch`).
+    pub async fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
+        let inner = self.inner.clone();
+        let (parts, body) = request.into_parts();
+        let cors = inner.options.cors_options().cloned();
+        if let Some(c) = &cors
+            && is_preflight(&parts.method, &parts.headers)
+        {
+            return preflight(&parts.headers, c);
+        }
+        let scheme = parts.uri.scheme_str().unwrap_or("http").to_string();
+        let host = parts
+            .uri
+            .authority()
+            .map(|a| a.as_str().to_string())
+            .or_else(|| header_str(&parts.headers, "host").map(str::to_string))
+            .unwrap_or_else(|| "localhost".into());
+        let target = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
+        let url = Url::new(&scheme, &host, &target);
+        let method = parts.method.clone();
+        let req_headers = parts.headers.clone();
+        crate::platform::set_current(platform.clone());
+        let mut ctx = Ctx::new(parts, url, body, platform);
+        ctx.store = Some(inner.store.clone());
+        ctx.kv = Some(inner.kv.clone());
+        ctx.db = inner.db.clone();
+        let ctx = Arc::new(ctx);
+        let response = inner.finish(&method, &req_headers, inner.handle(ctx).await);
+        match &cors {
+            Some(c) => with_cors(&req_headers, response, c),
+            None => response,
+        }
+    }
+
+    /// Renders a URL to complete HTML (for prerendering / SSG), with the status.
+    pub async fn render_static(&self, url: &str, platform: Arc<dyn Platform>) -> (u16, Response) {
+        let req = http::Request::builder()
+            .uri(url)
+            .header("accept", "text/html")
+            .header("x-fyrqo-prerender", "1")
+            .body(Body::Empty)
+            .unwrap_or_default();
+        let r = self.fetch(req, platform).await;
+        (r.status().as_u16(), r)
+    }
+}
+
+impl Inner {
+    fn dev(&self) -> bool {
+        self.options.dev
+    }
+
+    fn mode(&self, platform: &dyn Platform) -> &'static str {
+        match platform.env(d::ENV_MODE).as_deref() {
+            Some("app") => return "app",
+            Some("api") => return "api",
+            Some(other) => eprintln!("[fyrqo] ignoring {}=\"{other}\" (expected app or api)", d::ENV_MODE),
+            None => {}
+        }
+        match self.options.mode {
+            Some(m) => m.as_str(),
+            None => "app",
+        }
+    }
+
+    /// ETag + 304 for buffered GET/HEAD responses, and no body for HEAD.
+    fn finish(&self, method: &Method, req: &HeaderMap, mut r: Response) -> Response {
+        if *method != Method::GET && *method != Method::HEAD {
+            return r;
+        }
+        let tagged = r.extensions().get::<Buffered>().is_some()
+            && r.status() == StatusCode::OK
+            && !r.headers().contains_key(header::ETAG)
+            && !header_str(r.headers(), "cache-control").is_some_and(|c| c.contains("no-store"));
+        if tagged && let Body::Full(bytes) = r.body() {
+            let tag_value = etag(&String::from_utf8_lossy(bytes));
+            set_header(r.headers_mut(), "etag", &tag_value);
+            if not_modified(header_str(req, "if-none-match"), &tag_value) {
+                let mut headers = r.headers().clone();
+                headers.remove(header::CONTENT_LENGTH);
+                let mut out = with_status(http::Response::new(Body::Empty), 304);
+                *out.headers_mut() = headers;
+                return out;
+            }
+        }
+        if *method == Method::HEAD && !r.body().is_empty() {
+            *r.body_mut() = Body::Empty;
+        }
+        r
+    }
+
+    async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
+        let p = &ctx.url.pathname;
+        if p.len() > 1 && p.ends_with('/') {
+            let mut url = ctx.url.clone();
+            url.pathname = p.trim_end_matches('/').to_string();
+            if url.pathname.is_empty() {
+                url.pathname = "/".into();
+            }
+            return redirect(&url.href(), 308);
+        }
+        let Some(hook) = self.hooks.clone() else { return self.dispatch(ctx).await };
+        match hook(ctx.clone(), Next { app: self.clone() }).await {
+            Ok(r) => r,
+            Err(e) => self.from_thrown(e, &ctx, None).await,
+        }
+    }
+
+    async fn dispatch(self: &Arc<Self>, base: Arc<Ctx>) -> Response {
+        if let Some(name) = base.url.pathname.strip_prefix(d::CHANNEL_PREFIX) {
+            let name = crate::router::decode_uri_component(name).unwrap_or_else(|_| name.to_string());
+            if let Some(channel) = self.channels.get(&name).cloned() {
+                // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
+                if cross_site(&base, &self.trusted) {
+                    return text("Cross-site channel connection", 403);
+                }
+                let can_upgrade = base.platform.can_upgrade();
+                return crate::realtime::serve(&channel, &base, self.options.realtime.as_ref(), can_upgrade).await;
+            }
+        }
+        if (base.method == Method::GET || base.method == Method::HEAD)
+            && let Some(b) = self.options.builtins.iter().find(|b| b.path == base.url.pathname)
+        {
+            let mut r = Response::new(Body::from(b.body.clone()));
+            set_header(r.headers_mut(), "content-type", &b.r#type);
+            set_header(r.headers_mut(), "cache-control", "no-cache");
+            return with_headers(r, &Self::out_headers(&base));
+        }
+        let api = self.mode(&*base.platform) == "api";
+        let found = match self.matcher.find(&base.url.pathname) {
+            Ok(f) => f,
+            Err(_) => return self.from_thrown(crate::error(400, "Malformed URL"), &base, None).await,
+        };
+        let Some((route, params)) = found.filter(|(r, _)| !api || r.endpoint.is_some()) else {
+            return self.from_thrown(crate::not_found(), &base, None).await;
+        };
+        let route = route.clone();
+        let ctx = base.with_params(params);
+        match self.serve_route(&route, &ctx, api).await {
+            Ok(r) => r,
+            Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
+        }
+    }
+
+    async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, api: bool) -> Result<Response> {
+        let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
+        let wants_page = !api && route.page.is_some() && get && wants_html(&ctx.headers);
+        if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
+            if is_form(&ctx.method, &ctx.headers) && cross_site(ctx, &self.trusted) {
+                return Ok(text("Cross-site form submission", 403));
+            }
+            let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
+            if let Some(f) = endpoint.handlers.get(&method) {
+                if let Some(op) = self.operations.get(&format!("{method} {}", route.pattern)) {
+                    let (input, issues) = crate::schema::read_input(op, ctx).await;
+                    if !issues.is_empty() {
+                        return Ok(crate::schema::invalid(&issues));
+                    }
+                    let _ = ctx.input.set(input);
+                }
+                return f(ctx.clone()).await;
+            }
+            let allow: Vec<&str> =
+                ENDPOINT_METHODS.iter().copied().filter(|m| endpoint.handlers.contains_key(*m)).collect();
+            let mut r = text("Method Not Allowed", 405);
+            set_header(r.headers_mut(), "allow", &allow.join(", "));
+            return Ok(r);
+        }
+        if let Some(page) = &route.page {
+            if let Some(seconds) =
+                page.revalidate.filter(|_| !self.dev() && get && ctx.header("x-fyrqo-prerender") != Some("1"))
+            {
+                return self.from_cache(route, ctx, seconds).await;
+            }
+            return self.render_page(route, ctx, HeaderMap::new()).await;
+        }
+        Ok(text("Method Not Allowed", 405))
+    }
+
+    fn out_headers(ctx: &Ctx) -> HeaderMap {
+        ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default()
+    }
+
+    async fn render_page(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, _h: HeaderMap) -> Result<Response> {
+        let page = route.page.as_ref().ok_or_else(crate::not_found)?;
+        let mut form = Value::Undefined;
+        if ctx.method != Method::GET && ctx.method != Method::HEAD {
+            let Some(action) = &page.action else {
+                let mut r = text("Method Not Allowed", 405);
+                set_header(r.headers_mut(), "allow", "GET, HEAD");
+                return Ok(r);
+            };
+            if cross_site(ctx, &self.trusted) {
+                return Ok(text("Cross-site form submission", 403));
+            }
+            form = action(ctx.clone()).await?;
+        }
+        let loading = route.loading.clone();
+        let p = page.clone();
+        let base = Value::object([("params", ctx.to_value().get("params")), ("url", ctx.to_value().get("url"))]);
+        let base2 = base.clone();
+        let view = move |r: Render, data: Value| -> BoxFuture<'static, Result<Value>> {
+            let props = Value::object([
+                ("params", base2.get("params")),
+                ("url", base2.get("url")),
+                ("data", data),
+                ("form", form.clone()),
+            ]);
+            let p = p.clone();
+            let loading = loading.clone();
+            Box::pin(async move {
+                if !p.ssr {
+                    let (id, name) = p.client.clone().unwrap_or_default();
+                    let fb: Option<BoxFuture<'static, Result<Value>>> =
+                        loading.clone().map(|l| l(r.clone(), Value::object(Vec::<(String, Value)>::new())));
+                    let mut only = props.entries();
+                    only.push(("client:only".into(), Value::Bool(true)));
+                    let render = p.render.clone();
+                    return r.island(&id, &name, Value::object(only), move |r2| render(r2, Value::Undefined), fb).await;
+                }
+                match loading {
+                    Some(l) => {
+                        let render = p.render.clone();
+                        r.suspense(
+                            move |r2| render(r2, props),
+                            move |r3| l(r3, Value::object(Vec::<(String, Value)>::new())),
+                        )
+                        .await
+                    }
+                    None => (p.render)(r, props).await,
+                }
+            })
+        };
+        let leaf_load = page.load.clone();
+        let ctx2 = ctx.clone();
+        let mut response = self
+            .render_tree(
+                page.head.clone(),
+                &route.layouts,
+                ctx,
+                200,
+                move || match leaf_load {
+                    Some(f) => f(ctx2),
+                    None => Box::pin(async { Ok(Value::Undefined) }),
+                },
+                view,
+            )
+            .await?;
+        if !response.headers().contains_key(header::CACHE_CONTROL) {
+            set_header(response.headers_mut(), "cache-control", page.cache.as_deref().unwrap_or(d::CACHE_PAGE));
+        }
+        let _ = base;
+        Ok(response)
+    }
+
+    /// Runs layout loaders and the leaf's in parallel, then renders the document.
+    async fn render_tree<L, V>(
+        self: &Arc<Self>,
+        leaf_head: Option<HeadFn>,
+        layouts: &[Arc<LayoutModule>],
+        ctx: &Arc<Ctx>,
+        status: u16,
+        load_leaf: L,
+        view: V,
+    ) -> Result<Response>
+    where
+        L: FnOnce() -> BoxFuture<'static, Result<Value>>,
+        V: FnOnce(Render, Value) -> BoxFuture<'static, Result<Value>>,
+    {
+        let mut loads: Vec<BoxFuture<'static, Result<Value>>> = layouts
+            .iter()
+            .map(|l| match &l.load {
+                Some(f) => f(ctx.clone()),
+                None => Box::pin(async { Ok(Value::Undefined) }) as BoxFuture<'static, Result<Value>>,
+            })
+            .collect();
+        loads.push(load_leaf());
+        let timeout = self.options.render_timeout.unwrap_or(d::RENDER_TIMEOUT);
+        let deadline = ctx.platform.now_ms() + timeout as f64;
+        let results =
+            race(futures_util::future::join_all(loads), ctx.platform.sleep(timeout)).await.ok_or(Error::Timeout)?;
+        let results: Vec<Value> = results.into_iter().collect::<Result<_>>()?;
+        let cv = ctx.to_value();
+        let mut head = HeadData::default();
+        for (i, l) in layouts.iter().enumerate() {
+            if let Some(h) = &l.head {
+                head.merge(&h(&with_data(&cv, &results[i])));
+            }
+        }
+        let leaf_data = results.last().cloned().unwrap_or_default();
+        if let Some(h) = &leaf_head {
+            head.merge(&h(&with_data(&cv, &leaf_data)));
+        }
+        let prerender = ctx.header("x-fyrqo-prerender") == Some("1");
+        let render = Render::new(self.manifest.clone(), self.dev(), !prerender);
+        let outlet = self.options.client_navigation().is_some();
+        let params = cv.get("params");
+        let url = cv.get("url");
+        let mut node = view(render.clone(), leaf_data).await?;
+        if outlet {
+            node = Value::html(format!("<fyrqo-outlet>{}</fyrqo-outlet>", crate::html::esc(&node)));
+        }
+        for (i, layout) in layouts.iter().enumerate().rev() {
+            let props = Value::object([
+                ("params", params.clone()),
+                ("url", url.clone()),
+                ("data", results[i].clone()),
+                ("children", node),
+            ]);
+            node = (layout.render)(render.clone(), props).await?;
+        }
+        let shell = crate::html::esc(&node);
+        let islands = render.islands();
+        let pending = render.take_deferred();
+        let headers = Self::out_headers(ctx);
+        if pending.is_empty() {
+            let tail = if islands.is_empty() { String::new() } else { loader_script(&self.manifest, false) };
+            let doc = format!(
+                "{}{shell}{tail}</body></html>",
+                document_start(&self.options, &self.manifest, &head, &islands, false)
+            );
+            return Ok(html_response(doc, status, headers));
+        }
+        Ok(self.stream_response(
+            &head,
+            shell,
+            &islands,
+            pending,
+            render,
+            status,
+            headers,
+            ctx.platform.clone(),
+            deadline,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stream_response(
+        &self,
+        head: &HeadData,
+        shell: String,
+        islands: &[IslandUse],
+        pending: Vec<(u32, BoxFuture<'static, Result<Value>>)>,
+        render: Render,
+        status: u16,
+        mut headers: HeaderMap,
+        platform: Arc<dyn Platform>,
+        deadline: f64,
+    ) -> Response {
+        let first = format!(
+            "{}{shell}{}",
+            document_start(&self.options, &self.manifest, head, islands, true),
+            loader_script(&self.manifest, true)
+        );
+        let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();
+        let wrap = move |platform: Arc<dyn Platform>,
+                         id: u32,
+                         fut: BoxFuture<'static, Result<Value>>|
+              -> BoxFuture<'static, (u32, Option<String>)> {
+            Box::pin(async move {
+                let left = (deadline - platform.now_ms()).max(0.0);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                match race(fut, platform.sleep(left as u64)).await {
+                    Some(Ok(v)) => (id, Some(crate::html::esc(&v))),
+                    Some(Err(e)) => {
+                        eprintln!("[fyrqo] streamed region {id} failed: {e}");
+                        (id, None)
+                    }
+                    None => (id, None),
+                }
+            })
+        };
+        for (id, fut) in pending {
+            running.push(wrap(platform.clone(), id, fut));
+        }
+        struct S {
+            running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>>,
+            render: Render,
+            platform: Arc<dyn Platform>,
+            first: Option<String>,
+            done: bool,
+        }
+        let state = S { running, render, platform, first: Some(first), done: false };
+        let stream = futures_util::stream::unfold(state, move |mut s| async move {
+            if let Some(f) = s.first.take() {
+                return Some((Ok::<Bytes, crate::body::BoxError>(Bytes::from(f)), s));
+            }
+            if s.done {
+                return None;
+            }
+            loop {
+                let Some((id, html)) = s.running.next().await else {
+                    s.done = true;
+                    return Some((Ok(Bytes::from_static(b"</body></html>")), s));
+                };
+                // A finished region may contain regions of its own: they stream too.
+                for (nid, fut) in s.render.take_deferred() {
+                    s.running.push(wrap(s.platform.clone(), nid, fut));
+                }
+                if let Some(h) = html {
+                    return Some((
+                        Ok(Bytes::from(format!("<template data-fq=\"{id}\">{h}</template><script>$fq({id})</script>"))),
+                        s,
+                    ));
+                }
+            }
+        });
+        set_header(&mut headers, "content-type", "text/html; charset=utf-8");
+        set_header(&mut headers, "x-accel-buffering", "no");
+        for (k, v) in SECURITY_HEADERS {
+            if !headers.contains_key(k) {
+                set_header(&mut headers, k, v);
+            }
+        }
+        let mut r = with_status(http::Response::new(Body::stream(stream)), status);
+        *r.headers_mut() = headers;
+        r
+    }
+
+    fn boundary_for(&self, status: u16, route: Option<&Route>, pathname: &str) -> Option<Arc<Boundary>> {
+        let pick = |e: &Option<Arc<Boundary>>, n: &Option<Arc<Boundary>>| {
+            if status == 404 { n.clone().or_else(|| e.clone()) } else { e.clone() }
+        };
+        if let Some(r) = route {
+            if let Some(b) = pick(&r.error, &r.not_found) {
+                return Some(b);
+            }
+        } else {
+            for (test, f) in &self.fallbacks {
+                if test.test(pathname)
+                    && let Some(b) = pick(&f.error, &f.not_found)
+                {
+                    return Some(b);
+                }
+            }
+        }
+        if status == 404
+            && let Some(p) = &self.not_found
+        {
+            return Some(Arc::new(Boundary { page: p.clone(), layouts: Vec::new() }));
+        }
+        None
+    }
+
+    async fn render_error(
+        self: &Arc<Self>,
+        status: u16,
+        message: &str,
+        ctx: &Arc<Ctx>,
+        route: Option<&Route>,
+        stack: Option<String>,
+    ) -> Response {
+        if let Ok(mut h) = ctx.out_headers.lock() {
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+        let Some(boundary) = self.boundary_for(status, route, &ctx.url.pathname) else {
+            return plain_error(status, message, Self::out_headers(ctx));
+        };
+        let cv = ctx.to_value();
+        let mut props = vec![
+            ("status".to_string(), Value::from(status)),
+            ("message".into(), Value::str(message)),
+            ("params".into(), cv.get("params")),
+            ("url".into(), cv.get("url")),
+        ];
+        if let Some(s) = stack {
+            props.push(("stack".into(), Value::str(s)));
+        }
+        let props = Value::object(props);
+        for layouts in [boundary.layouts.clone(), Vec::new()] {
+            let page = boundary.page.clone();
+            let p1 = props.clone();
+            let p2 = props.clone();
+            let empty = layouts.is_empty();
+            match self
+                .render_tree(
+                    page.head.clone(),
+                    &layouts,
+                    ctx,
+                    status,
+                    move || Box::pin(async move { Ok(p1) }),
+                    move |r, _| (page.render)(r, p2),
+                )
+                .await
+            {
+                Ok(r) => return r,
+                Err(e) => {
+                    eprintln!("[fyrqo] error page failed to render: {e}");
+                    if empty {
+                        break;
+                    }
+                }
+            }
+        }
+        plain_error(status, message, Self::out_headers(ctx))
+    }
+
+    fn from_thrown<'a>(
+        self: &'a Arc<Self>,
+        e: Error,
+        ctx: &'a Arc<Ctx>,
+        route: Option<&'a Route>,
+    ) -> BoxFuture<'a, Response> {
+        Box::pin(async move {
+            let (status, message, known) = match e {
+                Error::Response(r) => return with_headers(r, &Self::out_headers(ctx)),
+                Error::Timeout => (504, "The page took too long to load".to_string(), true),
+                Error::Http { status, message } => (status, message, true),
+                Error::Other(m) => {
+                    eprintln!("[fyrqo] {}: {m}", route.map_or(ctx.url.pathname.as_str(), |r| r.id.as_str()));
+                    (500, if self.dev() { m } else { "Something went wrong".into() }, false)
+                }
+            };
+            if !wants_html(&ctx.headers) || self.mode(&*ctx.platform) == "api" {
+                let body = Value::object([("status", Value::from(status)), ("message", Value::str(message))]);
+                return with_headers(json_status(&body.to_json_value(), status), &Self::out_headers(ctx));
+            }
+            let _ = known;
+            self.render_error(status, &message, ctx, route, None).await
+        })
+    }
+
+    /// Serves a `revalidate` page from the cache: HIT, STALE (and refresh), or MISS.
+    async fn from_cache(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, seconds: f64) -> Result<Response> {
+        let key = cache_key(&ctx.url);
+        let page = route.page.clone().ok_or_else(crate::not_found)?;
+        let swr =
+            self.options.isr.as_ref().and_then(|i| i.stale_while_revalidate).unwrap_or(d::ISR_STALE_WHILE_REVALIDATE);
+        let now = ctx.platform.now_ms();
+        let send = |entry: &CacheEntry, state: &str| -> Response {
+            let mut r = html(entry.body.clone(), entry.status);
+            let headers = r.headers_mut();
+            headers.clear();
+            for (k, v) in &entry.headers {
+                if let (Ok(k), Ok(v)) = (HeaderName::try_from(k.as_str()), HeaderValue::from_str(v)) {
+                    headers.append(k, v);
+                }
+            }
+            set_header(headers, "x-fyrqo-cache", state);
+            #[allow(clippy::cast_possible_truncation)]
+            set_header(headers, "age", &(((now - entry.time) / 1000.0).floor() as i64).to_string());
+            let cc = page.cache.clone().unwrap_or_else(|| {
+                format!(
+                    "public, max-age=0, s-maxage={}, stale-while-revalidate={swr}",
+                    crate::js::number_to_string(seconds)
+                )
+            });
+            set_header(headers, "cache-control", &cc);
+            r
+        };
+        if let Some(entry) = self.store.get(&key).await {
+            if now - entry.time < seconds * 1000.0 {
+                return Ok(send(&entry, "HIT"));
+            }
+            let task = self.regenerate(key.clone(), route.clone(), ctx.clone());
+            ctx.platform.wait_until(Box::pin(async move {
+                let _ = task.await;
+            }));
+            return Ok(send(&entry, "STALE"));
+        }
+        if let Some(fresh) = self.regenerate(key, route.clone(), ctx.clone()).await {
+            return Ok(send(&fresh, "MISS"));
+        }
+        self.render_page(route, ctx, HeaderMap::new()).await
+    }
+
+    /// Renders a page into the cache, once however many requests ask at the same time.
+    fn regenerate(
+        self: &Arc<Self>,
+        key: String,
+        route: Arc<Route>,
+        ctx: Arc<Ctx>,
+    ) -> Shared<BoxFuture<'static, Option<CacheEntry>>> {
+        let mut map = self.regenerating.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(r) = map.get(&key) {
+            return r.clone();
+        }
+        let this = self.clone();
+        let k = key.clone();
+        let fut: BoxFuture<'static, Option<CacheEntry>> = Box::pin(async move {
+            let mut parts = http::Request::new(()).into_parts().0;
+            parts.headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
+            parts.headers.insert("x-fyrqo-prerender", HeaderValue::from_static("1"));
+            let mut fresh = Ctx::new(parts, ctx.url.clone(), Body::Empty, ctx.platform.clone());
+            fresh.store = ctx.store.clone();
+            fresh.kv = ctx.kv.clone();
+            fresh.db = ctx.db.clone();
+            let fresh = Arc::new(fresh).with_params(ctx.params.clone());
+            let res = this.render_page(&route, &fresh, HeaderMap::new()).await;
+            let out = match res {
+                Ok(r) if r.status() == StatusCode::OK && !r.headers().contains_key(header::SET_COOKIE) => {
+                    let headers: Vec<(String, String)> = r
+                        .headers()
+                        .iter()
+                        .filter(|(k, _)| *k != header::CACHE_CONTROL)
+                        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+                        .collect();
+                    let status = r.status().as_u16();
+                    let body = r.into_body().bytes(None).await.ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+                    match body {
+                        Some(body) => {
+                            let entry = CacheEntry { body, status, headers, time: fresh.platform.now_ms() };
+                            this.store.set(&k, entry.clone()).await;
+                            Some(entry)
+                        }
+                        None => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Ok(mut m) = this.regenerating.lock() {
+                m.remove(&k);
+            }
+            out
+        });
+        let shared = fut.shared();
+        map.insert(key, shared.clone());
+        shared
+    }
+}
+
+/// Loader data as a JS value. Values (with deferred parts) are kept as they are.
+fn to_value<T: serde::Serialize + 'static>(t: &T) -> Value {
+    if let Some(v) = (t as &dyn std::any::Any).downcast_ref::<Value>() {
+        return v.clone();
+    }
+    if let Some(m) = (t as &dyn std::any::Any).downcast_ref::<HashMap<&'static str, Value>>() {
+        return Value::object(m.iter().map(|(k, v)| (*k, v.clone())));
+    }
+    Value::from_serde(t)
+}
+
+fn with_data(ctx: &Value, data: &Value) -> Value {
+    let mut entries = ctx.entries();
+    entries.push(("data".into(), data.clone()));
+    Value::object(entries)
+}
+
+/// The first of two futures to finish: `Some(a)` or `None` if `b` (a timer) won.
+async fn race<A: Future, B: Future>(a: A, b: B) -> Option<A::Output> {
+    use futures_util::future::{Either, select};
+    let (a, b) = (std::pin::pin!(a), std::pin::pin!(b));
+    match select(a, b).await {
+        Either::Left((v, _)) => Some(v),
+        Either::Right(_) => None,
+    }
+}
+
+/// Route params, for handlers that build URLs.
+pub fn params_of(ctx: &Ctx) -> &Params {
+    &ctx.params
+}

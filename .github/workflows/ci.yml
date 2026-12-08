@@ -1,0 +1,208 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# `changes` decides which areas a push or PR touches (scripts/affected.ts); every job below runs
+# only for its areas. Workflow edits and unknown files run everything.
+jobs:
+  changes:
+    name: Affected areas
+    runs-on: ubuntu-latest
+    outputs:
+      ts: ${{ steps.areas.outputs.ts }}
+      rust: ${{ steps.areas.outputs.rust }}
+      docs: ${{ steps.areas.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - id: areas
+        run: bun scripts/affected.ts "${{ github.event.pull_request.base.sha || github.event.before }}" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Lint, typecheck, test, size
+    needs: changes
+    if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run typecheck
+      - run: bun scripts/gen-config-docs.ts --check
+      - run: bun run test:coverage
+      - run: bun run size
+
+  e2e:
+    name: Browser and adapter e2e
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run e2e
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
+  runtimes:
+    name: Adapters on real runtimes (Node, Deno, workerd, Vercel Edge, Rust)
+    needs: changes
+    if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: ~/.cache/fyrqo/cargo-target
+      # The Rust Worker build runs wasm-bindgen, which must match the version in Cargo.lock.
+      - run: cargo install wasm-bindgen-cli --locked --version "$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: bun install --frozen-lockfile
+      - run: bun run e2e:runtimes
+
+  rust:
+    name: Rust crates (fmt, clippy, test, wasm32)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build -p fyrqo --target wasm32-unknown-unknown
+      - run: cargo clippy -p fyrqo-worker --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo publish --workspace --dry-run
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      # Spec types (TS, JSON Schema, Rust), Rust defaults and the config docs are generated: no drift.
+      - run: bun run gen:check
+
+  parity:
+    name: TS ↔ Rust byte parity (examples/basic, rust-app, blog)
+    needs: changes
+    if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: ~/.cache/fyrqo/cargo-target
+      - run: bun install --frozen-lockfile
+      - run: bun run e2e:rust
+
+  server:
+    name: Server conformance (Bun, Node, Deno, Rust)
+    needs: changes
+    if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run e2e:server
+
+  examples:
+    name: Build examples
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+        working-directory: examples/basic
+      - run: bun run build
+        working-directory: examples/blog
+
+  lighthouse:
+    name: Lighthouse (examples/basic)
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+        working-directory: examples/basic
+      - uses: treosh/lighthouse-ci-action@v12
+        with:
+          configPath: ./lighthouserc.json
+          uploadArtifacts: true
+          temporaryPublicStorage: true
+
+  # fyrqo.com copies docs/guide at build time: ask the site repo to rebuild when the docs change on
+  # main. Needs a SITE_DISPATCH_TOKEN secret (fine-grained, fyrqo/site, Contents: write); skipped without it.
+  site:
+    name: Rebuild fyrqo.com docs
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+    steps:
+      - if: env.TOKEN != ''
+        run: gh api repos/fyrqo/site/dispatches -f event_type=core-docs
+        env:
+          GH_TOKEN: ${{ env.TOKEN }}

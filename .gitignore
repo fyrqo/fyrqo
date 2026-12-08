@@ -1,0 +1,14 @@
+node_modules
+dist
+.fyrqo
+coverage
+*.log
+.DS_Store
+.env*
+!.env.example
+.vercel
+.netlify
+.wrangler
+
+# Rust
+target

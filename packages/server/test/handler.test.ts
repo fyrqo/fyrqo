@@ -1,0 +1,184 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { compile } from '@fyrqo/compiler'
+import type { JSX } from '@fyrqo/core'
+import type { LayoutModule, PageModule } from '@fyrqo/router'
+import type { App } from '../src/index.ts'
+import { createHandler, error, json, redirect } from '../src/index.ts'
+import { c, esc, raw, SSRNode, ssrAttr, ssrSpread } from '../src/runtime.ts'
+
+let seq = 0
+const out = join(import.meta.dir, '.compiled')
+afterAll(() => rmSync(out, { recursive: true, force: true }))
+
+async function load<T>(source: string, id = 'src/test.tsx'): Promise<T> {
+  const { code } = compile(source, 'test.tsx', { mode: 'ssr', id })
+  const file = join(out, `m${seq++}.ts`)
+  await Bun.write(file, code)
+  return import(file) as Promise<T>
+}
+
+const manifest = {
+  islands: { 'src/counter.tsx': '/_fyrqo/counter-abc.js' },
+  loader: 'LOADER()',
+  css: { inline: 'body{margin:0}' },
+}
+const get = (path: string, init?: RequestInit): Request =>
+  new Request(`http://localhost${path}`, { headers: { accept: 'text/html' }, ...init })
+
+describe('ssr runtime', () => {
+  test('escapes values and attributes', () => {
+    expect(esc(['<a>', 1, null, false, () => '&'])).toBe('&lt;a&gt;1&amp;')
+    expect(ssrAttr('class', { a: true, b: false })).toBe(' class="a"')
+    expect(ssrAttr('style', { marginTop: '1px', color: null })).toBe(' style="margin-top:1px"')
+    expect(ssrAttr('title', '"q"')).toBe(' title="&quot;q&quot;"')
+    expect(ssrAttr('hidden', true)).toBe(' hidden')
+    expect(ssrAttr('hidden', false)).toBe('')
+    expect(ssrSpread({ id: 'x', onClick: () => {}, children: 'c', className: 'k' })).toBe(
+      ' id="x" class="k"',
+    )
+    expect(raw('<b>')).toBe('<b>')
+    expect(raw(null)).toBe('')
+    expect(`${new SSRNode('<i>')}`).toBe('<i>')
+    expect(c((p: { n: number }) => p.n + 1, { n: 1 })).toBe(2)
+  })
+})
+
+describe('handler', () => {
+  test('renders a static page with layout, head and zero JS', async () => {
+    const page = await load<PageModule>(`
+      export const head = { title: 'Home', description: 'Fast' }
+      export const loader = () => ({ name: '<World>' })
+      export default function Page(props: { data: { name: string } }) {
+        return <h1 class="t">Hello {props.data.name}</h1>
+      }`)
+    const layout = await load<LayoutModule>(`
+      export default function Layout(props: { children: unknown }) {
+        return <main>{props.children}</main>
+      }`)
+    const app: App = { routes: [{ id: '/', pattern: '/', page, layouts: [layout] }], manifest }
+    const res = await createHandler(app)(get('/'))
+    const html = await res.text()
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('text/html')
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(html).toContain('<title>Home</title>')
+    expect(html).toContain('<meta name="description" content="Fast">')
+    expect(html).toContain('<main><h1 class="t">Hello &lt;World&gt;</h1></main>')
+    expect(html).toContain('body{margin:0}')
+    expect(html).toContain('speculationrules')
+    expect(html).not.toContain('<script type="module">')
+  })
+
+  test('wraps islands and injects the loader only when used', async () => {
+    const counter = await load<{ Counter: (p: { start: number }) => JSX.Element }>(
+      `import { signal } from '@fyrqo/core'
+       export function Counter(props: { start: number }) {
+         const n = signal(props.start)
+         return <button onClick={() => n.value++}>{n.value}</button>
+       }`,
+      'src/counter.tsx',
+    )
+    const page: PageModule = {
+      default: () => counter.Counter({ start: 5, 'client:idle': true } as { start: number }),
+    }
+    const html = await (
+      await createHandler({ routes: [{ id: '/', pattern: '/', page, layouts: [] }], manifest })(
+        get('/'),
+      )
+    ).text()
+    expect(html).toContain(
+      '<fyrqo-island data-c="/_fyrqo/counter-abc.js" data-e="Counter" data-p="{&quot;start&quot;:5}" data-s="idle"><button>5</button></fyrqo-island>',
+    )
+    expect(html).toContain('<script type="module">LOADER()</script>')
+    expect(html).toContain('fyrqo-island{display:contents}')
+  })
+
+  test('routes params, endpoints, actions, redirects and errors', async () => {
+    const page: PageModule = {
+      default: (p) =>
+        `slug=${(p as unknown as { params: { slug: string } }).params.slug} form=${JSON.stringify((p as { form?: unknown }).form ?? null)}`,
+      action: async ({ request }) => {
+        const body = await request.formData()
+        if (body.get('go')) throw redirect('/done')
+        return { saved: body.get('name') }
+      },
+    }
+    const app: App = {
+      manifest,
+      routes: [
+        { id: 'blog/[slug]', pattern: '/blog/[slug]', page, layouts: [] },
+        { id: 'api', pattern: '/api', layouts: [], endpoint: { GET: () => json({ ok: true }) } },
+        {
+          id: 'boom',
+          pattern: '/boom',
+          layouts: [],
+          page: {
+            default: () => '',
+            loader: () => {
+              throw error(418, 'teapot')
+            },
+          },
+        },
+      ],
+    }
+    const handle = createHandler(app)
+    expect(await (await handle(get('/blog/x'))).text()).toContain('slug=x form=null')
+    const form = new FormData()
+    form.set('name', 'ada')
+    const posted = await handle(
+      new Request('http://localhost/blog/x', { method: 'POST', body: form }),
+    )
+    expect(await posted.text()).toContain('slug=x form={&quot;saved&quot;:&quot;ada&quot;}')
+    const go = new FormData()
+    go.set('go', '1')
+    const redirected = await handle(
+      new Request('http://localhost/blog/x', { method: 'POST', body: go }),
+    )
+    expect(redirected.status).toBe(303)
+    expect(redirected.headers.get('location')).toBe('/done')
+    const csrf = await handle(
+      new Request('http://localhost/blog/x', {
+        method: 'POST',
+        body: form,
+        headers: { origin: 'http://evil.test' },
+      }),
+    )
+    expect(csrf.status).toBe(403)
+    expect(await (await handle(new Request('http://localhost/api'))).json()).toEqual({ ok: true })
+    expect((await handle(new Request('http://localhost/api', { method: 'DELETE' }))).status).toBe(
+      405,
+    )
+    expect((await handle(get('/boom'))).status).toBe(418)
+    expect((await handle(get('/missing'))).status).toBe(404)
+    const slash = await handle(get('/blog/x/'))
+    expect(slash.status).toBe(308)
+    expect(slash.headers.get('location')).toBe('http://localhost/blog/x')
+  })
+
+  test('preloads the fonts listed in the manifest, before a linked stylesheet', async () => {
+    const page: PageModule = { default: () => 'x' }
+    const app: App = {
+      routes: [{ id: '/', pattern: '/', page, layouts: [] }],
+      manifest: {
+        islands: {},
+        loader: '',
+        css: { href: '/_fyrqo/s.css' },
+        fonts: ['/_fyrqo/a.woff2'],
+      },
+    }
+    const html = await (await createHandler(app)(get('/'))).text()
+    const preload =
+      '<link rel="preload" href="/_fyrqo/a.woff2" as="font" type="font/woff2" crossorigin="">'
+    expect(html).toContain(preload)
+    expect(html.indexOf(preload)).toBeLessThan(html.indexOf('rel="stylesheet"'))
+  })
+
+  test('uses a custom 404 page', async () => {
+    const notFound: PageModule = { default: () => 'custom missing', head: { title: 'Lost' } }
+    const res = await createHandler({ routes: [], manifest, notFound })(get('/x'))
+    expect(res.status).toBe(404)
+    expect(await res.text()).toContain('custom missing')
+  })
+})

@@ -1,0 +1,51 @@
+---
+title: CLI
+description: fyrqo dev, build and preview. Plus create-fyrqo to scaffold new apps.
+section: Reference
+order: 1
+---
+
+# CLI
+
+```bash
+fyrqo <command> [options]
+```
+
+| Command | |
+| --- | --- |
+| `fyrqo dev` | Dev server with live reload (WebSocket). Rebuilds on save; build errors show in the terminal and as a page in the browser |
+| `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
+| `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
+| `fyrqo sync` | Writes generated types (`.fyrqo/types`: `rust:` imports, the API client) |
+| `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps |
+| `fyrqo tauri init` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
+
+| Option | |
+| --- | --- |
+| `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
+| `--mode <app\|api>` | Serve pages and API, or only the API (env `FYRQO_MODE`) |
+| `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
+| `--strict-port` | Fail if the port is taken, instead of moving to the next free one |
+| `--root <dir>` | Project root (default: current directory) |
+| `-v`, `--version` | Prints the version |
+| `-h`, `--help` | Prints usage |
+
+## Ports
+
+Fyrqo's dev server defaults to **3977** ("FYRQ" on a phone keypad), so it doesn't collide with the many tools that use 3000, 5173 or 8080. If the port is taken, Fyrqo uses the next free one and prints:
+
+```bash
+port 3977 is in use, using 3978
+```
+
+Production servers built by the Bun, Node and Deno adapters follow the hosting convention instead: they listen on `$PORT`, or 3000.
+
+## create-fyrqo
+
+```bash
+bun create fyrqo my-app                    # Bun server
+bun create fyrqo my-site --adapter static  # static site
+bun create fyrqo my-api --backend rust     # compiled to Rust, with a server/ crate
+```
+
+The template contains a layout, a home page with a counter island, a stylesheet, a favicon, `fyrqo.config.ts`, a strict `tsconfig.json` and `.gitignore`.

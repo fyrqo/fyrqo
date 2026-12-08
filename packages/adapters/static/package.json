@@ -1,0 +1,41 @@
+{
+  "name": "@fyrqo/adapter-static",
+  "version": "0.1.0",
+  "description": "Fyrqo adapter for static hosting: prerenders every page to HTML (GitHub Pages, Cloudflare Pages, Netlify, Vercel, S3).",
+  "keywords": [
+    "fyrqo",
+    "web framework",
+    "islands",
+    "signals",
+    "ssr",
+    "adapter",
+    "static"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/adapters/static"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@fyrqo/router": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

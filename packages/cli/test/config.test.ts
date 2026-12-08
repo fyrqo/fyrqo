@@ -1,0 +1,129 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { checkAdapter, defineConfig, loadConfig, resolveBackend } from '../src/config.ts'
+
+afterEach(() => {
+  delete process.env.FYRQO_MODE
+  delete process.env.FYRQO_RUNTIME
+})
+
+describe('runtime and mode', () => {
+  test('defaults: js, app', () => {
+    expect(resolveBackend(undefined, 'production')).toEqual({ runtime: 'ts', mode: 'app' })
+  })
+  test('config, then env, then flags win', () => {
+    const backend = {
+      runtime: 'rust' as const,
+      mode: { dev: 'app' as const, production: 'api' as const },
+    }
+    expect(resolveBackend(backend, 'production')).toEqual({ runtime: 'rust', mode: 'api' })
+    expect(resolveBackend(backend, 'dev')).toEqual({ runtime: 'rust', mode: 'app' })
+    process.env.FYRQO_MODE = 'app'
+    process.env.FYRQO_RUNTIME = 'ts'
+    expect(resolveBackend(backend, 'production')).toEqual({ runtime: 'ts', mode: 'app' })
+    expect(resolveBackend(backend, 'production', { mode: 'api', runtime: 'rust' })).toEqual({
+      runtime: 'rust',
+      mode: 'api',
+    })
+  })
+  test('bad values fail with the source named', () => {
+    expect(() => resolveBackend(undefined, 'dev', { mode: 'web' })).toThrow('Invalid --mode "web"')
+    process.env.FYRQO_RUNTIME = 'go'
+    expect(() => resolveBackend(undefined, 'dev')).toThrow('Invalid FYRQO_RUNTIME "go"')
+  })
+  test('adapters declare the runtimes they deploy', () => {
+    const tsOnly = { name: '@fyrqo/adapter-node', build: async () => {} }
+    expect(() => checkAdapter(tsOnly, 'ts')).not.toThrow()
+    expect(() => checkAdapter(tsOnly, 'rust')).toThrow('cannot deploy the rust runtime')
+    expect(() => checkAdapter({ ...tsOnly, runtimes: ['ts', 'rust'] }, 'rust')).not.toThrow()
+    expect(() => checkAdapter(undefined, 'rust')).not.toThrow()
+    const rustOnly = {
+      name: '@fyrqo/adapter-rust',
+      runtimes: ['rust' as const],
+      build: async () => {},
+    }
+    expect(() => checkAdapter(rustOnly, 'ts')).toThrow('Pick an adapter for the TS runtime')
+  })
+})
+
+test('defineConfig returns the config as given (it only adds types)', () => {
+  const config = { backend: { mode: 'api' as const } }
+  expect(defineConfig(config)).toBe(config)
+})
+
+describe('loadConfig', () => {
+  const dirs: string[] = []
+  const project = (config: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'fyrqo-config-'))
+    dirs.push(dir)
+    writeFileSync(join(dir, 'fyrqo.config.ts'), config)
+    return dir
+  }
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  })
+
+  test('fills every default and passes mode and cors to the app', async () => {
+    const root = project(
+      `export default { backend: { mode: { production: 'api' }, cors: { origins: ['https://a.dev'] } } }`,
+    )
+    const c = await loadConfig(root, 'production')
+    expect(c.backend).toEqual({
+      runtime: 'ts',
+      mode: 'api',
+      crate: 'server',
+      cors: { origins: ['https://a.dev'] },
+    })
+    expect(c.app.mode).toBe('api')
+    expect(c.app.cors).toEqual({ origins: ['https://a.dev'] })
+    expect(c.port).toBe(3977)
+    expect(c.portAttempts).toBe(20)
+    expect(c.inlineCssLimit).toBe(14_000)
+    expect(c.budgets).toEqual({ clientJs: 30, css: 20 })
+    expect(c.outDir).toBe(join(root, 'dist'))
+    const dev = await loadConfig(root, 'dev')
+    expect(dev.backend.mode).toBe('app')
+  })
+  test('unknown or mistyped options fail at startup', async () => {
+    const root = project(`export default { outdir: 'x', budgets: { css: '20' } }`)
+    await expect(loadConfig(root)).rejects.toThrow(
+      /outdir: unknown option \(did you mean "outDir"\?\)[\s\S]*budgets\.css: expected number/,
+    )
+  })
+  test('a missing config file means every default', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fyrqo-config-'))
+    dirs.push(dir)
+    const c = await loadConfig(dir)
+    expect(c.backend.mode).toBe('app')
+    expect(c.backend.cors).toBe(false)
+  })
+})
+
+test('portable: false cannot build for Rust', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { loadConfig } = await import('../src/config.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-portable-'))
+  try {
+    writeFileSync(join(dir, 'fyrqo.config.ts'), 'export default { portable: false }')
+    expect((await loadConfig(dir)).portable).toBe(false)
+    await expect(loadConfig(dir, 'production', { runtime: 'rust' })).rejects.toThrow(
+      'TS runtime only',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the options table in the docs matches the config schema', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { withOptions } = await import('../src/config-docs.ts')
+  const file = join(import.meta.dir, '..', '..', '..', 'docs', 'guide', 'config.md')
+  const md = readFileSync(file, 'utf8')
+  // Stale: run `bun scripts/gen-config-docs.ts`.
+  expect(withOptions(md)).toBe(md)
+})

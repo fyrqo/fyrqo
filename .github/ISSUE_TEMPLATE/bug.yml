@@ -1,0 +1,22 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug, triage]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: repro
+    attributes:
+      label: Minimal reproduction (repo or StackBlitz link)
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions (fyrqo, bun, adapter, browser/runtime)
+    validations:
+      required: true

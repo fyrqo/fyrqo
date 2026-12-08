@@ -1,0 +1,1626 @@
+/**
+ * Translates portable TypeScript/TSX into Rust over `fyrqo::Value` (JS semantics, no engine).
+ * Components become async render functions producing the exact HTML the TS SSR runtime
+ * produces; loaders, actions, endpoints, hooks and helpers become async Rust functions.
+ * Anything outside the portable subset is a `PortableError` with a code frame.
+ */
+import { cleanJsxText, decodeEntities, escapeAttr, escapeText, VOID_ELEMENTS } from '../html.ts'
+import { HINT, PortableError } from './errors.ts'
+
+/** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
+// biome-ignore lint/suspicious/noExplicitAny: the translator reads many node shapes by `type`
+export type Node = { type: string; start: number; end: number } & Record<string, any>
+
+/** What a name refers to. */
+export type Binding =
+  | { kind: 'value'; rust: string; mutable?: boolean; error?: string }
+  | { kind: 'signal'; rust: string }
+  | { kind: 'component'; path: string }
+  | { kind: 'fn'; path: string; async: boolean; params: number }
+  | { kind: 'builtin'; name: string }
+  | { kind: 'rust'; path: string /** `#[fyrqo::export]` JSON wrapper. */; wrapper?: string }
+  | { kind: 'ctx'; rust: string }
+  /** A realtime connection (`conn` in `src/channels/*.ts` handlers). */
+  | { kind: 'conn'; rust: string }
+  | { kind: 'resolve' }
+  | { kind: 'response'; rust: string }
+  | { kind: 'closure'; node: Node }
+  | { kind: 'npm'; source: string }
+  | { kind: 'state'; rust: string; init: string }
+  | { kind: 'type' }
+
+export class Scope {
+  readonly vars = new Map<string, Binding>()
+  constructor(readonly parent?: Scope) {}
+  get(name: string): Binding | undefined {
+    return this.vars.get(name) ?? this.parent?.get(name)
+  }
+  set(name: string, b: Binding): void {
+    this.vars.set(name, b)
+  }
+  child(): Scope {
+    return new Scope(this)
+  }
+}
+
+/** How `return` is compiled where we are. */
+type Ret =
+  | { kind: 'fn' } // `return Ok(v)`
+  | { kind: 'endpoint' } // `return Ok(response)`
+  | { kind: 'label'; label: string } // inside a callback: `break 'l v`
+  | { kind: 'try'; response: boolean } // inside `try`: `return Ok(Some(v))`
+
+export interface FnState {
+  async: boolean
+  ret: Ret[]
+  /** In an island body: event handlers and effects are dropped, signals read their initial value. */
+  island: boolean
+}
+
+const BUILTIN_FLOW = new Set(['Suspense', 'Await', 'Show', 'For', 'ErrorBoundary'])
+const REACTIVE = new Set(['signal', 'computed'])
+const IGNORED_CALLS = new Set(['effect', 'onMount', 'onCleanup', 'batch', 'untrack'])
+
+/** A Rust string literal. */
+export function rustStr(s: string): string {
+  let out = '"'
+  for (const ch of s) {
+    const c = ch.codePointAt(0) as number
+    if (ch === '"') out += '\\"'
+    else if (ch === '\\') out += '\\\\'
+    else if (ch === '\n') out += '\\n'
+    else if (ch === '\r') out += '\\r'
+    else if (ch === '\t') out += '\\t'
+    else if (c < 0x20 || c === 0x7f) out += `\\u{${c.toString(16)}}`
+    else out += ch
+  }
+  return `${out}"`
+}
+
+/** A Rust float literal for a JS number. */
+function rustNum(n: number): string {
+  if (Number.isNaN(n)) return 'f64::NAN'
+  if (n === Number.POSITIVE_INFINITY) return 'f64::INFINITY'
+  if (n === Number.NEGATIVE_INFINITY) return 'f64::NEG_INFINITY'
+  const s = String(n)
+  return /[.eE]/.test(s)
+    ? s.includes('e') && !s.includes('.')
+      ? s.replace('e', '.0e')
+      : s
+    : `${s}.0`
+}
+
+export const ident = (name: string): string => `v_${name.replace(/\$/g, '_d')}`
+
+export function unwrapTs(node: Node): Node {
+  let e = node
+  while (
+    e.type === 'TSAsExpression' ||
+    e.type === 'TSSatisfiesExpression' ||
+    e.type === 'TSNonNullExpression' ||
+    e.type === 'ParenthesizedExpression' ||
+    e.type === 'TSTypeAssertion' ||
+    e.type === 'TSInstantiationExpression'
+  )
+    e = e.expression as Node
+  return e
+}
+
+const isFn = (n: Node): boolean =>
+  n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression'
+
+function tagName(name: Node): string {
+  if (name.type === 'JSXIdentifier') return name.name
+  if (name.type === 'JSXNamespacedName') return `${name.namespace.name}:${name.name.name}`
+  if (name.type === 'JSXMemberExpression') return `${tagName(name.object)}.${name.property.name}`
+  return 'this'
+}
+
+const isComponentTag = (name: Node): boolean =>
+  name.type === 'JSXMemberExpression' || (name.type === 'JSXIdentifier' && /^[A-Z]/.test(name.name))
+
+function attrName(attr: Node): string {
+  return attr.name.type === 'JSXNamespacedName'
+    ? `${attr.name.namespace.name}:${attr.name.name.name}`
+    : attr.name.name
+}
+
+interface Child {
+  kind: 'text' | 'element' | 'expr' | 'component'
+  node: Node
+  text?: string
+}
+
+function children(list: Node[]): Child[] {
+  const out: Child[] = []
+  for (const c of list) {
+    if (c.type === 'JSXText') {
+      const text = cleanJsxText(c.raw ?? c.value)
+      if (text) out.push({ kind: 'text', node: c, text })
+    } else if (c.type === 'JSXExpressionContainer') {
+      if (c.expression.type !== 'JSXEmptyExpression') out.push({ kind: 'expr', node: c })
+    } else if (c.type === 'JSXElement') {
+      out.push({ kind: isComponentTag(c.openingElement.name) ? 'component' : 'element', node: c })
+    } else out.push({ kind: 'expr', node: c })
+  }
+  return out
+}
+
+function literal(node: Node): { value: string | number | boolean | null } | undefined {
+  const e = unwrapTs(node)
+  if (e.type === 'Literal' && (typeof e.value !== 'object' || e.value === null) && !e.regex)
+    return { value: e.value }
+  if (
+    e.type === 'TemplateLiteral' &&
+    e.expressions.length === 0 &&
+    e.quasis[0]?.value.cooked != null
+  )
+    return { value: e.quasis[0].value.cooked }
+  return undefined
+}
+
+/** Names used anywhere inside `node` (to clone captured locals into closures). */
+function namesIn(node: Node, out = new Set<string>()): Set<string> {
+  const visit = (n: unknown): void => {
+    if (!n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const x of n) visit(x)
+      return
+    }
+    const o = n as Node
+    if (typeof o.type !== 'string') return
+    if (o.type === 'Identifier' || o.type === 'JSXIdentifier') out.add(o.name)
+    for (const k in o) if (k !== 'parent') visit(o[k])
+  }
+  visit(node)
+  return out
+}
+
+const METHODS_SIMPLE: Record<string, (recv: string, args: string[]) => string> = {
+  join: (r, a) => `${r}.join(&${a[0] ?? 'fyrqo::Value::Undefined'})`,
+  slice: (r, a) =>
+    `${r}.slice(&${a[0] ?? 'fyrqo::Value::Undefined'}, &${a[1] ?? 'fyrqo::Value::Undefined'})`,
+  includes: (r, a) => `fyrqo::Value::Bool(${r}.includes(&${a[0]}))`,
+  indexOf: (r, a) => `${r}.index_of(&${a[0]})`,
+  concat: (r, a) => `${r}.concat(&${a[0]})`,
+  reverse: (r) => `${r}.reverse()`,
+  toUpperCase: (r) => `${r}.to_upper_case()`,
+  toLowerCase: (r) => `${r}.to_lower_case()`,
+  trim: (r) => `${r}.trim()`,
+  startsWith: (r, a) => `fyrqo::Value::Bool(${r}.starts_with(&${a[0]}))`,
+  endsWith: (r, a) => `fyrqo::Value::Bool(${r}.ends_with(&${a[0]}))`,
+  split: (r, a) => `${r}.split(&${a[0] ?? 'fyrqo::Value::Undefined'})`,
+  replaceAll: (r, a) => `${r}.replace_all(&${a[0]}, &${a[1]})`,
+  padStart: (r, a) => `${r}.pad_start(&${a[0]}, &${a[1] ?? 'fyrqo::Value::Undefined'})`,
+  padEnd: (r, a) => `${r}.pad_end(&${a[0]}, &${a[1] ?? 'fyrqo::Value::Undefined'})`,
+  repeat: (r, a) => `${r}.repeat(&${a[0]})`,
+  toFixed: (r, a) => `${r}.to_fixed(&${a[0] ?? 'fyrqo::Value::Undefined'})`,
+  toString: (r: string) => `fyrqo::js::string(&${r})`,
+  get: (r, a) => `fyrqo::js::get_or_null(&${r}, &${a[0]})`,
+}
+
+const CALLBACK_METHODS = new Set([
+  'map',
+  'filter',
+  'find',
+  'some',
+  'every',
+  'reduce',
+  'flatMap',
+  'findIndex',
+])
+
+const MATH: Record<string, string> = {
+  round: 'round',
+  floor: 'floor',
+  ceil: 'ceil',
+  trunc: 'trunc',
+  abs: 'abs',
+  sign: 'sign',
+  sqrt: 'sqrt',
+}
+
+export interface EmitContext {
+  file: string
+  source: string
+  /** Notes Rust paths this module depends on (other modules, `rust:` crates). */
+  uses: Set<string>
+}
+
+/** Compiles expressions and statements of one function. */
+export class Emitter {
+  private n = 0
+  constructor(
+    readonly ctx: EmitContext,
+    readonly fn: FnState,
+  ) {}
+
+  fail(node: Node, message: string): never {
+    throw new PortableError(message, this.ctx.file, this.ctx.source, node.start)
+  }
+
+  uid(prefix: string): string {
+    return `${prefix}${this.n++}`
+  }
+
+  private await(code: string): string {
+    if (!this.fn.async) throw new Error('await in sync context')
+    return `${code}.await?`
+  }
+
+  /* ------------------------------------------------------------ expressions */
+
+  expr(node: Node, scope: Scope): string {
+    const e = unwrapTs(node)
+    switch (e.type) {
+      case 'Literal':
+        return this.literalExpr(e)
+      case 'TemplateLiteral': {
+        const parts = e.quasis.map((q: Node) => rustStr(q.value.cooked ?? ''))
+        const values = e.expressions.map((x: Node) => this.expr(x, scope))
+        return `fyrqo::js::template(&[${parts.join(', ')}], &[${values.join(', ')}])`
+      }
+      case 'Identifier':
+        return this.identifier(e, scope)
+      case 'MemberExpression':
+        return this.member(e, scope)
+      case 'ChainExpression':
+        return this.expr(e.expression, scope)
+      case 'CallExpression':
+        return this.call(e, scope)
+      case 'BinaryExpression':
+        return this.binary(e, scope)
+      case 'LogicalExpression': {
+        const l = this.expr(e.left, scope)
+        const r = this.expr(e.right, scope)
+        const t = this.uid('__l')
+        if (e.operator === '&&')
+          return `{ let ${t} = ${l}; if ${t}.truthy() { ${r} } else { ${t} } }`
+        if (e.operator === '||')
+          return `{ let ${t} = ${l}; if ${t}.truthy() { ${t} } else { ${r} } }`
+        return `{ let ${t} = ${l}; if ${t}.is_nullish() { ${r} } else { ${t} } }`
+      }
+      case 'ConditionalExpression':
+        return `if ${this.expr(e.test, scope)}.truthy() { ${this.expr(e.consequent, scope)} } else { ${this.expr(e.alternate, scope)} }`
+      case 'UnaryExpression':
+        return this.unary(e, scope)
+      case 'ObjectExpression':
+        return this.object(e, scope)
+      case 'ArrayExpression':
+        return this.array(e, scope)
+      case 'JSXElement':
+      case 'JSXFragment':
+        return this.jsx(e, scope)
+      case 'AwaitExpression':
+        return this.awaitExpr(e, scope)
+      case 'NewExpression':
+        if (e.callee.type === 'Identifier' && e.callee.name === 'Error')
+          return `fyrqo::js::error_value(&${e.arguments[0] ? this.expr(e.arguments[0], scope) : 'fyrqo::Value::str("")'})`
+        if (e.callee.type === 'Identifier' && e.callee.name === 'Date')
+          this.fail(e, `\`new Date()\` is not portable. ${HINT.date}`)
+        return this.fail(e, `\`new ${e.callee.name ?? '…'}()\` is not portable. ${HINT.class}`)
+      case 'ArrowFunctionExpression':
+      case 'FunctionExpression':
+        return this.fail(e, `A function value here is not portable. ${HINT.closure}`)
+      case 'AssignmentExpression':
+      case 'UpdateExpression':
+        return this.fail(e, 'Assignments are only portable as statements (`x = y;`, `x++;`).')
+      case 'SequenceExpression':
+        return this.fail(e, 'Comma expressions are not portable.')
+      case 'ClassExpression':
+        return this.fail(e, `Classes are not portable. ${HINT.class}`)
+      default:
+        return this.fail(e, `\`${e.type}\` is not portable.`)
+    }
+  }
+
+  private literalExpr(e: Node): string {
+    if (e.regex)
+      this.fail(
+        e,
+        'Regular expressions are not portable: use string methods (`includes`, `startsWith`, `split`, `replaceAll`).',
+      )
+    if (e.value === null) return 'fyrqo::Value::Null'
+    if (typeof e.value === 'string') return `fyrqo::Value::str(${rustStr(e.value)})`
+    if (typeof e.value === 'number') return `fyrqo::Value::Number(${rustNum(e.value)})`
+    if (typeof e.value === 'boolean') return `fyrqo::Value::Bool(${e.value})`
+    if (typeof e.value === 'bigint') this.fail(e, 'BigInt is not portable.')
+    return this.fail(e, 'This literal is not portable.')
+  }
+
+  private identifier(e: Node, scope: Scope): string {
+    const name = e.name as string
+    const b = scope.get(name)
+    if (!b) {
+      if (name === 'undefined') return 'fyrqo::Value::Undefined'
+      if (name === 'NaN') return 'fyrqo::Value::Number(f64::NAN)'
+      if (name === 'Infinity') return 'fyrqo::Value::Number(f64::INFINITY)'
+      if (name === 'window' || name === 'document' || name === 'globalThis' || name === 'process')
+        this.fail(e, `\`${name}\` doesn't exist on the server.`)
+      return this.fail(e, `\`${name}\` is not defined in portable code.`)
+    }
+    switch (b.kind) {
+      case 'value':
+      case 'signal':
+        return `${b.rust}.clone()`
+      case 'ctx':
+        return `${b.rust}.to_value()`
+      case 'state':
+        return `${b.rust}.get(${b.init})`
+      case 'npm':
+        return this.fail(e, `\`${name}\` comes from "${b.source}". ${HINT.npm}`)
+      case 'closure':
+        return this.fail(e, `\`${name}\` is a function. ${HINT.closure}`)
+      default:
+        return this.fail(e, `\`${name}\` can't be used as a value here.`)
+    }
+  }
+
+  /** `ctx.…` chains in loaders, actions and endpoints. */
+  private ctxMember(e: Node, scope: Scope): string | undefined {
+    const path: string[] = []
+    let o = e
+    while (o.type === 'MemberExpression' && !o.computed) {
+      path.unshift(o.property.name)
+      o = unwrapTs(o.object)
+    }
+    if (o.type !== 'Identifier') return undefined
+    const b = scope.get(o.name)
+    if (b?.kind !== 'ctx') return undefined
+    const c = b.rust
+    const [a, k] = path
+    if (a === 'params' && k)
+      return `fyrqo::Value::from(${c}.param(${rustStr(k)}).map(str::to_string))`
+    if (a === 'locals' && k) return `${c}.local(${rustStr(k)})`
+    if (a === 'request' && k === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
+    if (a === 'request' && k === 'url') return `fyrqo::Value::str(${c}.url.href())`
+    if (path.length === 1 && a) return `${c}.to_value().get(${rustStr(a)})`
+    if (a === 'url' && k && path.length === 2)
+      return `${c}.to_value().get("url").get(${rustStr(k)})`
+    return undefined
+  }
+
+  /** `conn.id`, `conn.data`, `conn.locals`, `conn.url.pathname`. */
+  private connMember(e: Node, scope: Scope): string | undefined {
+    const obj = unwrapTs(e.object)
+    if (e.computed) return undefined
+    const prop = e.property.name as string
+    if (obj.type === 'Identifier') {
+      const b = scope.get(obj.name)
+      if (b?.kind !== 'conn') return undefined
+      if (prop === 'id' || prop === 'data' || prop === 'locals') return `${b.rust}.${prop}()`
+      if (prop === 'url') return `${b.rust}.url_value()`
+      this.fail(e, `\`conn.${prop}\` is not part of the portable connection API.`)
+    }
+    return undefined
+  }
+
+  /** `conn.emit/join/leave/broadcast/set/presence(…)`, `conn.to(room).emit(…)`, `conn.url.searchParams.get(k)`. */
+  private connCall(e: Node, callee: Node, scope: Scope): string | undefined {
+    const method = callee.property.name as string
+    const obj = unwrapTs(callee.object)
+    const args = (): string[] => this.args(e, scope)
+    const u = 'fyrqo::Value::Undefined'
+    if (obj.type === 'Identifier') {
+      const b = scope.get(obj.name)
+      if (b?.kind !== 'conn') return undefined
+      const a = args()
+      switch (method) {
+        case 'emit':
+        case 'broadcast':
+          return `{ ${b.rust}.${method}(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::Null'}); fyrqo::Value::Undefined }`
+        case 'join':
+        case 'leave':
+        case 'set':
+          return `{ ${b.rust}.${method}(&${a[0] ?? u}); fyrqo::Value::Undefined }`
+        case 'presence':
+          return `${b.rust}.presence(&${a[0] ?? u})`
+      }
+      this.fail(callee, `\`conn.${method}()\` is not part of the portable connection API.`)
+    }
+    // conn.to(room).emit(event, data)
+    if (obj.type === 'CallExpression' && method === 'emit') {
+      const inner = unwrapTs(obj.callee)
+      if (inner.type === 'MemberExpression' && !inner.computed && inner.property.name === 'to') {
+        const root = unwrapTs(inner.object)
+        const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+        if (b?.kind === 'conn') {
+          const room = this.args(obj, scope)[0] ?? u
+          const a = args()
+          return `{ ${b.rust}.to(&${room}).emit(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::Null'}); fyrqo::Value::Undefined }`
+        }
+      }
+    }
+    // conn.url.searchParams.get(name)
+    if (
+      method === 'get' &&
+      obj.type === 'MemberExpression' &&
+      !obj.computed &&
+      obj.property.name === 'searchParams'
+    ) {
+      const url = unwrapTs(obj.object)
+      if (url.type === 'MemberExpression' && !url.computed && url.property.name === 'url') {
+        const root = unwrapTs(url.object)
+        const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+        if (b?.kind === 'conn') return `${b.rust}.query(&${args()[0] ?? u})`
+      }
+    }
+    return undefined
+  }
+
+  private member(e: Node, scope: Scope): string {
+    const ctx = this.ctxMember(e, scope)
+    if (ctx) return ctx
+    const conn = this.connMember(e, scope)
+    if (conn) return conn
+    const obj = unwrapTs(e.object)
+    if (!e.computed) {
+      const prop = e.property.name as string
+      if (obj.type === 'Identifier') {
+        const b = scope.get(obj.name)
+        if (b?.kind === 'signal' && prop === 'value') return `${b.rust}.clone()`
+        if (b?.kind === 'response')
+          this.fail(e, 'Only `response.headers.set(name, value)` is portable on a response.')
+        if (!b && obj.name === 'Math') {
+          if (prop === 'PI') return 'fyrqo::Value::Number(std::f64::consts::PI)'
+          if (prop === 'E') return 'fyrqo::Value::Number(std::f64::consts::E)'
+        }
+        if (!b && obj.name === 'Number') {
+          if (prop === 'MAX_SAFE_INTEGER') return 'fyrqo::Value::Number(9007199254740991.0)'
+          if (prop === 'MIN_SAFE_INTEGER') return 'fyrqo::Value::Number(-9007199254740991.0)'
+          if (prop === 'EPSILON') return 'fyrqo::Value::Number(f64::EPSILON)'
+        }
+      }
+      if (prop === 'length') return `${this.expr(obj, scope)}.length()`
+      return `${this.expr(obj, scope)}.get(${rustStr(prop)})`
+    }
+    return `${this.expr(obj, scope)}.index(&${this.expr(e.property, scope)})`
+  }
+
+  private args(e: Node, scope: Scope): string[] {
+    return e.arguments.map((a: Node) => {
+      if (a.type === 'SpreadElement') this.fail(a, 'Spread arguments are not portable.')
+      return this.expr(a, scope)
+    })
+  }
+
+  private call(e: Node, scope: Scope): string {
+    const callee = unwrapTs(e.callee)
+    // Plain function calls.
+    if (callee.type === 'Identifier') {
+      const name = callee.name as string
+      const b = scope.get(name)
+      if (b?.kind === 'fn') {
+        this.ctx.uses.add(b.path)
+        const args = this.args(e, scope)
+        while (args.length < b.params) args.push('fyrqo::Value::Undefined')
+        const call = `${b.path}(${args.slice(0, Math.max(b.params, args.length)).join(', ')})`
+        return b.async ? this.await(call) : `${call}?`
+      }
+      if (b?.kind === 'rust') {
+        this.ctx.uses.add(b.path)
+        const args = this.args(e, scope)
+        if (b.wrapper) {
+          if (!this.fn.async)
+            this.fail(
+              e,
+              '`rust:` functions are async: call them with `await` in an async function.',
+            )
+          return this.await(`fyrqo::bridge::call_export(${b.wrapper}, &[${args.join(', ')}])`)
+        }
+        return `fyrqo::Value::from_serde(&${b.path}(${args.map((a) => `fyrqo::bridge::arg(&${a})?`).join(', ')}))`
+      }
+      if (b?.kind === 'builtin') return this.builtinCall(b.name, e, scope)
+      if (b?.kind === 'component')
+        this.fail(e, 'Call components with JSX (`<Name />`), not as functions.')
+      if (b?.kind === 'resolve')
+        this.fail(e, '`resolve(ctx)` must be awaited: `await resolve(ctx)`.')
+      if (b?.kind === 'npm') this.fail(e, `\`${name}\` comes from "${b.source}". ${HINT.npm}`)
+      if (b) this.fail(e, `\`${name}\` can't be called here. ${HINT.closure}`)
+      return this.globalCall(name, e, scope)
+    }
+    if (callee.type === 'MemberExpression' && !callee.computed) {
+      const connCall = this.connCall(e, callee, scope)
+      if (connCall) return connCall
+      const method = callee.property.name as string
+      const obj = unwrapTs(callee.object)
+      if (obj.type === 'Identifier' && !scope.get(obj.name)) {
+        const g = this.staticCall(obj.name, method, e, scope)
+        if (g) return g
+      }
+      // ctx.url.searchParams.get(k)
+      if (
+        method === 'get' &&
+        obj.type === 'MemberExpression' &&
+        !obj.computed &&
+        obj.property.name === 'searchParams'
+      ) {
+        const u = unwrapTs(obj.object)
+        const root =
+          u.type === 'MemberExpression' && !u.computed && u.property.name === 'url'
+            ? unwrapTs(u.object)
+            : undefined
+        const b = root?.type === 'Identifier' ? scope.get(root.name) : undefined
+        if (b?.kind !== 'ctx') this.fail(e, 'Only `ctx.url.searchParams.get(name)` is portable.')
+        return `fyrqo::Value::from(${b.rust}.query(&${this.args(e, scope)[0]}.to_js_string()))`
+      }
+      // ctx.request.headers.get(k)
+      if (
+        method === 'get' &&
+        obj.type === 'MemberExpression' &&
+        !obj.computed &&
+        obj.property.name === 'headers'
+      ) {
+        const base = unwrapTs(obj.object)
+        if (
+          base.type === 'MemberExpression' &&
+          !base.computed &&
+          base.property.name === 'request'
+        ) {
+          const root = unwrapTs(base.object)
+          const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+          if (b?.kind === 'ctx')
+            return `fyrqo::Value::from(${b.rust}.header(&${this.args(e, scope)[0]}.to_js_string()).map(str::to_string))`
+        }
+      }
+      if (
+        method === 'toISOString' &&
+        obj.type === 'NewExpression' &&
+        unwrapTs(obj.callee).type === 'Identifier' &&
+        unwrapTs(obj.callee).name === 'Date'
+      ) {
+        if (obj.arguments.length === 0) return 'fyrqo::js::iso_now()'
+        return `fyrqo::Value::str(fyrqo::js::iso_string(${this.expr(obj.arguments[0], scope)}.to_number()))`
+      }
+      if (CALLBACK_METHODS.has(method)) return this.callbackMethod(method, obj, e, scope)
+      const simple = Object.hasOwn(METHODS_SIMPLE, method) ? METHODS_SIMPLE[method] : undefined
+      if (simple) return simple(this.expr(obj, scope), this.args(e, scope))
+      if (method === 'entries') return `fyrqo::js::entries(&${this.expr(obj, scope)})`
+      if (method === 'keys' || method === 'values') return `${this.expr(obj, scope)}.${method}()`
+      // Report a non-portable receiver (a regex, an npm value...) before the method.
+      this.expr(obj, scope)
+      return this.fail(callee.property, `\`.${method}()\` is not portable.`)
+    }
+    return this.fail(e, 'This call is not portable.')
+  }
+
+  private staticCall(obj: string, method: string, e: Node, scope: Scope): string | undefined {
+    const a = (): string[] => this.args(e, scope)
+    if (obj === 'Math') {
+      const m = Object.hasOwn(MATH, method) ? MATH[method] : undefined
+      if (m) return `fyrqo::js::math::${m}(&${a()[0]})`
+      if (method === 'min' || method === 'max')
+        return `fyrqo::js::math::${method}(&[${a().join(', ')}])`
+      if (method === 'pow') return `fyrqo::js::math::pow(&${a()[0]}, &${a()[1]})`
+      if (method === 'random')
+        this.fail(e, '`Math.random()` is not portable (results would differ between runtimes).')
+    }
+    if (obj === 'Number' && method === 'isInteger')
+      return `fyrqo::Value::Bool(fyrqo::js::is_integer(&${a()[0]}))`
+    if (obj === 'Number' && method === 'parseFloat') return `fyrqo::js::parse_float(&${a()[0]})`
+    if (obj === 'Number' && method === 'parseInt') return `fyrqo::js::parse_int(&${a()[0]})`
+    if (obj === 'Array' && method === 'isArray')
+      return `fyrqo::Value::Bool(fyrqo::js::is_array(&${a()[0]}))`
+    if (obj === 'Object' && (method === 'keys' || method === 'values'))
+      return `${a()[0]}.${method}()`
+    if (obj === 'Object' && method === 'entries') return `fyrqo::js::entries(&${a()[0]})`
+    if (obj === 'JSON' && method === 'stringify')
+      return `${a()[0]}.to_json().map_or(fyrqo::Value::Undefined, fyrqo::Value::str)`
+    if (obj === 'JSON' && method === 'parse') return `fyrqo::js::parse(&${a()[0]}.to_js_string())?`
+    if (obj === 'Date' && method === 'now') return 'fyrqo::js::date_now()'
+    if (obj === 'performance' && method === 'now') return 'fyrqo::js::performance_now()'
+    if (obj === 'Date' || obj === 'performance')
+      this.fail(e, `\`${obj}.${method}()\` is not portable. ${HINT.date}`)
+    if (obj === 'console') return 'fyrqo::Value::Undefined'
+    return undefined
+  }
+
+  private globalCall(name: string, e: Node, scope: Scope): string {
+    const a = this.args(e, scope)
+    switch (name) {
+      case 'Number':
+        return `fyrqo::js::number(&${a[0] ?? 'fyrqo::Value::Number(0.0)'})`
+      case 'String':
+        return `fyrqo::js::string(&${a[0] ?? 'fyrqo::Value::str("")'})`
+      case 'Boolean':
+        return `fyrqo::js::boolean(&${a[0] ?? 'fyrqo::Value::Undefined'})`
+      case 'parseInt':
+        return `fyrqo::js::parse_int(&${a[0]})`
+      case 'parseFloat':
+        return `fyrqo::js::parse_float(&${a[0]})`
+      case 'encodeURIComponent':
+        return `fyrqo::Value::str(fyrqo::router::encode_uri_component(&${a[0]}.to_js_string()))`
+      case 'setTimeout':
+      case 'setInterval':
+      case 'fetch':
+        return this.fail(
+          e,
+          `\`${name}\` is not portable here. Use \`ctx.fetch\` in loaders, or a \`rust:\` function.`,
+        )
+      default:
+        return this.fail(e, `\`${name}()\` is not available in portable code. ${HINT.npm}`)
+    }
+  }
+
+  private builtinCall(name: string, e: Node, scope: Scope): string {
+    const a = (): string[] => this.args(e, scope)
+    if (REACTIVE.has(name)) {
+      if (!this.fn.island) this.fail(e, `\`${name}()\` only belongs in islands.`)
+      if (name === 'signal') return a()[0] ?? 'fyrqo::Value::Undefined'
+      const f = unwrapTs(e.arguments[0])
+      if (!isFn(f)) this.fail(e, '`computed()` needs a function.')
+      return this.fnBodyValue(f, scope, [])
+    }
+    if (IGNORED_CALLS.has(name)) return 'fyrqo::Value::Undefined'
+    if (name.startsWith('fmt.')) {
+      const f = name.slice(4)
+      if (!['number', 'plural', 'date', 'toTime', 'bytes'].includes(f))
+        this.fail(e, `\`${f}\` is not in fyrqo/fmt.`)
+      return `fyrqo::fmt::${f.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}(&[${a().join(', ')}])?`
+    }
+    switch (name) {
+      case 'error':
+      case 'notFound':
+      case 'redirect':
+        return this.fail(e, `\`${name}()\` must be thrown: \`throw ${name}(…)\`.`)
+      case 'defer':
+        return this.defer(e, scope)
+      case 'sleep': {
+        const args = a()
+        return this.await(
+          `fyrqo::js::sleep(&${args[0] ?? 'fyrqo::Value::Undefined'}, ${args[1] ?? 'fyrqo::Value::Undefined'})`,
+        )
+      }
+      case 'json':
+        return this.fail(e, '`json()` is only portable as the return value of an endpoint.')
+      case 'revalidatePath':
+        return this.fail(e, '`revalidatePath()` must be awaited: `await revalidatePath(path)`.')
+      default:
+        return this.fail(e, `\`${name}\` is not portable.`)
+    }
+  }
+
+  /** `defer(load())`: the page streams without waiting for it. */
+  private defer(e: Node, scope: Scope): string {
+    const inner = e.arguments[0]
+    if (!inner) this.fail(e, '`defer()` needs a value.')
+    if (!this.fn.async) this.fail(e, '`defer()` is only portable in async code (loaders).')
+    const body = this.expr(inner, scope)
+    return `{ ${this.captures([inner], scope)} fyrqo::js::defer_value(async move { Ok::<fyrqo::Value, fyrqo::Error>(${body}) }) }`
+  }
+
+  private binary(e: Node, scope: Scope): string {
+    const l = this.expr(e.left, scope)
+    const r = this.expr(e.right, scope)
+    const ops: Record<string, string> = {
+      '+': 'add',
+      '-': 'sub',
+      '*': 'mul',
+      '/': 'div',
+      '%': 'rem',
+    }
+    const op = ops[e.operator as string]
+    if (op) return `fyrqo::js::${op}(&${l}, &${r})`
+    switch (e.operator) {
+      case '===':
+        return `fyrqo::Value::Bool(fyrqo::js::strict_eq(&${l}, &${r}))`
+      case '!==':
+        return `fyrqo::Value::Bool(!fyrqo::js::strict_eq(&${l}, &${r}))`
+      case '==':
+        return `fyrqo::Value::Bool(fyrqo::js::loose_eq(&${l}, &${r}))`
+      case '!=':
+        return `fyrqo::Value::Bool(!fyrqo::js::loose_eq(&${l}, &${r}))`
+      case '<':
+        return `fyrqo::Value::Bool(fyrqo::js::lt(&${l}, &${r}))`
+      case '>':
+        return `fyrqo::Value::Bool(fyrqo::js::gt(&${l}, &${r}))`
+      case '<=':
+        return `fyrqo::Value::Bool(fyrqo::js::le(&${l}, &${r}))`
+      case '>=':
+        return `fyrqo::Value::Bool(fyrqo::js::ge(&${l}, &${r}))`
+      case '**':
+        return `fyrqo::js::math::pow(&${l}, &${r})`
+      default:
+        return this.fail(e, `The \`${e.operator}\` operator is not portable.`)
+    }
+  }
+
+  private unary(e: Node, scope: Scope): string {
+    if (e.operator === 'typeof') {
+      const arg = unwrapTs(e.argument)
+      // `typeof window !== 'undefined'`: browser globals don't exist on the server.
+      if (arg.type === 'Identifier' && !scope.get(arg.name)) return 'fyrqo::Value::str("undefined")'
+      return `fyrqo::Value::str(${this.expr(arg, scope)}.type_of())`
+    }
+    const v = this.expr(e.argument, scope)
+    switch (e.operator) {
+      case '!':
+        return `fyrqo::js::not(&${v})`
+      case '-':
+        return `fyrqo::js::neg(&${v})`
+      case '+':
+        return `fyrqo::js::number(&${v})`
+      case 'void':
+        return `{ let _ = ${v}; fyrqo::Value::Undefined }`
+      default:
+        return this.fail(e, `The \`${e.operator}\` operator is not portable.`)
+    }
+  }
+
+  private object(e: Node, scope: Scope): string {
+    const groups: string[] = []
+    let entries: string[] = []
+    const flush = (): void => {
+      if (entries.length) groups.push(`fyrqo::Value::object(vec![${entries.join(', ')}])`)
+      entries = []
+    }
+    for (const p of e.properties as Node[]) {
+      if (p.type === 'SpreadElement') {
+        flush()
+        groups.push(this.expr(p.argument, scope))
+        continue
+      }
+      if (p.kind !== 'init' || p.method)
+        this.fail(p, 'Getters, setters and methods in object literals are not portable.')
+      let key: string
+      if (p.computed) key = `${this.expr(p.key, scope)}.to_js_string()`
+      else if (p.key.type === 'Identifier') key = `${rustStr(p.key.name)}.to_string()`
+      else key = `${rustStr(String(p.key.value))}.to_string()`
+      entries.push(`(${key}, ${this.expr(p.value, scope)})`)
+    }
+    flush()
+    if (groups.length === 0) return 'fyrqo::Value::object(Vec::<(String, fyrqo::Value)>::new())'
+    if (groups.length === 1) return groups[0] as string
+    return `fyrqo::js::merge(vec![${groups.join(', ')}])`
+  }
+
+  private array(e: Node, scope: Scope): string {
+    const parts: string[] = []
+    let spread = false
+    for (const el of e.elements as (Node | null)[]) {
+      if (!el) {
+        parts.push('fyrqo::js::Item::One(fyrqo::Value::Undefined)')
+        continue
+      }
+      if (el.type === 'SpreadElement') {
+        spread = true
+        parts.push(`fyrqo::js::Item::Many(${this.expr(el.argument, scope)})`)
+      } else parts.push(`fyrqo::js::Item::One(${this.expr(el, scope)})`)
+    }
+    if (!spread)
+      return `fyrqo::Value::array(vec![${parts.map((p) => p.slice('fyrqo::js::Item::One('.length, -1)).join(', ')}])`
+    return `fyrqo::js::spread_array(vec![${parts.join(', ')}])`
+  }
+
+  private awaitExpr(e: Node, scope: Scope): string {
+    if (!this.fn.async) this.fail(e, '`await` is only portable inside async functions.')
+    const arg = unwrapTs(e.argument)
+    if (arg.type === 'CallExpression') {
+      const callee = unwrapTs(arg.callee)
+      if (callee.type === 'Identifier') {
+        const b = scope.get(callee.name)
+        if (b?.kind === 'fn') return this.call(arg, scope)
+        if (b?.kind === 'builtin' && b.name === 'revalidatePath') {
+          const c = this.ctxName(scope, e)
+          return `{ ${c}.revalidate_path(&${this.args(arg, scope)[0]}.to_js_string()).await; fyrqo::Value::Undefined }`
+        }
+        if (b?.kind === 'builtin' && b.name === 'sleep')
+          return this.builtinCall('sleep', arg, scope)
+        if (b?.kind === 'rust') return this.call(arg, scope)
+      }
+      // await ctx.kv.get(k) / set(k, v, opts) / delete(k), ctx.db.query(sql, params) / run(...)
+      if (callee.type === 'MemberExpression' && !callee.computed) {
+        const store = unwrapTs(callee.object)
+        if (
+          store.type === 'MemberExpression' &&
+          !store.computed &&
+          (store.property.name === 'kv' || store.property.name === 'db')
+        ) {
+          const root = unwrapTs(store.object)
+          const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+          if (b?.kind === 'ctx') {
+            const m = `${store.property.name}.${callee.property.name}`
+            const a = this.args(arg, scope)
+            const u = 'fyrqo::Value::Undefined'
+            const calls: Record<string, string> = {
+              'kv.get': `${b.rust}.kv_get(&${a[0] ?? u})`,
+              'kv.set': `${b.rust}.kv_set(&${a[0] ?? u}, &${a[1] ?? u}, &${a[2] ?? u})`,
+              'kv.delete': `${b.rust}.kv_delete(&${a[0] ?? u})`,
+              'db.query': `${b.rust}.db_query(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::array(Vec::new())'})`,
+              'db.run': `${b.rust}.db_run(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::array(Vec::new())'})`,
+            }
+            const call = Object.hasOwn(calls, m) ? calls[m] : undefined
+            if (!call)
+              this.fail(callee.property, `\`ctx.${m}()\` is not part of the portable storage API.`)
+            return `${call}.await?`
+          }
+        }
+      }
+      // await ctx.request.json() / text() / formData()
+      if (callee.type === 'MemberExpression' && !callee.computed) {
+        const m = callee.property.name
+        const req = unwrapTs(callee.object)
+        if (req.type === 'MemberExpression' && !req.computed && req.property.name === 'request') {
+          const root = unwrapTs(req.object)
+          const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+          if (b?.kind === 'ctx') {
+            if (m === 'json') return `${b.rust}.json_value().await?`
+            if (m === 'text') return `fyrqo::Value::str(${b.rust}.text().await?)`
+            if (m === 'formData') return `fyrqo::js::form_value(${b.rust}.form().await?)`
+          }
+        }
+      }
+    }
+    // A deferred value (or any value): wait for it.
+    return `fyrqo::js::settle(${this.expr(arg, scope)}).await?`
+  }
+
+  private ctxName(scope: Scope, at: Node): string {
+    for (let s: Scope | undefined = scope; s; s = s.parent)
+      for (const b of s.vars.values()) if (b.kind === 'ctx') return b.rust
+    return this.fail(at, 'This needs the request context (`ctx`).')
+  }
+
+  /** Array methods with callbacks become loops: no closures, `.await` works inside. */
+  private callbackMethod(method: string, obj: Node, e: Node, scope: Scope): string {
+    const cb = unwrapTs(e.arguments[0])
+    if (!cb || !isFn(cb)) this.fail(e, `\`.${method}()\` needs an inline arrow function.`)
+    if (cb.async) this.fail(cb, 'Async callbacks are not portable.')
+    const arr = this.uid('__arr')
+    const out = this.uid('__out')
+    const i = this.uid('__i')
+    const item = this.uid('__item')
+    const params = cb.params as Node[]
+    const inner = scope.child()
+    let bind = ''
+    let accName = ''
+    if (method === 'reduce') {
+      accName = this.uid('__acc')
+      bind += this.bindPattern(params[0], `${accName}.clone()`, inner)
+      bind += this.bindPattern(params[1], `${item}.clone()`, inner)
+      if (params[2]) bind += this.bindPattern(params[2], `fyrqo::Value::from(${i})`, inner)
+    } else {
+      bind += this.bindPattern(params[0], `${item}.clone()`, inner)
+      if (params[1]) bind += this.bindPattern(params[1], `fyrqo::Value::from(${i})`, inner)
+    }
+    const body = this.fnBodyValue(cb, inner, [], true)
+    const recv = this.expr(obj, scope)
+    const loop = (inside: string): string =>
+      `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
+    switch (method) {
+      case 'map':
+        return `{ let ${arr} = ${recv}; let mut ${out} = Vec::new(); ${loop(`${out}.push(${body});`)} fyrqo::Value::array(${out}) }`
+      case 'flatMap':
+        return `{ let ${arr} = ${recv}; let mut ${out} = Vec::new(); ${loop(`match ${body} { fyrqo::Value::Array(a) => ${out}.extend(a.iter().cloned()), v => ${out}.push(v) }`)} fyrqo::Value::array(${out}) }`
+      case 'filter':
+        return `{ let ${arr} = ${recv}; let mut ${out} = Vec::new(); ${loop(`if (${body}).truthy() { ${out}.push(${item}.clone()); }`)} fyrqo::Value::array(${out}) }`
+      case 'find':
+        return `'${out}: { let ${arr} = ${recv}; ${loop(`if (${body}).truthy() { break '${out} ${item}.clone(); }`)} fyrqo::Value::Undefined }`
+      case 'findIndex':
+        return `'${out}: { let ${arr} = ${recv}; ${loop(`if (${body}).truthy() { break '${out} fyrqo::Value::from(${i}); }`)} fyrqo::Value::Number(-1.0) }`
+      case 'some':
+        return `'${out}: { let ${arr} = ${recv}; ${loop(`if (${body}).truthy() { break '${out} fyrqo::Value::Bool(true); }`)} fyrqo::Value::Bool(false) }`
+      case 'every':
+        return `'${out}: { let ${arr} = ${recv}; ${loop(`if !(${body}).truthy() { break '${out} fyrqo::Value::Bool(false); }`)} fyrqo::Value::Bool(true) }`
+      case 'reduce': {
+        const init = e.arguments[1] ? this.expr(e.arguments[1], scope) : null
+        if (!init) this.fail(e, '`.reduce()` needs an initial value to be portable.')
+        return `{ let ${arr} = ${recv}; let mut ${accName} = ${init}; ${loop(`${accName} = ${body};`)} ${accName} }`
+      }
+      default:
+        return this.fail(e, `\`.${method}()\` is not portable.`)
+    }
+  }
+
+  /**
+   * The value of a function's body: an expression body, or a block (as a labeled Rust block
+   * where `return v` becomes `break 'label v`).
+   */
+  fnBodyValue(fn: Node, scope: Scope, _args: string[], inLoop = false): string {
+    void inLoop
+    if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody')
+      return this.expr(fn.body, scope)
+    const label = this.uid('__cb')
+    this.fn.ret.push({ kind: 'label', label })
+    try {
+      const stmts = this.block(fn.body.body, scope.child())
+      return `'${label}: { ${stmts} #[allow(unreachable_code)] fyrqo::Value::Undefined }`
+    } finally {
+      this.fn.ret.pop()
+    }
+  }
+
+  /** Binds a parameter or declaration pattern to a value; returns the Rust `let`s. */
+  bindPattern(p: Node | undefined, value: string, scope: Scope, mutable = false): string {
+    if (!p) return ''
+    const pat = p.type === 'TSParameterProperty' ? p.parameter : p
+    if (pat.type === 'Identifier') {
+      const rust = ident(pat.name)
+      scope.set(pat.name, { kind: 'value', rust, mutable })
+      return `let ${mutable ? 'mut ' : ''}${rust}: fyrqo::Value = ${value};`
+    }
+    if (pat.type === 'AssignmentPattern') {
+      const t = this.uid('__d')
+      const def = this.expr(pat.right, scope)
+      return `let ${t} = { let v = ${value}; if matches!(v, fyrqo::Value::Undefined) { ${def} } else { v } }; ${this.bindPattern(pat.left, t, scope, mutable)}`
+    }
+    if (pat.type === 'ObjectPattern') {
+      const t = this.uid('__o')
+      let out = `let ${t} = ${value};`
+      const used: string[] = []
+      for (const prop of pat.properties as Node[]) {
+        if (prop.type === 'RestElement') {
+          out += this.bindPattern(
+            prop.argument,
+            `fyrqo::js::omit(&${t}, &[${used.map(rustStr).join(', ')}])`,
+            scope,
+            mutable,
+          )
+          continue
+        }
+        if (prop.computed) this.fail(prop, 'Computed keys in destructuring are not portable.')
+        const key = prop.key.type === 'Identifier' ? prop.key.name : String(prop.key.value)
+        used.push(key)
+        out += this.bindPattern(prop.value, `${t}.get(${rustStr(key)})`, scope, mutable)
+      }
+      return out
+    }
+    if (pat.type === 'ArrayPattern') {
+      const t = this.uid('__a')
+      let out = `let ${t} = ${value};`
+      ;(pat.elements as (Node | null)[]).forEach((el, i) => {
+        if (!el) return
+        if (el.type === 'RestElement')
+          out += this.bindPattern(
+            el.argument,
+            `${t}.slice(&fyrqo::Value::Number(${i}.0), &fyrqo::Value::Undefined)`,
+            scope,
+            mutable,
+          )
+        else out += this.bindPattern(el, `${t}.get("${i}")`, scope, mutable)
+      })
+      return out
+    }
+    return this.fail(pat, 'This pattern is not portable.')
+  }
+
+  /* ------------------------------------------------------------ statements */
+
+  block(stmts: Node[], scope: Scope): string {
+    return stmts.map((s) => this.stmt(s, scope)).join('\n')
+  }
+
+  private returnValue(v: string): string {
+    const r = this.fn.ret[this.fn.ret.length - 1] as Ret
+    if (r.kind === 'label') return `break '${r.label} ${v};`
+    if (r.kind === 'try') return `return Ok(Some(${v}));`
+    return `return Ok(${v});`
+  }
+
+  /** Whether `return` here gives a Response (endpoints, hooks) rather than a value. */
+  private returnsResponse(): boolean {
+    const r = this.fn.ret[this.fn.ret.length - 1] as Ret
+    return r.kind === 'endpoint' || (r.kind === 'try' && r.response)
+  }
+
+  /** `try { } catch (e) { } finally { }`: the body runs in a block whose errors are caught. */
+  private tryStmt(s: Node, scope: Scope): string {
+    const response = this.returnsResponse()
+    const t = this.uid('__try')
+    const err = this.uid('__err')
+    const ty = response ? 'fyrqo::Response' : 'fyrqo::Value'
+    this.fn.ret.push({ kind: 'try', response })
+    let body: string
+    try {
+      body = this.block(s.block.body, scope.child())
+    } finally {
+      this.fn.ret.pop()
+    }
+    const run = this.fn.async
+      ? `(async { ${body} #[allow(unreachable_code)] Ok::<Option<${ty}>, fyrqo::Error>(None) }).await`
+      : `(|| -> fyrqo::Result<Option<${ty}>> { ${body} #[allow(unreachable_code)] Ok(None) })()`
+    let onErr = '{}'
+    if (s.handler) {
+      const inner = scope.child()
+      let bind = ''
+      const param = s.handler.param as Node | null
+      if (param?.type === 'Identifier') {
+        const rust = ident(param.name)
+        inner.set(param.name, { kind: 'value', rust, error: err })
+        bind = `let ${rust}: fyrqo::Value = fyrqo::js::caught(&${err});`
+      } else if (param) bind = this.bindPattern(param, `fyrqo::js::caught(&${err})`, inner)
+      onErr = `{ ${bind} ${this.block(s.handler.body.body, inner)} }`
+    } else onErr = `{ return Err(${err}); }`
+    const fin = s.finalizer ? this.block(s.finalizer.body, scope.child()) : ''
+    return `let ${t} = ${run}; ${fin} match ${t} { Ok(Some(__v)) => { ${this.returnValue('__v')} } Ok(None) => {} Err(${err}) => ${onErr} }`
+  }
+
+  stmt(s: Node, scope: Scope): string {
+    switch (s.type) {
+      case 'VariableDeclaration':
+        return (s.declarations as Node[])
+          .map((d) => {
+            if (!d.init) {
+              if (s.kind === 'const') this.fail(d, 'const needs a value.')
+              return this.bindPattern(d.id, 'fyrqo::Value::Undefined', scope, true)
+            }
+            const init = unwrapTs(d.init)
+            if (isFn(init) && d.id.type === 'Identifier') {
+              // A local function: fine as long as only dropped positions (event handlers) use it.
+              scope.set(d.id.name, { kind: 'closure', node: init })
+              return ''
+            }
+            if (
+              d.id.type === 'Identifier' &&
+              init.type === 'CallExpression' &&
+              unwrapTs(init.callee).type === 'Identifier'
+            ) {
+              const b = scope.get(unwrapTs(init.callee).name)
+              if (b?.kind === 'builtin' && REACTIVE.has(b.name)) {
+                const rust = ident(d.id.name)
+                const code = this.expr(init, scope)
+                scope.set(d.id.name, { kind: 'signal', rust })
+                return `let ${rust}: fyrqo::Value = ${code};`
+              }
+              if (b?.kind === 'resolve') this.fail(init, '`resolve(ctx)` must be awaited.')
+            }
+            if (d.id.type === 'Identifier' && init.type === 'AwaitExpression') {
+              const call = unwrapTs(init.argument)
+              if (
+                call.type === 'CallExpression' &&
+                unwrapTs(call.callee).type === 'Identifier' &&
+                scope.get(unwrapTs(call.callee).name)?.kind === 'resolve'
+              ) {
+                const rust = `res_${d.id.name}`
+                const c = this.ctxName(scope, init)
+                scope.set(d.id.name, { kind: 'response', rust })
+                return `let mut ${rust} = __next.resolve(${c}.clone()).await;`
+              }
+            }
+            return this.bindPattern(d.id, this.expr(init, scope), scope, s.kind !== 'const')
+          })
+          .join('\n')
+      case 'ReturnStatement': {
+        if (this.returnsResponse()) {
+          if (!s.argument)
+            this.fail(s, 'Endpoints return a Response: `json(data)`, `new Response(body)`...')
+          return this.returnValue(this.response(s.argument, scope))
+        }
+        if (!s.argument) return this.returnValue('fyrqo::Value::Undefined')
+        const arg = unwrapTs(s.argument)
+        if (arg.type === 'CallExpression' && unwrapTs(arg.callee).type === 'Identifier') {
+          const b = scope.get(unwrapTs(arg.callee).name)
+          if (
+            b?.kind === 'builtin' &&
+            (b.name === 'redirect' || b.name === 'error' || b.name === 'notFound')
+          )
+            return this.throwStmt(arg, scope)
+        }
+        return this.returnValue(this.expr(arg, scope))
+      }
+      case 'ExpressionStatement':
+        return this.exprStmt(s.expression, scope)
+      case 'IfStatement': {
+        const c = this.expr(s.test, scope)
+        const then = this.stmtBlock(s.consequent, scope)
+        const otherwise = s.alternate ? ` else ${this.stmtBlock(s.alternate, scope)}` : ''
+        return `if ${c}.truthy() ${then}${otherwise}`
+      }
+      case 'BlockStatement':
+        return `{ ${this.block(s.body, scope.child())} }`
+      case 'ForOfStatement': {
+        if (s.await) this.fail(s, '`for await` is not portable.')
+        const inner = scope.child()
+        const item = this.uid('__it')
+        const decl = s.left.type === 'VariableDeclaration' ? s.left.declarations[0].id : s.left
+        const bind = this.bindPattern(decl, `${item}.clone()`, inner)
+        const arr = this.uid('__arr')
+        return `{ let ${arr} = ${this.expr(s.right, scope)}; for ${item} in ${arr}.items().iter() { ${bind} ${this.stmtBlock(s.body, inner)} } }`
+      }
+      case 'ThrowStatement':
+        return this.throwStmt(unwrapTs(s.argument), scope)
+      case 'EmptyStatement':
+        return ''
+      case 'FunctionDeclaration':
+        scope.set(s.id.name, { kind: 'closure', node: s })
+        return ''
+      case 'TSTypeAliasDeclaration':
+      case 'TSInterfaceDeclaration':
+        return ''
+      case 'SwitchStatement':
+        return this.switchStmt(s, scope)
+      case 'TryStatement':
+        return this.tryStmt(s, scope)
+      case 'BreakStatement':
+        return this.fail(s, '`break` is only portable inside `switch`.')
+      default:
+        return this.fail(s, `\`${s.type}\` is not portable.`)
+    }
+  }
+
+  private stmtBlock(s: Node, scope: Scope): string {
+    if (s.type === 'BlockStatement') return `{ ${this.block(s.body, scope.child())} }`
+    return `{ ${this.stmt(s, scope.child())} }`
+  }
+
+  private switchStmt(s: Node, scope: Scope): string {
+    const d = this.uid('__sw')
+    const label = this.uid('__switch')
+    let out = `'${label}: { let ${d} = ${this.expr(s.discriminant, scope)}; let mut __fall = false;`
+    for (const c of s.consequent as Node[]) {
+      const body = (c.consequent as Node[])
+        .map((st) => (st.type === 'BreakStatement' ? `break '${label};` : this.stmt(st, scope)))
+        .join('\n')
+      const test = c.test ? `fyrqo::js::strict_eq(&${d}, &${this.expr(c.test, scope)})` : 'true'
+      out += ` if __fall || ${test} { __fall = true; ${body} }`
+    }
+    return `${out} let _ = __fall; }`
+  }
+
+  private throwStmt(arg: Node, scope: Scope): string {
+    // `catch (e) { throw e }`: the original error, unchanged.
+    if (arg.type === 'Identifier') {
+      const b = scope.get(arg.name)
+      if (b?.kind === 'value' && b.error) return `return Err(${b.error});`
+    }
+    if (arg.type === 'CallExpression' && unwrapTs(arg.callee).type === 'Identifier') {
+      const b = scope.get(unwrapTs(arg.callee).name)
+      const a = this.args(arg, scope)
+      if (b?.kind === 'builtin') {
+        if (b.name === 'error')
+          return `return Err(fyrqo::error(fyrqo::js::status(&${a[0]}), ${a[1] ? `${a[1]}.to_js_string()` : '"Error"'}));`
+        if (b.name === 'notFound')
+          return `return Err(fyrqo::error(404, ${a[0] ? `${a[0]}.to_js_string()` : '"Not found"'}));`
+        if (b.name === 'redirect')
+          return `return Err(fyrqo::redirect(&${a[0]}.to_js_string(), ${a[1] ? `fyrqo::js::status(&${a[1]})` : 'fyrqo::defaults::REDIRECT_STATUS as u16'}));`
+      }
+    }
+    if (
+      arg.type === 'NewExpression' &&
+      unwrapTs(arg.callee).type === 'Identifier' &&
+      unwrapTs(arg.callee).name === 'Error'
+    ) {
+      const msg = arg.arguments[0]
+        ? `${this.expr(arg.arguments[0], scope)}.to_js_string()`
+        : 'String::new()'
+      return `return Err(fyrqo::other(${msg}));`
+    }
+    return `return Err(fyrqo::other(${this.expr(arg, scope)}.to_js_string()));`
+  }
+
+  private exprStmt(e0: Node, scope: Scope): string {
+    const e = unwrapTs(e0)
+    if (e.type === 'AssignmentExpression') return this.assign(e, scope)
+    if (e.type === 'UpdateExpression') {
+      const t = unwrapTs(e.argument)
+      const b = t.type === 'Identifier' ? scope.get(t.name) : undefined
+      if (b?.kind === 'state')
+        return `${b.rust}.set(${b.init}, fyrqo::js::${e.operator === '++' ? 'add' : 'sub'}(&${b.rust}.get(${b.init}), &fyrqo::Value::Number(1.0)));`
+      if (b?.kind !== 'value' || !b.mutable) this.fail(e, 'Only `let` variables can be updated.')
+      return `${b.rust} = fyrqo::js::${e.operator === '++' ? 'add' : 'sub'}(&${b.rust}, &fyrqo::Value::Number(1.0));`
+    }
+    if (e.type === 'AwaitExpression') return `let _ = ${this.expr(e, scope)};`
+    if (e.type === 'CallExpression') {
+      const callee = unwrapTs(e.callee)
+      if (callee.type === 'Identifier') {
+        const b = scope.get(callee.name)
+        if (b?.kind === 'builtin' && IGNORED_CALLS.has(b.name)) return ''
+        if (!b && callee.name === 'console') return ''
+      }
+      if (callee.type === 'MemberExpression' && !callee.computed) {
+        const obj = unwrapTs(callee.object)
+        if (obj.type === 'Identifier' && obj.name === 'console' && !scope.get('console')) return ''
+        // ctx.setHeader(name, value)
+        if (
+          obj.type === 'Identifier' &&
+          scope.get(obj.name)?.kind === 'ctx' &&
+          callee.property.name === 'setHeader'
+        ) {
+          const [k, v] = this.args(e, scope)
+          return `${(scope.get(obj.name) as { rust: string }).rust}.set_header(&${k}.to_js_string(), &${v}.to_js_string());`
+        }
+        // response.headers.set(name, value)
+        if (
+          callee.property.name === 'set' &&
+          obj.type === 'MemberExpression' &&
+          !obj.computed &&
+          obj.property.name === 'headers'
+        ) {
+          const root = unwrapTs(obj.object)
+          const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+          if (b?.kind === 'response') {
+            const [k, v] = this.args(e, scope)
+            return `fyrqo::bridge::set_header(&mut ${b.rust}, &${k}.to_js_string(), &${v}.to_js_string());`
+          }
+        }
+      }
+      return `let _ = ${this.call(e, scope)};`
+    }
+    return this.fail(e, 'Expression statements without effects are not portable.')
+  }
+
+  private assign(e: Node, scope: Scope): string {
+    const target = unwrapTs(e.left)
+    // ctx.locals.x = v
+    if (target.type === 'MemberExpression' && !target.computed) {
+      const o = unwrapTs(target.object)
+      if (o.type === 'MemberExpression' && !o.computed && o.property.name === 'locals') {
+        const root = unwrapTs(o.object)
+        const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+        if (b?.kind === 'ctx')
+          return `${b.rust}.set_local(${rustStr(target.property.name)}, ${this.expr(e.right, scope)});`
+      }
+      return this.fail(
+        e,
+        'Mutating objects is not portable: build a new object (`{ ...obj, key: value }`).',
+      )
+    }
+    if (target.type !== 'Identifier') this.fail(e, 'This assignment is not portable.')
+    const b = scope.get(target.name)
+    if (b?.kind === 'state') {
+      const ops: Record<string, string> = {
+        '+=': 'add',
+        '-=': 'sub',
+        '*=': 'mul',
+        '/=': 'div',
+        '%=': 'rem',
+      }
+      const v = this.expr(e.right, scope)
+      if (e.operator === '=') return `${b.rust}.set(${b.init}, ${v});`
+      const op = ops[e.operator as string]
+      if (!op) this.fail(e, `\`${e.operator}\` is not portable on module state.`)
+      return `${b.rust}.set(${b.init}, fyrqo::js::${op}(&${b.rust}.get(${b.init}), &${v}));`
+    }
+    if (b?.kind !== 'value' || !b.mutable)
+      this.fail(e, `\`${target.name}\` can't be assigned (declare it with \`let\`).`)
+    const v = this.expr(e.right, scope)
+    const ops: Record<string, string> = {
+      '+=': 'add',
+      '-=': 'sub',
+      '*=': 'mul',
+      '/=': 'div',
+      '%=': 'rem',
+    }
+    if (e.operator === '=') return `${b.rust} = ${v};`
+    if (e.operator === '??=') return `if ${b.rust}.is_nullish() { ${b.rust} = ${v}; }`
+    if (e.operator === '||=') return `if !${b.rust}.truthy() { ${b.rust} = ${v}; }`
+    if (e.operator === '&&=') return `if ${b.rust}.truthy() { ${b.rust} = ${v}; }`
+    const op = ops[e.operator as string]
+    if (!op) this.fail(e, `\`${e.operator}\` is not portable.`)
+    return `${b.rust} = fyrqo::js::${op}(&${b.rust}, &${v});`
+  }
+
+  /** An endpoint's return value: `json(data, init?)`, `new Response(body, init?)`, `redirect(url)`. */
+  response(node: Node, scope: Scope): string {
+    const e = unwrapTs(node)
+    if (e.type === 'AwaitExpression') return this.response(e.argument, scope)
+    if (e.type === 'CallExpression' && unwrapTs(e.callee).type === 'Identifier') {
+      const b = scope.get(unwrapTs(e.callee).name)
+      if (b?.kind === 'resolve') return `__next.resolve(${this.ctxName(scope, e)}.clone()).await`
+      if (b?.kind === 'builtin' && b.name === 'json') {
+        const [data, init] = this.args(e, scope)
+        return `fyrqo::bridge::json_response(&${data}, &${init ?? 'fyrqo::Value::Undefined'})`
+      }
+      if (b?.kind === 'builtin' && b.name === 'problem') {
+        const [status, details] = this.args(e, scope)
+        return `fyrqo::schema::problem_value(&${status ?? 'fyrqo::Value::Number(500.0)'}, &${details ?? 'fyrqo::Value::Undefined'})`
+      }
+      if (b?.kind === 'builtin' && b.name === 'redirect') {
+        const [to, status] = this.args(e, scope)
+        return `fyrqo::response::redirect(&${to}.to_js_string(), ${status ? `fyrqo::js::status(&${status})` : 'fyrqo::defaults::REDIRECT_STATUS as u16'})`
+      }
+    }
+    if (
+      e.type === 'NewExpression' &&
+      unwrapTs(e.callee).type === 'Identifier' &&
+      unwrapTs(e.callee).name === 'Response'
+    ) {
+      const [body, init] = this.args(e, scope)
+      return `fyrqo::bridge::response(&${body ?? 'fyrqo::Value::Null'}, &${init ?? 'fyrqo::Value::Undefined'})`
+    }
+    if (e.type === 'Identifier' && scope.get(e.name)?.kind === 'response')
+      return (scope.get(e.name) as { rust: string }).rust
+    return this.fail(
+      e,
+      'Endpoints return `json(data)`, `new Response(body, init)` or `redirect(url)` in portable code.',
+    )
+  }
+
+  /* ------------------------------------------------------------ JSX */
+
+  jsx(node: Node, scope: Scope): string {
+    if (!this.fn.async) this.fail(node, 'JSX is only portable inside components.')
+    if (node.type === 'JSXFragment') return this.fragment(node.children, scope)
+    const name = node.openingElement.name
+    if (isComponentTag(name)) return this.component(node, scope)
+    return this.element(node, scope)
+  }
+
+  /** A fragment: each child escaped like `esc()`, so text escapes quotes too. */
+  private fragment(list: Node[], scope: Scope): string {
+    const parts = children(list)
+    let code = '{ let mut __h = String::new();'
+    for (const p of parts) {
+      if (p.kind === 'text')
+        code += `__h.push_str(${rustStr(escapeHtml(decodeEntities(p.text ?? '')))});`
+      else code += `fyrqo::html::esc_into(&mut __h, &${this.childValue(p, scope)});`
+    }
+    return `${code} fyrqo::Value::html(__h) }`
+  }
+
+  /** A child as a value: text as a string, everything else compiled. */
+  childValue(p: Child, scope: Scope): string {
+    if (p.kind === 'text') return `fyrqo::Value::str(${rustStr(decodeEntities(p.text ?? ''))})`
+    if (p.node.type === 'JSXExpressionContainer') return this.expr(p.node.expression, scope)
+    return this.jsx(p.node, scope)
+  }
+
+  /** An intrinsic element tree, written into one string. */
+  private element(node: Node, scope: Scope): string {
+    const ops: string[] = []
+    let pending = ''
+    const push = (s: string): void => {
+      pending += s
+    }
+    const flush = (): void => {
+      if (pending) ops.push(`__h.push_str(${rustStr(pending)});`)
+      pending = ''
+    }
+    const op = (code: string): void => {
+      flush()
+      ops.push(code)
+    }
+    const build = (el: Node): void => {
+      const tag = tagName(el.openingElement.name)
+      push(`<${tag}`)
+      let raw: string | undefined
+      for (const attr of el.openingElement.attributes as Node[]) {
+        if (attr.type === 'JSXSpreadAttribute') {
+          op(`__h.push_str(&fyrqo::html::spread(&${this.expr(attr.argument, scope)}));`)
+          continue
+        }
+        let name = attrName(attr)
+        if (name === 'ref' || name.startsWith('client:') || /^on[A-Z]/.test(name)) continue
+        if (name === 'className') name = 'class'
+        if (name === 'htmlFor') name = 'for'
+        const v = attr.value as Node | null
+        if (v === null) {
+          push(` ${name}`)
+          continue
+        }
+        if (v.type === 'Literal') {
+          push(` ${name}="${escapeAttr(decodeEntities(String(v.value)))}"`)
+          continue
+        }
+        const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
+        if (expr.type === 'JSXEmptyExpression') continue
+        if (name === 'innerHTML' || name === 'textContent' || name === 'innerText') {
+          raw =
+            name === 'innerHTML'
+              ? `__h.push_str(&fyrqo::html::raw(&${this.expr(expr, scope)}));`
+              : `fyrqo::html::esc_into(&mut __h, &${this.expr(expr, scope)});`
+          continue
+        }
+        const lit = name === 'style' ? undefined : literal(expr)
+        if (lit) {
+          if (lit.value === true) push(` ${name}`)
+          else if (lit.value !== false && lit.value !== null)
+            push(` ${name}="${escapeAttr(String(lit.value))}"`)
+          continue
+        }
+        op(`__h.push_str(&fyrqo::html::attr(${rustStr(name)}, &${this.expr(expr, scope)}));`)
+      }
+      push('>')
+      if (VOID_ELEMENTS.has(tag)) return
+      if (raw !== undefined) op(raw)
+      else
+        for (const kid of children(el.children)) {
+          if (kid.kind === 'text')
+            push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
+          else if (kid.kind === 'element') build(kid.node)
+          else op(`fyrqo::html::esc_into(&mut __h, &${this.childValue(kid, scope)});`)
+        }
+      push(`</${tag}>`)
+    }
+    build(node)
+    flush()
+    return `{ let mut __h = String::new(); ${ops.join(' ')} fyrqo::Value::html(__h) }`
+  }
+
+  /** Component props as a JS object, in source order (spreads merged like `mergeProps`). */
+  private props(node: Node, scope: Scope, skip: Set<string> = new Set()): string {
+    const groups: string[] = []
+    let entries: string[] = []
+    const flush = (): void => {
+      if (entries.length) groups.push(`fyrqo::Value::object(vec![${entries.join(', ')}])`)
+      entries = []
+    }
+    for (const attr of node.openingElement.attributes as Node[]) {
+      if (attr.type === 'JSXSpreadAttribute') {
+        flush()
+        groups.push(this.expr(attr.argument, scope))
+        continue
+      }
+      const name = attrName(attr)
+      if (skip.has(name)) continue
+      const v = attr.value as Node | null
+      let value: string
+      if (v === null) value = 'fyrqo::Value::Bool(true)'
+      else if (v.type === 'Literal')
+        value = `fyrqo::Value::str(${rustStr(decodeEntities(String(v.value)))})`
+      else {
+        const expr = v.type === 'JSXExpressionContainer' ? v.expression : v
+        if (expr.type === 'JSXEmptyExpression') value = 'fyrqo::Value::Undefined'
+        else if (/^on[A-Z]/.test(name) || name === 'ref') continue
+        else value = this.expr(expr, scope)
+      }
+      entries.push(`(${rustStr(name)}.to_string(), ${value})`)
+    }
+    const kids = children(node.children)
+    if (kids.length > 0) {
+      const values = kids.map((k) => this.childValue(k, scope))
+      entries.push(
+        `("children".to_string(), ${values.length === 1 ? values[0] : `fyrqo::Value::array(vec![${values.join(', ')}])`})`,
+      )
+    }
+    flush()
+    if (groups.length === 0) return 'fyrqo::Value::object(Vec::<(String, fyrqo::Value)>::new())'
+    if (groups.length === 1) return groups[0] as string
+    return `fyrqo::js::merge(vec![${groups.join(', ')}])`
+  }
+
+  private attr(node: Node, name: string): Node | null | undefined {
+    for (const a of node.openingElement.attributes as Node[])
+      if (a.type === 'JSXAttribute' && attrName(a) === name) {
+        const v = a.value as Node | null
+        if (v === null) return null
+        return v.type === 'JSXExpressionContainer' ? v.expression : v
+      }
+    return undefined
+  }
+
+  /** The single render-function child of `<Await>`, `<For>`, `<Show>`. */
+  private renderFn(node: Node): Node | undefined {
+    const kids = children(node.children)
+    if (kids.length !== 1 || kids[0]?.node.type !== 'JSXExpressionContainer') return undefined
+    const e = unwrapTs(kids[0].node.expression)
+    return isFn(e) ? e : undefined
+  }
+
+  /** Clones the locals a closure body uses, so the closure can own them. */
+  private captures(nodes: (Node | null | undefined)[], scope: Scope): string {
+    const names = new Set<string>()
+    for (const n of nodes) if (n) namesIn(n, names)
+    let out = ''
+    for (const name of names) {
+      const b = scope.get(name)
+      if (b && (b.kind === 'value' || b.kind === 'signal'))
+        out += `let ${b.rust} = ${b.rust}.clone();`
+      if (b?.kind === 'ctx' && !out.includes(`let ${b.rust} =`))
+        out += `let ${b.rust} = ${b.rust}.clone();`
+    }
+    return out
+  }
+
+  /** `async move` region rendered by a closure: `move |r| Box::pin(async move { Ok(...) })`. */
+  private region(nodes: (Node | null | undefined)[], scope: Scope, body: () => string): string {
+    return `{ ${this.captures(nodes, scope)} move |r: fyrqo::Render| -> fyrqo::BoxFuture<'static, fyrqo::Result<fyrqo::Value>> { Box::pin(async move { #[allow(unused_variables)] let r = r; Ok(${body()}) }) } }`
+  }
+
+  private component(node: Node, scope: Scope): string {
+    const name = tagName(node.openingElement.name)
+    const b = scope.get(name)
+    if (b?.kind === 'builtin' && BUILTIN_FLOW.has(b.name)) return this.flow(b.name, node, scope)
+    if (b?.kind === 'component') {
+      this.ctx.uses.add(b.path)
+      return `${b.path}(r.clone(), ${this.props(node, scope)}).await?`
+    }
+    if (b?.kind === 'npm') this.fail(node, `<${name}> comes from "${b.source}". ${HINT.npm}`)
+    if (b?.kind === 'closure')
+      this.fail(
+        node,
+        `<${name}> is defined inside a function: move it to the top level of the module.`,
+      )
+    return this.fail(node, `<${name}> is not a component portable code can render.`)
+  }
+
+  private flow(kind: string, node: Node, scope: Scope): string {
+    const kids = children(node.children)
+    const childrenValue = (s: Scope): string => {
+      const values = kids.map((k) => this.childValue(k, s))
+      return values.length === 0
+        ? 'fyrqo::Value::Undefined'
+        : values.length === 1
+          ? (values[0] as string)
+          : `fyrqo::Value::array(vec![${values.join(', ')}])`
+    }
+    const fallbackNode = this.attr(node, 'fallback')
+    const fallback = (s: Scope): string =>
+      fallbackNode ? this.expr(fallbackNode, s) : 'fyrqo::Value::Undefined'
+    switch (kind) {
+      case 'Suspense': {
+        const kidNodes = kids.map((k) => k.node)
+        return `r.suspense(${this.region(kidNodes, scope, () => childrenValue(scope))}, ${this.region([fallbackNode], scope, () => fallback(scope))}).await?`
+      }
+      case 'Await': {
+        const value = this.attr(node, 'value')
+        if (!value) this.fail(node, '<Await> needs a `value`.')
+        const render = this.renderFn(node)
+        if (!render) this.fail(node, '<Await> needs a render function child: `{(value) => …}`.')
+        const errorFn = this.attr(node, 'error')
+        const body = (s: Scope): string => {
+          const inner = s.child()
+          const v = this.uid('__v')
+          const bind = this.bindPattern(render.params[0], `${v}`, inner)
+          let onErr = `Err(e) => return Err(fyrqo::other(e)),`
+          if (errorFn) {
+            const ef = unwrapTs(errorFn)
+            if (!isFn(ef)) this.fail(errorFn, '`error` must be a function.')
+            const es = s.child()
+            const eb = this.bindPattern(
+              ef.params[0],
+              'fyrqo::js::error_value(&fyrqo::Value::str(e))',
+              es,
+            )
+            onErr = `Err(e) => { ${eb} ${this.fnBodyValue(ef, es, [])} }`
+          }
+          return `match fyrqo::js::settle_result(${this.expr(value, s)}).await { Ok(${v}) => { ${bind} ${this.fnBodyValue(render, inner, [])} } ${onErr} }`
+        }
+        if (fallbackNode === undefined) return body(scope)
+        return `r.suspense(${this.region([value, render, errorFn], scope, () => body(scope))}, ${this.region([fallbackNode], scope, () => fallback(scope))}).await?`
+      }
+      case 'Show': {
+        const when = this.attr(node, 'when')
+        if (!when) this.fail(node, '<Show> needs `when`.')
+        const render = this.renderFn(node)
+        const w = this.uid('__w')
+        let then: string
+        if (render && render.params.length > 0) {
+          const inner = scope.child()
+          then = `{ ${this.bindPattern(render.params[0], `${w}.clone()`, inner)} ${this.fnBodyValue(render, inner, [])} }`
+        } else then = childrenValue(scope)
+        return `{ let ${w} = ${this.expr(when, scope)}; if ${w}.truthy() { ${then} } else { ${fallback(scope)} } }`
+      }
+      case 'For': {
+        const each = this.attr(node, 'each')
+        if (!each) this.fail(node, '<For> needs `each`.')
+        const render = this.renderFn(node)
+        if (!render) this.fail(node, '<For> needs a render function child: `{(item, i) => …}`.')
+        const inner = scope.child()
+        const arr = this.uid('__arr')
+        const out = this.uid('__out')
+        const i = this.uid('__i')
+        const item = this.uid('__item')
+        let bind = this.bindPattern(render.params[0], `${item}.clone()`, inner)
+        if (render.params[1])
+          bind += this.bindPattern(render.params[1], `fyrqo::Value::from(${i})`, inner)
+        const body = this.fnBodyValue(render, inner, [])
+        return `{ let ${arr} = ${this.expr(each, scope)}; let mut ${out} = Vec::new(); for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${out}.push(${body}); } if ${out}.is_empty() && ${fallbackNode ? 'true' : 'false'} { ${fallback(scope)} } else { fyrqo::Value::array(${out}) } }`
+      }
+      case 'ErrorBoundary': {
+        const f = fallbackNode ? unwrapTs(fallbackNode) : undefined
+        let onErr = 'fyrqo::Value::Undefined'
+        if (f && isFn(f)) {
+          const es = scope.child()
+          const eb = this.bindPattern(
+            f.params[0],
+            'fyrqo::js::error_value(&fyrqo::Value::str(e.to_string()))',
+            es,
+          )
+          if (f.params[1]) es.set(f.params[1].name, { kind: 'closure', node: f })
+          onErr = `{ ${eb} ${this.fnBodyValue(f, es, [])} }`
+        } else if (f) onErr = this.expr(f, scope)
+        const kidNodes = kids.map((k) => k.node)
+        return `match (${this.region(kidNodes, scope, () => childrenValue(scope))})(r.clone()).await { Ok(v) => v, Err(e) => ${onErr} }`
+      }
+    }
+    return this.fail(node, `<${kind}> is not supported.`)
+  }
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
+  )
+}

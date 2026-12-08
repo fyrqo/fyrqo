@@ -1,0 +1,53 @@
+:root {
+  --ember: #ff6a00;
+  --magenta: #ff2d75;
+  --ink: #16121c;
+  --paper: #fffaf5;
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.6;
+}
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  body {
+    background: var(--ink);
+    color: var(--paper);
+  }
+}
+main {
+  max-width: 42rem;
+  margin: 0 auto;
+  padding: 2rem 1.25rem;
+}
+nav {
+  display: flex;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  max-width: 42rem;
+  margin: 0 auto;
+}
+a {
+  color: inherit;
+}
+.brand {
+  font-weight: 800;
+  background: linear-gradient(135deg, var(--ember), var(--magenta));
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  text-decoration: none;
+}
+button {
+  font: inherit;
+  padding: 0.5rem 1.1rem;
+  border-radius: 0.6rem;
+  border: 0;
+  background: linear-gradient(135deg, var(--ember), var(--magenta));
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}

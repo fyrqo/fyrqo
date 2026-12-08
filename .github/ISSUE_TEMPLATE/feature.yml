@@ -1,0 +1,14 @@
+name: Feature request
+description: Propose an idea (large API changes need an RFC)
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposed solution and its cost (bundle size, complexity)

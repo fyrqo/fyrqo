@@ -1,0 +1,36 @@
+{
+  "name": "create-fyrqo",
+  "version": "0.1.0",
+  "description": "Scaffold a new Fyrqo app: bun create fyrqo / npm create fyrqo",
+  "keywords": [
+    "fyrqo",
+    "web framework",
+    "islands",
+    "signals",
+    "ssr",
+    "scaffold",
+    "starter"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/create-fyrqo"
+  },
+  "bin": {
+    "create-fyrqo": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "template"
+  ],
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

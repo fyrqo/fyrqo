@@ -1,0 +1,66 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { parseArgs, withDeployArgs } from '../src/args.ts'
+import { clientAddress, readForwarded } from '../src/proxy.ts'
+
+describe('Forwarded (RFC 7239) and X-Forwarded-*', () => {
+  test('parses Forwarded with quotes, ports and IPv6', () => {
+    const f = readForwarded(
+      new Headers({
+        forwarded:
+          'for=192.0.2.60:4711;proto=HTTPS;host="app.example", for="[2001:db8::1]:80", for=10.0.0.1, bad',
+      }),
+    )
+    expect(f).toEqual({
+      for: ['192.0.2.60', '2001:db8::1', '10.0.0.1'],
+      proto: 'https',
+      host: 'app.example',
+    })
+  })
+  test('falls back to X-Forwarded-*', () => {
+    const f = readForwarded(
+      new Headers({
+        'x-forwarded-for': '203.0.113.1, 10.0.0.2',
+        'x-forwarded-proto': 'https, http',
+        'x-forwarded-host': 'a.example',
+      }),
+    )
+    expect(f).toEqual({ for: ['203.0.113.1', '10.0.0.2'], proto: 'https', host: 'a.example' })
+    expect(readForwarded(new Headers())).toEqual({ for: [], proto: undefined, host: undefined })
+  })
+  test('client address by trust: off, any, or a hop count (spoof-resistant)', () => {
+    const f = { for: ['6.6.6.6', '203.0.113.1', '10.0.0.2'], proto: undefined, host: undefined }
+    expect(clientAddress(f, '127.0.0.1', false)).toBe('127.0.0.1')
+    expect(clientAddress(f, '127.0.0.1', true)).toBe('6.6.6.6')
+    expect(clientAddress(f, '127.0.0.1', 1)).toBe('10.0.0.2')
+    expect(clientAddress(f, '127.0.0.1', 2)).toBe('203.0.113.1')
+    expect(clientAddress(f, '127.0.0.1', 99)).toBe('6.6.6.6')
+    expect(clientAddress({ ...f, for: [] }, '127.0.0.1', true)).toBe('127.0.0.1')
+  })
+})
+
+describe('deploy args', () => {
+  afterEach(() => {
+    delete process.env.PORT
+    delete process.env.HOST
+  })
+  test('--port, --host, --mode (also with =)', () => {
+    expect(parseArgs(['--port', '8080', '--host=127.0.0.1', '--mode', 'api', 'other'])).toEqual({
+      port: 8080,
+      host: '127.0.0.1',
+      mode: 'api',
+    })
+    expect(() => parseArgs(['--port', 'x'])).toThrow('invalid --port')
+    expect(() => parseArgs(['--mode', 'web'])).toThrow('--mode must be app or api')
+    expect(() => parseArgs(['--host'])).toThrow('--host needs a value')
+  })
+  test('flags beat env, env beats options, options beat defaults; --mode becomes an env binding', () => {
+    expect(withDeployArgs({})).toMatchObject({ port: 3000, host: '0.0.0.0' })
+    expect(withDeployArgs({ port: 4000, host: 'h' })).toMatchObject({ port: 4000, host: 'h' })
+    process.env.PORT = '5000'
+    process.env.HOST = 'e'
+    expect(withDeployArgs({ port: 4000, host: 'h' })).toMatchObject({ port: 5000, host: 'e' })
+    const o = withDeployArgs({ port: 4000, env: { A: 1 } }, ['--port', '6000', '--mode', 'api'])
+    expect(o.port).toBe(6000)
+    expect(o.env).toEqual({ A: 1, FYRQO_MODE: 'api' })
+  })
+})

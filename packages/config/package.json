@@ -1,0 +1,39 @@
+{
+  "name": "@fyrqo/config",
+  "version": "0.1.0",
+  "description": "Fyrqo option defaults, per-environment values and option validation, shared by every Fyrqo package.",
+  "keywords": [
+    "fyrqo",
+    "web framework",
+    "config"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/config"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./defaults": {
+      "types": "./dist/defaults.d.ts",
+      "default": "./src/defaults.ts"
+    },
+    "./deps-map.json": "./src/deps-map.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

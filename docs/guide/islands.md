@@ -1,0 +1,68 @@
+---
+title: Islands
+description: How the compiler decides which components ship JavaScript, when islands load, and how early clicks are replayed.
+section: Core concepts
+order: 5
+---
+
+# Islands
+
+An island is a component that needs JavaScript in the browser. Fyrqo finds them for you. A top-level component is an island if it:
+
+- binds an event (`onClick`, `onInput`, …) or a `ref`,
+- calls `signal`, `computed`, `effect`, `onCleanup`, `onMount` or `useStore`, or
+- contains a `'use island'` directive (or the file starts with one).
+
+Everything else renders to HTML on the server and ships nothing.
+
+```tsx
+export function Price(props: { amount: number }) {
+  return <span>{props.amount} €</span> // static: 0 bytes
+}
+
+export function AddToCart(props: { id: string }) {
+  const cart = useStore(cartStore)
+  return <button onClick={() => cart.add(props.id)}>Add</button> // island
+}
+```
+
+## When islands load
+
+The island loader ({{size:loader}}, inlined only on pages that have islands) brings each island to life according to its strategy:
+
+| Directive | Loads |
+| --- | --- |
+| *(default)* `client:visible` | When what the island rendered comes within 200 px of the viewport, during idle time (an island that renders nothing loads when idle) |
+| `client:idle` | As soon as the browser is idle |
+| `client:load` | Immediately (also adds a `modulepreload`) |
+| `client:interaction` | On first interaction only |
+
+```tsx
+<Search client:idle />
+<Chart client:visible />
+<Checkout client:load />
+```
+
+Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it has rendered. Users never lose an interaction.
+
+## Props
+
+Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets. Functions and `children` are dropped, with a warning in dev. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
+
+## Behaviour islands
+
+An island can render nothing and only add behaviour to static HTML around it. This site's copy buttons work that way: the code blocks are static HTML, and one tiny island wires every copy button:
+
+```tsx
+'use island'
+import { onMount } from 'fyrqo'
+
+export function CopyButtons() {
+  onMount(() => {
+    const onClick = (e: Event) => { /* find [data-copy], copy the code */ }
+    document.addEventListener('click', onClick)
+    return () => document.removeEventListener('click', onClick)
+  })
+  return null
+}
+```

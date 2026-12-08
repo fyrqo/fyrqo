@@ -1,0 +1,200 @@
+//! The `main` of a compiled Fyrqo app: reads the build's JSON files, then serves the app or
+//! prerenders its static pages (`app prerender`).
+
+use crate::{ServeOptions, ServerPlatform, serve};
+use fyrqo::{AppBuilder, AppOptions, ClientManifest, Platform};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The build output directory: `FYRQO_DIST`, else the parent of the binary's directory
+/// (`dist/server/app` → `dist`).
+pub fn dist_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("FYRQO_DIST") {
+        return d.into();
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent()?.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("dist"))
+}
+
+fn read(dist: &Path, file: &str) -> std::io::Result<String> {
+    std::fs::read_to_string(dist.join("server").join(file))
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", dist.join("server").join(file).display())))
+}
+
+fn invalid(file: &str, e: impl std::fmt::Display) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{file}: {e}"))
+}
+
+/// Builds the app with the manifest and options `fyrqo build` wrote.
+pub fn load(builder: AppBuilder, dist: &Path) -> std::io::Result<fyrqo::App> {
+    let manifest: ClientManifest =
+        serde_json::from_str(&read(dist, "manifest.json")?).map_err(|e| invalid("manifest.json", e))?;
+    let options = AppOptions::from_json(&read(dist, "options.json")?).map_err(|e| invalid("options.json", e))?;
+    let mut builder = with_data(builder, options.data.clone().unwrap_or_default())?;
+    // Channel contracts, when the app has channels.
+    if dist.join("server").join("channels.json").exists() {
+        let ch = serde_json::from_str(&read(dist, "channels.json")?).map_err(|e| invalid("channels.json", e))?;
+        builder = builder.channel_schemas(ch);
+    }
+    // `route()` input schemas, when the app has any.
+    if dist.join("server").join("operations.json").exists() {
+        let ops = serde_json::from_str(&read(dist, "operations.json")?).map_err(|e| invalid("operations.json", e))?;
+        builder = builder.operations(ops);
+    }
+    builder.manifest(manifest).options(options).build().map_err(|e| invalid("app", e))
+}
+
+/// Sets up `ctx.kv` / `ctx.db` from the `data` options.
+pub fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions) -> std::io::Result<AppBuilder> {
+    use fyrqo::data::Driver;
+    let path = |d: &fyrqo::data::DriverOptions| d.path.clone().unwrap_or_else(|| ":memory:".into());
+    if let Some(kv) = &data.kv {
+        match kv.driver {
+            Driver::Memory => {}
+            #[cfg(feature = "sqlite")]
+            Driver::Sqlite => {
+                builder =
+                    builder.kv(Arc::new(crate::sqlite::SqliteKv::open(&path(kv)).map_err(|e| invalid("data.kv", e))?));
+            }
+            // Workers bindings: the native binary (here, prerendering) runs without them.
+            Driver::CloudflareKv => eprintln!("[fyrqo] data.kv: cloudflare-kv runs on Workers only; memory KV here"),
+            other => return Err(invalid("data.kv", format!("the {} driver is not available for kv", other.as_str()))),
+        }
+    }
+    if let Some(db) = &data.db {
+        match db.driver {
+            #[cfg(feature = "sqlite")]
+            Driver::Sqlite => {
+                builder =
+                    builder.db(Arc::new(crate::sqlite::Sqlite::open(&path(db)).map_err(|e| invalid("data.db", e))?));
+            }
+            Driver::D1 => eprintln!("[fyrqo] data.db: d1 runs on Workers only; ctx.db is off here"),
+            other => return Err(invalid("data.db", format!("the {} driver is not available for db", other.as_str()))),
+        }
+    }
+    let _ = path;
+    Ok(builder)
+}
+
+/// Server options from `serve.json`, serving `dist/client` unless static files are off.
+pub fn serve_options(dist: &Path) -> std::io::Result<ServeOptions> {
+    let mut v: serde_json::Value = match read(dist, "serve.json") {
+        Ok(s) => serde_json::from_str(&s).map_err(|e| invalid("serve.json", e))?,
+        Err(_) => serde_json::json!({}),
+    };
+    if let Some(o) = v.as_object_mut() {
+        match o.get_mut("static") {
+            Some(serde_json::Value::Bool(false)) => {
+                o.remove("static");
+            }
+            Some(serde_json::Value::Object(s)) => {
+                s.entry("dir").or_insert_with(|| dist.join("client").to_string_lossy().into_owned().into());
+            }
+            _ => {
+                o.insert("static".into(), serde_json::json!({ "dir": dist.join("client").to_string_lossy() }));
+            }
+        }
+    }
+    serde_json::from_value(v).map_err(|e| invalid("serve.json", e))
+}
+
+/// Renders `paths` to HTML files in `client_dir` (`/about` → `about.html`); returns them.
+pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> std::io::Result<Vec<String>> {
+    let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
+        env: Arc::new(HashMap::new()),
+        tasks: tokio_util::task::TaskTracker::new(),
+        client: None,
+    });
+    let mut done = Vec::new();
+    for path in paths {
+        let (status, res) = app.render_static(&format!("http://localhost{path}"), platform.clone()).await;
+        if status != 200 {
+            return Err(std::io::Error::other(format!("Prerendering {path} returned {status}")));
+        }
+        let body = res.into_body().bytes(None).await.map_err(|e| std::io::Error::other(e.to_string()))?;
+        let file = client_dir.join(fyrqo::router::file_for(path, true));
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(file, body)?;
+        done.push((*path).to_string());
+    }
+    Ok(done)
+}
+
+/// A page or file for [`render`]: the URL path and the file it is written to (under `out`).
+#[derive(serde::Deserialize)]
+pub struct RenderJob {
+    pub path: String,
+    pub file: String,
+    /// Request it as a page (`accept: text/html`).
+    #[serde(default)]
+    pub page: bool,
+    /// Any status is fine (the 404 page).
+    #[serde(default)]
+    pub any_status: bool,
+}
+
+/// Renders `jobs` to files under `out` (static site generation): complete HTML, streamed
+/// regions included.
+pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io::Result<usize> {
+    let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
+        env: Arc::new(HashMap::new()),
+        tasks: tokio_util::task::TaskTracker::new(),
+        client: None,
+    });
+    for job in jobs {
+        let req = http::Request::builder()
+            .uri(format!("http://localhost{}", job.path))
+            .header("accept", if job.page { "text/html" } else { "*/*" })
+            .header("x-fyrqo-prerender", "1")
+            .body(fyrqo::Body::Empty)
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        let res = app.fetch(req, platform.clone()).await;
+        if res.status() != 200 && !job.any_status {
+            return Err(std::io::Error::other(format!("Prerender {} returned {}", job.path, res.status())));
+        }
+        let body = res.into_body().bytes(None).await.map_err(|e| std::io::Error::other(e.to_string()))?;
+        let file = out.join(&job.file);
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(file, body)?;
+    }
+    Ok(jobs.len())
+}
+
+/// `main` for a compiled app. `app prerender` writes the prerendered pages and prints their
+/// paths as JSON; `app render <dir>` renders the pages listed on stdin (static sites);
+/// anything else serves the app (`--port`, `--host`, `--mode` apply).
+pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<()> {
+    let dist = dist_dir();
+    let app = load(builder, &dist)?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    if args.first().map(String::as_str) == Some("prerender") {
+        let out = args.get(1).map_or_else(|| dist.join("client"), PathBuf::from);
+        let done = rt.block_on(prerender(&app, prerender_paths, &out))?;
+        println!("{}", serde_json::to_string(&done).unwrap_or_default());
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("render") {
+        let out = args.get(1).map_or_else(|| dist.join("static"), PathBuf::from);
+        let mut input = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+        let jobs: Vec<RenderJob> = serde_json::from_str(&input).map_err(|e| invalid("render jobs", e))?;
+        let n = rt.block_on(render(&app, &jobs, &out))?;
+        println!("{n}");
+        return Ok(());
+    }
+    let options = serve_options(&dist)?;
+    rt.block_on(async move {
+        let running = serve(Arc::new(app), options, args).await?;
+        println!("fyrqo listening on {}", running.url());
+        running.wait().await;
+        Ok(())
+    })
+}

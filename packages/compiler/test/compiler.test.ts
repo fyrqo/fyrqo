@@ -1,0 +1,155 @@
+import { describe, expect, test } from 'bun:test'
+import { cleanJsxText, decodeEntities } from '../src/html.ts'
+import { CompileError, compile } from '../src/index.ts'
+
+const dom = (src: string) => compile(src, 'x.tsx', { mode: 'dom', id: 'src/x.tsx' })
+const ssr = (src: string) => compile(src, 'x.tsx', { mode: 'ssr', id: 'src/x.tsx' })
+
+describe('text handling', () => {
+  test('normalizes JSX whitespace like TypeScript', () => {
+    expect(cleanJsxText('\n  hello\n  world  \n')).toBe('hello world')
+    expect(cleanJsxText(' a ')).toBe(' a ')
+    expect(cleanJsxText('\n   \n')).toBe('')
+  })
+
+  test('decodes entities', () => {
+    expect(decodeEntities('&amp; &lt; &#65; &#x42; &copy; &unknown;')).toBe('& < A B © &unknown;')
+  })
+})
+
+describe('dom mode', () => {
+  test('leaves files without JSX untouched', () => {
+    const src = 'export const x: number = 1\n'
+    expect(dom(src)).toEqual({ code: src, islands: [] })
+  })
+
+  test('wraps reactive object literals in parentheses', () => {
+    const { code } = dom(
+      'export const A = (p) => <div class={{ on: p.on, big: true }} style={{ color: p.c }} />',
+    )
+    expect(code).toContain('_$attr(_el$0, "class", () => ({ on: p.on, big: true }))')
+    expect(code).toContain('_$style(_el$0, () => ({ color: p.c }))')
+    expect(() => new Bun.Transpiler({ loader: 'js' }).transformSync(code)).not.toThrow()
+  })
+
+  test('hoists static templates', () => {
+    const { code } = dom('export const A = () => <div class="a"><span>hi</span><br /></div>')
+    expect(code).toContain('_$template("<div class=\\"a\\"><span>hi</span><br></div>")')
+    expect(code).toContain('export const A = () => _tmpl$0()')
+  })
+
+  test('binds dynamic children, attributes, properties and events', () => {
+    const { code } =
+      dom(`export const A = (p) => <label for="x" title={p.t} onClick={p.go} onScroll={p.s}>
+      Name: {p.name} <input value={p.v} ref={p.r} /> {p.after}
+    </label>`)
+    expect(code).toContain('_$template("<label for=\\"x\\">Name: <!> <input> </label>")')
+    expect(code).toContain('_$attr(_el$0, "title", () => p.t)')
+    expect(code).toContain('_el$0.$$click = p.go')
+    expect(code).toContain('_$on(_el$0, "scroll", p.s)')
+    expect(code).toContain('_$insert(_el$0, () => p.name, _el$0_0)')
+    expect(code).toContain('_$prop(_el$0_1, "value", () => p.v)')
+    expect(code).toContain('(p.r)(_el$0_1)')
+    expect(code).toContain('_$insert(_el$0, () => p.after)')
+    expect(code).toContain('_$delegate(["click"])')
+  })
+
+  test('inlines literal expressions and drops false attributes', () => {
+    const { code } = dom(
+      'export const A = () => <input type={"text"} size={3} disabled={true} hidden={false} />',
+    )
+    expect(code).toContain('<input type=\\"text\\" size=\\"3\\" disabled>')
+  })
+
+  test('compiles components with getters for dynamic props', () => {
+    const { code } =
+      dom(`export const A = (p) => <Card title="t" n={1} v={p.v} fn={() => 1} {...p.rest} client:load>
+      <b>x</b>
+    </Card>`)
+    expect(code).toContain(
+      '_$c(Card, _$mergeProps({ title: "t", n: 1, get v() { return p.v }, fn: () => 1 }, p.rest, { get children() { return _tmpl$0() } }))',
+    )
+    expect(code).not.toContain('client:load')
+  })
+
+  test('keeps render-function children as plain functions', () => {
+    const { code } = dom('export const A = (p) => <For each={p.items}>{(i) => <li>{i}</li>}</For>')
+    expect(code).toContain('children: (i) =>')
+    expect(code).not.toContain('children: () => (i)')
+  })
+
+  test('fragments become arrays', () => {
+    const { code } = dom('export const A = (p) => <><a /> {p.x}</>')
+    expect(code).toMatch(/\[_tmpl\$0\(\), " ", \(\) => p\.x\]/)
+  })
+
+  test('detects reads nested in expressions but not inside callbacks', () => {
+    const { code } = dom(
+      'export const A = (p) => <p title={1 + p.n} data-x={x as string}>{a ? p.b : 2}<>y</>{() => p.c}</p>',
+    )
+    expect(code).toContain('_$attr(_el$0, "title", () => 1 + p.n)')
+    expect(code).toContain('_$attr(_el$0, "data-x", x as string)')
+    expect(code).toContain('() => a ? p.b : 2')
+    expect(code).toContain('_$insert(_el$0, () => p.c)')
+  })
+
+  test('svg roots are parsed in the svg namespace', () => {
+    const { code } = dom('export const A = () => <path d="M0" />')
+    expect(code).toContain('_$template("<path d=\\"M0\\"></path>", true)')
+  })
+
+  test('exports islands for the loader', () => {
+    const { code, islands } = dom(`import { signal } from 'fyrqo'
+      export function Counter() { const n = signal(0); return <b>{n.value}</b> }
+      const Hidden = () => <button onClick={() => {}}>x</button>
+      export const Plain = () => <i />`)
+    expect(islands).toEqual(['Counter', 'Hidden'])
+    expect(code).toContain('export { Counter as __fi_Counter, Hidden as __fi_Hidden }')
+    expect(code).toContain('export { render as __fr } from "@fyrqo/dom"')
+  })
+})
+
+describe('ssr mode', () => {
+  test('renders strings with escaping helpers', () => {
+    const { code } = ssr(
+      'export const A = (p) => <p class="x" title={p.t} onClick={p.go}>Hi {p.name}<br /></p>',
+    )
+    expect(code).toContain(
+      '_$ssr(["<p class=\\"x\\"",">Hi ","<br></p>"], _$ssrAttr("title", p.t), _$esc(() => p.name))',
+    )
+    expect(code).not.toContain('onClick')
+  })
+
+  test('handles innerHTML, spread and self-closing elements', () => {
+    const { code } = ssr('export const A = (p) => <div {...p} innerHTML={p.html} />')
+    expect(code).toContain('_$ssrSpread(p)')
+    expect(code).toContain('_$raw(p.html)')
+  })
+
+  test('wraps island declarations and initializers', () => {
+    const { code, islands } = ssr(`import { signal as s } from '@fyrqo/core'
+      export function A() { const n = s(0); return <b>{n.value}</b> }
+      export const B = () => { 'use island'; return <i /> }
+      export default function C() { return <button ref={(e) => e}>c</button> }`)
+    expect(islands).toEqual(['A', 'B', 'C'])
+    expect(code).toContain('A = _$island("src/x.tsx", "A", A);')
+    expect(code).toContain('export const B = _$island("src/x.tsx", "B", () =>')
+    expect(code).toContain('C = _$island("src/x.tsx", "C", C);')
+  })
+
+  test('file-level use island marks every component', () => {
+    expect(
+      ssr(`'use island'\nexport const A = () => <i />\nexport function B() { return <b /> }`)
+        .islands,
+    ).toEqual(['A', 'B'])
+  })
+
+  test('passes client directives as props', () => {
+    const { code } = ssr('export const A = () => <Counter client:idle />')
+    expect(code).toContain('"client:idle": true')
+  })
+})
+
+test('reports syntax errors', () => {
+  expect(() => dom('const a = <div>')).toThrow(CompileError)
+})

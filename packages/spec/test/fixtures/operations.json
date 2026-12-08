@@ -1,0 +1,4 @@
+{
+  "GET /api/users/[id]": { "params": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }, "query": { "type": "object", "properties": {} } },
+  "PUT /api/users/[id]": { "body": { "type": "object" }, "bodyOptional": false }
+}

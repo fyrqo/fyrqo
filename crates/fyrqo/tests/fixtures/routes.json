@@ -1,0 +1,263 @@
+{
+  "patterns": [
+    "/",
+    "/about",
+    "/blog",
+    "/blog/[slug]",
+    "/blog/new",
+    "/docs/[...path]",
+    "/docs/[...path]/edit",
+    "/[[lang]]/pricing",
+    "/users/[id]/posts/[post]",
+    "/files/[name].txt",
+    "/a.b/[x]",
+    "/[org]/[repo]",
+    "/[org]/settings",
+    "/shop/[[category]]/[item]"
+  ],
+  "matches": [
+    {
+      "path": "/",
+      "route": "/",
+      "params": {}
+    },
+    {
+      "path": "/about",
+      "route": "/about",
+      "params": {}
+    },
+    {
+      "path": "/about/",
+      "route": "/about",
+      "params": {}
+    },
+    {
+      "path": "/blog",
+      "route": "/blog",
+      "params": {}
+    },
+    {
+      "path": "/blog/new",
+      "route": "/blog/new",
+      "params": {}
+    },
+    {
+      "path": "/blog/hello-world",
+      "route": "/blog/[slug]",
+      "params": {
+        "slug": "hello-world"
+      }
+    },
+    {
+      "path": "/blog/caf%C3%A9",
+      "route": "/blog/[slug]",
+      "params": {
+        "slug": "café"
+      }
+    },
+    {
+      "path": "/blog/a%2Fb",
+      "route": "/blog/[slug]",
+      "params": {
+        "slug": "a/b"
+      }
+    },
+    {
+      "path": "/docs",
+      "route": "/docs/[...path]",
+      "params": {
+        "path": ""
+      }
+    },
+    {
+      "path": "/docs/",
+      "route": "/docs/[...path]",
+      "params": {
+        "path": ""
+      }
+    },
+    {
+      "path": "/docs/a/b/c",
+      "route": "/docs/[...path]",
+      "params": {
+        "path": "a/b/c"
+      }
+    },
+    {
+      "path": "/docs/a/",
+      "route": "/docs/[...path]",
+      "params": {
+        "path": "a/"
+      }
+    },
+    {
+      "path": "/docs/a/b/edit",
+      "route": "/docs/[...path]/edit",
+      "params": {
+        "path": "a/b"
+      }
+    },
+    {
+      "path": "/pricing",
+      "route": "/[[lang]]/pricing",
+      "params": {}
+    },
+    {
+      "path": "/fr/pricing",
+      "route": "/[org]/[repo]",
+      "params": {
+        "org": "fr",
+        "repo": "pricing"
+      }
+    },
+    {
+      "path": "/users/1/posts/2",
+      "route": "/users/[id]/posts/[post]",
+      "params": {
+        "id": "1",
+        "post": "2"
+      }
+    },
+    {
+      "path": "/files/readme.txt",
+      "route": "/[org]/[repo]",
+      "params": {
+        "org": "files",
+        "repo": "readme.txt"
+      }
+    },
+    {
+      "path": "/a.b/1",
+      "route": "/a.b/[x]",
+      "params": {
+        "x": "1"
+      }
+    },
+    {
+      "path": "/axb/1",
+      "route": "/[org]/[repo]",
+      "params": {
+        "org": "axb",
+        "repo": "1"
+      }
+    },
+    {
+      "path": "/fyrqo/fyrqo",
+      "route": "/[org]/[repo]",
+      "params": {
+        "org": "fyrqo",
+        "repo": "fyrqo"
+      }
+    },
+    {
+      "path": "/fyrqo/settings",
+      "route": "/[org]/settings",
+      "params": {
+        "org": "fyrqo"
+      }
+    },
+    {
+      "path": "/shop/shoes/red",
+      "route": "/shop/[[category]]/[item]",
+      "params": {
+        "category": "shoes",
+        "item": "red"
+      }
+    },
+    {
+      "path": "/shop/red",
+      "route": "/shop/[[category]]/[item]",
+      "params": {
+        "item": "red"
+      }
+    },
+    {
+      "path": "/nope/nope/nope",
+      "route": null,
+      "params": null
+    },
+    {
+      "path": "/blog/%E0%A4%A",
+      "error": "malformed"
+    }
+  ],
+  "builds": [
+    {
+      "pattern": "/blog/[slug]",
+      "params": {
+        "slug": "a b"
+      },
+      "path": "/blog/a%20b"
+    },
+    {
+      "pattern": "/docs/[...path]",
+      "params": {
+        "path": "a/b c"
+      },
+      "path": "/docs/a/b%20c"
+    },
+    {
+      "pattern": "/[[lang]]/pricing",
+      "params": {},
+      "path": "/pricing"
+    },
+    {
+      "pattern": "/[[lang]]/pricing",
+      "params": {
+        "lang": "fr"
+      },
+      "path": "/fr/pricing"
+    },
+    {
+      "pattern": "/",
+      "params": {},
+      "path": "/"
+    }
+  ],
+  "prefixes": [
+    {
+      "pattern": "/docs",
+      "path": "/docs",
+      "inside": true
+    },
+    {
+      "pattern": "/docs",
+      "path": "/docs/a",
+      "inside": true
+    },
+    {
+      "pattern": "/docs",
+      "path": "/docsx",
+      "inside": false
+    },
+    {
+      "pattern": "/[[lang]]/blog",
+      "path": "/fr/blog/x",
+      "inside": true
+    },
+    {
+      "pattern": "/[[lang]]/blog",
+      "path": "/blog",
+      "inside": true
+    },
+    {
+      "pattern": "/users/[id]",
+      "path": "/users/1/posts",
+      "inside": true
+    }
+  ],
+  "files": [
+    {
+      "path": "/",
+      "file": "index.html"
+    },
+    {
+      "path": "/about",
+      "file": "about.html"
+    },
+    {
+      "path": "/blog/a",
+      "file": "blog/a.html"
+    }
+  ]
+}

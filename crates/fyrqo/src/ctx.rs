@@ -1,0 +1,204 @@
+//! The request context loaders, actions, endpoints and hooks receive (`RequestContext`).
+
+use crate::js::{Object, Value};
+use crate::router::Params;
+use crate::{Body, Error, Platform, Result, Url};
+use bytes::Bytes;
+use http::{HeaderMap, HeaderName, HeaderValue, Method};
+use std::sync::{Arc, Mutex};
+
+/// One request. Shared (`Arc<Ctx>`) between the layout loaders and the page loader, which run
+/// in parallel; everything mutable sits behind a lock.
+pub struct Ctx {
+    pub method: Method,
+    pub url: Url,
+    pub headers: HeaderMap,
+    pub params: Params,
+    pub platform: Arc<dyn Platform>,
+    body: Mutex<Option<Body>>,
+    body_limit: Option<usize>,
+    /// Values hooks put here for loaders (`ctx.locals.user`).
+    pub locals: Mutex<Object>,
+    /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
+    pub extensions: Mutex<http::Extensions>,
+    pub(crate) out_headers: Mutex<HeaderMap>,
+    /// The page cache, for `revalidatePath()` in endpoints and actions.
+    pub store: Option<Arc<dyn crate::cache::CacheStore>>,
+    /// `ctx.kv`.
+    pub kv: Option<Arc<dyn crate::data::KvStore>>,
+    /// `ctx.db`.
+    pub db: Option<Arc<dyn crate::data::Database>>,
+    /// Validated `route()` input: `{ params, query, body }`.
+    pub input: std::sync::OnceLock<Value>,
+}
+
+impl Ctx {
+    pub fn new(parts: http::request::Parts, url: Url, body: Body, platform: Arc<dyn Platform>) -> Ctx {
+        Ctx {
+            method: parts.method,
+            url,
+            headers: parts.headers,
+            params: Params::new(),
+            platform,
+            body: Mutex::new(Some(body)),
+            body_limit: None,
+            locals: Mutex::new(Object::new()),
+            extensions: Mutex::new(parts.extensions),
+            out_headers: Mutex::new(HeaderMap::new()),
+            store: None,
+            kv: None,
+            db: None,
+            input: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The same request with route params (the context passed past routing).
+    pub(crate) fn with_params(self: &Arc<Self>, params: Params) -> Arc<Ctx> {
+        Arc::new(Ctx {
+            method: self.method.clone(),
+            url: self.url.clone(),
+            headers: self.headers.clone(),
+            params,
+            platform: self.platform.clone(),
+            body: Mutex::new(self.body.lock().ok().and_then(|mut b| b.take())),
+            body_limit: self.body_limit,
+            locals: Mutex::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()),
+            extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
+            out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
+            store: self.store.clone(),
+            kv: self.kv.clone(),
+            db: self.db.clone(),
+            input: self.input.clone(),
+        })
+    }
+
+    /// The validated input of a `route()` endpoint (`{ params, query, body }`).
+    pub fn input(&self) -> Value {
+        self.input.get().cloned().unwrap_or_else(|| {
+            Value::object([
+                ("params", Value::object(self.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
+                ("query", Value::object(Vec::<(String, Value)>::new())),
+                ("body", Value::Undefined),
+            ])
+        })
+    }
+
+    /// A route param (`[slug]`).
+    pub fn param(&self, name: &str) -> Option<&str> {
+        self.params.get(name).map(String::as_str)
+    }
+    /// A request header.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+    /// A query string value.
+    pub fn query(&self, name: &str) -> Option<String> {
+        self.url.query(name)
+    }
+    /// A cookie from the request.
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        self.headers.get_all(http::header::COOKIE).iter().filter_map(|v| v.to_str().ok()).find_map(|line| {
+            line.split(';').find_map(|pair| {
+                let (k, v) = pair.trim().split_once('=')?;
+                (k == name).then(|| crate::router::decode_uri_component(v).unwrap_or_else(|_| v.to_string()))
+            })
+        })
+    }
+    /// Sets a response header (cookies are appended).
+    pub fn set_header(&self, name: &str, value: &str) {
+        let (Ok(k), Ok(v)) = (HeaderName::try_from(name), HeaderValue::from_str(value)) else { return };
+        if let Ok(mut h) = self.out_headers.lock() {
+            if k == http::header::SET_COOKIE {
+                h.append(k, v);
+            } else {
+                h.insert(k, v);
+            }
+        }
+    }
+    /// `ctx.locals.<name>`.
+    pub fn local(&self, name: &str) -> Value {
+        self.locals.lock().ok().and_then(|l| l.get(name).cloned()).unwrap_or_default()
+    }
+    pub fn set_local(&self, name: &str, value: Value) {
+        if let Ok(mut l) = self.locals.lock() {
+            l.insert(name.to_string(), value);
+        }
+    }
+    /// Drops a cached page (and its query variants): `revalidatePath('/news')`.
+    pub async fn revalidate_path(&self, path: &str) {
+        if let Some(store) = &self.store {
+            crate::cache::revalidate_path(store.as_ref(), path).await;
+        }
+    }
+    fn kv_store(&self) -> Result<&Arc<dyn crate::data::KvStore>> {
+        self.kv.as_ref().ok_or_else(|| crate::other("ctx.kv is not configured"))
+    }
+    fn database(&self) -> Result<&Arc<dyn crate::data::Database>> {
+        self.db.as_ref().ok_or_else(|| crate::other("ctx.db is not configured: set `data.db` in fyrqo.config.ts"))
+    }
+    /// `await ctx.kv.get(key)`: the value, or `null`.
+    pub async fn kv_get(&self, key: &Value) -> Result<Value> {
+        self.kv_store()?.get(&key.to_js_string()).await
+    }
+    /// `await ctx.kv.set(key, value, { ttl })`.
+    pub async fn kv_set(&self, key: &Value, value: &Value, options: &Value) -> Result<Value> {
+        self.kv_store()?.set(&key.to_js_string(), value, crate::data::ttl_of(options)).await?;
+        Ok(Value::Undefined)
+    }
+    /// `await ctx.kv.delete(key)`.
+    pub async fn kv_delete(&self, key: &Value) -> Result<Value> {
+        self.kv_store()?.delete(&key.to_js_string()).await?;
+        Ok(Value::Undefined)
+    }
+    /// `await ctx.db.query(sql, params)`: rows.
+    pub async fn db_query(&self, sql: &Value, params: &Value) -> Result<Value> {
+        Ok(Value::array(self.database()?.query(&sql.to_js_string(), params.items()).await?))
+    }
+    /// `await ctx.db.run(sql, params)`: `{ changes, lastInsertRowid }`.
+    pub async fn db_run(&self, sql: &Value, params: &Value) -> Result<Value> {
+        self.database()?.run(&sql.to_js_string(), params.items()).await
+    }
+    /// An environment variable or platform binding.
+    pub fn env(&self, name: &str) -> Option<String> {
+        self.platform.env(name)
+    }
+
+    /// The request body (once).
+    pub async fn bytes(&self) -> Result<Bytes> {
+        let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
+        body.bytes(self.body_limit).await.map_err(|e| Error::Other(e.to_string()))
+    }
+    pub async fn text(&self) -> Result<String> {
+        Ok(String::from_utf8_lossy(&self.bytes().await?).into_owned())
+    }
+    /// The body as JSON; a parse error is a 400.
+    pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
+        let bytes = self.bytes().await?;
+        serde_json::from_slice(&bytes).map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+    }
+    /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS).
+    pub async fn json_value(&self) -> Result<Value> {
+        Ok(Value::from(self.json::<serde_json::Value>().await?))
+    }
+    /// An urlencoded form body as name/value pairs.
+    pub async fn form(&self) -> Result<Vec<(String, String)>> {
+        Ok(crate::url::query_pairs(&self.text().await?))
+    }
+    /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
+    pub fn to_value(&self) -> Value {
+        Value::object([
+            ("params", Value::object(self.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
+            (
+                "url",
+                Value::object([
+                    ("href", Value::str(self.url.href())),
+                    ("pathname", Value::str(self.url.pathname.as_str())),
+                    ("search", Value::str(self.url.search.as_str())),
+                    ("origin", Value::str(self.url.origin())),
+                    ("host", Value::str(self.url.host.as_str())),
+                ]),
+            ),
+            ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
+        ])
+    }
+}

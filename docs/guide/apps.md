@@ -1,0 +1,48 @@
+---
+title: Desktop & mobile apps
+description: Ship a Fyrqo app to Windows, macOS, Linux, Android and iOS with Tauri 2, with the whole backend running offline inside the app.
+section: Deploy
+order: 4
+---
+
+# Desktop & mobile apps
+
+`@fyrqo/target-tauri` builds your app for [Tauri 2](https://tauri.app): small native apps that use the system WebView.
+
+```bash
+bun add -d @fyrqo/target-tauri @tauri-apps/api
+fyrqo tauri init --identifier com.example.notes
+```
+
+```ts title="fyrqo.config.ts"
+import { tauri } from '@fyrqo/target-tauri'
+export default defineConfig({ adapter: tauri(), backend: { runtime: 'rust' } })
+```
+
+```bash
+bun run build
+bunx @tauri-apps/cli dev        # desktop, showing `fyrqo dev`
+bunx @tauri-apps/cli build      # installers
+bunx @tauri-apps/cli android init && bunx @tauri-apps/cli android build
+```
+
+## With the Rust runtime: everything in the app
+
+Pages, loaders, actions, API routes and realtime channels run **inside the app**, served on a custom `fyrqo://` scheme by the `fyrqo-tauri` crate. No server, works offline. Channels use Tauri IPC instead of the network, through the same `connect()` API.
+
+## With the TS runtime: static pages
+
+The app is built as static files (like [adapter-static](/docs/deployment#static)). Server routes run on a server you deploy separately; point `fetch` or the typed client at it.
+
+## In the browser
+
+```ts
+import { installTauri } from '@fyrqo/target-tauri/client'
+installTauri() // does nothing on the web
+```
+
+It routes channels over IPC and handles the **Android back button**: it goes back in history (closing open dialogs and menus first, since Fyrqo's `historyLayer` puts them in history); on the first page it exits, or calls your `atRoot` function.
+
+## Requirements
+
+Linux builds need WebKitGTK (`libwebkit2gtk-4.1-dev`), Android builds the Android SDK and NDK, iOS builds macOS with Xcode. Generate icons with `bunx @tauri-apps/cli icon icon.png`.

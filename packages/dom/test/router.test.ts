@@ -1,0 +1,383 @@
+import './setup.ts'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterNavigate, beforeNavigate, navigate, navigation, refresh } from '../src/navigation.ts'
+
+interface Page {
+  html: string
+  status?: number
+  type?: string
+  url?: string
+}
+const pages: Record<string, Page> = {
+  '/_fyrqo/loading.json': {
+    html: JSON.stringify([{ pattern: '/', html: '<p class="skeleton">Loading…</p>' }]),
+    type: 'application/json',
+  },
+}
+/** Hold a response until released, to look at the page mid-navigation. */
+let gate: Promise<void> | null = null
+const observed: Element[] = []
+let notify: (entries: { isIntersecting: boolean; target: Element }[]) => void = () => {}
+let loadingFetched = (): void => {}
+const loadingReady = new Promise<void>((r) => {
+  loadingFetched = r
+})
+const requests: { path: string; method: string; nav: string | null; body?: string }[] = []
+/** Per-path response delay (ms); an aborted request rejects like a real fetch. */
+const delays: Record<string, number> = {}
+
+const doc_ = (title: string, main: string, extraHead = ''): string =>
+  `<!doctype html><html lang="en"><head><title>${title}</title><meta name="fyrqo-nav" content='{"build":"b1","showAfter":0,"prefetch":"viewport","loading":"/_fyrqo/loading.json"}'>${extraHead}</head><body><header id="top"><a href="/a">A</a><a href="/b">B</a></header><main><fyrqo-outlet>${main}</fyrqo-outlet></main></body></html>`
+
+/** What a browser does on submit; happy-dom's requestSubmit() doesn't dispatch the event. */
+const submit = (form: HTMLFormElement): void => {
+  const submitter = form.querySelector('button')
+  form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }))
+}
+
+const ended = (): Promise<CustomEvent> =>
+  new Promise((resolve) =>
+    document.addEventListener('fyrqo:navigate-end', (e) => resolve(e as CustomEvent), {
+      once: true,
+    }),
+  )
+
+const nativeFetch = globalThis.fetch
+// Other test files share this process: give them the real fetch back.
+afterAll(() => {
+  globalThis.fetch = nativeFetch
+})
+
+beforeAll(async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), location.href)
+    const body = init?.body ? String(init.body) : undefined
+    if (url.pathname === '/_fyrqo/loading.json') loadingFetched()
+    else
+      requests.push({
+        path: url.pathname + url.search,
+        method: init?.method ?? 'GET',
+        nav: new Headers(init?.headers).get('x-fyrqo-nav'),
+        ...(body ? { body } : {}),
+      })
+    if (url.pathname === '/boom') throw new TypeError('network down')
+    if (gate && url.pathname !== '/_fyrqo/loading.json') await gate
+    if (delays[url.pathname]) {
+      await new Promise((r) => setTimeout(r, delays[url.pathname]))
+      if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    }
+    const page = pages[url.pathname] ?? { html: doc_('Missing', '<h1>404</h1>'), status: 404 }
+    return {
+      url: page.url ? new URL(page.url, location.href).href : url.href,
+      status: page.status ?? 200,
+      headers: new Headers({ 'content-type': page.type ?? 'text/html; charset=utf-8' }),
+      body: new Response(page.html).body,
+      json: async () => JSON.parse(page.html),
+    } as unknown as Response
+  }) as typeof fetch
+  document.documentElement.innerHTML = new DOMParser().parseFromString(
+    doc_('Start', '<h1>Start</h1>'),
+    'text/html',
+  ).documentElement.innerHTML
+  globalThis.IntersectionObserver = class {
+    constructor(cb: typeof notify) {
+      notify = cb
+    }
+    observe(el: Element): void {
+      observed.push(el)
+    }
+    unobserve(): void {}
+    disconnect(): void {}
+  } as unknown as typeof IntersectionObserver
+  await import('../src/router.ts')
+})
+
+describe('client router', () => {
+  test('a link click fetches the page and morphs it in, keeping unchanged nodes', async () => {
+    pages['/a'] = {
+      html: doc_('Page A', '<h1>A</h1><p>alpha</p>', '<meta name="description" content="about a">'),
+    }
+    const header = document.getElementById('top')
+    const states: string[] = []
+    const off = afterNavigate((nav) => states.push(`after:${nav.to.pathname}`))
+    const done = ended()
+    ;(document.querySelector('a[href="/a"]') as HTMLAnchorElement).click()
+    expect(navigation.state.value).toBe('loading')
+    await done
+    off()
+    expect(location.pathname).toBe('/a')
+    expect(document.title).toBe('Page A')
+    expect(document.querySelector('h1')?.textContent).toBe('A')
+    expect(document.getElementById('top')).toBe(header)
+    expect(document.querySelector('meta[name="description"]')?.getAttribute('content')).toBe(
+      'about a',
+    )
+    expect(navigation.state.value).toBe('idle')
+    expect(states).toEqual(['after:/a'])
+    expect(requests.at(-1)).toEqual({ path: '/a', method: 'GET', nav: '1' })
+    expect(document.activeElement?.tagName).toBe('H1')
+  })
+
+  test('a guard returning false cancels before anything is fetched', async () => {
+    const before = requests.length
+    const off = beforeNavigate(() => false)
+    const cancelled = new Promise((r) =>
+      document.addEventListener('fyrqo:navigate-cancel', r, { once: true }),
+    )
+    ;(document.querySelector('a[href="/b"]') as HTMLAnchorElement).click()
+    await cancelled
+    off()
+    expect(requests.length).toBe(before)
+    expect(location.pathname).toBe('/a')
+    expect(navigation.state.value).toBe('idle')
+  })
+
+  test('links the router must not handle are left to the browser', () => {
+    const before = requests.length
+    const cases = [
+      '<a href="https://example.com/x">external</a>',
+      '<a href="/file.pdf">file</a>',
+      '<a href="/a" target="_blank">new tab</a>',
+      '<a href="/a" download>download</a>',
+      '<a href="/a" data-reload>reload</a>',
+    ]
+    for (const html of cases) {
+      const wrap = document.createElement('div')
+      wrap.innerHTML = html
+      document.body.append(wrap)
+      const a = wrap.querySelector('a') as HTMLAnchorElement
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+      // Stop the browser (happy-dom) from following it: only the router's decision matters here.
+      wrap.addEventListener('click', (e) => e.preventDefault())
+      a.dispatchEvent(event)
+      wrap.remove()
+    }
+    expect(requests.length).toBe(before)
+  })
+
+  test('forms: GET navigates to the query URL, POST sends the body and follows redirects', async () => {
+    pages['/search'] = { html: doc_('Search', '<h1>Results</h1>') }
+    document
+      .querySelector('fyrqo-outlet')
+      ?.insertAdjacentHTML(
+        'beforeend',
+        '<form id="f" action="/search"><input name="q" value="signals"><button>Go</button></form>',
+      )
+    let done = ended()
+    submit(document.getElementById('f') as HTMLFormElement)
+    await done
+    expect(location.pathname + location.search).toBe('/search?q=signals')
+
+    pages['/save'] = { html: doc_('Saved', '<h1>Saved!</h1>'), url: '/saved' }
+    document
+      .querySelector('fyrqo-outlet')
+      ?.insertAdjacentHTML(
+        'beforeend',
+        '<form id="p" method="post" action="/save"><input name="title" value="Hi"><button>Save</button></form>',
+      )
+    const submitting: string[] = []
+    const off = beforeNavigate(() => {
+      submitting.push(navigation.state.value)
+    })
+    done = ended()
+    submit(document.getElementById('p') as HTMLFormElement)
+    await done
+    off()
+    expect(submitting).toEqual(['submitting'])
+    expect(requests.at(-1)).toMatchObject({ path: '/save', method: 'POST', body: 'title=Hi' })
+    expect(location.pathname).toBe('/saved')
+    expect(document.querySelector('h1')?.textContent).toBe('Saved!')
+  })
+
+  test('back/forward: popstate renders the entry, restoring its scroll', async () => {
+    pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
+    await navigate('/b')
+    expect(document.title).toBe('Page B')
+    const done = ended()
+    history.replaceState({ fyrqo: 1, fyrqoScroll: [0, 0] }, '', '/a')
+    dispatchEvent(new PopStateEvent('popstate', { state: { fyrqo: 1, fyrqoScroll: [0, 0] } }))
+    await done
+    expect(document.title).toBe('Page A')
+  })
+
+  test('refresh() re-fetches the current page in place; errors render the error page', async () => {
+    pages['/a'] = { html: doc_('Page A', '<h1>A, updated</h1>') }
+    await refresh()
+    expect(document.querySelector('h1')?.textContent).toBe('A, updated')
+    const done = ended()
+    await navigate('/nowhere')
+    const end = await done
+    expect(end.detail.status).toBe(404)
+    expect(document.querySelector('h1')?.textContent).toBe('404')
+  })
+
+  test('+loading: shown in the outlet while the next page loads; put back if cancelled', async () => {
+    await loadingReady // the router fetches the loading pages once idle
+    await Bun.sleep(10)
+    pages['/slow'] = { html: doc_('Slow', '<h1>Slow page</h1>') }
+    let release = (): void => {}
+    gate = new Promise((r) => {
+      release = r
+    })
+    const done = ended()
+    void navigate('/slow')
+    await Bun.sleep(20)
+    const seen = [
+      document.documentElement.dataset.nav,
+      document.querySelector('fyrqo-outlet')?.hasAttribute('data-loading'),
+      document.querySelector('.skeleton')?.textContent,
+      navigation.progress.value > 0,
+    ]
+    release()
+    gate = null
+    expect(seen).toEqual(['loading', true, 'Loading…', true])
+    await done
+    expect(document.querySelector('h1')?.textContent).toBe('Slow page')
+    expect(document.querySelector('fyrqo-outlet')?.hasAttribute('data-loading')).toBe(false)
+    expect(document.documentElement.dataset.nav).toBeUndefined()
+
+    // A slow guard shows the skeleton too; cancelling puts the page back.
+    let allow = (_v: boolean): void => {}
+    const off = beforeNavigate(() => new Promise<boolean>((r) => (allow = r)))
+    const cancelled = new Promise((r) =>
+      document.addEventListener('fyrqo:navigate-cancel', r, { once: true }),
+    )
+    void navigate('/a')
+    await Bun.sleep(20)
+    expect(document.querySelector('.skeleton')).not.toBeNull()
+    allow(false)
+    await cancelled
+    off()
+    expect(document.querySelector('h1')?.textContent).toBe('Slow page')
+  })
+
+  test('prefetch on hover: the click reuses the prefetched page', async () => {
+    pages['/b'] = { html: doc_('Page B', '<h1>B again</h1>') }
+    const link = document.querySelector('a[href="/b"]') as HTMLAnchorElement
+    const before = requests.length
+    link.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    await Bun.sleep(90)
+    expect(requests.length).toBe(before + 1)
+    link.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })) // still fresh: no refetch
+    await Bun.sleep(90)
+    const done = ended()
+    link.click()
+    await done
+    expect(requests.length).toBe(before + 1)
+    expect(document.querySelector('h1')?.textContent).toBe('B again')
+  })
+
+  test('popovers get a history entry while open', () => {
+    const menu = document.createElement('nav')
+    menu.setAttribute('popover', '')
+    document.body.append(menu)
+    const length = history.length
+    menu.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }))
+    expect(history.length).toBe(length + 1)
+    expect((history.state as { fyrqoLayer?: number }).fyrqoLayer).toBe(1)
+    menu.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'closed' }))
+    menu.remove()
+  })
+
+  test('network errors: the error event can take over; otherwise a full page load', async () => {
+    const failed = new Promise<CustomEvent>((r) =>
+      document.addEventListener(
+        'fyrqo:navigate-error',
+        (e) => {
+          e.preventDefault() // handled: no fallback page load
+          r(e as CustomEvent)
+        },
+        { once: true },
+      ),
+    )
+    void navigate('/boom')
+    const e = await failed
+    expect(String(e.detail.error)).toContain('network down')
+    expect(String(navigation.error.value)).toContain('network down')
+    expect(navigation.state.value).toBe('idle')
+  })
+
+  test('a new build or a non-HTML response loads the page normally', async () => {
+    const assigned: string[] = []
+    const original = location.assign
+    Object.defineProperty(location, 'assign', {
+      value: (u: string) => assigned.push(u),
+      configurable: true,
+    })
+    pages['/new'] = { html: doc_('New', '<h1>new</h1>').replace('"build":"b1"', '"build":"b2"') }
+    pages['/data'] = { html: '{}', type: 'application/json' }
+    await navigate('/new')
+    await navigate('/data')
+    Object.defineProperty(location, 'assign', { value: original, configurable: true })
+    expect(assigned.map((u) => new URL(u).pathname)).toEqual(['/new', '/data'])
+  })
+
+  test('restored from the back/forward cache: navigation state resets', () => {
+    navigation.state // read
+    const e = Object.assign(new Event('pageshow'), { persisted: true })
+    dispatchEvent(e)
+    expect(navigation.state.value).toBe('idle')
+  })
+
+  test('view transitions wrap the swap; a skipped one is not an error; head scripts run', async () => {
+    const doc = document as unknown as { startViewTransition?: unknown }
+    let wrapped = 0
+    doc.startViewTransition = (run: () => void) => {
+      wrapped++
+      run()
+      const skipped = Promise.reject(new DOMException('Transition was skipped', 'AbortError'))
+      return { ready: skipped, finished: skipped, updateCallbackDone: Promise.resolve() }
+    }
+    pages['/vt'] = {
+      html: doc_('Animated', '<h1>VT</h1>', '<script data-analytics>window.__headRan = 1</script>'),
+    }
+    await navigate('/vt')
+    delete doc.startViewTransition
+    expect(wrapped).toBe(1)
+    expect(document.querySelector('h1')?.textContent).toBe('VT')
+    expect(document.head.querySelector('script[data-analytics]')).not.toBeNull()
+  })
+
+  test('viewport prefetch: links that scroll into view are fetched ahead', async () => {
+    pages['/seen'] = { html: doc_('Seen', '<h1>seen</h1>') }
+    pages['/list'] = { html: doc_('List', '<h1>List</h1><a id="seen" href="/seen">seen</a>') }
+    // Links are watched again after every navigation.
+    await navigate('/list')
+    const link = document.getElementById('seen') as Element
+    expect(observed).toContain(link)
+    const before = requests.length
+    notify([
+      { isIntersecting: false, target: link },
+      { isIntersecting: true, target: link },
+    ])
+    expect(requests.length).toBe(before + 1)
+    expect(requests.at(-1)?.path).toBe('/seen')
+  })
+
+  test('streamed pages: each region replaces its fallback before the page is shown', async () => {
+    pages['/streamed'] = {
+      html: doc_(
+        'Streamed',
+        '<h1>Report</h1><fyrqo-suspense id="fq1"><p>Loading…</p></fyrqo-suspense><template data-fq="1"><ul><li>row</li></ul></template><script>$fq(1)</script>',
+      ),
+    }
+    await navigate('/streamed')
+    const outlet = document.querySelector('fyrqo-outlet') as Element
+    expect(outlet.querySelector('ul')?.outerHTML).toBe('<ul><li>row</li></ul>')
+    expect(outlet.querySelector('fyrqo-suspense, template, script')).toBeNull()
+  })
+  test('rapid navigations: the last one wins, however slowly the earlier ones answer', async () => {
+    pages['/slow'] = { html: doc_('Slow', '<h1>Slow</h1>') }
+    pages['/fast'] = { html: doc_('Fast', '<h1>Fast</h1>') }
+    delays['/slow'] = 120
+    const first = navigate('/slow')
+    const second = navigate('/fast')
+    await Promise.allSettled([first, second])
+    await new Promise((r) => setTimeout(r, 200)) // long after /slow would have answered
+    expect(location.pathname).toBe('/fast')
+    expect(document.title).toBe('Fast')
+    expect(document.querySelector('h1')?.textContent).toBe('Fast')
+    expect(navigation.state.value).toBe('idle')
+    delete delays['/slow']
+  })
+})

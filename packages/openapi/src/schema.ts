@@ -1,0 +1,345 @@
+/**
+ * `s`: a small schema builder that emits JSON Schema 2020-12 (the OpenAPI 3.2 dialect) and
+ * implements Standard Schema v1. Validation runs on the JSON Schema itself (`validate.ts`),
+ * with the same algorithm and messages as the Rust runtime.
+ */
+import { type Issue, validate } from './validate.ts'
+
+export type JsonSchema = { [key: string]: unknown }
+
+/** Standard Schema v1 (https://standardschema.dev). */
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly '~standard': {
+    readonly version: 1
+    readonly vendor: string
+    readonly validate: (
+      value: unknown,
+    ) =>
+      | { value: Output; issues?: undefined }
+      | { issues: ReadonlyArray<{ message: string; path?: ReadonlyArray<PropertyKey> }> }
+    readonly types?: { readonly input: Input; readonly output: Output }
+  }
+}
+
+/** Turns a schema into JSON Schema: inline, or hoisting named schemas through `ref`. */
+export type Emit = (schema: Schema<unknown>) => JsonSchema
+
+export abstract class Schema<T> implements StandardSchemaV1<T> {
+  /** Phantom: the TS type this schema accepts. */
+  declare readonly _type: T
+  protected meta: JsonSchema = {}
+  /** Component name (`components.schemas.<name>` in OpenAPI). */
+  componentName?: string
+  isOptional = false
+
+  protected abstract body(emit: Emit): JsonSchema
+
+  /** JSON Schema; named schemas become `$ref`s when `emit` hoists them. */
+  toJsonSchema(emit?: Emit): JsonSchema {
+    const e: Emit = emit ?? ((s) => s.toJsonSchema())
+    return { ...this.body(e), ...this.meta }
+  }
+
+  protected clone(patch: (s: this) => void): this {
+    const c = Object.assign(Object.create(Object.getPrototypeOf(this)), this) as this
+    c.meta = { ...this.meta }
+    patch(c)
+    return c
+  }
+
+  describe(description: string): this {
+    return this.clone((s) => {
+      s.meta.description = description
+    })
+  }
+  example(value: T): this {
+    return this.clone((s) => {
+      s.meta.examples = [...((s.meta.examples as unknown[]) ?? []), value]
+    })
+  }
+  /** Used when the value is missing (objects fill it in). */
+  default(value: T): Schema<T> & { isOptional: true } {
+    return this.clone((s) => {
+      s.meta.default = value
+      s.isOptional = true
+    }) as Schema<T> & { isOptional: true }
+  }
+  deprecated(): this {
+    return this.clone((s) => {
+      s.meta.deprecated = true
+    })
+  }
+  /** Lists the schema under `components.schemas.<name>` and refers to it by `$ref`. */
+  named(name: string): this {
+    return this.clone((s) => {
+      s.componentName = name
+    })
+  }
+  optional(): Schema<T | undefined> & { isOptional: true } {
+    return this.clone((s) => {
+      s.isOptional = true
+    }) as unknown as Schema<T | undefined> & { isOptional: true }
+  }
+  nullable(): Schema<T | null> {
+    return new NullableSchema(this)
+  }
+
+  /** Validates and returns the value (defaults filled in), or throws a `SchemaError`. */
+  parse(value: unknown): T {
+    const r = validate(this.toJsonSchema(), value)
+    if (r.issues.length > 0) throw new SchemaError(r.issues)
+    return r.value as T
+  }
+
+  get '~standard'(): StandardSchemaV1<T>['~standard'] {
+    return {
+      version: 1,
+      vendor: 'fyrqo',
+      validate: (value) => {
+        const r = validate(this.toJsonSchema(), value)
+        if (r.issues.length === 0) return { value: r.value as T }
+        return {
+          issues: r.issues.map((i) => ({
+            message: i.message,
+            path: i.path.split('/').filter(Boolean),
+          })),
+        }
+      },
+    }
+  }
+}
+
+export class SchemaError extends Error {
+  constructor(readonly issues: Issue[]) {
+    super(issues.map((i) => `${i.path || '/'}: ${i.message}`).join('; '))
+    this.name = 'SchemaError'
+  }
+}
+
+class NullableSchema<T> extends Schema<T | null> {
+  constructor(private inner: Schema<T>) {
+    super()
+  }
+  protected body(emit: Emit): JsonSchema {
+    const inner = emit(this.inner)
+    if (typeof inner.type === 'string' && !inner.$ref)
+      return { ...inner, type: [inner.type, 'null'] }
+    return { anyOf: [inner, { type: 'null' }] }
+  }
+}
+
+class StringSchema<T extends string = string> extends Schema<T> {
+  protected body(): JsonSchema {
+    return { type: 'string' }
+  }
+  private set(key: string, value: unknown): this {
+    return this.clone((s) => {
+      s.meta[key] = value
+    })
+  }
+  min(n: number): this {
+    return this.set('minLength', n)
+  }
+  max(n: number): this {
+    return this.set('maxLength', n)
+  }
+  length(n: number): this {
+    return this.min(n).max(n)
+  }
+  /** A regular expression the whole value must match (give `^…$` yourself). */
+  pattern(re: string | RegExp): this {
+    return this.set('pattern', typeof re === 'string' ? re : re.source)
+  }
+  format(name: string): this {
+    return this.set('format', name)
+  }
+  email(): this {
+    return this.format('email')
+  }
+  uuid(): this {
+    return this.format('uuid')
+  }
+  url(): this {
+    return this.format('uri')
+  }
+  datetime(): this {
+    return this.format('date-time')
+  }
+  date(): this {
+    return this.format('date')
+  }
+}
+
+class NumberSchema extends Schema<number> {
+  private integer = false
+  protected body(): JsonSchema {
+    return { type: this.integer ? 'integer' : 'number' }
+  }
+  private set(key: string, value: unknown): this {
+    return this.clone((s) => {
+      s.meta[key] = value
+    })
+  }
+  int(): this {
+    return this.clone((s) => {
+      s.integer = true
+    })
+  }
+  min(n: number): this {
+    return this.set('minimum', n)
+  }
+  max(n: number): this {
+    return this.set('maximum', n)
+  }
+  gt(n: number): this {
+    return this.set('exclusiveMinimum', n)
+  }
+  lt(n: number): this {
+    return this.set('exclusiveMaximum', n)
+  }
+}
+
+class BooleanSchema extends Schema<boolean> {
+  protected body(): JsonSchema {
+    return { type: 'boolean' }
+  }
+}
+
+class NullSchema extends Schema<null> {
+  protected body(): JsonSchema {
+    return { type: 'null' }
+  }
+}
+
+class UnknownSchema extends Schema<unknown> {
+  protected body(): JsonSchema {
+    return {}
+  }
+}
+
+class LiteralSchema<T extends string | number | boolean | null> extends Schema<T> {
+  constructor(private value: T) {
+    super()
+  }
+  protected body(): JsonSchema {
+    return { const: this.value }
+  }
+}
+
+class EnumSchema<T extends string | number> extends Schema<T> {
+  constructor(private values: readonly T[]) {
+    super()
+  }
+  protected body(): JsonSchema {
+    const types = [
+      ...new Set(this.values.map((v) => (typeof v === 'number' ? 'number' : 'string'))),
+    ]
+    return { type: types.length === 1 ? types[0] : types, enum: [...this.values] }
+  }
+}
+
+class ArraySchema<T> extends Schema<T[]> {
+  constructor(private items: Schema<T>) {
+    super()
+  }
+  protected body(emit: Emit): JsonSchema {
+    return { type: 'array', items: emit(this.items) }
+  }
+  min(n: number): this {
+    return this.clone((s) => {
+      s.meta.minItems = n
+    })
+  }
+  max(n: number): this {
+    return this.clone((s) => {
+      s.meta.maxItems = n
+    })
+  }
+}
+
+type Shape = Record<string, Schema<unknown>>
+type OptionalKeys<S extends Shape> = {
+  [K in keyof S]: S[K] extends { isOptional: true } ? K : never
+}[keyof S]
+type Simplify<T> = { [K in keyof T]: T[K] } & {}
+export type Infer<S> = S extends Schema<infer T> ? T : never
+export type ObjectType<S extends Shape> = Simplify<
+  { [K in Exclude<keyof S, OptionalKeys<S>>]: Infer<S[K]> } & {
+    [K in OptionalKeys<S>]?: Infer<S[K]>
+  }
+>
+
+export class ObjectSchema<S extends Shape> extends Schema<ObjectType<S>> {
+  private extra: boolean | Schema<unknown> = true
+  constructor(readonly shape: S) {
+    super()
+  }
+  protected body(emit: Emit): JsonSchema {
+    const properties: JsonSchema = {}
+    const required: string[] = []
+    for (const [k, v] of Object.entries(this.shape)) {
+      properties[k] = emit(v)
+      if (!v.isOptional) required.push(k)
+    }
+    const out: JsonSchema = { type: 'object', properties }
+    if (required.length > 0) out.required = required
+    if (this.extra !== true)
+      out.additionalProperties = this.extra === false ? false : emit(this.extra)
+    return out
+  }
+  /** Rejects properties not in the shape. */
+  strict(): this {
+    return this.clone((s) => {
+      s.extra = false
+    })
+  }
+}
+
+class RecordSchema<T> extends Schema<Record<string, T>> {
+  constructor(private values: Schema<T>) {
+    super()
+  }
+  protected body(emit: Emit): JsonSchema {
+    return { type: 'object', additionalProperties: emit(this.values) }
+  }
+}
+
+class UnionSchema<T> extends Schema<T> {
+  constructor(private options: Schema<unknown>[]) {
+    super()
+  }
+  protected body(emit: Emit): JsonSchema {
+    return { anyOf: this.options.map(emit) }
+  }
+}
+
+/** Wraps a JSON Schema written by hand (or from another tool). */
+class RawSchema<T> extends Schema<T> {
+  constructor(private json: JsonSchema) {
+    super()
+  }
+  protected body(): JsonSchema {
+    return { ...this.json }
+  }
+}
+
+export const s = {
+  string: (): StringSchema => new StringSchema(),
+  number: (): NumberSchema => new NumberSchema(),
+  integer: (): NumberSchema => new NumberSchema().int(),
+  boolean: (): BooleanSchema => new BooleanSchema(),
+  null: (): NullSchema => new NullSchema(),
+  unknown: (): UnknownSchema => new UnknownSchema(),
+  literal: <T extends string | number | boolean | null>(value: T): LiteralSchema<T> =>
+    new LiteralSchema(value),
+  enum: <const T extends string | number>(values: readonly T[]): EnumSchema<T> =>
+    new EnumSchema(values),
+  array: <T>(items: Schema<T>): ArraySchema<T> => new ArraySchema(items),
+  object: <S extends Shape>(shape: S): ObjectSchema<S> => new ObjectSchema(shape),
+  record: <T>(values: Schema<T>): RecordSchema<T> => new RecordSchema(values),
+  union: <const O extends Schema<unknown>[]>(options: O): UnionSchema<Infer<O[number]>> =>
+    new UnionSchema(options),
+  json: <T = unknown>(schema: JsonSchema): RawSchema<T> => new RawSchema<T>(schema),
+}
+
+export type { ArraySchema, NumberSchema, RecordSchema, StringSchema }

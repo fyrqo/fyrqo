@@ -1,0 +1,569 @@
+//! Realtime channels: the Rust side of `src/channels/<name>.ts`. Same protocol, frames, rooms,
+//! presence and problem messages as `@fyrqo/realtime`, over SSE + POST here and over WebSocket
+//! when the host upgrades (fyrqo-server does, through [`WsUpgrade`]).
+
+use crate::js::{Object, Value};
+use crate::schema::{Issue, validate};
+use crate::{BoxFuture, MaybeSend, MaybeSync, Response, Result};
+use bytes::Bytes;
+use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use futures_util::StreamExt;
+use serde_json::Value as Json;
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// A channel handler: `(conn, data) -> value` (the value is the reply for RPCs).
+pub type ChannelHandler = Arc<dyn Fn(Conn, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
+
+/// Wraps an async handler function.
+pub fn handler_fn<F, Fut>(f: F) -> ChannelHandler
+where
+    F: Fn(Conn, Value) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<Value>> + MaybeSend + 'static,
+{
+    Arc::new(move |c, v| Box::pin(f(c, v)))
+}
+
+pub use crate::spec::{ContractSchemas, RealtimeOptions, Transport};
+
+/// One channel: its handlers by export name, and its contract.
+pub struct Channel {
+    pub name: String,
+    handlers: HashMap<String, ChannelHandler>,
+    pub schemas: Option<ContractSchemas>,
+    hub: Arc<Hub>,
+}
+
+impl Channel {
+    pub fn new(name: &str) -> Channel {
+        Channel { name: name.to_string(), handlers: HashMap::new(), schemas: None, hub: Arc::new(Hub::default()) }
+    }
+    pub fn handler(mut self, name: &str, f: ChannelHandler) -> Channel {
+        self.handlers.insert(name.to_string(), f);
+        self
+    }
+    pub fn schemas(mut self, schemas: ContractSchemas) -> Channel {
+        self.schemas = Some(schemas);
+        self
+    }
+}
+
+#[derive(Default)]
+struct Hub {
+    sessions: Mutex<indexmap::IndexMap<String, Arc<Session>>>,
+    rooms: Mutex<HashMap<String, Vec<Arc<Session>>>>,
+}
+
+enum Sink {
+    Buffer(Vec<String>),
+    Open(UnboundedSender<String>),
+}
+
+/// One open connection.
+pub struct Session {
+    id: String,
+    channel: Arc<Channel>,
+    locals: Value,
+    url: crate::Url,
+    data: Mutex<Value>,
+    rooms: Mutex<Vec<String>>,
+    sink: Mutex<Sink>,
+    closed: AtomicBool,
+    order: futures_util::lock::Mutex<()>,
+}
+
+/// What a channel handler receives (`conn` in TS).
+#[derive(Clone)]
+pub struct Conn(Arc<Session>);
+
+fn emit_frame(e: &Value, d: &Value) -> String {
+    let d = if matches!(d, Value::Undefined) { Value::Null } else { d.clone() };
+    Value::object([("t", Value::str("emit")), ("e", e.clone()), ("d", d)]).to_json().unwrap_or_default()
+}
+
+impl Conn {
+    pub fn id(&self) -> Value {
+        Value::str(self.0.id.as_str())
+    }
+    pub fn data(&self) -> Value {
+        self.0.data.lock().map(|d| d.clone()).unwrap_or(Value::Null)
+    }
+    pub fn locals(&self) -> Value {
+        self.0.locals.clone()
+    }
+    pub fn url_value(&self) -> Value {
+        Value::object([
+            ("href", Value::str(self.0.url.href())),
+            ("pathname", Value::str(self.0.url.pathname.as_str())),
+            ("search", Value::str(self.0.url.search.as_str())),
+        ])
+    }
+    /// `conn.url.searchParams.get(name)`.
+    pub fn query(&self, name: &Value) -> Value {
+        self.0.url.query(&name.to_js_string()).map_or(Value::Null, Value::str)
+    }
+    pub fn emit(&self, event: &Value, data: &Value) {
+        self.0.send(emit_frame(event, data));
+    }
+    pub fn join(&self, room: &Value) {
+        self.0.channel.hub.join(&self.0, &room.to_js_string());
+    }
+    pub fn leave(&self, room: &Value) {
+        self.0.channel.hub.leave(&self.0, &room.to_js_string());
+    }
+    pub fn to(&self, room: &Value) -> Room {
+        Room { hub: self.0.channel.hub.clone(), room: room.to_js_string() }
+    }
+    pub fn broadcast(&self, event: &Value, data: &Value) {
+        let text = emit_frame(event, data);
+        let all: Vec<Arc<Session>> =
+            self.0.channel.hub.sessions.lock().map(|s| s.values().cloned().collect()).unwrap_or_default();
+        for s in all {
+            s.send(text.clone());
+        }
+    }
+    pub fn presence(&self, room: &Value) -> Value {
+        Value::array(
+            self.0
+                .channel
+                .hub
+                .members(&room.to_js_string())
+                .iter()
+                .map(|s| s.data.lock().map(|d| d.clone()).unwrap_or(Value::Null))
+                .collect(),
+        )
+    }
+    pub fn set(&self, data: &Value) {
+        if let Ok(mut d) = self.0.data.lock() {
+            *d = if matches!(data, Value::Undefined) { Value::Null } else { data.clone() };
+        }
+    }
+}
+
+/// `conn.to(room)`.
+pub struct Room {
+    hub: Arc<Hub>,
+    room: String,
+}
+
+impl Room {
+    pub fn emit(&self, event: &Value, data: &Value) {
+        let text = emit_frame(event, data);
+        for s in self.hub.members(&self.room) {
+            s.send(text.clone());
+        }
+    }
+}
+
+impl Hub {
+    fn join(&self, s: &Arc<Session>, room: &str) {
+        if let Ok(mut rooms) = self.rooms.lock() {
+            let list = rooms.entry(room.to_string()).or_default();
+            if !list.iter().any(|x| Arc::ptr_eq(x, s)) {
+                list.push(s.clone());
+            }
+        }
+        if let Ok(mut r) = s.rooms.lock()
+            && !r.iter().any(|x| x == room)
+        {
+            r.push(room.to_string());
+        }
+    }
+    fn leave(&self, s: &Arc<Session>, room: &str) {
+        if let Ok(mut rooms) = self.rooms.lock()
+            && let Some(list) = rooms.get_mut(room)
+        {
+            list.retain(|x| !Arc::ptr_eq(x, s));
+            if list.is_empty() {
+                rooms.remove(room);
+            }
+        }
+        if let Ok(mut r) = s.rooms.lock() {
+            r.retain(|x| x != room);
+        }
+    }
+    fn members(&self, room: &str) -> Vec<Arc<Session>> {
+        self.rooms.lock().ok().and_then(|r| r.get(room).cloned()).unwrap_or_default()
+    }
+}
+
+fn problem_json(status: u16, detail: Option<&str>, errors: Option<&[Issue]>) -> Value {
+    let title = match status {
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        408 => "Request Timeout",
+        413 => "Content Too Large",
+        426 => "Upgrade Required",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        _ => "Error",
+    };
+    let mut fields = vec![
+        ("type", Value::str("about:blank")),
+        ("title", Value::str(title)),
+        ("status", Value::Number(f64::from(status))),
+    ];
+    if let Some(d) = detail {
+        fields.push(("detail", Value::str(d)));
+    }
+    if let Some(errs) = errors {
+        fields.push((
+            "errors",
+            Value::array(
+                errs.iter()
+                    .map(|i| {
+                        Value::object([
+                            ("path", Value::str(i.path.as_str())),
+                            ("message", Value::str(i.message.as_str())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ));
+    }
+    Value::object(fields)
+}
+
+fn problem_response(status: u16, detail: &str) -> Response {
+    let body = problem_json(status, Some(detail), None).to_json().unwrap_or_default();
+    let mut r = http::Response::new(crate::Body::from(body));
+    *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
+    r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
+    r
+}
+
+fn http_parts(e: &crate::Error) -> Option<(u16, String)> {
+    match e {
+        crate::Error::Http { status, message } => Some((*status, message.clone())),
+        _ => None,
+    }
+}
+
+impl Session {
+    fn send(&self, text: String) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(mut sink) = self.sink.lock() {
+            match &mut *sink {
+                Sink::Buffer(b) => b.push(text),
+                Sink::Open(tx) => {
+                    let _ = tx.unbounded_send(text);
+                }
+            }
+        }
+    }
+
+    fn attach(&self, tx: UnboundedSender<String>) {
+        if let Ok(mut sink) = self.sink.lock() {
+            if let Sink::Buffer(b) = &mut *sink {
+                for t in b.drain(..) {
+                    let _ = tx.unbounded_send(t);
+                }
+            }
+            *sink = Sink::Open(tx);
+        }
+    }
+
+    fn fail(&self, problem: Value, id: Option<f64>) {
+        let mut fields = vec![("t", Value::str("error"))];
+        if let Some(id) = id {
+            fields.push(("id", Value::Number(id)));
+        }
+        fields.push(("problem", problem));
+        self.send(Value::object(fields).to_json().unwrap_or_default());
+    }
+
+    /// Handles one client frame (in order with the session's other frames).
+    pub async fn receive(self: &Arc<Self>, text: &str, max: usize) {
+        let _turn = self.order.lock().await;
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        if text.len() > max {
+            return self.fail(problem_json(413, Some("Message too large"), None), None);
+        }
+        let Ok(Json::Object(f)) = serde_json::from_str::<Json>(text) else {
+            return self.fail(problem_json(400, Some("Invalid message"), None), None);
+        };
+        let t = f.get("t").and_then(Json::as_str).unwrap_or_default();
+        let (rpc, name, id) = match t {
+            "ping" => return self.send(r#"{"t":"pong"}"#.to_string()),
+            "emit" => match f.get("e").and_then(Json::as_str) {
+                Some(e) => (false, e.to_string(), None),
+                None => return self.fail(problem_json(400, Some("Invalid message"), None), None),
+            },
+            "rpc" => match (f.get("m").and_then(Json::as_str), f.get("id").and_then(Json::as_f64)) {
+                (Some(m), Some(id)) if id.fract() == 0.0 => (true, m.to_string(), Some(id)),
+                _ => return self.fail(problem_json(400, Some("Invalid message"), None), None),
+            },
+            _ => return self.fail(problem_json(400, Some("Invalid message"), None), None),
+        };
+        let schemas = self.channel.schemas.as_ref();
+        let known = schemas.is_none_or(|s| if rpc { s.rpc.contains_key(&name) } else { s.client.contains_key(&name) });
+        let reserved = name == "join" || name == "leave" || name == "contract";
+        let handler = if reserved { None } else { self.channel.handlers.get(&name).cloned() };
+        let Some(handler) = handler.filter(|_| known) else {
+            let what = if rpc { "call" } else { "event" };
+            return self.fail(problem_json(404, Some(&format!("Unknown {what} \"{name}\"")), None), id);
+        };
+        let raw = f.get("d").cloned().map_or(Value::Undefined, Value::from);
+        let mut data = raw.clone();
+        if let Some(schema) = schemas.and_then(|s| if rpc { s.rpc.get(&name) } else { s.client.get(&name) }) {
+            let (v, issues) = validate(schema, &raw, "", false);
+            if !issues.is_empty() {
+                return self.fail(problem_json(400, Some("Invalid message"), Some(&issues)), id);
+            }
+            data = v;
+        }
+        match handler(Conn(self.clone()), data).await {
+            Ok(out) => {
+                if let Some(id) = id {
+                    let d = if matches!(out, Value::Undefined) { Value::Null } else { out };
+                    self.send(
+                        Value::object([("t", Value::str("rpc")), ("id", Value::Number(id)), ("d", d)])
+                            .to_json()
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+            Err(e) => match http_parts(&e) {
+                Some((status, message)) => self.fail(problem_json(status, Some(&message), None), id),
+                None => {
+                    eprintln!("[fyrqo] channel {} {name}: {e}", self.channel.name);
+                    self.fail(problem_json(500, None, None), id);
+                }
+            },
+        }
+    }
+
+    /// Leaves every room, then runs `leave`.
+    pub async fn close(self: &Arc<Self>) {
+        self.end(true).await;
+    }
+
+    async fn end(self: &Arc<Self>, run_leave: bool) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let hub = self.channel.hub.clone();
+        if let Ok(mut s) = hub.sessions.lock() {
+            s.shift_remove(&self.id);
+        }
+        let rooms: Vec<String> = self.rooms.lock().map(|r| r.clone()).unwrap_or_default();
+        for room in rooms {
+            hub.leave(self, &room);
+        }
+        if let Some(leave) = self.channel.handlers.get("leave").cloned().filter(|_| run_leave)
+            && let Err(e) = leave(Conn(self.clone()), Value::Undefined).await
+        {
+            eprintln!("[fyrqo] channel leave: {e}");
+        }
+    }
+}
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A connection id that is hard to guess (it authorizes the SSE POSTs): SipHash with the
+/// process's random keys over a counter and the time.
+fn new_id(now_ms: f64) -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let part = |salt: u64| {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(n);
+        h.write_u64(now_ms.to_bits());
+        h.write_u64(salt);
+        h.finish()
+    };
+    format!("{:016x}{:016x}", part(1), part(2))
+}
+
+/// Opens a session without HTTP (an in-process transport, e.g. Tauri IPC): runs `join`, then
+/// gives the session (feed it with `receive`, end it with `close`) and its outgoing frames.
+pub async fn connect(
+    channel: &Arc<Channel>,
+    url: crate::Url,
+    locals: Value,
+    now_ms: f64,
+) -> std::result::Result<(Arc<Session>, UnboundedReceiver<String>), Response> {
+    let s = open(channel, locals, url, now_ms).await?;
+    let (tx, rx) = unbounded();
+    s.attach(tx);
+    Ok((s, rx))
+}
+
+/// The message size limit for a channel's app options (or the default).
+pub fn max_message_bytes(options: Option<&RealtimeOptions>) -> usize {
+    let bytes = options.and_then(|o| o.max_message_bytes).unwrap_or(crate::defaults::REALTIME_MAX_MESSAGE_BYTES);
+    usize::try_from(bytes).unwrap_or(usize::MAX)
+}
+
+/// Opens a session and runs `join`; an HTTP error refuses the connection with a problem response.
+async fn open(
+    channel: &Arc<Channel>,
+    locals: Value,
+    url: crate::Url,
+    now_ms: f64,
+) -> std::result::Result<Arc<Session>, Response> {
+    let id = new_id(now_ms);
+    let s = Arc::new(Session {
+        id: id.clone(),
+        channel: channel.clone(),
+        locals,
+        url,
+        data: Mutex::new(Value::Null),
+        rooms: Mutex::new(Vec::new()),
+        sink: Mutex::new(Sink::Buffer(Vec::new())),
+        closed: AtomicBool::new(false),
+        order: futures_util::lock::Mutex::new(()),
+    });
+    if let Ok(mut all) = channel.hub.sessions.lock() {
+        all.insert(id.clone(), s.clone());
+    }
+    channel.hub.join(&s, &format!("conn:{id}"));
+    s.send(Value::object([("t", Value::str("hello")), ("id", Value::str(id.as_str()))]).to_json().unwrap_or_default());
+    if let Some(join) = channel.handlers.get("join").cloned()
+        && let Err(e) = join(Conn(s.clone()), Value::Undefined).await
+    {
+        s.end(false).await;
+        let (status, detail) = http_parts(&e).unwrap_or((500, String::new()));
+        if status == 500 && detail.is_empty() {
+            eprintln!("[fyrqo] channel {} join: {e}", channel.name);
+        }
+        let p = if detail.is_empty() {
+            problem_json(status, None, None)
+        } else {
+            problem_json(status, Some(&detail), None)
+        };
+        let mut r = http::Response::new(crate::Body::from(p.to_json().unwrap_or_default()));
+        *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
+        r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
+        return Err(r);
+    }
+    Ok(s)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Put on a 101 response for the host to finish the WebSocket handshake (fyrqo-server).
+#[derive(Clone)]
+pub struct WsUpgrade(pub Arc<WsSession>);
+
+/// A WebSocket-bound session: feed it messages, send what `outgoing` yields, `close` at the end.
+pub struct WsSession {
+    pub session: Arc<Session>,
+    pub outgoing: Mutex<Option<UnboundedReceiver<String>>>,
+    pub max_bytes: usize,
+}
+
+struct CloseOnDrop {
+    session: Arc<Session>,
+    platform: Arc<dyn crate::Platform>,
+}
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        let s = self.session.clone();
+        self.platform.wait_until(Box::pin(async move { s.close().await }));
+    }
+}
+
+/// Serves `/_fyrqo/ch/<name>`: a WebSocket upgrade, an SSE stream, or a POSTed frame.
+pub async fn serve(
+    channel: &Arc<Channel>,
+    ctx: &crate::Ctx,
+    options: Option<&RealtimeOptions>,
+    can_upgrade: bool,
+) -> Response {
+    let d = crate::defaults::REALTIME_TRANSPORTS;
+    let transports: Vec<String> = options.and_then(|o| o.transports.as_ref()).map_or_else(
+        || d.iter().map(|s| (*s).to_string()).collect(),
+        |t| t.iter().map(|t| t.as_str().to_string()).collect(),
+    );
+    let max = max_message_bytes(options);
+    let heartbeat = options.and_then(|o| o.heartbeat).unwrap_or(crate::defaults::REALTIME_HEARTBEAT);
+    let method = ctx.method.clone();
+    if method == http::Method::POST {
+        let sid = ctx.url.query("sid").unwrap_or_default();
+        let s = channel.hub.sessions.lock().ok().and_then(|all| all.get(&sid).cloned());
+        let Some(s) = s else { return problem_response(404, "Unknown session") };
+        let text = ctx.text().await.unwrap_or_default();
+        for line in text.split('\n').filter(|l| !l.trim().is_empty()) {
+            s.receive(line, max).await;
+        }
+        let mut r = http::Response::new(crate::Body::Empty);
+        *r.status_mut() = http::StatusCode::NO_CONTENT;
+        return r;
+    }
+    if method != http::Method::GET {
+        let mut r = crate::response::text("Method Not Allowed", 405);
+        r.headers_mut().insert(http::header::ALLOW, http::HeaderValue::from_static("GET, POST"));
+        return r;
+    }
+    let locals = Value::Object(Arc::new(ctx.locals.lock().map(|l| l.clone()).unwrap_or_else(|_| Object::new())));
+    let now = ctx.platform.now_ms();
+    let wants_ws = ctx.header("upgrade").is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+    if wants_ws {
+        if !transports.iter().any(|t| t == "websocket") {
+            return problem_response(400, "WebSocket is not offered");
+        }
+        // The host finishes the handshake through a response extension, which must be `Send`:
+        // native hosts only (Workers get WebSockets through fyrqo-worker).
+        #[cfg(not(target_arch = "wasm32"))]
+        if can_upgrade {
+            let s = match open(channel, locals, ctx.url.clone(), now).await {
+                Ok(s) => s,
+                Err(r) => return r,
+            };
+            let (tx, rx) = unbounded();
+            s.attach(tx);
+            let mut r = http::Response::new(crate::Body::Empty);
+            *r.status_mut() = http::StatusCode::SWITCHING_PROTOCOLS;
+            r.extensions_mut().insert(WsUpgrade(Arc::new(WsSession {
+                session: s,
+                outgoing: Mutex::new(Some(rx)),
+                max_bytes: max,
+            })));
+            return r;
+        }
+        let _ = can_upgrade;
+        return problem_response(426, "This host cannot upgrade to WebSocket; use SSE");
+    }
+    if !transports.iter().any(|t| t == "sse") {
+        return problem_response(400, "SSE is not offered");
+    }
+    let s = match open(channel, locals, ctx.url.clone(), now).await {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let (tx, rx) = unbounded();
+    s.attach(tx);
+    let platform = ctx.platform.clone();
+    let guard = CloseOnDrop { session: s, platform: platform.clone() };
+    let frames = rx.map(|t| Ok::<Bytes, crate::body::BoxError>(Bytes::from(format!("data: {t}\n\n"))));
+    let beats = futures_util::stream::unfold(platform, move |p| async move {
+        p.sleep(heartbeat).await;
+        Some((Ok::<Bytes, crate::body::BoxError>(Bytes::from_static(b": ping\n\n")), p))
+    });
+    let stream = futures_util::stream::select(frames, beats).map(move |x| {
+        let _keep = &guard;
+        x
+    });
+    let mut r = http::Response::new(crate::Body::stream(stream));
+    let h = r.headers_mut();
+    h.insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("text/event-stream"));
+    h.insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-cache"));
+    h.insert("x-accel-buffering", http::HeaderValue::from_static("no"));
+    r
+}
+
+#[allow(dead_code)]
+fn _assert_send_sync()
+where
+    Conn: MaybeSend + MaybeSync,
+{
+}

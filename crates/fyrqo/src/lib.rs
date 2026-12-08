@@ -1,0 +1,86 @@
+//! # Fyrqo for Rust
+//!
+//! The Rust runtime of [Fyrqo](https://fyrqo.com): routing, loaders, actions, API routes,
+//! hooks, error pages, server rendering with streaming, islands and ISR — the same behaviour
+//! and the same HTML as the TypeScript runtime, with no JavaScript engine.
+//!
+//! An app is a WinterTC-style fetch handler: [`App::fetch`] takes an `http::Request` and the
+//! [`Platform`] it runs on. `fyrqo-server` hosts it natively, `fyrqo-worker` on Cloudflare.
+// On wasm32 (single-threaded) the shared types hold non-Send JS values.
+#![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+
+pub mod app;
+pub mod body;
+pub mod bridge;
+pub mod cache;
+pub mod cors;
+pub mod ctx;
+pub mod data;
+pub mod defaults;
+pub mod error;
+pub mod fmt;
+pub mod html;
+pub mod js;
+pub mod options;
+pub mod platform;
+pub mod realtime;
+pub mod render;
+pub mod response;
+pub mod router;
+pub mod schema;
+pub mod spec;
+pub mod url;
+
+pub use app::{App, AppBuilder, Boundary, EndpointModule, Fallback, LayoutModule, Next, PageModule, Route};
+pub use body::Body;
+pub use ctx::Ctx;
+pub use error::{Error, Result, error, not_found, other, redirect};
+/// `#[fyrqo::export]`: call this function from TypeScript (see `fyrqo-macros`).
+pub use fyrqo_macros::export;
+pub use http::{self, Method, StatusCode};
+pub use js::Value;
+pub use options::{AppOptions, ClientManifest};
+pub use platform::{Platform, TestPlatform};
+pub use render::Render;
+pub use response::{html, json, json_status, text};
+#[doc(hidden)]
+pub use serde_json;
+pub use url::Url;
+
+pub type Request = http::Request<Body>;
+pub type Response = http::Response<Body>;
+
+/// `Send` on native targets; nothing on wasm32 (Workers futures are single-threaded).
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSend: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + ?Sized> MaybeSend for T {}
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSend for T {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSync: Sync {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Sync + ?Sized> MaybeSync for T {}
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSync {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> MaybeSync for T {}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+#[cfg(target_arch = "wasm32")]
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>;
+
+/// `defer(future)` in a loader: the page streams without waiting for it.
+pub fn defer<F, T>(future: F) -> Value
+where
+    F: std::future::Future<Output = Result<T>> + MaybeSend + 'static,
+    T: serde::Serialize,
+{
+    Value::Promise(js::Promise::new(
+        async move { future.await.map(|t| Value::from_serde(&t)).map_err(|e| e.to_string()) },
+    ))
+}

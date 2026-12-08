@@ -1,0 +1,1231 @@
+//! JavaScript value semantics in Rust.
+//!
+//! Server-side TSX and `*.shared.ts` compile to Rust code over [`Value`], which follows the
+//! ECMAScript rules for the operations the portable TS subset allows (truthiness, `+`, `==`,
+//! comparisons, number formatting, `JSON.stringify`, string and array methods). The output is
+//! therefore byte-identical to the TypeScript runtime's, with no JS engine involved.
+
+use indexmap::IndexMap;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use std::cmp::Ordering;
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+pub type Object = IndexMap<String, Value>;
+
+/// A JavaScript value. Cheap to clone: strings, arrays and objects are shared.
+#[derive(Clone, Debug, Default)]
+pub enum Value {
+    #[default]
+    Undefined,
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(Arc<str>),
+    Array(Arc<Vec<Value>>),
+    Object(Arc<Object>),
+    /// Already-escaped HTML (a rendered JSX element). Rendered as is.
+    Html(Arc<str>),
+    /// A value still loading (`defer()` in a loader): `<Await>` renders it when it arrives.
+    Promise(Promise),
+}
+
+/// A shared, awaitable value: `defer(async { ... })` in a loader.
+#[derive(Clone)]
+pub struct Promise(pub futures_util::future::Shared<crate::BoxFuture<'static, Result<Value, String>>>);
+
+impl std::fmt::Debug for Promise {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Promise")
+    }
+}
+
+impl Promise {
+    pub fn new<F>(future: F) -> Promise
+    where
+        F: std::future::Future<Output = Result<Value, String>> + crate::MaybeSend + 'static,
+    {
+        use futures_util::FutureExt;
+        let boxed: crate::BoxFuture<'static, Result<Value, String>> = Box::pin(future);
+        Promise(boxed.shared())
+    }
+    /// The settled value, if it has settled.
+    pub fn peek(&self) -> Option<Result<Value, String>> {
+        self.0.peek().cloned()
+    }
+}
+
+pub use Value::Undefined;
+
+impl Value {
+    pub fn str(s: impl Into<Arc<str>>) -> Value {
+        Value::String(s.into())
+    }
+    pub fn html(s: impl Into<Arc<str>>) -> Value {
+        Value::Html(s.into())
+    }
+    pub fn array(items: Vec<Value>) -> Value {
+        Value::Array(Arc::new(items))
+    }
+    pub fn object<I: IntoIterator<Item = (K, Value)>, K: Into<String>>(entries: I) -> Value {
+        Value::Object(Arc::new(entries.into_iter().map(|(k, v)| (k.into(), v)).collect()))
+    }
+    /// Converts any serializable Rust value (structs, maps, vectors...) into a JS value.
+    pub fn from_serde<T: Serialize + ?Sized>(value: &T) -> Value {
+        serde_json::to_value(value).map(Value::from).unwrap_or(Value::Undefined)
+    }
+    /// Converts back into a Rust type.
+    pub fn to_serde<T: DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
+        serde_json::from_value(self.to_json_value())
+    }
+
+    pub fn is_nullish(&self) -> bool {
+        matches!(self, Value::Undefined | Value::Null)
+    }
+
+    /// `typeof`.
+    pub fn type_of(&self) -> &'static str {
+        match self {
+            Value::Undefined => "undefined",
+            Value::Null | Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => "object",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+        }
+    }
+
+    /// ToBoolean.
+    pub fn truthy(&self) -> bool {
+        match self {
+            Value::Undefined | Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Number(n) => *n != 0.0 && !n.is_nan(),
+            Value::String(s) => !s.is_empty(),
+            _ => true,
+        }
+    }
+
+    /// ToNumber.
+    pub fn to_number(&self) -> f64 {
+        match self {
+            Value::Undefined => f64::NAN,
+            Value::Null => 0.0,
+            Value::Bool(b) => f64::from(u8::from(*b)),
+            Value::Number(n) => *n,
+            Value::String(s) => string_to_number(s),
+            Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => {
+                string_to_number(&self.to_js_string())
+            }
+        }
+    }
+
+    /// ToString (`String(v)`).
+    pub fn to_js_string(&self) -> String {
+        match self {
+            Value::Undefined => "undefined".into(),
+            Value::Null => "null".into(),
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) => number_to_string(*n),
+            Value::String(s) | Value::Html(s) => s.to_string(),
+            Value::Array(items) => items
+                .iter()
+                .map(|v| if v.is_nullish() { String::new() } else { v.to_js_string() })
+                .collect::<Vec<_>>()
+                .join(","),
+            Value::Object(_) => "[object Object]".into(),
+            Value::Promise(_) => "[object Promise]".into(),
+        }
+    }
+
+    /// Property access: `v.key` / `v[key]`. Missing → `undefined`; on null/undefined → `undefined`
+    /// (the compiler only emits this for `?.`, or where the TS types say the value exists).
+    pub fn get(&self, key: &str) -> Value {
+        match self {
+            Value::Object(o) => o.get(key).cloned().unwrap_or_default(),
+            Value::Array(a) => {
+                if key == "length" {
+                    Value::Number(a.len() as f64)
+                } else {
+                    index_of_key(key).and_then(|i| a.get(i).cloned()).unwrap_or_default()
+                }
+            }
+            Value::String(s) => {
+                if key == "length" {
+                    Value::Number(s.encode_utf16().count() as f64)
+                } else {
+                    index_of_key(key)
+                        .and_then(|i| s.encode_utf16().nth(i))
+                        .map(|u| Value::str(String::from_utf16_lossy(&[u])))
+                        .unwrap_or_default()
+                }
+            }
+            _ => Value::Undefined,
+        }
+    }
+
+    /// `v[i]` with a computed key.
+    pub fn index(&self, key: &Value) -> Value {
+        match key {
+            Value::Number(n) if n.fract() == 0.0 && *n >= 0.0 => self.get(&number_to_string(*n)),
+            other => self.get(&other.to_js_string()),
+        }
+    }
+
+    pub fn length(&self) -> Value {
+        self.get("length")
+    }
+
+    /// The array items (empty for anything else).
+    pub fn items(&self) -> &[Value] {
+        match self {
+            Value::Array(a) => a,
+            _ => &[],
+        }
+    }
+
+    /// Object entries in insertion order (empty for anything else).
+    pub fn entries(&self) -> Vec<(String, Value)> {
+        match self {
+            Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Value::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// `JSON.stringify(v)`; `None` for `undefined` (as JS returns `undefined`).
+    pub fn to_json(&self) -> Option<String> {
+        if matches!(self, Value::Undefined) {
+            return None;
+        }
+        let mut out = String::new();
+        write_json(&mut out, self);
+        Some(out)
+    }
+
+    /// As a `serde_json::Value` (`undefined` becomes `null`, as in arrays).
+    pub fn to_json_value(&self) -> serde_json::Value {
+        match self {
+            Value::Undefined | Value::Null => serde_json::Value::Null,
+            Value::Bool(b) => serde_json::Value::Bool(*b),
+            Value::Number(n) => serde_json::Number::from_f64(*n)
+                .map(|n| {
+                    // Keep integers as integers so `u32`/`i64` fields deserialize.
+                    if n.as_f64().is_some_and(|f| f.fract() == 0.0 && f.abs() < 9.0e15) {
+                        serde_json::Value::Number(serde_json::Number::from(n.as_f64().unwrap_or(0.0) as i64))
+                    } else {
+                        serde_json::Value::Number(n)
+                    }
+                })
+                .unwrap_or(serde_json::Value::Null),
+            Value::String(s) | Value::Html(s) => serde_json::Value::String(s.to_string()),
+            Value::Array(a) => serde_json::Value::Array(a.iter().map(Value::to_json_value).collect()),
+            Value::Object(o) => serde_json::Value::Object(
+                o.iter()
+                    .filter(|(_, v)| !matches!(v, Value::Undefined))
+                    .map(|(k, v)| (k.clone(), v.to_json_value()))
+                    .collect(),
+            ),
+            Value::Promise(_) => serde_json::Value::Object(serde_json::Map::new()),
+        }
+    }
+}
+
+fn index_of_key(key: &str) -> Option<usize> {
+    if key.is_empty() || (key.len() > 1 && key.starts_with('0')) {
+        return None;
+    }
+    key.parse().ok()
+}
+
+impl From<serde_json::Value> for Value {
+    fn from(v: serde_json::Value) -> Value {
+        match v {
+            serde_json::Value::Null => Value::Null,
+            serde_json::Value::Bool(b) => Value::Bool(b),
+            serde_json::Value::Number(n) => Value::Number(n.as_f64().unwrap_or(f64::NAN)),
+            serde_json::Value::String(s) => Value::str(s),
+            serde_json::Value::Array(a) => Value::array(a.into_iter().map(Value::from).collect()),
+            serde_json::Value::Object(o) => {
+                Value::Object(Arc::new(o.into_iter().map(|(k, v)| (k, Value::from(v))).collect()))
+            }
+        }
+    }
+}
+
+macro_rules! from_number {
+    ($($t:ty),*) => {$(
+        impl From<$t> for Value {
+            #[allow(clippy::cast_lossless, clippy::cast_precision_loss)]
+            fn from(n: $t) -> Value { Value::Number(n as f64) }
+        }
+    )*};
+}
+from_number!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);
+
+impl From<bool> for Value {
+    fn from(b: bool) -> Value {
+        Value::Bool(b)
+    }
+}
+impl From<&str> for Value {
+    fn from(s: &str) -> Value {
+        Value::str(s)
+    }
+}
+impl From<String> for Value {
+    fn from(s: String) -> Value {
+        Value::str(s)
+    }
+}
+impl<T: Into<Value>> From<Option<T>> for Value {
+    fn from(v: Option<T>) -> Value {
+        v.map_or(Value::Undefined, Into::into)
+    }
+}
+impl<T: Into<Value>> From<Vec<T>> for Value {
+    fn from(v: Vec<T>) -> Value {
+        Value::array(v.into_iter().map(Into::into).collect())
+    }
+}
+
+/// `Number.prototype.toString()` (ECMAScript Number::toString).
+pub fn number_to_string(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".into();
+    }
+    if n.is_infinite() {
+        return if n > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+    }
+    if n == 0.0 {
+        return "0".into();
+    }
+    ryu_js::Buffer::new().format(n).to_string()
+}
+
+/// StringToNumber: trims whitespace; `''` → 0; hex/octal/binary prefixes; otherwise decimal.
+pub fn string_to_number(s: &str) -> f64 {
+    let t = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if t.is_empty() {
+        return 0.0;
+    }
+    let radix = |p: &str, r: u32| -> Option<f64> {
+        t.strip_prefix(p).or_else(|| t.strip_prefix(&p.to_uppercase())).map(|d| {
+            if d.is_empty() {
+                return f64::NAN;
+            }
+            d.chars()
+                .try_fold(0f64, |acc, c| c.to_digit(r).map(|v| acc * f64::from(r) + f64::from(v)))
+                .unwrap_or(f64::NAN)
+        })
+    };
+    if let Some(v) = radix("0x", 16).or_else(|| radix("0o", 8)).or_else(|| radix("0b", 2)) {
+        return v;
+    }
+    match t {
+        "Infinity" | "+Infinity" => return f64::INFINITY,
+        "-Infinity" => return f64::NEG_INFINITY,
+        _ => {}
+    }
+    let valid = t.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'));
+    if !valid || t.contains("inf") {
+        return f64::NAN;
+    }
+    t.parse::<f64>().unwrap_or(f64::NAN)
+}
+
+fn write_json_string(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn write_json(out: &mut String, v: &Value) {
+    match v {
+        Value::Undefined | Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            if n.is_finite() {
+                out.push_str(&number_to_string(*n));
+            } else {
+                out.push_str("null");
+            }
+        }
+        Value::String(s) | Value::Html(s) => write_json_string(out, s),
+        Value::Array(a) => {
+            out.push('[');
+            for (i, item) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json(out, item);
+            }
+            out.push(']');
+        }
+        Value::Promise(_) => out.push_str("{}"),
+        Value::Object(o) => {
+            out.push('{');
+            let mut first = true;
+            for (k, item) in o.iter() {
+                if matches!(item, Value::Undefined) {
+                    continue;
+                }
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                write_json_string(out, k);
+                out.push(':');
+                write_json(out, item);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// `JSON.stringify` of anything serializable, with JS number formatting.
+pub fn stringify<T: Serialize + ?Sized>(value: &T) -> String {
+    Value::from_serde(value).to_json().unwrap_or_else(|| "null".into())
+}
+
+/// `JSON.parse`.
+pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str::<serde_json::Value>(text).map(Value::from)
+}
+
+/* ---------------------------------------------------------------- operators */
+
+fn primitive(v: &Value) -> Value {
+    match v {
+        Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => Value::str(v.to_js_string()),
+        other => other.clone(),
+    }
+}
+
+/// `a + b`.
+pub fn add(a: &Value, b: &Value) -> Value {
+    let (a, b) = (primitive(a), primitive(b));
+    if matches!(a, Value::String(_)) || matches!(b, Value::String(_)) {
+        let mut s = a.to_js_string();
+        s.push_str(&b.to_js_string());
+        Value::str(s)
+    } else {
+        Value::Number(a.to_number() + b.to_number())
+    }
+}
+pub fn sub(a: &Value, b: &Value) -> Value {
+    Value::Number(a.to_number() - b.to_number())
+}
+pub fn mul(a: &Value, b: &Value) -> Value {
+    Value::Number(a.to_number() * b.to_number())
+}
+pub fn div(a: &Value, b: &Value) -> Value {
+    Value::Number(a.to_number() / b.to_number())
+}
+/// `a % b` (sign of the dividend, like JS).
+pub fn rem(a: &Value, b: &Value) -> Value {
+    Value::Number(a.to_number() % b.to_number())
+}
+pub fn neg(a: &Value) -> Value {
+    Value::Number(-a.to_number())
+}
+pub fn not(a: &Value) -> Value {
+    Value::Bool(!a.truthy())
+}
+
+/// `a === b`.
+pub fn strict_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Undefined, Value::Undefined) | (Value::Null, Value::Null) => true,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Number(x), Value::Number(y)) => x == y,
+        (Value::String(x), Value::String(y)) | (Value::Html(x), Value::Html(y)) => x == y,
+        (Value::Array(x), Value::Array(y)) => Arc::ptr_eq(x, y),
+        (Value::Object(x), Value::Object(y)) => Arc::ptr_eq(x, y),
+        _ => false,
+    }
+}
+
+/// `a == b` (only the cases the portable subset allows: `x == null` and same-type compares).
+pub fn loose_eq(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (x, y) if x.is_nullish() || y.is_nullish() => x.is_nullish() && y.is_nullish(),
+        (Value::Number(_), Value::String(_))
+        | (Value::String(_), Value::Number(_))
+        | (Value::Bool(_), _)
+        | (_, Value::Bool(_)) => a.to_number() == b.to_number(),
+        _ => strict_eq(a, b),
+    }
+}
+
+/// Abstract relational comparison: strings by UTF-16 code units, otherwise numbers.
+pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
+    let (a, b) = (primitive(a), primitive(b));
+    if let (Value::String(x), Value::String(y)) = (&a, &b) {
+        return Some(x.encode_utf16().cmp(y.encode_utf16()));
+    }
+    a.to_number().partial_cmp(&b.to_number())
+}
+pub fn lt(a: &Value, b: &Value) -> bool {
+    compare(a, b) == Some(Ordering::Less)
+}
+pub fn gt(a: &Value, b: &Value) -> bool {
+    compare(a, b) == Some(Ordering::Greater)
+}
+pub fn le(a: &Value, b: &Value) -> bool {
+    matches!(compare(a, b), Some(Ordering::Less | Ordering::Equal))
+}
+pub fn ge(a: &Value, b: &Value) -> bool {
+    matches!(compare(a, b), Some(Ordering::Greater | Ordering::Equal))
+}
+
+/// `a ?? b`.
+pub fn nullish(a: Value, b: impl FnOnce() -> Value) -> Value {
+    if a.is_nullish() { b() } else { a }
+}
+
+/// Template literal: `` `a${x}b` ``.
+pub fn template(parts: &[&str], values: &[Value]) -> Value {
+    let mut s = String::from(parts.first().copied().unwrap_or(""));
+    for (i, v) in values.iter().enumerate() {
+        s.push_str(&v.to_js_string());
+        s.push_str(parts.get(i + 1).copied().unwrap_or(""));
+    }
+    Value::str(s)
+}
+
+/* ---------------------------------------------------------------- methods */
+
+fn utf16(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// Relative index, as `slice`/`at` use: negative counts from the end, clamped to `0..=len`.
+fn relative(v: &Value, len: usize, default: usize) -> usize {
+    if v.is_nullish() {
+        return default;
+    }
+    let n = v.to_number();
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    if n < 0.0 { (len as f64 + n).max(0.0) as usize } else { n.min(len as f64) as usize }
+}
+
+impl Value {
+    pub fn map(&self, f: impl Fn(&Value, usize) -> Value) -> Value {
+        Value::array(self.items().iter().enumerate().map(|(i, v)| f(v, i)).collect())
+    }
+    pub fn filter(&self, f: impl Fn(&Value, usize) -> bool) -> Value {
+        Value::array(self.items().iter().enumerate().filter(|(i, v)| f(v, *i)).map(|(_, v)| v.clone()).collect())
+    }
+    pub fn find(&self, f: impl Fn(&Value, usize) -> bool) -> Value {
+        self.items().iter().enumerate().find(|(i, v)| f(v, *i)).map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+    pub fn some(&self, f: impl Fn(&Value, usize) -> bool) -> bool {
+        self.items().iter().enumerate().any(|(i, v)| f(v, i))
+    }
+    pub fn every(&self, f: impl Fn(&Value, usize) -> bool) -> bool {
+        self.items().iter().enumerate().all(|(i, v)| f(v, i))
+    }
+    pub fn reduce(&self, init: Value, f: impl Fn(Value, &Value, usize) -> Value) -> Value {
+        self.items().iter().enumerate().fold(init, |acc, (i, v)| f(acc, v, i))
+    }
+    /// `arr.join(sep)` (default `,`); `null`/`undefined` items are empty.
+    pub fn join(&self, sep: &Value) -> Value {
+        let sep = if matches!(sep, Value::Undefined) { ",".to_string() } else { sep.to_js_string() };
+        Value::str(
+            self.items()
+                .iter()
+                .map(|v| if v.is_nullish() { String::new() } else { v.to_js_string() })
+                .collect::<Vec<_>>()
+                .join(&sep),
+        )
+    }
+    /// `slice(start, end)` on arrays and strings.
+    pub fn slice(&self, start: &Value, end: &Value) -> Value {
+        match self {
+            Value::Array(a) => {
+                let (s, e) = (relative(start, a.len(), 0), relative(end, a.len(), a.len()));
+                Value::array(if s < e { a[s..e].to_vec() } else { Vec::new() })
+            }
+            Value::String(s) => {
+                let u = utf16(s);
+                let (a, b) = (relative(start, u.len(), 0), relative(end, u.len(), u.len()));
+                Value::str(if a < b { String::from_utf16_lossy(&u[a..b]) } else { String::new() })
+            }
+            _ => Value::Undefined,
+        }
+    }
+    /// `includes` on arrays (SameValueZero) and strings.
+    pub fn includes(&self, needle: &Value) -> bool {
+        match self {
+            Value::Array(a) => a.iter().any(|v| match (v, needle) {
+                (Value::Number(x), Value::Number(y)) => x == y || (x.is_nan() && y.is_nan()),
+                _ => strict_eq(v, needle),
+            }),
+            Value::String(s) => s.contains(&*needle.to_js_string()),
+            _ => false,
+        }
+    }
+    /// `indexOf` on arrays (strict equality) and strings (UTF-16 index).
+    pub fn index_of(&self, needle: &Value) -> Value {
+        match self {
+            Value::Array(a) => Value::Number(a.iter().position(|v| strict_eq(v, needle)).map_or(-1.0, |i| i as f64)),
+            Value::String(s) => {
+                let n = needle.to_js_string();
+                Value::Number(s.find(&*n).map_or(-1.0, |byte| s[..byte].encode_utf16().count() as f64))
+            }
+            _ => Value::Number(-1.0),
+        }
+    }
+    pub fn concat(&self, other: &Value) -> Value {
+        let mut v = self.items().to_vec();
+        match other {
+            Value::Array(b) => v.extend(b.iter().cloned()),
+            x => v.push(x.clone()),
+        }
+        Value::array(v)
+    }
+    pub fn reverse(&self) -> Value {
+        let mut v = self.items().to_vec();
+        v.reverse();
+        Value::array(v)
+    }
+    pub fn to_upper_case(&self) -> Value {
+        Value::str(self.to_js_string().to_uppercase())
+    }
+    pub fn to_lower_case(&self) -> Value {
+        Value::str(self.to_js_string().to_lowercase())
+    }
+    pub fn trim(&self) -> Value {
+        Value::str(self.to_js_string().trim().to_string())
+    }
+    pub fn starts_with(&self, p: &Value) -> bool {
+        self.to_js_string().starts_with(&*p.to_js_string())
+    }
+    pub fn ends_with(&self, p: &Value) -> bool {
+        self.to_js_string().ends_with(&*p.to_js_string())
+    }
+    pub fn split(&self, sep: &Value) -> Value {
+        let s = self.to_js_string();
+        if matches!(sep, Value::Undefined) {
+            return Value::array(vec![Value::str(s)]);
+        }
+        let sep = sep.to_js_string();
+        if sep.is_empty() {
+            return Value::array(s.encode_utf16().map(|u| Value::str(String::from_utf16_lossy(&[u]))).collect());
+        }
+        Value::array(s.split(&*sep).map(Value::from).collect())
+    }
+    pub fn replace_all(&self, from: &Value, to: &Value) -> Value {
+        Value::str(self.to_js_string().replace(&*from.to_js_string(), &to.to_js_string()))
+    }
+    pub fn pad_start(&self, len: &Value, fill: &Value) -> Value {
+        pad(self, len, fill, true)
+    }
+    pub fn pad_end(&self, len: &Value, fill: &Value) -> Value {
+        pad(self, len, fill, false)
+    }
+    pub fn repeat(&self, n: &Value) -> Value {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        Value::str(self.to_js_string().repeat(n.to_number().max(0.0) as usize))
+    }
+    /// `Number.prototype.toFixed(digits)`.
+    pub fn to_fixed(&self, digits: &Value) -> Value {
+        let n = self.to_number();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let d = if digits.is_nullish() { 0 } else { digits.to_number().clamp(0.0, 100.0) as usize };
+        if !n.is_finite() || n.abs() >= 1e21 {
+            return Value::str(number_to_string(n));
+        }
+        Value::str(to_fixed(n, d))
+    }
+    pub fn keys(&self) -> Value {
+        Value::array(self.entries().into_iter().map(|(k, _)| Value::str(k)).collect())
+    }
+    pub fn values(&self) -> Value {
+        Value::array(self.entries().into_iter().map(|(_, v)| v).collect())
+    }
+}
+
+fn pad(v: &Value, len: &Value, fill: &Value, start: bool) -> Value {
+    let s = v.to_js_string();
+    let have = s.encode_utf16().count();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let want = len.to_number().max(0.0) as usize;
+    let fill = if matches!(fill, Value::Undefined) { " ".to_string() } else { fill.to_js_string() };
+    if want <= have || fill.is_empty() {
+        return Value::str(s);
+    }
+    let fill16 = utf16(&fill);
+    let padding: Vec<u16> = fill16.iter().copied().cycle().take(want - have).collect();
+    let padding = String::from_utf16_lossy(&padding);
+    Value::str(if start { padding + &s } else { s + &padding })
+}
+
+/// Exact `toFixed`: rounds half away from zero on the exact binary value, like ECMAScript.
+fn to_fixed(n: f64, digits: usize) -> String {
+    // Rust's formatting rounds the exact decimal expansion of the binary value half-to-even,
+    // which only differs from JS at exact ties; detect ties with more precision.
+    let wide = format!("{:.*}", digits + 30, n.abs());
+    let (int_part, frac) = wide.split_once('.').unwrap_or((&wide, ""));
+    let keep = &frac[..digits];
+    let rest = &frac[digits..];
+    let round_up = rest.as_bytes().first().is_some_and(|&b| b >= b'5');
+    let mut digits_vec: Vec<u8> = int_part.bytes().chain(keep.bytes()).map(|b| b - b'0').collect();
+    if round_up {
+        let mut i = digits_vec.len();
+        loop {
+            if i == 0 {
+                digits_vec.insert(0, 1);
+                break;
+            }
+            i -= 1;
+            if digits_vec[i] == 9 {
+                digits_vec[i] = 0;
+            } else {
+                digits_vec[i] += 1;
+                break;
+            }
+        }
+    }
+    let s: String = digits_vec.iter().map(|d| char::from(b'0' + d)).collect();
+    let split = s.len() - digits;
+    let mut out = String::new();
+    if n < 0.0 && s.bytes().any(|b| b != b'0') {
+        out.push('-');
+    }
+    out.push_str(&s[..split]);
+    if digits > 0 {
+        out.push('.');
+        out.push_str(&s[split..]);
+    }
+    out
+}
+
+/* ---------------------------------------------------------------- globals */
+
+/// `Math.*` for the portable subset.
+pub mod math {
+    use super::Value;
+    pub fn round(v: &Value) -> Value {
+        // JS rounds .5 towards +Infinity.
+        Value::Number((v.to_number() + 0.5).floor())
+    }
+    pub fn floor(v: &Value) -> Value {
+        Value::Number(v.to_number().floor())
+    }
+    pub fn ceil(v: &Value) -> Value {
+        Value::Number(v.to_number().ceil())
+    }
+    pub fn trunc(v: &Value) -> Value {
+        Value::Number(v.to_number().trunc())
+    }
+    pub fn abs(v: &Value) -> Value {
+        Value::Number(v.to_number().abs())
+    }
+    pub fn sign(v: &Value) -> Value {
+        let n = v.to_number();
+        Value::Number(if n.is_nan() || n == 0.0 { n } else { n.signum() })
+    }
+    pub fn sqrt(v: &Value) -> Value {
+        Value::Number(v.to_number().sqrt())
+    }
+    pub fn pow(a: &Value, b: &Value) -> Value {
+        Value::Number(a.to_number().powf(b.to_number()))
+    }
+    pub fn min(values: &[Value]) -> Value {
+        Value::Number(
+            values
+                .iter()
+                .map(Value::to_number)
+                .fold(f64::INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }),
+        )
+    }
+    pub fn max(values: &[Value]) -> Value {
+        Value::Number(
+            values
+                .iter()
+                .map(Value::to_number)
+                .fold(f64::NEG_INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) }),
+        )
+    }
+}
+
+/// `Number(v)`.
+pub fn number(v: &Value) -> Value {
+    Value::Number(v.to_number())
+}
+/// `String(v)`.
+pub fn string(v: &Value) -> Value {
+    Value::str(v.to_js_string())
+}
+/// `Boolean(v)`.
+pub fn boolean(v: &Value) -> Value {
+    Value::Bool(v.truthy())
+}
+/// `Array.isArray(v)`.
+pub fn is_array(v: &Value) -> bool {
+    matches!(v, Value::Array(_))
+}
+/// `Number.isInteger(v)`.
+pub fn is_integer(v: &Value) -> bool {
+    matches!(v, Value::Number(n) if n.is_finite() && n.fract() == 0.0)
+}
+/// `parseInt(v, 10)`.
+pub fn parse_int(v: &Value) -> Value {
+    let s = v.to_js_string();
+    let t = s.trim_start();
+    let (sign, digits) = match t.as_bytes().first() {
+        Some(b'-') => (-1.0, &t[1..]),
+        Some(b'+') => (1.0, &t[1..]),
+        _ => (1.0, t),
+    };
+    let end = digits.bytes().take_while(u8::is_ascii_digit).count();
+    if end == 0 {
+        return Value::Number(f64::NAN);
+    }
+    Value::Number(sign * digits[..end].parse::<f64>().unwrap_or(f64::NAN))
+}
+/// `parseFloat(v)`.
+pub fn parse_float(v: &Value) -> Value {
+    let s = v.to_js_string();
+    let t = s.trim_start();
+    let mut end = 0;
+    let b = t.as_bytes();
+    if matches!(b.first(), Some(b'+' | b'-')) {
+        end = 1;
+    }
+    if t[end..].starts_with("Infinity") {
+        return Value::Number(if b.first() == Some(&b'-') { f64::NEG_INFINITY } else { f64::INFINITY });
+    }
+    let mut seen_dot = false;
+    let mut seen_e = false;
+    let mut last_ok = 0;
+    while end < b.len() {
+        let c = b[end];
+        if c.is_ascii_digit() {
+            last_ok = end + 1;
+        } else if c == b'.' && !seen_dot && !seen_e {
+            seen_dot = true;
+        } else if (c == b'e' || c == b'E') && !seen_e && last_ok > 0 {
+            seen_e = true;
+            if matches!(b.get(end + 1), Some(b'+' | b'-')) {
+                end += 1;
+            }
+        } else {
+            break;
+        }
+        end += 1;
+    }
+    if last_ok == 0 {
+        return Value::Number(f64::NAN);
+    }
+    Value::Number(t[..last_ok].parse::<f64>().unwrap_or(f64::NAN))
+}
+
+impl Serialize for Value {
+    /// Like `JSON.stringify`, except that a deferred value serializes as itself when it has
+    /// settled (so loader data with `defer()` passes through `from_serde` unchanged).
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        match self {
+            Value::Undefined | Value::Null => s.serialize_unit(),
+            Value::Bool(b) => s.serialize_bool(*b),
+            Value::Number(n) => {
+                if n.fract() == 0.0 && n.abs() < 9.0e15 {
+                    #[allow(clippy::cast_possible_truncation)]
+                    s.serialize_i64(*n as i64)
+                } else if n.is_finite() {
+                    s.serialize_f64(*n)
+                } else {
+                    s.serialize_unit()
+                }
+            }
+            Value::String(v) | Value::Html(v) => s.serialize_str(v),
+            Value::Array(a) => {
+                let mut seq = s.serialize_seq(Some(a.len()))?;
+                for v in a.iter() {
+                    seq.serialize_element(v)?;
+                }
+                seq.end()
+            }
+            Value::Object(o) => {
+                let mut map = s.serialize_map(None)?;
+                for (k, v) in o.iter().filter(|(_, v)| !matches!(v, Value::Undefined)) {
+                    map.serialize_entry(k, v)?;
+                }
+                map.end()
+            }
+            Value::Promise(_) => s.serialize_map(Some(0))?.end(),
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- compiled TS runtime */
+
+/// An array literal element: `x` or `...xs`.
+pub enum Item {
+    One(Value),
+    Many(Value),
+}
+
+/// `[a, ...b, c]`.
+pub fn spread_array(items: Vec<Item>) -> Value {
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            Item::One(v) => out.push(v),
+            Item::Many(Value::String(s)) => out.extend(s.chars().map(|c| Value::str(c.to_string()))),
+            Item::Many(v) => out.extend(v.items().iter().cloned()),
+        }
+    }
+    Value::array(out)
+}
+
+/// `{ ...a, b: 1, ...c }`: later keys win, the first position of each key is kept.
+pub fn merge(parts: Vec<Value>) -> Value {
+    let mut out = Object::new();
+    for part in parts {
+        match &part {
+            Value::Object(o) => {
+                for (k, v) in o.iter() {
+                    out.insert(k.clone(), v.clone());
+                }
+            }
+            Value::Array(a) => {
+                for (i, v) in a.iter().enumerate() {
+                    out.insert(i.to_string(), v.clone());
+                }
+            }
+            Value::String(s) => {
+                for (i, c) in s.chars().enumerate() {
+                    out.insert(i.to_string(), Value::str(c.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    Value::Object(Arc::new(out))
+}
+
+/// `const { a, ...rest } = v`: `rest`.
+pub fn omit(v: &Value, keys: &[&str]) -> Value {
+    Value::object(v.entries().into_iter().filter(|(k, _)| !keys.contains(&k.as_str())))
+}
+
+/// `Object.entries(v)` / `array.entries()`: `[key, value]` pairs.
+pub fn entries(v: &Value) -> Value {
+    match v {
+        Value::Array(a) => {
+            Value::array(a.iter().enumerate().map(|(i, x)| Value::array(vec![Value::from(i), x.clone()])).collect())
+        }
+        _ => Value::array(v.entries().into_iter().map(|(k, x)| Value::array(vec![Value::str(k), x])).collect()),
+    }
+}
+
+/// `await v`: a deferred value's result, or `v` itself.
+pub async fn settle(v: Value) -> crate::Result<Value> {
+    settle_result(v).await.map_err(crate::Error::Other)
+}
+
+/// Like [`settle`], keeping a rejection's message (for `<Await error={...}>`).
+pub async fn settle_result(v: Value) -> Result<Value, String> {
+    match v {
+        Value::Promise(p) => p.0.await,
+        v => Ok(v),
+    }
+}
+
+/// A deferred value from any future: `defer(load())` in compiled TS.
+pub fn defer_value<F>(future: F) -> Value
+where
+    F: std::future::Future<Output = crate::Result<Value>> + crate::MaybeSend + 'static,
+{
+    Value::Promise(Promise::new(async move { future.await.map_err(|e| e.to_string()) }))
+}
+
+/// `new Error(message)` as a value: `{ name, message }`.
+pub fn error_value(message: &Value) -> Value {
+    Value::object([("name", Value::str("Error")), ("message", Value::str(message.to_js_string()))])
+}
+
+/// `map.get(key)` on a plain object (FormData, Headers): the value or `null`.
+pub fn get_or_null(v: &Value, key: &Value) -> Value {
+    match v.get(&key.to_js_string()) {
+        Value::Undefined => Value::Null,
+        x => x,
+    }
+}
+
+/// An HTTP status from a JS number (500 if it isn't one).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn status(v: &Value) -> u16 {
+    let n = v.to_number();
+    if n.is_finite() && (100.0..1000.0).contains(&n) { n as u16 } else { 500 }
+}
+
+/// A form body as an object of fields (the first value of each name, like `FormData.get`).
+pub fn form_value(pairs: Vec<(String, String)>) -> Value {
+    let mut out = Object::new();
+    for (k, v) in pairs {
+        out.entry(k).or_insert_with(|| Value::str(v));
+    }
+    Value::Object(Arc::new(out))
+}
+
+fn now_ms() -> f64 {
+    crate::platform::current().map_or(0.0, |p| p.now_ms())
+}
+
+/// `Date.now()`.
+pub fn date_now() -> Value {
+    Value::Number(now_ms().floor())
+}
+
+/// `performance.now()` (milliseconds; only differences are meaningful).
+pub fn performance_now() -> Value {
+    Value::Number(now_ms())
+}
+
+/// `new Date().toISOString()`.
+pub fn iso_now() -> Value {
+    Value::str(iso_string(now_ms().floor()))
+}
+
+/// UTC calendar fields of a time in ms since the epoch: (year, month 1-12, day, hour, minute,
+/// second, millisecond, weekday 0 = Sunday).
+#[allow(clippy::cast_possible_truncation)]
+pub fn civil(ms: f64) -> (i64, i64, i64, i64, i64, i64, i64, i64) {
+    let ms = ms as i64;
+    let days = ms.div_euclid(86_400_000);
+    let rem = ms.rem_euclid(86_400_000);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d, rem / 3_600_000, rem / 60_000 % 60, rem / 1000 % 60, rem % 1000, (days + 4).rem_euclid(7))
+}
+
+/// `Date.UTC(year, month - 1, day, h, mi, s, ms)`: out-of-range fields roll over like JS.
+#[allow(clippy::cast_precision_loss)]
+pub fn utc(year: i64, month: i64, day: i64, h: i64, mi: i64, s: i64, ms: i64) -> f64 {
+    let y = year + (month - 1).div_euclid(12);
+    let m = (month - 1).rem_euclid(12) + 1;
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468 + day - 1;
+    (days * 86_400_000 + h * 3_600_000 + mi * 60_000 + s * 1000 + ms) as f64
+}
+
+/// `Date.prototype.toISOString()` for a time in ms since the epoch (UTC).
+pub fn iso_string(ms: f64) -> String {
+    let (y, m, d, h, mi, s, milli, _) = civil(ms.floor());
+    let year = if (0..=9999).contains(&y) {
+        format!("{y:04}")
+    } else {
+        format!("{}{:06}", if y < 0 { '-' } else { '+' }, y.abs())
+    };
+    format!("{year}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{milli:03}Z")
+}
+
+/// `await sleep(ms, value)` from `fyrqo/server`.
+pub async fn sleep(ms: &Value, value: Value) -> crate::Result<Value> {
+    let n = ms.to_number();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let ms = if n.is_finite() && n > 0.0 { n as u64 } else { 0 };
+    if let Some(p) = crate::platform::current() {
+        p.sleep(ms).await;
+    }
+    Ok(value)
+}
+
+/// The value `catch (e)` binds: `{ name, message }`, plus `status` for HTTP errors.
+pub fn caught(e: &crate::Error) -> Value {
+    match e {
+        crate::Error::Http { status, message } => Value::object([
+            ("name", Value::str("HttpError")),
+            ("status", Value::from(*status)),
+            ("message", Value::str(message.as_str())),
+        ]),
+        crate::Error::Response(r) => {
+            Value::object([("name", Value::str("Response")), ("status", Value::from(r.status().as_u16()))])
+        }
+        other => Value::object([("name", Value::str("Error")), ("message", Value::str(other.to_string()))]),
+    }
+}
+
+/// A module-level `let`: one value per process (like a JS module), behind a lock.
+pub struct State(std::sync::OnceLock<std::sync::Mutex<Value>>);
+
+// Wasm is single-threaded: the lock is never contended.
+#[cfg(target_arch = "wasm32")]
+unsafe impl Sync for State {}
+
+impl State {
+    pub const fn new() -> State {
+        State(std::sync::OnceLock::new())
+    }
+    fn cell(&self, init: fn() -> Value) -> &std::sync::Mutex<Value> {
+        self.0.get_or_init(|| std::sync::Mutex::new(init()))
+    }
+    pub fn get(&self, init: fn() -> Value) -> Value {
+        self.cell(init).lock().map(|v| v.clone()).unwrap_or_default()
+    }
+    pub fn set(&self, init: fn() -> Value, value: Value) {
+        if let Ok(mut v) = self.cell(init).lock() {
+            *v = value;
+        }
+    }
+}
+
+impl Default for State {
+    fn default() -> State {
+        State::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_print_like_js() {
+        for (n, s) in [
+            (1.0, "1"),
+            (-0.0, "0"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (1e21, "1e+21"),
+            (1e-7, "1e-7"),
+            (123_456_789.0, "123456789"),
+            (f64::NAN, "NaN"),
+            (f64::NEG_INFINITY, "-Infinity"),
+            (2.5, "2.5"),
+        ] {
+            assert_eq!(number_to_string(n), s);
+        }
+    }
+
+    #[test]
+    fn operators_follow_js() {
+        assert_eq!(add(&"a".into(), &1.into()).to_js_string(), "a1");
+        assert_eq!(add(&1.into(), &2.into()).to_js_string(), "3");
+        assert_eq!(add(&Value::array(vec![1.into(), 2.into()]), &"x".into()).to_js_string(), "1,2x");
+        assert_eq!(add(&Value::Null, &1.into()).to_js_string(), "1");
+        assert_eq!(add(&Value::Undefined, &1.into()).to_js_string(), "NaN");
+        assert!(lt(&"B".into(), &"a".into()));
+        assert!(lt(&"10".into(), &"9".into()));
+        assert!(gt(&10.into(), &"9".into()));
+        assert!(loose_eq(&Value::Null, &Value::Undefined));
+        assert!(!strict_eq(&Value::Null, &Value::Undefined));
+        assert!(!Value::str("").truthy() && Value::str("0").truthy() && !Value::Number(f64::NAN).truthy());
+        assert_eq!(rem(&(-5).into(), &3.into()).to_js_string(), "-2");
+        assert_eq!(math::round(&(-2.5).into()).to_js_string(), "-2");
+        assert_eq!(math::round(&2.5.into()).to_js_string(), "3");
+    }
+
+    #[test]
+    fn methods_follow_js() {
+        let a = Value::from(vec![1, 2, 3, 4]);
+        assert_eq!(a.slice(&1.into(), &(-1).into()).to_json().unwrap(), "[2,3]");
+        assert_eq!(a.map(|v, _| mul(v, &2.into())).join(&"-".into()).to_js_string(), "2-4-6-8");
+        assert_eq!(a.filter(|v, _| gt(v, &2.into())).to_json().unwrap(), "[3,4]");
+        assert_eq!(Value::from(vec![Value::Null, 1.into()]).join(&Value::Undefined).to_js_string(), ",1");
+        assert_eq!(Value::str("héllo").slice(&1.into(), &3.into()).to_js_string(), "él");
+        assert_eq!(Value::str("😀a").get("length").to_js_string(), "3");
+        assert_eq!(Value::from(1.005).to_fixed(&2.into()).to_js_string(), "1.00");
+        assert_eq!(Value::from(1.5).to_fixed(&0.into()).to_js_string(), "2");
+        assert_eq!(Value::from(2.5).to_fixed(&0.into()).to_js_string(), "3");
+        assert_eq!(Value::from(-1.5).to_fixed(&0.into()).to_js_string(), "-2");
+        assert_eq!(Value::from(0.000_001).to_fixed(&2.into()).to_js_string(), "0.00");
+        assert_eq!(Value::from(-0.001).to_fixed(&2.into()).to_js_string(), "0.00");
+        assert_eq!(Value::from(1234.5678).to_fixed(&2.into()).to_js_string(), "1234.57");
+        assert_eq!(Value::str("5").pad_start(&3.into(), &"0".into()).to_js_string(), "005");
+        assert_eq!(parse_int(&"42px".into()).to_js_string(), "42");
+        assert_eq!(parse_float(&"3.5e2x".into()).to_js_string(), "350");
+        assert_eq!(string_to_number(" 0x1F "), 31.0);
+        assert!(string_to_number("12px").is_nan());
+        assert_eq!(string_to_number(""), 0.0);
+    }
+
+    #[test]
+    fn json_like_js() {
+        #[derive(serde::Serialize)]
+        struct Post {
+            title: String,
+            views: u32,
+            score: f64,
+            tags: Vec<String>,
+            draft: Option<bool>,
+        }
+        let p = Post { title: "a\"b</".into(), views: 3, score: 1.0, tags: vec!["x".into()], draft: None };
+        assert_eq!(stringify(&p), r#"{"title":"a\"b</","views":3,"score":1,"tags":["x"],"draft":null}"#);
+        let v = Value::object([("a", Value::Undefined), ("b", Value::array(vec![Value::Undefined]))]);
+        assert_eq!(v.to_json().unwrap(), r#"{"b":[null]}"#);
+        assert_eq!(Value::str("\u{1}\n").to_json().unwrap(), r#""\u0001\n""#);
+        assert_eq!(parse(r#"{"z":1,"a":[true,null]}"#).unwrap().to_json().unwrap(), r#"{"z":1,"a":[true,null]}"#);
+    }
+
+    #[test]
+    fn iso_strings_match_to_iso_string() {
+        assert_eq!(iso_string(0.0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso_string(1_733_659_200_123.0), "2024-12-08T12:00:00.123Z");
+        assert_eq!(iso_string(951_782_400_000.0), "2000-02-29T00:00:00.000Z");
+        assert_eq!(iso_string(-1.0), "1969-12-31T23:59:59.999Z");
+    }
+
+    #[test]
+    fn spreads_follow_js_order() {
+        let a = Value::object([("x", Value::from(1)), ("y", Value::from(2))]);
+        let b = Value::object([("x", Value::from(3)), ("z", Value::from(4))]);
+        assert_eq!(merge(vec![a.clone(), b]).to_json().unwrap(), r#"{"x":3,"y":2,"z":4}"#);
+        assert_eq!(omit(&a, &["x"]).to_json().unwrap(), r#"{"y":2}"#);
+        let arr = spread_array(vec![
+            Item::One(Value::from(0)),
+            Item::Many(Value::array(vec![Value::from(1), Value::from(2)])),
+        ]);
+        assert_eq!(arr.to_json().unwrap(), "[0,1,2]");
+        assert_eq!(entries(&a).to_json().unwrap(), r#"[["x",1],["y",2]]"#);
+    }
+
+    #[test]
+    fn module_state_starts_from_its_initializer() {
+        static S: State = State::new();
+        fn init() -> Value {
+            Value::from(5)
+        }
+        assert_eq!(S.get(init).to_number(), 5.0);
+        S.set(init, Value::from(6));
+        assert_eq!(S.get(init).to_number(), 6.0);
+    }
+}

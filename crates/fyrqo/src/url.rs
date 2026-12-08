@@ -1,0 +1,122 @@
+//! The request URL, as `new URL(request.url)` gives it.
+
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Url {
+    /// `http:` or `https:`.
+    pub protocol: String,
+    /// `example.com:8080`.
+    pub host: String,
+    /// `/a/b`, with dot segments resolved.
+    pub pathname: String,
+    /// `?q=1`, or empty.
+    pub search: String,
+}
+
+impl Url {
+    /// From a scheme, the `Host` header and the request target.
+    pub fn new(scheme: &str, host: &str, target: &str) -> Url {
+        let (path, query) = match target.split_once('?') {
+            Some((p, q)) => (p, q),
+            None => (target, ""),
+        };
+        let path = path.split('#').next().unwrap_or("/");
+        Url {
+            protocol: format!("{}:", scheme.trim_end_matches(':').to_ascii_lowercase()),
+            host: host.to_ascii_lowercase(),
+            pathname: normalize(path),
+            search: if query.is_empty() { String::new() } else { format!("?{query}") },
+        }
+    }
+
+    /// Parses an absolute `http(s)://host/path?query` URL.
+    pub fn parse(href: &str) -> Option<Url> {
+        let (scheme, rest) = href.split_once("://")?;
+        let end = rest.find(['/', '?']).unwrap_or(rest.len());
+        let (host, target) = rest.split_at(end);
+        let target = if target.starts_with('/') { target.to_string() } else { format!("/{target}") };
+        Some(Url::new(scheme, host, &target))
+    }
+
+    pub fn origin(&self) -> String {
+        format!("{}//{}", self.protocol, self.host)
+    }
+    pub fn href(&self) -> String {
+        format!("{}//{}{}{}", self.protocol, self.host, self.pathname, self.search)
+    }
+    /// `url.searchParams.get(name)`.
+    pub fn query(&self, name: &str) -> Option<String> {
+        query_pairs(self.search.trim_start_matches('?')).into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+}
+
+impl fmt::Display for Url {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.href())
+    }
+}
+
+/// `application/x-www-form-urlencoded` pairs (query strings and form bodies).
+pub fn query_pairs(s: &str) -> Vec<(String, String)> {
+    s.split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (form_decode(k), form_decode(v))
+        })
+        .collect()
+}
+
+fn form_decode(s: &str) -> String {
+    let s = s.replace('+', " ");
+    crate::router::decode_uri_component(&s).unwrap_or(s)
+}
+
+/// Resolves `.` and `..` segments (also percent-encoded ones), like the URL parser.
+fn normalize(path: &str) -> String {
+    let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+    if !path.contains('.') && !path.contains("%2e") && !path.contains("%2E") {
+        return path;
+    }
+    let mut out: Vec<&str> = Vec::new();
+    let segs: Vec<&str> = path[1..].split('/').collect();
+    let last = segs.len() - 1;
+    let mut trailing = false;
+    for (i, seg) in segs.iter().enumerate() {
+        let lower = seg.to_ascii_lowercase();
+        match lower.as_str() {
+            "." | "%2e" => trailing = i == last,
+            ".." | ".%2e" | "%2e." | "%2e%2e" => {
+                out.pop();
+                trailing = i == last;
+            }
+            _ => {
+                out.push(seg);
+                trailing = false;
+            }
+        }
+    }
+    let mut s = format!("/{}", out.join("/"));
+    if trailing && !s.ends_with('/') {
+        s.push('/');
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn urls() {
+        let u = Url::new("http", "Example.com:80", "/a/./b/../c?x=1&y=a+b%21");
+        assert_eq!(u.pathname, "/a/c");
+        assert_eq!(u.href(), "http://example.com:80/a/c?x=1&y=a+b%21");
+        assert_eq!(u.origin(), "http://example.com:80");
+        assert_eq!(u.query("y").as_deref(), Some("a b!"));
+        assert_eq!(Url::new("https", "h", "/a/..").pathname, "/");
+        assert_eq!(Url::new("https", "h", "/a/b/..").pathname, "/a/");
+        assert_eq!(Url::parse("https://h.dev/p?q").unwrap().href(), "https://h.dev/p?q");
+        assert_eq!(Url::parse("https://h.dev").unwrap().pathname, "/");
+    }
+}

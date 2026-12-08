@@ -1,0 +1,174 @@
+//! Server rendering: what compiled TSX calls. Mirrors `@fyrqo/server/runtime` — escaping,
+//! islands, `<Suspense>` streaming — so the HTML is identical to the TypeScript runtime's.
+
+use crate::html::{esc, escape};
+use crate::js::Value;
+use crate::options::ClientManifest;
+use crate::{BoxFuture, Error, Result};
+use futures_util::task::noop_waker;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+
+/// An island used on the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IslandUse {
+    pub id: String,
+    pub url: String,
+    pub strategy: String,
+}
+
+type Region = (u32, BoxFuture<'static, Result<Value>>);
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub islands: Vec<IslandUse>,
+    pub ids: u32,
+    pub deferred: Vec<Region>,
+}
+
+/// The render context of one page: cheap to clone, shared by everything rendered for it.
+#[derive(Clone)]
+pub struct Render {
+    pub(crate) state: Arc<Mutex<State>>,
+    manifest: Arc<ClientManifest>,
+    /// Inside an island: nested islands render as plain HTML.
+    island_depth: usize,
+    pub dev: bool,
+    /// Stream Suspense regions (true) or wait for everything (prerendering, ISR).
+    pub stream: bool,
+}
+
+impl Render {
+    pub fn new(manifest: Arc<ClientManifest>, dev: bool, stream: bool) -> Render {
+        Render { state: Arc::default(), manifest, island_depth: 0, dev, stream }
+    }
+
+    pub fn islands(&self) -> Vec<IslandUse> {
+        self.state.lock().map(|s| s.islands.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn take_deferred(&self) -> Vec<Region> {
+        self.state.lock().map(|mut s| std::mem::take(&mut s.deferred)).unwrap_or_default()
+    }
+
+    /// `<Suspense fallback={...}>children</Suspense>`. When streaming and the children wait for
+    /// data, sends the fallback now and the children later (`<template data-fq>` + `$fq(id)`).
+    pub async fn suspense<C, F, FF>(&self, children: C, fallback: F) -> Result<Value>
+    where
+        C: FnOnce(Render) -> BoxFuture<'static, Result<Value>>,
+        F: FnOnce(Render) -> FF,
+        FF: Future<Output = Result<Value>>,
+    {
+        let mut fut = children(self.clone());
+        if !self.stream {
+            return fut.await;
+        }
+        let waker = noop_waker();
+        if let Poll::Ready(r) = fut.as_mut().poll(&mut Context::from_waker(&waker)) {
+            return r;
+        }
+        let id = {
+            let mut s = self.state.lock().map_err(|_| Error::Other("render state poisoned".into()))?;
+            s.ids += 1;
+            let id = s.ids;
+            s.deferred.push((id, fut));
+            id
+        };
+        let fb = fallback(self.clone()).await?;
+        Ok(Value::html(format!("<fyrqo-suspense id=\"fq{id}\">{}</fyrqo-suspense>", esc(&fb))))
+    }
+
+    /// Waits for a deferred value (`<Await value={data.x}>`); plain values pass through.
+    pub async fn wait(&self, value: Value) -> Result<Value> {
+        match value {
+            Value::Promise(p) => p.0.await.map_err(Error::Other),
+            v => Ok(v),
+        }
+    }
+
+    /// Renders a component the compiler marked as an island: its HTML inside `<fyrqo-island>`
+    /// with what the browser loader needs. `only`: a client-only page (render `fallback` now).
+    pub async fn island<R, RF>(
+        &self,
+        id: &str,
+        name: &str,
+        props: Value,
+        render: R,
+        fallback: Option<BoxFuture<'static, Result<Value>>>,
+    ) -> Result<Value>
+    where
+        R: FnOnce(Render) -> RF,
+        RF: Future<Output = Result<Value>>,
+    {
+        let url = self.manifest.islands.get(id).cloned();
+        let Some(url) = url.filter(|_| self.island_depth == 0) else {
+            if self.island_depth == 0 && self.dev {
+                eprintln!("[fyrqo] no client chunk for island {id}#{name}");
+            }
+            return render(self.clone()).await;
+        };
+        let mut strategy = "visible".to_string();
+        for (key, v) in props.entries() {
+            if let Some(s) = key.strip_prefix("client:")
+                && v.truthy()
+            {
+                strategy = s.to_string();
+            }
+        }
+        let only = props.get("client:only").truthy();
+        if only {
+            strategy = "load".into();
+        }
+        let inner = Render { island_depth: self.island_depth + 1, ..self.clone() };
+        let html = if only {
+            match fallback {
+                Some(f) => esc(&f.await?),
+                None => String::new(),
+            }
+        } else {
+            esc(&render(inner).await?)
+        };
+        if let Ok(mut s) = self.state.lock() {
+            s.islands.push(IslandUse { id: id.to_string(), url: url.clone(), strategy: strategy.clone() });
+        }
+        let data = escape(&serialize_props(&props, only, name, self.dev)?).into_owned();
+        let s = format!(
+            "{}{}",
+            if strategy == "visible" { String::new() } else { format!(" data-s=\"{strategy}\"") },
+            if only { " data-u" } else { "" }
+        );
+        Ok(Value::html(format!(
+            "<fyrqo-island data-c=\"{}\" data-e=\"{}\" data-p=\"{data}\"{s}>{html}</fyrqo-island>",
+            escape(&url),
+            escape(name)
+        )))
+    }
+}
+
+fn serialize_props(props: &Value, only: bool, name: &str, dev: bool) -> Result<String> {
+    let mut out = Vec::new();
+    for (key, v) in props.entries() {
+        if key.starts_with("client:") || (only && key == "url") {
+            continue;
+        }
+        if key == "children" || matches!(v, Value::Html(_)) {
+            if dev {
+                eprintln!("[fyrqo] island <{name}> prop \"{key}\" is not serializable and is dropped on the client");
+            }
+            continue;
+        }
+        out.push((key, v));
+    }
+    Ok(Value::object(out).to_json().unwrap_or_else(|| "{}".into()))
+}
+
+/// Joins compiled template parts with rendered values (`ssr` in the TS runtime).
+pub fn ssr(parts: &[&str], values: &[String]) -> Value {
+    let mut out = String::from(parts.first().copied().unwrap_or(""));
+    for (i, v) in values.iter().enumerate() {
+        out.push_str(v);
+        out.push_str(parts.get(i + 1).copied().unwrap_or(""));
+    }
+    Value::html(out)
+}

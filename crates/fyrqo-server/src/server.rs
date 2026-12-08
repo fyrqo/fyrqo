@@ -1,0 +1,328 @@
+//! The server pipeline, independent of sockets: the same steps as `@fyrqo/serve`'s
+//! `createServer` — forwarded headers, request ids, health, body limit, static files, the app,
+//! compression, logs, and drain state for graceful shutdown.
+
+use crate::compress::Compressor;
+use crate::files::serve_static;
+use crate::options::{ServeOptions, feature};
+use crate::proxy::{Trust, client_address, read_forwarded, valid_host};
+use bytes::Bytes;
+use futures_util::{FutureExt, StreamExt};
+use fyrqo::defaults as d;
+use fyrqo::{Body, BoxFuture, Platform, Request, Response};
+use http::{HeaderValue, header};
+use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tokio_util::task::TaskTracker;
+
+/// Anything that answers requests: a [`fyrqo::App`], or a plain async function.
+pub trait Fetch: Send + Sync + 'static {
+    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response>;
+}
+
+impl Fetch for fyrqo::App {
+    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        let app = self.clone();
+        Box::pin(async move { app.fetch(request, platform).await })
+    }
+}
+
+/// Wraps an async function as a [`Fetch`] app.
+pub struct FetchFn<F>(pub F);
+
+impl<F, Fut> Fetch for FetchFn<F>
+where
+    F: Fn(Request, Arc<dyn Platform>) -> Fut + Send + Sync + 'static,
+    Fut: std::future::Future<Output = Response> + Send + 'static,
+{
+    fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
+        Box::pin((self.0)(request, platform))
+    }
+}
+
+/// The platform `fyrqo-server` gives apps: process env plus `env` bindings, tokio tasks.
+pub struct ServerPlatform {
+    pub env: Arc<HashMap<String, String>>,
+    pub tasks: TaskTracker,
+    pub client: Option<String>,
+}
+
+impl Platform for ServerPlatform {
+    fn env(&self, name: &str) -> Option<String> {
+        self.env.get(name).cloned().or_else(|| std::env::var(name).ok())
+    }
+    fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        self.tasks.spawn(task);
+    }
+    fn now_ms(&self) -> f64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    }
+    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
+        Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))
+    }
+    fn client_address(&self) -> Option<String> {
+        self.client.clone()
+    }
+    fn can_upgrade(&self) -> bool {
+        true
+    }
+}
+
+/// One access log line.
+#[derive(Debug, serde::Serialize)]
+pub struct LogEntry {
+    pub time: String,
+    pub id: Option<String>,
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    pub ms: f64,
+    pub ip: Option<String>,
+}
+
+type LogWriter = Arc<dyn Fn(&LogEntry) + Send + Sync>;
+
+pub struct Server {
+    app: Arc<dyn Fetch>,
+    options: ServeOptions,
+    env: Arc<HashMap<String, String>>,
+    limit: u64,
+    trust: Trust,
+    compressor: Option<Compressor>,
+    immutable_prefix: String,
+    id_header: Option<String>,
+    health_path: Option<String>,
+    logs: Option<LogWriter>,
+    draining: AtomicBool,
+    inflight: AtomicUsize,
+    pub(crate) tasks: TaskTracker,
+    idle: tokio::sync::Notify,
+}
+
+fn too_large(limit: u64) -> Response {
+    let mut r = fyrqo::json_status(
+        &serde_json::json!({ "status": 413, "message": format!("Request body is larger than {limit} bytes") }),
+        413,
+    );
+    r.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+    r
+}
+
+impl Server {
+    pub fn new(app: Arc<dyn Fetch>, options: ServeOptions) -> Server {
+        let id_header = match &options.request_id {
+            Some(serde_json::Value::Bool(true)) => Some(d::REQUEST_ID_HEADER.to_string()),
+            Some(serde_json::Value::Object(o)) => {
+                Some(o.get("header").and_then(|v| v.as_str()).unwrap_or(d::REQUEST_ID_HEADER).to_string())
+            }
+            _ => None,
+        };
+        let health_path = feature(options.health.as_ref())
+            .map(|o| o.get("path").and_then(|v| v.as_str()).unwrap_or(d::HEALTH_PATH).to_string());
+        let logs: Option<LogWriter> = feature(options.logs.as_ref()).map(|o| {
+            let text = o.get("format").and_then(|v| v.as_str()) == Some("text");
+            Arc::new(move |e: &LogEntry| {
+                if text {
+                    println!(
+                        "{} {} {} {}ms{}",
+                        e.method,
+                        e.path,
+                        e.status,
+                        e.ms,
+                        e.id.as_ref().map(|i| format!(" {i}")).unwrap_or_default()
+                    );
+                } else {
+                    println!("{}", serde_json::to_string(e).unwrap_or_default());
+                }
+            }) as LogWriter
+        });
+        Server {
+            app,
+            env: Arc::new(options.env.clone()),
+            limit: options.limits.body_bytes.unwrap_or(d::BODY_LIMIT),
+            trust: Trust::from_option(options.trust_proxy.as_ref()),
+            compressor: options.compression().map(|c| Compressor::new(&c)),
+            immutable_prefix: options
+                .r#static
+                .as_ref()
+                .and_then(|s| s.immutable_prefix.clone())
+                .unwrap_or_else(|| d::ASSETS_PREFIX.to_string()),
+            id_header,
+            health_path,
+            logs,
+            options,
+            draining: AtomicBool::new(false),
+            inflight: AtomicUsize::new(0),
+            tasks: TaskTracker::new(),
+            idle: tokio::sync::Notify::new(),
+        }
+    }
+
+    /// Replaces the log writer (tests, custom sinks).
+    pub fn with_logs(mut self, write: impl Fn(&LogEntry) + Send + Sync + 'static) -> Server {
+        self.logs = Some(Arc::new(write));
+        self
+    }
+
+    pub fn draining(&self) -> bool {
+        self.draining.load(Ordering::SeqCst)
+    }
+    pub fn drain(&self) {
+        self.draining.store(true, Ordering::SeqCst);
+    }
+    pub fn inflight(&self) -> usize {
+        self.inflight.load(Ordering::SeqCst)
+    }
+    /// Resolves when no request is in flight and background tasks have finished.
+    pub async fn idle(&self) {
+        loop {
+            let notified = self.idle.notified();
+            if self.inflight() == 0 {
+                break;
+            }
+            notified.await;
+        }
+        self.tasks.close();
+        self.tasks.wait().await;
+    }
+
+    /// Handles one request. `remote`: the socket peer address.
+    pub async fn fetch(&self, request: Request, remote: Option<String>) -> Response {
+        let started = std::time::Instant::now();
+        self.inflight.fetch_add(1, Ordering::SeqCst);
+        let method = request.method().clone();
+        let req_headers = request.headers().clone();
+        let (mut response, id, ip, path) = self.handle(request, remote).await;
+        if let Some(c) = &self.compressor {
+            response = c.compress(&method, &path, &req_headers, response, &self.immutable_prefix).await;
+        }
+        if let (Some(id), Some(h)) = (&id, &self.id_header)
+            && let (Ok(k), Ok(v)) = (http::HeaderName::try_from(h.as_str()), HeaderValue::from_str(id))
+        {
+            response.headers_mut().insert(k, v);
+        }
+        if self.draining() {
+            response.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+        }
+        if let Some(log) = &self.logs {
+            log(&LogEntry {
+                time: crate::files::http_date(
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+                ),
+                id,
+                method: method.to_string(),
+                path,
+                status: response.status().as_u16(),
+                ms: (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0,
+                ip,
+            });
+        }
+        if self.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.idle.notify_waiters();
+        }
+        response
+    }
+
+    async fn handle(
+        &self,
+        request: Request,
+        remote: Option<String>,
+    ) -> (Response, Option<String>, Option<String>, String) {
+        let (mut parts, body) = request.into_parts();
+        let mut ip = remote.clone();
+        let mut scheme = parts.uri.scheme_str().unwrap_or("http").to_string();
+        let mut host = parts
+            .uri
+            .authority()
+            .map(|a| a.to_string())
+            .or_else(|| parts.headers.get(header::HOST).and_then(|h| h.to_str().ok()).map(str::to_string))
+            .unwrap_or_else(|| "localhost".into());
+        if self.trust != Trust::None {
+            let fwd = read_forwarded(&parts.headers);
+            ip = client_address(&fwd, remote.as_deref(), self.trust);
+            if let Some(p) = fwd.proto.filter(|p| p == "http" || p == "https") {
+                scheme = p;
+            }
+            if let Some(h) = fwd.host.filter(|h| valid_host(h)) {
+                host = h;
+            }
+        }
+        let path_and_query = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
+        if let Ok(uri) = format!("{scheme}://{host}{path_and_query}").parse() {
+            parts.uri = uri;
+        }
+        let path = parts.uri.path().to_string();
+        let log_path = path_and_query.clone();
+        let id = self.id_header.as_ref().map(|h| {
+            let incoming = if self.trust == Trust::None {
+                None
+            } else {
+                parts.headers.get(h.as_str()).and_then(|v| v.to_str().ok())
+            };
+            match incoming.filter(|v| {
+                !v.is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+            }) {
+                Some(v) => v.to_string(),
+                None => uuid::Uuid::new_v4().to_string(),
+            }
+        });
+        if let Some(hp) = &self.health_path
+            && path == *hp
+            && (parts.method == http::Method::GET || parts.method == http::Method::HEAD)
+        {
+            let draining = self.draining();
+            let mut r = fyrqo::json_status(
+                &serde_json::json!({ "status": if draining { "draining" } else { "ok" } }),
+                if draining { 503 } else { 200 },
+            );
+            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return (r, id, ip, log_path);
+        }
+        // Body size: refuse declared oversize bodies up front; count streamed ones as they come.
+        let declared =
+            parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+        if declared.is_some_and(|n| n > self.limit) {
+            return (too_large(self.limit), id, ip, log_path);
+        }
+        let exceeded = Arc::new(AtomicBool::new(false));
+        let body = match body {
+            Body::Stream(s) => {
+                let limit = self.limit;
+                let flag = exceeded.clone();
+                let mut seen = 0u64;
+                Body::stream(s.map(move |chunk| {
+                    let chunk = chunk?;
+                    seen += chunk.len() as u64;
+                    if seen > limit {
+                        flag.store(true, Ordering::SeqCst);
+                        return Err::<Bytes, fyrqo::body::BoxError>(format!("Request body over {limit} bytes").into());
+                    }
+                    Ok(chunk)
+                }))
+            }
+            other => other,
+        };
+        if let Some(s) = &self.options.r#static
+            && !s.dir.is_empty()
+            && let Some(file) = serve_static(&parts.method, &path, &parts.headers, s).await
+        {
+            return (file, id, ip, log_path);
+        }
+        let platform: Arc<dyn Platform> =
+            Arc::new(ServerPlatform { env: self.env.clone(), tasks: self.tasks.clone(), client: ip.clone() });
+        let request = http::Request::from_parts(parts, body);
+        let response = match AssertUnwindSafe(self.app.fetch(request, platform)).catch_unwind().await {
+            Ok(r) => r,
+            Err(_) => {
+                eprintln!("[fyrqo] the app panicked");
+                fyrqo::text("Internal Server Error", 500)
+            }
+        };
+        if exceeded.load(Ordering::SeqCst) {
+            return (too_large(self.limit), id, ip, log_path);
+        }
+        (response, id, ip, log_path)
+    }
+}

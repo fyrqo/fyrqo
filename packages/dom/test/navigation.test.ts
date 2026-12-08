@@ -1,0 +1,61 @@
+import './setup.ts'
+import { describe, expect, test } from 'bun:test'
+import { createRoot } from '@fyrqo/core'
+import {
+  afterNavigate,
+  beforeNavigate,
+  closeLayers,
+  historyLayer,
+  navigate,
+  navigation,
+  shared,
+  useNavigation,
+} from '../src/navigation.ts'
+
+describe('navigation (document mode)', () => {
+  test('state starts idle; useNavigation returns the shared signals', () => {
+    expect(navigation.state.value).toBe('idle')
+    expect(useNavigation()).toBe(navigation)
+  })
+
+  test('guards and hooks register, and unregister with their owner', () => {
+    const off = beforeNavigate(() => true)
+    expect(shared.before.size).toBe(1)
+    off()
+    expect(shared.before.size).toBe(0)
+    createRoot((dispose) => {
+      afterNavigate(() => {})
+      expect(shared.after.size).toBe(1)
+      dispose()
+    })
+    expect(shared.after.size).toBe(0)
+  })
+
+  test('historyLayer: back closes the overlay; closing it otherwise steps back', () => {
+    let closed = 0
+    shared.layers.length = 0 // other test files may share this global
+    const release = historyLayer(() => closed++)
+    expect((history.state as { fyrqoLayer?: number }).fyrqoLayer).toBe(1)
+    // Back to an entry below the layer closes it.
+    expect(closeLayers(null)).toBe(true)
+    expect(closed).toBe(1)
+    release() // already closed by back: nothing more to do
+    expect(closeLayers(null)).toBe(false)
+    // Closed by the UI: the layer is dropped.
+    const release2 = historyLayer(() => closed++)
+    release2()
+    release2()
+    expect(shared.layers.length).toBe(0)
+    expect(closed).toBe(1)
+  })
+
+  test('navigate() uses the router when present, else a normal page load', async () => {
+    const calls: unknown[] = []
+    shared.go = async (href, options) => {
+      calls.push([href, options.type, options.replace])
+    }
+    await navigate('/x', { replace: true })
+    expect(calls).toEqual([['/x', 'code', true]])
+    delete shared.go
+  })
+})

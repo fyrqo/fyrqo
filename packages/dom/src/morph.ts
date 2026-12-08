@@ -1,0 +1,119 @@
+/**
+ * Morphs the live DOM into a newly fetched page, touching only what differs.
+ *
+ * Unchanged nodes are kept as they are, so their state survives: scroll positions, focus,
+ * open `<details>`, CSS animations, and live islands. Islands are compared by their chunk,
+ * export and props; an island whose inputs did not change is never re-rendered.
+ * Elements marked `data-persist` are always kept, and their children are left alone.
+ */
+
+const ISLAND = 'FYRQO-ISLAND'
+const ISLAND_ATTRS = ['data-c', 'data-e', 'data-p', 'data-s']
+
+const isElement = (n: Node): n is Element => n.nodeType === 1
+
+/** Whether `a` can be updated into `b` (instead of being replaced). */
+function compatible(a: Node, b: Node): boolean {
+  if (a.nodeType !== b.nodeType) return false
+  if (!isElement(a)) return true
+  const e = b as Element
+  if (a.tagName !== e.tagName || a.id !== e.id) return false
+  if (a.tagName === ISLAND)
+    return ISLAND_ATTRS.every((k) => a.getAttribute(k) === e.getAttribute(k))
+  if (a.hasAttribute('data-persist'))
+    return a.getAttribute('data-persist') === e.getAttribute('data-persist')
+  return true
+}
+
+/** Imports a node from the fetched document; scripts in it are recreated so they run. */
+function adopt(node: Node): Node {
+  const copy = document.importNode(node, true)
+  if (isElement(copy)) {
+    const scripts = copy.tagName === 'SCRIPT' ? [copy] : [...copy.querySelectorAll('script')]
+    for (const old of scripts) {
+      const fresh = document.createElement('script')
+      for (const attr of old.attributes) fresh.setAttribute(attr.name, attr.value)
+      fresh.textContent = old.textContent
+      if (old === copy) return fresh
+      old.replaceWith(fresh)
+    }
+  }
+  return copy
+}
+
+function syncAttributes(a: Element, b: Element): void {
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name)
+  for (const { name, value } of b.attributes)
+    if (a.getAttribute(name) !== value) a.setAttribute(name, value)
+}
+
+function update(a: Node, b: Node): Node {
+  if (!isElement(a)) {
+    if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue
+    return a
+  }
+  // Same island, same inputs: leave the live component alone. Same for `data-persist`.
+  if (a.tagName === ISLAND || a.hasAttribute('data-persist')) return a
+  const e = b as Element
+  if (a.tagName === 'SCRIPT') {
+    if (a.textContent === e.textContent && a.getAttribute('src') === e.getAttribute('src')) return a
+    const fresh = adopt(e)
+    a.replaceWith(fresh)
+    return fresh
+  }
+  syncAttributes(a, e)
+  // Form fields: the attribute is the default; keep what the user typed unless the server changed it.
+  morphChildren(a, e)
+  return a
+}
+
+/** Morphs the children of `parent` into those of `next`. */
+export function morphChildren(parent: Node, next: Node): void {
+  const old = [...parent.childNodes]
+  const used = new Set<Node>()
+  const byId = new Map<string, Element>()
+  for (const n of old) if (isElement(n) && n.id) byId.set(n.id, n)
+  let cursor = 0
+  let ref: Node | null = parent.firstChild
+  for (const b of [...next.childNodes]) {
+    let match: Node | undefined
+    const id = isElement(b) ? b.id : ''
+    if (id) {
+      const candidate = byId.get(id)
+      if (candidate && !used.has(candidate) && compatible(candidate, b)) match = candidate
+    } else {
+      // The next unused old node that fits, looking ahead a few nodes.
+      for (let j = cursor; j < old.length && j < cursor + 8; j++) {
+        const o = old[j] as Node
+        if (used.has(o) || (isElement(o) && o.id)) continue
+        if (compatible(o, b)) {
+          match = o
+          cursor = j + 1
+          break
+        }
+      }
+    }
+    let node: Node
+    if (match) {
+      used.add(match)
+      if (match !== ref) parent.insertBefore(match, ref)
+      node = update(match, b)
+    } else {
+      node = adopt(b)
+      parent.insertBefore(node, ref)
+    }
+    ref = node.nextSibling
+  }
+  for (const n of old) {
+    if (used.has(n) || !n.parentNode) continue
+    // Nodes added by scripts (announcers, overlays) opt out of removal.
+    if (isElement(n) && n.hasAttribute('data-fyrqo-keep')) continue
+    n.parentNode.removeChild(n)
+  }
+}
+
+/** Morphs `current` (an element in the page) into `next` (from a fetched document). */
+export function morph(current: Element, next: Element): void {
+  syncAttributes(current, next)
+  morphChildren(current, next)
+}

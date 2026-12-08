@@ -1,0 +1,63 @@
+{
+  "name": "@fyrqo/dom",
+  "version": "0.1.0",
+  "description": "Fyrqo client runtime: template cloning, fine-grained bindings, event delegation, island loader.",
+  "keywords": [
+    "fyrqo",
+    "web framework",
+    "islands",
+    "signals",
+    "ssr",
+    "client router"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": [
+    "./src/loader.ts"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/dom"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./loader": {
+      "types": "./dist/loader.d.ts",
+      "default": "./src/loader.ts"
+    },
+    "./router": {
+      "types": "./dist/router.d.ts",
+      "default": "./src/router.ts"
+    },
+    "./navigation": {
+      "types": "./dist/navigation.d.ts",
+      "default": "./src/navigation.ts"
+    },
+    "./morph": {
+      "types": "./dist/morph.d.ts",
+      "default": "./src/morph.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@fyrqo/config": "workspace:*",
+    "@fyrqo/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@fyrqo/compiler": "workspace:*",
+    "@happy-dom/global-registrator": "^20.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

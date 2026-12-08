@@ -1,0 +1,35 @@
+/** A construct the Rust build can't translate, with a code frame pointing at it. */
+export class PortableError extends Error {
+  override name = 'PortableError'
+  readonly file: string
+  readonly line: number
+  readonly column: number
+  constructor(message: string, file: string, source: string, start: number) {
+    const before = source.slice(0, start)
+    const line = before.split('\n').length
+    const column = start - before.lastIndexOf('\n')
+    const lines = source.split('\n')
+    const frame = [line - 1, line, line + 1]
+      .filter((n) => n >= 1 && n <= lines.length)
+      .map(
+        (n) =>
+          `${n === line ? '>' : ' '} ${String(n).padStart(4)} | ${lines[n - 1]}${n === line ? `\n       | ${' '.repeat(Math.max(0, column - 1))}^` : ''}`,
+      )
+      .join('\n')
+    super(`${file}:${line}:${column}: ${message}\n${frame}`)
+    this.file = file
+    this.line = line
+    this.column = column
+  }
+}
+
+/** Why something isn't portable, and what to do instead. */
+export const HINT = {
+  npm: 'Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only).',
+  date: 'Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function.',
+  closure:
+    'Functions are only portable as callbacks of array methods (map, filter, find, some, every, reduce) and as render props (`<Await>`, `<For>`, `<Show>`).',
+  state:
+    'Module-level mutable state is not portable (each Rust worker has its own). Use `ctx.kv` or a `rust:` function.',
+  class: 'Classes are not portable: use plain objects and functions.',
+}

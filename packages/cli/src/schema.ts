@@ -1,0 +1,466 @@
+import type { Spec } from '@fyrqo/config'
+import * as d from '@fyrqo/config/defaults'
+
+const str = (doc: string, def?: unknown): Spec => ({ type: 'string', doc, default: def })
+const num = (doc: string, def?: unknown): Spec => ({ type: 'number', doc, default: def })
+const bool = (doc: string, def?: unknown): Spec => ({ type: 'boolean', doc, default: def })
+
+const cors: Spec = {
+  type: 'object',
+  doc: 'Cross-origin access for browsers on other origins (api mode with a separate frontend). Off unless set.',
+  keys: {
+    origins: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials).',
+    },
+    credentials: bool('Allow cookies and auth headers.', false),
+    methods: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Allowed methods.',
+      default: d.CORS_METHODS,
+    },
+    headers: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Allowed request headers. Default: whatever the preflight asks for.',
+    },
+    exposeHeaders: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Response headers scripts may read.',
+    },
+    maxAge: num('Seconds browsers may cache a preflight.', d.CORS_MAX_AGE),
+  },
+}
+
+const navigation: Spec = {
+  type: 'union',
+  doc: '`document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state.',
+  default: 'document',
+  of: [
+    { type: 'enum', values: ['document', 'client'] },
+    {
+      type: 'object',
+      keys: {
+        mode: { type: 'enum', values: ['client'] },
+        prefetch: {
+          type: 'enum',
+          values: ['hover', 'viewport', 'none'],
+          doc: 'When to fetch pages ahead.',
+          default: d.NAV_PREFETCH,
+        },
+        viewTransition: bool('Animate page swaps.', d.NAV_VIEW_TRANSITION),
+        showAfter: num('Milliseconds before `<html data-nav>` is set.', d.NAV_SHOW_AFTER),
+        prefetchTtl: num('Milliseconds a prefetched page stays fresh.', d.NAV_PREFETCH_TTL),
+      },
+    },
+  ],
+}
+
+export const appSpec: Spec = {
+  type: 'object',
+  doc: 'Document and request handling options.',
+  keys: {
+    lang: str('`<html lang>`.', d.LANG),
+    prerender: {
+      type: 'enum',
+      values: ['conservative', 'moderate', 'eager', false],
+      doc: 'Speculation Rules eagerness, or `false`.',
+      default: d.SPECULATION_EAGERNESS,
+    },
+    viewTransitions: bool('Cross-document View Transitions.', d.VIEW_TRANSITIONS),
+    head: str('Extra HTML appended to every `<head>`.'),
+    navigation,
+    renderTimeout: num('Milliseconds a page may wait for its data.', d.RENDER_TIMEOUT),
+    trustedOrigins: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Other origins allowed to submit forms here.',
+    },
+    cache: { type: 'any', doc: 'Where ISR pages are cached (`CacheStore`). Default: in memory.' },
+    isr: {
+      type: 'object',
+      doc: 'Incremental static regeneration.',
+      keys: {
+        maxEntries: num('Pages kept by the default in-memory cache.', d.ISR_MAX_ENTRIES),
+        staleWhileRevalidate: num(
+          'Seconds a stale page may be served while it regenerates.',
+          d.ISR_STALE_WHILE_REVALIDATE,
+        ),
+      },
+    },
+  },
+}
+
+const perStage = (of: Spec, doc: string, def?: unknown): Spec => ({
+  type: 'env',
+  of,
+  doc,
+  default: def,
+})
+
+export const serverSpec: Spec = {
+  type: 'object',
+  doc: 'The production server. Flags (`--port`, `--host`, `--mode`) and `PORT` / `HOST` override it.',
+  keys: {
+    port: num('Port.', d.SERVER_PORT),
+    host: str('Interface.', d.SERVER_HOST),
+    static: {
+      type: 'object',
+      doc: "Static files (the build's client folder).",
+      keys: {
+        immutablePrefix: str('URL prefix of hashed assets.', d.ASSETS_PREFIX),
+        immutableCacheControl: str('`cache-control` for hashed assets.', d.CACHE_IMMUTABLE),
+        cacheControl: str('`cache-control` for other files.', d.CACHE_REVALIDATE),
+        htmlExtension: bool('Serve `/about` from `about.html`.', true),
+        index: {
+          type: 'union',
+          of: [{ type: 'string' }, { type: 'enum', values: [false] }],
+          doc: 'File for `/`.',
+          default: d.INDEX_FILE,
+        },
+        ranges: bool('Answer `Range` requests.', true),
+        dotfiles: bool('Serve dotfiles.', false),
+        types: { type: 'record', of: { type: 'string' }, doc: 'Media types by extension.' },
+      },
+    },
+    compression: {
+      type: 'union',
+      doc: 'Compression of text responses.',
+      of: [
+        { type: 'enum', values: [false] },
+        {
+          type: 'object',
+          keys: {
+            enabled: bool('Compress.', true),
+            encodings: {
+              type: 'array',
+              of: { type: 'enum', values: ['br', 'gzip'] },
+              doc: 'Preference order.',
+              default: d.COMPRESS_ENCODINGS,
+            },
+            minBytes: num('Smaller bodies are sent as is.', d.COMPRESS_MIN_BYTES),
+            types: {
+              type: 'any',
+              doc: 'Media types to compress: a RegExp or its source string.',
+              default: d.COMPRESSIBLE,
+            },
+            brotliQuality: {
+              type: 'object',
+              keys: {
+                dynamic: num('', d.BROTLI_QUALITY),
+                static: num('', d.BROTLI_QUALITY_STATIC),
+              },
+            },
+            gzipLevel: {
+              type: 'object',
+              keys: { dynamic: num('', d.GZIP_LEVEL), static: num('', d.GZIP_LEVEL_STATIC) },
+            },
+            cacheEntries: num('Hashed assets kept compressed in memory.', d.COMPRESS_CACHE_ENTRIES),
+          },
+        },
+      ],
+    },
+    limits: {
+      type: 'object',
+      doc: 'Request limits.',
+      keys: {
+        bodyBytes: num('Largest request body (413 above).', d.BODY_LIMIT),
+        headersTimeout: num('Milliseconds to receive the headers.', d.HEADERS_TIMEOUT),
+        requestTimeout: num('Milliseconds to receive the whole request.', d.REQUEST_TIMEOUT),
+        keepAliveTimeout: num('Seconds an idle connection stays open.', d.KEEP_ALIVE_TIMEOUT),
+      },
+    },
+    trustProxy: {
+      type: 'union',
+      of: [{ type: 'boolean' }, { type: 'number' }],
+      doc: 'Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies.',
+      default: false,
+    },
+    requestId: {
+      type: 'union',
+      of: [
+        { type: 'boolean' },
+        { type: 'object', keys: { header: str('Header name.', d.REQUEST_ID_HEADER) } },
+      ],
+      doc: 'Request ids. Off by default.',
+      default: false,
+    },
+    health: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        { type: 'object', keys: { path: str('Path.', d.HEALTH_PATH) } },
+      ],
+      doc: 'Health endpoint. Off by default.',
+      default: false,
+    },
+    logs: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        { type: 'object', keys: { format: { type: 'enum', values: ['json', 'text'] } } },
+      ],
+      doc: 'Access logs. Off by default.',
+      default: false,
+    },
+    shutdown: {
+      type: 'object',
+      doc: 'Graceful shutdown.',
+      keys: {
+        signals: {
+          type: 'union',
+          of: [
+            { type: 'array', of: { type: 'string' } },
+            { type: 'enum', values: [false] },
+          ],
+          doc: 'Signals that stop the server.',
+          default: d.SHUTDOWN_SIGNALS,
+        },
+        timeout: num('Milliseconds in-flight requests get to finish.', d.SHUTDOWN_TIMEOUT),
+      },
+    },
+  },
+}
+
+export const configSpec: Spec = {
+  type: 'object',
+  keys: {
+    adapter: { type: 'any', doc: 'Deployment adapter. Default: `@fyrqo/adapter-bun`.' },
+    backend: {
+      type: 'object',
+      doc: 'Which runtime serves the app, and what it serves.',
+      keys: {
+        runtime: {
+          type: 'enum',
+          values: ['ts', 'rust'],
+          doc: 'Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it.',
+          default: d.RUNTIME,
+        },
+        mode: {
+          type: 'env',
+          of: { type: 'enum', values: ['app', 'api'] },
+          doc: '`app`: pages, frontend and API. `api`: API only. `--mode` or `FYRQO_MODE` override it at deploy time.',
+          default: d.MODE,
+        },
+        crate: str("Rust runtime: the app's server crate directory.", d.RUST_CRATE),
+        cors: {
+          type: 'union',
+          of: [cors, { type: 'enum', values: [false] }],
+          doc: 'Cross-origin access for browsers on other origins. Off unless set.',
+        },
+      },
+    },
+    app: appSpec,
+    server: serverSpec,
+    realtime: {
+      type: 'object',
+      doc: 'Realtime channels (`src/channels/<name>.ts`), the same on both runtimes.',
+      keys: {
+        heartbeat: num('Milliseconds between SSE keep-alive comments.', d.REALTIME_HEARTBEAT),
+        maxMessageBytes: num('Largest accepted message, in bytes.', d.REALTIME_MAX_MESSAGE_BYTES),
+        transports: {
+          type: 'array',
+          of: { type: 'enum', values: ['websocket', 'sse'] },
+          doc: 'Transports offered (clients fall back from WebSocket to SSE).',
+          default: d.REALTIME_TRANSPORTS,
+        },
+      },
+    },
+    data: {
+      type: 'object',
+      doc: '`ctx.kv` and `ctx.db` drivers, the same on the TS and Rust runtimes.',
+      keys: {
+        kv: {
+          type: 'object',
+          doc: 'Key-value store. Default: in memory.',
+          keys: {
+            driver: {
+              type: 'enum',
+              values: ['memory', 'sqlite', 'cloudflare-kv'],
+              doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
+              default: 'memory',
+            },
+            path: str('SQLite file.', ':memory:'),
+            binding: str('Workers KV binding name (`cloudflare-kv`).'),
+          },
+        },
+        db: {
+          type: 'object',
+          doc: 'SQL database. Off unless set.',
+          keys: {
+            driver: {
+              type: 'enum',
+              values: ['sqlite', 'd1'],
+              doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
+            },
+            path: str('SQLite file.', ':memory:'),
+            binding: str('D1 binding name (`d1`).'),
+          },
+        },
+      },
+    },
+    rust: {
+      type: 'object',
+      doc: 'Building the Rust runtime (`--runtime rust`).',
+      keys: {
+        targetDir: str(
+          'Cargo target dir, shared by projects so crates compile once.',
+          d.RUST_TARGET_DIR,
+        ),
+        jobs: {
+          type: 'number',
+          doc: 'Parallel compile jobs. Default: half the CPU cores (keeps memory use low).',
+        },
+        release: bool('Optimized build (`cargo build --release`).', d.RUST_RELEASE),
+        binary: str('Name of the server binary written to `dist/server`.', d.RUST_BINARY),
+        genDir: str('Where the generated crate is written, relative to the root.', d.RUST_GEN_DIR),
+        fyrqo: {
+          type: 'string',
+          doc: 'Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo.',
+        },
+      },
+    },
+    typescript: {
+      type: 'object',
+      doc: 'TypeScript checks.',
+      keys: {
+        tsconfig: str('The tsconfig to check.', d.TSCONFIG),
+        strict: bool('Require a strict tsconfig.', true),
+        require: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Compiler options that must be true.',
+          default: d.STRICT_OPTIONS,
+        },
+      },
+    },
+    portable: bool('Keep server-side TS translatable to Rust.', d.PORTABLE),
+    api: {
+      type: 'object',
+      doc: 'OpenAPI document and API reference page (both off unless enabled).',
+      keys: {
+        openapi: {
+          type: 'object',
+          doc: 'The OpenAPI 3.2 document.',
+          keys: {
+            enabled: perStage({ type: 'boolean' }, 'Generate the document.', d.OPENAPI_ENABLED),
+            serve: perStage(
+              { type: 'boolean' },
+              'Serve it over HTTP (else only written at build time).',
+              d.OPENAPI_SERVE,
+            ),
+            path: str('Where it is served.', d.OPENAPI_PATH),
+            output: { type: 'string', doc: 'Also write it to this file at build time.' },
+            info: {
+              type: 'object',
+              keys: {},
+              open: true,
+              doc: '`info` (title, version, description, contact, license). Default: package.json.',
+            },
+            servers: {
+              type: 'array',
+              of: { type: 'object', keys: {}, open: true },
+              doc: '`servers`.',
+            },
+            security: {
+              type: 'record',
+              of: { type: 'object', keys: {}, open: true },
+              doc: '`components.securitySchemes`.',
+            },
+            include: {
+              type: 'array',
+              of: { type: 'string' },
+              doc: 'Path globs or tags to include.',
+            },
+            exclude: {
+              type: 'array',
+              of: { type: 'string' },
+              doc: 'Path globs or tags to leave out.',
+            },
+          },
+        },
+        docs: {
+          type: 'object',
+          doc: 'The API reference page.',
+          keys: {
+            enabled: perStage({ type: 'boolean' }, 'Serve the page.', d.API_DOCS_ENABLED),
+            path: str('Where it is served.', d.API_DOCS_PATH),
+            title: { type: 'string', doc: 'Page title. Default: `info.title`.' },
+            logo: { type: 'string', doc: 'Logo URL.' },
+            favicon: { type: 'string', doc: 'Favicon URL.' },
+            tryIt: perStage({ type: 'boolean' }, 'The "Try it" panel.', d.API_DOCS_TRY_IT),
+            codeSamples: {
+              type: 'array',
+              of: { type: 'enum', values: ['curl', 'fetch', 'client'] },
+              doc: 'Code samples per operation.',
+            },
+            groups: {
+              type: 'enum',
+              values: ['tags', 'paths'],
+              doc: 'Group operations by tag or path.',
+              default: 'tags',
+            },
+            theme: {
+              type: 'object',
+              keys: {},
+              open: true,
+              doc: '`mode`, `accent`, `stylesheet`, `css`.',
+            },
+            staticExport: {
+              type: 'object',
+              doc: 'Write the page as static HTML at build time.',
+              keys: {
+                enabled: { type: 'boolean', doc: 'Write it.' },
+                out: str('File, relative to the output directory.', d.API_DOCS_STATIC_OUT),
+              },
+            },
+          },
+        },
+      },
+    },
+    deps: {
+      type: 'object',
+      doc: '`fyrqo add`: npm packages and their Rust equivalents.',
+      keys: {
+        map: {
+          type: 'record',
+          doc: 'npm name → `{ crate?, builtin?, note? }`, merged over the built-in map.',
+          of: {
+            type: 'object',
+            keys: {
+              crate: { type: 'string', doc: 'Rust crate name.' },
+              builtin: { type: 'string', doc: 'A Fyrqo built-in that covers it.' },
+              note: { type: 'string', doc: 'What to use from it.' },
+            },
+          },
+        },
+      },
+    },
+    srcDir: str('Source directory.', d.SRC_DIR),
+    outDir: str('Build output directory.', d.OUT_DIR),
+    publicDir: str('Files copied to the output as-is.', d.PUBLIC_DIR),
+    inlineCssLimit: num(
+      'CSS at or under this many bytes is inlined into `<head>`.',
+      d.INLINE_CSS_LIMIT,
+    ),
+    cssAssetInlineLimit: num(
+      'Fonts and images referenced from CSS under this many bytes stay inline.',
+      d.CSS_ASSET_INLINE_LIMIT,
+    ),
+    fontPreloads: num('Latin font files preloaded from CSS.', d.FONT_PRELOADS),
+    budgets: {
+      type: 'object',
+      doc: 'Size budgets enforced by `fyrqo build`.',
+      keys: {
+        clientJs: num("Brotli KB for one page's island JS.", d.BUDGET_CLIENT_JS),
+        css: num('Brotli KB for CSS.', d.BUDGET_CSS),
+      },
+    },
+    navigation: { ...navigation, doc: 'Same as `app.navigation`.' },
+    port: num('Dev server port; preview uses the next one.', d.DEV_PORT),
+    portAttempts: num('Ports dev/preview try when the port is taken.', d.PORT_ATTEMPTS),
+  },
+}

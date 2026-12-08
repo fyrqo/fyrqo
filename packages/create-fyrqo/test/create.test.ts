@@ -1,0 +1,58 @@
+import { expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { crateName, parseArgs, scaffold } from '../src/index.ts'
+
+test('parses flags; the rust backend defaults to the rust adapter', () => {
+  expect(parseArgs(['my-app'])).toEqual({ name: 'my-app', adapter: 'bun', backend: 'ts' })
+  expect(parseArgs(['--backend', 'rust', 'svc'])).toEqual({
+    name: 'svc',
+    adapter: 'rust',
+    backend: 'rust',
+  })
+  expect(parseArgs(['x', '--backend', 'rust', '--adapter', 'static'])).toMatchObject({
+    adapter: 'static',
+  })
+  expect(parseArgs(['x', '--backend', 'go'])).toContain('--backend')
+  expect(parseArgs(['x', '--backend', 'rust', '--adapter', 'bun'])).toContain('rust')
+  expect(parseArgs(['x', '--adapter', 'rust'])).toContain('--backend rust')
+})
+
+test('crate names are valid Cargo package names', () => {
+  expect(crateName('My App')).toBe('my-app-server')
+  expect(crateName('2fast')).toBe('fast-server')
+  expect(crateName('---')).toBe('app-server')
+})
+
+test('a Rust-backend app gets a server crate, a rust: route and the rust adapter', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'create-fyrqo-')), 'shop')
+  scaffold({ name: 'shop', adapter: 'rust', backend: 'rust' }, dir, '0.1.0')
+  const config = readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')
+  expect(config).toContain("backend: { runtime: 'rust' }")
+  expect(config).toContain('adapter: rustAdapter()')
+  const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+  expect(pkg.dependencies).toEqual({ fyrqo: '^0.1.0', '@fyrqo/adapter-rust': '^0.1.0' })
+  expect(readFileSync(join(dir, 'server', 'Cargo.toml'), 'utf8')).toContain('name = "shop-server"')
+  expect(readFileSync(join(dir, 'src/routes/api/hello/+server.ts'), 'utf8')).toContain(
+    "from 'rust:shop_server'",
+  )
+  expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toContain('target')
+})
+
+test('a TS app has no crate', () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'create-fyrqo-')), 'site')
+  scaffold({ name: 'site', adapter: 'static', backend: 'ts' }, dir, '0.0.0')
+  expect(existsSync(join(dir, 'server'))).toBe(false)
+  expect(readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')).toContain('staticAdapter()')
+  expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies.fyrqo).toBe(
+    'latest',
+  )
+})
+
+test('new apps get the toolchain versions the repo is checked with', async () => {
+  const { DEV_DEPENDENCIES } = await import('../src/index.ts')
+  const root = await Bun.file(new URL('../../../package.json', import.meta.url)).json()
+  for (const [name, range] of Object.entries(DEV_DEPENDENCIES))
+    expect(root.devDependencies[name]).toBe(range)
+})

@@ -1,0 +1,75 @@
+---
+title: Loading states
+description: Show skeletons with +loading.tsx, style the navigation state with CSS, and handle async data inside islands.
+section: Data & server
+order: 3
+---
+
+# Loading states
+
+Fyrqo pages arrive as complete HTML, so most pages have nothing to "load". Loading states matter in four places: slow data on the server ([streaming](/docs/streaming)), between pages (client navigation), inside islands that fetch data, and while saving forms.
+
+## Between pages: `+loading.tsx`
+
+With [client navigation](/docs/navigation), add `+loading.tsx` to a folder to show a placeholder while a page in that folder loads:
+
+```tsx
+// src/routes/docs/+loading.tsx
+export default function DocsLoading() {
+  return (
+    <article aria-busy="true" aria-label="Loading page">
+      <span class="sk sk-title" />
+      <span class="sk sk-line" />
+      <span class="sk sk-line" />
+    </article>
+  )
+}
+```
+
+- It's **prerendered at build time** (it takes no props), and the router downloads all of them when the browser is idle, so it shows instantly.
+- It replaces only the **page content**, and only when the user is already in that folder (from one docs page to another, say), so it always sits inside the layout it was designed for. Layouts stay on screen. Navigating in from elsewhere keeps the current page visible, with the progress indicator, until the new page arrives.
+- It appears only if the navigation takes longer than `showAfter` (120 ms by default). Fast navigations go straight to the new page.
+- If the navigation is cancelled or fails, the original content comes back.
+- On the server, the same file makes a page that waits for data [stream](/docs/streaming): the layouts and the loading page are sent first.
+
+The nearest `+loading.tsx` at or above the destination's folder is used. Open the [Navigation lab](/showcase#nav-lab), turn on the slow network and click a docs link to see this site's skeleton.
+
+## Navigation progress
+
+For a global indicator (a top bar, a spinner, dimming the page), style `<html data-nav>` and `--fyrqo-nav-progress`, or read `useNavigation()` in an island. See [Navigation state](/docs/navigation#navigation-state).
+
+## Inside islands
+
+Async data in an island has its own state. `resource()` gives you `loading`, `error` and `data` signals, and can keep a cached copy so revisits render instantly:
+
+```tsx
+import { resource } from 'fyrqo/store'
+
+export function Weather() {
+  const forecast = resource(() => fetch('/api/weather').then((r) => r.json()), {
+    cacheKey: 'weather',
+  })
+  return (
+    <Show when={!forecast.loading.value} fallback={<p class="sk" />}>
+      <p>{forecast.data.value?.summary}</p>
+    </Show>
+  )
+}
+```
+
+Stores saved to IndexedDB load asynchronously too: `store.$hydrated` is a signal that turns `true` once saved data is back. See [Persistence & sync](/docs/persistence).
+
+## Forms
+
+While a form posts in client mode, `navigation.state` is `submitting` and `<html data-nav="submitting">` is set. Disable the button or dim the form with CSS:
+
+```css
+:root[data-nav="submitting"] form {
+  opacity: 0.7;
+  pointer-events: none;
+}
+```
+
+## Errors
+
+A failed page load shows the nearest [`+error.tsx`](/docs/error-handling), inside its layouts. A failed island keeps its server HTML. A network failure during client navigation falls back to a normal page load.

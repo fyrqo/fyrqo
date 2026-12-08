@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["packages/*/src/**/*", "packages/adapters/*/src/**/*", "packages/targets/*/src/**/*"],
+  "exclude": ["**/node_modules", "packages/create-fyrqo/**", "packages/cli/bin/**"],
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "./packages",
+    "outDir": "./.fyrqo/types"
+  }
+}

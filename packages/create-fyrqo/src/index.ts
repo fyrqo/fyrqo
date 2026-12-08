@@ -1,0 +1,180 @@
+#!/usr/bin/env bun
+/**
+ * Scaffolds a Fyrqo app:
+ *
+ *   bun create fyrqo my-app [--adapter bun|static|rust] [--backend ts|rust]
+ *
+ * `--backend rust` builds the same TS app into one native binary (no JS engine) and adds a
+ * `server/` crate whose `#[fyrqo::export]` functions TS imports from `rust:<crate>`.
+ */
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
+
+export interface Options {
+  name: string
+  adapter: 'bun' | 'static' | 'rust'
+  backend: 'ts' | 'rust'
+}
+
+const flag = (args: string[], name: string): string | undefined => {
+  const i = args.indexOf(name)
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+export function parseArgs(args: string[]): Options | string {
+  const values = new Set(['--adapter', '--backend'].map((f) => flag(args, f)))
+  const name = args.find((a) => !a.startsWith('-') && !values.has(a)) ?? 'fyrqo-app'
+  const backend = flag(args, '--backend') ?? 'ts'
+  if (backend !== 'ts' && backend !== 'rust') return '--backend must be "ts" or "rust"'
+  const adapter = flag(args, '--adapter') ?? (backend === 'rust' ? 'rust' : 'bun')
+  if (adapter !== 'bun' && adapter !== 'static' && adapter !== 'rust')
+    return '--adapter must be "bun", "static" or "rust"'
+  if (backend === 'rust' && adapter === 'bun')
+    return 'The bun adapter runs the TS build; use --adapter rust (or static) with --backend rust'
+  if (backend === 'ts' && adapter === 'rust') return 'The rust adapter needs --backend rust'
+  return { name, adapter, backend }
+}
+
+/** A Cargo package name from the app's folder name. */
+export const crateName = (app: string): string =>
+  `${
+    app
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^[^a-z]+/, '')
+      .replace(/-+$/, '') || 'app'
+  }-server`
+
+/** The files a Rust-backend app adds, by path. */
+export function rustFiles(app: string, version = '0.1.0'): Record<string, string> {
+  // The crates are released in lockstep with the CLI: same major.minor as the npm packages.
+  const crate = version === '0.0.0' ? '0.1' : version.split('.').slice(0, 2).join('.')
+  const pkg = crateName(app)
+  const ident = pkg.replaceAll('-', '_')
+  return {
+    'server/Cargo.toml': `[package]
+name = "${pkg}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fyrqo = "${crate}"
+serde = { version = "1", features = ["derive"] }
+
+# Its own workspace: \`fyrqo build\` links it into the generated server crate.
+[workspace]
+`,
+    'server/src/lib.rs': `//! Rust the TS app calls: \`import { greet } from 'rust:${ident}'\`.
+//! In \`fyrqo dev\` it runs as a native addon; \`fyrqo build\` links it into the server binary.
+
+/// A greeting (any Rust crate can be used here).
+#[fyrqo::export]
+pub fn greet(name: &str) -> String {
+    let name = name.trim();
+    format!("Hello, {}!", if name.is_empty() { "world" } else { name })
+}
+
+#[derive(serde::Serialize)]
+pub struct Stats {
+    pub words: usize,
+    pub chars: usize,
+}
+
+/// Async functions and \`Result\` work too: an \`Err\` becomes a thrown error in TS.
+#[fyrqo::export]
+pub async fn stats(text: String) -> Result<Stats, String> {
+    if text.len() > 10_000 {
+        return Err("text too long".into());
+    }
+    Ok(Stats { words: text.split_whitespace().count(), chars: text.chars().count() })
+}
+`,
+    'src/routes/api/hello/+server.ts': `import { greet, stats } from 'rust:${ident}'
+import { json, type RequestContext } from 'fyrqo/server'
+
+/** GET /api/hello?name=Ada: TS in dev, compiled to Rust by \`fyrqo build\`. */
+export async function GET(ctx: RequestContext) {
+  const name = ctx.url.searchParams.get('name') ?? ''
+  return json({ message: await greet(name), stats: await stats(name) })
+}
+`,
+  }
+}
+
+function configFile(o: Options): string {
+  const imports = ["import { defineConfig } from 'fyrqo/config'"]
+  const lines = [
+    `  app: {
+    lang: 'en',
+    head: '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#FF6A00">',
+  },`,
+  ]
+  if (o.adapter === 'static') {
+    imports.unshift("import { staticAdapter } from '@fyrqo/adapter-static'")
+    lines.push('  adapter: staticAdapter(),')
+  }
+  if (o.adapter === 'rust') {
+    imports.unshift("import { rustAdapter } from '@fyrqo/adapter-rust'")
+    lines.push('  adapter: rustAdapter(),')
+  }
+  if (o.backend === 'rust')
+    lines.push(`  // Dev runs the TS; \`fyrqo build\` compiles pages, loaders and endpoints to Rust.
+  backend: { runtime: 'rust' },`)
+  return `${imports.join('\n')}\n\nexport default defineConfig({\n${lines.join('\n')}\n})\n`
+}
+
+/** The toolchain new apps get: the same versions the Fyrqo repo itself is checked with (tested). */
+export const DEV_DEPENDENCIES = { typescript: '^7.0.2', '@types/bun': '^1.4.5' }
+
+export function scaffold(o: Options, target: string, version: string): void {
+  cpSync(join(import.meta.dir, '..', 'template'), target, { recursive: true })
+  renameSync(join(target, '_gitignore'), join(target, '.gitignore'))
+  const range = version === '0.0.0' ? 'latest' : `^${version}`
+  const adapterPkg = o.adapter === 'bun' ? undefined : `@fyrqo/adapter-${o.adapter}`
+  const pkg = {
+    name: basename(target),
+    private: true,
+    type: 'module',
+    scripts: {
+      dev: 'fyrqo dev',
+      build: 'fyrqo build',
+      preview: 'fyrqo preview',
+      typecheck: 'fyrqo sync && tsc --noEmit',
+    },
+    dependencies: { fyrqo: range, ...(adapterPkg ? { [adapterPkg]: range } : {}) },
+    devDependencies: DEV_DEPENDENCIES,
+  }
+  writeFileSync(join(target, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
+  writeFileSync(join(target, 'fyrqo.config.ts'), configFile(o))
+  if (o.backend === 'rust') {
+    for (const [file, text] of Object.entries(rustFiles(basename(target), version))) {
+      mkdirSync(dirname(join(target, file)), { recursive: true })
+      writeFileSync(join(target, file), text)
+    }
+    writeFileSync(join(target, '.gitignore'), 'node_modules\ndist\n.fyrqo\ntarget\n')
+  }
+}
+
+if (import.meta.main) {
+  const parsed = parseArgs(process.argv.slice(2))
+  if (typeof parsed === 'string') {
+    console.error(parsed)
+    process.exit(1)
+  }
+  const target = resolve(parsed.name)
+  if (existsSync(target) && readdirSync(target).length > 0) {
+    console.error(`${target} is not empty.`)
+    process.exit(1)
+  }
+  const version = (await Bun.file(join(import.meta.dir, '..', 'package.json')).json())
+    .version as string
+  scaffold(parsed, target, version)
+  console.log(`
+  Created ${basename(target)}: ${parsed.backend === 'rust' ? 'Rust' : 'TS'} backend, ${parsed.adapter} adapter.
+
+  cd ${parsed.name}
+  bun install
+  bun run dev${parsed.backend === 'rust' ? '       # TS in dev, with server/ as a native addon (needs cargo)\n  bun run build     # one native binary in dist/server' : ''}
+`)
+}

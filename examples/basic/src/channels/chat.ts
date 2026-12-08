@@ -1,0 +1,44 @@
+import { s } from 'fyrqo/openapi'
+import { type Conn, channel } from 'fyrqo/realtime'
+import { error } from 'fyrqo/server'
+
+const Message = s.object({ room: s.string(), from: s.string(), text: s.string() })
+
+/** The typed contract: islands use `connect<typeof contract>('chat')`. */
+export const contract = channel({
+  client: {
+    send: s.object({ room: s.string().min(1).max(40), text: s.string().min(1).max(500) }),
+    signal: s.object({ to: s.string(), data: s.unknown() }),
+  },
+  server: { message: Message, presence: s.array(s.unknown()), signal: s.unknown() },
+  rpc: { history: { input: s.object({ room: s.string() }), output: s.array(Message) } },
+})
+
+let messages: { room: string; from: string; text: string }[] = []
+
+/** Runs when a connection opens (after hooks.ts); throw `error(401)` to refuse it. */
+export async function join(conn: Conn) {
+  if (conn.url.searchParams.get('blocked') === '1') throw error(403, 'Not allowed here')
+  conn.set({ id: conn.id })
+  conn.join('lobby')
+  conn.to('lobby').emit('presence', conn.presence('lobby'))
+}
+
+export async function send(conn: Conn, msg: { room: string; text: string }) {
+  const message = { room: msg.room, from: conn.id, text: msg.text }
+  messages = [...messages, message].slice(-50)
+  conn.to('lobby').emit('message', message)
+}
+
+export async function history(_conn: Conn, input: { room: string }) {
+  return messages.filter((m) => m.room === input.room)
+}
+
+/** WebRTC signalling: relays offers, answers and ICE candidates between two connections. */
+export async function signal(conn: Conn, msg: { to: string; data: unknown }) {
+  conn.to(`conn:${msg.to}`).emit('signal', { from: conn.id, data: msg.data })
+}
+
+export async function leave(conn: Conn) {
+  conn.to('lobby').emit('presence', conn.presence('lobby'))
+}

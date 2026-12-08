@@ -1,0 +1,385 @@
+import { existsSync } from 'node:fs'
+import { availableParallelism, homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import type { ApiDocsOptions } from '@fyrqo/api-docs'
+import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '@fyrqo/config'
+import * as d from '@fyrqo/config/defaults'
+import type { DataOptions } from '@fyrqo/data'
+import type { OpenApiOptions } from '@fyrqo/openapi'
+import type { ServeOptions } from '@fyrqo/serve'
+import type { AppOptions, CorsOptions } from '@fyrqo/server'
+import type { DepEquivalent } from './add.ts'
+import { configSpec } from './schema.ts'
+import type { TypeScriptOptions } from './sources.ts'
+
+export type Runtime = 'ts' | 'rust'
+export type Mode = 'app' | 'api'
+
+/** What a deployment adapter receives after `fyrqo build`. */
+export interface AdapterContext {
+  root: string
+  /** `dist` by default. */
+  outDir: string
+  /** Static assets to serve as-is: `public/` plus `/_fyrqo/*` hashed bundles. */
+  clientDir: string
+  /** ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. */
+  serverEntry: string
+  /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
+  prerendered: string[]
+  /** The resolved backend: which runtime and default mode this build targets. */
+  backend?: { runtime: Runtime; mode: Mode }
+  /**
+   * `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same
+   * app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`).
+   */
+  rust?: {
+    binary: string
+    /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */
+    appRs?: string
+    worker?: (out: string) => Promise<{ worker: string; wasm: string; bytes: number }>
+  }
+  log: (message: string) => void
+}
+
+export interface Adapter {
+  name: string
+  /** Bundler target for the server build. Default `node` (also runs on Bun and Deno). */
+  serverTarget?: 'node' | 'bun' | 'browser'
+  /** Runtimes this adapter can deploy. Default `['ts']`. */
+  runtimes?: Runtime[]
+  build: (ctx: AdapterContext) => Promise<void>
+}
+
+export interface Budgets {
+  /** Max brotli-compressed KB for any single page's island JS (all islands loaded). */
+  clientJs?: number
+  /** Max brotli-compressed KB for CSS. */
+  css?: number
+}
+
+/** Building the Rust runtime. */
+export interface RustOptions {
+  /** Cargo target dir, shared by projects so crates compile once. Default `~/.cache/fyrqo/cargo-target`. */
+  targetDir?: string
+  /** Parallel compile jobs. Default: half the CPU cores. */
+  jobs?: number
+  /** `cargo build --release`. Default `true`. */
+  release?: boolean
+  /** Server binary name in `dist/server`. Default `app`. */
+  binary?: string
+  /** Generated crate directory, relative to the root. Default `.fyrqo/rust`. */
+  genDir?: string
+  /** A local checkout of the `fyrqo` crates (instead of crates.io). */
+  fyrqo?: string
+}
+
+export interface BackendOptions {
+  /** `ts` (default) or `rust`. Chosen at build time; `--runtime` / `FYRQO_RUNTIME` override it. */
+  runtime?: Runtime
+  /**
+   * `app` (default): pages, frontend serving and API. `api`: API only (endpoints and hooks).
+   * Per stage if you like (`{ dev: 'app', production: 'api' }`); `--mode` / `FYRQO_MODE` override it.
+   */
+  mode?: Env<Mode>
+  /** Rust runtime: the app's server crate directory. Default `server`. */
+  crate?: string
+  /** Cross-origin access for browsers on other origins. Off unless set. */
+  cors?: CorsOptions | false
+}
+
+/**
+ * The production server (`@fyrqo/serve` on Bun, Node and Deno; `fyrqo-server` in Rust). Plain
+ * data, because it is written into the build. `--port`, `--host` and `--mode` and the `PORT` /
+ * `HOST` environment variables override it at deploy time.
+ */
+export type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs'> & {
+  static?: Omit<NonNullable<ServeOptions['static']>, 'dir'>
+  logs?:
+    | boolean
+    | { dev?: boolean; preview?: boolean; production?: boolean }
+    | { format?: 'json' | 'text' }
+}
+
+export interface FyrqoConfig {
+  /** Deployment adapter. Default: `@fyrqo/adapter-bun`. */
+  adapter?: Adapter
+  /** Which runtime serves the app, and what it serves. */
+  backend?: BackendOptions
+  /** The production server: compression, limits, proxies, request ids, health, logs, shutdown. */
+  server?: ServerOptions
+  /** Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. */
+  typescript?: TypeScriptOptions
+  /**
+   * Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default
+   * \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only).
+   */
+  portable?: boolean
+  /** OpenAPI document and API reference page. Both off unless enabled. */
+  api?: ApiConfig
+  /** `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). */
+  deps?: { map?: Record<string, DepEquivalent> }
+  /** Building the Rust runtime (`--runtime rust`). */
+  rust?: RustOptions
+  /** `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). */
+  data?: DataOptions
+  /** Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. */
+  realtime?: { heartbeat?: number; maxMessageBytes?: number; transports?: ('websocket' | 'sse')[] }
+  /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`. */
+  app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data'>
+  srcDir?: string
+  outDir?: string
+  publicDir?: string
+  /** CSS at or under this many bytes is inlined into `<head>`. */
+  inlineCssLimit?: number
+  /** Fonts and images referenced from CSS under this many bytes stay inline as data URLs. */
+  cssAssetInlineLimit?: number
+  /** Latin font files preloaded from CSS. */
+  fontPreloads?: number
+  /** Size budgets enforced by `fyrqo build`. */
+  budgets?: Budgets
+  /**
+   * `document` (default): normal page loads, made instant by prerendering, 0 KB of JS.
+   * `client`: links and forms update the page in place (about 3 KB), with navigation state,
+   * loading UI, prefetching and enhanced forms. Same as `app.navigation`.
+   */
+  navigation?: AppOptions['navigation']
+  /** Dev server port; preview uses the next one. Taken ports fall through to the next free one. */
+  port?: number
+  /** How many ports dev/preview try when the port is taken. */
+  portAttempts?: number
+}
+
+export interface ResolvedConfig {
+  root: string
+  stage: Stage
+  adapter: Adapter | undefined
+  backend: { runtime: Runtime; mode: Mode; crate: string; cors: CorsOptions | false }
+  server: ServerOptions
+  typescript: TypeScriptOptions
+  portable: boolean
+  deps: { map: Record<string, DepEquivalent> }
+  api: ResolvedApi
+  rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
+  app: Omit<AppOptions, 'dev'>
+  srcDir: string
+  outDir: string
+  publicDir: string
+  inlineCssLimit: number
+  cssAssetInlineLimit: number
+  fontPreloads: number
+  budgets: Required<Budgets>
+  port: number
+  portAttempts: number
+}
+
+/** Overrides from the command line; they win over the environment and the config file. */
+export interface ConfigOverrides {
+  runtime?: string | undefined
+  mode?: string | undefined
+}
+
+/** Identity helper that types `fyrqo.config.ts`. */
+export function defineConfig(config: FyrqoConfig): FyrqoConfig {
+  return config
+}
+
+function pick<T extends string>(
+  what: string,
+  value: string | undefined,
+  allowed: readonly T[],
+): T | undefined {
+  if (value === undefined || value === '') return undefined
+  if ((allowed as readonly string[]).includes(value)) return value as T
+  throw new Error(`[fyrqo] Invalid ${what} "${value}": expected ${allowed.join(' or ')}.`)
+}
+
+/** Runtime and mode: CLI flag, then environment variable, then config, then default. */
+export function resolveBackend(
+  backend: BackendOptions | undefined,
+  stage: Stage,
+  overrides: ConfigOverrides = {},
+): { runtime: Runtime; mode: Mode } {
+  const runtime =
+    pick<Runtime>('--runtime', overrides.runtime, ['ts', 'rust']) ??
+    pick<Runtime>(d.ENV_RUNTIME, readEnv(d.ENV_RUNTIME), ['ts', 'rust']) ??
+    backend?.runtime ??
+    d.RUNTIME
+  const mode =
+    pick<Mode>('--mode', overrides.mode, ['app', 'api']) ??
+    pick<Mode>(d.ENV_MODE, readEnv(d.ENV_MODE), ['app', 'api']) ??
+    resolveEnv(backend?.mode, stage, d.MODE)
+  return { runtime, mode }
+}
+
+/** Fails clearly when the adapter cannot deploy the chosen runtime. */
+export function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): void {
+  const supported = adapter?.runtimes ?? ['ts']
+  if (adapter && !supported.includes(runtime))
+    throw new Error(
+      `[fyrqo] ${adapter.name} cannot deploy the ${runtime} runtime (it supports: ${supported.join(', ')}). ` +
+        (runtime === 'rust'
+          ? 'Use @fyrqo/adapter-rust, @fyrqo/adapter-cloudflare or @fyrqo/adapter-static.'
+          : 'Pick an adapter for the TS runtime.'),
+    )
+}
+
+export interface ApiConfig {
+  openapi?: {
+    /** Generate the OpenAPI 3.2 document. Default `false`. */
+    enabled?: Env<boolean>
+    /** Serve it at `path` (else only written at build time). Default `true`. */
+    serve?: Env<boolean>
+    /** Default `/openapi.json`. */
+    path?: string
+    /** Also write it to this file (relative to the root) at build time. */
+    output?: string
+    /** Default: the package.json name and version. */
+    info?: OpenApiOptions['info']
+    servers?: OpenApiOptions['servers']
+    /** `components.securitySchemes`. */
+    security?: OpenApiOptions['security']
+    include?: string[]
+    exclude?: string[]
+  }
+  docs?: Omit<ApiDocsOptions, 'tryIt'> & {
+    /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */
+    enabled?: Env<boolean>
+    /** Default `/docs/api`. */
+    path?: string
+    tryIt?: Env<boolean>
+    /** Write the page as static HTML at build time. */
+    staticExport?: { enabled: boolean; out?: string }
+  }
+}
+
+export interface ResolvedApi {
+  /** The document's options when the document or the docs page is on. */
+  document: OpenApiOptions | null
+  /** Serve the document at this path. */
+  openapiPath: string | null
+  output: string | null
+  docs: (ApiDocsOptions & { path: string; staticOut: string | null }) | null
+}
+
+async function resolveApi(
+  root: string,
+  api: ApiConfig | undefined,
+  stage: Stage,
+): Promise<ResolvedApi> {
+  const o = api?.openapi
+  const dc = api?.docs
+  const openapiOn = resolveEnv(o?.enabled, stage, d.OPENAPI_ENABLED)
+  const docsOn = resolveEnv(dc?.enabled, stage, d.API_DOCS_ENABLED)
+  if (!openapiOn && !docsOn) return { document: null, openapiPath: null, output: null, docs: null }
+  let info = o?.info
+  if (!info) {
+    const file = join(root, 'package.json')
+    const pkg = existsSync(file)
+      ? ((await Bun.file(file).json()) as { name?: string; version?: string })
+      : {}
+    info = { title: pkg.name ?? 'API', version: pkg.version ?? '0.0.0' }
+  }
+  const document: OpenApiOptions = {
+    info,
+    ...(o?.servers ? { servers: o.servers } : {}),
+    ...(o?.security ? { security: o.security } : {}),
+    ...(o?.include ? { include: o.include } : {}),
+    ...(o?.exclude ? { exclude: o.exclude } : {}),
+  }
+  let docs: ResolvedApi['docs'] = null
+  if (docsOn && dc) {
+    const { enabled: _e, path, tryIt, staticExport, ...rest } = dc
+    docs = {
+      ...rest,
+      path: path ?? d.API_DOCS_PATH,
+      tryIt: resolveEnv(tryIt, stage, d.API_DOCS_TRY_IT),
+      staticOut: staticExport?.enabled ? (staticExport.out ?? d.API_DOCS_STATIC_OUT) : null,
+    }
+  }
+  return {
+    document,
+    openapiPath:
+      openapiOn && resolveEnv(o?.serve, stage, d.OPENAPI_SERVE)
+        ? (o?.path ?? d.OPENAPI_PATH)
+        : null,
+    output: openapiOn && o?.output ? join(root, o.output) : null,
+    docs,
+  }
+}
+
+/** SQLite paths are relative to the project root (`:memory:` stays). */
+function resolveDataPaths(root: string, data: DataOptions): DataOptions {
+  const fix = <T extends { path?: string }>(d: T | undefined): T | undefined =>
+    d?.path && d.path !== ':memory:' && !isAbsolute(d.path) ? { ...d, path: join(root, d.path) } : d
+  const kv = fix(data.kv)
+  const db = fix(data.db)
+  return { ...(kv ? { kv } : {}), ...(db ? { db } : {}) }
+}
+
+const expandHome = (p: string): string =>
+  p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p
+
+export async function loadConfig(
+  root: string,
+  stage: Stage = 'production',
+  overrides: ConfigOverrides = {},
+): Promise<ResolvedConfig> {
+  let config: FyrqoConfig = {}
+  for (const name of ['fyrqo.config.ts']) {
+    const file = join(root, name)
+    if (existsSync(file)) {
+      const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
+      config = mod.default ?? {}
+      assertValid(config, configSpec, name)
+      break
+    }
+  }
+  const { runtime, mode } = resolveBackend(config.backend, stage, overrides)
+  checkAdapter(config.adapter, runtime)
+  if (runtime === 'rust' && config.portable === false)
+    throw new Error(
+      '[fyrqo] `portable: false` apps run on the TS runtime only. Set `portable: true` (and fix what the check reports) to build for Rust.',
+    )
+  const cors = config.backend?.cors ?? false
+  const app = config.navigation
+    ? { ...config.app, navigation: config.navigation }
+    : { ...config.app }
+  return {
+    root,
+    stage,
+    adapter: config.adapter,
+    backend: { runtime, mode, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
+    server: config.server ?? {},
+    typescript: config.typescript ?? {},
+    portable: config.portable ?? d.PORTABLE,
+    deps: { map: config.deps?.map ?? {} },
+    api: await resolveApi(root, config.api, stage),
+    rust: {
+      targetDir: expandHome(config.rust?.targetDir ?? d.RUST_TARGET_DIR),
+      jobs: config.rust?.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
+      release: config.rust?.release ?? d.RUST_RELEASE,
+      binary: config.rust?.binary ?? d.RUST_BINARY,
+      genDir: join(root, config.rust?.genDir ?? d.RUST_GEN_DIR),
+      ...(config.rust?.fyrqo ? { fyrqo: config.rust.fyrqo } : {}),
+    },
+    app: {
+      ...app,
+      mode,
+      cors,
+      ...(config.data ? { data: resolveDataPaths(root, config.data) } : {}),
+      ...(config.realtime ? { realtime: config.realtime } : {}),
+    },
+    srcDir: join(root, config.srcDir ?? d.SRC_DIR),
+    outDir: join(root, config.outDir ?? d.OUT_DIR),
+    publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),
+    inlineCssLimit: config.inlineCssLimit ?? d.INLINE_CSS_LIMIT,
+    cssAssetInlineLimit: config.cssAssetInlineLimit ?? d.CSS_ASSET_INLINE_LIMIT,
+    fontPreloads: config.fontPreloads ?? d.FONT_PRELOADS,
+    budgets: {
+      clientJs: config.budgets?.clientJs ?? d.BUDGET_CLIENT_JS,
+      css: config.budgets?.css ?? d.BUDGET_CSS,
+    },
+    port: config.port ?? d.DEV_PORT,
+    portAttempts: config.portAttempts ?? d.PORT_ATTEMPTS,
+  }
+}

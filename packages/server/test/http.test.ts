@@ -1,0 +1,203 @@
+import { describe, expect, test } from 'bun:test'
+import type { RouteDef } from '@fyrqo/router'
+import { etag } from '../src/handler.ts'
+import type { Handle } from '../src/index.ts'
+import { createHandler, error, json, redirect } from '../src/index.ts'
+import { SSRNode } from '../src/runtime.ts'
+
+const manifest = { islands: {}, loader: '' }
+const html = { accept: 'text/html' }
+const routes: RouteDef[] = [
+  {
+    id: '/',
+    pattern: '/',
+    layouts: [],
+    page: {
+      default: (p) => new SSRNode(`<p>user ${String(p.data)}</p>`) as never,
+      loader: (ctx) => ctx.locals.user,
+    },
+  },
+  { id: '/api', pattern: '/api', layouts: [], endpoint: { GET: () => json({ ok: true }) } },
+  {
+    id: '/private',
+    pattern: '/private',
+    layouts: [],
+    page: { default: () => new SSRNode('<p>secret</p>') as never, cache: 'no-store' },
+  },
+  {
+    id: '/stream',
+    pattern: '/stream',
+    layouts: [],
+    endpoint: {
+      GET: () => new Response(new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(1)) })),
+    },
+  },
+]
+
+describe('conditional requests and HEAD', () => {
+  const handler = createHandler({ routes, manifest })
+
+  test('pages and JSON get a weak ETag; If-None-Match answers 304 with no body', async () => {
+    const page = await handler(new Request('http://x/', { headers: html }))
+    const tag = page.headers.get('etag') as string
+    expect(tag).toBe(etag(await page.text()))
+    expect(tag).toMatch(/^W\/"/)
+    for (const match of [tag, tag.slice(2), `"other", ${tag}`, '*']) {
+      const again = await handler(
+        new Request('http://x/', { headers: { ...html, 'if-none-match': match } }),
+      )
+      expect(again.status).toBe(304)
+      expect(await again.text()).toBe('')
+      expect(again.headers.get('etag')).toBe(tag)
+      expect(again.headers.get('cache-control')).toBe('no-cache')
+    }
+    const changed = await handler(
+      new Request('http://x/', { headers: { ...html, 'if-none-match': '"nope"' } }),
+    )
+    expect(changed.status).toBe(200)
+    const api = await handler(new Request('http://x/api'))
+    expect(api.headers.get('etag')).toBe(etag('{"ok":true}'))
+  })
+
+  test('no ETag for no-store, errors, POST, or streamed bodies', async () => {
+    expect(
+      (await handler(new Request('http://x/private', { headers: html }))).headers.get('etag'),
+    ).toBeNull()
+    expect(
+      (await handler(new Request('http://x/nope', { headers: html }))).headers.get('etag'),
+    ).toBeNull()
+    expect(
+      (await handler(new Request('http://x/api', { method: 'POST' }))).headers.get('etag'),
+    ).toBeNull()
+    expect((await handler(new Request('http://x/stream'))).headers.get('etag')).toBeNull()
+  })
+
+  test('HEAD: same status and headers, never a body (streams are cancelled)', async () => {
+    const head = await handler(new Request('http://x/', { method: 'HEAD', headers: html }))
+    expect(head.status).toBe(200)
+    expect(head.headers.get('content-type')).toBe('text/html; charset=utf-8')
+    expect(head.headers.get('etag')).toMatch(/^W\//)
+    expect(head.body).toBeNull()
+    const stream = await handler(new Request('http://x/stream', { method: 'HEAD' }))
+    expect(stream.body).toBeNull()
+  })
+
+  test('etag is stable and sensitive to content', () => {
+    expect(etag('abc')).toBe(etag('abc'))
+    expect(etag('abc')).not.toBe(etag('abd'))
+    expect(etag('')).toMatch(/^W\/"0-/)
+  })
+})
+
+describe('hooks: handle', () => {
+  test('sets locals, wraps the response, and runs for every request', async () => {
+    const seen: string[] = []
+    const handle: Handle = async ({ ctx, resolve }) => {
+      seen.push(ctx.url.pathname)
+      ctx.locals.user = ctx.request.headers.get('x-user') ?? 'anon'
+      const res = await resolve(ctx)
+      res.headers.set('x-frame-options', 'DENY')
+      return res
+    }
+    const handler = createHandler({ routes, manifest, hooks: { handle } })
+    const res = await handler(new Request('http://x/', { headers: { ...html, 'x-user': 'ada' } }))
+    expect(await res.text()).toContain('<p>user ada</p>')
+    expect(res.headers.get('x-frame-options')).toBe('DENY')
+    const missing = await handler(new Request('http://x/missing', { headers: html }))
+    expect(missing.status).toBe(404)
+    expect(missing.headers.get('x-frame-options')).toBe('DENY')
+    expect(seen).toEqual(['/', '/missing'])
+  })
+
+  test('can answer early, redirect, or throw HTTP errors', async () => {
+    const handle: Handle = ({ ctx, resolve }) => {
+      if (ctx.url.pathname === '/api') return new Response('blocked', { status: 429 })
+      if (ctx.url.pathname === '/private') throw redirect('/login')
+      if (ctx.url.searchParams.has('ban')) throw error(403, 'Banned')
+      return resolve(ctx)
+    }
+    const handler = createHandler({ routes, manifest, hooks: { handle } })
+    expect((await handler(new Request('http://x/api'))).status).toBe(429)
+    const r = await handler(new Request('http://x/private', { headers: html }))
+    expect([r.status, r.headers.get('location')]).toEqual([303, '/login'])
+    const banned = await handler(new Request('http://x/?ban', { headers: html }))
+    expect(banned.status).toBe(403)
+    expect(await banned.text()).toContain('Banned')
+    expect((await handler(new Request('http://x/', { headers: html }))).status).toBe(200)
+  })
+})
+
+describe('cross-site form submissions (CSRF)', () => {
+  const posted: string[] = []
+  const csrfRoutes: RouteDef[] = [
+    {
+      id: '/form',
+      pattern: '/form',
+      layouts: [],
+      page: {
+        default: () => new SSRNode('<p>form</p>') as never,
+        action: () => {
+          posted.push('action')
+          return redirect('/form')
+        },
+      },
+    },
+    {
+      id: '/api/delete',
+      pattern: '/api/delete',
+      layouts: [],
+      endpoint: {
+        POST: () => {
+          posted.push('endpoint')
+          return json({ ok: true })
+        },
+      },
+    },
+  ]
+  const handler = createHandler({
+    routes: csrfRoutes,
+    manifest,
+    options: { trustedOrigins: ['https://pay.example'] },
+  })
+  const post = (path: string, headers: Record<string, string>) =>
+    handler(new Request(`http://x${path}`, { method: 'POST', headers, body: 'a=1' }))
+  const form = { 'content-type': 'application/x-www-form-urlencoded' }
+
+  test('forms from other sites are refused, for actions and endpoints alike', async () => {
+    for (const path of ['/form', '/api/delete']) {
+      expect((await post(path, { ...form, origin: 'https://evil.example' })).status).toBe(403)
+      expect((await post(path, { ...form, origin: 'null' })).status).toBe(403)
+      expect((await post(path, { ...form, 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+      expect(
+        (await post(path, { 'content-type': 'text/plain', origin: 'https://evil.example' })).status,
+      ).toBe(403)
+      expect(
+        (
+          await post(path, {
+            'content-type': 'multipart/form-data; boundary=x',
+            origin: 'https://evil.example',
+          })
+        ).status,
+      ).toBe(403)
+    }
+    expect(posted).toEqual([])
+  })
+
+  test('same site, trusted origins, JSON APIs and server-to-server calls go through', async () => {
+    expect((await post('/form', { ...form, origin: 'http://x' })).status).toBe(303)
+    expect((await post('/form', { ...form, 'sec-fetch-site': 'same-origin' })).status).toBe(303)
+    expect((await post('/form', { ...form, origin: 'https://pay.example' })).status).toBe(303)
+    // JSON from another origin needs CORS approval from the browser anyway.
+    expect(
+      (
+        await post('/api/delete', {
+          'content-type': 'application/json',
+          origin: 'https://evil.example',
+        })
+      ).status,
+    ).toBe(200)
+    // Webhooks and curl send neither Origin nor Sec-Fetch-Site.
+    expect((await post('/api/delete', form)).status).toBe(200)
+    expect(posted).toEqual(['action', 'action', 'action', 'endpoint', 'endpoint'])
+  })
+})

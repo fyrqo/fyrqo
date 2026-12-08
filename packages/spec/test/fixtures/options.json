@@ -1,0 +1,16 @@
+{
+  "lang": "en",
+  "prerender": false,
+  "viewTransitions": true,
+  "head": "<link rel=\"icon\" href=\"/favicon.svg\">",
+  "navigation": { "mode": "client", "prefetch": "viewport", "viewTransition": true, "showAfter": 120, "prefetchTtl": 30000 },
+  "renderTimeout": 10000,
+  "trustedOrigins": ["https://checkout.example.com"],
+  "isr": { "maxEntries": 500, "staleWhileRevalidate": 86400 },
+  "mode": "api",
+  "cors": { "origins": ["https://app.example.com"], "credentials": true, "methods": ["GET"], "headers": ["x-a"], "exposeHeaders": ["x-b"], "maxAge": 600 },
+  "data": { "kv": { "driver": "cloudflare-kv", "binding": "KV" }, "db": { "driver": "sqlite", "path": "data.db" } },
+  "builtins": [{ "path": "/openapi.json", "type": "application/json", "body": "{}" }],
+  "realtime": { "heartbeat": 25000, "maxMessageBytes": 65536, "transports": ["websocket", "sse"] },
+  "dev": false
+}

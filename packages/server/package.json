@@ -1,0 +1,53 @@
+{
+  "name": "@fyrqo/server",
+  "version": "0.1.0",
+  "description": "Fyrqo server: web-standard request handler, SSR runtime, document and performance defaults.",
+  "keywords": [
+    "fyrqo",
+    "web framework",
+    "islands",
+    "signals",
+    "ssr",
+    "streaming",
+    "isr"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/server"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "default": "./src/runtime.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@fyrqo/config": "workspace:*",
+    "@fyrqo/core": "workspace:*",
+    "@fyrqo/data": "workspace:*",
+    "@fyrqo/realtime": "workspace:*",
+    "@fyrqo/router": "workspace:*",
+    "@fyrqo/spec": "workspace:*"
+  },
+  "devDependencies": {
+    "@fyrqo/compiler": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,103 @@
+---
+title: Error handling
+description: Error and not-found pages at any folder level, rendered inside your layouts, plus ErrorBoundary for components and a dev error overlay.
+section: Data & server
+order: 2
+---
+
+# Error handling
+
+Fyrqo turns every failure into a proper page: the right status code, the error page closest to the route, and your layouts around it. Nothing ever renders as a blank screen or a raw stack trace in production.
+
+## Error pages
+
+Add `+error.tsx` to any folder under `src/routes`. It handles errors thrown by the pages and layouts in that folder and below:
+
+```tsx
+// src/routes/+error.tsx
+import type { ErrorProps } from 'fyrqo'
+
+export const head = ({ data }: { data: ErrorProps }) => ({ title: `Error ${data.status}` })
+
+export default function ErrorPage({ status, message, stack }: ErrorProps) {
+  return (
+    <section>
+      <h1>{status === 500 ? 'Something broke' : `Error ${status}`}</h1>
+      <p>{message}</p>
+      {stack && <pre>{stack}</pre>}
+    </section>
+  )
+}
+```
+
+`ErrorProps`:
+
+| Prop | |
+| --- | --- |
+| `status` | HTTP status, e.g. `404`, `403`, `500` |
+| `message` | Safe to show. The text you passed to `error()`, or a generic message for crashes |
+| `params`, `url` | The request's params and URL |
+| `stack` | Stack of an unexpected error. **Dev server only** |
+
+## Not-found pages
+
+`+404.tsx` works the same way, at any level. It's used for URLs that match no route, and for `notFound()` thrown from a loader:
+
+```ts
+import { notFound } from 'fyrqo/server'
+
+export async function loader({ params }: RequestContext) {
+  const post = await db.post(params.slug)
+  if (!post) throw notFound('No post with that name.')
+  return post
+}
+```
+
+For a URL that matches nothing, Fyrqo uses the deepest folder the URL falls under: `/docs/missing/page` gets `src/routes/docs/+404.tsx` if there is one, with the docs layout around it. Without a `+404`, the nearest `+error` renders with status 404.
+
+## How a page is chosen
+
+1. The **nearest** `+error.tsx` (or `+404.tsx` for 404s) at or above the route's folder.
+2. It renders inside the layouts **above and beside it**, so your header and navigation stay.
+3. If a layout itself fails, the error page renders on its own. If the error page fails too, a minimal HTML page is sent. You always get a response.
+
+| Thrown | Status | Message shown |
+| --- | --- | --- |
+| `error(403, 'Members only')` | 403 | `Members only` |
+| `notFound()` | 404 | `Not found` |
+| `redirect('/login')` | 303 | (redirects) |
+| Any other exception | 500 | `Something went wrong` in production, the real message in dev |
+
+Unexpected errors are logged on the server with the route id. Headers you set before the error (cookies, for example) are kept on the error response, and error pages are sent with `cache-control: no-store`.
+
+Requests that don't accept HTML (`fetch` calls, API clients) get JSON instead: `{ "status": 404, "message": "Not found" }`.
+
+## ErrorBoundary
+
+Catch errors from part of a page, so the rest keeps working:
+
+```tsx
+import { ErrorBoundary } from 'fyrqo'
+
+<ErrorBoundary fallback={(error, reset) => (
+  <p role="alert">
+    Couldn't load the chart. <button onClick={reset}>Retry</button>
+  </p>
+)}>
+  <SalesChart />
+</ErrorBoundary>
+```
+
+It catches errors thrown while rendering, on the server and in the browser, and errors from reactive updates after an island is live. `reset()` renders the children again. `fallback` can also be plain JSX.
+
+## Islands that fail
+
+If an island's code fails to download or throws while mounting, its server-rendered HTML **stays on the page**, links and forms inside it keep working natively, and a `fyrqo:island-error` event bubbles from the island:
+
+```ts
+addEventListener('fyrqo:island-error', (e) => report((e as CustomEvent).detail))
+```
+
+## The dev overlay
+
+`fyrqo dev` shows an overlay for build errors, uncaught errors, unhandled promise rejections and failed islands, with the message and stack. Press Esc to dismiss it; it reloads by itself once you save a fix. It's never included in production builds.

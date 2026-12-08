@@ -1,0 +1,134 @@
+/**
+ * Island loader, inlined into pages that contain islands (about 1 KB minified).
+ *
+ * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
+ * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
+ * `interaction`. Intent (pointer over, focus, touch) starts loading early. Events that arrive
+ * before the island is live are captured and replayed on the rendered element afterwards.
+ */
+
+interface IslandModule {
+  __fr: (fn: () => unknown, el: Element) => () => void
+  [exportName: string]: unknown
+}
+
+const pending = new WeakMap<Element, Promise<void>>()
+const live = new WeakSet<Element>()
+const disposers = new WeakMap<Element, () => void>()
+const ISLAND = 'fyrqo-island'
+
+const idle = (fn: () => void): void => {
+  if ('requestIdleCallback' in window) requestIdleCallback(fn, { timeout: 2000 })
+  else setTimeout(fn, 200)
+}
+
+function hydrate(island: HTMLElement): Promise<void> {
+  let p = pending.get(island)
+  if (!p) {
+    const { c, e, p: props } = island.dataset
+    p = import(c as string).then((mod: IslandModule) => {
+      const component = mod[`__fi_${e}`] as (props: unknown) => unknown
+      const parsed: Record<string, unknown> = JSON.parse(props || '{}')
+      // A client-only page (`ssr = false`) gets the page URL as a real URL.
+      if (island.hasAttribute('data-u')) parsed.url = new URL(location.href)
+      disposers.set(
+        island,
+        mod.__fr(() => component(parsed), island),
+      )
+      live.add(island)
+    })
+    p.catch((error: unknown) => {
+      // Give up on this island: keep its server HTML and stop intercepting its events.
+      live.add(island)
+      console.error(error)
+      island.dispatchEvent(new CustomEvent('fyrqo:island-error', { bubbles: true, detail: error }))
+    })
+    pending.set(island, p)
+  }
+  return p
+}
+
+function path(root: Element, el: Element): number[] {
+  const out: number[] = []
+  for (let n: Element | null = el; n && n !== root; n = n.parentElement) {
+    const parent = n.parentElement as Element
+    out.unshift(Array.prototype.indexOf.call(parent.children, n))
+  }
+  return out
+}
+
+function at(root: Element, p: number[]): Element | null {
+  let n: Element | null = root
+  for (const i of p) n = n?.children[i] ?? null
+  return n
+}
+
+function replay(island: HTMLElement, e: Event, p: number[], value: string | undefined): void {
+  const target = at(island, p)
+  if (!target) return
+  if (value !== undefined && 'value' in target) (target as HTMLInputElement).value = value
+  if (e.type === 'submit') (target as HTMLFormElement).requestSubmit()
+  else if (e.type === 'focusin') (target as HTMLElement).focus()
+  else target.dispatchEvent(new (e.constructor as typeof Event)(e.type, e))
+}
+
+const REPLAY = ['click', 'input', 'change', 'submit', 'keydown']
+const INTENT = ['pointerover', 'focusin', 'touchstart']
+
+function capture(e: Event): void {
+  const target = e.target as Element | null
+  const island = target?.closest?.(ISLAND) as HTMLElement | null
+  if (!island || live.has(island)) return
+  const loading = hydrate(island)
+  if (!REPLAY.includes(e.type) && e.type !== 'focusin') return
+  if (e.type !== 'focusin') {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  const p = path(island, target as Element)
+  const value =
+    'value' in (target as HTMLInputElement) ? (target as HTMLInputElement).value : undefined
+  loading.then(
+    () => replay(island, e, p, value),
+    () => {},
+  )
+}
+
+for (const type of [...REPLAY, ...INTENT]) document.addEventListener(type, capture, true)
+
+const observer = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      const island = entry.target.parentElement?.closest(ISLAND) as HTMLElement | null
+      if (!island) continue
+      for (const child of island.children) observer.unobserve(child)
+      idle(() => hydrate(island))
+    }
+  },
+  { rootMargin: '200px' },
+)
+
+customElements.define(
+  ISLAND,
+  class extends HTMLElement {
+    connectedCallback(): void {
+      const strategy = this.dataset.s
+      if (strategy === 'load') hydrate(this)
+      else if (strategy === 'idle') idle(() => hydrate(this))
+      else if (strategy !== 'interaction') {
+        // An island is `display: contents` and has no box of its own: watch what it rendered.
+        if (this.children.length === 0) idle(() => hydrate(this))
+        else for (const child of this.children) observer.observe(child)
+      }
+    }
+    disconnectedCallback(): void {
+      // Removed for good (not just moved): dispose its effects, guards and listeners.
+      queueMicrotask(() => {
+        if (this.isConnected) return
+        disposers.get(this)?.()
+        disposers.delete(this)
+      })
+    }
+  },
+)

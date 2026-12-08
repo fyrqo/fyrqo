@@ -1,0 +1,871 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fyrqo.com/schema/spec.json",
+  "title": "Fyrqo build output and wire protocol",
+  "$defs": {
+    "AppOptions": {
+      "type": "object",
+      "properties": {
+        "lang": {
+          "type": "string",
+          "description": "`<html lang>`. Default `en`."
+        },
+        "prerender": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Prerender"
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Speculation Rules eagerness for same-origin links, or `false` to disable. Default `moderate`."
+        },
+        "viewTransitions": {
+          "type": "boolean",
+          "description": "Cross-document View Transitions. Default `true`."
+        },
+        "head": {
+          "type": "string",
+          "description": "Extra HTML appended to `<head>` on every page (favicon, theme color...)."
+        },
+        "navigation": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": ["document", "client"]
+            },
+            {
+              "$ref": "#/$defs/ClientNavigation"
+            }
+          ],
+          "description": "`document` (default): every navigation is a normal page load, made instant by prerendering. `client`: links and forms update the page in place, with navigation state for loading UI."
+        },
+        "renderTimeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000."
+        },
+        "trustedOrigins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403."
+        },
+        "isr": {
+          "$ref": "#/$defs/IsrOptions",
+          "description": "Incremental static regeneration settings."
+        },
+        "mode": {
+          "$ref": "#/$defs/Mode",
+          "description": "`app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time."
+        },
+        "cors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CorsOptions",
+              "description": "Cross-origin access (CORS) for browsers on other origins. Off unless configured."
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Cross-origin access for browsers on other origins. Off unless set."
+        },
+        "data": {
+          "$ref": "#/$defs/DataOptions",
+          "description": "`ctx.kv` and `ctx.db` drivers."
+        },
+        "builtins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Builtin",
+            "description": "A fixed document served at a path (the OpenAPI document, the API reference page)."
+          },
+          "default": [],
+          "description": "Fixed documents served at a path in both modes, after hooks (so hooks can guard them)."
+        },
+        "realtime": {
+          "$ref": "#/$defs/RealtimeOptions",
+          "description": "Realtime channels: heartbeat, message size limit, transports."
+        },
+        "dev": {
+          "type": "boolean",
+          "default": false,
+          "description": "Set by `fyrqo dev`."
+        }
+      },
+      "description": "`options.json`: the app options from `fyrqo.config.ts`, as both runtimes read them."
+    },
+    "Builtin": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "URL path it is served at."
+        },
+        "type": {
+          "type": "string",
+          "description": "`content-type`."
+        },
+        "body": {
+          "type": "string"
+        }
+      },
+      "required": ["path", "type", "body"],
+      "description": "A fixed document served at a path (the OpenAPI document, the API reference page)."
+    },
+    "ClientFrame": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "emit"
+            },
+            "e": {
+              "type": "string"
+            },
+            "d": {}
+          },
+          "required": ["t", "e"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "rpc"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "m": {
+              "type": "string"
+            },
+            "d": {}
+          },
+          "required": ["t", "id", "m"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "ping"
+            }
+          },
+          "required": ["t"]
+        }
+      ],
+      "description": "Client → server realtime frame (JSON, the same over every transport)."
+    },
+    "ClientManifest": {
+      "type": "object",
+      "properties": {
+        "islands": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Island module id → client chunk URL."
+        },
+        "css": {
+          "$ref": "#/$defs/Css"
+        },
+        "loader": {
+          "type": "string",
+          "description": "Minified island loader, inlined on pages that use islands."
+        },
+        "fonts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Font files to preload (the basic-Latin subsets of the fonts in the stylesheet)."
+        },
+        "router": {
+          "type": "string",
+          "description": "Client router chunk, when `navigation` is `client`."
+        },
+        "build": {
+          "type": "string",
+          "description": "Changes whenever client code changes; the router reloads fully across builds."
+        },
+        "loading": {
+          "type": "string",
+          "description": "Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON)."
+        }
+      },
+      "required": ["islands", "loader"],
+      "description": "`manifest.json`: what the client build produced."
+    },
+    "ClientNavigation": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "const": "client"
+        },
+        "prefetch": {
+          "type": "string",
+          "enum": ["hover", "viewport", "none"],
+          "description": "Fetch pages ahead of time: on `hover` (and focus/touch, default), in the `viewport`, or `none`."
+        },
+        "viewTransition": {
+          "type": "boolean",
+          "description": "Animate page swaps with View Transitions. Default `true`."
+        },
+        "showAfter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120."
+        },
+        "prefetchTtl": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds a prefetched page stays fresh. Default 30 000."
+        }
+      },
+      "required": ["mode"]
+    },
+    "CompressionOptions": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Default `true`."
+        },
+        "encodings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Encoding"
+          },
+          "description": "In order of preference. Default `['br', 'gzip']`."
+        },
+        "minBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Bodies under this many bytes are sent as they are. Default 512."
+        },
+        "types": {
+          "type": "string",
+          "description": "Media types worth compressing: a regular expression source."
+        },
+        "brotliQuality": {
+          "$ref": "#/$defs/Levels",
+          "description": "Brotli quality. Defaults 5 and 11."
+        },
+        "gzipLevel": {
+          "$ref": "#/$defs/Levels",
+          "description": "Gzip level. Defaults 6 and 9."
+        },
+        "cacheEntries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Hashed assets kept compressed in memory. Default 1000."
+        }
+      }
+    },
+    "ContractSchemas": {
+      "type": "object",
+      "properties": {
+        "client": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonSchema",
+            "description": "A JSON Schema 2020-12 document."
+          },
+          "description": "Event name → schema of what clients send."
+        },
+        "rpc": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonSchema",
+            "description": "A JSON Schema 2020-12 document."
+          },
+          "description": "RPC name → schema of its input."
+        }
+      },
+      "required": ["client", "rpc"],
+      "description": "A channel's contract as JSON Schemas: an entry of `channels.json` (channel name → contract)."
+    },
+    "CorsOptions": {
+      "type": "object",
+      "properties": {
+        "origins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Allowed origins, e.g. `['https://app.example.com']`; `['*']` allows any (not with `credentials`)."
+        },
+        "credentials": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow cookies and auth headers (`Access-Control-Allow-Credentials`)."
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Methods allowed in preflight answers. Default: GET, HEAD, POST, PUT, PATCH, DELETE."
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Request headers allowed in preflight answers. Default: whatever the preflight asks for."
+        },
+        "exposeHeaders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Response headers scripts on the other origin may read."
+        },
+        "maxAge": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds browsers may cache a preflight answer. Default 600."
+        }
+      },
+      "required": ["origins"],
+      "additionalProperties": false,
+      "description": "Cross-origin access (CORS) for browsers on other origins. Off unless configured."
+    },
+    "Css": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "inline": {
+              "type": "string"
+            }
+          },
+          "required": ["inline"],
+          "description": "Small stylesheets are inlined (saves a round trip)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "href": {
+              "type": "string"
+            }
+          },
+          "required": ["href"],
+          "description": "Larger ones are linked."
+        }
+      ]
+    },
+    "DataOptions": {
+      "type": "object",
+      "properties": {
+        "kv": {
+          "$ref": "#/$defs/DriverOptions",
+          "description": "Key-value store. Default: in memory."
+        },
+        "db": {
+          "$ref": "#/$defs/DriverOptions",
+          "description": "SQL database. Off unless set."
+        }
+      },
+      "description": "`ctx.kv` and `ctx.db` drivers."
+    },
+    "Driver": {
+      "type": "string",
+      "enum": ["memory", "sqlite", "cloudflare-kv", "d1"],
+      "description": "`memory` (KV only), `sqlite`, or on Workers `cloudflare-kv` (KV only) / `d1` (database only)."
+    },
+    "DriverOptions": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/Driver"
+        },
+        "path": {
+          "type": "string",
+          "description": "SQLite file. Default `:memory:`."
+        },
+        "binding": {
+          "type": "string",
+          "description": "Workers binding name (`cloudflare-kv`, `d1`)."
+        }
+      },
+      "required": ["driver"]
+    },
+    "Encoding": {
+      "type": "string",
+      "enum": ["br", "gzip"]
+    },
+    "IsrOptions": {
+      "type": "object",
+      "properties": {
+        "maxEntries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Pages kept by the default in-memory cache. Default 500."
+        },
+        "staleWhileRevalidate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400."
+        }
+      },
+      "description": "Incremental static regeneration settings."
+    },
+    "Issue": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "JSON Pointer to the value, e.g. `/body/tags/0`."
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": ["path", "message"]
+    },
+    "JsonSchema": {
+      "type": "object",
+      "x-rust": "serde_json::Value",
+      "description": "A JSON Schema 2020-12 document."
+    },
+    "Levels": {
+      "type": "object",
+      "properties": {
+        "dynamic": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "For dynamic responses."
+        },
+        "static": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "For hashed assets (compressed once, then cached)."
+        }
+      }
+    },
+    "LimitOptions": {
+      "type": "object",
+      "properties": {
+        "bodyBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Largest request body in bytes; larger ones get 413. Default 10 MiB."
+        },
+        "headersTimeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds to receive the request headers. Default 30 000."
+        },
+        "requestTimeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds to receive the whole request. Default 60 000."
+        },
+        "keepAliveTimeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds an idle keep-alive connection stays open. Default 5."
+        }
+      }
+    },
+    "Mode": {
+      "type": "string",
+      "enum": ["app", "api"]
+    },
+    "Operation": {
+      "type": "object",
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "query": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "body": {
+          "$ref": "#/$defs/JsonSchema"
+        },
+        "bodyOptional": {
+          "type": "boolean",
+          "default": false,
+          "description": "The body may be missing."
+        }
+      },
+      "description": "The input schemas of one `route()`: an entry of `operations.json` (`\"GET /api/users/[id]\"` → operation)."
+    },
+    "Prerender": {
+      "type": "string",
+      "enum": ["conservative", "moderate", "eager"]
+    },
+    "Problem": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999
+        },
+        "detail": {
+          "type": "string"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Issue"
+          },
+          "description": "Each failing field."
+        }
+      },
+      "required": ["type", "title", "status"],
+      "description": "An RFC 9457 problem body (`application/problem+json`)."
+    },
+    "RealtimeOptions": {
+      "type": "object",
+      "properties": {
+        "heartbeat": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds between SSE keep-alive comments."
+        },
+        "maxMessageBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Largest accepted message, in bytes."
+        },
+        "transports": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Transport"
+          },
+          "description": "Transports offered: `websocket`, `sse`."
+        }
+      },
+      "description": "Realtime channels: heartbeat, message size limit, transports."
+    },
+    "ServeOptions": {
+      "type": "object",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Port. Default: `--port`, then `$PORT`, then 3000. `0` picks a free port."
+        },
+        "host": {
+          "type": "string",
+          "description": "Interface. Default: `--host`, then `$HOST`, then `0.0.0.0`."
+        },
+        "static": {
+          "$ref": "#/$defs/StaticOptions",
+          "description": "Static files, served before the app."
+        },
+        "compression": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CompressionOptions"
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Compression of text responses. On by default."
+        },
+        "limits": {
+          "$ref": "#/$defs/LimitOptions",
+          "default": {}
+        },
+        "trustProxy": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ],
+          "description": "Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default."
+        },
+        "requestId": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "header": {
+                  "type": "string"
+                }
+              }
+            }
+          ],
+          "description": "Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default."
+        },
+        "health": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "dev": {
+                      "type": "boolean"
+                    },
+                    "preview": {
+                      "type": "boolean"
+                    },
+                    "production": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              }
+            }
+          ],
+          "description": "A health endpoint for load balancers: 200 while serving, 503 while draining. Off by default."
+        },
+        "logs": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "dev": {
+                      "type": "boolean"
+                    },
+                    "preview": {
+                      "type": "boolean"
+                    },
+                    "production": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "format": {
+                  "type": "string",
+                  "enum": ["json", "text"]
+                }
+              }
+            }
+          ],
+          "description": "Access logs. Off by default."
+        },
+        "shutdown": {
+          "$ref": "#/$defs/ShutdownOptions",
+          "description": "Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.",
+          "default": {}
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`."
+        }
+      },
+      "description": "`serve.json`: the `server` options, the same keys for `@fyrqo/serve` and `fyrqo-server`."
+    },
+    "ServerFrame": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "hello"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": ["t", "id"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "emit"
+            },
+            "e": {
+              "type": "string"
+            },
+            "d": {}
+          },
+          "required": ["t", "e", "d"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "rpc"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "d": {}
+          },
+          "required": ["t", "id", "d"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "error"
+            },
+            "id": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "problem": {
+              "$ref": "#/$defs/Problem"
+            }
+          },
+          "required": ["t", "problem"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "pong"
+            }
+          },
+          "required": ["t"]
+        }
+      ],
+      "description": "Server → client realtime frame."
+    },
+    "ShutdownOptions": {
+      "type": "object",
+      "properties": {
+        "signals": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none."
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds in-flight requests get to finish. Default 10 000."
+        }
+      },
+      "description": "Graceful shutdown on signals: stop accepting, finish in-flight requests, exit."
+    },
+    "StaticOptions": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "Directory to serve files from. Static serving is off without one."
+        },
+        "immutablePrefix": {
+          "type": "string",
+          "description": "URL prefix of hashed, never-changing assets. Default `/_fyrqo/`."
+        },
+        "immutableCacheControl": {
+          "type": "string",
+          "description": "`cache-control` for hashed assets. Default one year, `immutable`."
+        },
+        "cacheControl": {
+          "type": "string",
+          "description": "`cache-control` for every other file. Default `public, max-age=0, must-revalidate`."
+        },
+        "htmlExtension": {
+          "type": "boolean",
+          "description": "Serve `/about` from `about.html` (prerendered pages). Default `true`."
+        },
+        "index": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "File served for `/`. Default `index.html`; `false` to disable."
+        },
+        "ranges": {
+          "type": "boolean",
+          "description": "Answer `Range` requests with 206 partial content. Default `true`."
+        },
+        "dotfiles": {
+          "type": "boolean",
+          "description": "Serve files whose name starts with a dot. Default `false`."
+        },
+        "types": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`."
+        }
+      },
+      "required": ["dir"]
+    },
+    "Transport": {
+      "type": "string",
+      "enum": ["websocket", "sse"]
+    }
+  }
+}

@@ -1,0 +1,110 @@
+{
+  "name": "fyrqo",
+  "version": "0.1.0",
+  "description": "Fyrqo: zero-JS-by-default web framework with compiled signals and lazy islands. Runs on every runtime and host.",
+  "keywords": [
+    "framework",
+    "signals",
+    "islands",
+    "ssr",
+    "ssg",
+    "bun",
+    "cloudflare",
+    "vercel",
+    "tsx"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "fyrqo": "./bin/fyrqo.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./src/server.ts"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "default": "./src/config.ts"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/jsx-runtime.d.ts",
+      "default": "./src/jsx-runtime.ts"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/jsx-runtime.d.ts",
+      "default": "./src/jsx-runtime.ts"
+    },
+    "./store": {
+      "types": "./dist/store.d.ts",
+      "default": "./src/store.ts"
+    },
+    "./navigation": {
+      "types": "./dist/navigation.d.ts",
+      "default": "./src/navigation.ts"
+    },
+    "./fmt": {
+      "types": "./dist/fmt.d.ts",
+      "default": "./src/fmt.ts"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./src/client.ts"
+    },
+    "./openapi": {
+      "types": "./dist/openapi.d.ts",
+      "default": "./src/openapi.ts"
+    },
+    "./realtime": {
+      "types": "./dist/realtime.d.ts",
+      "default": "./src/realtime.ts"
+    },
+    "./framework-sizes": {
+      "types": "./dist/framework-sizes.d.ts",
+      "default": "./src/framework-sizes.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "bin",
+    "dist"
+  ],
+  "dependencies": {
+    "@fyrqo/adapter-bun": "workspace:*",
+    "@fyrqo/compiler": "workspace:*",
+    "@fyrqo/config": "workspace:*",
+    "@fyrqo/core": "workspace:*",
+    "@fyrqo/dom": "workspace:*",
+    "@fyrqo/router": "workspace:*",
+    "@fyrqo/serve": "workspace:*",
+    "@fyrqo/server": "workspace:*",
+    "@fyrqo/store": "workspace:*",
+    "@fyrqo/adapter-rust": "workspace:*",
+    "@fyrqo/fmt": "workspace:*",
+    "@fyrqo/data": "workspace:*",
+    "@fyrqo/openapi": "workspace:*",
+    "@fyrqo/api-docs": "workspace:*",
+    "@fyrqo/realtime": "workspace:*"
+  },
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@fyrqo/target-tauri": "workspace:*"
+  }
+}

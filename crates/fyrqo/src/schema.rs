@@ -1,0 +1,440 @@
+//! JSON Schema validation for `route()` input: the same keywords, coercions and messages as
+//! `@fyrqo/openapi`'s `validate.ts`, so an invalid request gets the same problem response on
+//! both runtimes. Schemas come from `dist/server/operations.json` (written at build time).
+
+use crate::js::{Object, Value};
+use regex_lite::Regex;
+use serde_json::Value as Json;
+use std::sync::OnceLock;
+
+/// One validation failure: a JSON Pointer and a message.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Issue {
+    pub path: String,
+    pub message: String,
+}
+
+fn issue(issues: &mut Vec<Issue>, path: &str, message: impl Into<String>) {
+    issues.push(Issue { path: path.to_string(), message: message.into() });
+}
+
+fn format_re(name: &str) -> Option<&'static Regex> {
+    static RES: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
+    let all = RES.get_or_init(|| {
+        [
+            ("email", r"^[^\s@]+@[^\s@]+\.[^\s@]+$"),
+            ("uuid", r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
+            ("uri", r"^[a-zA-Z][a-zA-Z0-9+.-]*:\S*$"),
+            ("date", r"^\d{4}-\d{2}-\d{2}$"),
+            ("date-time", r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$"),
+        ]
+        .into_iter()
+        .map(|(k, p)| (k, Regex::new(p).expect("format regex")))
+        .collect()
+    });
+    all.iter().find(|(k, _)| *k == name).map(|(_, r)| r)
+}
+
+fn numeric(s: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$").expect("numeric regex")).is_match(s)
+}
+
+fn type_of(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Array(_) => "array",
+        Value::Number(n) if n.fract() == 0.0 && n.is_finite() => "integer",
+        Value::Number(_) => "number",
+        Value::Bool(_) => "boolean",
+        Value::String(_) => "string",
+        Value::Object(_) => "object",
+        _ => "undefined",
+    }
+}
+
+fn matches(want: &str, v: &Value) -> bool {
+    let t = type_of(v);
+    want == t || (want == "number" && t == "integer")
+}
+
+fn types(s: &Json) -> Option<Vec<String>> {
+    match s.get("type") {
+        Some(Json::String(t)) => Some(vec![t.clone()]),
+        Some(Json::Array(a)) => Some(a.iter().filter_map(|t| t.as_str().map(str::to_string)).collect()),
+        _ => None,
+    }
+}
+
+fn show(v: &Json) -> String {
+    Value::from(v.clone()).to_json().unwrap_or_default()
+}
+
+fn num(n: f64) -> String {
+    Value::Number(n).to_js_string()
+}
+
+fn plural(n: f64, word: &str) -> String {
+    format!("{} {word}{}", num(n), if n == 1.0 { "" } else { "s" })
+}
+
+fn same(a: &Json, b: &Value) -> bool {
+    Value::from(a.clone()).to_json() == b.to_json()
+}
+
+fn coerce(s: &Json, v: &Value) -> Value {
+    let Value::String(text) = v else { return v.clone() };
+    let Some(t) = types(s) else { return v.clone() };
+    let has = |x: &str| t.iter().any(|y| y == x);
+    if has("string") {
+        return v.clone();
+    }
+    if (has("number") || has("integer")) && numeric(text) {
+        return Value::Number(text.parse::<f64>().unwrap_or(f64::NAN));
+    }
+    if has("boolean") && (&**text == "true" || &**text == "false") {
+        return Value::Bool(&**text == "true");
+    }
+    if has("null") && text.is_empty() {
+        return Value::Null;
+    }
+    v.clone()
+}
+
+fn check(s: &Json, input: &Value, path: &str, issues: &mut Vec<Issue>, strings: bool) -> Value {
+    let v = if strings { coerce(s, input) } else { input.clone() };
+    if let Some(t) = types(s)
+        && !t.iter().any(|x| matches(x, &v))
+    {
+        issue(issues, path, format!("Expected {}", t.join(" or ")));
+        return v;
+    }
+    if let Some(c) = s.get("const")
+        && !same(c, &v)
+    {
+        issue(issues, path, format!("Expected {}", show(c)));
+        return v;
+    }
+    if let Some(Json::Array(options)) = s.get("enum")
+        && !options.iter().any(|e| same(e, &v))
+    {
+        let list: Vec<String> = options.iter().map(show).collect();
+        issue(issues, path, format!("Expected one of: {}", list.join(", ")));
+        return v;
+    }
+    if let Some(Json::Array(options)) = s.get("anyOf") {
+        for option in options {
+            let mut sub = Vec::new();
+            let out = check(option, input, path, &mut sub, strings);
+            if sub.is_empty() {
+                return out;
+            }
+        }
+        issue(issues, path, "Does not match any allowed schema");
+        return v;
+    }
+    let n = |k: &str| s.get(k).and_then(Json::as_f64);
+    if let Value::String(text) = &v {
+        let len = text.chars().count() as f64;
+        if let Some(m) = n("minLength").filter(|m| len < *m) {
+            issue(issues, path, format!("At least {}", plural(m, "character")));
+        }
+        if let Some(m) = n("maxLength").filter(|m| len > *m) {
+            issue(issues, path, format!("At most {}", plural(m, "character")));
+        }
+        if let Some(p) = s.get("pattern").and_then(Json::as_str)
+            && !Regex::new(p).map(|r| r.is_match(text)).unwrap_or(false)
+        {
+            issue(issues, path, format!("Does not match {p}"));
+        }
+        if let Some(f) = s.get("format").and_then(Json::as_str)
+            && format_re(f).is_some_and(|r| !r.is_match(text))
+        {
+            issue(issues, path, format!("Invalid {f}"));
+        }
+    }
+    if let Value::Number(x) = &v {
+        let x = *x;
+        if let Some(m) = n("minimum").filter(|m| x < *m) {
+            issue(issues, path, format!("At least {}", num(m)));
+        }
+        if let Some(m) = n("maximum").filter(|m| x > *m) {
+            issue(issues, path, format!("At most {}", num(m)));
+        }
+        if let Some(m) = n("exclusiveMinimum").filter(|m| x <= *m) {
+            issue(issues, path, format!("Greater than {}", num(m)));
+        }
+        if let Some(m) = n("exclusiveMaximum").filter(|m| x >= *m) {
+            issue(issues, path, format!("Less than {}", num(m)));
+        }
+    }
+    if let Value::Array(items) = &v {
+        let len = items.len() as f64;
+        if let Some(m) = n("minItems").filter(|m| len < *m) {
+            issue(issues, path, format!("At least {}", plural(m, "item")));
+        }
+        if let Some(m) = n("maxItems").filter(|m| len > *m) {
+            issue(issues, path, format!("At most {}", plural(m, "item")));
+        }
+        if let Some(item) = s.get("items").filter(|i| i.is_object()) {
+            let out = items
+                .iter()
+                .enumerate()
+                .map(|(i, x)| check(item, x, &format!("{path}/{i}"), issues, strings))
+                .collect();
+            return Value::array(out);
+        }
+    }
+    if let Value::Object(obj) = &v {
+        let empty = serde_json::Map::new();
+        let props = s.get("properties").and_then(Json::as_object).unwrap_or(&empty);
+        let required: Vec<&str> = s
+            .get("required")
+            .and_then(Json::as_array)
+            .map(|a| a.iter().filter_map(Json::as_str).collect())
+            .unwrap_or_default();
+        let mut out = Object::new();
+        for (k, p) in props {
+            let at = format!("{path}/{k}");
+            match obj.get(k).filter(|x| !matches!(x, Value::Undefined)) {
+                None => {
+                    if let Some(d) = p.get("default") {
+                        out.insert(k.clone(), Value::from(d.clone()));
+                    } else if required.contains(&k.as_str()) {
+                        issue(issues, &at, "Required");
+                    }
+                }
+                Some(x) => {
+                    out.insert(k.clone(), check(p, x, &at, issues, strings));
+                }
+            }
+        }
+        for (k, x) in obj.iter() {
+            if props.contains_key(k) || matches!(x, Value::Undefined) {
+                continue;
+            }
+            match s.get("additionalProperties") {
+                Some(Json::Bool(false)) => issue(issues, &format!("{path}/{k}"), "Unknown property"),
+                Some(extra @ Json::Object(_)) => {
+                    out.insert(k.clone(), check(extra, x, &format!("{path}/{k}"), issues, strings));
+                }
+                _ => {
+                    out.insert(k.clone(), x.clone());
+                }
+            }
+        }
+        return Value::Object(std::sync::Arc::new(out));
+    }
+    v
+}
+
+/// Validates `value`; returns it with defaults filled in, plus any issues. `strings` coerces
+/// URL strings to the types the schema asks for (path params, query, forms).
+pub fn validate(schema: &Json, value: &Value, path: &str, strings: bool) -> (Value, Vec<Issue>) {
+    let mut issues = Vec::new();
+    let out = check(schema, value, path, &mut issues, strings);
+    (out, issues)
+}
+
+pub use crate::spec::Operation;
+
+fn is_array_prop(p: &Json) -> bool {
+    match p.get("type") {
+        Some(Json::String(t)) => t == "array",
+        Some(Json::Array(a)) => a.iter().any(|t| t == "array"),
+        _ => false,
+    }
+}
+
+/// Reads and validates params, query and body like `readInput` in `@fyrqo/openapi`.
+pub async fn read_input(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>) {
+    let mut issues = Vec::new();
+    let params = Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))));
+    let params = match &op.params {
+        Some(s) => {
+            let (v, i) = validate(s, &params, "/params", true);
+            issues.extend(i);
+            v
+        }
+        None => params,
+    };
+    let mut query = Value::object(Vec::<(String, Value)>::new());
+    if let Some(s) = &op.query {
+        let pairs = crate::url::query_pairs(ctx.url.search.trim_start_matches('?'));
+        let mut raw = Object::new();
+        if let Some(props) = s.get("properties").and_then(Json::as_object) {
+            for (k, p) in props {
+                let all: Vec<Value> =
+                    pairs.iter().filter(|(n, _)| n == k).map(|(_, v)| Value::str(v.as_str())).collect();
+                if all.is_empty() {
+                    continue;
+                }
+                let v = if is_array_prop(p) { Value::array(all) } else { all[0].clone() };
+                raw.insert(k.clone(), v);
+            }
+        }
+        let (v, i) = validate(s, &Value::Object(std::sync::Arc::new(raw)), "/query", true);
+        issues.extend(i);
+        query = v;
+    }
+    let mut body = Value::Undefined;
+    if let Some(s) = &op.body {
+        let ty = ctx.header("content-type").unwrap_or_default().to_string();
+        let form = ty.contains("application/x-www-form-urlencoded") || ty.contains("multipart/form-data");
+        let (value, strings, bad) = if form {
+            match ctx.form().await {
+                Ok(pairs) => {
+                    let mut o = Object::new();
+                    for (k, v) in pairs {
+                        o.insert(k, Value::str(v));
+                    }
+                    (Value::Object(std::sync::Arc::new(o)), true, false)
+                }
+                Err(_) => (Value::Undefined, true, false),
+            }
+        } else {
+            match ctx.text().await {
+                Ok(t) if t.is_empty() => (Value::Undefined, false, false),
+                Ok(t) => match serde_json::from_str::<Json>(&t) {
+                    Ok(j) => (Value::from(j), false, false),
+                    Err(_) => (Value::Undefined, false, true),
+                },
+                Err(_) => (Value::Undefined, false, false),
+            }
+        };
+        if bad {
+            issue(&mut issues, "/body", "Invalid JSON");
+        } else if matches!(value, Value::Undefined) {
+            if !op.body_optional {
+                issue(&mut issues, "/body", "Required");
+            }
+        } else {
+            let (v, i) = validate(s, &value, "/body", strings);
+            issues.extend(i);
+            body = v;
+        }
+    }
+    (Value::object([("params", params), ("query", query), ("body", body)]), issues)
+}
+
+/// An RFC 9457 problem response; the same bytes as `problem()` in `@fyrqo/openapi`.
+pub fn problem(status: u16, title: &str, detail: Option<&str>, errors: Option<&[Issue]>) -> crate::Response {
+    let mut fields = vec![
+        ("type", Value::str("about:blank")),
+        ("title", Value::str(title)),
+        ("status", Value::Number(f64::from(status))),
+    ];
+    if let Some(d) = detail {
+        fields.push(("detail", Value::str(d)));
+    }
+    if let Some(e) = errors {
+        let list = e
+            .iter()
+            .map(|i| {
+                Value::object([("path", Value::str(i.path.as_str())), ("message", Value::str(i.message.as_str()))])
+            })
+            .collect();
+        fields.push(("errors", Value::array(list)));
+    }
+    let body = Value::object(fields).to_json().unwrap_or_default();
+    let mut r = http::Response::new(crate::Body::from(body));
+    *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
+    r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
+    r
+}
+
+fn title(status: u16) -> &'static str {
+    match status {
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        410 => "Gone",
+        413 => "Content Too Large",
+        415 => "Unsupported Media Type",
+        422 => "Unprocessable Content",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
+        _ => "Error",
+    }
+}
+
+/// `problem(status, details)` from compiled TS: `{ type, title, status, ...details }`.
+pub fn problem_value(status: &Value, details: &Value) -> crate::Response {
+    let code = crate::js::status(status);
+    let mut o = Object::new();
+    o.insert(
+        "type".into(),
+        match details.get("type") {
+            Value::Undefined | Value::Null => Value::str("about:blank"),
+            t => t,
+        },
+    );
+    o.insert(
+        "title".into(),
+        match details.get("title") {
+            Value::Undefined | Value::Null => Value::str(title(code)),
+            t => t,
+        },
+    );
+    o.insert("status".into(), Value::Number(f64::from(code)));
+    for (k, v) in details.entries() {
+        if !matches!(v, Value::Undefined) {
+            o.insert(k, v);
+        }
+    }
+    let body = Value::Object(std::sync::Arc::new(o)).to_json().unwrap_or_default();
+    let mut r = http::Response::new(crate::Body::from(body));
+    *r.status_mut() = http::StatusCode::from_u16(code).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
+    r.headers_mut().insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("application/problem+json"));
+    r
+}
+
+/// The 400 for invalid `route()` input.
+pub fn invalid(issues: &[Issue]) -> crate::Response {
+    problem(400, "Bad Request", Some("The request is invalid."), Some(issues))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn issues(schema: Json, v: Json, strings: bool) -> Vec<(String, String)> {
+        validate(&schema, &Value::from(v), "", strings).1.into_iter().map(|i| (i.path, i.message)).collect()
+    }
+
+    #[test]
+    fn messages_match_the_ts_validator() {
+        let q = json!({ "type": "object", "properties": { "page": { "type": "integer", "minimum": 1 } }, "required": ["page"] });
+        assert_eq!(issues(q.clone(), json!({ "page": "0x10" }), true), [("/page".into(), "Expected integer".into())]);
+        assert_eq!(issues(q.clone(), json!({ "page": "0" }), true), [("/page".into(), "At least 1".into())]);
+        assert_eq!(issues(q, json!({}), false), [("/page".into(), "Required".into())]);
+        assert_eq!(
+            issues(json!({ "enum": ["a", 1] }), json!("b"), false),
+            [(String::new(), "Expected one of: \"a\", 1".into())]
+        );
+        assert_eq!(issues(json!({ "type": "string", "maxLength": 2 }), json!("😀😀"), false), []);
+        assert_eq!(
+            issues(json!({ "type": ["string", "null"] }), json!(1.5), false),
+            [(String::new(), "Expected string or null".into())]
+        );
+        let (v, _) = validate(
+            &json!({ "type": "object", "properties": { "r": { "type": "array", "default": ["user"] } } }),
+            &Value::from(json!({ "x": 1 })),
+            "",
+            false,
+        );
+        assert_eq!(v.to_json().unwrap(), r#"{"r":["user"],"x":1}"#);
+    }
+
+    #[test]
+    fn problems_are_rfc_9457() {
+        let r = invalid(&[Issue { path: "/query/page".into(), message: "Expected integer".into() }]);
+        assert_eq!(r.headers()["content-type"], "application/problem+json");
+        assert_eq!(r.status(), 400);
+    }
+}

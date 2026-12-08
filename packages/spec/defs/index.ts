@@ -1,0 +1,504 @@
+/**
+ * The single source of truth for everything the TypeScript build writes and both runtimes read:
+ * the files in `dist/server/*.json` and the realtime wire protocol.
+ *
+ * `bun run gen` turns these into `src/types.ts` (TS), `schema.json` (JSON Schema 2020-12) and
+ * `spec.rs` in the `fyrqo` / `fyrqo-server` crates (serde). Never edit those by hand.
+ *
+ * Each top-level entry is `{ schema, crate }`: `crate` says which crate gets the Rust type
+ * (`false`: TS and JSON Schema only, e.g. frames the Rust runtime builds by hand).
+ */
+import { s } from '@fyrqo/openapi'
+
+const nonNeg = () => s.integer().min(0)
+/** Millisecond / byte / count values. */
+const u64 = () => nonNeg().max(Number.MAX_SAFE_INTEGER)
+const u32 = () => nonNeg().max(4_294_967_295)
+
+// ---------------------------------------------------------------- options.json (app)
+
+const CorsOptions = s
+  .object({
+    origins: s
+      .array(s.string())
+      .describe(
+        "Allowed origins, e.g. `['https://app.example.com']`; `['*']` allows any (not with `credentials`).",
+      ),
+    credentials: s
+      .boolean()
+      .default(false)
+      .describe('Allow cookies and auth headers (`Access-Control-Allow-Credentials`).'),
+    methods: s
+      .array(s.string())
+      .optional()
+      .describe(
+        'Methods allowed in preflight answers. Default: GET, HEAD, POST, PUT, PATCH, DELETE.',
+      ),
+    headers: s
+      .array(s.string())
+      .optional()
+      .describe(
+        'Request headers allowed in preflight answers. Default: whatever the preflight asks for.',
+      ),
+    exposeHeaders: s
+      .array(s.string())
+      .optional()
+      .describe('Response headers scripts on the other origin may read.'),
+    maxAge: u64()
+      .optional()
+      .describe('Seconds browsers may cache a preflight answer. Default 600.'),
+  })
+  .strict()
+  .named('CorsOptions')
+  .describe('Cross-origin access (CORS) for browsers on other origins. Off unless configured.')
+
+const Driver = s
+  .enum(['memory', 'sqlite', 'cloudflare-kv', 'd1'])
+  .named('Driver')
+  .describe(
+    '`memory` (KV only), `sqlite`, or on Workers `cloudflare-kv` (KV only) / `d1` (database only).',
+  )
+
+const DriverOptions = s
+  .object({
+    driver: Driver,
+    path: s.string().optional().describe('SQLite file. Default `:memory:`.'),
+    binding: s.string().optional().describe('Workers binding name (`cloudflare-kv`, `d1`).'),
+  })
+  .named('DriverOptions')
+
+const DataOptions = s
+  .object({
+    kv: DriverOptions.optional().describe('Key-value store. Default: in memory.'),
+    db: DriverOptions.optional().describe('SQL database. Off unless set.'),
+  })
+  .named('DataOptions')
+  .describe('`ctx.kv` and `ctx.db` drivers.')
+
+const Transport = s.enum(['websocket', 'sse']).named('Transport')
+
+const RealtimeOptions = s
+  .object({
+    heartbeat: u64().optional().describe('Milliseconds between SSE keep-alive comments.'),
+    maxMessageBytes: u64().optional().describe('Largest accepted message, in bytes.'),
+    transports: s.array(Transport).optional().describe('Transports offered: `websocket`, `sse`.'),
+  })
+  .named('RealtimeOptions')
+  .describe('Realtime channels: heartbeat, message size limit, transports.')
+
+const IsrOptions = s
+  .object({
+    maxEntries: u64()
+      .optional()
+      .describe('Pages kept by the default in-memory cache. Default 500.'),
+    staleWhileRevalidate: u64()
+      .optional()
+      .describe(
+        'Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400.',
+      ),
+  })
+  .named('IsrOptions')
+  .describe('Incremental static regeneration settings.')
+
+const Builtin = s
+  .object({
+    path: s.string().describe('URL path it is served at.'),
+    type: s.string().describe('`content-type`.'),
+    body: s.string(),
+  })
+  .named('Builtin')
+  .describe('A fixed document served at a path (the OpenAPI document, the API reference page).')
+
+const Prerender = s.enum(['conservative', 'moderate', 'eager']).named('Prerender')
+
+const ClientNavigation = s
+  .object({
+    mode: s.literal('client'),
+    prefetch: s
+      .enum(['hover', 'viewport', 'none'])
+      .optional()
+      .describe(
+        'Fetch pages ahead of time: on `hover` (and focus/touch, default), in the `viewport`, or `none`.',
+      ),
+    viewTransition: s
+      .boolean()
+      .optional()
+      .describe('Animate page swaps with View Transitions. Default `true`.'),
+    showAfter: u64()
+      .optional()
+      .describe(
+        'Milliseconds before `<html data-nav>` is set, so quick navigations never flash a loader. Default 120.',
+      ),
+    prefetchTtl: u64()
+      .optional()
+      .describe('Milliseconds a prefetched page stays fresh. Default 30 000.'),
+  })
+  .named('ClientNavigation')
+
+const Mode = s.enum(['app', 'api']).named('Mode')
+
+const AppOptions = s
+  .object({
+    lang: s.string().optional().describe('`<html lang>`. Default `en`.'),
+    prerender: s
+      .union([Prerender, s.literal(false)])
+      .optional()
+      .describe(
+        'Speculation Rules eagerness for same-origin links, or `false` to disable. Default `moderate`.',
+      ),
+    viewTransitions: s
+      .boolean()
+      .optional()
+      .describe('Cross-document View Transitions. Default `true`.'),
+    head: s
+      .string()
+      .optional()
+      .describe('Extra HTML appended to `<head>` on every page (favicon, theme color...).'),
+    navigation: s
+      .union([s.enum(['document', 'client']), ClientNavigation])
+      .optional()
+      .describe(
+        '`document` (default): every navigation is a normal page load, made instant by prerendering. `client`: links and forms update the page in place, with navigation state for loading UI.',
+      ),
+    renderTimeout: u64()
+      .optional()
+      .describe(
+        'Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000.',
+      ),
+    trustedOrigins: s
+      .array(s.string())
+      .default([])
+      .describe(
+        "Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403.",
+      ),
+    isr: IsrOptions.optional(),
+    mode: Mode.optional().describe(
+      '`app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time.',
+    ),
+    cors: s
+      .union([CorsOptions, s.literal(false)])
+      .optional()
+      .describe('Cross-origin access for browsers on other origins. Off unless set.'),
+    data: DataOptions.optional(),
+    builtins: s
+      .array(Builtin)
+      .default([])
+      .describe(
+        'Fixed documents served at a path in both modes, after hooks (so hooks can guard them).',
+      ),
+    realtime: RealtimeOptions.optional(),
+    dev: s.boolean().default(false).describe('Set by `fyrqo dev`.'),
+  })
+  .named('AppOptions')
+  .describe('`options.json`: the app options from `fyrqo.config.ts`, as both runtimes read them.')
+
+// ---------------------------------------------------------------- manifest.json
+
+const Css = s
+  .union([
+    s
+      .object({ inline: s.string() })
+      .describe('Small stylesheets are inlined (saves a round trip).'),
+    s.object({ href: s.string() }).describe('Larger ones are linked.'),
+  ])
+  .named('Css')
+
+const ClientManifest = s
+  .object({
+    islands: s.record(s.string()).describe('Island module id → client chunk URL.'),
+    css: Css.optional(),
+    loader: s.string().describe('Minified island loader, inlined on pages that use islands.'),
+    fonts: s
+      .array(s.string())
+      .default([])
+      .describe('Font files to preload (the basic-Latin subsets of the fonts in the stylesheet).'),
+    router: s.string().optional().describe('Client router chunk, when `navigation` is `client`.'),
+    build: s
+      .string()
+      .optional()
+      .describe('Changes whenever client code changes; the router reloads fully across builds.'),
+    loading: s
+      .string()
+      .optional()
+      .describe(
+        'Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON).',
+      ),
+  })
+  .named('ClientManifest')
+  .describe('`manifest.json`: what the client build produced.')
+
+// ---------------------------------------------------------------- serve.json (server)
+
+const Env = (of: ReturnType<typeof s.boolean>) =>
+  s.union([of, s.object({ dev: of.optional(), preview: of.optional(), production: of.optional() })])
+
+const StaticOptions = s
+  .object({
+    dir: s.string().describe('Directory to serve files from. Static serving is off without one.'),
+    immutablePrefix: s
+      .string()
+      .optional()
+      .describe('URL prefix of hashed, never-changing assets. Default `/_fyrqo/`.'),
+    immutableCacheControl: s
+      .string()
+      .optional()
+      .describe('`cache-control` for hashed assets. Default one year, `immutable`.'),
+    cacheControl: s
+      .string()
+      .optional()
+      .describe(
+        '`cache-control` for every other file. Default `public, max-age=0, must-revalidate`.',
+      ),
+    htmlExtension: s
+      .boolean()
+      .optional()
+      .describe('Serve `/about` from `about.html` (prerendered pages). Default `true`.'),
+    index: s
+      .union([s.string(), s.literal(false)])
+      .optional()
+      .describe('File served for `/`. Default `index.html`; `false` to disable.'),
+    ranges: s
+      .boolean()
+      .optional()
+      .describe('Answer `Range` requests with 206 partial content. Default `true`.'),
+    dotfiles: s
+      .boolean()
+      .optional()
+      .describe('Serve files whose name starts with a dot. Default `false`.'),
+    types: s
+      .record(s.string())
+      .default({})
+      .describe(
+        "Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`.",
+      ),
+  })
+  .named('StaticOptions')
+
+const Levels = s
+  .object({
+    dynamic: u32().optional().describe('For dynamic responses.'),
+    static: u32().optional().describe('For hashed assets (compressed once, then cached).'),
+  })
+  .named('Levels')
+
+const Encoding = s.enum(['br', 'gzip']).named('Encoding')
+
+const CompressionOptions = s
+  .object({
+    enabled: s.boolean().optional().describe('Default `true`.'),
+    encodings: s
+      .array(Encoding)
+      .optional()
+      .describe("In order of preference. Default `['br', 'gzip']`."),
+    minBytes: u64()
+      .optional()
+      .describe('Bodies under this many bytes are sent as they are. Default 512.'),
+    types: s
+      .string()
+      .optional()
+      .describe('Media types worth compressing: a regular expression source.'),
+    brotliQuality: Levels.optional().describe('Brotli quality. Defaults 5 and 11.'),
+    gzipLevel: Levels.optional().describe('Gzip level. Defaults 6 and 9.'),
+    cacheEntries: u64()
+      .optional()
+      .describe('Hashed assets kept compressed in memory. Default 1000.'),
+  })
+  .named('CompressionOptions')
+
+const LimitOptions = s
+  .object({
+    bodyBytes: u64()
+      .optional()
+      .describe('Largest request body in bytes; larger ones get 413. Default 10 MiB.'),
+    headersTimeout: u64()
+      .optional()
+      .describe('Milliseconds to receive the request headers. Default 30 000.'),
+    requestTimeout: u64()
+      .optional()
+      .describe('Milliseconds to receive the whole request. Default 60 000.'),
+    keepAliveTimeout: u64()
+      .optional()
+      .describe('Seconds an idle keep-alive connection stays open. Default 5.'),
+  })
+  .named('LimitOptions')
+
+const ShutdownOptions = s
+  .object({
+    signals: s
+      .union([s.array(s.string()), s.literal(false)])
+      .optional()
+      .describe("Signals that stop the server. Default `['SIGTERM', 'SIGINT']`; `false` for none."),
+    timeout: u64()
+      .optional()
+      .describe('Milliseconds in-flight requests get to finish. Default 10 000.'),
+  })
+  .named('ShutdownOptions')
+  .describe('Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.')
+
+const ServeOptions = s
+  .object({
+    port: nonNeg()
+      .max(65535)
+      .optional()
+      .describe('Port. Default: `--port`, then `$PORT`, then 3000. `0` picks a free port.'),
+    host: s
+      .string()
+      .optional()
+      .describe('Interface. Default: `--host`, then `$HOST`, then `0.0.0.0`.'),
+    static: StaticOptions.optional().describe('Static files, served before the app.'),
+    compression: s
+      .union([CompressionOptions, s.literal(false)])
+      .optional()
+      .describe('Compression of text responses. On by default.'),
+    limits: LimitOptions.default({}),
+    trustProxy: s
+      .union([s.boolean(), nonNeg()])
+      .optional()
+      .describe(
+        'Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default.',
+      ),
+    requestId: s
+      .union([s.boolean(), s.object({ header: s.string().optional() })])
+      .optional()
+      .describe(
+        'Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default.',
+      ),
+    health: s
+      .union([Env(s.boolean()), s.object({ path: s.string().optional() })])
+      .optional()
+      .describe(
+        'A health endpoint for load balancers: 200 while serving, 503 while draining. Off by default.',
+      ),
+    logs: s
+      .union([Env(s.boolean()), s.object({ format: s.enum(['json', 'text']).optional() })])
+      .optional()
+      .describe('Access logs. Off by default.'),
+    shutdown: ShutdownOptions.default({}),
+    env: s
+      .record(s.string())
+      .default({})
+      .describe("Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`."),
+  })
+  .named('ServeOptions')
+  .describe(
+    '`serve.json`: the `server` options, the same keys for `@fyrqo/serve` and `fyrqo-server`.',
+  )
+
+// ---------------------------------------------------------------- operations.json, channels.json
+
+/** Passed as-is to the validators, so Rust keeps it as a JSON value (`x-rust`). */
+const JsonSchema = s
+  .json<Record<string, unknown>>({ type: 'object', 'x-rust': 'serde_json::Value' })
+  .named('JsonSchema')
+  .describe('A JSON Schema 2020-12 document.')
+
+const Operation = s
+  .object({
+    params: JsonSchema.optional(),
+    query: JsonSchema.optional(),
+    body: JsonSchema.optional(),
+    bodyOptional: s.boolean().default(false).describe('The body may be missing.'),
+  })
+  .named('Operation')
+  .describe(
+    'The input schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).',
+  )
+
+const ContractSchemas = s
+  .object({
+    client: s.record(JsonSchema).describe('Event name → schema of what clients send.'),
+    rpc: s.record(JsonSchema).describe('RPC name → schema of its input.'),
+  })
+  .named('ContractSchemas')
+  .describe(
+    "A channel's contract as JSON Schemas: an entry of `channels.json` (channel name → contract).",
+  )
+
+// ---------------------------------------------------------------- realtime wire protocol
+
+const Issue = s
+  .object({
+    path: s.string().describe('JSON Pointer to the value, e.g. `/body/tags/0`.'),
+    message: s.string(),
+  })
+  .named('Issue')
+
+const Problem = s
+  .object({
+    type: s.string(),
+    title: s.string(),
+    status: nonNeg().max(999),
+    detail: s.string().optional(),
+    errors: s.array(Issue).optional().describe('Each failing field.'),
+  })
+  .named('Problem')
+  .describe('An RFC 9457 problem body (`application/problem+json`).')
+
+const ClientFrame = s
+  .union([
+    s.object({ t: s.literal('emit'), e: s.string(), d: s.unknown().optional() }),
+    s.object({ t: s.literal('rpc'), id: nonNeg(), m: s.string(), d: s.unknown().optional() }),
+    s.object({ t: s.literal('ping') }),
+  ])
+  .named('ClientFrame')
+  .describe('Client → server realtime frame (JSON, the same over every transport).')
+
+const ServerFrame = s
+  .union([
+    s.object({ t: s.literal('hello'), id: s.string() }),
+    s.object({ t: s.literal('emit'), e: s.string(), d: s.unknown() }),
+    s.object({ t: s.literal('rpc'), id: nonNeg(), d: s.unknown() }),
+    s.object({ t: s.literal('error'), id: nonNeg().optional(), problem: Problem }),
+    s.object({ t: s.literal('pong') }),
+  ])
+  .named('ServerFrame')
+  .describe('Server → client realtime frame.')
+
+export type Crate = 'fyrqo' | 'fyrqo-server' | false
+
+/** Every top-level type, and which crate gets its Rust version. Nested named types follow their parent. */
+export const SPEC = {
+  AppOptions: { schema: AppOptions, crate: 'fyrqo' },
+  ClientManifest: { schema: ClientManifest, crate: 'fyrqo' },
+  Operation: { schema: Operation, crate: 'fyrqo' },
+  ContractSchemas: { schema: ContractSchemas, crate: 'fyrqo' },
+  ServeOptions: { schema: ServeOptions, crate: 'fyrqo-server' },
+  Problem: { schema: Problem, crate: false },
+  ClientFrame: { schema: ClientFrame, crate: false },
+  ServerFrame: { schema: ServerFrame, crate: false },
+} as const satisfies Record<string, { schema: { toJsonSchema: unknown }; crate: Crate }>
+
+/**
+ * Every named type as defined (before any per-use `.describe()` / `.default()`), so a type's
+ * own docs don't pick up a field's. The generator fails if a named type is missing here.
+ */
+export const NAMED = [
+  AppOptions,
+  Builtin,
+  ClientFrame,
+  ClientManifest,
+  ClientNavigation,
+  CompressionOptions,
+  ContractSchemas,
+  CorsOptions,
+  Css,
+  DataOptions,
+  Driver,
+  DriverOptions,
+  Encoding,
+  Issue,
+  IsrOptions,
+  JsonSchema,
+  Levels,
+  LimitOptions,
+  Mode,
+  Operation,
+  Prerender,
+  Problem,
+  RealtimeOptions,
+  ServeOptions,
+  ServerFrame,
+  ShutdownOptions,
+  StaticOptions,
+  Transport,
+]

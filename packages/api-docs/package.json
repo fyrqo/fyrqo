@@ -1,0 +1,39 @@
+{
+  "name": "@fyrqo/api-docs",
+  "version": "0.1.0",
+  "description": "The Fyrqo API reference page: rendered from the OpenAPI 3.2 document, Prismora-styled, with search and \"Try it\".",
+  "keywords": [
+    "fyrqo",
+    "openapi",
+    "api-docs",
+    "reference",
+    "prismora"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/api-docs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

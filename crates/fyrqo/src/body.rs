@@ -1,0 +1,132 @@
+//! Request and response bodies: empty, a whole buffer, or a stream of chunks.
+
+use crate::MaybeSend;
+use bytes::Bytes;
+use futures_util::{Stream, StreamExt};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+#[cfg(not(target_arch = "wasm32"))]
+type ChunkStream = Pin<Box<dyn Stream<Item = Result<Bytes, BoxError>> + Send>>;
+#[cfg(target_arch = "wasm32")]
+type ChunkStream = Pin<Box<dyn Stream<Item = Result<Bytes, BoxError>>>>;
+
+/// A body (the `BodyInit` of a WinterTC `Response`).
+#[derive(Default)]
+pub enum Body {
+    #[default]
+    Empty,
+    Full(Bytes),
+    Stream(ChunkStream),
+}
+
+impl std::fmt::Debug for Body {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Body::Empty => f.write_str("Body::Empty"),
+            Body::Full(b) => write!(f, "Body::Full({} bytes)", b.len()),
+            Body::Stream(_) => f.write_str("Body::Stream"),
+        }
+    }
+}
+
+impl Body {
+    pub fn stream<S>(s: S) -> Body
+    where
+        S: Stream<Item = Result<Bytes, BoxError>> + MaybeSend + 'static,
+    {
+        Body::Stream(Box::pin(s))
+    }
+
+    /// The whole body, read to the end. `limit`: fail past this many bytes.
+    pub async fn bytes(self, limit: Option<usize>) -> Result<Bytes, BoxError> {
+        match self {
+            Body::Empty => Ok(Bytes::new()),
+            Body::Full(b) => {
+                if limit.is_some_and(|l| b.len() > l) {
+                    return Err("body too large".into());
+                }
+                Ok(b)
+            }
+            Body::Stream(mut s) => {
+                let mut out = Vec::new();
+                while let Some(chunk) = s.next().await {
+                    out.extend_from_slice(&chunk?);
+                    if limit.is_some_and(|l| out.len() > l) {
+                        return Err("body too large".into());
+                    }
+                }
+                Ok(Bytes::from(out))
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Body::Empty) || matches!(self, Body::Full(b) if b.is_empty())
+    }
+}
+
+impl From<String> for Body {
+    fn from(s: String) -> Body {
+        Body::Full(Bytes::from(s))
+    }
+}
+impl From<&'static str> for Body {
+    fn from(s: &'static str) -> Body {
+        Body::Full(Bytes::from_static(s.as_bytes()))
+    }
+}
+impl From<Bytes> for Body {
+    fn from(b: Bytes) -> Body {
+        Body::Full(b)
+    }
+}
+impl From<Vec<u8>> for Body {
+    fn from(b: Vec<u8>) -> Body {
+        Body::Full(Bytes::from(b))
+    }
+}
+impl From<()> for Body {
+    fn from((): ()) -> Body {
+        Body::Empty
+    }
+}
+
+impl http_body::Body for Body {
+    type Data = Bytes;
+    type Error = BoxError;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, BoxError>>> {
+        let this = self.get_mut();
+        match this {
+            Body::Empty => Poll::Ready(None),
+            Body::Full(b) => {
+                let data = std::mem::take(b);
+                *this = Body::Empty;
+                if data.is_empty() { Poll::Ready(None) } else { Poll::Ready(Some(Ok(http_body::Frame::data(data)))) }
+            }
+            Body::Stream(s) => s.as_mut().poll_next(cx).map(|o| o.map(|r| r.map(http_body::Frame::data))),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        match self {
+            Body::Empty => true,
+            Body::Full(b) => b.is_empty(),
+            Body::Stream(_) => false,
+        }
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        match self {
+            Body::Empty => http_body::SizeHint::with_exact(0),
+            Body::Full(b) => http_body::SizeHint::with_exact(b.len() as u64),
+            Body::Stream(_) => http_body::SizeHint::default(),
+        }
+    }
+}

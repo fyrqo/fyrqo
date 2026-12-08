@@ -1,0 +1,527 @@
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, relative } from 'node:path'
+import { brotliCompressSync } from 'node:zlib'
+import { renderApiDocs } from '@fyrqo/api-docs'
+import { fyrqoPlugin } from '@fyrqo/compiler'
+import { ASSETS_PREFIX } from '@fyrqo/config/defaults'
+import { apiDts, openapiDocument, operationSchemas } from '@fyrqo/openapi'
+import { type Contract, type ContractSchemas, contractSchemas } from '@fyrqo/realtime'
+import type { RouteDef } from '@fyrqo/router'
+import { type BoundaryFile, importPath, scanRoutes } from '@fyrqo/router/scan'
+import type { Builtin, ClientManifest } from '@fyrqo/server'
+import type { BunPlugin } from 'bun'
+import type { ResolvedConfig } from './config.ts'
+import {
+  ADDON_FILE,
+  type CrateInfo,
+  findCrates,
+  type RustLoader,
+  rustClientGuard,
+  rustImportPlugin,
+  WASM_FILE,
+} from './crates.ts'
+import { extractDataUrls, latinFonts } from './css-assets.ts'
+import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
+import { assertSources } from './sources.ts'
+
+/**
+ * `rust:` imports in the TS server bundle: the dev addon, a release addon next to the
+ * bundle (Bun, Node, Deno), or Wasm on edge targets. The Rust runtime links crates directly.
+ */
+async function prepareRust(
+  config: ResolvedConfig,
+  serverDir: string,
+  options: BuildOptions,
+): Promise<{ crates: CrateInfo[]; loader: RustLoader }> {
+  const crates = findCrates(config.root, config.backend.crate)
+  if (!crates.some((c) => c.exports.length > 0))
+    return { crates, loader: { kind: 'stub', reason: 'No #[fyrqo::export] functions found.' } }
+  writeRustTypes(config.root, crates)
+  if (options.dev)
+    return {
+      crates,
+      loader: options.addon
+        ? { kind: 'addon', file: options.addon }
+        : { kind: 'stub', reason: 'The Rust addon failed to build; see the dev server output.' },
+    }
+  // The Rust runtime links the crates; the TS bundle (used for checks) loads an addon only if
+  // one is supplied through FYRQO_ADDON.
+  // On an edge target the deployed server is the Rust Worker; the TS bundle there can't load
+  // a Node addon at all.
+  if (config.backend.runtime === 'rust')
+    return {
+      crates,
+      loader:
+        config.adapter?.serverTarget === 'browser'
+          ? {
+              kind: 'stub',
+              reason: 'The Rust runtime links the crates; this TS bundle is not deployed.',
+            }
+          : { kind: 'addon' },
+    }
+  if (config.adapter?.serverTarget === 'browser') {
+    await buildWasm(config, crates, join(serverDir, WASM_FILE), (m) => console.log(`  ${m}`))
+    return { crates, loader: { kind: 'wasm', file: `./${WASM_FILE}` } }
+  }
+  await buildAddon(config, crates, join(serverDir, ADDON_FILE), {
+    release: config.rust.release,
+    log: (m) => console.log(`  ${m}`),
+  })
+  return { crates, loader: { kind: 'addon' } }
+}
+
+/** Hashed build assets live in this folder of the client output. */
+const ASSET_DIR = ASSETS_PREFIX.slice(1, -1)
+
+const here = import.meta.dir
+
+/** Resolves `@fyrqo/*` imports (including compiler-emitted ones) from this package. */
+export function frameworkResolver(): BunPlugin {
+  return {
+    name: 'fyrqo:resolve',
+    setup(build) {
+      build.onResolve({ filter: /^(@fyrqo\/[\w-]+|fyrqo)(\/.*)?$/ }, (args) => ({
+        path: Bun.resolveSync(args.path, here),
+      }))
+    },
+  }
+}
+
+export interface BuildOptions {
+  dev?: boolean
+  /** Output directory (dist, or a per-rebuild dev directory). */
+  outDir?: string
+  /** Dev: the Node-API addon already built for `rust:` imports (absolute path). */
+  addon?: string
+}
+
+export interface BuildResult {
+  clientDir: string
+  serverEntry: string
+  /** Client JS files with brotli sizes, for the report and budgets. */
+  sizes: { file: string; bytes: number; brotli: number }[]
+  cssBytes: number
+  /** Documents served at fixed paths (OpenAPI, API docs): part of the app options. */
+  builtins: Builtin[]
+}
+
+const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
+
+function fail(label: string, logs: readonly { message: string }[]): never {
+  throw new Error(`${label} failed:\n${logs.map((l) => `  ${l.message}`).join('\n')}`)
+}
+
+/** Writes the generated server entry that statically imports every route module. */
+async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise<string> {
+  const scan = await scanRoutes(join(config.srcDir, 'routes'))
+  const imports: string[] = []
+  const names = new Map<string, string>()
+  const name = (file: string): string => {
+    let n = names.get(file)
+    if (!n) {
+      n = `m${names.size}`
+      names.set(file, n)
+      imports.push(`import * as ${n} from ${JSON.stringify(importPath(genDir, file))}`)
+    }
+    return n
+  }
+  const boundary = (b: BoundaryFile): string =>
+    `{ page: ${name(b.file)}, layouts: [${b.layouts.map(name).join(', ')}] }`
+  const boundaries = (b: { error?: BoundaryFile; notFound?: BoundaryFile }, parts: string[]) => {
+    if (b.error) parts.push(`error: ${boundary(b.error)}`)
+    if (b.notFound) parts.push(`notFound: ${boundary(b.notFound)}`)
+    return parts
+  }
+  const routes = scan.routes.map((r) => {
+    const parts = [`id: ${JSON.stringify(r.id)}`, `pattern: ${JSON.stringify(r.pattern)}`]
+    if (r.page) parts.push(`page: ${name(r.page)}`)
+    if (r.endpoint) parts.push(`endpoint: ${name(r.endpoint)}`)
+    parts.push(`layouts: [${r.layouts.map(name).join(', ')}]`)
+    if (r.loading) parts.push(`loading: ${name(r.loading)}`)
+    return `  { ${boundaries(r, parts).join(', ')} }`
+  })
+  const fallbacks = scan.fallbacks.map(
+    (f) => `  { ${boundaries(f, [`pattern: ${JSON.stringify(f.pattern)}`]).join(', ')} }`,
+  )
+  // Middleware: `handle` from src/hooks.ts (or .js).
+  const hooks = ['hooks.ts', 'hooks.js']
+    .map((f) => join(config.srcDir, f))
+    .find((f) => existsSync(f))
+  if (hooks) imports.push(`import * as hooks from ${JSON.stringify(importPath(genDir, hooks))}`)
+  // Realtime: src/channels/<name>.ts.
+  const channels = channelFiles(config.srcDir)
+  for (const [i, c] of channels.entries())
+    imports.push(`import * as ch${i} from ${JSON.stringify(importPath(genDir, c.file))}`)
+  const channelMap = channels.map((c, i) => `${JSON.stringify(c.name)}: ch${i}`).join(', ')
+  const code = `// Generated by fyrqo. Do not edit.
+import { createHandler, renderToString } from '@fyrqo/server'
+${imports.join('\n')}
+
+export const routes = [
+${routes.join(',\n')}
+]
+
+export const fallbacks = [
+${fallbacks.join(',\n')}
+]
+
+${channels.length ? `export const channels = { ${channelMap} }\n` : ''}
+export const loading = [
+${scan.loading.map((l) => `  { pattern: ${JSON.stringify(l.pattern)}, page: ${name(l.file)} }`).join(',\n')}
+]
+
+/** Renders every \`+loading\` page to HTML, for the client router. */
+export function renderLoading() {
+  return loading.map((l) => ({
+    pattern: l.pattern,
+    html: renderToString(() => l.page.default({}), { resolveIsland: () => undefined, islands: [], dev: false }),
+  }))
+}
+
+export function createApp(manifest, options) {
+  return createHandler({ routes, fallbacks, manifest, options${hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''} })
+}
+`
+  const file = join(genDir, 'server-entry.js')
+  mkdirSync(genDir, { recursive: true })
+  writeFileSync(file, code)
+  return file
+}
+
+/**
+ * From the built routes: the OpenAPI document and docs page (served as builtins by both
+ * runtimes), `.fyrqo/types/api.d.ts` for the typed client, and `operations.json` (the JSON
+ * Schemas the Rust runtime validates `route()` input with).
+ */
+async function apiArtifacts(
+  config: ResolvedConfig,
+  serverDir: string,
+  outDir: string,
+): Promise<{ builtins: Builtin[] }> {
+  const { api } = config
+  const rust = config.backend.runtime === 'rust'
+  if (!api.document && !rust) return { builtins: [] }
+  const { routes, channels } = (await import(`${join(serverDir, 'app.js')}?api=${Date.now()}`)) as {
+    routes: RouteDef[]
+    channels?: Record<string, { contract?: Contract }>
+  }
+  if (rust)
+    writeFileSync(join(serverDir, 'operations.json'), JSON.stringify(operationSchemas(routes)))
+  if (rust && channels) {
+    const schemas: Record<string, ContractSchemas> = {}
+    for (const [name, mod] of Object.entries(channels))
+      if (mod.contract) schemas[name] = contractSchemas(mod.contract)
+    writeFileSync(join(serverDir, 'channels.json'), JSON.stringify(schemas))
+  }
+  if (!api.document) return { builtins: [] }
+  const doc = openapiDocument(routes, api.document)
+  const json = JSON.stringify(doc)
+  const builtins: Builtin[] = []
+  if (api.openapiPath)
+    builtins.push({ path: api.openapiPath, type: 'application/json', body: json })
+  mkdirSync(join(config.root, '.fyrqo', 'types'), { recursive: true })
+  writeFileSync(join(config.root, '.fyrqo', 'types', 'api.d.ts'), apiDts(doc))
+  if (api.output) {
+    mkdirSync(dirname(api.output), { recursive: true })
+    writeFileSync(api.output, `${JSON.stringify(doc, null, 2)}\n`)
+  }
+  if (api.docs) {
+    const { path, staticOut, ...options } = api.docs
+    const html = renderApiDocs(doc, options)
+    builtins.push({ path, type: 'text/html; charset=utf-8', body: html })
+    if (staticOut) {
+      const file = join(outDir, staticOut)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, html)
+    }
+  }
+  return { builtins }
+}
+
+/** `src/channels/<name>.ts`: one realtime channel each. */
+export function channelFiles(srcDir: string): { name: string; file: string }[] {
+  const dir = join(srcDir, 'channels')
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((f) => /^[a-z0-9][\w-]*\.ts$/i.test(f) && !f.endsWith('.d.ts') && !f.includes('.test.'))
+    .sort()
+    .map((f) => ({ name: f.replace(/\.ts$/, ''), file: join(dir, f) }))
+}
+
+/** Builds server and client bundles into `outDir/server` and `outDir/client`. */
+export async function build(
+  config: ResolvedConfig,
+  options: BuildOptions = {},
+): Promise<BuildResult> {
+  assertSources(config.root, config.srcDir, config.typescript)
+  const dev = options.dev ?? false
+  const outDir = options.outDir ?? config.outDir
+  // Dev builds keep their generated entries next to their output, so a dev server and a
+  // production build (or two dev servers) never write the same files.
+  const genDir =
+    options.outDir && dev ? join(outDir, 'generated') : join(config.root, '.fyrqo', 'generated')
+  const serverDir = join(outDir, 'server')
+  const clientDir = join(outDir, 'client')
+  rmSync(outDir, { recursive: true, force: true })
+  mkdirSync(serverDir, { recursive: true })
+  mkdirSync(clientDir, { recursive: true })
+
+  // 1. Server bundle. Compiling it also discovers islands and imported CSS.
+  const islands = new Map<string, string>()
+  const cssFiles: string[] = []
+  const entry = await writeServerEntry(config, genDir)
+  const rustLoader = await prepareRust(config, serverDir, options)
+  const server = await Bun.build({
+    entrypoints: [entry],
+    outdir: serverDir,
+    naming: 'app.js',
+    target: config.adapter?.serverTarget ?? 'node',
+    // Dev: error stacks point at your source files.
+    sourcemap: dev ? 'inline' : 'none',
+    format: 'esm',
+    minify: !dev,
+    define: {
+      'import.meta.env.DEV': String(dev),
+      'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+    },
+    plugins: [
+      frameworkResolver(),
+      rustImportPlugin(rustLoader.crates, rustLoader.loader),
+      fyrqoPlugin({
+        mode: 'ssr',
+        root: config.root,
+        onIslands: (file, id) => islands.set(id, file),
+        onCss: (file) => {
+          if (!cssFiles.includes(file)) cssFiles.push(file)
+        },
+      }),
+    ],
+    throw: false,
+  })
+  if (!server.success) fail('Server build', server.logs)
+
+  // 2. Client islands: one entry per island module, shared chunks split out.
+  const manifestIslands: Record<string, string> = {}
+  const sizes: BuildResult['sizes'] = []
+  // The client router shares chunks (and so signals and stores) with the islands.
+  const nav = config.app.navigation
+  const routerEntry = nav && nav !== 'document' ? join(genDir, 'fyrqo-router.js') : null
+  if (routerEntry) {
+    mkdirSync(dirname(routerEntry), { recursive: true })
+    writeFileSync(routerEntry, "import '@fyrqo/dom/router'\n")
+  }
+  let routerUrl: string | undefined
+  let routerMoved: [string, string] | undefined
+  if (islands.size > 0 || routerEntry) {
+    const client = await Bun.build({
+      entrypoints: [...islands.values(), ...(routerEntry ? [routerEntry] : [])],
+      root: config.root,
+      outdir: clientDir,
+      target: 'browser',
+      format: 'esm',
+      splitting: true,
+      minify: !dev,
+      sourcemap: dev ? 'inline' : 'none',
+      naming: {
+        entry: `${ASSET_DIR}/[dir]/[name]-[hash].[ext]`,
+        chunk: `${ASSET_DIR}/c-[hash].[ext]`,
+        asset: `${ASSET_DIR}/a-[hash].[ext]`,
+      },
+      define: {
+        'import.meta.env.DEV': String(dev),
+        'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+      },
+      plugins: [
+        frameworkResolver(),
+        rustClientGuard(),
+        fyrqoPlugin({ mode: 'dom', root: config.root }),
+      ],
+      throw: false,
+    })
+    if (!client.success) fail('Client build', client.logs)
+    for (const [id, file] of islands) {
+      const rel = relative(config.root, file).replace(/\.[jt]sx?$/, '')
+      const out = client.outputs.find(
+        (o) =>
+          o.kind === 'entry-point' &&
+          relative(clientDir, o.path).startsWith(`${ASSET_DIR}/${rel}-`),
+      )
+      if (!out) throw new Error(`No client output for island ${id}`)
+      manifestIslands[id] = `/${relative(clientDir, out.path).split('\\').join('/')}`
+    }
+    if (routerEntry) {
+      const out = client.outputs.find(
+        (o) => o.kind === 'entry-point' && /fyrqo-router-[^/]+\.js$/.test(o.path),
+      )
+      if (!out) throw new Error('No client output for the router')
+      // Bun names it after its folder (`.fyrqo/generated/`); dot-folders are skipped by some
+      // static hosts, so move it next to the chunks and fix its relative imports.
+      const code = await out.text()
+      const up = relative(dirname(out.path), join(clientDir, ASSET_DIR)).split('\\').join('/')
+      const moved = code.replaceAll(`"${up}/`, '"./').replaceAll(`'${up}/`, "'./")
+      const target = join(clientDir, ASSET_DIR, basename(out.path))
+      writeFileSync(target, moved)
+      routerUrl = `${ASSETS_PREFIX}${basename(out.path)}`
+      routerMoved = [out.path, target]
+    }
+    for (const o of client.outputs) {
+      if (!o.path.endsWith('.js')) continue
+      const bytes = await o.arrayBuffer()
+      sizes.push({
+        file: relative(clientDir, o.path === routerMoved?.[0] ? routerMoved[1] : o.path),
+        bytes: bytes.byteLength,
+        brotli: brotli(new Uint8Array(bytes)),
+      })
+    }
+    if (routerMoved) rmSync(join(clientDir, ASSET_DIR, '.fyrqo'), { recursive: true, force: true })
+  }
+
+  // 3. Island loader, inlined into pages that use islands.
+  const loaderBuild = await Bun.build({
+    entrypoints: [Bun.resolveSync('@fyrqo/dom/loader', here)],
+    target: 'browser',
+    format: 'esm',
+    minify: true,
+    throw: false,
+  })
+  if (!loaderBuild.success) fail('Loader build', loaderBuild.logs)
+  const loader = (await loaderBuild.outputs[0]?.text())?.trim() ?? ''
+
+  // 4. CSS: src/app.css plus every CSS file imported by components, in import order.
+  let css: ClientManifest['css']
+  let fonts: string[] = []
+  let cssBytes = 0
+  const appCss = join(config.srcDir, 'app.css')
+  const allCss = [...(existsSync(appCss) ? [appCss] : []), ...cssFiles.filter((f) => f !== appCss)]
+  if (allCss.length > 0) {
+    const cssEntry = join(genDir, 'styles.css')
+    writeFileSync(
+      cssEntry,
+      allCss.map((f) => `@import ${JSON.stringify(importPath(genDir, f))};`).join('\n'),
+    )
+    const cssBuild = await Bun.build({
+      entrypoints: [cssEntry],
+      outdir: join(clientDir, ASSET_DIR),
+      naming: { entry: 'styles-[hash].[ext]', asset: 'a-[hash].[ext]' },
+      minify: !dev,
+      throw: false,
+    })
+    if (!cssBuild.success) fail('CSS build', cssBuild.logs)
+    const out = cssBuild.outputs.find((o) => o.path.endsWith('.css'))
+    if (out) {
+      const text = extractDataUrls(
+        await out.text(),
+        join(clientDir, ASSET_DIR),
+        ASSETS_PREFIX,
+        config.cssAssetInlineLimit,
+      )
+      writeFileSync(out.path, text)
+      fonts = latinFonts(text, config.fontPreloads)
+      cssBytes = brotli(text)
+      if (text.length <= config.inlineCssLimit && !text.includes('url(')) {
+        css = { inline: text }
+        rmSync(out.path)
+      } else {
+        css = { href: `/${relative(clientDir, out.path).split('\\').join('/')}` }
+      }
+    }
+  }
+
+  // 5. Manifest and the entry adapters import.
+  const manifest: ClientManifest = {
+    islands: manifestIslands,
+    loader,
+    ...(css ? { css } : {}),
+    ...(fonts.length > 0 ? { fonts } : {}),
+  }
+  if (routerUrl) {
+    manifest.router = routerUrl
+    // `+loading` pages, prerendered: the router shows them while the next page loads.
+    const app = (await import(`${join(serverDir, 'app.js')}?t=${Date.now()}`)) as {
+      renderLoading?: () => { pattern: string; html: string }[]
+    }
+    const pages = app.renderLoading?.() ?? []
+    if (pages.length > 0) {
+      const json = JSON.stringify(pages)
+      const file = `loading-${Bun.hash(json).toString(36)}.json`
+      mkdirSync(join(clientDir, ASSET_DIR), { recursive: true })
+      writeFileSync(join(clientDir, ASSET_DIR, file), json)
+      manifest.loading = `${ASSETS_PREFIX}${file}`
+    }
+    // Any change to client code gives a new id; the router then loads pages fully.
+    manifest.build = Bun.hash(JSON.stringify([manifestIslands, routerUrl, loader, css])).toString(
+      36,
+    )
+  }
+  // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime.
+  const api = await apiArtifacts(config, serverDir, outDir)
+  const appOptions = {
+    ...config.app,
+    dev,
+    ...(api.builtins.length > 0 ? { builtins: api.builtins } : {}),
+  }
+  // The same values as JSON, for the Rust runtime (and any other host).
+  writeFileSync(join(serverDir, 'manifest.json'), JSON.stringify(manifest))
+  writeFileSync(join(serverDir, 'options.json'), JSON.stringify(appOptions))
+  writeFileSync(
+    join(serverDir, 'serve.json'),
+    JSON.stringify(config.server, (_k, v) => (v instanceof RegExp ? v.source : v)),
+  )
+  writeFileSync(
+    join(serverDir, 'manifest.js'),
+    `export const manifest = ${JSON.stringify(manifest)}\n`,
+  )
+  writeFileSync(
+    join(serverDir, 'entry.js'),
+    `import { createApp, routes } from './app.js'
+import { manifest } from './manifest.js'
+export { routes, manifest }
+export const options = ${JSON.stringify(appOptions)}
+export const handler = createApp(manifest, options)
+/** \`server\` from fyrqo.config: what @fyrqo/serve (or fyrqo-server) runs this app with. */
+export const serveOptions = ${JSON.stringify(config.server, (_k, v) => (v instanceof RegExp ? v.source : v))}
+/** WinterTC fetch handler: Cloudflare, Deno, Bun and @fyrqo/serve call this. */
+export default {
+  fetch(request, env, ctx) {
+    return handler(request, { env, ctx, waitUntil: ctx && ctx.waitUntil ? (p) => ctx.waitUntil(p) : undefined, upgradeWebSocket: ctx && ctx.upgradeWebSocket })
+  },
+}
+`,
+  )
+
+  // 6. Public files.
+  if (existsSync(config.publicDir)) cpSync(config.publicDir, clientDir, { recursive: true })
+
+  return {
+    clientDir,
+    serverEntry: join(serverDir, 'entry.js'),
+    sizes,
+    cssBytes,
+    builtins: api.builtins,
+  }
+}
+
+/** Prints the size report and throws when a budget is exceeded. */
+export function checkBudgets(
+  config: ResolvedConfig,
+  result: BuildResult,
+  log: (m: string) => void,
+): void {
+  const kb = (n: number): string => `${(n / 1024).toFixed(2)} KB`
+  const totalBrotli = result.sizes.reduce((sum, s) => sum + s.brotli, 0)
+  log('client JS (brotli):')
+  if (result.sizes.length === 0) log('  none: every page ships 0 KB of JavaScript')
+  for (const s of result.sizes) log(`  ${s.file.padEnd(56)} ${kb(s.brotli).padStart(10)}`)
+  log(`  ${'total'.padEnd(56)} ${kb(totalBrotli).padStart(10)}`)
+  log(`css (brotli): ${kb(result.cssBytes)}`)
+  const errors: string[] = []
+  if (totalBrotli > config.budgets.clientJs * 1024)
+    errors.push(`client JS ${kb(totalBrotli)} > budget ${config.budgets.clientJs} KB`)
+  if (result.cssBytes > config.budgets.css * 1024)
+    errors.push(`CSS ${kb(result.cssBytes)} > budget ${config.budgets.css} KB`)
+  if (errors.length > 0) throw new Error(`Size budget exceeded:\n  ${errors.join('\n  ')}`)
+}
+
+export function ensureDir(file: string): void {
+  mkdirSync(dirname(file), { recursive: true })
+}

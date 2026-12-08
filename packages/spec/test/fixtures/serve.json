@@ -1,0 +1,13 @@
+{
+  "port": 8080,
+  "host": "127.0.0.1",
+  "static": { "dir": "dist/client", "immutablePrefix": "/_fyrqo/", "immutableCacheControl": "public, max-age=31536000, immutable", "cacheControl": "public, max-age=0, must-revalidate", "htmlExtension": true, "index": false, "ranges": true, "dotfiles": false, "types": { ".glb": "model/gltf-binary" } },
+  "compression": { "enabled": true, "encodings": ["br", "gzip"], "minBytes": 512, "types": "^text/", "brotliQuality": { "dynamic": 5, "static": 11 }, "gzipLevel": { "dynamic": 6, "static": 9 }, "cacheEntries": 1000 },
+  "limits": { "bodyBytes": 10485760, "headersTimeout": 30000, "requestTimeout": 60000, "keepAliveTimeout": 5 },
+  "trustProxy": 1,
+  "requestId": { "header": "x-request-id" },
+  "health": { "dev": true, "production": false },
+  "logs": { "format": "json" },
+  "shutdown": { "signals": false, "timeout": 10000 },
+  "env": { "FYRQO_MODE": "api" }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "rust-app-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fyrqo = "0.1"
+serde = { version = "1", features = ["derive"] }
+
+# Its own workspace: `fyrqo build` links it into the generated server crate.
+[workspace]

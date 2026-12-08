@@ -1,0 +1,343 @@
+//! HTTP behaviour of the Rust core, matching `packages/server/test` for the TS handler.
+
+use futures_executor::block_on;
+use fyrqo::app::{LayoutModule, RenderFn};
+use fyrqo::html::esc;
+use fyrqo::render::ssr;
+use fyrqo::{App, AppOptions, Body, Method, PageModule, Platform, Request, Response, Route, TestPlatform, Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+fn render(f: fn(&Value) -> String) -> RenderFn {
+    Arc::new(move |_r, props| {
+        let html = f(&props);
+        Box::pin(async move { Ok(Value::html(html)) })
+    })
+}
+
+fn page(f: fn(&Value) -> String) -> PageModule {
+    PageModule::new(render(f))
+}
+
+fn app(options: AppOptions) -> App {
+    let mut blog = Route::new("/blog/[slug]");
+    let mut p = page(|props| esc(&props.get("data").get("title")));
+    p.head = Some(Arc::new(|v: &Value| Value::object([("title", v.get("data").get("title"))])));
+    blog.page = Some(p);
+    blog.layouts = vec![Arc::new(LayoutModule {
+        render: Arc::new(|_r, props| {
+            let html = format!("<main>{}</main>", esc(&props.get("children")));
+            Box::pin(async move { Ok(Value::html(html)) })
+        }),
+        load: None,
+        head: None,
+    })];
+    let mut form = Route::new("/form");
+    form.page = Some(page(|props| format!("form:{}", props.get("form").get("ok").to_js_string())));
+    App::builder()
+        .route(blog)
+        .route(form)
+        .loader("/blog/[slug]", |ctx| async move {
+            if ctx.param("slug") == Some("missing") {
+                return Err(fyrqo::not_found());
+            }
+            if ctx.param("slug") == Some("boom") {
+                return Err(fyrqo::other("database down"));
+            }
+            Ok(HashMap::from([("title", format!("Post <{}>", ctx.param("slug").unwrap_or("")))]))
+        })
+        .action("/form", |_ctx| async move { Ok(HashMap::from([("ok", true)])) })
+        .api(Method::GET, "/api/hello", |ctx| async move { Ok(json(&HashMap::from([("hello", ctx.query("name"))]))) })
+        .api(Method::POST, "/api/echo", |ctx| async move {
+            let body: serde_json::Value = ctx.json().await?;
+            Ok(json(&body))
+        })
+        .options(options)
+        .build()
+        .unwrap()
+}
+
+fn req(method: &str, uri: &str, headers: &[(&str, &str)], body: &str) -> Request {
+    let mut b = fyrqo::http::Request::builder().method(method).uri(format!("http://site.test{uri}"));
+    for (k, v) in headers {
+        b = b.header(*k, *v);
+    }
+    b.body(if body.is_empty() { Body::Empty } else { Body::from(body.to_string()) }).unwrap()
+}
+
+fn platform(env: &[(&str, &str)]) -> Arc<dyn Platform> {
+    Arc::new(TestPlatform { env: env.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect() })
+}
+
+fn send(app: &App, r: Request) -> (u16, fyrqo::http::HeaderMap, String) {
+    send_on(app, r, platform(&[]))
+}
+
+fn send_on(app: &App, r: Request, p: Arc<dyn Platform>) -> (u16, fyrqo::http::HeaderMap, String) {
+    block_on(async {
+        let res: Response = app.fetch(r, p).await;
+        let status = res.status().as_u16();
+        let headers = res.headers().clone();
+        let body = res.into_body().bytes(None).await.unwrap();
+        (status, headers, String::from_utf8(body.to_vec()).unwrap())
+    })
+}
+
+const HTML: (&str, &str) = ("accept", "text/html");
+
+#[test]
+fn pages_render_inside_layouts_with_head_and_security_headers() {
+    let a = app(AppOptions::default());
+    let (status, h, body) = send(&a, req("GET", "/blog/hi", &[HTML], ""));
+    assert_eq!(status, 200);
+    assert!(body.starts_with("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"), "{body}");
+    assert!(body.contains("<title>Post &lt;hi&gt;</title>"));
+    assert!(body.contains("<main>Post &lt;hi&gt;</main></body></html>"));
+    assert!(body.contains("<script type=\"speculationrules\">{\"prerender\":[{\"where\":{\"and\":[{\"href_matches\":\"/*\"},{\"not\":{\"selector_matches\":\"[data-no-prerender]\"}}]},\"eagerness\":\"moderate\"}]}</script>"));
+    assert_eq!(h["x-content-type-options"], "nosniff");
+    assert_eq!(h["cache-control"], "no-cache");
+    assert!(h["etag"].to_str().unwrap().starts_with("W/\""));
+}
+
+#[test]
+fn etag_304_head_and_trailing_slash() {
+    let a = app(AppOptions::default());
+    let (_, h, _) = send(&a, req("GET", "/blog/hi", &[HTML], ""));
+    let tag = h["etag"].to_str().unwrap().to_string();
+    let (status, _, body) = send(&a, req("GET", "/blog/hi", &[HTML, ("if-none-match", &tag)], ""));
+    assert_eq!((status, body.as_str()), (304, ""));
+    let (status, h, body) = send(&a, req("HEAD", "/blog/hi", &[HTML], ""));
+    assert_eq!((status, body.as_str()), (200, ""));
+    assert!(h.contains_key("etag"));
+    let (status, h, _) = send(&a, req("GET", "/blog/hi/?x=1", &[HTML], ""));
+    assert_eq!(status, 308);
+    assert_eq!(h["location"], "http://site.test/blog/hi?x=1");
+}
+
+#[test]
+fn errors_html_json_and_dev_messages() {
+    let a = app(AppOptions::default());
+    let (status, _, body) = send(&a, req("GET", "/blog/missing", &[HTML], ""));
+    assert_eq!(status, 404);
+    assert!(body.contains("<h1>404</h1><p>Not found</p>"));
+    let (status, h, body) = send(&a, req("GET", "/blog/boom", &[], ""));
+    assert_eq!(status, 500);
+    assert_eq!(body, "{\"status\":500,\"message\":\"Something went wrong\"}");
+    assert_eq!(h["content-type"], "application/json; charset=utf-8");
+    let dev = app(AppOptions { dev: true, ..AppOptions::default() });
+    let (_, _, body) = send(&dev, req("GET", "/blog/boom", &[], ""));
+    assert!(body.contains("database down"));
+    let (status, _, body) = send(&a, req("GET", "/nowhere", &[], ""));
+    assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    let (status, _, _) = send(&a, req("GET", "/blog/%E0%A4%A", &[], ""));
+    assert_eq!(status, 400);
+}
+
+#[test]
+fn endpoints_methods_and_bodies() {
+    let a = app(AppOptions::default());
+    let (status, _, body) = send(&a, req("GET", "/api/hello?name=Ada", &[], ""));
+    assert_eq!((status, body.as_str()), (200, "{\"hello\":\"Ada\"}"));
+    let (status, _, body) =
+        send(&a, req("POST", "/api/echo", &[("content-type", "application/json")], "{\"a\":[1,2.5]}"));
+    assert_eq!((status, body.as_str()), (200, "{\"a\":[1,2.5]}"));
+    let (status, _, body) = send(&a, req("POST", "/api/echo", &[("content-type", "application/json")], "{bad"));
+    assert_eq!(status, 400);
+    assert!(body.contains("Invalid JSON"));
+    let (status, h, _) = send(&a, req("DELETE", "/api/hello", &[], ""));
+    assert_eq!(status, 405);
+    assert_eq!(h["allow"], "GET");
+}
+
+#[test]
+fn forms_actions_and_csrf() {
+    let a = app(AppOptions::default());
+    let form = ("content-type", "application/x-www-form-urlencoded");
+    let (status, _, body) = send(&a, req("POST", "/form", &[HTML, form, ("origin", "http://site.test")], "x=1"));
+    assert_eq!(status, 200);
+    assert!(body.contains("form:true"));
+    let (status, _, _) = send(&a, req("POST", "/form", &[HTML, form, ("origin", "https://evil.test")], "x=1"));
+    assert_eq!(status, 403);
+    let (status, _, _) = send(&a, req("POST", "/api/echo", &[form, ("sec-fetch-site", "cross-site")], "x=1"));
+    assert_eq!(status, 403);
+    let trusted = app(AppOptions { trusted_origins: vec!["https://pay.test".into()], ..AppOptions::default() });
+    let (status, _, _) = send(&trusted, req("POST", "/form", &[HTML, form, ("origin", "https://pay.test")], "x=1"));
+    assert_eq!(status, 200);
+    let (status, h, _) = send(&a, req("POST", "/blog/hi", &[HTML, form], ""));
+    assert_eq!(status, 405);
+    assert_eq!(h["allow"], "GET, HEAD");
+}
+
+#[test]
+fn api_mode_from_options_or_env() {
+    let api = app(AppOptions { mode: Some(fyrqo::spec::Mode::Api), ..AppOptions::default() });
+    let (status, _, body) = send(&api, req("GET", "/blog/hi", &[HTML], ""));
+    assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
+    assert_eq!(send(&api, req("GET", "/api/hello", &[], "")).0, 200);
+    let a = app(AppOptions::default());
+    let (status, _, _) = send_on(&a, req("GET", "/blog/hi", &[HTML], ""), platform(&[("FYRQO_MODE", "api")]));
+    assert_eq!(status, 404);
+    let (status, _, _) = send_on(&api, req("GET", "/blog/hi", &[HTML], ""), platform(&[("FYRQO_MODE", "app")]));
+    assert_eq!(status, 200);
+}
+
+#[test]
+fn cors_preflight_and_headers() {
+    let cors = serde_json::from_str(r#"{"origins":["https://app.test"],"credentials":true,"exposeHeaders":["x-id"]}"#)
+        .unwrap();
+    let a = app(AppOptions { cors: Some(cors), ..AppOptions::default() });
+    let pre = [
+        ("origin", "https://app.test"),
+        ("access-control-request-method", "POST"),
+        ("access-control-request-headers", "content-type"),
+    ];
+    let (status, h, _) = send(&a, req("OPTIONS", "/api/echo", &pre, ""));
+    assert_eq!(status, 204);
+    assert_eq!(h["access-control-allow-origin"], "https://app.test");
+    assert_eq!(h["access-control-allow-methods"], "GET, HEAD, POST, PUT, PATCH, DELETE");
+    assert_eq!(h["access-control-allow-headers"], "content-type");
+    assert_eq!(h["access-control-allow-credentials"], "true");
+    assert_eq!(h["access-control-max-age"], "600");
+    let (status, _, _) = send(
+        &a,
+        req("OPTIONS", "/api/echo", &[("origin", "https://evil.test"), ("access-control-request-method", "POST")], ""),
+    );
+    assert_eq!(status, 403);
+    let (_, h, _) = send(&a, req("GET", "/api/hello", &[("origin", "https://app.test")], ""));
+    assert_eq!(h["access-control-allow-origin"], "https://app.test");
+    assert_eq!(h["access-control-expose-headers"], "x-id");
+    assert_eq!(h["vary"], "origin");
+    let (_, h, _) = send(&a, req("GET", "/api/hello", &[("origin", "https://evil.test")], ""));
+    assert!(!h.contains_key("access-control-allow-origin"));
+    let bad = serde_json::from_str(r#"{"origins":["*"],"credentials":true}"#).unwrap();
+    assert!(App::builder().options(AppOptions { cors: Some(bad), ..AppOptions::default() }).build().is_err());
+}
+
+#[test]
+fn hooks_see_every_request_and_can_short_circuit() {
+    let mut r = Route::new("/");
+    r.page = Some(page(|_| "home".into()));
+    let a = App::builder()
+        .route(r)
+        .hooks(Arc::new(|ctx, next| {
+            Box::pin(async move {
+                if ctx.header("authorization").is_none() && ctx.url.pathname == "/private" {
+                    return Err(fyrqo::redirect("/login", 303));
+                }
+                ctx.set_header("set-cookie", "seen=1");
+                let mut res = next.resolve(ctx).await;
+                res.headers_mut().insert("x-frame-options", "DENY".parse().unwrap());
+                Ok(res)
+            })
+        }))
+        .build()
+        .unwrap();
+    let (status, h, _) = send(&a, req("GET", "/", &[HTML], ""));
+    assert_eq!(status, 200);
+    assert_eq!(h["x-frame-options"], "DENY");
+    assert_eq!(h["set-cookie"], "seen=1");
+    let (status, h, _) = send(&a, req("GET", "/private", &[HTML], ""));
+    assert_eq!(status, 303);
+    assert_eq!(h["location"], "/login");
+}
+
+#[test]
+fn streaming_suspense_sends_the_shell_then_regions() {
+    let mut r = Route::new("/stream");
+    r.page = Some(PageModule::new(Arc::new(|r: fyrqo::Render, props: Value| {
+        Box::pin(async move {
+            let slow = props.get("data").get("slow");
+            let region = r
+                .suspense(
+                    move |r2| {
+                        Box::pin(async move { Ok(Value::html(format!("<p>{}</p>", esc(&r2.wait(slow).await?)))) })
+                    },
+                    |_| async { Ok(Value::html("<p>loading</p>")) },
+                )
+                .await?;
+            Ok(ssr(&["<h1>shell</h1>", ""], &[esc(&region)]))
+        })
+    })));
+    let (tx, rx) = futures_channel_like();
+    let a = App::builder()
+        .route(r)
+        .loader("/stream", move |_ctx| {
+            let rx = rx.clone();
+            async move {
+                Ok(HashMap::from([(
+                    "slow",
+                    fyrqo::defer(async move {
+                        rx.await;
+                        Ok("done")
+                    }),
+                )]))
+            }
+        })
+        .build()
+        .unwrap();
+    block_on(async {
+        let res = a.fetch(req("GET", "/stream", &[HTML], ""), platform(&[])).await;
+        assert_eq!(res.headers()["x-accel-buffering"], "no");
+        let mut body = res.into_body();
+        use http_body_util_like::next_chunk;
+        let first = next_chunk(&mut body).await.unwrap();
+        assert!(first.contains("<h1>shell</h1><fyrqo-suspense id=\"fq1\"><p>loading</p></fyrqo-suspense>"), "{first}");
+        assert!(first.contains(fyrqo::html::SWAP_SCRIPT));
+        tx();
+        let second = next_chunk(&mut body).await.unwrap();
+        assert_eq!(second, "<template data-fq=\"1\"><p>done</p></template><script>$fq(1)</script>");
+        assert_eq!(next_chunk(&mut body).await.unwrap(), "</body></html>");
+        assert!(next_chunk(&mut body).await.is_none());
+    });
+}
+
+/// A one-shot signal usable from the test thread.
+fn futures_channel_like() -> (impl FnOnce(), futures_util::future::Shared<fyrqo::BoxFuture<'static, ()>>) {
+    use futures_util::FutureExt;
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let rx = Arc::new(std::sync::Mutex::new(rx));
+    let fut: fyrqo::BoxFuture<'static, ()> =
+        Box::pin(futures_util::future::poll_fn(move |cx| match rx.lock().unwrap().try_recv() {
+            Ok(()) => std::task::Poll::Ready(()),
+            Err(_) => {
+                cx.waker().wake_by_ref();
+                std::task::Poll::Pending
+            }
+        }));
+    (move || tx.send(()).unwrap(), fut.shared())
+}
+
+mod http_body_util_like {
+    use fyrqo::Body;
+    use http_body::Body as _;
+    pub async fn next_chunk(body: &mut Body) -> Option<String> {
+        let frame = futures_util::future::poll_fn(|cx| std::pin::Pin::new(&mut *body).poll_frame(cx)).await?;
+        Some(String::from_utf8(frame.unwrap().into_data().unwrap().to_vec()).unwrap())
+    }
+}
+
+#[test]
+fn isr_caches_with_hit_and_miss() {
+    let mut r = Route::new("/news");
+    let mut p = page(|props| format!("n{}", props.get("data").to_js_string()));
+    p.revalidate = Some(60.0);
+    r.page = Some(p);
+    let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let c = counter.clone();
+    let a = App::builder()
+        .route(r)
+        .loader("/news", move |_| {
+            let n = c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { Ok(n) }
+        })
+        .build()
+        .unwrap();
+    let (s1, h1, b1) = send(&a, req("GET", "/news", &[HTML], ""));
+    let (s2, h2, b2) = send(&a, req("GET", "/news", &[HTML], ""));
+    assert_eq!((s1, s2), (200, 200));
+    assert_eq!(h1["x-fyrqo-cache"], "MISS");
+    assert_eq!(h2["x-fyrqo-cache"], "HIT");
+    assert_eq!(h2["cache-control"], "public, max-age=0, s-maxage=60, stale-while-revalidate=86400");
+    assert_eq!(b1, b2);
+    assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

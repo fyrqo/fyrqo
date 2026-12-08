@@ -1,0 +1,22 @@
+{
+  "bcrypt": { "crate": "bcrypt", "note": "hash(password, cost) / verify(password, hash)" },
+  "bcryptjs": { "crate": "bcrypt", "note": "hash(password, cost) / verify(password, hash)" },
+  "argon2": { "crate": "argon2", "note": "Argon2id password hashing" },
+  "uuid": { "crate": "uuid", "note": "Uuid::new_v4() / Uuid::now_v7()" },
+  "nanoid": { "crate": "nanoid", "note": "nanoid!()" },
+  "slugify": { "crate": "slug", "note": "slug::slugify(text)" },
+  "marked": { "crate": "pulldown-cmark", "note": "Markdown to HTML" },
+  "markdown-it": { "crate": "pulldown-cmark", "note": "Markdown to HTML" },
+  "sanitize-html": { "crate": "ammonia", "note": "HTML sanitizing" },
+  "jsonwebtoken": { "crate": "jsonwebtoken", "note": "encode / decode JWTs" },
+  "jose": { "crate": "jsonwebtoken", "note": "encode / decode JWTs" },
+  "zod": { "builtin": "fyrqo/schema", "note": "s.* schemas work on both runtimes" },
+  "date-fns": { "builtin": "fyrqo/fmt", "note": "date/number/plural formatting on both runtimes" },
+  "dayjs": { "builtin": "fyrqo/fmt", "note": "date/number/plural formatting on both runtimes" },
+  "better-sqlite3": { "builtin": "ctx.db", "note": "data: { db: { driver: 'sqlite', path } }" },
+  "ioredis": { "builtin": "ctx.kv", "note": "data: { kv: { … } }" },
+  "sharp": { "crate": "image", "note": "image decoding, resizing and encoding" },
+  "papaparse": { "crate": "csv", "note": "CSV reading and writing" },
+  "yaml": { "crate": "serde_yaml_ng", "note": "YAML to and from serde types" },
+  "js-yaml": { "crate": "serde_yaml_ng", "note": "YAML to and from serde types" }
+}

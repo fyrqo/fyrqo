@@ -1,0 +1,241 @@
+import { afterEach, expect, test } from 'bun:test'
+import { s } from '@fyrqo/openapi'
+import { serveBun } from '@fyrqo/serve/bun'
+import { serveNode } from '@fyrqo/serve/node'
+import {
+  type ChannelModule,
+  type Conn,
+  channel,
+  connect,
+  resetChannels,
+  serveChannel,
+} from '../src/index.ts'
+
+const contract = channel({
+  client: { send: s.object({ text: s.string().min(1) }) },
+  server: {
+    message: s.object({ from: s.string(), text: s.string() }),
+    presence: s.array(s.unknown()),
+  },
+  rpc: { echo: { input: s.object({ n: s.integer() }), output: s.integer() } },
+})
+
+const mod: ChannelModule = {
+  contract,
+  async join(conn: Conn) {
+    if (conn.url.searchParams.get('deny'))
+      throw Object.assign(new Error('nope'), { status: 401, message: 'nope' })
+    conn.set({ id: conn.id })
+    conn.join('room')
+    conn.to('room').emit('presence', conn.presence('room'))
+  },
+  async send(conn: Conn, msg: { text: string }) {
+    conn.to('room').emit('message', { from: conn.id, text: msg.text })
+  },
+  async echo(_conn: Conn, input: { n: number }) {
+    return input.n * 2
+  },
+}
+
+const defaults = {
+  heartbeat: 60_000,
+  maxMessageBytes: 1024,
+  transports: ['websocket', 'sse'] as const,
+}
+
+const handler = async (
+  request: Request,
+  platform?: { upgradeWebSocket?: never },
+): Promise<Response> =>
+  serveChannel({
+    name: 'chat',
+    mod,
+    request,
+    url: new URL(request.url),
+    locals: {},
+    upgrade: platform?.upgradeWebSocket,
+    defaults,
+  })
+
+afterEach(() => resetChannels())
+
+function sseReader(res: Response): (count: number) => Promise<Record<string, unknown>[]> {
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+  const dec = new TextDecoder()
+  let buf = ''
+  return async (count) => {
+    const out: Record<string, unknown>[] = []
+    while (out.length < count) {
+      for (let i = buf.indexOf('\n\n'); i >= 0 && out.length < count; i = buf.indexOf('\n\n')) {
+        const chunk = buf.slice(0, i)
+        buf = buf.slice(i + 2)
+        if (chunk.startsWith('data: ')) out.push(JSON.parse(chunk.slice(6)))
+      }
+      if (out.length >= count) break
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += dec.decode(value)
+    }
+    return out
+  }
+}
+
+test('SSE + POST: hello, presence, events, RPC, validation errors', async () => {
+  const res = await handler(new Request('http://x/_fyrqo/ch/chat'))
+  expect(res.headers.get('content-type')).toBe('text/event-stream')
+  const sseFrames = sseReader(res)
+  const [hello, presence] = await sseFrames(2)
+  const id = (hello as { id: string }).id
+  expect(hello).toEqual({ t: 'hello', id })
+  expect(presence).toEqual({ t: 'emit', e: 'presence', d: [{ id }] })
+  const post = (body: string) =>
+    handler(new Request(`http://x/_fyrqo/ch/chat?sid=${id}`, { method: 'POST', body }))
+  expect((await post('{"t":"emit","e":"send","d":{"text":"hi"}}')).status).toBe(204)
+  await post('{"t":"rpc","id":7,"m":"echo","d":{"n":21}}')
+  await post('{"t":"rpc","id":8,"m":"echo","d":{"n":"x"}}')
+  await post('{"t":"emit","e":"nope"}')
+  await post('garbage')
+  await post('{"t":"ping"}')
+  const frames = await sseFrames(6)
+  expect(frames).toEqual([
+    { t: 'emit', e: 'message', d: { from: id, text: 'hi' } },
+    { t: 'rpc', id: 7, d: 42 },
+    {
+      t: 'error',
+      id: 8,
+      problem: {
+        type: 'about:blank',
+        title: 'Bad Request',
+        status: 400,
+        detail: 'Invalid message',
+        errors: [{ path: '/n', message: 'Expected integer' }],
+      },
+    },
+    {
+      t: 'error',
+      problem: {
+        type: 'about:blank',
+        title: 'Not Found',
+        status: 404,
+        detail: 'Unknown event "nope"',
+      },
+    },
+    {
+      t: 'error',
+      problem: {
+        type: 'about:blank',
+        title: 'Bad Request',
+        status: 400,
+        detail: 'Invalid message',
+      },
+    },
+    { t: 'pong' },
+  ])
+  expect(
+    (await handler(new Request('http://x/_fyrqo/ch/chat?sid=bad', { method: 'POST', body: '' })))
+      .status,
+  ).toBe(404)
+  const refused = await handler(new Request('http://x/_fyrqo/ch/chat?deny=1'))
+  expect(refused.status).toBe(401)
+  expect(await refused.json()).toEqual({
+    type: 'about:blank',
+    title: 'Unauthorized',
+    status: 401,
+    detail: 'nope',
+  })
+})
+
+for (const host of ['bun', 'node'] as const) {
+  test(`WebSocket on ${host} with the typed client (rooms, presence, RPC)`, async () => {
+    const running =
+      host === 'bun'
+        ? serveBun((r: Request, p: unknown) => handler(r, p as never), {
+            port: 0,
+            host: '127.0.0.1',
+            shutdown: { signals: false },
+          })
+        : await serveNode((r: Request, p: unknown) => handler(r, p as never), {
+            port: 0,
+            host: '127.0.0.1',
+            shutdown: { signals: false },
+          })
+    try {
+      const base = running.url.origin
+      const a = connect<typeof contract>('chat', {
+        baseUrl: base,
+        transport: 'websocket',
+        reconnect: false,
+      })
+      const b = connect<typeof contract>('chat', {
+        baseUrl: base,
+        transport: 'websocket',
+        reconnect: false,
+      })
+      const got: unknown[] = []
+      b.on('message', (m) => got.push(m))
+      await new Promise<void>((r) => {
+        const check = () => (a.state === 'open' && b.state === 'open' ? r() : setTimeout(check, 10))
+        check()
+      })
+      expect(a.transport).toBe('websocket')
+      expect(await a.rpc.echo({ n: 5 })).toBe(10)
+      await expect(a.call('echo', { n: 1.5 })).rejects.toThrow('Invalid message')
+      a.emit('send', { text: 'hello' })
+      await new Promise((r) => setTimeout(r, 100))
+      expect(got).toEqual([{ from: a.id, text: 'hello' }])
+      a.close()
+      b.close()
+    } finally {
+      await running.stop()
+    }
+  })
+}
+
+test('SSE fallback in the client when WebSocket is unavailable', async () => {
+  const running = serveBun((r: Request) => handler(r), {
+    port: 0,
+    host: '127.0.0.1',
+    shutdown: { signals: false },
+  })
+  try {
+    const c = connect<typeof contract>('chat', { baseUrl: running.url.origin, reconnect: false })
+    await new Promise<void>((r) => {
+      const check = () => (c.state === 'open' ? r() : setTimeout(check, 10))
+      check()
+    })
+    expect(c.transport).toBe('sse')
+    expect(await c.rpc.echo({ n: 4 })).toBe(8)
+    c.close()
+  } finally {
+    await running.stop()
+  }
+})
+
+test('an IPC transport carries frames in-process', async () => {
+  const { connect, setIpcTransport } = await import('../src/client.ts')
+  const sent: string[] = []
+  let deliver: (t: string) => void = () => {}
+  setIpcTransport({
+    async open(name, url, onFrame) {
+      expect(name).toBe('chat')
+      expect(url).toContain('/_fyrqo/ch/chat')
+      deliver = onFrame
+      // The server's hello can arrive before the open call resolves.
+      onFrame('{"t":"hello","id":"x1"}')
+      return { send: (t) => sent.push(t), close: () => {} }
+    },
+  })
+  try {
+    const c = connect<never>('chat', { baseUrl: 'fyrqo://localhost' })
+    const reply = c.call('history', { room: 'a' })
+    await Bun.sleep(0)
+    expect(c.transport).toBe('ipc')
+    expect(c.id).toBe('x1')
+    expect(sent).toEqual(['{"t":"rpc","id":1,"m":"history","d":{"room":"a"}}'])
+    deliver('{"t":"rpc","id":1,"d":[1,2]}')
+    expect(await reply).toEqual([1, 2])
+    c.close()
+  } finally {
+    setIpcTransport(null)
+  }
+})

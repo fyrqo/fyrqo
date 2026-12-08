@@ -1,0 +1,87 @@
+/**
+ * Desktop and mobile apps with Tauri 2.
+ *
+ * - TS runtime: the app is built as static files (adapter-static) into Tauri's `frontendDist`;
+ *   server routes, if any, run on a remote server you deploy separately.
+ * - Rust runtime (`backend: { runtime: 'rust' }`): the whole app (pages, loaders, API, realtime)
+ *   runs inside the app through `fyrqo-tauri`, on a custom `fyrqo://` scheme. Offline, no server.
+ *
+ * `fyrqo tauri init` scaffolds `src-tauri` to match; `fyrqo dev` is Tauri's `devUrl`.
+ */
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { join, relative } from 'node:path'
+import { staticAdapter } from '@fyrqo/adapter-static'
+
+export interface TauriOptions {
+  /** Output directory relative to `outDir`. Default `tauri`. */
+  dir?: string
+  /** The Tauri project. Default `src-tauri`. */
+  tauriDir?: string
+}
+
+interface Context {
+  root: string
+  outDir: string
+  clientDir: string
+  serverEntry: string
+  prerendered?: string[]
+  backend?: { runtime: 'ts' | 'rust' }
+  rust?: { binary: string; appRs?: string }
+  log: (message: string) => void
+}
+
+/** What the window loads before the Rust runtime takes over (it opens `fyrqo://localhost/`). */
+const PLACEHOLDER = '<!doctype html><meta charset="utf-8"><title>Loading…</title>\n'
+
+export function tauri(options: TauriOptions = {}): {
+  name: string
+  serverTarget: 'node'
+  runtimes: ['ts', 'rust']
+  build: (ctx: Context) => Promise<void>
+} {
+  return {
+    name: '@fyrqo/target-tauri',
+    serverTarget: 'node',
+    runtimes: ['ts', 'rust'],
+    async build(ctx) {
+      const dir = options.dir ?? 'tauri'
+      const out = join(ctx.outDir, dir)
+      const tauriDir = join(ctx.root, options.tauriDir ?? 'src-tauri')
+      if (ctx.backend?.runtime !== 'rust') {
+        await staticAdapter({ dir }).build(ctx)
+        ctx.log(
+          `tauri: frontendDist ${relative(ctx.root, out)} (static; server routes need a remote API)`,
+        )
+      } else {
+        if (!ctx.rust?.appRs || !existsSync(ctx.rust.appRs))
+          throw new Error(
+            '@fyrqo/target-tauri: the embedded app needs `fyrqo build --runtime rust`.',
+          )
+        rmSync(out, { recursive: true, force: true })
+        // Bundled as a Tauri resource: fyrqo/client (static files) + fyrqo/server/*.json.
+        const bundled = join(out, 'fyrqo')
+        cpSync(ctx.clientDir, join(bundled, 'client'), { recursive: true })
+        mkdirSync(join(bundled, 'server'), { recursive: true })
+        const server = join(ctx.outDir, 'server')
+        for (const f of readdirSync(server).filter((f) => f.endsWith('.json')))
+          copyFileSync(join(server, f), join(bundled, 'server', f))
+        mkdirSync(join(out, 'frontend'), { recursive: true })
+        writeFileSync(join(out, 'frontend', 'index.html'), PLACEHOLDER)
+        // src-tauri compiles the generated routes (`#[path] mod app;`).
+        copyFileSync(ctx.rust.appRs, join(out, 'app.rs'))
+        ctx.log(`tauri: embedded Rust app in ${relative(ctx.root, out)} (resources: fyrqo/)`)
+      }
+      if (!existsSync(tauriDir))
+        ctx.log('tauri: no src-tauri yet: run `fyrqo tauri init`, then `bunx tauri dev`')
+      else ctx.log('tauri: `bunx tauri build` (desktop), `bunx tauri android|ios build` (mobile)')
+    },
+  }
+}

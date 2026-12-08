@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 232 64" role="img" aria-label="Fyrqo">
+  <defs>
+    <linearGradient id="fyrqo-ember-wm" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A00"/>
+      <stop offset="0.5" stop-color="#FF6A00"/>
+      <stop offset="1" stop-color="#FF2D75"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#fyrqo-ember-wm)"/>
+  <path fill="#fff" fill-opacity="0.6" d="M27.7 33.7V12.7Q20.2 26.2 6.7 33.7ZM27.7 36.3V57.3Q20.2 43.8 6.7 36.3ZM30.3 36.3V57.3Q37.8 43.8 51.3 36.3Z"/>
+  <path fill="#fff" d="M34 30V9Q41.5 22.5 55 30Z"/>
+  <text x="78" y="45" fill="#FFFAF5" font-family="'Space Grotesk','Inter','Segoe UI',system-ui,sans-serif" font-size="40" font-weight="700" letter-spacing="-1.5">fyrqo</text>
+</svg>

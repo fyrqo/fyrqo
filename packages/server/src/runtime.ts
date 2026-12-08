@@ -1,0 +1,498 @@
+import { RENDER_TIMEOUT } from '@fyrqo/config/defaults'
+/**
+ * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
+ * the per-render context can live in a module variable for the duration of one render call.
+ */
+import {
+  isSignal,
+  isThenable,
+  runInScope,
+  type Scope,
+  SSR_HOOKS,
+  settled,
+  untrack,
+} from '@fyrqo/core'
+
+export { mergeProps } from '@fyrqo/core'
+
+/** Already-escaped HTML. */
+export class SSRNode {
+  readonly t: string
+  constructor(html: string) {
+    this.t = html
+  }
+  toString(): string {
+    return this.t
+  }
+}
+
+const ESC: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}
+
+/** Escapes text for HTML content and double-quoted attributes. */
+export function escapeHtml(s: string): string {
+  return /[&<>"']/.test(s) ? s.replace(/[&<>"']/g, (c) => ESC[c] as string) : s
+}
+
+function read(v: unknown): unknown {
+  while (typeof v === 'function' || isSignal(v)) {
+    v = typeof v === 'function' ? (v as () => unknown)() : (v as { value: unknown }).value
+  }
+  return v
+}
+
+/** Joins compiled template parts with already-rendered values. */
+export function ssr(strings: readonly string[], ...values: string[]): SSRNode {
+  let out = strings[0] as string
+  for (let i = 0; i < values.length; i++) out += (values[i] as string) + (strings[i + 1] as string)
+  return new SSRNode(out)
+}
+
+/** Renders any child value to escaped HTML. */
+export function esc(value: unknown): string {
+  const v = read(value)
+  if (v == null || typeof v === 'boolean') return ''
+  if (isThenable(v)) {
+    // An async component's result, or a promise placed in JSX: like <Await> without a fallback.
+    const s = settled(suspend(v))
+    if (s.status === 'fulfilled') return esc(s.value)
+    if (s.status === 'rejected') throw s.error
+    return ''
+  }
+  if (v instanceof SSRNode) return v.t
+  if (Array.isArray(v)) {
+    let out = ''
+    for (const item of v) out += esc(item)
+    return out
+  }
+  return escapeHtml(String(v))
+}
+
+/** Renders a value as raw HTML (for `innerHTML`). */
+export function raw(value: unknown): string {
+  const v = read(value)
+  return v == null ? '' : String(v)
+}
+
+const kebab = (key: string): string =>
+  key.startsWith('--') ? key : key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
+
+/** Renders one attribute, including its leading space, or nothing. */
+export function ssrAttr(name: string, value: unknown): string {
+  let v = read(value)
+  if (name === 'className') name = 'class'
+  if (name === 'class' && v && typeof v === 'object') {
+    v = Array.isArray(v)
+      ? v.filter(Boolean).join(' ')
+      : Object.keys(v)
+          .filter((k) => (v as Record<string, unknown>)[k])
+          .join(' ')
+  } else if (name === 'style' && v && typeof v === 'object') {
+    const style = v as Record<string, unknown>
+    v = Object.keys(style)
+      .filter((k) => style[k] != null && style[k] !== false)
+      .map((k) => `${kebab(k)}:${style[k]}`)
+      .join(';')
+  }
+  if (v == null || v === false) return ''
+  if (v === true) return ` ${name}`
+  return ` ${name}="${escapeHtml(String(v))}"`
+}
+
+/** Renders a props object as attributes, skipping events, refs and children. */
+export function ssrSpread(props: Record<string, unknown>): string {
+  let out = ''
+  for (const key of Object.keys(props)) {
+    if (key === 'children' || key === 'ref' || key.startsWith('client:') || /^on[A-Z]/.test(key))
+      continue
+    out += ssrAttr(key === 'htmlFor' ? 'for' : key, props[key])
+  }
+  return out
+}
+
+/** Calls a component without tracking. */
+export function c<P>(component: (props: P) => unknown, props: P): unknown {
+  const r = state
+  if (!r) return untrack(() => component(props))
+  // Each call gets a key from its place in the tree, the same in every render pass, so an
+  // async component is called once: later passes reuse its promise.
+  const key = `${path}.${counter++}`
+  const saved = [path, counter] as const
+  path = key
+  counter = 0
+  try {
+    const cached = r.calls.get(key)
+    if (cached) return cached
+    const result = untrack(() => component(props))
+    if (isThenable(result)) r.calls.set(key, result)
+    return result
+  } finally {
+    ;[path, counter] = saved
+  }
+}
+
+export type IslandStrategy = 'load' | 'idle' | 'visible' | 'interaction'
+
+export interface IslandUse {
+  id: string
+  url: string
+  strategy: IslandStrategy
+}
+
+export interface RenderContext {
+  /** Maps island module ids to client chunk URLs. */
+  resolveIsland: (id: string) => string | undefined
+  /** Islands rendered so far, in order. */
+  islands: IslandUse[]
+  dev: boolean
+  /** Per-request scope; stores keep their server instances here. Created if omitted. */
+  scope?: Scope
+}
+
+/** Key under which stores register snapshot functions in a render scope. */
+export const STATE_KEY: symbol = Symbol.for('fyrqo.state')
+
+/** Collects `{ storeId: snapshot }` for stores used during a render. */
+export function collectState(scope: Scope): Record<string, unknown> | null {
+  const entries = scope.data.get(STATE_KEY) as Map<string, () => unknown> | undefined
+  if (!entries || entries.size === 0) return null
+  const out: Record<string, unknown> = {}
+  for (const [id, snapshot] of entries) out[id] = snapshot()
+  return out
+}
+
+let context: RenderContext | null = null
+let islandDepth = 0
+
+interface ContextStorage {
+  run<T>(store: RenderContext, fn: () => T): T
+  getStore(): RenderContext | undefined
+}
+
+/**
+ * Carries the render context across `await` inside async components, so islands they render
+ * still become interactive. Uses AsyncLocalStorage where the runtime has it (Bun, Node 22+,
+ * Deno, Cloudflare with nodejs_compat); elsewhere islands after an `await` stay static HTML.
+ */
+const storage: ContextStorage | null = (() => {
+  try {
+    const p = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process
+    const hooks = p?.getBuiltinModule?.('node:async_hooks') as
+      | { AsyncLocalStorage: new () => ContextStorage }
+      | undefined
+    return hooks ? new hooks.AsyncLocalStorage() : null
+  } catch {
+    return null
+  }
+})()
+
+/** Async renders in progress, to explain islands that lost their context. */
+let rendering = 0
+let warned = false
+
+/* ------------------------------------------------------------------ async rendering */
+
+/** A region (a Suspense boundary, or the whole page) and the promises it waits for. */
+interface Region {
+  pending: Set<PromiseLike<unknown>>
+}
+
+/** A Suspense region sent as its fallback, to be rendered again and streamed when ready. */
+interface Deferred {
+  id: number
+  render: () => unknown
+  path: string
+  counter: number
+  pending: Set<PromiseLike<unknown>>
+}
+
+interface RenderState {
+  /** Stream Suspense regions (true), or wait for everything (false). */
+  stream: boolean
+  deferred: Deferred[]
+  ids: number
+  /** Async component results by tree position. */
+  calls: Map<string, unknown>
+}
+
+let state: RenderState | null = null
+let region: Region | null = null
+let path = ''
+let counter = 0
+
+/**
+ * Returns the promise for this place in the tree: a promise created while rendering is new in
+ * every render pass, so the first pass's promise stands for it. Waits for it while pending.
+ */
+function suspend<T>(value: T): T {
+  if (!isThenable(value)) return value
+  let p = value as PromiseLike<unknown>
+  if (state) {
+    const key = `${path}.${counter++}`
+    const first = state.calls.get(key) as PromiseLike<unknown> | undefined
+    if (first) p = first
+    else state.calls.set(key, p)
+  }
+  if (settled(p).status === 'pending') region?.pending.add(p)
+  return p as T
+}
+
+function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
+  const r = state as RenderState
+  const outer = region
+  const own: Region = { pending: new Set() }
+  const start = { path, counter }
+  region = own
+  let html: string
+  try {
+    html = esc(render())
+  } finally {
+    region = outer
+  }
+  if (own.pending.size === 0) return new SSRNode(html)
+  if (!r.stream) {
+    // Not streaming: the page waits for this region's data like any other.
+    for (const p of own.pending) outer?.pending.add(p)
+    return new SSRNode(html)
+  }
+  const id = ++r.ids
+  r.deferred.push({ id, render, ...start, pending: own.pending })
+  return new SSRNode(`<fyrqo-suspense id="fq${id}">${esc(fallback())}</fyrqo-suspense>`)
+}
+
+/** One synchronous render pass with `ctx` active; returns the HTML and what it waited for. */
+function pass(
+  ctx: RenderContext,
+  r: RenderState | null,
+  fn: () => unknown,
+  at = { path: '', counter: 0 },
+): { html: string; pending: Set<PromiseLike<unknown>> } {
+  const saved = { context, state, region, path, counter, hooks: { ...SSR_HOOKS } }
+  const own: Region = { pending: new Set() }
+  context = ctx
+  state = r
+  region = own
+  path = at.path
+  counter = at.counter
+  islandDepth = 0
+  SSR_HOOKS.suspend = suspend
+  SSR_HOOKS.boundary = r ? boundary : undefined
+  ctx.scope ??= { data: new Map() }
+  try {
+    const scope = ctx.scope
+    const run = (): string => runInScope(scope, () => esc(untrack(fn)))
+    const html = storage ? storage.run(ctx, run) : run()
+    return { html, pending: own.pending }
+  } finally {
+    ;({ context, state, region, path, counter } = saved)
+    SSR_HOOKS.suspend = saved.hooks.suspend
+    SSR_HOOKS.boundary = saved.hooks.boundary
+  }
+}
+
+/** Renders `fn()` to an HTML string with `ctx` active. Pending promises render as nothing. */
+export function renderToString(fn: () => unknown, ctx: RenderContext): string {
+  return pass(ctx, null, fn).html
+}
+
+/** Thrown when data a page waits for takes longer than the render timeout. */
+export class RenderTimeoutError extends Error {}
+
+const settle = (pending: Set<PromiseLike<unknown>>, deadline: number): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new RenderTimeoutError('Timed out waiting for data while rendering')),
+      Math.max(0, deadline - Date.now()),
+    )
+    Promise.allSettled(pending).then(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+
+/** Renders again and again until nothing is pending. */
+async function complete(
+  ctx: RenderContext,
+  r: RenderState,
+  fn: () => unknown,
+  deadline: number,
+  at?: { path: string; counter: number },
+): Promise<string> {
+  rendering++
+  try {
+    return await completeLoop(ctx, r, fn, deadline, at)
+  } finally {
+    rendering--
+  }
+}
+
+async function completeLoop(
+  ctx: RenderContext,
+  r: RenderState,
+  fn: () => unknown,
+  deadline: number,
+  at?: { path: string; counter: number },
+): Promise<string> {
+  for (;;) {
+    const mark = r.deferred.length
+    const ids = r.ids
+    const { html, pending } = pass(ctx, r, fn, at)
+    if (pending.size === 0) return html
+    // Regions found in a pass we're about to redo would be found again.
+    r.deferred.length = mark
+    r.ids = ids
+    await settle(pending, deadline)
+  }
+}
+
+export interface RenderOptions {
+  /** Milliseconds to wait for data before giving up. Default 10 000. */
+  timeout?: number
+}
+
+/** Renders everything, waiting for all data: complete HTML (for prerendering and crawlers). */
+export function renderToStringAsync(
+  fn: () => unknown,
+  ctx: RenderContext,
+  options: RenderOptions = {},
+): Promise<string> {
+  const r: RenderState = { stream: false, deferred: [], ids: 0, calls: new Map() }
+  return complete(ctx, r, fn, Date.now() + (options.timeout ?? RENDER_TIMEOUT))
+}
+
+export interface RenderStream {
+  /** The page with each pending Suspense region showing its fallback. */
+  shell: string
+  /** True if regions follow in `chunks`. */
+  streaming: boolean
+  /** Each finished region as HTML that replaces its fallback, in the order they finish. */
+  chunks: AsyncGenerator<string>
+}
+
+/** Replaces a streamed region's fallback (inlined once per streamed page, ~120 bytes). */
+export const SWAP_SCRIPT =
+  '<script>$fq=i=>{const t=document.querySelector(\'template[data-fq="\'+i+\'"]\'),s=document.getElementById("fq"+i);t&&s&&s.replaceWith(t.content),t?.remove()}</script>'
+
+/**
+ * Renders the page shell (waiting only for data outside any Suspense region), then streams
+ * each region as its data arrives. Regions that miss the timeout keep their fallback.
+ */
+export async function renderToStream(
+  fn: () => unknown,
+  ctx: RenderContext,
+  options: RenderOptions = {},
+): Promise<RenderStream> {
+  const deadline = Date.now() + (options.timeout ?? RENDER_TIMEOUT)
+  const r: RenderState = { stream: true, deferred: [], ids: 0, calls: new Map() }
+  const shell = await complete(ctx, r, fn, deadline)
+  async function* chunks(): AsyncGenerator<string> {
+    const running = new Map<number, Promise<{ id: number; html: string | null }>>()
+    const start = (d: Deferred): void => {
+      const task = settle(d.pending, deadline)
+        .then(() => complete(ctx, r, d.render, deadline, d))
+        .then(
+          (html) => ({ id: d.id, html }),
+          (e) => {
+            console.error(`[fyrqo] streamed region ${d.id} failed:`, e)
+            return { id: d.id, html: null }
+          },
+        )
+      running.set(d.id, task)
+    }
+    let next = 0
+    const startNew = (): void => {
+      while (next < r.deferred.length) start(r.deferred[next++] as Deferred)
+    }
+    startNew()
+    while (running.size > 0) {
+      const done = await Promise.race(running.values())
+      running.delete(done.id)
+      // A finished region may contain regions of its own: they stream too.
+      startNew()
+      if (done.html !== null)
+        yield `<template data-fq="${done.id}">${done.html}</template><script>$fq(${done.id})</script>`
+    }
+  }
+  return { shell, streaming: r.deferred.length > 0, chunks: chunks() }
+}
+
+function serializeProps(props: Record<string, unknown>, dev: boolean, name: string): string {
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(props)) {
+    if (key.startsWith('client:')) continue
+    let v = props[key]
+    if (isSignal(v)) v = v.value
+    if (key === 'children' || typeof v === 'function') {
+      if (dev)
+        console.warn(
+          `[fyrqo] island <${name}> prop "${key}" is not serializable and is dropped on the client`,
+        )
+      continue
+    }
+    if (dev && (v instanceof Map || v instanceof Set))
+      console.warn(
+        `[fyrqo] island <${name}> prop "${key}" is a ${v.constructor.name}: it arrives as {} on the client. Pass an array or a plain object.`,
+      )
+    out[key] = v
+  }
+  try {
+    return JSON.stringify(out)
+  } catch (e) {
+    throw new Error(
+      `[fyrqo] island <${name}>: its props must be JSON values to reach the browser (${e instanceof Error ? e.message : String(e)}). Pass strings, numbers, booleans, null, arrays and plain objects; convert BigInt, Map, Set and class instances, and break circular references.`,
+    )
+  }
+}
+
+/**
+ * Wraps a component the compiler marked as needing client JS. On the server it renders the
+ * component's HTML inside `<fyrqo-island>` with everything the loader needs to bring it to life.
+ */
+export function island<P extends object>(
+  id: string,
+  name: string,
+  component: (props: P) => unknown,
+): (props: P) => unknown {
+  return (props: P) => {
+    const ctx = context ?? storage?.getStore() ?? null
+    if (!ctx && rendering > 0 && !warned) {
+      warned = true
+      console.warn(
+        `[fyrqo] island <${name}> rendered after an \`await\` in an async component without AsyncLocalStorage: it stays static HTML. Render it outside the async component, or pass it the data through <Await>.`,
+      )
+    }
+    const url = ctx?.resolveIsland(id)
+    if (!ctx || !url || islandDepth > 0) {
+      if (ctx && !url && ctx.dev) console.warn(`[fyrqo] no client chunk for island ${id}#${name}`)
+      return component(props)
+    }
+    const record = props as Record<string, unknown>
+    let strategy: IslandStrategy = 'visible'
+    for (const key of Object.keys(record)) {
+      if (key.startsWith('client:') && record[key]) strategy = key.slice(7) as IslandStrategy
+    }
+    // A client-only page: the server sends its fallback, the browser renders it right away.
+    const only = record['client:only']
+    if (only) strategy = 'load'
+    islandDepth++
+    let html: string
+    try {
+      html = only ? (typeof only === 'function' ? esc(only()) : '') : esc(component(props))
+    } finally {
+      islandDepth--
+    }
+    ctx.islands.push({ id, url, strategy })
+    const data = escapeHtml(
+      serializeProps(only ? { ...record, url: undefined } : record, ctx.dev, name),
+    )
+    const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}`
+    return new SSRNode(
+      `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="${data}"${s}>${html}</fyrqo-island>`,
+    )
+  }
+}

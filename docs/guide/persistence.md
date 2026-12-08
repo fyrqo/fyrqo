@@ -1,0 +1,165 @@
+---
+title: Persistence & sync
+description: Persist stores to localStorage, sessionStorage or IndexedDB with versioned migrations, and keep every open tab in sync.
+section: State
+order: 2
+---
+
+# Persistence & sync
+
+Persistence is **off unless you ask for it**. A store without `persist` lives only in memory, and nothing is written to the visitor's browser. You choose, per store:
+
+- **whether** to save at all (`persist`), and **when** it's allowed (`enabled`, for cookie consent)
+- **where** (`storage`: local, session, IndexedDB, memory, or your own driver)
+- **what** (`pick` / `omit` fields)
+- **how** (`key`, `version` + `migrate`, `sync` across tabs, `debounce`)
+
+Add `persist` to a store and it survives reloads:
+
+```ts
+export const prefsStore = defineStore(
+  'prefs',
+  () => ({ mode: signal<'light' | 'dark' | 'system'>('system'), fontSize: signal(16) }),
+  { persist: true }, // localStorage, key "fyrqo:prefs", synced across tabs
+)
+```
+
+## Options
+
+```ts
+export const cartStore = defineStore('cart', setup, {
+  persist: {
+    storage: 'indexeddb',     // 'local' (default) | 'session' | 'indexeddb' | 'memory' | custom driver
+    key: 'shop:cart',         // default `fyrqo:<id>`
+    version: 2,               // stored with the data
+    migrate: (data, from) => (from < 2 ? { items: upgrade(data.items) } : data),
+    pick: ['items'],          // or omit: ['draft']
+    sync: true,               // other tabs update live (default true)
+    debounce: 150,            // coalesce bursts of writes (ms)
+    enabled: () => consent.value.preferences, // only save with consent (default true)
+  },
+})
+```
+
+| Storage | Best for |
+| --- | --- |
+| `local` | Small preferences. Synchronous, so the data is there before the first paint after hydration |
+| `session` | Per-tab state that survives reloads |
+| `indexeddb` | Larger data (carts, drafts, offline caches). Async: wait for `$ready` or check `$hydrated` |
+| `memory` | Tests and SSR |
+
+If storage is unavailable (private mode, quota exceeded, blocked cookies), Fyrqo falls back to memory and keeps working. Storage errors never throw into your components.
+
+## Which fields are saved
+
+By default every **writable signal** the store returns is saved. Computed values, functions and plain values never are. Narrow it down with `pick` (only these) or `omit` (all but these):
+
+```ts
+defineStore('editor', () => ({
+  text: signal(''),
+  fontSize: signal(16),
+  selection: signal<Range | null>(null), // not worth saving
+  wordCount: computed(() => /* ... */ 0), // never saved: derived
+}), { persist: { omit: ['selection'] } })
+```
+
+Data loaded from storage is filtered the same way, so an old or tampered entry can't set fields you didn't list.
+
+## Consent
+
+Laws like the GDPR and ePrivacy may require consent before you store non-essential data on a visitor's device. Pass `enabled` (a boolean, or a function that's re-checked whenever the signals it reads change):
+
+```ts
+import { persisted, defineStore } from 'fyrqo/store'
+
+// The consent choice itself is essential, so it may be saved.
+export const consent = persisted('consent', { preferences: false })
+
+export const prefsStore = defineStore('prefs', setup, {
+  persist: { enabled: () => consent.value.preferences },
+})
+```
+
+- While `enabled` is false, **nothing is read or written**: the store works in memory only.
+- When it turns true, data saved earlier (if any) is **restored first**, then changes are saved.
+- When it turns false again, the saved copy is **removed**.
+
+## Loading state
+
+IndexedDB is asynchronous. Use `$hydrated` to avoid flashing an empty state:
+
+```tsx
+const cart = useStore(cartStore)
+return (
+  <Show when={cart.$hydrated.value} fallback={<p class="skeleton">Loading cart…</p>}>
+    <CartList />
+  </Show>
+)
+```
+
+## Cross-tab sync
+
+With `sync` (on by default), every write is broadcast over a `BroadcastChannel` named after the storage key. Other tabs apply it in one batch and **don't write it back**, so there are no loops. Turn it off with `sync: false`.
+
+Try it: open the [showcase](/showcase) in two tabs and add something to the cart.
+
+## Migrations
+
+Persisted data is stored as `{ v: version, d: data }`. When the stored version is lower than the store's, `migrate(data, fromVersion)` runs before the data is applied, and the upgraded data is saved again on the next write. Fields that are no longer signals are ignored.
+
+## Custom drivers
+
+Any `{ get, set, remove }` object works, sync or async:
+
+```ts
+import type { StorageDriver } from 'fyrqo/store'
+
+const remote: StorageDriver = {
+  get: (key) => fetch(`/api/kv/${key}`).then((r) => (r.ok ? r.json() : undefined)),
+  set: (key, value) => void fetch(`/api/kv/${key}`, { method: 'PUT', body: JSON.stringify(value) }),
+  remove: (key) => void fetch(`/api/kv/${key}`, { method: 'DELETE' }),
+}
+
+defineStore('settings', setup, { persist: { storage: remote } })
+```
+
+## One-off values: `persisted`
+
+For a single value, skip the store:
+
+```ts
+import { persisted } from 'fyrqo/store'
+
+const dismissed = persisted('banner-dismissed', false)
+dismissed.value = true // saved and synced
+
+// Same options as a store's `persist` (except key/pick/omit):
+const draft = persisted('draft', '', { storage: 'session', debounce: 300, enabled: () => consent.value.preferences })
+```
+
+## URL state: `searchParam`
+
+A string signal mirrored to the query string, for filters, tabs and search boxes that should survive a refresh and be shareable:
+
+```ts
+import { searchParam } from 'fyrqo/store'
+
+const filter = searchParam('filter', 'all') // ?filter=done
+```
+
+It updates with `history.replaceState`, and follows back/forward navigation.
+
+## Async data: `resource`
+
+```ts
+import { resource } from 'fyrqo/store'
+
+const releases = resource(() => fetch('/api/releases').then((r) => r.json()), {
+  cacheKey: 'releases', // show the last result instantly, then revalidate
+})
+
+releases.loading.value // boolean
+releases.data.value    // T | undefined
+releases.error.value   // unknown
+await releases.refetch()
+```

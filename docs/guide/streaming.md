@@ -1,0 +1,109 @@
+---
+title: Streaming & Suspense
+description: Send the page at once and stream slow data in when it arrives, with defer, Await, Suspense, async components and +loading.
+section: Data & server
+order: 4
+---
+
+# Streaming & Suspense
+
+Some data is slow: a report, recommendations, a third-party API. You don't have to make the whole page wait for it. Fyrqo sends everything that's ready in the **first bytes**, shows a fallback where slow data goes, and **streams** each finished part into place over the same response.
+
+Pages that don't wait for anything are unaffected: they're still sent whole, as plain HTML.
+
+## Defer slow loader data
+
+Return a value wrapped in `defer()` from a loader, and the page renders without waiting for it. Show it with `<Await>`:
+
+```tsx
+// src/routes/dashboard/+page.tsx
+import { Await, Suspense } from 'fyrqo'
+import { defer, type RequestContext } from 'fyrqo/server'
+
+export async function loader(ctx: RequestContext) {
+  return {
+    user: await getUser(ctx), // awaited: part of the first bytes
+    stats: defer(getStats(ctx)), // streamed when ready
+  }
+}
+
+export default function Dashboard(props: { data: Awaited<ReturnType<typeof loader>> }) {
+  return (
+    <>
+      <h1>Hello, {props.data.user.name}</h1>
+      <Suspense fallback={<p class="sk">Loading stats…</p>}>
+        <Await value={props.data.stats}>
+          {(stats) => <StatsTable rows={stats} />}
+        </Await>
+      </Suspense>
+    </>
+  )
+}
+```
+
+What the browser gets:
+
+1. **Right away:** the layout, the heading and "Loading stats…". The browser paints it, and islands in it become interactive.
+2. **When `getStats` resolves:** the table, which replaces the fallback in place.
+
+Start slow work without `await` and pass the promise to `defer`, so several requests run at the same time.
+
+## `<Suspense>` and `<Await>`
+
+- `<Suspense fallback>` marks a region that can wait. Everything inside that's waiting shows the one fallback, and the region streams in once **all** of it is ready.
+- `<Await value fallback>` with a `fallback` is its own region. Without one, it uses the nearest `<Suspense>`.
+- Regions stream **in the order they finish**, not the order on the page. Regions can be nested: an outer region streams with the inner region's fallback, and the inner one follows.
+- Without any `<Suspense>` (or `fallback`), the page waits for the data before sending anything, like a normal `await`.
+
+## Async components
+
+On the server, a component can be `async`. It fetches its own data and returns markup:
+
+```tsx
+async function Forecast(props: { city: string }) {
+  const weather = await getWeather(props.city)
+  return <p>{props.city}: {weather.temp}°C</p>
+}
+```
+
+Put it inside a `<Suspense>` to stream it; otherwise the page waits for it. Each async component is called **once** per request, however the page renders.
+
+Islands inside an async component still become interactive on runtimes with `AsyncLocalStorage`: Bun, Node 22+, Deno, and Cloudflare with `nodejs_compat`. Where it's missing, an island rendered after an `await` stays static HTML and Fyrqo logs a warning. Render the island outside the async component, or pass it data from an `<Await>`. Async components run on the server only. In islands, use `<Await>` or `resource()`.
+
+## Pages that wait: `+loading.tsx`
+
+A route with a [`+loading.tsx`](/docs/loading-states) streams automatically. If its page waits for data, the layouts and the loading page are sent first, and the page follows. A page with nothing to wait for is sent whole, and the loading page is never shown.
+
+## Errors
+
+If a promise rejects:
+
+- `<Await error={(e) => …}>` shows that instead.
+- Otherwise the error goes to the nearest [`<ErrorBoundary>`](/docs/error-handling).
+- If nothing catches it, the region keeps its fallback and the error is logged on the server. The response status was already sent, so a region can't turn the page into a 500.
+
+Errors outside any region behave as usual: the `+error` page, with the right status.
+
+## Timeouts
+
+Data gets 10 seconds by default. Change it with `renderTimeout` (milliseconds) in your config's `app`:
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ app: { renderTimeout: 5000 } })
+```
+
+Past the timeout, a region keeps its fallback. Data outside any region fails the page with **504**.
+
+## Where streaming happens
+
+| Where | What you get |
+| --- | --- |
+| Bun, Node, Deno, Cloudflare, Vercel, Netlify | Streamed, and compressed chunk by chunk. |
+| AWS Lambda (buffered mode) | The complete page in one response (same HTML, no streaming). |
+| Static sites and prerendered pages | Complete HTML: the build waits for every region. |
+| Client navigation | The router reads the whole response, with the progress bar, then shows it. |
+
+Streamed regions are put in place by a tiny inline script, about 140 bytes, added only to pages that stream. Without JavaScript, readers see the fallbacks, so don't defer content that matters to search engines. Prerendered and static pages are always complete.
+
+If you run behind nginx or another proxy, Fyrqo sets `X-Accel-Buffering: no` so the proxy doesn't hold the stream back.

@@ -1,0 +1,6 @@
+# Default owners. Replace with team handles as the maintainer team grows.
+* @fyrqo/core
+/packages/core/ @fyrqo/core
+/packages/compiler/ @fyrqo/core
+/packages/dom/ @fyrqo/core
+/brand/ @fyrqo/core

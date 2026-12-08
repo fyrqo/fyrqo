@@ -1,0 +1,40 @@
+[package]
+name = "fyrqo-server"
+description = "Fyrqo Server for Rust: runs a Fyrqo app (or any fetch handler) natively with static files, compression, limits, proxy support, health checks, logs and graceful shutdown."
+keywords = ["web", "server", "http", "fyrqo", "hyper"]
+categories = ["web-programming::http-server"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+fyrqo.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex-lite.workspace = true
+tokio.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tokio-tungstenite.workspace = true
+http-body-util.workspace = true
+brotli.workspace = true
+flate2.workspace = true
+tokio-util.workspace = true
+tower-service.workspace = true
+uuid.workspace = true
+rusqlite = { workspace = true, optional = true }
+
+[features]
+default = ["sqlite"]
+## SQLite drivers for `ctx.db` and `ctx.kv` (`data: { db: { driver: 'sqlite' } }`).
+sqlite = ["dep:rusqlite"]
+
+[dev-dependencies]

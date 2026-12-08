@@ -1,0 +1,10 @@
+{
+  "client": [{ "t": "emit", "e": "send", "d": { "text": "hi" } }, { "t": "rpc", "id": 1, "m": "history", "d": {} }, { "t": "ping" }],
+  "server": [
+    { "t": "hello", "id": "c1" },
+    { "t": "emit", "e": "message", "d": null },
+    { "t": "rpc", "id": 1, "d": [] },
+    { "t": "error", "id": 1, "problem": { "type": "about:blank", "title": "Bad Request", "status": 400, "errors": [{ "path": "/text", "message": "Required" }] } },
+    { "t": "pong" }
+  ]
+}

@@ -1,0 +1,21 @@
+name: Standards
+
+# Monthly: fails when a newer version of a standard Fyrqo targets is published
+# (OpenAPI, JSON Schema, WinterTC Ecma-429, AsyncAPI). See scripts/standards.ts.
+on:
+  schedule:
+    - cron: "0 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun scripts/standards.ts --latest

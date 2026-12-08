@@ -1,0 +1,312 @@
+[
+  {
+    "call": "number",
+    "args": [
+      0
+    ],
+    "out": "0"
+  },
+  {
+    "call": "number",
+    "args": [
+      7
+    ],
+    "out": "7"
+  },
+  {
+    "call": "number",
+    "args": [
+      999
+    ],
+    "out": "999"
+  },
+  {
+    "call": "number",
+    "args": [
+      1000
+    ],
+    "out": "1,000"
+  },
+  {
+    "call": "number",
+    "args": [
+      1234567.891
+    ],
+    "out": "1,234,567.891"
+  },
+  {
+    "call": "number",
+    "args": [
+      -9876543.21
+    ],
+    "out": "-9,876,543.21"
+  },
+  {
+    "call": "number",
+    "args": [
+      1234.5,
+      {
+        "decimals": 2
+      }
+    ],
+    "out": "1,234.50"
+  },
+  {
+    "call": "number",
+    "args": [
+      1234.565,
+      {
+        "decimals": 2
+      }
+    ],
+    "out": "1,234.57"
+  },
+  {
+    "call": "number",
+    "args": [
+      0.5,
+      {
+        "decimals": 0
+      }
+    ],
+    "out": "1"
+  },
+  {
+    "call": "number",
+    "args": [
+      1e+21
+    ],
+    "out": "1e+21"
+  },
+  {
+    "call": "number",
+    "args": [
+      1234567,
+      {
+        "separator": " ",
+        "point": ","
+      }
+    ],
+    "out": "1 234 567"
+  },
+  {
+    "call": "number",
+    "args": [
+      1234.5,
+      {
+        "decimals": 1,
+        "separator": ".",
+        "point": ","
+      }
+    ],
+    "out": "1.234,5"
+  },
+  {
+    "call": "number",
+    "args": [
+      0.30000000000000004
+    ],
+    "out": "0.30000000000000004"
+  },
+  {
+    "call": "plural",
+    "args": [
+      0,
+      "post"
+    ],
+    "out": "0 posts"
+  },
+  {
+    "call": "plural",
+    "args": [
+      1,
+      "post"
+    ],
+    "out": "1 post"
+  },
+  {
+    "call": "plural",
+    "args": [
+      2,
+      "post"
+    ],
+    "out": "2 posts"
+  },
+  {
+    "call": "plural",
+    "args": [
+      1500,
+      "visit"
+    ],
+    "out": "1,500 visits"
+  },
+  {
+    "call": "plural",
+    "args": [
+      3,
+      "child",
+      "children"
+    ],
+    "out": "3 children"
+  },
+  {
+    "call": "toTime",
+    "args": [
+      "2026-12-08"
+    ],
+    "out": 1796688000000
+  },
+  {
+    "call": "toTime",
+    "args": [
+      "2026-12-08T10:30:00Z"
+    ],
+    "out": 1796725800000
+  },
+  {
+    "call": "toTime",
+    "args": [
+      "2026-12-08T10:30:00.5Z"
+    ],
+    "out": 1796725800500
+  },
+  {
+    "call": "toTime",
+    "args": [
+      "2026-12-08T10:30+02:00"
+    ],
+    "out": 1796718600000
+  },
+  {
+    "call": "toTime",
+    "args": [
+      "2026-12-08T10:30:15.123456-05:30"
+    ],
+    "out": 1796745615123
+  },
+  {
+    "call": "toTime",
+    "args": [
+      "2026-02-31"
+    ],
+    "out": 1772496000000
+  },
+  {
+    "call": "toTime",
+    "args": [
+      "not a date"
+    ],
+    "out": "NaN"
+  },
+  {
+    "call": "date",
+    "args": [
+      "2026-12-08"
+    ],
+    "out": "2026-12-08"
+  },
+  {
+    "call": "date",
+    "args": [
+      "2026-12-08T10:30:15Z",
+      "DD MMM YYYY, HH:mm:ss"
+    ],
+    "out": "08 Dec 2026, 10:30:15"
+  },
+  {
+    "call": "date",
+    "args": [
+      "2026-12-08",
+      "ddd D MMMM YYYY"
+    ],
+    "out": "Tue 8 December 2026"
+  },
+  {
+    "call": "date",
+    "args": [
+      0,
+      "YYYY-MM-DD HH:mm"
+    ],
+    "out": "1970-01-01 00:00"
+  },
+  {
+    "call": "date",
+    "args": [
+      -86400000,
+      "D/M/YYYY"
+    ],
+    "out": "31/12/1969"
+  },
+  {
+    "call": "date",
+    "args": [
+      "2024-02-29",
+      "[Day] D [of] MMMM"
+    ],
+    "out": "Day 29 of February"
+  },
+  {
+    "call": "date",
+    "args": [
+      1733659200123,
+      "YYYY-MM-DDTHH:mm:ss"
+    ],
+    "out": "2024-12-08T12:00:00"
+  },
+  {
+    "call": "date",
+    "args": [
+      "nope"
+    ],
+    "out": "Invalid Date"
+  },
+  {
+    "call": "bytes",
+    "args": [
+      0
+    ],
+    "out": "0 B"
+  },
+  {
+    "call": "bytes",
+    "args": [
+      1023
+    ],
+    "out": "1023 B"
+  },
+  {
+    "call": "bytes",
+    "args": [
+      1024
+    ],
+    "out": "1 KB"
+  },
+  {
+    "call": "bytes",
+    "args": [
+      1536
+    ],
+    "out": "1.5 KB"
+  },
+  {
+    "call": "bytes",
+    "args": [
+      10485761
+    ],
+    "out": "10 MB"
+  },
+  {
+    "call": "bytes",
+    "args": [
+      5905580032
+    ],
+    "out": "5.5 GB"
+  },
+  {
+    "call": "bytes",
+    "args": [
+      2251799813685248
+    ],
+    "out": "2048 TB"
+  }
+]

@@ -1,0 +1,636 @@
+/**
+ * Compiles one portable TS/TSX module into a Rust module: components become async render
+ * functions, loaders/actions/endpoints/hooks become async handlers, helpers become functions,
+ * module constants become functions and module `let`s become per-process state.
+ */
+import { parseSync } from 'oxc-parser'
+import { findIslands } from '../islands.ts'
+import {
+  type Binding,
+  type EmitContext,
+  Emitter,
+  ident,
+  type Node,
+  rustStr,
+  Scope,
+  unwrapTs,
+} from './emit.ts'
+import { PortableError } from './errors.ts'
+
+/** What a source module is, from its file name. */
+export type ModuleKind =
+  | 'page'
+  | 'layout'
+  | 'error'
+  | 'notFound'
+  | 'loading'
+  | 'endpoint'
+  | 'hooks'
+  | 'channel'
+  | 'module'
+
+export interface ModuleScan {
+  file: string
+  /** Project-relative id (island ids use it). */
+  id: string
+  /** Rust module name. */
+  rust: string
+  kind: ModuleKind
+  source: string
+  program: Node
+  /** Top-level declarations by local name. */
+  locals: Map<string, Decl>
+  /** Exported name → local name. */
+  exports: Map<string, string>
+  /** Relative imports: specifier → resolved file (filled by the caller). */
+  imports: { source: string; node: Node }[]
+  /** `export const ssr = false`. */
+  clientOnly: boolean
+  islands: string[]
+  /** Literal route options: `prerender`, `revalidate`, `cache`. */
+  options: { prerender?: boolean; revalidate?: number; cache?: string; ssr?: boolean }
+}
+
+export interface Decl {
+  name: string
+  kind: 'component' | 'fn' | 'const' | 'state' | 'rust'
+  node: Node
+  /** `runtime({ ts, rust: 'crate::path' })`: the Rust function's path. */
+  rust?: string
+  /** For functions: the function node. For consts/states: the initializer. */
+  fn?: Node
+  init?: Node | null
+  async?: boolean
+  params?: number
+}
+
+const ROUTE_FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts)$/
+
+function describesApi(init: Node | null | undefined, scope: Scope): boolean {
+  let n = init ? unwrapTs(init) : undefined
+  while (n) {
+    if (n.type === 'Identifier') {
+      const b = scope.get(n.name)
+      return b?.kind === 'builtin' && b.name.startsWith('openapi.')
+    }
+    n =
+      n.type === 'CallExpression'
+        ? unwrapTs(n.callee)
+        : n.type === 'MemberExpression'
+          ? unwrapTs(n.object)
+          : undefined
+  }
+  return false
+}
+
+/** `route(spec, handler)` → the handler (the spec becomes `operations.json` at build time). */
+function routeHandler(init: Node | null): Node | undefined {
+  if (init?.type !== 'CallExpression') return undefined
+  const callee = unwrapTs(init.callee)
+  if (callee.type !== 'Identifier' || callee.name !== 'route') return undefined
+  const fn = init.arguments[1] ? unwrapTs(init.arguments[1]) : undefined
+  return fn && isFnNode(fn) ? fn : undefined
+}
+
+/** `runtime({ ts: …, rust: 'crate::path' })` → the Rust path. */
+function runtimePair(init: Node | null): string | undefined {
+  if (init?.type !== 'CallExpression') return undefined
+  const callee = unwrapTs(init.callee)
+  if (callee.type !== 'Identifier' || callee.name !== 'runtime') return undefined
+  const arg = init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
+  if (arg?.type !== 'ObjectExpression') return undefined
+  for (const p of arg.properties) {
+    const key = p.key?.name ?? p.key?.value
+    const value = p.value ? unwrapTs(p.value) : undefined
+    if (key === 'rust' && value?.type === 'Literal' && typeof value.value === 'string')
+      return value.value.replace(/-/g, '_')
+  }
+  return undefined
+}
+
+export function moduleKind(file: string): ModuleKind {
+  const m = ROUTE_FILE.exec(file.split('\\').join('/'))
+  if (!m) {
+    if (/(^|\/)hooks\.ts$/.test(file)) return 'hooks'
+    if (/(^|\/)src\/channels\/[^/]+\.ts$/.test(file.split('\\').join('/'))) return 'channel'
+    return 'module'
+  }
+  return (
+    {
+      page: 'page',
+      layout: 'layout',
+      server: 'endpoint',
+      '404': 'notFound',
+      error: 'error',
+      loading: 'loading',
+    } as const
+  )[m[2] as 'page']
+}
+
+export const rustModName = (id: string): string =>
+  `m_${id
+    .replace(/\.[jt]sx?$/, '')
+    .replace(/\+/g, '_')
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toLowerCase()}`
+
+const isFnNode = (n: Node | null | undefined): n is Node =>
+  !!n && (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression')
+
+const literalOf = (n: Node | null | undefined): unknown => {
+  if (!n) return undefined
+  const e = unwrapTs(n)
+  if (e.type === 'Literal') return e.value
+  if (e.type === 'UnaryExpression' && e.operator === '-' && e.argument.type === 'Literal')
+    return -e.argument.value
+  return undefined
+}
+
+export function scanModule(file: string, id: string, source: string): ModuleScan {
+  const parsed = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
+  const fatal = parsed.errors.filter((e) => e.severity === 'Error')
+  if (fatal.length > 0) throw new PortableError(fatal[0]?.message ?? 'parse error', file, source, 0)
+  const program = parsed.program as unknown as Node
+  const kind = moduleKind(file)
+  const scan: ModuleScan = {
+    file,
+    id,
+    rust: rustModName(id),
+    kind,
+    source,
+    program,
+    locals: new Map(),
+    exports: new Map(),
+    imports: [],
+    clientOnly: false,
+    islands: [],
+    options: {},
+  }
+  const declare = (d: Node, exported: boolean, isDefault = false): void => {
+    if (d.type === 'FunctionDeclaration') {
+      const name = d.id?.name ?? 'default'
+      const component =
+        kind !== 'endpoint' &&
+        kind !== 'hooks' &&
+        kind !== 'channel' &&
+        (/^[A-Z]/.test(name) || (isDefault && kind !== 'module'))
+      scan.locals.set(name, {
+        name,
+        kind: component ? 'component' : 'fn',
+        node: d,
+        fn: d,
+        async: !!d.async,
+        params: d.params.length,
+      })
+      if (exported) scan.exports.set(isDefault ? 'default' : name, name)
+      return
+    }
+    if (d.type === 'VariableDeclaration') {
+      for (const v of d.declarations as Node[]) {
+        if (v.id.type !== 'Identifier')
+          throw new PortableError(
+            'Destructuring at the top level is not portable.',
+            file,
+            source,
+            v.start,
+          )
+        const name = v.id.name as string
+        const init = v.init ? unwrapTs(v.init) : null
+        const routed = d.kind === 'const' && kind === 'endpoint' ? routeHandler(init) : undefined
+        if (routed) {
+          scan.locals.set(name, {
+            name,
+            kind: 'fn',
+            node: v,
+            fn: routed,
+            async: !!routed.async,
+            params: routed.params.length,
+          })
+        } else if (d.kind === 'const' && isFnNode(init)) {
+          const component =
+            kind !== 'endpoint' && kind !== 'hooks' && kind !== 'channel' && /^[A-Z]/.test(name)
+          scan.locals.set(name, {
+            name,
+            kind: component ? 'component' : 'fn',
+            node: v,
+            fn: init,
+            async: !!init.async,
+            params: init.params.length,
+          })
+        } else if (d.kind === 'const' && runtimePair(init)) {
+          scan.locals.set(name, { name, kind: 'rust', node: v, rust: runtimePair(init) as string })
+        } else {
+          scan.locals.set(name, {
+            name,
+            kind: d.kind === 'const' ? 'const' : 'state',
+            node: v,
+            init,
+          })
+          if (exported && d.kind === 'const') {
+            if (name === 'prerender' && typeof literalOf(init) === 'boolean')
+              scan.options.prerender = literalOf(init) as boolean
+            if (name === 'revalidate' && typeof literalOf(init) === 'number')
+              scan.options.revalidate = literalOf(init) as number
+            if (name === 'cache' && typeof literalOf(init) === 'string')
+              scan.options.cache = literalOf(init) as string
+            if (name === 'ssr' && typeof literalOf(init) === 'boolean')
+              scan.options.ssr = literalOf(init) as boolean
+          }
+        }
+        if (exported) scan.exports.set(name, name)
+      }
+      return
+    }
+    if (d.type === 'ClassDeclaration')
+      throw new PortableError(
+        'Classes are not portable: use plain objects and functions.',
+        file,
+        source,
+        d.start,
+      )
+  }
+  for (const stmt of program.body as Node[]) {
+    switch (stmt.type) {
+      case 'ImportDeclaration':
+        scan.imports.push({ source: stmt.source.value, node: stmt })
+        break
+      case 'ExportNamedDeclaration':
+        if (stmt.declaration) declare(stmt.declaration, true)
+        else if (stmt.source)
+          throw new PortableError(
+            'Re-exports (`export … from`) are not portable yet: import, then export.',
+            file,
+            source,
+            stmt.start,
+          )
+        else
+          for (const spec of stmt.specifiers as Node[]) {
+            const local = spec.local.name ?? spec.local.value
+            const exported = spec.exported.name ?? spec.exported.value
+            scan.exports.set(exported, local)
+          }
+        break
+      case 'ExportDefaultDeclaration': {
+        const d = stmt.declaration
+        if (d.type === 'FunctionDeclaration') declare(d, true, true)
+        else if (d.type === 'Identifier') scan.exports.set('default', d.name)
+        else if (isFnNode(unwrapTs(d))) {
+          const fn = unwrapTs(d)
+          scan.locals.set('default', {
+            name: 'default',
+            kind: 'component',
+            node: d,
+            fn,
+            async: !!fn.async,
+            params: fn.params.length,
+          })
+          scan.exports.set('default', 'default')
+        } else
+          throw new PortableError('This default export is not portable.', file, source, d.start)
+        break
+      }
+      default:
+        declare(stmt, false)
+    }
+  }
+  scan.clientOnly = kind === 'page' && scan.options.ssr === false
+  scan.islands = findIslands(program as never, source, scan.clientOnly).map((i) => i.name)
+  return scan
+}
+
+/** Rust identifiers for declarations. */
+export const declRust = (d: Decl): string => {
+  const safe = d.name.replace(/\$/g, '_d')
+  if (d.kind === 'component') return `c_${safe}`
+  if (d.kind === 'fn') return `f_${safe}`
+  if (d.kind === 'const') return `k_${safe}`
+  if (d.kind === 'rust') return d.rust as string
+  return `S_${safe}`
+}
+
+/** The binding another module (or this one) sees for a declaration. */
+export function bindingFor(scan: ModuleScan, d: Decl): Binding {
+  const path = `super::${scan.rust}::${declRust(d)}`
+  switch (d.kind) {
+    case 'rust': {
+      const segs = (d.rust as string).split('::')
+      const last = segs.pop() as string
+      return {
+        kind: 'rust',
+        path: d.rust as string,
+        wrapper: [...segs, `__fyrqo_export_${last}`].join('::'),
+      }
+    }
+    case 'component':
+      return { kind: 'component', path }
+    case 'fn':
+      return { kind: 'fn', path, async: !!d.async, params: d.params ?? 0 }
+    case 'const':
+      return { kind: 'value', rust: `${path}()?` }
+    case 'state':
+      return {
+        kind: 'state',
+        rust: path,
+        init: `super::${scan.rust}::s_${d.name.replace(/\$/g, '_d')}_init`,
+      }
+  }
+}
+
+const FYRQO_SOURCES = new Set([
+  'fyrqo',
+  '@fyrqo/core',
+  'fyrqo/server',
+  '@fyrqo/server',
+  'fyrqo/store',
+  '@fyrqo/store',
+])
+
+/** `s`, `Problem`, `route`…: describe endpoints; only `problem()` runs in handlers. */
+const OPENAPI_SOURCES = new Set([
+  'fyrqo/openapi',
+  '@fyrqo/openapi',
+  'fyrqo/realtime',
+  '@fyrqo/realtime',
+])
+
+export interface Resolved {
+  /** The scanned module a relative import points to. */
+  module?: ModuleScan
+}
+
+export interface EmitOptions {
+  /** Resolves a relative import of `scan` to the module it names. */
+  resolve: (scan: ModuleScan, source: string) => ModuleScan | undefined
+  /** Islands that failed to translate: rendered client-only. Filled in. */
+  clientOnlyIslands?: string[]
+  /** `#[fyrqo::export]` functions by `crate.name` → wrapper path. */
+  rustExports?: Map<string, string>
+}
+
+const HEADER =
+  '#[allow(non_upper_case_globals, unused_variables, unused_mut, unused_labels, unused_braces, unused_parens, non_snake_case, unreachable_code, dead_code, unused_imports, clippy::all)]'
+
+export function emitModule(scan: ModuleScan, options: EmitOptions): string {
+  const ctx: EmitContext = { file: scan.file, source: scan.source, uses: new Set() }
+  const scope = new Scope()
+  // Imports.
+  for (const imp of scan.imports) {
+    const node = imp.node
+    if (node.importKind === 'type') continue
+    const src = imp.source as string
+    if (/\.(css|scss|sass|less|svg|png|jpe?g|webp|avif|gif)(\?.*)?$/.test(src)) continue
+    for (const spec of (node.specifiers ?? []) as Node[]) {
+      if (spec.importKind === 'type') continue
+      const local = spec.local.name as string
+      if (spec.type === 'ImportNamespaceSpecifier') {
+        scope.set(local, { kind: 'npm', source: src })
+        continue
+      }
+      const imported =
+        spec.type === 'ImportDefaultSpecifier'
+          ? 'default'
+          : (spec.imported.name ?? spec.imported.value)
+      if (FYRQO_SOURCES.has(src)) scope.set(local, { kind: 'builtin', name: imported })
+      else if (OPENAPI_SOURCES.has(src))
+        scope.set(local, {
+          kind: 'builtin',
+          name: imported === 'problem' ? 'problem' : `openapi.${imported}`,
+        })
+      else if (src === 'fyrqo/fmt' || src === '@fyrqo/fmt')
+        scope.set(local, { kind: 'builtin', name: `fmt.${imported}` })
+      else if (src.startsWith('rust:')) {
+        const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
+        const wrapper = options.rustExports?.get(`${crate}.${imported}`)
+        if (options.rustExports && !wrapper)
+          throw new PortableError(
+            `"${src}" has no \`#[fyrqo::export]\` function \`${imported}\`.`,
+            scan.file,
+            scan.source,
+            spec.start,
+          )
+        scope.set(local, {
+          kind: 'rust',
+          path: `${crate}::${imported}`,
+          ...(wrapper ? { wrapper } : {}),
+        })
+      } else if (src.startsWith('.') || src.startsWith('/')) {
+        const target = options.resolve(scan, src)
+        if (!target)
+          throw new PortableError(`Cannot resolve "${src}".`, scan.file, scan.source, spec.start)
+        const localName = target.exports.get(imported)
+        const decl = localName ? target.locals.get(localName) : undefined
+        if (!decl)
+          throw new PortableError(
+            `"${src}" has no portable export \`${imported}\`.`,
+            scan.file,
+            scan.source,
+            spec.start,
+          )
+        scope.set(local, bindingFor(target, decl))
+      } else scope.set(local, { kind: 'npm', source: src })
+    }
+  }
+  // Top-level declarations.
+  for (const d of scan.locals.values()) scope.set(d.name, bindingFor(scan, d))
+
+  const out: string[] = []
+  const islandSet = new Set(scan.islands)
+  for (const d of scan.locals.values()) {
+    if (d.kind === 'rust') {
+      const b = bindingFor(scan, d) as { wrapper: string }
+      if (options.rustExports && ![...options.rustExports.values()].includes(b.wrapper))
+        throw new PortableError(
+          `runtime(): \`${d.rust}\` is not a \`#[fyrqo::export]\` function in the app's crates.`,
+          scan.file,
+          scan.source,
+          d.node.start,
+        )
+      continue
+    }
+    const rustName = declRust(d)
+    // Schemas (`const User = s.object(…)`) only describe routes: nothing to run.
+    if (d.kind === 'const' && describesApi(d.init, scope)) continue
+    if (d.kind === 'const') {
+      const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
+      const value = d.init ? em.expr(d.init, scope.child()) : 'fyrqo::Value::Undefined'
+      out.push(`pub fn ${rustName}() -> fyrqo::Result<fyrqo::Value> { Ok(${value}) }`)
+      continue
+    }
+    if (d.kind === 'state') {
+      const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
+      const value = d.init ? em.expr(d.init, scope.child()) : 'fyrqo::Value::Undefined'
+      const safe = d.name.replace(/\$/g, '_d')
+      out.push(`pub static ${rustName}: fyrqo::js::State = fyrqo::js::State::new();`)
+      out.push(
+        `pub fn s_${safe}_init() -> fyrqo::Value { (|| -> fyrqo::Result<fyrqo::Value> { Ok(${value}) })().unwrap_or_default() }`,
+      )
+      continue
+    }
+    const fn = d.fn as Node
+    if (d.kind === 'component') {
+      const island =
+        islandSet.has(d.name) || (d.name === 'default' && islandSet.size > 0 && scan.clientOnly)
+      if (scan.clientOnly && (islandSet.has(d.name) || scan.exports.get('default') === d.name)) {
+        // A client-only page: the browser renders it, the server never runs its body.
+        out.push(
+          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::Value::Undefined) }`,
+        )
+        continue
+      }
+      let body: string
+      try {
+        body = component(ctx, fn, scope, island)
+      } catch (e) {
+        if (!(island && e instanceof PortableError)) throw e
+        // An island the compiler can't render on the server: the browser renders it.
+        options.clientOnlyIslands?.push(`${scan.id}#${d.name}: ${e.message.split('\n')[0]}`)
+        out.push(
+          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { let props = fyrqo::js::merge(vec![props, fyrqo::Value::object([("client:only", fyrqo::Value::Bool(true))])]); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, |_r| async { Ok(fyrqo::Value::Undefined) }, None).await }`,
+        )
+        continue
+      }
+      if (island) {
+        out.push(
+          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { let p = props.clone(); r.island(${rustStr(scan.id)}, ${rustStr(d.name)}, props, move |r| ${rustName}__body(r, p), None).await }`,
+        )
+        out.push(
+          `async fn ${rustName}__body(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${body} }`,
+        )
+      } else
+        out.push(
+          `pub async fn ${rustName}(r: fyrqo::Render, props: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${body} }`,
+        )
+      continue
+    }
+    // Functions: route handlers by export name, helpers otherwise.
+    const exported = [...scan.exports].find(([, local]) => local === d.name)?.[0]
+    const routeFn =
+      exported &&
+      (scan.kind === 'page' || scan.kind === 'layout') &&
+      (exported === 'loader' || exported === 'action')
+    const endpoint =
+      exported && scan.kind === 'endpoint' && /^(GET|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(exported)
+    const hook = exported === 'handle' && scan.kind === 'hooks'
+    const channelFn = exported && scan.kind === 'channel'
+    if (channelFn) {
+      // Channel handlers: `(conn)` for join/leave, `(conn, data)` for events and calls.
+      const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island: false })
+      const inner = scope.child()
+      const [c, data] = fn.params as Node[]
+      const cp = c ? (c.type === 'TSParameterProperty' ? c.parameter : c) : undefined
+      if (cp && cp.type !== 'Identifier')
+        throw new PortableError(
+          'Name the connection parameter (`conn`).',
+          ctx.file,
+          ctx.source,
+          cp.start,
+        )
+      if (cp) inner.set(cp.name, { kind: 'conn', rust: 'conn' })
+      const binds = data ? em.bindPattern(data, 'data', inner) : ''
+      out.push(
+        `pub async fn ${rustName}(conn: fyrqo::realtime::Conn, data: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${binds} ${fnBody(em, fn, inner)} }`,
+      )
+    } else if (routeFn) {
+      out.push(
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Value> { ${handler(ctx, fn, scope, 'data')} }`,
+      )
+    } else if (endpoint) {
+      out.push(
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::Response> { ${handler(ctx, fn, scope, 'response')} }`,
+      )
+    } else if (hook) {
+      out.push(
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, __next: fyrqo::Next) -> fyrqo::Result<fyrqo::Response> { ${handler(ctx, fn, scope, 'hook')} }`,
+      )
+    } else {
+      const params = (fn.params as Node[]).map((_, i) => `p${i}: fyrqo::Value`).join(', ')
+      const em = new Emitter(ctx, { async: !!d.async, ret: [{ kind: 'fn' }], island: false })
+      const inner = scope.child()
+      let binds = ''
+      ;(fn.params as Node[]).forEach((p, i) => {
+        binds += em.bindPattern(p, `p${i}`, inner)
+      })
+      out.push(
+        `pub ${d.async ? 'async ' : ''}fn ${rustName}(${params}) -> fyrqo::Result<fyrqo::Value> { ${binds} ${fnBody(em, fn, inner)} }`,
+      )
+    }
+  }
+  return `${HEADER}\npub mod ${scan.rust} {\n${out.join('\n\n')}\n}\n`
+}
+
+function fnBody(em: Emitter, fn: Node, scope: Scope): string {
+  if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody')
+    return `Ok(${em.expr(fn.body, scope)})`
+  return `${em.block(fn.body.body, scope)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`
+}
+
+function component(ctx: EmitContext, fn: Node, scope: Scope, island: boolean): string {
+  const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island })
+  const inner = scope.child()
+  const binds = fn.params[0] ? em.bindPattern(fn.params[0], 'props', inner) : ''
+  return `${binds} ${fnBody(em, fn, inner)}`
+}
+
+/** Loaders, actions and endpoints take `ctx`; hooks take `{ ctx, resolve }`. */
+function handler(
+  ctx: EmitContext,
+  fn: Node,
+  scope: Scope,
+  kind: 'data' | 'response' | 'hook',
+): string {
+  const em = new Emitter(ctx, {
+    async: true,
+    ret: [{ kind: kind === 'data' ? 'fn' : 'endpoint' }],
+    island: false,
+  })
+  const inner = scope.child()
+  inner.set('\0ctx', { kind: 'ctx', rust: 'ctx' })
+  const p = fn.params[0] as Node | undefined
+  let binds = ''
+  if (p) {
+    const pat = p.type === 'TSParameterProperty' ? p.parameter : p
+    if (kind === 'hook') {
+      if (pat.type !== 'ObjectPattern')
+        throw new PortableError(
+          'Write `handle` as `async ({ ctx, resolve }) => …` to be portable.',
+          ctx.file,
+          ctx.source,
+          pat.start,
+        )
+      for (const prop of pat.properties as Node[]) {
+        const key = prop.key?.name
+        const local = prop.value?.type === 'Identifier' ? prop.value.name : undefined
+        if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', rust: 'ctx' })
+        else if (key === 'resolve' && local) inner.set(local, { kind: 'resolve' })
+        else
+          throw new PortableError(
+            '`handle` receives `{ ctx, resolve }`.',
+            ctx.file,
+            ctx.source,
+            prop.start,
+          )
+      }
+    } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', rust: 'ctx' })
+    else binds = em.bindPattern(pat, 'ctx.to_value()', inner)
+  }
+  // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input.
+  const input = fn.params[1] as Node | undefined
+  if (input && kind === 'response')
+    binds += em.bindPattern(
+      input.type === 'TSParameterProperty' ? input.parameter : input,
+      'ctx.input()',
+      inner,
+    )
+  if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
+    if (kind === 'data') return `${binds} Ok(${em.expr(fn.body, inner)})`
+    return `${binds} Ok(${em.response(fn.body, inner)})`
+  }
+  const tail =
+    kind === 'data'
+      ? 'Ok(fyrqo::Value::Undefined)'
+      : 'Err(fyrqo::other("The handler returned no response"))'
+  return `${binds} ${em.block(fn.body.body, inner)}\n#[allow(unreachable_code)] ${tail}`
+}
+
+export { ident }

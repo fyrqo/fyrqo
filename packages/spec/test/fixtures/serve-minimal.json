@@ -1,0 +1,1 @@
+{ "compression": false, "static": { "dir": "client", "index": "home.html" }, "shutdown": { "signals": ["SIGTERM"] } }

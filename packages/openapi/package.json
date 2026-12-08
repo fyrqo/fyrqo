@@ -1,0 +1,48 @@
+{
+  "name": "@fyrqo/openapi",
+  "version": "0.1.0",
+  "description": "OpenAPI 3.2 for Fyrqo: s.* schemas (JSON Schema 2020-12, Standard Schema), validated routes with RFC 9457 problems, the document, and a typed client.",
+  "keywords": [
+    "fyrqo",
+    "openapi",
+    "json-schema",
+    "standard-schema",
+    "validation",
+    "rfc9457",
+    "api-client"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/openapi"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./src/client.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@fyrqo/router": "workspace:*"
+  }
+}

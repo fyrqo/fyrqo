@@ -1,0 +1,319 @@
+/**
+ * `connect<typeof contract>('chat')`: a typed connection to a channel. Picks WebSocket, falls
+ * back to SSE + POST, reconnects with backoff, and sends heartbeats. Works in islands, separate
+ * frontends and Tauri apps (pass `baseUrl`).
+ */
+import type { ClientEvents, RpcCalls, ServerEvents } from './channel.ts'
+import { CHANNEL_PREFIX, type ClientFrame, type Problem, type ServerFrame } from './protocol.ts'
+
+export type Transport = 'websocket' | 'sse' | 'ipc'
+
+/**
+ * An in-process transport (Tauri IPC in an app that embeds the Rust runtime): opens a channel
+ * session, delivers server frames to `onFrame`, calls `onClose` when the session ends.
+ */
+export interface IpcTransport {
+  open(
+    name: string,
+    url: string,
+    onFrame: (text: string) => void,
+    onClose: () => void,
+  ): Promise<{ send(text: string): void; close(): void }>
+}
+
+let ipcTransport: IpcTransport | null = null
+
+/** Routes every `connect()` over `transport` (`null` restores WebSocket/SSE). */
+export function setIpcTransport(transport: IpcTransport | null): void {
+  ipcTransport = transport
+}
+export type State = 'connecting' | 'open' | 'closed'
+
+export interface ConnectOptions {
+  /** Origin of the server. Default: the page's origin. */
+  baseUrl?: string
+  /** `auto` (default): the IPC transport when one is set, else WebSocket, then SSE. */
+  transport?: Transport | 'auto'
+  /** An in-process transport for this connection (default: the one `setIpcTransport` set). */
+  ipc?: IpcTransport
+  /** Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. */
+  reconnect?: { min?: number; max?: number } | false
+  /** Milliseconds between pings (WebSocket). */
+  heartbeat?: number
+  /** Milliseconds an RPC may take. */
+  timeout?: number
+}
+
+/** A failed RPC or a refused message: `problem` is the RFC 9457 body. */
+export class ChannelError extends Error {
+  constructor(readonly problem: Problem) {
+    super(problem.detail ?? problem.title)
+    this.name = 'ChannelError'
+  }
+}
+
+export interface Connection<T> {
+  readonly state: State
+  readonly transport: Transport | null
+  /** This connection's id (from the server's hello). */
+  readonly id: string | null
+  on<K extends keyof ServerEvents<T> & string>(
+    event: K,
+    fn: (data: ServerEvents<T>[K]) => void,
+  ): () => void
+  /** Errors the server sent for events (RPC errors reject the call instead). */
+  onError(fn: (problem: Problem) => void): () => void
+  onState(fn: (state: State) => void): () => void
+  emit<K extends keyof ClientEvents<T> & string>(event: K, data: ClientEvents<T>[K]): void
+  rpc: RpcCalls<T>
+  call(method: string, input?: unknown): Promise<unknown>
+  close(): void
+}
+
+interface Link {
+  send(text: string): void
+  close(): void
+}
+
+const DEFAULTS = { min: 250, max: 10_000, heartbeat: 25_000, timeout: 15_000 }
+
+export function connect<T>(name: string, options: ConnectOptions = {}): Connection<T> {
+  const origin = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
+  const path = `${origin}${CHANNEL_PREFIX}${encodeURIComponent(name)}`
+  const listeners = new Map<string, Set<(d: unknown) => void>>()
+  const errorFns = new Set<(p: Problem) => void>()
+  const stateFns = new Set<(s: State) => void>()
+  const pending = new Map<
+    number,
+    {
+      resolve: (v: unknown) => void
+      reject: (e: Error) => void
+      timer: ReturnType<typeof setTimeout>
+    }
+  >()
+  const outbox: string[] = []
+  let link: Link | null = null
+  let state: State = 'connecting'
+  let transport: Transport | null = null
+  let id: string | null = null
+  let nextId = 1
+  let closedByUser = false
+  let delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
+  let ping: ReturnType<typeof setInterval> | undefined
+  let wsFailed = options.transport === 'sse'
+
+  const setState = (s: State): void => {
+    state = s
+    for (const fn of stateFns) fn(s)
+  }
+
+  const onFrame = (text: string): void => {
+    let f: ServerFrame
+    try {
+      f = JSON.parse(text) as ServerFrame
+    } catch {
+      return
+    }
+    if (f.t === 'hello') {
+      id = f.id
+      setState('open')
+      delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
+      // IPC frames can arrive before the link is ready; it flushes the outbox itself then.
+      if (link) for (const m of outbox.splice(0)) link.send(m)
+    } else if (f.t === 'emit') for (const fn of listeners.get(f.e) ?? []) fn(f.d)
+    else if (f.t === 'rpc' || (f.t === 'error' && f.id !== undefined)) {
+      const p = pending.get(f.id as number)
+      if (!p) return
+      pending.delete(f.id as number)
+      clearTimeout(p.timer)
+      if (f.t === 'rpc') p.resolve(f.d)
+      else p.reject(new ChannelError(f.problem))
+    } else if (f.t === 'error') for (const fn of errorFns) fn(f.problem)
+  }
+
+  const send = (frame: ClientFrame): void => {
+    const text = JSON.stringify(frame)
+    if (state === 'open' && link) link.send(text)
+    else outbox.push(text)
+  }
+
+  const lost = (): void => {
+    clearInterval(ping)
+    link = null
+    id = null
+    for (const [, p] of pending) {
+      clearTimeout(p.timer)
+      p.reject(new ChannelError({ type: 'about:blank', title: 'Disconnected', status: 503 }))
+    }
+    pending.clear()
+    if (closedByUser || options.reconnect === false) {
+      setState('closed')
+      return
+    }
+    setState('connecting')
+    const wait = delay
+    delay = Math.min(delay * 2, options.reconnect?.max ?? DEFAULTS.max)
+    setTimeout(open, wait)
+  }
+
+  const openWs = (): void => {
+    const url = path.replace(/^http/, 'ws')
+    const ws = new WebSocket(url)
+    let opened = false
+    ws.onopen = () => {
+      opened = true
+      transport = 'websocket'
+      link = { send: (t) => ws.send(t), close: () => ws.close() }
+      ping = setInterval(
+        () => ws.readyState === 1 && ws.send('{"t":"ping"}'),
+        options.heartbeat ?? DEFAULTS.heartbeat,
+      )
+    }
+    ws.onmessage = (e) => onFrame(String(e.data))
+    ws.onclose = () => {
+      if (!opened && options.transport !== 'websocket') {
+        wsFailed = true
+        return open()
+      }
+      lost()
+    }
+  }
+
+  /** SSE read with `fetch` (works where `EventSource` doesn't: Node, Bun, Tauri, workers). */
+  const openSse = (): void => {
+    const abort = new AbortController()
+    transport = 'sse'
+    let sid: string | null = null
+    const post = (text: string): void => {
+      void fetch(`${path}?sid=${encodeURIComponent(sid ?? '')}`, {
+        method: 'POST',
+        body: text,
+      }).catch(() => {})
+    }
+    link = { send: post, close: () => abort.abort() }
+    void (async () => {
+      try {
+        const res = await fetch(path, {
+          headers: { accept: 'text/event-stream' },
+          signal: abort.signal,
+        })
+        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+        const reader = res.body.getReader()
+        const dec = new TextDecoder()
+        let buf = ''
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buf += dec.decode(value, { stream: true })
+          for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+            const event = buf.slice(0, i)
+            buf = buf.slice(i + 2)
+            const data = event
+              .split('\n')
+              .filter((l) => l.startsWith('data:'))
+              .map((l) => l.slice(5).replace(/^ /, ''))
+              .join('\n')
+            if (!data) continue
+            if (data.startsWith('{"t":"hello"')) sid = (JSON.parse(data) as { id: string }).id
+            onFrame(data)
+          }
+        }
+      } catch {
+        // Closed or failed: reconnect below.
+      }
+      if (!abort.signal.aborted) lost()
+    })()
+  }
+
+  /** In-process (Tauri IPC): no network, no heartbeat. */
+  const openIpc = (ipc: IpcTransport): void => {
+    transport = 'ipc'
+    let ended = false
+    const end = (): void => {
+      if (ended) return
+      ended = true
+      lost()
+    }
+    ipc
+      .open(name, path || `${CHANNEL_PREFIX}${encodeURIComponent(name)}`, onFrame, end)
+      .then((l) => {
+        if (ended || closedByUser) return l.close()
+        link = {
+          send: l.send,
+          close: () => {
+            ended = true
+            l.close()
+          },
+        }
+        for (const m of outbox.splice(0)) if (state === 'open') l.send(m)
+      }, end)
+  }
+
+  function open(): void {
+    if (closedByUser) return
+    const auto = !options.transport || options.transport === 'auto' || options.transport === 'ipc'
+    const ipc = options.ipc ?? (auto ? ipcTransport : null)
+    if (ipc) {
+      openIpc(ipc)
+      return
+    }
+    const ws = typeof WebSocket !== 'undefined' && !wsFailed
+    if (ws) openWs()
+    else openSse()
+  }
+
+  const call = (method: string, input?: unknown): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      const n = nextId++
+      const timer = setTimeout(() => {
+        pending.delete(n)
+        reject(new ChannelError({ type: 'about:blank', title: 'Request Timeout', status: 408 }))
+      }, options.timeout ?? DEFAULTS.timeout)
+      pending.set(n, { resolve, reject, timer })
+      send({ t: 'rpc', id: n, m: method, d: input ?? null })
+    })
+
+  open()
+  return {
+    get state() {
+      return state
+    },
+    get transport() {
+      return transport
+    },
+    get id() {
+      return id
+    },
+    on(event, fn) {
+      let set = listeners.get(event)
+      if (!set) {
+        set = new Set()
+        listeners.set(event, set)
+      }
+      set.add(fn as (d: unknown) => void)
+      return () => set.delete(fn as (d: unknown) => void)
+    },
+    onError(fn) {
+      errorFns.add(fn)
+      return () => errorFns.delete(fn)
+    },
+    onState(fn) {
+      stateFns.add(fn)
+      return () => stateFns.delete(fn)
+    },
+    emit(event, data) {
+      send({ t: 'emit', e: event, d: data })
+    },
+    rpc: new Proxy(
+      {},
+      { get: (_t, m) => (input: unknown) => call(String(m), input) },
+    ) as RpcCalls<T>,
+    call,
+    close() {
+      closedByUser = true
+      link?.close()
+      clearInterval(ping)
+      setState('closed')
+    },
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "islands": { "src/components/Counter.tsx": "/_fyrqo/Counter-abc.js" },
+  "css": { "href": "/_fyrqo/app-abc.css" },
+  "loader": "(()=>{})()",
+  "fonts": ["/_fyrqo/inter-latin.woff2"],
+  "router": "/_fyrqo/router-abc.js",
+  "build": "abc123",
+  "loading": "[]"
+}

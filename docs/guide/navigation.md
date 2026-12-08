@@ -1,0 +1,168 @@
+---
+title: Navigation
+description: Two modes. Document navigation prerenders pages for 0 KB of JavaScript. Client navigation updates pages in place, with navigation state, loading UI, prefetching, enhanced forms and native back-button support.
+section: Performance
+order: 2
+---
+
+# Navigation
+
+Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
+
+| | `document` (default) | `client` |
+| --- | --- | --- |
+| JavaScript | 0 KB | about 3 KB, loaded once |
+| A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |
+| Islands and global stores | Start fresh on each page (stores reload from storage) | **Stay live** across pages |
+| Loading state you can style | No | `navigation.state`, `data-nav`, `+loading` pages |
+| Form posts | Full page load | Sent in the background, `submitting` state |
+| Back / forward | Native | Native history entries, scroll restored |
+
+Both work without JavaScript: links and forms are real links and forms.
+
+## Document mode
+
+Every page includes Speculation Rules. When a user hovers over a link (or touches it), the browser prerenders the page in the background, and the click shows it in **under 50 ms**. Cross-document View Transitions animate the change.
+
+```ts
+export default defineConfig({
+  app: {
+    prerender: 'moderate', // 'conservative' | 'moderate' | 'eager' | false
+    viewTransitions: true,
+  },
+})
+```
+
+Skip prerendering for a link (a logout link, say) with `data-no-prerender`.
+
+## Client mode
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({
+  navigation: {
+    mode: 'client',
+    prefetch: 'hover', // 'hover' (also focus and touch) | 'viewport' | 'none'
+    viewTransition: true,
+    showAfter: 120, // ms before data-nav is set, so fast navigations never flash a loader
+  },
+})
+```
+
+`navigation: 'client'` is the short form. A small router (about 3 KB) then handles same-origin links and forms:
+
+1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
+2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
+3. **Morph** it into the current page. Only nodes that differ are touched, so the header, sidebars and their scroll positions, open `<details>`, and **live islands with unchanged props** all stay exactly as they are. Global stores keep their state.
+4. Update `<head>` (title, meta, styles), push a **real history entry**, restore or reset scroll, move focus to the new `<h1>`, and announce the page title to screen readers.
+
+If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code), the router falls back to a normal page load. It never leaves the user stuck.
+
+### Opting out
+
+| | |
+| --- | --- |
+| `<a data-reload>` | Always a full page load (also on any ancestor, and on forms) |
+| `target`, `download`, modifier keys | Native behaviour |
+| Links to files (`.pdf`, `.svg`, …) and other origins | Native behaviour |
+| `data-no-prefetch` | Don't prefetch this link |
+| `data-persist="id"` | Keep this element and its contents across pages, even if the next page's HTML differs |
+
+## Navigation state
+
+Every client navigation goes through `idle → loading → idle`, or `submitting` for form posts. Use it three ways.
+
+**1. CSS only.** The router sets `<html data-nav="loading">` once a navigation takes longer than `showAfter`, and the `--fyrqo-nav-progress` variable (0 to 1):
+
+```css
+/* A progress bar along the top of the page */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  block-size: 3px;
+  background: var(--brand);
+  transform: scaleX(var(--fyrqo-nav-progress, 0));
+  transform-origin: left;
+  opacity: 0;
+  transition: transform 0.3s, opacity 0.4s 0.2s;
+}
+:root[data-nav] body::before {
+  opacity: 1;
+}
+```
+
+Any overlay, spinner or page dimming you can write in CSS works. This site's ember bar and bolt badge are [about 60 lines of CSS](https://github.com/fyrqo/site/blob/main/src/styles/nav.css).
+
+**2. In an island.**
+
+```tsx
+import { useNavigation } from 'fyrqo/navigation'
+
+export function NavSpinner() {
+  const nav = useNavigation()
+  return (
+    <p hidden={nav.state.value === 'idle'}>
+      Loading {nav.to.value?.pathname} ({Math.round(nav.progress.value * 100)}%)
+    </p>
+  )
+}
+```
+
+| `navigation.…` | |
+| --- | --- |
+| `state` | `'idle'`, `'loading'` or `'submitting'` |
+| `to` | Destination `URL`, or `null` when idle |
+| `progress` | 0 to 1: estimated while waiting, exact while the page downloads |
+| `error` | The last navigation error |
+
+**3. Events**, for analytics or third-party scripts: `fyrqo:navigate-start`, `fyrqo:navigate-end`, `fyrqo:navigate-cancel` and `fyrqo:navigate-error` on `document`.
+
+## Guards and hooks
+
+```tsx
+import { beforeNavigate, afterNavigate } from 'fyrqo/navigation'
+
+export function Editor() {
+  const dirty = signal(false)
+  // Return false to stay. Guards may be async: the navigation waits in `loading` state.
+  beforeNavigate(() => !dirty.value || confirm('Discard your changes?'))
+  afterNavigate((nav) => analytics.page(nav.to.pathname))
+  // …
+}
+```
+
+Guards registered by an island are removed when the island leaves the page.
+
+| Function | |
+| --- | --- |
+| `navigate(href, { replace?, keepScroll? })` | Navigate from code. In document mode it's a normal page load |
+| `refresh()` | Re-fetch the current page and morph it in, keeping scroll and island state |
+| `beforeNavigate(guard)` | Runs before each navigation; return `false` to cancel |
+| `afterNavigate(fn)` | Runs after the new page has rendered |
+| `historyLayer(onBack)` | Give an overlay its own history entry, so back closes it |
+
+## Mobile and the back button
+
+Every client navigation is a real history entry, so **Android's back button, the iOS edge swipe and browser back/forward** walk through the pages the user visited, with their scroll positions. Back never jumps out of the app.
+
+Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover), call `historyLayer`:
+
+```ts
+const release = historyLayer(() => drawer.close()) // back button closes it
+drawer.onclose = release // closed another way: drop the history entry
+```
+
+When the browser plays its own back-swipe animation (iOS Safari), the router skips its view transition so the page doesn't animate twice. Pages restored from the back/forward cache reset the navigation state.
+
+In a Tauri app on Android, the hardware back button will map onto the same history, so overlays close first and the app never exits by surprise. This ships with the Tauri target.
+
+## Forms
+
+In client mode, forms are submitted in the background:
+
+- `GET` forms navigate to the new URL.
+- `POST` forms set `state` to `submitting`. A redirect (`303`) navigates to the target; otherwise the page re-renders with the action's result (`form` prop) in place, keeping scroll position and what the user typed.
+- `multipart/form-data` (file uploads) works as is.
+
+Without JavaScript, the same forms post normally. See [Loaders, actions & endpoints](/docs/data-loading).

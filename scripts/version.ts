@@ -1,0 +1,38 @@
+/**
+ * `changeset version`, then the same version for the Rust crates. npm packages and crates are
+ * released in lockstep (Changesets `fixed`; the CLI pins the crates with `=<its version>`), so
+ * the Cargo workspace version and the crates' pins on each other follow the CLI's version.
+ *
+ *   bun scripts/version.ts           what the release workflow runs ("Version Packages" PR)
+ *   bun scripts/version.ts --cargo   only sync Cargo.toml files to packages/cli/package.json
+ */
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const root = join(import.meta.dir, '..')
+
+/** Cargo.toml text with the workspace version and the internal `fyrqo*` pins set to `version`. */
+export function syncCargo(toml: string, version: string): string {
+  return toml
+    .replace(/(\[workspace\.package\][^[]*?\nversion = )"[^"]*"/, `$1"${version}"`)
+    .replace(/^(fyrqo[a-z-]* = \{ path = "[^"]+", version = )"[^"]*"/gm, `$1"=${version}"`)
+}
+
+if (import.meta.main) {
+  const run = (cmd: string[]): void => {
+    const r = Bun.spawnSync(cmd, { cwd: root, stdout: 'inherit', stderr: 'inherit' })
+    if (r.exitCode !== 0) process.exit(r.exitCode ?? 1)
+  }
+  if (!process.argv.includes('--cargo')) run(['bunx', 'changeset', 'version'])
+  const version = JSON.parse(readFileSync(join(root, 'packages', 'cli', 'package.json'), 'utf8'))
+    .version as string
+  const files = ['Cargo.toml', ...new Bun.Glob('crates/*/Cargo.toml').scanSync(root)]
+  for (const f of files) {
+    const p = join(root, f)
+    const before = readFileSync(p, 'utf8')
+    const after = syncCargo(before, version)
+    if (after !== before) writeFileSync(p, after)
+  }
+  run(['cargo', 'update', '--workspace', '--offline'])
+  console.log(`crates: ${version}`)
+}

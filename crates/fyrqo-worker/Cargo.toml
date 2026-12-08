@@ -1,0 +1,21 @@
+[package]
+name = "fyrqo-worker"
+description = "Runs a Fyrqo app (pages, API, realtime over SSE) as a Cloudflare Rust Worker: pure Wasm, no JS rendering."
+keywords = ["fyrqo", "cloudflare", "workers", "wasm", "ssr"]
+categories = ["web-programming::http-server", "wasm"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version = "1.91" # worker 0.9
+
+# Workers only (the crate is empty on other targets).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+fyrqo.workspace = true
+bytes.workspace = true
+http.workspace = true
+futures-util.workspace = true
+serde_json.workspace = true
+worker = { version = "0.9", features = ["http", "d1"] }

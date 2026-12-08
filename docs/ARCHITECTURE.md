@@ -1,0 +1,126 @@
+# Architecture
+
+Fyrqo is a compiler plus three small runtimes. This document explains how a `.tsx` file becomes HTML on the server and, only where needed, a few hundred bytes of JS in the browser.
+
+## Pipeline
+
+```
+src/routes/**  ──scan──▶  .fyrqo/generated/server-entry.js (static imports of every route)
+                                   │
+            ┌──────────────────────┴───────────────────────┐
+     Bun.build + compiler (ssr)                  island modules discovered during ssr compile
+            │                                                │
+   dist/server/app.js                         Bun.build + compiler (dom), code splitting
+   dist/server/manifest.js  ◀── island id → chunk URL, CSS, inlined loader
+   dist/server/entry.js     (exports handler, routes)        │
+            │                                     dist/client/_fyrqo/*.js (hashed, immutable)
+         adapter.build()  ─▶  bun | node | deno | cloudflare | vercel | netlify | lambda | static
+```
+
+## Two runtimes, one contract
+
+`fyrqo build --runtime rust` compiles the server side of the same app into a Rust crate (no JS
+engine) linked with the `fyrqo` crate. The TS build still writes the client and a few JSON files
+into `dist/server`, which whichever runtime serves the app reads:
+
+| File | Spec type |
+| --- | --- |
+| `options.json` | `AppOptions` |
+| `manifest.json` | `ClientManifest` |
+| `serve.json` | `ServeOptions` |
+| `operations.json` | `Operation` per route |
+| `channels.json` | `ContractSchemas` per channel |
+
+Their shapes, and the realtime wire frames, are defined once in `@fyrqo/spec` (`packages/spec/defs`)
+and generated as TS types, JSON Schema and serde types, so the runtimes can't disagree on a shape.
+Behaviour is held together by tests instead: byte-identical HTML (`bun run e2e:rust`), one server
+conformance suite for Bun, Node, Deno and Rust (`bun run e2e:server`), and shared fixtures (routes,
+`fyrqo/fmt`, the spec files).
+
+## Packages and boundaries
+
+| Package | Knows about | Must not depend on |
+| --- | --- | --- |
+| `@fyrqo/core` | reactivity, ownership, context, `For`/`Show` | DOM, server, Bun |
+| `@fyrqo/dom` | DOM + core | server, Bun |
+| `@fyrqo/server` | Web `Request`/`Response`, core, router types | DOM, Bun, Node built-ins |
+| `@fyrqo/router` | route patterns (`scan` entry may use `Bun.Glob`/`node:path`) | DOM |
+| `@fyrqo/compiler` | oxc AST → code | runtimes |
+| `fyrqo` (cli) | everything above, `Bun.build` | (none) |
+| adapters | the built `entry.js` contract | framework internals |
+| `@fyrqo/spec` | the JSON shapes both runtimes share (generated types only) | any runtime code |
+| `@fyrqo/serve` | WinterTC fetch handlers on Bun, Node, Deno | the framework (serves any handler) |
+| `@fyrqo/openapi`, `@fyrqo/realtime`, `@fyrqo/data` | their feature, `@fyrqo/spec` types | DOM (`realtime` client aside) |
+| crates `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` | the same behaviour in Rust, `spec.rs` types | a JS engine |
+
+The server bundle must stay web-standard so the same output runs on edge runtimes. CI builds it with `target: 'browser'` through the Cloudflare, Vercel and Deno adapters to enforce this.
+
+## Reactivity (`@fyrqo/core`)
+
+Push-pull with three node states (`CLEAN`, `CHECK`, `DIRTY`):
+
+1. Writing a signal marks its direct observers `DIRTY` and their transitive observers `CHECK`, then queues effects.
+2. Effects flush after the outermost `batch`. A `CHECK` node first updates its computed sources and re-runs only if one actually changed, so updates are glitch-free and redundant work is cut off early.
+3. Each computation is an `Owner`. Re-running or disposing it disposes child computations and runs `onCleanup` callbacks. Context walks the owner chain.
+
+`mapArray`/`For` keep rendered rows keyed by item identity and dispose removed rows.
+
+## Compiler (`@fyrqo/compiler`)
+
+Parses with oxc (a native Rust parser), rewrites only JSX ranges with `magic-string`, and leaves TypeScript for Bun to strip.
+
+**dom mode.** Each host-element tree becomes one hoisted `template("<div>…<!>…</div>")`, cloned per instance. Dynamic parts compile to:
+
+- `insert(parent, value, marker)` for children (the `<!>` comment is the insertion anchor; a trailing or sole child needs no marker)
+- `attr` / `prop` / `style` / `spread` for attributes
+- `el.$$click = handler` plus a single document-level delegated listener per event type
+
+An expression is *dynamic* if it contains a call, member access or JSX outside a nested function, and dynamic expressions are wrapped in `() =>` so the runtime can track them. Components compile to `c(Comp, props)`, with getters for dynamic props, which keeps props reactive without re-calling the component.
+
+**ssr mode.** The same tree compiles to `ssr(["<div", ">…"], ssrAttr(...), esc(...))`: string concatenation with escaping. Event handlers and refs are removed.
+
+**Island detection.** A top-level component is an island if its body binds an event (`on*`) or `ref`, calls `signal`/`computed`/`effect`/`onCleanup` imported from `fyrqo`, or contains `'use island'` (per function, or at the top of the file).
+
+- In ssr mode the component is wrapped with `island(id, name, Comp)`.
+- In dom mode the module re-exports it as `__fi_<Name>` and re-exports `render` as `__fr`.
+
+## Islands at runtime
+
+The server wraps island output in `<fyrqo-island data-c=chunk data-e=export data-p=props data-s=strategy>` and records it. The document then gets:
+
+- `fyrqo-island{display:contents}`
+- a `modulepreload` for `client:load` islands
+- the inlined loader, about 0.7 KB
+
+Pages without islands get none of these.
+
+The loader defines the `fyrqo-island` custom element. On connect it schedules hydration according to its strategy:
+
+| Strategy | When it hydrates |
+| --- | --- |
+| `visible` (default) | IntersectionObserver with a 200 px margin, then idle |
+| `idle` | when the browser is idle |
+| `load` | immediately |
+| `interaction` | on first interaction |
+
+Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured, and replayed after rendering on the element at the same child-index path.
+
+Hydration is a client render of the island component with its serialized props, replacing the server markup inside the island. This keeps the model simple and robust: there is no DOM claiming and no mismatch bugs. Its cost is bounded by island size.
+
+## Server (`@fyrqo/server`)
+
+`createHandler(app)` returns `(Request, platform?) => Promise<Response>`. For each request it:
+
+1. Redirects trailing slashes and matches the route (static > param > rest).
+2. For non-GET requests to pages, checks `Origin` and runs `action`.
+3. Runs layout and page loaders in parallel, then merges `head`.
+4. Renders synchronously to a string.
+5. Assembles the document:
+   - head: inlined CSS (when ≤ 14 KB, which saves a round trip), View Transitions, Speculation Rules
+   - security headers and `Cache-Control`
+
+`+server.ts` endpoints receive the same `RequestContext`. Thrown `Response`s (for example `redirect()`) and `HttpError`s become responses.
+
+## Dev server
+
+`fyrqo dev` runs the production build pipeline unminified into `.fyrqo/dev/<generation>`, imports the new server bundle, swaps the handler and broadcasts a reload over WebSocket. Rebuilds take tens of milliseconds, and dev and production cannot drift.

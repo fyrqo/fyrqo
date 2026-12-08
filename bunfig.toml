@@ -1,0 +1,4 @@
+[test]
+coverageThreshold = { lines = 0.9, functions = 0.85 }
+coverageSkipTestFiles = true
+coveragePathIgnorePatterns = ["**/test/**"]

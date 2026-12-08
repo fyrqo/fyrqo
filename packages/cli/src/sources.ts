@@ -1,0 +1,111 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { JS_EXTENSIONS, STRICT_OPTIONS, TSCONFIG } from '@fyrqo/config/defaults'
+
+export interface TypeScriptOptions {
+  /** The tsconfig to check, relative to the root. Default `tsconfig.json`. */
+  tsconfig?: string
+  /** Require strict compiler options. Default `true`. */
+  strict?: boolean
+  /** Options that must be `true`. Default `strict` and `exactOptionalPropertyTypes`. */
+  require?: string[]
+}
+
+/** Parses JSON with comments and trailing commas (tsconfig files). */
+export function parseJsonc(text: string): unknown {
+  let out = ''
+  let inString = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] as string
+    if (inString) {
+      out += c
+      if (c === '\\') out += text[++i] ?? ''
+      else if (c === '"') inString = false
+    } else if (c === '"') {
+      inString = true
+      out += c
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++
+      out += '\n'
+    } else if (c === '/' && text[i + 1] === '*') {
+      i += 2
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++
+      i++
+    } else out += c
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
+}
+
+/** The effective `compilerOptions` of a tsconfig, following `extends` (paths and packages). */
+export function compilerOptions(file: string, seen = new Set<string>()): Record<string, unknown> {
+  if (seen.has(file)) throw new Error(`[fyrqo] tsconfig extends itself: ${file}`)
+  seen.add(file)
+  const json = parseJsonc(readFileSync(file, 'utf8')) as {
+    extends?: string | string[]
+    compilerOptions?: Record<string, unknown>
+  }
+  const bases =
+    json.extends === undefined ? [] : Array.isArray(json.extends) ? json.extends : [json.extends]
+  let merged: Record<string, unknown> = {}
+  for (const base of bases) {
+    let path =
+      isAbsolute(base) || base.startsWith('.')
+        ? resolve(dirname(file), base)
+        : Bun.resolveSync(base, dirname(file))
+    if (!path.endsWith('.json') && !existsSync(path)) path += '.json'
+    merged = { ...merged, ...compilerOptions(path, seen) }
+  }
+  return { ...merged, ...json.compilerOptions }
+}
+
+function walk(dir: string, found: string[]): void {
+  let entries: import('node:fs').Dirent[]
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const e of entries) {
+    if (e.name === 'node_modules' || e.name.startsWith('.')) continue
+    const path = join(dir, e.name)
+    if (e.isDirectory()) walk(path, found)
+    else if ((JS_EXTENSIONS as readonly string[]).some((x) => e.name.endsWith(x))) found.push(path)
+  }
+}
+
+/**
+ * Fyrqo apps are TypeScript (and Rust): plain JavaScript sources are refused and the tsconfig
+ * must be strict. Returns the problems, one per line; empty when everything is fine.
+ */
+export function checkSources(
+  root: string,
+  srcDir: string,
+  options: TypeScriptOptions = {},
+): string[] {
+  const problems: string[] = []
+  const js: string[] = []
+  walk(srcDir, js)
+  for (const f of js)
+    problems.push(
+      `${relative(root, f)}: plain JavaScript is not supported; rename it to .ts or .tsx`,
+    )
+  if (options.strict === false) return problems
+  const file = join(root, options.tsconfig ?? TSCONFIG)
+  if (!existsSync(file)) {
+    problems.push(`${relative(root, file)} is missing: Fyrqo apps need a strict tsconfig`)
+    return problems
+  }
+  const opts = compilerOptions(file)
+  for (const name of options.require ?? STRICT_OPTIONS)
+    if (opts[name] !== true)
+      problems.push(`${relative(root, file)}: set "compilerOptions.${name}": true`)
+  for (const name of ['noImplicitAny', 'strictNullChecks'])
+    if (opts[name] === false)
+      problems.push(`${relative(root, file)}: "${name}": false is not allowed`)
+  return problems
+}
+
+export function assertSources(root: string, srcDir: string, options: TypeScriptOptions = {}): void {
+  const problems = checkSources(root, srcDir, options)
+  if (problems.length) throw new Error(`[fyrqo] TypeScript only:\n  ${problems.join('\n  ')}`)
+}

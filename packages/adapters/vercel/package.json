@@ -1,0 +1,41 @@
+{
+  "name": "@fyrqo/adapter-vercel",
+  "version": "0.1.0",
+  "description": "Fyrqo adapter for Vercel (Build Output API v3, edge functions).",
+  "keywords": [
+    "fyrqo",
+    "web framework",
+    "islands",
+    "signals",
+    "ssr",
+    "adapter",
+    "vercel"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/adapters/vercel"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@fyrqo/adapter-utils": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

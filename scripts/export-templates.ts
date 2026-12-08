@@ -1,0 +1,67 @@
+/**
+ * Writes the `create-fyrqo` starters into a checkout of the templates repo (`fyrqo/templates`),
+ * so they stay exactly what `bun create fyrqo` produces. `create-fyrqo` is the source of truth.
+ *
+ *   bun scripts/export-templates.ts ../templates          write them
+ *   bun scripts/export-templates.ts ../templates --check  fail if the checkout differs
+ */
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
+import { type Options, scaffold } from '../packages/create-fyrqo/src/index.ts'
+
+export const TEMPLATES: (Omit<Options, 'name'> & { dir: string; title: string })[] = [
+  { dir: 'bun-app', title: 'Bun server: pages, islands, API', adapter: 'bun', backend: 'ts' },
+  { dir: 'static-site', title: 'Static site, any static host', adapter: 'static', backend: 'ts' },
+  {
+    dir: 'rust-app',
+    title: 'Compiled to Rust, with a Rust crate',
+    adapter: 'rust',
+    backend: 'rust',
+  },
+]
+
+const files = (dir: string): Map<string, string> => {
+  const out = new Map<string, string>()
+  const walk = (d: string): void => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name)
+      if (statSync(p).isDirectory()) walk(p)
+      else out.set(relative(dir, p), readFileSync(p, 'utf8'))
+    }
+  }
+  if (existsSync(dir)) walk(dir)
+  return out
+}
+
+if (import.meta.main) {
+  const target = process.argv[2]
+  if (!target) {
+    console.error('usage: bun scripts/export-templates.ts <templates checkout> [--check]')
+    process.exit(1)
+  }
+  const out = resolve(target)
+  const version = JSON.parse(
+    readFileSync(join(import.meta.dir, '..', 'packages', 'create-fyrqo', 'package.json'), 'utf8'),
+  ).version as string
+  const check = process.argv.includes('--check')
+  let stale = 0
+  for (const t of TEMPLATES) {
+    const tmp = mkdtempSync(join(tmpdir(), 'fyrqo-template-'))
+    const dir = join(tmp, t.dir)
+    scaffold({ name: t.dir, adapter: t.adapter, backend: t.backend }, dir, version)
+    const want = files(dir)
+    const have = files(join(out, t.dir))
+    const same = want.size === have.size && [...want].every(([k, v]) => have.get(k) === v)
+    if (!same && check) {
+      stale++
+      console.error(`stale: ${t.dir}`)
+    } else if (!same) {
+      rmSync(join(out, t.dir), { recursive: true, force: true })
+      Bun.spawnSync(['cp', '-r', dir, join(out, t.dir)])
+      console.log(`wrote ${t.dir}`)
+    }
+    rmSync(tmp, { recursive: true, force: true })
+  }
+  if (stale) process.exit(1)
+}
