@@ -64,7 +64,13 @@ export async function dev(
     }
     let next: DevPlatform | undefined
     try {
-      next = await adapter?.devPlatform?.({ root, srcDir: config.srcDir, log })
+      next = await adapter?.devPlatform?.({
+        root,
+        srcDir: config.srcDir,
+        ...(config.app.data ? { data: config.app.data } : {}),
+        workDir: join(session, 'platform'),
+        log,
+      })
     } catch (e) {
       console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -165,6 +171,12 @@ export async function dev(
         port: p,
         async fetch(request, srv) {
           const url = new URL(request.url)
+          // The platform's dev endpoints (Cloudflare: `/_fyrqo/dev/scheduled` runs a cron).
+          if (url.pathname.startsWith('/_fyrqo/dev/')) {
+            await platformChain
+            const route = platform?.routes?.[url.pathname]
+            if (route) return route(request)
+          }
           if (url.pathname === RELOAD_PATH) {
             return srv.upgrade(request, { data: undefined })
               ? undefined

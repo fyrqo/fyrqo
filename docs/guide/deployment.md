@@ -116,6 +116,8 @@ export async function queue(batch: MessageBatch<{ id: string }>, env: Env, ctx: 
 
 The build checks the file against your config: a Durable Object or Workflow binding without `script_name` must name a class `src/worker.ts` exports, `triggers.crons` needs `scheduled`, and `queues.consumers` needs `queue`. A `default` or `fetch` export is an error (request middleware goes in `src/hooks.ts`), and so is `export *`. With `src/worker.ts`, typegen reads it too, so `platform.env.COUNTER.get(id)` returns a stub typed with `add()`. Islands can't import it: it runs only in the Worker. It needs the Workers target (Pages Functions run only `fetch`).
 
+In `fyrqo dev`, `src/worker.ts` runs in its own local Worker under `wrangler dev`, which needs [Node.js](https://nodejs.org) on your `PATH` (Wrangler's dev server doesn't run under Bun). Your loaders reach its Durable Objects and Workflows through the usual bindings, messages your app sends reach its `queue`, and both share `.wrangler/state`. Crons don't fire on their own in dev: run one with `curl -X POST 'localhost:3000/_fyrqo/dev/scheduled?cron=0+3+*+*+*'`. Without Node, dev says so once and runs without them.
+
 | Option | |
 | --- | --- |
 | `target` | `'workers'` (default) or `'pages'` |

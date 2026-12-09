@@ -669,10 +669,21 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   set to the worker) and passes the secret files with `--env-file`, so Durable Object namespaces are typed from the
   real classes (`e2e/cloudflare.test.ts` type-checks an RPC call on a stub). The island guard is
   `workerClientGuard` in `packages/cli/src/crates.ts`.*
-- [ ] **7. Dev platform worker.** Background `wrangler dev` for `src/worker.ts` classes/handlers, `script_name`
+- [x] **7. Dev platform worker.** Background `wrangler dev` for `src/worker.ts` classes/handlers, `script_name`
   rewrite, `/_fyrqo/dev/scheduled`. Files: `packages/adapters/cloudflare/src/dev.ts`, `packages/cli/src/dev.ts`.
   Tests: `e2e/dev.test.ts` (a DO counter called from a loader; a queue message sent in an action reaches
   `queue`; the scheduled trigger runs).
+  *Done (`packages/adapters/cloudflare/src/dev-worker.ts`). Verified first that Wrangler's dev registry connects a
+  `getPlatformProxy()` to a separate `wrangler dev` for Durable Object RPC, queue delivery (producer in the proxy,
+  consumer in the platform Worker) and `/__scheduled`. The platform Worker takes the app's name, so its Durable
+  Object data in `.wrangler/state` is the same `wrangler dev` on the build would use; the proxy is renamed
+  `<name>-fyrqo-dev` and reads a flattened copy of the config (Durable Object and Workflow bindings of exported
+  classes get `script_name`, queue consumers and migrations dropped), so the secret files are passed explicitly in
+  Wrangler's order (`devVarsFiles`). Both share one persist root (`dev.persist: false` uses a folder of the session).
+  `node` is looked up on `PATH`; without it dev logs one line and runs bindings only. A restart stops the old
+  platform Worker before starting the new one (same name in the registry); dev's exit also stops it. The CLI gained
+  a `routes` field on the dev platform for `/_fyrqo/dev/*`, and passes `data` and a session `workDir`. The tests
+  live in `e2e/cloudflare.test.ts` (it installs wrangler); CI's e2e job now sets up Node.*
 - [ ] **8. Realtime on Durable Objects (TS).** `packages/realtime/src/server.ts` (transport abstraction: attachment
   store, hub rebuild), new `packages/realtime/src/cloudflare.ts` (`FyrqoChannels`), forwarding in
   `packages/server/src/handler.ts` dispatch (`:787-812`) when `platform.env.FYRQO_CHANNELS` exists, config entries in

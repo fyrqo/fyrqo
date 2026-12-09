@@ -281,3 +281,137 @@ export async function GET({ platform }: RequestContext): Promise<Response> {
   expect(existsSync(join(app, '.fyrqo', 'dev', String(pid)))).toBe(false)
   dev = undefined
 }, 180_000)
+
+test('fyrqo dev with src/worker.ts: a Durable Object, a queue consumer and a cron, under wrangler dev', async () => {
+  if (!Bun.which('node')) throw new Error('This test needs Node.js on PATH (wrangler dev)')
+  const app = appDir('dev-worker-app')
+  cpSync(join(root, 'packages', 'create-fyrqo', 'template'), app, { recursive: true })
+  writeFileSync(join(app, 'package.json'), '{"type":"module","private":true}')
+  writeFileSync(
+    join(app, 'fyrqo.config.ts'),
+    `import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({
+  adapter: cloudflareAdapter(),
+  portable: false,
+  data: { kv: { driver: 'cloudflare-kv', binding: 'KV' } },
+})
+`,
+  )
+  writeFileSync(
+    join(app, 'wrangler.jsonc'),
+    JSON.stringify({
+      name: 'dev-worker-app',
+      kv_namespaces: [{ binding: 'KV', id: 'local' }],
+      durable_objects: { bindings: [{ name: 'COUNTER', class_name: 'Counter' }] },
+      migrations: [{ tag: 'v1', new_sqlite_classes: ['Counter'] }],
+      queues: {
+        producers: [{ binding: 'JOBS', queue: 'jobs' }],
+        consumers: [{ queue: 'jobs', max_batch_timeout: 1 }],
+      },
+      triggers: { crons: ['0 3 * * *'] },
+    }),
+  )
+  writeFileSync(
+    join(app, 'src', 'worker.ts'),
+    `import { DurableObject } from 'cloudflare:workers'
+import { platformContext } from 'fyrqo/cloudflare'
+
+export class Counter extends DurableObject {
+  async add(by: number): Promise<number> {
+    const n = ((await this.ctx.storage.get<number>('n')) ?? 0) + by
+    await this.ctx.storage.put('n', n)
+    return n
+  }
+}
+
+export async function queue(batch: MessageBatch<{ id: number }>, env: Env): Promise<void> {
+  const { kv } = platformContext(env)
+  for (const m of batch.messages) {
+    await kv.set('job', m.body.id)
+    m.ack()
+  }
+}
+
+export async function scheduled(controller: ScheduledController, env: Env): Promise<void> {
+  await platformContext(env).kv.set('cron', controller.cron)
+}
+`,
+  )
+  mkdirSync(join(app, 'src', 'routes', 'api', 'state'), { recursive: true })
+  writeFileSync(
+    join(app, 'src', 'routes', 'api', 'state', '+server.ts'),
+    `import type { RequestContext } from 'fyrqo'
+
+export async function GET({ platform, kv }: RequestContext): Promise<Response> {
+  const counter = platform.env.COUNTER.get(platform.env.COUNTER.idFromName('a'))
+  return Response.json({ n: await counter.add(1), job: await kv.get('job'), cron: await kv.get('cron') })
+}
+
+export async function POST({ platform }: RequestContext): Promise<Response> {
+  await platform.env.JOBS.send({ id: 42 })
+  return new Response(null, { status: 202 })
+}
+`,
+  )
+  const port = 4996
+  const logs: string[] = []
+  dev = Bun.spawn(
+    ['bun', join(root, 'packages', 'cli', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
+    { cwd: app, env: { ...process.env, ...quiet }, stdout: 'pipe', stderr: 'pipe' },
+  )
+  for (const stream of [dev.stdout, dev.stderr])
+    void (async () => {
+      const decoder = new TextDecoder()
+      for await (const bytes of stream as ReadableStream<Uint8Array>)
+        logs.push(decoder.decode(bytes, { stream: true }))
+    })()
+  const url = `http://localhost:${port}/api/state`
+  const state = async (): Promise<{ n: number; job: number | null; cron: string | null }> => {
+    const r = await fetch(url)
+    if (r.status !== 200) throw new Error(`${r.status} ${await r.text()}`)
+    return (await r.json()) as { n: number; job: number | null; cron: string | null }
+  }
+  const until = async <T>(check: () => Promise<T | undefined>): Promise<T> => {
+    for (let i = 0; i < 600; i++) {
+      const v = await check().catch(() => undefined)
+      if (v !== undefined) return v
+      await Bun.sleep(100)
+    }
+    throw new Error(`timed out:\n${logs.join('').slice(-3000)}`)
+  }
+  try {
+    // The Durable Object runs in the platform Worker; the loader reaches it through the proxy.
+    const first = await until(state)
+    expect((await state()).n).toBe(first.n + 1)
+    // A message sent from the app reaches \`queue\`, which writes through platformContext's ctx.kv.
+    expect((await fetch(url, { method: 'POST' })).status).toBe(202)
+    expect(await until(async () => (await state()).job ?? undefined)).toBe(42)
+    // The cron, run on demand.
+    const cron = await fetch(
+      `http://localhost:${port}/_fyrqo/dev/scheduled?cron=${encodeURIComponent('0 3 * * *')}`,
+      { method: 'POST' },
+    )
+    expect(cron.status).toBe(200)
+    expect(await until(async () => (await state()).cron ?? undefined)).toBe('0 3 * * *')
+    expect(logs.join('')).toContain(
+      'src/worker.ts runs in wrangler dev (Counter, queue, scheduled)',
+    )
+    // Typegen read src/worker.ts: the stub has \`add\`.
+    expect(readFileSync(join(app, '.fyrqo', 'types', 'cloudflare.d.ts'), 'utf8')).toContain(
+      'DurableObjectNamespace<import(',
+    )
+  } finally {
+    dev.kill('SIGTERM')
+    await dev.exited
+    dev = undefined
+  }
+  // The platform Worker went with it: nothing listens for it any more.
+  const running = (): string =>
+    Bun.spawnSync(['pgrep', '-f', join(app, '.fyrqo', 'dev')])
+      .stdout.toString()
+      .trim()
+  for (let i = 0; i < 100 && running(); i++) await Bun.sleep(100)
+  expect(running()).toBe('')
+}, 240_000)

@@ -176,9 +176,25 @@ function writeIfChanged(file: string, text: string): void {
 
 /** Files besides the config that change what `wrangler types` writes (secrets are typed from them). */
 const secretFiles = (dir: string, env: string | undefined): string[] =>
-  ['.dev.vars', '.env', ...(env ? [`.dev.vars.${env}`, `.env.${env}`] : [])].map((f) =>
-    join(dir, f),
-  )
+  [
+    '.dev.vars',
+    '.env',
+    '.env.local',
+    ...(env ? [`.dev.vars.${env}`, `.env.${env}`, `.env.${env}.local`] : []),
+  ].map((f) => join(dir, f))
+
+/**
+ * The secret files Wrangler would load for local dev, in its order: `.dev.vars.<env>` or
+ * `.dev.vars` alone, else `.env`, `.env.local`, `.env.<env>`, `.env.<env>.local`. Fyrqo passes
+ * them explicitly (`--env-file`, `envFiles`) when Wrangler reads a generated copy of the config.
+ */
+export function devVarsFiles(dir: string, env: string | undefined): string[] {
+  for (const f of [...(env ? [`.dev.vars.${env}`] : []), '.dev.vars'])
+    if (existsSync(join(dir, f))) return [join(dir, f)]
+  return ['.env', '.env.local', ...(env ? [`.env.${env}`, `.env.${env}.local`] : [])]
+    .map((f) => join(dir, f))
+    .filter((f) => existsSync(f))
+}
 
 /**
  * Runs `wrangler types` for the app's config and writes `.fyrqo/types/cloudflare.d.ts`. Cached by
@@ -228,8 +244,7 @@ export async function writeCloudflareTypes(
         JSON.stringify({ ...raw, $schema: undefined, main: relative(work, worker) }, null, 2),
       )
       configArgs = ['-c', typesConfig]
-      for (const f of secretFiles(dirname(file), options.env))
-        if (existsSync(f)) configArgs.push('--env-file', f)
+      for (const f of devVarsFiles(dirname(file), options.env)) configArgs.push('--env-file', f)
     }
     const proc = Bun.spawn(
       [

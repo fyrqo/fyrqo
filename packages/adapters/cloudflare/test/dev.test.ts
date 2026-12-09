@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { devExecutionContext, startDevPlatform } from '../src/dev.ts'
+import { platformWorkerConfig, proxyConfig } from '../src/dev-worker.ts'
+import { devVarsFiles } from '../src/types.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-cf-dev-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -31,6 +33,7 @@ test('no wrangler config: no bindings, and the config files are watched for one 
     join(root, 'wrangler.json'),
     join(root, 'wrangler.jsonc'),
     join(root, 'wrangler.toml'),
+    join(root, 'src', 'worker.ts'),
   ])
 })
 
@@ -40,7 +43,7 @@ test('a config but no wrangler installed: one line saying so, and no bindings', 
   const handle = await startDevPlatform({ root, log: (m) => logs.push(m) }, { persist: true })
   await startDevPlatform({ root, log: (m) => logs.push(m) }, { persist: true })
   expect(handle?.platform).toEqual({})
-  expect(handle?.files).toEqual([join(root, 'wrangler.jsonc')])
+  expect(handle?.files).toEqual([join(root, 'wrangler.jsonc'), join(root, 'src', 'worker.ts')])
   expect(logs).toEqual([
     'cloudflare: wrangler is not installed, so dev has no bindings (platform.env): bun add -d wrangler @cloudflare/workers-types',
   ])
@@ -51,4 +54,76 @@ test('an unknown environment fails with the environments there are', async () =>
   await expect(
     startDevPlatform({ root, log: () => {} }, { env: 'prod', persist: true }),
   ).rejects.toThrow('no environment "prod" (env.prod); it has: staging')
+})
+
+test('the proxy config: Durable Objects and Workflows of src/worker.ts go through the platform Worker', () => {
+  const exports = { classes: ['Counter', 'Import'], handlers: ['queue' as const] }
+  expect(
+    proxyConfig(
+      {
+        name: 'shop',
+        kv_namespaces: [{ binding: 'KV', id: 'x' }],
+        durable_objects: {
+          bindings: [
+            { name: 'COUNTER', class_name: 'Counter' },
+            { name: 'OTHER', class_name: 'Room', script_name: 'rooms' },
+          ],
+        },
+        workflows: [{ binding: 'IMPORT', name: 'import', class_name: 'Import' }],
+        queues: { producers: [{ binding: 'JOBS', queue: 'jobs' }], consumers: [{ queue: 'jobs' }] },
+        migrations: [{ tag: 'v1', new_sqlite_classes: ['Counter'] }],
+      },
+      exports,
+      'shop',
+    ),
+  ).toEqual({
+    name: 'shop-fyrqo-dev',
+    kv_namespaces: [{ binding: 'KV', id: 'x' }],
+    durable_objects: {
+      bindings: [
+        { name: 'COUNTER', class_name: 'Counter', script_name: 'shop' },
+        { name: 'OTHER', class_name: 'Room', script_name: 'rooms' },
+      ],
+    },
+    workflows: [{ binding: 'IMPORT', name: 'import', class_name: 'Import', script_name: 'shop' }],
+    queues: { producers: [{ binding: 'JOBS', queue: 'jobs' }] },
+  })
+})
+
+test('the platform Worker config: the settings and bindings of the app, without assets or routes', () => {
+  const file = join(root, 'wrangler.jsonc')
+  const config = platformWorkerConfig(
+    {
+      file,
+      raw: {},
+      config: {
+        name: 'shop',
+        routes: ['shop.example/*'],
+        assets: { binding: 'FILES' },
+        queues: { consumers: [{ queue: 'jobs' }] },
+      },
+      env: undefined,
+      notes: [],
+    },
+    root,
+  )
+  expect(config.main).toBe('index.js')
+  expect(config.name).toBe('shop')
+  expect(config.routes).toBeUndefined()
+  expect(config.assets).toBeUndefined()
+  expect(config.queues).toEqual({ consumers: [{ queue: 'jobs' }] })
+  expect(config.compatibility_flags).toContain('nodejs_compat')
+})
+
+test('devVarsFiles: the order Wrangler uses (.dev.vars alone, else the .env files)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-cf-vars-'))
+  expect(devVarsFiles(dir, undefined)).toEqual([])
+  writeFileSync(join(dir, '.env'), 'A=1')
+  writeFileSync(join(dir, '.env.staging'), 'A=2')
+  expect(devVarsFiles(dir, 'staging')).toEqual([join(dir, '.env'), join(dir, '.env.staging')])
+  writeFileSync(join(dir, '.dev.vars'), 'A=3')
+  expect(devVarsFiles(dir, 'staging')).toEqual([join(dir, '.dev.vars')])
+  writeFileSync(join(dir, '.dev.vars.staging'), 'A=4')
+  expect(devVarsFiles(dir, 'staging')).toEqual([join(dir, '.dev.vars.staging')])
+  expect(devVarsFiles(dir, undefined)).toEqual([join(dir, '.dev.vars')])
 })

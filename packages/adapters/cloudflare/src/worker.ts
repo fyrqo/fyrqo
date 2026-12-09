@@ -142,6 +142,29 @@ export function workerEntry(
   return lines.join('\n')
 }
 
+/**
+ * The dev platform Worker (RFC 0003 §3): `src/worker.ts` alone, run by `wrangler dev` next to
+ * `fyrqo dev`, so Durable Objects, queue consumers and crons have real code behind them.
+ */
+export function platformWorkerEntry(
+  userWorker: string,
+  exports: WorkerExports,
+  data: unknown,
+): string {
+  const from = JSON.stringify(userWorker)
+  return [
+    `import { configure } from ${JSON.stringify(join(import.meta.dir, 'runtime.ts'))}`,
+    `import * as user from ${from}`,
+    ...(exports.classes.length ? [`export { ${exports.classes.join(', ')} } from ${from}`] : []),
+    `configure(${JSON.stringify(data === undefined ? {} : { data })})`,
+    'export default {',
+    "  fetch: () => new Response('fyrqo dev: src/worker.ts', { status: 404 }),",
+    ...exports.handlers.map((h) => `  ${h}: user.${h},`),
+    '}',
+    '',
+  ].join('\n')
+}
+
 const records = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v)
     ? v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)

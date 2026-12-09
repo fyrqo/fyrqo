@@ -69,6 +69,10 @@ export interface Adapter {
 export interface AdapterToolContext {
   root: string
   srcDir: string
+  /** The app's `data` options (`ctx.kv`, `ctx.db`). */
+  data?: DataOptions
+  /** A folder of this dev session for generated files (dev only). */
+  workDir?: string
   log: (message: string) => void
 }
 
@@ -80,6 +84,8 @@ export interface DevPlatform {
   files: string[]
   /** Stops it; awaited on exit and when it is replaced. */
   dispose: () => Promise<void>
+  /** Dev-only endpoints, answered before static files and the app (`/_fyrqo/dev/scheduled`). */
+  routes?: Record<string, (request: Request) => Promise<Response>>
 }
 
 export interface Budgets {
