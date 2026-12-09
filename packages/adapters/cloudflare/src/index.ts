@@ -4,9 +4,9 @@ import {
   type AdapterContext,
   bundle,
   type HeaderOptions,
-  headersFile,
   staticPathRules,
   withNoTransform,
+  writeHeaders,
 } from '@fyrqo/adapter-utils'
 
 export interface CloudflareAdapterOptions extends HeaderOptions {
@@ -82,7 +82,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           '_worker.js',
           'browser',
         )
-      writeFileSync(join(out, '_headers'), headersFile(options))
+      writeHeaders(out, options)
       writeFileSync(
         join(out, '.assetsignore'),
         '_worker.js\n_routes.json\n_headers\nfyrqo-addon.wasm\n',

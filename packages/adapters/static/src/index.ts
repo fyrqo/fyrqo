@@ -1,6 +1,6 @@
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { type HeaderOptions, headersFile } from '@fyrqo/adapter-utils'
+import { type HeaderOptions, writeHeaders } from '@fyrqo/adapter-utils'
 import type { RouteDef } from '@fyrqo/router'
 import { buildPath, fileFor } from '@fyrqo/router'
 
@@ -107,7 +107,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         }
       const count = jobs.length
       // Long-lived caching for hashed assets on Cloudflare Pages and Netlify (and `no-transform`, if asked for).
-      writeFileSync(join(out, '_headers'), headersFile(options))
+      writeHeaders(out, options)
       ctx.log(`static: prerendered ${count} files to ${out}${ctx.rust ? ' (Rust)' : ''}`)
     },
   }

@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, readdirSync } from 'node:fs'
+import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export interface AdapterContext {
@@ -76,6 +76,19 @@ export function headersFile(options: HeaderOptions = {}): string {
     `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}, no-transform`,
     '',
   ].join('\n')
+}
+
+/**
+ * Writes `_headers` to `out`, keeping the rules of an app's own `_headers` (copied there from its
+ * public dir): ours first, theirs after, so theirs can take back (`!`) and set what ours set.
+ */
+export function writeHeaders(out: string, options: HeaderOptions = {}): void {
+  const file = join(out, '_headers')
+  const own = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  const ours = headersFile(options)
+  // Built again into the same folder: the file already starts with our rules.
+  const kept = own.startsWith(ours) ? own.slice(ours.length) : own && `\n${own}`
+  writeFileSync(file, ours + kept)
 }
 
 /** Adds `no-transform` to a response's `Cache-Control` (for responses a server renders, not files). */
