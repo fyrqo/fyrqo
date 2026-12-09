@@ -44,12 +44,14 @@ Icons that must be opaque (the Apple touch icon, maskable and iOS icons) get a b
 space around them so Android's crop never cuts into the logo:
 
 ```ts
-icon: {
-  src: 'src/icon.svg',
-  background: '#0b0b0f',  // hex; default white
-  maskablePadding: 0.1,   // per side, as a share of the size (the safe zone is the middle 80%)
-  appleTouchPadding: 0,
-}
+export default defineConfig({
+  icon: {
+    src: 'src/icon.svg',
+    background: '#0b0b0f',  // hex; default white
+    maskablePadding: 0.1,   // per side, as a share of the size (the safe zone is the middle 80%)
+    appleTouchPadding: 0,
+  },
+})
 ```
 
 The icons are made once per source image and settings (cached in `.fyrqo/cache/icons`), so `fyrqo dev` does not
@@ -61,22 +63,24 @@ redraw them on every change.
 [web app manifest](https://www.w3.org/TR/appmanifest/) can be set:
 
 ```ts
-pwa: {
-  name: 'Notes',
-  shortName: 'Notes',
-  description: 'Notes that sync.',
-  themeColor: '#0b0b0f',        // also <meta name="theme-color">
-  backgroundColor: '#0b0b0f',   // the splash screen
-  display: 'standalone',        // fullscreen, standalone, minimal-ui or browser
-  startUrl: '/',
-  scope: '/',
-  manifest: {                   // any other member, as written in the manifest
-    orientation: 'portrait',
-    categories: ['productivity'],
-    shortcuts: [{ name: 'New note', url: '/new' }],
+export default defineConfig({
+  pwa: {
+    name: 'Notes',
+    shortName: 'Notes',
+    description: 'Notes that sync.',
+    themeColor: '#0b0b0f',        // also <meta name="theme-color">
+    backgroundColor: '#0b0b0f',   // the splash screen
+    display: 'standalone',        // fullscreen, standalone, minimal-ui or browser
+    startUrl: '/',
+    scope: '/',
+    manifest: {                   // any other member, as written in the manifest
+      orientation: 'portrait',
+      categories: ['productivity'],
+      shortcuts: [{ name: 'New note', url: '/new' }],
+    },
+    offline: { fallback: '/offline', precache: ['/', '/about'] },
   },
-  offline: { fallback: '/offline', precache: ['/', '/about'] },
-}
+})
 ```
 
 The build writes `/manifest.webmanifest`, with the `icon` set in it (unless `manifest.icons` gives its own), and

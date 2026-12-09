@@ -88,14 +88,16 @@ Change directives with an object. A directive given replaces the default one, `f
 still added to `script-src`:
 
 ```ts
-security: {
-  csp: {
-    'img-src': ["'self'", 'data:', 'https://images.example.com'],
-    'script-src': ["'self'", 'https://plausible.io'],
-    'connect-src': ["'self'", 'https://plausible.io'],
-    'report-uri': ['/csp-report'],
+export default defineConfig({
+  security: {
+    csp: {
+      'img-src': ["'self'", 'data:', 'https://images.example.com'],
+      'script-src': ["'self'", 'https://plausible.io'],
+      'connect-src': ["'self'", 'https://plausible.io'],
+      'report-uri': ['/csp-report'],
+    },
   },
-}
+})
 ```
 
 - **Try a policy first** with `cspReportOnly: true`: browsers report what it would block
