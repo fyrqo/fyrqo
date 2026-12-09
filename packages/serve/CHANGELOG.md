@@ -1,5 +1,12 @@
 # @fyrqo/serve
 
+## 0.1.3
+
+### Patch Changes
+
+- @fyrqo/spec@0.1.3
+  - @fyrqo/config@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes

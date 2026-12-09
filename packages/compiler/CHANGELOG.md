@@ -1,5 +1,12 @@
 # @fyrqo/compiler
 
+## 0.1.3
+
+### Patch Changes
+
+- 8a1cb78: A `<select value={x}>` whose options are a dynamic list now shows `x` chosen: its props are set once the options are in, where the value used to be set first and lost.
+- @fyrqo/router@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes

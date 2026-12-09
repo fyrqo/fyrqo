@@ -1,5 +1,31 @@
 # fyrqo
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [8a1cb78]
+- Updated dependencies [8a1cb78]
+- Updated dependencies [8a1cb78]
+- Updated dependencies [8a1cb78]
+- Updated dependencies [8a1cb78]
+- Updated dependencies [8a1cb78]
+  - @fyrqo/dom@0.1.3
+  - @fyrqo/server@0.1.3
+  - @fyrqo/core@0.1.3
+  - @fyrqo/compiler@0.1.3
+  - @fyrqo/router@0.1.3
+  - @fyrqo/store@0.1.3
+  - @fyrqo/openapi@0.1.3
+  - @fyrqo/realtime@0.1.3
+  - @fyrqo/adapter-bun@0.1.3
+  - @fyrqo/adapter-rust@0.1.3
+  - @fyrqo/api-docs@0.1.3
+  - @fyrqo/config@0.1.3
+  - @fyrqo/data@0.1.3
+  - @fyrqo/fmt@0.1.3
+  - @fyrqo/serve@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes

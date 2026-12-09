@@ -1,5 +1,11 @@
 # create-fyrqo
 
+## 0.1.3
+
+### Patch Changes
+
+- 8a1cb78: New apps get an `AGENTS.md` (and a `CLAUDE.md` that imports it): commands, route files, data flow, island and signal rules, JSX differences from React and common mistakes, with a section for the chosen adapter and backend, so AI coding assistants write correct Fyrqo code.
+
 ## 0.1.2
 
 No changes in this release.

@@ -1,5 +1,12 @@
 # @fyrqo/store
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [8a1cb78]
+  - @fyrqo/core@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes
