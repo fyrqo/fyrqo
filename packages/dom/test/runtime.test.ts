@@ -122,6 +122,17 @@ describe('runtime primitives', () => {
     expect(div.getAttribute('data-x')).toBe('y')
   })
 
+  test('boolean ARIA states are written as "true" and "false"', () => {
+    const el = document.createElement('button')
+    const on = signal(false)
+    attr(el, 'aria-pressed', () => on.value)
+    expect(el.getAttribute('aria-pressed')).toBe('false')
+    on.value = true
+    expect(el.getAttribute('aria-pressed')).toBe('true')
+    attr(el, 'aria-current', undefined)
+    expect(el.hasAttribute('aria-current')).toBe(false)
+  })
+
   test('spread applies mixed props', () => {
     const el = document.createElement('button')
     let clicked = 0

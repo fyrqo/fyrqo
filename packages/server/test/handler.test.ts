@@ -34,6 +34,9 @@ describe('ssr runtime', () => {
     expect(ssrAttr('style', { marginTop: '1px', color: null })).toBe(' style="margin-top:1px"')
     expect(ssrAttr('title', '"q"')).toBe(' title="&quot;q&quot;"')
     expect(ssrAttr('hidden', true)).toBe(' hidden')
+    expect(ssrAttr('aria-pressed', false)).toBe(' aria-pressed="false"')
+    expect(ssrAttr('aria-expanded', true)).toBe(' aria-expanded="true"')
+    expect(ssrAttr('aria-current', undefined)).toBe('')
     // A custom element's object property is set in the browser, not written as an attribute.
     expect(ssrAttr('controller', { state: {} })).toBe('')
     expect(ssrAttr('hidden', false)).toBe('')

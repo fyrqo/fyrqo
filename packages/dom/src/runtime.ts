@@ -100,6 +100,8 @@ function setAttr(el: Element, name: string, v: Value): void {
     ;(el as unknown as Record<string, unknown>)[name] = v
     return
   }
+  // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
+  if (typeof v === 'boolean' && name.startsWith('aria-')) v = String(v)
   if (v == null || v === false) el.removeAttribute(name)
   else el.setAttribute(name, v === true ? '' : String(v))
 }
