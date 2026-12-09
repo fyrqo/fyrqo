@@ -11,12 +11,20 @@ import { join } from 'node:path'
 
 const root = join(import.meta.dir, '..')
 
-/** Cargo.toml text with the workspace version and the internal `fyrqo*` pins set to `version`. */
+/**
+ * Cargo.toml text with the workspace version and the internal `fyrqo*` pins set to `version`, and an app crate's
+ * `fyrqo = "X.Y"` (the examples) moved to the release's major.minor.
+ */
 export function syncCargo(toml: string, version: string): string {
+  const minor = version.split('.').slice(0, 2).join('.')
   return toml
     .replace(/(\[workspace\.package\][^[]*?\nversion = )"[^"]*"/, `$1"${version}"`)
     .replace(/^(fyrqo[a-z-]* = \{ path = "[^"]+", version = )"[^"]*"/gm, `$1"=${version}"`)
+    .replace(/^(fyrqo[a-z-]* = )"\^?\d+\.\d+"/gm, `$1"${minor}"`)
 }
+
+/** The Cargo.toml files a release keeps in step: the workspace, its crates, the examples' crates. */
+export const CARGO_FILES = ['Cargo.toml', 'crates/*/Cargo.toml', 'examples/*/server/Cargo.toml']
 
 if (import.meta.main) {
   const run = (cmd: string[]): void => {
@@ -26,7 +34,7 @@ if (import.meta.main) {
   if (!process.argv.includes('--cargo')) run(['bunx', 'changeset', 'version'])
   const version = JSON.parse(readFileSync(join(root, 'packages', 'cli', 'package.json'), 'utf8'))
     .version as string
-  const files = ['Cargo.toml', ...new Bun.Glob('crates/*/Cargo.toml').scanSync(root)]
+  const files = CARGO_FILES.flatMap((g) => [...new Bun.Glob(g).scanSync(root)])
   for (const f of files) {
     const p = join(root, f)
     const before = readFileSync(p, 'utf8')

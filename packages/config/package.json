@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/config",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "description": "Fyrqo option defaults, per-environment values and option validation, shared by every Fyrqo package.",
   "keywords": [
     "fyrqo",
