@@ -98,12 +98,14 @@ The loader defines the `fyrqo-island` custom element. On connect it schedules hy
 
 | Strategy | When it hydrates |
 | --- | --- |
-| `visible` (default) | IntersectionObserver with a 200 px margin, then idle |
+| `visible` (default) | IntersectionObserver with a 200 px margin, then idle; idle at once if what it rendered has no box |
 | `idle` | when the browser is idle |
 | `load` | immediately |
 | `interaction` | on first interaction |
 
 Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured, and replayed after rendering on the element at the same child-index path.
+
+Every wait is bounded: idle callbacks also get a timer (`ISLAND_IDLE_TIMEOUT`), and a `visible` island whose content has no box (`display: none`) hydrates when idle, since it can never intersect.
 
 Hydration adopts the server markup inside the island ([RFC 0003](rfcs/0003-island-hydration.md)). While it runs, a template call returns a function that claims its nodes when they are inserted, in the owner the JSX was created in: JSX is a value that may be created before its place (a variable, an eager component argument), so claiming at creation would take nodes out of order. Each `insert` claims its region (between `<!--[-->` and `<!--]-->`, or the whole island at the root) in order: template roots whose structure matches, text nodes (split where the server merged adjacent texts, patched where text differs). A region left with extra or missing nodes, or a template that doesn't match, is a mismatch, even when an error boundary catches it: the island is disposed, `fyrqo:mismatch` is dispatched on it (`fyrqo dev` logs it) and it is rendered from scratch. Client-only pages (`data-u`) always render.
 
