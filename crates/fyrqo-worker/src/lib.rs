@@ -336,7 +336,8 @@ impl RawKv for RawWorkersKv {
 
 fn d1_meta(meta: Option<worker::D1ResultMeta>) -> Value {
     #[allow(clippy::cast_precision_loss)]
-    let (changes, last) = meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
+    let (changes, last) =
+        meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
     Value::object([("changes", Value::Number(changes)), ("last_row_id", Value::Number(last))])
 }
 
@@ -383,11 +384,17 @@ impl RawR2 for R2 {
             }
         })
     }
-    fn put<'a>(&'a self, key: &'a str, body: &'a str, content_type: Option<&'a str>) -> BoxFuture<'a, fyrqo::Result<()>> {
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        body: &'a str,
+        content_type: Option<&'a str>,
+    ) -> BoxFuture<'a, fyrqo::Result<()>> {
         Box::pin(async move {
             let mut put = self.0.put(key, body.to_string());
             if let Some(t) = content_type {
-                put = put.http_metadata(worker::HttpMetadata { content_type: Some(t.to_string()), ..Default::default() });
+                put =
+                    put.http_metadata(worker::HttpMetadata { content_type: Some(t.to_string()), ..Default::default() });
             }
             put.execute().await.map(|_| ()).map_err(other)
         })
@@ -430,7 +437,12 @@ impl fyrqo::data::FileStore for R2 {
     fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<String>>> {
         RawR2::get_text(self, key)
     }
-    fn put<'a>(&'a self, key: &'a str, body: &'a str, content_type: Option<&'a str>) -> BoxFuture<'a, fyrqo::Result<()>> {
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        body: &'a str,
+        content_type: Option<&'a str>,
+    ) -> BoxFuture<'a, fyrqo::Result<()>> {
         RawR2::put(self, key, body, content_type)
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {

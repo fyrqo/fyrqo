@@ -163,7 +163,9 @@ impl Ctx {
         self.database()?.run(&sql.to_js_string(), params.items()).await
     }
     fn file_store(&self) -> Result<&Arc<dyn crate::data::FileStore>> {
-        self.files.as_ref().ok_or_else(|| crate::other("ctx.files is not configured: set `data.files` in fyrqo.config.ts"))
+        self.files
+            .as_ref()
+            .ok_or_else(|| crate::other("ctx.files is not configured: set `data.files` in fyrqo.config.ts"))
     }
     /// `await (await ctx.files.get(key))?.text()`: the body, or `None`.
     pub async fn files_text(&self, key: &Value) -> Result<Option<String>> {

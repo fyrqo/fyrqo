@@ -34,11 +34,7 @@ pub trait Platform: MaybeSend + MaybeSync {
     /// Serves a channel connection somewhere else, after the hooks and the cross-site check
     /// (Cloudflare: the room's Durable Object, when the Worker has the `FYRQO_CHANNELS`
     /// binding). `None`: this process serves it.
-    fn forward_channel<'a>(
-        &'a self,
-        channel: &'a str,
-        ctx: &'a crate::Ctx,
-    ) -> Option<BoxFuture<'a, crate::Response>> {
+    fn forward_channel<'a>(&'a self, channel: &'a str, ctx: &'a crate::Ctx) -> Option<BoxFuture<'a, crate::Response>> {
         let _ = (channel, ctx);
         None
     }

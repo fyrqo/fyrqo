@@ -79,7 +79,13 @@ fn fan_out(state: &Rc<worker::State>, env: &worker::Env, channel: &str, frame: s
     state.wait_until(async move {
         let rooms: Vec<String> = storage.get("rooms").await.ok().flatten().unwrap_or_default();
         for room in rooms.into_iter().filter(|r| *r != from) {
-            post(&state2, &env, &channel, &room, &Internal::LocalAll { channel: channel.clone(), frame: frame.clone() });
+            post(
+                &state2,
+                &env,
+                &channel,
+                &room,
+                &Internal::LocalAll { channel: channel.clone(), frame: frame.clone() },
+            );
         }
     });
 }
@@ -95,7 +101,8 @@ impl Relay for ObjectRelay {
     fn room(&self, target: &str, frame: &str) {
         // The room's own object delivers to its members; this one already delivered to its own.
         if target != self.room {
-            let m = Internal::Room { channel: self.channel.clone(), room: target.to_string(), frame: frame_value(frame) };
+            let m =
+                Internal::Room { channel: self.channel.clone(), room: target.to_string(), frame: frame_value(frame) };
             post(&self.state, &self.env, &self.channel, target, &m);
         }
     }
@@ -255,9 +262,9 @@ impl ChannelsObject {
             return worker::Response::empty().map(|r| r.with_status(204));
         }
         let path = url.path();
-        let name = path.strip_prefix(fyrqo::defaults::CHANNEL_PREFIX).map(|n| {
-            fyrqo::router::decode_uri_component(n).unwrap_or_else(|_| n.to_string())
-        });
+        let name = path
+            .strip_prefix(fyrqo::defaults::CHANNEL_PREFIX)
+            .map(|n| fyrqo::router::decode_uri_component(n).unwrap_or_else(|_| n.to_string()));
         let room = url.query_pairs().find(|(k, _)| k == "room").map(|(_, v)| v.into_owned()).unwrap_or_default();
         let Some(place) = name.as_deref().and_then(|n| self.place_for(n, &room)) else {
             return to_worker(realtime::problem_response(404, "Unknown channel"));
@@ -400,13 +407,15 @@ async fn forward_inner(platform: &WorkerPlatform, name: &str, ctx: &fyrqo::Ctx) 
     let Some(locals) = locals.to_json() else {
         return Ok(realtime::problem_response(500, "Channel locals are not serializable"));
     };
-    let ns = platform
-        .env
-        .durable_object(fyrqo::defaults::CLOUDFLARE_CHANNELS_BINDING)
-        .map_err(|e| e.to_string())?;
+    let ns = platform.env.durable_object(fyrqo::defaults::CLOUDFLARE_CHANNELS_BINDING).map_err(|e| e.to_string())?;
     let room = ctx.url.query("room").unwrap_or_default();
-    let stub = ns.id_from_name(&room_object_name(name, &room)).and_then(|id| id.get_stub()).map_err(|e| e.to_string())?;
-    let body = if ctx.method == http::Method::POST { ctx.bytes().await.map_err(|e| e.to_string())? } else { Default::default() };
+    let stub =
+        ns.id_from_name(&room_object_name(name, &room)).and_then(|id| id.get_stub()).map_err(|e| e.to_string())?;
+    let body = if ctx.method == http::Method::POST {
+        ctx.bytes().await.map_err(|e| e.to_string())?
+    } else {
+        Default::default()
+    };
     let mut request = http::Request::builder().method(ctx.method.clone()).uri(ctx.url.href());
     for (k, v) in &ctx.headers {
         if k.as_str() != LOCALS_HEADER {
