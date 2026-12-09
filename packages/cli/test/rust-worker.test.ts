@@ -57,6 +57,7 @@ test('the Worker crate calls #[fyrqo::scheduled] / #[fyrqo::queue] and exports D
     { channels: true },
   )
   expect(files['src/lib.rs']).toMatchSnapshot()
+  expect(files['Cargo.toml']).toContain('wasm-bindgen = "0.2"')
   const rust = rustWorkerEntries(crates, true)
   expect(rust.classes).toEqual(['Counter', 'Room', 'FyrqoChannels'])
   expect(rust.handlers).toEqual(['scheduled', 'queue'])
@@ -78,6 +79,7 @@ test('without entries the crate is fetch only, and the shim exports nothing else
   })
   expect(files['src/lib.rs']).not.toContain('scheduled')
   expect(files['src/lib.rs']).not.toContain('FyrqoChannels')
+  expect(files['Cargo.toml']).not.toContain('wasm-bindgen')
   const shim = workerShim([], rustWorkerEntries(crates, false))
   expect(shim).not.toContain('export {')
   expect(shim).toContain('return imports.fetch(request, env, ctx)')

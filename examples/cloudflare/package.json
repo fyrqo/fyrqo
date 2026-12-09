@@ -1,0 +1,14 @@
+{
+  "name": "example-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "fyrqo dev",
+    "build": "fyrqo build",
+    "preview": "fyrqo preview"
+  },
+  "dependencies": {
+    "@fyrqo/adapter-cloudflare": "workspace:*",
+    "fyrqo": "workspace:*"
+  }
+}

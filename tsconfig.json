@@ -17,6 +17,9 @@
     "**/.fyrqo/rust",
     "**/.fyrqo/addon",
     "**/.fyrqo/wasm",
+    "**/.fyrqo/cloudflare",
+    "**/.fyrqo/runtime-*",
+    "examples/cloudflare/.fyrqo",
     "**/test/fixtures"
   ],
   "compilerOptions": {

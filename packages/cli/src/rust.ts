@@ -445,7 +445,7 @@ crate-type = ["cdylib"]
 fyrqo = ${dep('fyrqo')}
 fyrqo-worker = ${dep('fyrqo-worker')}
 worker = { version = ${JSON.stringify(RUST_WORKER_CRATE)}, features = [${RUST_WORKER_FEATURES.map((f) => JSON.stringify(f)).join(', ')}] }
-${userDeps}
+${worker.channels ? '# `#[worker::durable_object]` expands to `wasm_bindgen` paths of the crate itself.\nwasm-bindgen = "0.2"\n' : ''}${userDeps}
 [profile.release]
 opt-level = "z"
 lto = true

@@ -33,6 +33,13 @@
         "fyrqo": "workspace:*",
       },
     },
+    "examples/cloudflare": {
+      "name": "example-cloudflare",
+      "dependencies": {
+        "@fyrqo/adapter-cloudflare": "workspace:*",
+        "fyrqo": "workspace:*",
+      },
+    },
     "examples/rust-app": {
       "name": "example-rust-app",
       "dependencies": {
@@ -522,6 +529,8 @@
     "example-basic": ["example-basic@workspace:examples/basic"],
 
     "example-blog": ["example-blog@workspace:examples/blog"],
+
+    "example-cloudflare": ["example-cloudflare@workspace:examples/cloudflare"],
 
     "example-rust-app": ["example-rust-app@workspace:examples/rust-app"],
 

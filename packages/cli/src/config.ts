@@ -47,7 +47,25 @@ export interface AdapterContext {
     binary: string
     /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */
     appRs?: string
-    worker?: (out: string) => Promise<{ worker: string; wasm: string; bytes: number }>
+    /**
+     * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts`
+     * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports.
+     */
+    worker?: (
+      out: string,
+      options?: {
+        user?: { file: string; module: string; classes: string[]; handlers: string[] }
+        channels?: boolean
+      },
+    ) => Promise<{
+      worker: string
+      wasm: string
+      bytes: number
+      /** Durable Object classes the Worker exports. */
+      classes: string[]
+      /** `scheduled` / `queue`, when the Rust crate defines them. */
+      handlers: string[]
+    }>
   }
   log: (message: string) => void
 }

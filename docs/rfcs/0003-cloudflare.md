@@ -769,7 +769,7 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   reads are portable. Not done: the KV ISR entries have no TTL on the Rust runtime (the regeneration time is
   checked on read, as before).*
 
-- [ ] **13. End-to-end.** `e2e/runtimes/run.ts`: the `cloudflare` and `rust-cloudflare` targets run
+- [x] **13. End-to-end.** `e2e/runtimes/run.ts`: the `cloudflare` and `rust-cloudflare` targets run
   `wrangler dev` (from the redirect file) instead of `wrangler pages dev`, with a fixture app
   (`examples/cloudflare`, new) whose `wrangler.jsonc` has every binding kind Wrangler can simulate locally (KV, D1,
   R2, Queue producer+consumer, DO, service, vars, secrets via `.dev.vars`, Analytics Engine, Hyperdrive with a local
@@ -780,6 +780,18 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   (wrangler dev supports hibernation locally). Byte-identical HTML between the two runtimes as in
   `scripts/rust-parity.ts`. Plus `e2e/package.test.ts`: a packed app with the adapter builds without wrangler
   installed.
+  *Done. `examples/cloudflare` binds vars, a `.dev.vars` secret, KV, D1, R2, a queue (producer and consumer in
+  `src/worker.ts`), a user Durable Object and a cron; `fyrqo.config.ts` puts `ctx.kv`/`ctx.db`/`ctx.files` and the ISR
+  store on them. `e2e/runtimes/run.ts` gains `cloudflare-app` and `rust-cloudflare-app` (the fixture under
+  `wrangler dev --persist-to <fresh dir> --test-scheduled`): vars and secret, KV, D1, R2 and `ctx.files` from one
+  route on both runtimes, ISR `MISS/HIT/STALE` on KV, a queue round trip, `/__scheduled`, two WebSocket clients in a
+  room on `FyrqoChannels`, and byte-identical home pages. The checks live in `run.ts` next to `checkChannels`, not in
+  `smoke.ts`, since only these two targets have the bindings. `e2e/package.test.ts` builds a packed app with the
+  adapter and no wrangler. Found on the way: the generated Worker crate needs `wasm-bindgen` as a direct dependency for
+  `#[durable_object]`, and `RustContext.worker` lacked the step-11 options. Not done: service, Analytics Engine,
+  Hyperdrive and AI bindings are not in the fixture (TS-only and not portable, so they add no Rust coverage); the
+  checks do not force the object to hibernate between messages. The `wrangler dev` runs need Node and are covered by
+  the CI `runtimes` job.*
 - [ ] **14. Docs and starter.** New `docs/guide/cloudflare.md` (frontmatter `section: Deploy`, after `pwa.md`):
   setup, `wrangler.jsonc` ownership table, typed bindings, dev, `src/worker.ts`, Durable Objects realtime, Rust
   bindings, environments, migration. Update `docs/guide/deployment.md:53-66` (point to the new page; Workers default;
