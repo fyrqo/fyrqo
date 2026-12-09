@@ -1,6 +1,7 @@
 import { basename, join, relative, resolve } from 'node:path'
 import { DEV_PORT } from '@fyrqo/config/defaults'
 import { add } from './add.ts'
+import { writeAppTypes } from './app-types.ts'
 import { build, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
@@ -28,7 +29,7 @@ Commands:
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
   add       Add npm packages, or crates with crate:<name> (fyrqo add zod crate:argon2)
-  sync      Write generated types (.fyrqo/types: rust: imports)
+  sync      Write generated types (.fyrqo/types: CSS imports, rust: imports)
   tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
 
 Options:
@@ -66,6 +67,7 @@ export async function run(args: string[]): Promise<void> {
   if (command === 'sync') {
     const config = await loadConfig(root, 'dev', overrides)
     const crates = findCrates(root, config.backend.crate)
+    writeAppTypes(root)
     writeRustTypes(root, crates)
     const n = crates.reduce((a, c) => a + c.exports.length, 0)
     console.log(

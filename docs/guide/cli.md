@@ -16,7 +16,7 @@ fyrqo <command> [options]
 | `fyrqo dev` | Dev server with live reload (WebSocket). Rebuilds on save; build errors show in the terminal and as a page in the browser |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
-| `fyrqo sync` | Writes generated types (`.fyrqo/types`: `rust:` imports, the API client) |
+| `fyrqo sync` | Writes generated types (`.fyrqo/types`: CSS imports, `rust:` imports, the API client). `fyrqo dev` and `fyrqo build` write them too |
 | `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps |
 | `fyrqo tauri init` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
