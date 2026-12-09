@@ -205,19 +205,33 @@ test("Pages: today's single directory, plus wrangler.json (not uploaded)", async
   expect(logs[0]).toBe('cloudflare: dist/pages (Pages, from wrangler.toml)')
 })
 
-test('Rust runtime: the Wasm Worker goes in worker/', async () => {
-  const a = app()
+test('Rust runtime: the Wasm Worker goes in worker/, with the crate and src/worker.ts entries', async () => {
+  const a = app({
+    'wrangler.jsonc': JSON.stringify({
+      name: 'shop',
+      durable_objects: { bindings: [{ name: 'COUNTER', class_name: 'Counter' }] },
+      triggers: { crons: ['0 3 * * *'] },
+    }),
+  })
+  mkdirSync(join(a.root, 'src'))
+  writeFileSync(
+    join(a.root, 'src', 'worker.ts'),
+    'export async function email() {}\nexport class Flow {}\n',
+  )
+  let given: { user?: { file: string; module: string; handlers: string[] } } | undefined
   await run(
     a,
     {},
     {
       backend: { runtime: 'rust' },
       rust: {
-        worker: async (out: string) => {
+        worker: async (out: string, options?: typeof given) => {
+          given = options
           mkdirSync(join(out, '_worker.js'), { recursive: true })
           writeFileSync(join(out, '_worker.js', 'index.js'), 'export default {}')
           writeFileSync(join(out, '_worker.js', 'index.wasm'), '')
-          return { bytes: 0 }
+          // The crate's #[durable_object] Counter and #[fyrqo::scheduled] satisfy the config.
+          return { bytes: 0, classes: ['Counter'], handlers: ['scheduled'] }
         },
       },
     },
@@ -225,6 +239,12 @@ test('Rust runtime: the Wasm Worker goes in worker/', async () => {
   const out = join(a.outDir, 'cloudflare')
   expect(existsSync(join(out, '_worker.js'))).toBe(false)
   expect(tree(join(out, 'worker'))).toEqual(['index.js', 'index.wasm'])
+  expect(given?.user?.file).toBe(join('src', 'worker.ts'))
+  expect(given?.user?.handlers).toEqual(['email'])
+  // The bundled module configures platformContext, then re-exports the file.
+  const module = readFileSync(given?.user?.module ?? '', 'utf8')
+  expect(module).toContain('configure(options)')
+  expect(module).toContain(`export * from ${JSON.stringify(join(a.root, 'src', 'worker.ts'))}`)
 })
 
 test('src/worker.ts: its classes and handlers join the Worker, with platformContext', async () => {

@@ -302,6 +302,7 @@ const targets: Record<string, Target> = {
   'rust-cloudflare': {
     port: 5108,
     data: true,
+    channels: true,
     start: async () => {
       ensureTools()
       const out = await buildRustWith('cloudflare')

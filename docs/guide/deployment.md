@@ -133,6 +133,23 @@ In `fyrqo dev`, `src/worker.ts` runs in its own local Worker under `wrangler dev
 
 With `--runtime rust`, `dist/cloudflare/worker/` holds `index.js` (a small loader) and `index.wasm`: your pages and API compiled to Wasm, with no JavaScript rendering (`_worker.js/` with `target: 'pages'`). Deploy it the same way. It needs `wasm-bindgen-cli` at the version the build names. `ctx.kv` and `ctx.db` can use Workers KV and D1 on either runtime ([Storage](/docs/storage)).
 
+The Worker's other entries come from your server crate, marked with attributes the build finds:
+
+```rust title="server/src/lib.rs"
+#[fyrqo::scheduled] // one per app: match on event.cron() inside
+pub async fn nightly(event: worker::ScheduledEvent, env: worker::Env, ctx: worker::ScheduleContext) {}
+
+#[fyrqo::queue("emails")] // one per queue; each keeps its own message type
+pub async fn emails(batch: worker::MessageBatch<Email>, env: worker::Env, ctx: worker::Context) -> worker::Result<()> {
+    Ok(())
+}
+
+#[worker::durable_object] // exported from the Worker by name
+pub struct Counter { state: worker::State }
+```
+
+The crate needs `worker` (the version in the generated crate, with the `queue` feature for queues) as a `wasm32` dependency, plus `wasm-bindgen` when it defines Durable Objects (workers-rs's macro expects it). Anything workers-rs has no handler for (`email`, `tail`, Workflows) can still go in `src/worker.ts`: the build bundles it next to the Wasm and exports its classes and handlers too, as long as the two don't define the same one.
+
 ## Vercel
 
 Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN. Choose regions with `vercelAdapter({ regions: ['fra1'] })`.

@@ -37,6 +37,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use worker;
+
+mod channels;
+pub use channels::{ChannelsObject, room_object_name};
 /// Includes `.fyrqo/rust/bindings.rs`, the typed bindings `fyrqo sync` writes from `wrangler.jsonc`.
 pub use fyrqo::__bindings as bindings;
 
@@ -102,6 +105,11 @@ impl Platform for WorkerPlatform {
     }
     fn bindings(&self) -> Option<&dyn fyrqo::platform::Bindings> {
         Some(self)
+    }
+    fn forward_channel<'a>(&'a self, channel: &'a str, ctx: &'a fyrqo::Ctx) -> Option<BoxFuture<'a, fyrqo::Response>> {
+        // Without the binding (`realtime: 'isolate'`), the isolate serves channels (SSE only).
+        self.env.durable_object(fyrqo::defaults::CLOUDFLARE_CHANNELS_BINDING).ok()?;
+        Some(Box::pin(channels::forward(self, channel, ctx)))
     }
 }
 
@@ -181,6 +189,16 @@ fn text(body: &str, status: u16) -> fyrqo::Response {
     fyrqo::text(body.to_string(), status)
 }
 
+/// The app, built on first use (per isolate) and shared by the fetch handler and the channels object.
+pub(crate) fn app_for(app: fn() -> AppBuilder, build_data: &Build, env: &worker::Env) -> Result<Rc<App>, String> {
+    if let Some(a) = APP.with(|a| a.borrow().clone()) {
+        return Ok(a);
+    }
+    let a = Rc::new(build(app(), build_data, env)?);
+    APP.with(|slot| *slot.borrow_mut() = Some(a.clone()));
+    Ok(a)
+}
+
 /// Serves one request: builds the app on the first one (per isolate), then dispatches.
 pub async fn fetch(
     app: fn() -> AppBuilder,
@@ -189,20 +207,12 @@ pub async fn fetch(
     env: worker::Env,
     ctx: worker::Context,
 ) -> fyrqo::Response {
-    let existing = APP.with(|a| a.borrow().clone());
-    let app = match existing {
-        Some(a) => a,
-        None => match build(app(), build_data, &env) {
-            Ok(a) => {
-                let a = Rc::new(a);
-                APP.with(|slot| *slot.borrow_mut() = Some(a.clone()));
-                a
-            }
-            Err(e) => {
-                worker::console_error!("[fyrqo] {e}");
-                return text("Internal Server Error", 500);
-            }
-        },
+    let app = match app_for(app, build_data, &env) {
+        Ok(a) => a,
+        Err(e) => {
+            worker::console_error!("[fyrqo] {e}");
+            return text("Internal Server Error", 500);
+        }
     };
     let client = request.headers().get("cf-connecting-ip").and_then(|v| v.to_str().ok()).map(str::to_string);
     let cf = request.extensions().get::<worker::Cf>().cloned();

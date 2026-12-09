@@ -117,3 +117,39 @@ pub fn bindings(input: TokenStream) -> TokenStream {
         .into(),
     }
 }
+
+fn worker_entry(attr: &str, item: TokenStream) -> TokenStream {
+    let f = parse_macro_input!(item as ItemFn);
+    if f.sig.asyncness.is_none() || !matches!(f.vis, syn::Visibility::Public(_)) {
+        return syn::Error::new_spanned(f.sig.fn_token, format!("#[fyrqo::{attr}] needs a `pub async fn`"))
+            .to_compile_error()
+            .into();
+    }
+    quote!(#f).into()
+}
+
+/// The Worker's Cron Trigger handler on the Rust runtime on Cloudflare (one per app):
+/// `pub async fn nightly(event: worker::ScheduledEvent, env: worker::Env, ctx: worker::ScheduleContext)`.
+/// A marker: the generated Worker crate calls it from `#[worker::event(scheduled)]`.
+#[proc_macro_attribute]
+pub fn scheduled(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if !attr.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "#[fyrqo::scheduled] takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    worker_entry("scheduled", item)
+}
+
+/// A queue's consumer on the Rust runtime on Cloudflare: `#[fyrqo::queue("jobs")] pub async fn
+/// jobs(batch: worker::MessageBatch<Job>, env: worker::Env, ctx: worker::Context) -> worker::Result<()>`.
+/// A marker: the generated Worker crate dispatches on the batch's queue name.
+#[proc_macro_attribute]
+pub fn queue(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if syn::parse::<syn::LitStr>(attr).is_err() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "#[fyrqo::queue(\"name\")] needs the queue's name")
+            .to_compile_error()
+            .into();
+    }
+    worker_entry("queue", item)
+}

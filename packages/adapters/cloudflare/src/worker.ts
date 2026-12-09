@@ -25,7 +25,7 @@ interface Node {
   [key: string]: unknown
 }
 
-const isHandler = (name: string): name is HandlerName =>
+export const isHandler = (name: string): name is HandlerName =>
   (HANDLERS as readonly string[]).includes(name)
 
 /** Reads the exports of `src/worker.ts`; throws on exports Fyrqo can't combine with its own. */

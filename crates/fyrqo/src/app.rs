@@ -762,6 +762,9 @@ impl Inner {
                 if cross_site(&base, &self.trusted) {
                     return text("Cross-site channel connection", 403);
                 }
+                if let Some(forwarded) = base.platform.forward_channel(&name, &base) {
+                    return forwarded.await;
+                }
                 let can_upgrade = base.platform.can_upgrade();
                 return crate::realtime::serve(&channel, &base, self.options.realtime.as_ref(), can_upgrade).await;
             }

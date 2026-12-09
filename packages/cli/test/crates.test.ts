@@ -86,7 +86,13 @@ test('the Cloudflare Worker crate embeds the build data and links the app crates
   const { lockedVersion, workerCrate } = await import('../src/rust.ts')
   const files = workerCrate(
     '/repo/crates',
-    [{ package: 'my-server', dir: '/app/server' } as never],
+    [
+      {
+        package: 'my-server',
+        dir: '/app/server',
+        worker: { scheduled: [], queues: [], objects: [] },
+      } as never,
+    ],
     { manifest: '/d/manifest.json', options: '/d/options.json', channels: '/d/channels.json' },
   )
   expect(files['Cargo.toml']).toContain('crate-type = ["cdylib"]')

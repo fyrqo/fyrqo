@@ -736,12 +736,23 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   Wrangler would load and `secrets.required`. Verified: the generated file for the all-bindings fixture compiles
   against workers-rs 0.9 on `wasm32-unknown-unknown`.*
 
-- [ ] **11. Rust entries and realtime DO.** `packages/cli/src/rust.ts` (`workerCrate`: scheduled/queue wrappers,
+- [x] **11. Rust entries and realtime DO.** `packages/cli/src/rust.ts` (`workerCrate`: scheduled/queue wrappers,
   `pub use` of DO classes, `FyrqoChannels`; shim re-exports and bundled `src/worker.ts`),
   `packages/cli/src/crates.ts` (scan `#[fyrqo::scheduled]`, `#[fyrqo::queue]`, `#[durable_object]`),
   `crates/fyrqo-worker/src/lib.rs` (`ChannelsObject`), `crates/fyrqo-macros` (the two attributes). Tests:
   `packages/cli/test` snapshot of the generated crate and shim; `cargo test -p fyrqo-worker` can't run on the host
   (wasm32-only crate), so behaviour is covered by step 13.
+  *Done. `#[fyrqo::scheduled]` and `#[fyrqo::queue("name")]` are marker attributes (`pub async fn` checked);
+  `scanCrate` records them and `#[durable_object]` structs (`CrateInfo.worker`). `workerCrate` emits
+  `#[worker::event(scheduled)]`, `pub use` of each class and `FyrqoChannels` (`#[durable_object(websocket)]` over
+  `fyrqo_worker::ChannelsObject`). Deviation: queues get one hand-written `wasm_bindgen` export instead of
+  `#[worker::event(queue)]`, which fixes one message type for every queue; the export reads the batch's queue name
+  and builds each consumer's `MessageBatch<T>`. `ChannelsObject` mirrors `@fyrqo/realtime/cloudflare` (room objects,
+  the index object, attachments); `fyrqo::realtime` gained `Hub` per object with a `Relay`, `Session::restore`,
+  `open_in`/`serve_in`, and `Platform::forward_channel`, which `WorkerPlatform` implements when `FYRQO_CHANNELS` is
+  bound. `src/worker.ts` is bundled to `user.js` next to the Wasm (with the app's `data` options for
+  `platformContext`); the shim re-exports both sides and refuses a handler or class defined twice.*
+
 - [ ] **12. Portable `platform.env`.** `packages/compiler/src/rust/emit.ts` (`ctxMember`, `awaitExpr`), reading
   `bindings.json` through `EmitOptions`, errors in `packages/compiler/src/rust/errors.ts`. Rust: `fyrqo-worker`
   implementations; `fyrqo-server` returns the "not on this host" error. Rust R2/ISR: `crates/fyrqo/src/data.rs`

@@ -53,13 +53,12 @@ const past = await chat.rpc.history({ room: 'lobby' })
 | Host | WebSocket | SSE |
 | --- | --- | --- |
 | Rust server, Bun, Node, Deno | yes | yes |
-| Cloudflare Workers (TS) | yes, on Durable Objects | yes, on Durable Objects |
-| Cloudflare (Rust) | not yet (needs Durable Objects) | yes, within an isolate |
+| Cloudflare Workers (TS or Rust) | yes, on Durable Objects | yes, on Durable Objects |
 | Tauri app with the Rust runtime | IPC, no network | |
 
 Rooms live in the server's memory: run one instance, or use sticky sessions. A pub/sub adapter for several instances is on the [roadmap](/docs/roadmap).
 
-**On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead (as on Pages), and `fyrqo dev` runs them in-process.
+**On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. The Rust runtime does the same with its own `FyrqoChannels` class, compiled into the Worker. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead (as on Pages; SSE only with the Rust runtime), and `fyrqo dev` runs them in-process.
 
 ## WebRTC
 

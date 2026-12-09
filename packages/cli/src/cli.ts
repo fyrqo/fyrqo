@@ -16,6 +16,7 @@ import {
   checkPortable,
   fyrqoDep,
   localCrates,
+  type RustWorkerOptions,
   writeRustTypes,
 } from './rust.ts'
 
@@ -174,7 +175,8 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
             rust: {
               binary: native.binary,
               appRs: join(config.rust.genDir, 'src', 'app.rs'),
-              worker: (out: string) => buildWorker(config, out, log),
+              worker: (out: string, options?: RustWorkerOptions) =>
+                buildWorker(config, out, log, options),
             },
           }
         : {}),

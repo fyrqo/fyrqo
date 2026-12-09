@@ -50,21 +50,41 @@ impl Channel {
     }
 }
 
+/// Where a hub sends what its own sessions can't receive: other Durable Objects on Cloudflare,
+/// one per room (`fyrqo_worker::ChannelsObject`). Frames are JSON text.
+pub trait Relay: MaybeSend + MaybeSync {
+    /// `conn.to(room).emit(...)` for a room whose members live elsewhere.
+    fn room(&self, room: &str, frame: &str);
+    /// `conn.broadcast(...)`: every other place the channel has sessions.
+    fn all(&self, frame: &str);
+}
+
+/// The sessions and rooms of one channel (per process; per Durable Object on Cloudflare).
 #[derive(Default)]
-struct Hub {
+pub struct Hub {
+    relay: Option<Arc<dyn Relay>>,
     sessions: Mutex<indexmap::IndexMap<String, Arc<Session>>>,
     rooms: Mutex<HashMap<String, Vec<Arc<Session>>>>,
 }
 
+/// A sink for a session's frames: a function (a hibernatable WebSocket's `send`).
+#[cfg(not(target_arch = "wasm32"))]
+pub type FrameSink = Box<dyn Fn(String) + Send + Sync>;
+/// A sink for a session's frames: a function (a hibernatable WebSocket's `send`).
+#[cfg(target_arch = "wasm32")]
+pub type FrameSink = Box<dyn Fn(String)>;
+
 enum Sink {
     Buffer(Vec<String>),
     Open(UnboundedSender<String>),
+    Func(FrameSink),
 }
 
 /// One open connection.
 pub struct Session {
     id: String,
     channel: Arc<Channel>,
+    hub: Arc<Hub>,
     locals: Value,
     url: crate::Url,
     data: Mutex<Value>,
@@ -108,20 +128,19 @@ impl Conn {
         self.0.send(emit_frame(event, data));
     }
     pub fn join(&self, room: &Value) {
-        self.0.channel.hub.join(&self.0, &room.to_js_string());
+        self.0.hub.join(&self.0, &room.to_js_string());
     }
     pub fn leave(&self, room: &Value) {
-        self.0.channel.hub.leave(&self.0, &room.to_js_string());
+        self.0.hub.leave(&self.0, &room.to_js_string());
     }
     pub fn to(&self, room: &Value) -> Room {
-        Room { hub: self.0.channel.hub.clone(), room: room.to_js_string() }
+        Room { hub: self.0.hub.clone(), room: room.to_js_string() }
     }
     pub fn broadcast(&self, event: &Value, data: &Value) {
         let text = emit_frame(event, data);
-        let all: Vec<Arc<Session>> =
-            self.0.channel.hub.sessions.lock().map(|s| s.values().cloned().collect()).unwrap_or_default();
-        for s in all {
-            s.send(text.clone());
+        self.0.hub.to_all(&text);
+        if let Some(relay) = &self.0.hub.relay {
+            relay.all(&text);
         }
     }
     pub fn presence(&self, room: &Value) -> Value {
@@ -151,13 +170,41 @@ pub struct Room {
 impl Room {
     pub fn emit(&self, event: &Value, data: &Value) {
         let text = emit_frame(event, data);
-        for s in self.hub.members(&self.room) {
-            s.send(text.clone());
+        self.hub.to_room(&self.room, &text);
+        if let Some(relay) = &self.hub.relay
+            && !self.room.starts_with("conn:")
+        {
+            relay.room(&self.room, &text);
         }
     }
 }
 
 impl Hub {
+    /// An empty hub; `relay` reaches sessions in other places.
+    pub fn new(relay: Option<Arc<dyn Relay>>) -> Arc<Hub> {
+        Arc::new(Hub { relay, ..Hub::default() })
+    }
+    /// Sends a frame to this hub's members of `room` (no relay).
+    pub fn to_room(&self, room: &str, frame: &str) {
+        for s in self.members(room) {
+            s.send(frame.to_string());
+        }
+    }
+    /// Sends a frame to every session of this hub (no relay).
+    pub fn to_all(&self, frame: &str) {
+        let all: Vec<Arc<Session>> = self.sessions.lock().map(|s| s.values().cloned().collect()).unwrap_or_default();
+        for s in all {
+            s.send(frame.to_string());
+        }
+    }
+    /// A session by id.
+    pub fn session(&self, id: &str) -> Option<Arc<Session>> {
+        self.sessions.lock().ok().and_then(|all| all.get(id).cloned())
+    }
+    /// No open sessions.
+    pub fn is_empty(&self) -> bool {
+        self.sessions.lock().map(|s| s.is_empty()).unwrap_or(true)
+    }
     fn join(&self, s: &Arc<Session>, room: &str) {
         if let Ok(mut rooms) = self.rooms.lock() {
             let list = rooms.entry(room.to_string()).or_default();
@@ -187,6 +234,11 @@ impl Hub {
     fn members(&self, room: &str) -> Vec<Arc<Session>> {
         self.rooms.lock().ok().and_then(|r| r.get(room).cloned()).unwrap_or_default()
     }
+}
+
+/// An RFC 9457 problem as a frame value (`{ type, title, status, detail }`).
+pub fn problem(status: u16, detail: &str) -> Value {
+    problem_json(status, Some(detail), None)
 }
 
 fn problem_json(status: u16, detail: Option<&str>, errors: Option<&[Issue]>) -> Value {
@@ -228,7 +280,8 @@ fn problem_json(status: u16, detail: Option<&str>, errors: Option<&[Issue]>) -> 
     Value::object(fields)
 }
 
-fn problem_response(status: u16, detail: &str) -> Response {
+/// An `application/problem+json` response.
+pub fn problem_response(status: u16, detail: &str) -> Response {
     let body = problem_json(status, Some(detail), None).to_json().unwrap_or_default();
     let mut r = http::Response::new(crate::Body::from(body));
     *r.status_mut() = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::BAD_REQUEST);
@@ -254,6 +307,7 @@ impl Session {
                 Sink::Open(tx) => {
                     let _ = tx.unbounded_send(text);
                 }
+                Sink::Func(f) => f(text),
             }
         }
     }
@@ -269,7 +323,82 @@ impl Session {
         }
     }
 
-    fn fail(&self, problem: Value, id: Option<f64>) {
+    /// Sends frames to `f` from now on (the buffered ones first).
+    pub fn attach_fn(&self, f: FrameSink) {
+        if let Ok(mut sink) = self.sink.lock() {
+            if let Sink::Buffer(b) = &mut *sink {
+                for t in b.drain(..) {
+                    f(t);
+                }
+            }
+            *sink = Sink::Func(f);
+        }
+    }
+
+    /// A session rebuilt from saved state (a Durable Object woken from hibernation): `join`
+    /// does not run again.
+    pub fn restore(
+        channel: &Arc<Channel>,
+        hub: &Arc<Hub>,
+        id: &str,
+        locals: Value,
+        url: crate::Url,
+        data: Value,
+        rooms: &[String],
+    ) -> Arc<Session> {
+        let s = Session::create(channel, hub, id.to_string(), locals, url);
+        if let Ok(mut d) = s.data.lock() {
+            *d = data;
+        }
+        if let Ok(mut all) = hub.sessions.lock() {
+            all.insert(s.id.clone(), s.clone());
+        }
+        for room in rooms {
+            hub.join(&s, room);
+        }
+        s
+    }
+
+    fn create(channel: &Arc<Channel>, hub: &Arc<Hub>, id: String, locals: Value, url: crate::Url) -> Arc<Session> {
+        Arc::new(Session {
+            id,
+            channel: channel.clone(),
+            hub: hub.clone(),
+            locals,
+            url,
+            data: Mutex::new(Value::Null),
+            rooms: Mutex::new(Vec::new()),
+            sink: Mutex::new(Sink::Buffer(Vec::new())),
+            closed: AtomicBool::new(false),
+            order: futures_util::lock::Mutex::new(()),
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    /// The channel's name.
+    pub fn channel_name(&self) -> &str {
+        &self.channel.name
+    }
+    /// `conn.data`.
+    pub fn data(&self) -> Value {
+        self.data.lock().map(|d| d.clone()).unwrap_or(Value::Null)
+    }
+    /// `ctx.locals` of the request that opened it.
+    pub fn locals(&self) -> &Value {
+        &self.locals
+    }
+    pub fn url(&self) -> &crate::Url {
+        &self.url
+    }
+    /// The rooms it is in (`conn:<id>` first).
+    pub fn rooms(&self) -> Vec<String> {
+        self.rooms.lock().map(|r| r.clone()).unwrap_or_default()
+    }
+
+    /// Sends an error frame (`id`: the RPC it answers).
+    pub fn fail(&self, problem: Value, id: Option<f64>) {
         let mut fields = vec![("t", Value::str("error"))];
         if let Some(id) = id {
             fields.push(("id", Value::Number(id)));
@@ -350,7 +479,7 @@ impl Session {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        let hub = self.channel.hub.clone();
+        let hub = self.hub.clone();
         if let Ok(mut s) = hub.sessions.lock() {
             s.shift_remove(&self.id);
         }
@@ -397,38 +526,47 @@ pub async fn connect(
     Ok((s, rx))
 }
 
+/// Whether the app's options offer a transport (`"websocket"`, `"sse"`).
+pub fn offers(options: Option<&RealtimeOptions>, transport: &str) -> bool {
+    options.and_then(|o| o.transports.as_ref()).map_or_else(
+        || crate::defaults::REALTIME_TRANSPORTS.contains(&transport),
+        |t| t.iter().any(|t| t.as_str() == transport),
+    )
+}
+
 /// The message size limit for a channel's app options (or the default).
 pub fn max_message_bytes(options: Option<&RealtimeOptions>) -> usize {
     let bytes = options.and_then(|o| o.max_message_bytes).unwrap_or(crate::defaults::REALTIME_MAX_MESSAGE_BYTES);
     usize::try_from(bytes).unwrap_or(usize::MAX)
 }
 
-/// Opens a session and runs `join`; an HTTP error refuses the connection with a problem response.
 async fn open(
     channel: &Arc<Channel>,
     locals: Value,
     url: crate::Url,
     now_ms: f64,
 ) -> std::result::Result<Arc<Session>, Response> {
+    open_in(channel, &channel.hub, locals, url, now_ms).await
+}
+
+/// Opens a session in `hub` and runs `join`; an HTTP error refuses the connection with a
+/// problem response.
+pub async fn open_in(
+    channel: &Arc<Channel>,
+    hub: &Arc<Hub>,
+    locals: Value,
+    url: crate::Url,
+    now_ms: f64,
+) -> std::result::Result<Arc<Session>, Response> {
     let id = new_id(now_ms);
-    let s = Arc::new(Session {
-        id: id.clone(),
-        channel: channel.clone(),
-        locals,
-        url,
-        data: Mutex::new(Value::Null),
-        rooms: Mutex::new(Vec::new()),
-        sink: Mutex::new(Sink::Buffer(Vec::new())),
-        closed: AtomicBool::new(false),
-        order: futures_util::lock::Mutex::new(()),
-    });
-    if let Ok(mut all) = channel.hub.sessions.lock() {
+    let s = Session::create(channel, hub, id.clone(), locals, url);
+    if let Ok(mut all) = hub.sessions.lock() {
         all.insert(id.clone(), s.clone());
     }
-    channel.hub.join(&s, &format!("conn:{id}"));
+    hub.join(&s, &format!("conn:{id}"));
     // `connect(name, { room })`: the room is joined before `join` runs (as on the TS runtime).
     if let Some(room) = s.url.query("room").filter(|r| !r.is_empty() && !r.starts_with("conn:")) {
-        channel.hub.join(&s, &room);
+        hub.join(&s, &room);
     }
     s.send(Value::object([("t", Value::str("hello")), ("id", Value::str(id.as_str()))]).to_json().unwrap_or_default());
     if let Some(join) = channel.handlers.get("join").cloned()
@@ -483,6 +621,17 @@ pub async fn serve(
     options: Option<&RealtimeOptions>,
     can_upgrade: bool,
 ) -> Response {
+    serve_in(channel, &channel.hub, ctx, options, can_upgrade).await
+}
+
+/// [`serve`] with the sessions in `hub` (a Durable Object's own).
+pub async fn serve_in(
+    channel: &Arc<Channel>,
+    hub: &Arc<Hub>,
+    ctx: &crate::Ctx,
+    options: Option<&RealtimeOptions>,
+    can_upgrade: bool,
+) -> Response {
     let d = crate::defaults::REALTIME_TRANSPORTS;
     let transports: Vec<String> = options.and_then(|o| o.transports.as_ref()).map_or_else(
         || d.iter().map(|s| (*s).to_string()).collect(),
@@ -493,7 +642,7 @@ pub async fn serve(
     let method = ctx.method.clone();
     if method == http::Method::POST {
         let sid = ctx.url.query("sid").unwrap_or_default();
-        let s = channel.hub.sessions.lock().ok().and_then(|all| all.get(&sid).cloned());
+        let s = hub.session(&sid);
         let Some(s) = s else { return problem_response(404, "Unknown session") };
         let text = ctx.text().await.unwrap_or_default();
         for line in text.split('\n').filter(|l| !l.trim().is_empty()) {
@@ -519,7 +668,7 @@ pub async fn serve(
         // native hosts only (Workers get WebSockets through fyrqo-worker).
         #[cfg(not(target_arch = "wasm32"))]
         if can_upgrade {
-            let s = match open(channel, locals, ctx.url.clone(), now).await {
+            let s = match open_in(channel, hub, locals, ctx.url.clone(), now).await {
                 Ok(s) => s,
                 Err(r) => return r,
             };
@@ -540,7 +689,7 @@ pub async fn serve(
     if !transports.iter().any(|t| t == "sse") {
         return problem_response(400, "SSE is not offered");
     }
-    let s = match open(channel, locals, ctx.url.clone(), now).await {
+    let s = match open_in(channel, hub, locals, ctx.url.clone(), now).await {
         Ok(s) => s,
         Err(r) => return r,
     };

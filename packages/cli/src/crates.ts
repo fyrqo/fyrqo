@@ -33,6 +33,16 @@ export interface RustStruct {
   fields: { name: string; rust: string; optional: boolean }[]
 }
 
+/** Cloudflare Worker entries a crate defines (RFC 0003 §7), as paths from the crate root. */
+export interface WorkerEntries {
+  /** `#[fyrqo::scheduled]`: the Cron Trigger handler (one per app). */
+  scheduled: string[]
+  /** `#[fyrqo::queue("name")]`: a queue's consumer. */
+  queues: { queue: string; path: string }[]
+  /** `#[durable_object]` / `#[worker::durable_object]` structs: classes the Worker exports. */
+  objects: { name: string; path: string }[]
+}
+
 export interface CrateInfo {
   /** Package name from Cargo.toml. */
   package: string
@@ -41,6 +51,7 @@ export interface CrateInfo {
   dir: string
   exports: RustExport[]
   structs: RustStruct[]
+  worker: WorkerEntries
 }
 
 const packageName = (toml: string): string | undefined =>
@@ -116,9 +127,22 @@ export function scanCrate(dir: string): CrateInfo | undefined {
   const src = join(dir, 'src')
   const exports: RustExport[] = []
   const structs: RustStruct[] = []
+  const worker: WorkerEntries = { scheduled: [], queues: [], objects: [] }
   for (const file of rsFiles(src)) {
     const code = stripComments(readFileSync(file, 'utf8'))
     const mod = modulePath(src, file)
+    const path = (name: string): string => [ident, mod, name].filter(Boolean).join('::')
+    const entry =
+      /#\[\s*fyrqo\s*::\s*(scheduled|queue)\s*(?:\(\s*"([^"]*)"\s*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+async\s+fn\s+([A-Za-z_]\w*)/g
+    for (let m = entry.exec(code); m; m = entry.exec(code)) {
+      const fn = path(m[3] as string)
+      if (m[1] === 'scheduled') worker.scheduled.push(fn)
+      else worker.queues.push({ queue: m[2] ?? '', path: fn })
+    }
+    const object =
+      /#\[\s*(?:worker\s*::\s*)?durable_object(?:\s*\([^)]*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+([A-Za-z_]\w*)/g
+    for (let m = object.exec(code); m; m = object.exec(code))
+      worker.objects.push({ name: m[1] as string, path: path(m[1] as string) })
     const attr = /#\[\s*(?:fyrqo\s*::\s*)?export\s*\]/g
     for (let m = attr.exec(code); m; m = attr.exec(code)) {
       const rest = code.slice(m.index + m[0].length)
@@ -174,7 +198,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
       structs.push({ name: m[2] as string, fields })
     }
   }
-  return { package: pkg, ident, dir, exports, structs }
+  return { package: pkg, ident, dir, exports, structs, worker }
 }
 
 /** The app's crates: `backend.crate` (a crate or a workspace) and the root workspace members. */
