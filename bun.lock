@@ -139,6 +139,7 @@
         "@fyrqo/serve": "workspace:*",
         "@fyrqo/server": "workspace:*",
         "@fyrqo/store": "workspace:*",
+        "@resvg/resvg-wasm": "^2.6.2",
       },
       "devDependencies": {
         "@fyrqo/target-tauri": "workspace:*",
@@ -260,10 +261,6 @@
     },
     "packages/targets/extension": {
       "name": "@fyrqo/target-extension",
-      "version": "0.0.0",
-    },
-    "packages/targets/pwa": {
-      "name": "@fyrqo/target-pwa",
       "version": "0.0.0",
     },
     "packages/targets/tauri": {
@@ -389,8 +386,6 @@
 
     "@fyrqo/target-extension": ["@fyrqo/target-extension@workspace:packages/targets/extension"],
 
-    "@fyrqo/target-pwa": ["@fyrqo/target-pwa@workspace:packages/targets/pwa"],
-
     "@fyrqo/target-tauri": ["@fyrqo/target-tauri@workspace:packages/targets/tauri"],
 
     "@happy-dom/global-registrator": ["@happy-dom/global-registrator@20.14.6", "", { "dependencies": { "@types/node": ">=20.0.0", "happy-dom": "^20.14.6" } }, "sha512-Xd2FwCdm0cAZ+EG0upp69tpxBT9jtvVxaZv1lnbgWsNaZyEuPs0PojYgvCmtQ1RRdRCYCyWTeLjn3Z0aSxDchA=="],
@@ -444,6 +439,8 @@
     "@oxc-project/types": ["@oxc-project/types@0.162.0", "", {}, "sha512-SVukuGasuFVkkizEZzNKauDslMfxkN7zxH/62XF81EBwOutSbuiR+ZfhUNB5ub3qPou2Wdr0Pho2Q5fGal2hLQ=="],
 
     "@pnpm/deps.graph-sequencer": ["@pnpm/deps.graph-sequencer@1100.0.1", "", {}, "sha512-pOr5+q1fLYKwFN3LAJuGZEnfXDcQ73zqgDHMtGy+K+uIoUqyY+6MeDCWFwfu+4EFuq76I5EPFofoNAI+Bmmq4A=="],
+
+    "@resvg/resvg-wasm": ["@resvg/resvg-wasm@2.6.2", "", {}, "sha512-FqALmHI8D4o6lk/LRWDnhw95z5eO+eAa6ORjVg09YRR7BkcM6oPHU9uyC0gtQG5vpFLvgpeU4+zEAz2H8APHNw=="],
 
     "@tauri-apps/api": ["@tauri-apps/api@2.13.0", "", {}, "sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA=="],
 

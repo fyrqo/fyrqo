@@ -186,7 +186,7 @@ packages/
   cli/         fyrqo             CLI (dev/build/preview) + public API
   create-fyrqo/                  project scaffolder
   adapters/    bun, static, node, deno, cloudflare, vercel, netlify, aws-lambda, rust, utils
-  targets/     tauri (desktop + mobile); pwa, extension (planned)
+  targets/     tauri (desktop + mobile); extension (planned). PWA and icons are built in (`pwa`, `icon`)
 crates/        fyrqo (Rust runtime), fyrqo-macros, fyrqo-server, fyrqo-worker, fyrqo-tauri
 examples/      basic (islands), blog (SSG), rust-app (Rust runtime + server crate)
 e2e/           real-browser and adapter tests

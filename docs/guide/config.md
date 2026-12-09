@@ -93,6 +93,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
 | `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes. |
+| `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |
+| `pwa` | `boolean \| object` | — | Installable and offline: a web app manifest (with the `icon` set) and a service worker. `true` for the defaults. |
 | `security` | `object` | — | Security headers. Each key is a header; `false` leaves it out. |
 | `security.csp` | `boolean \| object of string[] \| false (or per stage)` | — | `Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': ["'self'", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks. |
 | `security.cspReportOnly` | `boolean` | `false` | Send `Content-Security-Policy-Report-Only` instead, to try a policy first. |

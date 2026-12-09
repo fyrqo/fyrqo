@@ -35,6 +35,8 @@ interface Context {
   prerendered?: string[]
   backend?: { runtime: 'ts' | 'rust' }
   rust?: { binary: string; appRs?: string }
+  /** With `icon` in the config: writes Tauri's icons (desktop, and mobile projects that exist). */
+  icons?: { tauri: (tauriDir: string) => Promise<string[]> }
   log: (message: string) => void
 }
 
@@ -78,6 +80,10 @@ export function tauri(options: TauriOptions = {}): {
         // src-tauri compiles the generated routes (`#[path] mod app;`).
         copyFileSync(ctx.rust.appRs, join(out, 'app.rs'))
         ctx.log(`tauri: embedded Rust app in ${relative(ctx.root, out)} (resources: fyrqo/)`)
+      }
+      if (existsSync(tauriDir) && ctx.icons) {
+        const icons = await ctx.icons.tauri(tauriDir)
+        ctx.log(`tauri: ${icons.length} icons from \`icon\` in fyrqo.config.ts`)
       }
       if (!existsSync(tauriDir))
         ctx.log('tauri: no src-tauri yet: run `fyrqo tauri init`, then `bunx tauri dev`')

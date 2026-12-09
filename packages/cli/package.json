@@ -83,20 +83,21 @@
   ],
   "dependencies": {
     "@fyrqo/adapter-bun": "workspace:*",
+    "@fyrqo/adapter-rust": "workspace:*",
+    "@fyrqo/api-docs": "workspace:*",
     "@fyrqo/compiler": "workspace:*",
     "@fyrqo/config": "workspace:*",
     "@fyrqo/core": "workspace:*",
+    "@fyrqo/data": "workspace:*",
     "@fyrqo/dom": "workspace:*",
+    "@fyrqo/fmt": "workspace:*",
+    "@fyrqo/openapi": "workspace:*",
+    "@fyrqo/realtime": "workspace:*",
     "@fyrqo/router": "workspace:*",
     "@fyrqo/serve": "workspace:*",
     "@fyrqo/server": "workspace:*",
     "@fyrqo/store": "workspace:*",
-    "@fyrqo/adapter-rust": "workspace:*",
-    "@fyrqo/fmt": "workspace:*",
-    "@fyrqo/data": "workspace:*",
-    "@fyrqo/openapi": "workspace:*",
-    "@fyrqo/api-docs": "workspace:*",
-    "@fyrqo/realtime": "workspace:*"
+    "@resvg/resvg-wasm": "^2.6.2"
   },
   "engines": {
     "bun": ">=1.4.0"
