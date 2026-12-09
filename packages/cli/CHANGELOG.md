@@ -1,5 +1,25 @@
 # fyrqo
 
+## 0.1.7
+
+### Patch Changes
+
+- @fyrqo/adapter-bun@0.1.7
+  - @fyrqo/adapter-rust@0.1.7
+  - @fyrqo/api-docs@0.1.7
+  - @fyrqo/compiler@0.1.7
+  - @fyrqo/config@0.1.7
+  - @fyrqo/core@0.1.7
+  - @fyrqo/data@0.1.7
+  - @fyrqo/dom@0.1.7
+  - @fyrqo/fmt@0.1.7
+  - @fyrqo/openapi@0.1.7
+  - @fyrqo/realtime@0.1.7
+  - @fyrqo/router@0.1.7
+  - @fyrqo/serve@0.1.7
+  - @fyrqo/server@0.1.7
+  - @fyrqo/store@0.1.7
+
 ## 0.1.6
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @fyrqo/realtime
 
+## 0.1.7
+
+### Patch Changes
+
+- @fyrqo/openapi@0.1.7
+  - @fyrqo/spec@0.1.7
+
 ## 0.1.6
 
 ### Patch Changes
