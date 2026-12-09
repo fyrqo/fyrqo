@@ -15,6 +15,7 @@
 
 pub mod args;
 pub mod compress;
+pub mod file_store;
 pub mod files;
 pub mod host;
 pub mod options;

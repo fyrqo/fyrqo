@@ -249,3 +249,115 @@ test('module kinds are the same for Windows paths', async () => {
     expect(moduleKind(`D:${posix.replaceAll('/', '\\')}`)).toBe(kind)
   }
 })
+
+const BINDINGS = {
+  KV: 'kv',
+  DB: 'd1',
+  FILES: 'r2',
+  JOBS: 'queue',
+  AI: 'ai',
+  ROOMS: 'durable_object',
+  API_URL: 'var',
+  TOKEN: 'secret',
+}
+
+const emitBound = (body: string): string => {
+  const scan = scanModule(
+    '/app/src/routes/api/+server.ts',
+    'src/routes/api/+server.ts',
+    `import { json } from 'fyrqo/server'
+export async function GET(ctx) {
+${body}
+}`,
+  )
+  return emitModule(scan, { resolve: () => undefined, bindings: BINDINGS })
+}
+
+const failsBound = (body: string, message: string): void => {
+  let error: unknown
+  try {
+    emitBound(body)
+  } catch (e) {
+    error = e
+  }
+  expect(error).toBeInstanceOf(PortableError)
+  expect((error as Error).message).toContain(message)
+}
+
+test('platform.env bindings map to the Rust bindings (RFC 0003 §7)', () => {
+  const code = emitBound(`
+  const url = ctx.platform.env.API_URL
+  const token = ctx.platform.env.TOKEN
+  const a = await ctx.platform.env.KV.get('a')
+  const b = await ctx.platform.env.KV.get('b', 'json')
+  await ctx.platform.env.KV.put('a', 'x', { expirationTtl: 120 })
+  await ctx.platform.env.KV.delete('a')
+  const rows = await ctx.platform.env.DB.prepare('SELECT ?').bind(1).all()
+  const one = await ctx.platform.env.DB.prepare('SELECT 1').first()
+  await ctx.platform.env.DB.prepare('DELETE FROM t WHERE id = ?').bind(ctx.params.id).run()
+  const text = await (await ctx.platform.env.FILES.get('a.txt'))?.text()
+  const doc = await (await ctx.platform.env.FILES.get('a.json')).json()
+  await ctx.platform.env.FILES.put('a.txt', 'hi', { httpMetadata: { contentType: 'text/plain' } })
+  const head = await ctx.platform.env.FILES.head('a.txt')
+  await ctx.platform.env.FILES.delete('a.txt')
+  await ctx.platform.env.JOBS.send({ id: 1 })
+  await ctx.platform.env.JOBS.sendBatch([{ body: 1 }, { body: 2 }])
+  return json({ url, token, a, b, rows, one, text, doc, head })`)
+  expect(code).toContain('ctx.env("API_URL")')
+  expect(code).toContain('ctx.env("TOKEN")')
+  expect(code).toContain('ctx.binding_kv("KV")?.get(&')
+  expect(code).toContain('Some(t) => fyrqo::js::parse(&t)?')
+  expect(code).toMatch(/binding_kv\("KV"\)\?\.put\(.*"expirationTtl"/)
+  expect(code).toContain('ctx.binding_kv("KV")?.delete(&')
+  expect(code).toMatch(
+    /binding_d1\("DB"\)\?\.all\(&.*\.to_js_string\(\), &vec!\[fyrqo::Value::Number\(1/,
+  )
+  expect(code).toContain('ctx.binding_d1("DB")?.first(&')
+  expect(code).toContain('ctx.binding_d1("DB")?.run(&')
+  expect(code).toContain('ctx.binding_r2("FILES")?.get_text(&')
+  // `?.text()` on a missing object is undefined; `.json()` throws, as in JS.
+  expect(code).toContain('None => fyrqo::Value::Undefined')
+  expect(code).toContain(`Cannot read properties of null (reading 'json')`)
+  expect(code).toMatch(/binding_r2\("FILES"\)\?\.put\(.*"contentType"/)
+  expect(code).toContain('ctx.binding_r2("FILES")?.head(&')
+  expect(code).toContain('ctx.binding_r2("FILES")?.delete(&')
+  expect(code).toContain('ctx.binding_queue("JOBS")?.send(&')
+  expect(code).toContain('ctx.binding_queue("JOBS")?.send_batch(&')
+})
+
+test('ctx.files maps to the Rust file store', () => {
+  const code = emitBound(`
+  await ctx.files.put('a.txt', 'hi', { type: 'text/plain' })
+  const text = await (await ctx.files.get('a.txt'))?.text()
+  const keys = await ctx.files.list('a')
+  await ctx.files.delete('a.txt')
+  return json({ text, keys })`)
+  expect(code).toContain('ctx.files_put(&')
+  expect(code).toContain('ctx.files_text(&')
+  expect(code).toContain('ctx.files_list(&')
+  expect(code).toContain('ctx.files_delete(&')
+})
+
+test('bindings that are not portable are errors that say what to do', () => {
+  failsBound(
+    `return json(await ctx.platform.env.AI.run('@cf/x', {}))`,
+    '`platform.env.AI` (Workers AI) is not portable: call it from a `rust:` function with `Bindings`, or keep this route on the TS runtime.',
+  )
+  failsBound(
+    `const stub = ctx.platform.env.ROOMS.get('x')\n  return json(1)`,
+    '`platform.env.ROOMS` (a Durable Object namespace) is not portable',
+  )
+  failsBound(
+    `return json(await ctx.platform.env.KV.list())`,
+    '`platform.env.KV.list()` (Workers KV) is not portable',
+  )
+  failsBound(
+    `const kv = ctx.platform.env.KV\n  return json(1)`,
+    'is only portable in an awaited call',
+  )
+  failsBound(
+    `return json(await ctx.platform.env.NOPE.get('a'))`,
+    '`platform.env.NOPE` is not a binding in `.fyrqo/cloudflare/bindings.json`',
+  )
+  failsBound(`return json(await ctx.files.get('a'))`, 'Read a file with')
+})

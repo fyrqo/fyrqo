@@ -20,6 +20,32 @@ pub trait Database: MaybeSend + MaybeSync {
     fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>>;
 }
 
+/// Files by key (`ctx.files`): R2 on Workers (`fyrqo-worker`), a folder on servers
+/// (`fyrqo-server`). Compiled TS reads and writes text bodies.
+pub trait FileStore: MaybeSend + MaybeSync {
+    /// The body as text, or `None`.
+    fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>>>;
+    /// Stores `body`; `content_type` is kept for serving it.
+    fn put<'a>(&'a self, key: &'a str, body: &'a str, content_type: Option<&'a str>) -> BoxFuture<'a, Result<()>>;
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>>;
+    /// Keys starting with `prefix`, sorted.
+    fn list<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<Vec<String>>>;
+}
+
+/// Folder that keeps content types next to the files (as `@fyrqo/data`'s `fsFiles` does).
+pub const FILES_META_DIR: &str = ".fyrqo-meta";
+
+/// A key that stays inside the store's folder: no `..`, absolute paths, backslashes, NUL, empty
+/// segments, or the metadata folder (the same rules as `@fyrqo/data`).
+pub fn safe_key(key: &str) -> Result<&str> {
+    let bad = key.is_empty()
+        || key.starts_with('/')
+        || key.contains('\\')
+        || key.contains('\0')
+        || key.split('/').any(|s| s.is_empty() || s == "." || s == ".." || s == FILES_META_DIR);
+    if bad { Err(crate::other(format!("ctx.files: invalid key {key:?}"))) } else { Ok(key) }
+}
+
 fn now_ms() -> f64 {
     crate::platform::current().map_or(0.0, |p| p.now_ms())
 }

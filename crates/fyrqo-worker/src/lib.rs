@@ -141,6 +141,14 @@ pub fn build(builder: AppBuilder, build: &Build, env: &worker::Env) -> Result<Ap
     let manifest = fyrqo::ClientManifest::from_json(build.manifest).map_err(|e| format!("manifest.json: {e}"))?;
     let options = fyrqo::AppOptions::from_json(build.options).map_err(|e| format!("options.json: {e}"))?;
     let mut builder = with_data(builder, options.data.clone().unwrap_or_default(), env)?;
+    // `isr.store`: Workers KV shares cached pages across isolates.
+    if let Some(store) = options.isr.as_ref().and_then(|i| i.store.as_ref())
+        && store.driver == fyrqo::data::Driver::CloudflareKv
+    {
+        let name = store.binding.clone().ok_or("isr.store: the cloudflare-kv driver needs `binding`")?;
+        let kv = env.kv(&name).map_err(|e| format!("isr.store: binding {name}: {e}"))?;
+        builder = builder.cache(Arc::new(WorkersKvCache(kv)));
+    }
     if let Some(ch) = build.channels {
         builder = builder.channel_schemas(serde_json::from_str(ch).map_err(|e| format!("channels.json: {e}"))?);
     }
@@ -167,6 +175,18 @@ fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions, env: &work
             // Like the TS runtime: the app still serves; using `ctx.kv` reports the problem.
             other => {
                 worker::console_warn!("[fyrqo] data.kv: the \"{}\" driver does not run on Workers", other.as_str())
+            }
+        }
+    }
+    if let Some(files) = &data.files {
+        match files.driver {
+            Driver::R2 => {
+                let name = binding(files, "files")?;
+                let bucket = env.bucket(&name).map_err(|e| format!("data.files: binding {name}: {e}"))?;
+                builder = builder.files(Arc::new(R2(bucket)));
+            }
+            other => {
+                worker::console_warn!("[fyrqo] data.files: the \"{}\" driver does not run on Workers", other.as_str())
             }
         }
     }
@@ -401,6 +421,109 @@ impl RawQueue for Queue {
         Box::pin(async move {
             let messages: Vec<serde_json::Value> = bodies.iter().map(Value::to_json_value).collect();
             self.0.send_batch(messages).await.map(|_| ()).map_err(other)
+        })
+    }
+}
+
+/// `ctx.files` on R2: text bodies (`R2` also serves `platform.env.FILES`).
+impl fyrqo::data::FileStore for R2 {
+    fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<String>>> {
+        RawR2::get_text(self, key)
+    }
+    fn put<'a>(&'a self, key: &'a str, body: &'a str, content_type: Option<&'a str>) -> BoxFuture<'a, fyrqo::Result<()>> {
+        RawR2::put(self, key, body, content_type)
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {
+        RawR2::delete(self, key)
+    }
+    fn list<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, fyrqo::Result<Vec<String>>> {
+        Box::pin(async move {
+            let mut keys = Vec::new();
+            let mut cursor: Option<String> = None;
+            loop {
+                let mut list = self.0.list().prefix(prefix);
+                if let Some(c) = cursor.take() {
+                    list = list.cursor(c);
+                }
+                let page = list.execute().await.map_err(other)?;
+                keys.extend(page.objects().iter().map(worker::Object::key));
+                match page.cursor().filter(|_| page.truncated()) {
+                    Some(c) => cursor = Some(c),
+                    None => break,
+                }
+            }
+            keys.sort();
+            Ok(keys)
+        })
+    }
+}
+
+/// ISR pages in Workers KV (`isr: { store: { driver: 'cloudflare-kv', binding } }`), under the
+/// same `isr:` prefix as the TS runtime.
+pub struct WorkersKvCache(pub worker::KvStore);
+
+fn isr_key(key: &str) -> String {
+    format!("{}{key}", fyrqo::defaults::ISR_KV_PREFIX)
+}
+
+impl fyrqo::cache::CacheStore for WorkersKvCache {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Option<fyrqo::cache::CacheEntry>> {
+        Box::pin(async move {
+            let text = self.0.get(&isr_key(key)).text().await.ok().flatten()?;
+            let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+            Some(fyrqo::cache::CacheEntry {
+                body: v.get("body")?.as_str()?.to_string(),
+                status: u16::try_from(v.get("status")?.as_u64()?).ok()?,
+                headers: v
+                    .get("headers")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(|h| Some((h.get(0)?.as_str()?.to_string(), h.get(1)?.as_str()?.to_string())))
+                    .collect(),
+                time: v.get("time")?.as_f64()?,
+            })
+        })
+    }
+    fn set<'a>(&'a self, key: &'a str, entry: fyrqo::cache::CacheEntry) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let text = serde_json::json!({
+                "body": entry.body,
+                "status": entry.status,
+                "headers": entry.headers,
+                "time": entry.time,
+            })
+            .to_string();
+            let put = self.0.put(&isr_key(key), text).map_err(other);
+            if let Err(e) = async { put?.execute().await.map_err(other) }.await {
+                worker::console_error!("[fyrqo] isr.store: {e}");
+            }
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Err(e) = self.0.delete(&isr_key(key)).await {
+                worker::console_error!("[fyrqo] isr.store: {e}");
+            }
+        })
+    }
+    fn keys(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            let prefix = fyrqo::defaults::ISR_KV_PREFIX;
+            let mut keys = Vec::new();
+            let mut cursor: Option<String> = None;
+            loop {
+                let mut list = self.0.list().prefix(prefix.to_string());
+                if let Some(c) = cursor.take() {
+                    list = list.cursor(c);
+                }
+                let Ok(page) = list.execute().await else { break };
+                keys.extend(page.keys.iter().map(|k| k.name[prefix.len()..].to_string()));
+                match page.cursor.filter(|_| !page.list_complete) {
+                    Some(c) => cursor = Some(c),
+                    None => break,
+                }
+            }
+            keys
         })
     }
 }

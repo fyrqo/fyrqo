@@ -32,6 +32,18 @@ export interface StoredFile {
   type?: string
   /** Changes whenever the file does (for `ETag`). */
   etag: string
+  /** The body as text (once: it reads `body`). Portable to the Rust runtime. */
+  text(): Promise<string>
+  /** The body parsed as JSON (once). Portable to the Rust runtime. */
+  json<T = unknown>(): Promise<T>
+}
+
+/** `text()` and `json()` over a file's body stream. */
+function readers(body: ReadableStream<Uint8Array>): Pick<StoredFile, 'text' | 'json'> {
+  return {
+    text: () => new Response(body).text(),
+    json: <T>() => new Response(body).json() as Promise<T>,
+  }
 }
 
 /** Files by key (`avatars/ann.png`): R2 on Workers, a folder on servers. */
@@ -160,7 +172,13 @@ export function r2(bindings: Bindings, name?: string): FileStore {
       const o = await bucket().get(key)
       if (!o) return null
       const type = o.httpMetadata?.contentType
-      return { body: o.body, size: o.size, etag: o.httpEtag, ...(type ? { type } : {}) }
+      return {
+        body: o.body,
+        size: o.size,
+        etag: o.httpEtag,
+        ...(type ? { type } : {}),
+        ...readers(o.body),
+      }
     },
     async put(key, body, options) {
       await bucket().put(
@@ -233,8 +251,10 @@ export function fsFiles(dir: string = DATA_FILES_DIR): FileStore {
         .readFile(meta(key), 'utf8')
         .then((t) => (JSON.parse(t) as { type?: string }).type)
         .catch(() => undefined)
+      const body = new Response(data).body as ReadableStream<Uint8Array>
       return {
-        body: new Response(data).body as ReadableStream<Uint8Array>,
+        body,
+        ...readers(body),
         size: stat.size,
         etag: `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`,
         ...(type ? { type } : {}),

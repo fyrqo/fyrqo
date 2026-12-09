@@ -190,6 +190,11 @@ for (const [name, make] of [
     expect(typeof a?.etag).toBe('string')
     expect(await new Response(a?.body).text()).toBe('hello')
     expect(await new Response((await files.get('img/2.bin'))?.body).text()).toBe('streamed')
+    // text() / json(): the portable reads (the Rust runtime has them too).
+    expect(await (await files.get('img/2.bin'))?.text()).toBe('streamed')
+    await files.put('doc.json', '{"n":1}')
+    expect(await (await files.get('doc.json'))?.json()).toEqual({ n: 1 })
+    await files.delete('doc.json')
     expect((await files.get('img/1.bin'))?.type).toBeUndefined()
     // Paged listing is followed to the end.
     expect(await files.list('img/')).toEqual(['img/1.bin', 'img/2.bin', 'img/3.bin'])

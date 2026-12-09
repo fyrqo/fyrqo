@@ -15,6 +15,8 @@ export interface RustAppOptions {
   srcDir: string
   /** Crates with `#[fyrqo::export]` functions, for `rust:` imports. */
   crates?: { ident: string; exports: { name: string; wrapper: string }[] }[]
+  /** Cloudflare bindings by name → kind (`.fyrqo/cloudflare/bindings.json`), for `platform.env.X`. */
+  bindings?: Record<string, string>
 }
 
 export interface RustApp {
@@ -98,6 +100,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         },
         clientOnlyIslands,
         ...(rustExports ? { rustExports } : {}),
+        ...(options.bindings ? { bindings: options.bindings } : {}),
       }),
     )
   }

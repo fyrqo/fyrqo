@@ -124,13 +124,33 @@ async function run(cmd: string[], env: Record<string, string>, label: string): P
   return out
 }
 
+/**
+ * The Cloudflare bindings `fyrqo sync` recorded (`.fyrqo/cloudflare/bindings.json`, name → kind),
+ * so compiled `platform.env.X` calls know what X is.
+ */
+export function cloudflareBindings(root: string): Record<string, string> | undefined {
+  const file = join(root, '.fyrqo', 'cloudflare', 'bindings.json')
+  if (!existsSync(file)) return undefined
+  const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
+  return Object.fromEntries(
+    Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === 'string'),
+  )
+}
+
 /** Writes the crate to `rust.genDir`; returns its directory. */
 export async function writeRustCrate(
   config: ResolvedConfig,
   log: (message: string) => void,
 ): Promise<string> {
   const crates = findCrates(config.root, config.backend.crate)
-  const app = await compileRustApp({ root: config.root, srcDir: config.srcDir, crates })
+  const bindings = cloudflareBindings(config.root)
+  const app = await compileRustApp({
+    root: config.root,
+    srcDir: config.srcDir,
+    crates,
+    ...(bindings ? { bindings } : {}),
+  })
   for (const i of app.clientOnlyIslands) log(`rust: island rendered in the browser only: ${i}`)
   for (const s of app.prerenderSkipped) log(`prerender: skipped ${s}`)
   const dir = config.rust.genDir
@@ -175,10 +195,12 @@ export async function buildRust(
 export async function checkPortable(config: ResolvedConfig): Promise<string | null> {
   if (!config.portable) return null
   try {
+    const bindings = cloudflareBindings(config.root)
     await compileRustApp({
       root: config.root,
       srcDir: config.srcDir,
       crates: findCrates(config.root, config.backend.crate),
+      ...(bindings ? { bindings } : {}),
     })
     return null
   } catch (e) {

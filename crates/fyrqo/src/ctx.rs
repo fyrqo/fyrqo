@@ -28,6 +28,8 @@ pub struct Ctx {
     pub kv: Option<Arc<dyn crate::data::KvStore>>,
     /// `ctx.db`.
     pub db: Option<Arc<dyn crate::data::Database>>,
+    /// `ctx.files`.
+    pub files: Option<Arc<dyn crate::data::FileStore>>,
     /// Validated `route()` input: `{ params, query, body }`.
     pub input: std::sync::OnceLock<Value>,
 }
@@ -48,6 +50,7 @@ impl Ctx {
             store: None,
             kv: None,
             db: None,
+            files: None,
             input: std::sync::OnceLock::new(),
         }
     }
@@ -68,6 +71,7 @@ impl Ctx {
             store: self.store.clone(),
             kv: self.kv.clone(),
             db: self.db.clone(),
+            files: self.files.clone(),
             input: self.input.clone(),
         })
     }
@@ -158,6 +162,37 @@ impl Ctx {
     pub async fn db_run(&self, sql: &Value, params: &Value) -> Result<Value> {
         self.database()?.run(&sql.to_js_string(), params.items()).await
     }
+    fn file_store(&self) -> Result<&Arc<dyn crate::data::FileStore>> {
+        self.files.as_ref().ok_or_else(|| crate::other("ctx.files is not configured: set `data.files` in fyrqo.config.ts"))
+    }
+    /// `await (await ctx.files.get(key))?.text()`: the body, or `None`.
+    pub async fn files_text(&self, key: &Value) -> Result<Option<String>> {
+        let key = key.to_js_string();
+        self.file_store()?.get_text(crate::data::safe_key(&key)?).await
+    }
+    /// `await ctx.files.put(key, text, { type })`.
+    pub async fn files_put(&self, key: &Value, body: &Value, options: &Value) -> Result<Value> {
+        let key = key.to_js_string();
+        let content_type = match options.get("type") {
+            Value::Undefined | Value::Null => None,
+            t => Some(t.to_js_string()),
+        };
+        self.file_store()?.put(crate::data::safe_key(&key)?, &body.to_js_string(), content_type.as_deref()).await?;
+        Ok(Value::Undefined)
+    }
+    /// `await ctx.files.delete(key)`.
+    pub async fn files_delete(&self, key: &Value) -> Result<Value> {
+        let key = key.to_js_string();
+        self.file_store()?.delete(crate::data::safe_key(&key)?).await?;
+        Ok(Value::Undefined)
+    }
+    /// `await ctx.files.list(prefix)`: sorted keys.
+    pub async fn files_list(&self, prefix: &Value) -> Result<Value> {
+        let prefix = if matches!(prefix, Value::Undefined) { String::new() } else { prefix.to_js_string() };
+        let keys = self.file_store()?.list(&prefix).await?;
+        Ok(Value::array(keys.into_iter().map(Value::str).collect()))
+    }
+
     /// An environment variable or platform binding.
     pub fn env(&self, name: &str) -> Option<String> {
         self.platform.env(name)

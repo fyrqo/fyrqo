@@ -60,7 +60,7 @@ export async function GET(ctx: RequestContext) {
 }
 ```
 
-- `get(key)` returns `{ body, size, type?, etag }` or `null`; `put(key, body, { type })` takes a string, bytes or a stream; `delete(key)`; `list(prefix)` returns the keys, sorted.
+- `get(key)` returns `{ body, size, type?, etag, text(), json() }` or `null`; `put(key, body, { type })` takes a string, bytes or a stream; `delete(key)`; `list(prefix)` returns the keys, sorted.
 - Keys are paths like `avatars/ann.png`; `..` and absolute paths are refused.
 
 | Driver | Where |
@@ -74,4 +74,18 @@ export default defineConfig({
 })
 ```
 
-`ctx.files` is off unless configured. The Rust runtime gets it in a later release; until then a portable app that uses it reports where.
+`ctx.files` is off unless configured. On the Rust runtime bodies are text: `put(key, string, { type })`, `(await ctx.files.get(key))?.text()` or `.json()`, `delete` and `list` compile; reading `body` as a stream doesn't.
+
+## Bindings on Cloudflare
+
+On Workers, `ctx.platform.env` holds every binding of your `wrangler.jsonc`. Portable code (compiled to Rust) may use the common calls directly; `fyrqo sync` records the bindings in `.fyrqo/cloudflare/bindings.json` so the compiler knows what each name is:
+
+| TS | Notes |
+| --- | --- |
+| `ctx.platform.env.NAME` for a var or secret | a string (an environment variable off Workers) |
+| `await env.KV.get(k)` / `get(k, 'json')` / `put(k, v, { expirationTtl })` / `delete(k)` | string values, like Workers KV (not `ctx.kv`'s JSON) |
+| `await env.DB.prepare(sql).bind(...).all()` / `.first()` / `.run()` | D1 |
+| `(await env.FILES.get(k))?.text()` / `.json()`, `put(k, string)`, `delete(k)`, `head(k)` | R2, text bodies |
+| `await env.JOBS.send(body)` / `sendBatch([{ body }])` | queues, JSON bodies |
+
+Anything else (Workers AI, Durable Object stubs, services, `KV.list()`, R2 streams…) is a build error that says so: call it from a `rust:` function with the typed `Bindings` ([Rust backend](/docs/rust-backend)), or keep that route on the TS runtime. On the Rust server, where there are no bindings, these calls fail with "binding KV: not available on this host", as `env.KV` would be undefined on the TS runtime.

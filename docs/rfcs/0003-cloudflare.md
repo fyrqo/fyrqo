@@ -753,12 +753,22 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   bound. `src/worker.ts` is bundled to `user.js` next to the Wasm (with the app's `data` options for
   `platformContext`); the shim re-exports both sides and refuses a handler or class defined twice.*
 
-- [ ] **12. Portable `platform.env`.** `packages/compiler/src/rust/emit.ts` (`ctxMember`, `awaitExpr`), reading
+- [x] **12. Portable `platform.env`.** `packages/compiler/src/rust/emit.ts` (`ctxMember`, `awaitExpr`), reading
   `bindings.json` through `EmitOptions`, errors in `packages/compiler/src/rust/errors.ts`. Rust: `fyrqo-worker`
   implementations; `fyrqo-server` returns the "not on this host" error. Rust R2/ISR: `crates/fyrqo/src/data.rs`
   (`FileStore`), `crates/fyrqo-worker/src/lib.rs` (`R2`, `WorkersKvCache`), `crates/fyrqo-server/src` (`fs` files).
   Tests: `packages/compiler/test/rust.test.ts` (emitted code for each mapped call; the error text for AI, DO,
   `KV.list()`).
+  *Done. `Emitter.bindingCall` maps the table in §7 (and `ctx.platform.env.NAME` for vars and secrets in
+  `ctxMember`); the CLI reads `bindings.json` (`cloudflareBindings`) for `compileRustApp`. The messages live in
+  `errors.ts` (`notPortableBinding`); a name missing from `bindings.json` is an error that asks for `fyrqo sync`
+  when it is called, and an environment variable when it is read. R2 bodies are read as
+  `(await env.F.get(k))?.text()` / `.json()`. Rust: `fyrqo::data::FileStore` with `Ctx::files_*` (`safe_key` as in TS),
+  `R2` and `WorkersKvCache` in `fyrqo-worker` (`isr.store`, same `isr:` prefix), `FsFiles` in `fyrqo-server`
+  (the `.fyrqo-meta` layout of `fsFiles`). Addition: TS `StoredFile` gained `text()` and `json()` so `ctx.files`
+  reads are portable. Not done: the KV ISR entries have no TTL on the Rust runtime (the regeneration time is
+  checked on read, as before).*
+
 - [ ] **13. End-to-end.** `e2e/runtimes/run.ts`: the `cloudflare` and `rust-cloudflare` targets run
   `wrangler dev` (from the redirect file) instead of `wrangler pages dev`, with a fixture app
   (`examples/cloudflare`, new) whose `wrangler.jsonc` has every binding kind Wrangler can simulate locally (KV, D1,
