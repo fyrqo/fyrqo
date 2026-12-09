@@ -1,5 +1,13 @@
 # @fyrqo/adapter-cloudflare
 
+## 0.1.7
+
+### Patch Changes
+
+- 8da02de: `noTransform` marks only pages: Cloudflare does not compress a `no-transform` response, and build files (`/_fyrqo/*`) never get the analytics beacon, so they lost compression for nothing. The docs now say pages are sent uncompressed too, and recommend turning the beacon off in Cloudflare's dashboard instead.
+- Updated dependencies [8da02de]
+  - @fyrqo/adapter-utils@0.1.7
+
 ## 0.1.6
 
 ### Patch Changes

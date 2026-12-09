@@ -1,5 +1,13 @@
 # @fyrqo/adapter-node
 
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [8da02de]
+  - @fyrqo/adapter-utils@0.1.7
+  - @fyrqo/serve@0.1.7
+
 ## 0.1.6
 
 ### Patch Changes

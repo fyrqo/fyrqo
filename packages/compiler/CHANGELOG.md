@@ -1,5 +1,11 @@
 # @fyrqo/compiler
 
+## 0.1.7
+
+### Patch Changes
+
+- @fyrqo/router@0.1.7
+
 ## 0.1.6
 
 ### Patch Changes

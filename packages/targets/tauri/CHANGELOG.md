@@ -1,5 +1,14 @@
 # @fyrqo/target-tauri
 
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [8da02de]
+  - @fyrqo/adapter-static@0.1.7
+  - @fyrqo/config@0.1.7
+  - @fyrqo/realtime@0.1.7
+
 ## 0.1.6
 
 ### Patch Changes
