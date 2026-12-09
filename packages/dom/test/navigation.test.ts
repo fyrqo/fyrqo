@@ -34,6 +34,7 @@ describe('navigation (document mode)', () => {
   test('historyLayer: back closes the overlay; closing it otherwise steps back', () => {
     let closed = 0
     shared.layers.length = 0 // other test files may share this global
+    shared.stepping = 0
     const release = historyLayer(() => closed++)
     expect((history.state as { fyrqoLayer?: number }).fyrqoLayer).toBe(1)
     // Back to an entry below the layer closes it.
@@ -47,6 +48,31 @@ describe('navigation (document mode)', () => {
     release2()
     expect(shared.layers.length).toBe(0)
     expect(closed).toBe(1)
+  })
+
+  test('historyLayer: an overlay opened while a closed one steps back keeps its entry (menu item opens a dialog)', () => {
+    shared.layers.length = 0
+    shared.stepping = 0
+    let dialogClosed = 0
+    // Browsers traverse history later; hold the step back the way they do.
+    const back = history.back
+    let steps = 0
+    history.back = () => {
+      steps++
+    }
+    const closeMenu = historyLayer(() => {})
+    closeMenu()
+    history.back = back
+    expect(steps).toBe(1)
+    expect(shared.stepping).toBe(1)
+    historyLayer(() => dialogClosed++)
+    // The step back arrives: it is ours, so the dialog stays open and gets its entry now.
+    expect(closeLayers(null)).toBe(true)
+    expect(dialogClosed).toBe(0)
+    expect((history.state as { fyrqoLayer?: number }).fyrqoLayer).toBe(1)
+    // A real back press closes it.
+    expect(closeLayers(null)).toBe(true)
+    expect(dialogClosed).toBe(1)
   })
 
   test('navigate() uses the router when present, else a normal page load', async () => {
