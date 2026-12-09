@@ -212,3 +212,41 @@ describe('handler', () => {
     expect(await res.text()).toContain('custom missing')
   })
 })
+
+test('loaders, hooks and channels all see the platform the host passed', async () => {
+  const seen: Record<string, unknown> = {}
+  const platform = { env: { KV: 'binding' } }
+  const handler = createHandler({
+    routes: [
+      {
+        id: '/api',
+        pattern: '/api',
+        layouts: [],
+        endpoint: {
+          GET: (ctx) => {
+            seen.endpoint = ctx.platform
+            return json({})
+          },
+        },
+      },
+    ],
+    manifest: { islands: {}, loader: '' },
+    hooks: {
+      handle: ({ ctx, resolve }) => {
+        seen.hook = ctx.platform
+        return resolve(ctx)
+      },
+    },
+    channels: {
+      room: {
+        join(conn: { platform: unknown }) {
+          seen.channel = conn.platform
+        },
+      },
+    },
+  })
+  await handler(new Request('http://localhost/api'), platform)
+  const sse = await handler(new Request('http://localhost/_fyrqo/ch/room'), platform)
+  await sse.body?.cancel()
+  expect(seen).toEqual({ hook: platform, endpoint: platform, channel: platform })
+})

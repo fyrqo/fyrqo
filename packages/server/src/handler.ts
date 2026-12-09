@@ -28,6 +28,7 @@ import type {
   LoadingModule,
   PageModule,
   Params,
+  Platform,
   RequestContext,
   RouteDef,
 } from '@fyrqo/router'
@@ -769,7 +770,8 @@ export function createHandler(app: App): Handler {
     const base: HookContext = {
       request,
       url,
-      platform,
+      // Whatever the host passed (or nothing); its shape is the generated `Platform`.
+      platform: platform as Platform,
       locals: {},
       setHeader: (name, value) => headers.set(name, value),
       kv,
@@ -802,6 +804,7 @@ export function createHandler(app: App): Handler {
           request,
           url,
           locals: base.locals,
+          platform: base.platform,
           upgrade,
           ...(app.options?.realtime ? { options: app.options.realtime } : {}),
           defaults: {

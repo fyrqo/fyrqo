@@ -5,6 +5,7 @@
  */
 
 import { validate } from '@fyrqo/openapi'
+import type { Platform } from '@fyrqo/router'
 import type { RealtimeOptions } from '@fyrqo/spec'
 import type { Contract } from './channel.ts'
 import {
@@ -23,6 +24,8 @@ export interface Conn {
   readonly locals: Record<string, unknown>
   /** Route-like params: `{ name }` of the channel. */
   readonly url: URL
+  /** The host's bindings for the request that opened this connection (`ctx.platform`). */
+  readonly platform: Platform
   /** This connection's presence data (`set()` it; others see it in `presence()`). */
   readonly data: unknown
   /** Sends an event to this connection. */
@@ -67,6 +70,7 @@ class Session {
     readonly mod: ChannelModule,
     readonly locals: Record<string, unknown>,
     readonly url: URL,
+    readonly platform: Platform,
   ) {}
 
   send(frame: ServerFrame): void {
@@ -88,6 +92,7 @@ class Session {
       id: s.id,
       locals: s.locals,
       url: s.url,
+      platform: s.platform,
       get data() {
         return s.data
       },
@@ -201,6 +206,7 @@ async function open(
   mod: ChannelModule,
   locals: Record<string, unknown>,
   url: URL,
+  platform: Platform,
 ): Promise<Session | Response> {
   let hub = hubs.get(name)
   if (!hub) {
@@ -209,7 +215,7 @@ async function open(
   }
   const id =
     globalThis.crypto?.randomUUID?.() ?? `c${Date.now().toString(36)}${(counter++).toString(36)}`
-  const s = new Session(id, hub, mod, locals, url)
+  const s = new Session(id, hub, mod, locals, url, platform)
   hub.sessions.set(id, s)
   hub.join(s, `conn:${id}`)
   s.send({ t: 'hello', id })
@@ -244,6 +250,8 @@ export interface ChannelRequest {
   request: Request
   url: URL
   locals: Record<string, unknown>
+  /** `ctx.platform` of the request; handlers see it as `conn.platform`. */
+  platform?: Platform | undefined
   upgrade?: UpgradeWebSocket | undefined
   options?: RealtimeOptions
   defaults: { heartbeat: number; maxMessageBytes: number; transports: readonly string[] }
@@ -282,7 +290,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     ).WebSocketPair
     if (!r.upgrade && !pair)
       return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
-    const opened = await open(r.name, r.mod, r.locals, r.url)
+    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform)
     if (opened instanceof Response) return opened
     const s = opened
     let socket: UpgradedSocket
@@ -303,7 +311,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     return response
   }
   if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
-  const opened = await open(r.name, r.mod, r.locals, r.url)
+  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform)
   if (opened instanceof Response) return opened
   const s = opened
   const enc = new TextEncoder()

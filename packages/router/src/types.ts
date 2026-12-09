@@ -4,12 +4,20 @@ import type { Database, KvStore } from '@fyrqo/data'
 
 export type Params = Record<string, string>
 
+/**
+ * What the host passes with each request: Cloudflare's `env`, `ctx` and `cf`, and so on. Empty
+ * here; `fyrqo sync` fills it in for the configured adapter (`.fyrqo/types/cloudflare.d.ts`), so
+ * `ctx.platform.env.DB` is typed without a cast.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface Platform {}
+
 export interface RequestContext<P extends Params = Params> {
   request: Request
   url: URL
   params: P
-  /** Host bindings from the adapter: Cloudflare `env`, Vercel context, and so on. */
-  platform: unknown
+  /** Host bindings from the adapter: Cloudflare `env`, Vercel context, and so on (typed by `fyrqo sync`). */
+  platform: Platform
   /** Per-request storage shared by loaders, actions and endpoints. */
   locals: Record<string, unknown>
   /** Adds a header to the response. */

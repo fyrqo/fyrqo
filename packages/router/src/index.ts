@@ -20,6 +20,7 @@ export type {
   PageModule,
   PageProps,
   Params,
+  Platform,
   RequestContext,
   RouteDef,
 } from './types.ts'

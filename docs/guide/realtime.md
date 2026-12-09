@@ -44,7 +44,7 @@ chat.emit('send', { room: 'lobby', text: 'hi' })
 const past = await chat.rpc.history({ room: 'lobby' })
 ```
 
-- **`conn`:** `id`, `locals` (from `hooks.ts`), `url`, `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
+- **`conn`:** `id`, `locals` (from `hooks.ts`), `url`, `platform` (the host's bindings, as `ctx.platform`), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).
 - **Transports:** WebSocket, falling back to SSE + POST through any proxy. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat` and `maxMessageBytes` are [options](/docs/config).
 - **Security:** cross-site connections are refused (403), like cross-site forms.
