@@ -56,7 +56,9 @@ A `_headers` file of your own in `public/` (security headers, CORS for a JSON fi
 
 ### Leaving pages as built (`noTransform`)
 
-Cloudflare can change pages on the way out: with Web Analytics on, it injects its beacon script into every page, which costs Lighthouse points. `noTransform` (off by default; on `staticAdapter` and `cloudflareAdapter`) adds `no-transform` to `Cache-Control`, and Cloudflare leaves such responses alone:
+Cloudflare can change pages on the way out: with Web Analytics on, it injects its beacon script into every page, which costs Lighthouse points. **The better fix is in Cloudflare:** turn off the automatic setup of Web Analytics (your Pages project → Metrics, or Analytics & Logs → Web Analytics → your site). Pages stay compressed that way.
+
+If you cannot change the dashboard, `noTransform` (off by default; on `staticAdapter` and `cloudflareAdapter`) adds `no-transform` to the pages' `Cache-Control`, and Cloudflare leaves them alone. **Cloudflare then does not compress them either**, so a page is sent at its full size. Build files are never marked, so they stay compressed and cached for good:
 
 ```ts
 export default defineConfig({ adapter: staticAdapter({ noTransform: true }) })
@@ -69,10 +71,10 @@ The `_headers` file then reads:
   Cache-Control: public, max-age=0, must-revalidate, no-transform
 /_fyrqo/*
   ! Cache-Control
-  Cache-Control: public, max-age=31536000, immutable, no-transform
+  Cache-Control: public, max-age=31536000, immutable
 ```
 
-Pages keep being checked with the host on every visit (`max-age=0, must-revalidate`, as Cloudflare sends them by default), and the hashed build files are kept for good. With `cloudflareAdapter`, the pages the worker renders get `no-transform` too. The Rust Worker sends its own `Cache-Control`: set `no-transform` in your hooks there. To measure visits without the injected script, add Cloudflare's beacon to your pages yourself (it is then yours to defer) or use another analytics tool.
+With `cloudflareAdapter`, the pages the worker renders get `no-transform` too. The Rust Worker sends its own `Cache-Control`: set `no-transform` in your hooks there. To measure visits without the injected script, add Cloudflare's beacon to your pages yourself (it is then yours to defer) or use another analytics tool.
 
 ## Cloudflare Pages / Workers
 
