@@ -36,6 +36,10 @@ interface Shared {
   before: Set<Guard>
   after: Set<(nav: Navigation) => void>
   layers: (() => void)[]
+  /** `history.back()` calls a closed layer made that have not arrived yet (popstate is async). */
+  stepping: number
+  /** History entries of layers opened meanwhile, pushed once those steps arrive. */
+  held: (() => void)[]
   /** Set by the client router when it is running. */
   go?: (href: string, options: NavigateOptions & { type: Navigation['type'] }) => Promise<void>
 }
@@ -52,6 +56,8 @@ g[KEY] ??= {
   before: new Set(),
   after: new Set(),
   layers: [],
+  stepping: 0,
+  held: [],
 }
 export const shared: Shared = g[KEY]
 
@@ -115,7 +121,15 @@ export function refresh(): Promise<void> {
  */
 export function historyLayer(onBack: () => void): () => void {
   const depth = shared.layers.length + 1
-  history.pushState({ ...(history.state as object), fyrqoLayer: depth }, '')
+  let pushed = false
+  const push = () => {
+    pushed = true
+    history.pushState({ ...(history.state as object), fyrqoLayer: depth }, '')
+  }
+  // A layer that just closed is still stepping back (a menu item that opens a dialog): pushing
+  // now would put this entry below where that step lands, and the step would close this layer.
+  if (shared.stepping) shared.held.push(push)
+  else push()
   shared.layers.push(onBack)
   let open = true
   return () => {
@@ -124,13 +138,26 @@ export function historyLayer(onBack: () => void): () => void {
     const i = shared.layers.indexOf(onBack)
     if (i === -1) return
     shared.layers.splice(i, 1)
+    if (!pushed) {
+      shared.held.splice(shared.held.indexOf(push), 1)
+      return
+    }
     // Step back over our entry, quietly: `closeLayers` sees nothing left to close.
-    if ((history.state as { fyrqoLayer?: number } | null)?.fyrqoLayer === depth) history.back()
+    if ((history.state as { fyrqoLayer?: number } | null)?.fyrqoLayer === depth) {
+      shared.stepping++
+      history.back()
+    }
   }
 }
 
 /** Closes layers above the history entry we arrived at. Returns true if any were closed. */
 export function closeLayers(state: unknown): boolean {
+  // Our own step back arrived: stay, and give layers opened meanwhile their entries.
+  if (shared.stepping) {
+    shared.stepping--
+    if (!shared.stepping) for (const push of shared.held.splice(0)) push()
+    return true
+  }
   const depth = (state as { fyrqoLayer?: number } | null)?.fyrqoLayer ?? 0
   let closed = false
   while (shared.layers.length > depth) {
