@@ -49,7 +49,7 @@ Pointing, focusing or touching an island starts loading it early. A click, input
 
 ## Props
 
-Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets. Functions and `children` are dropped, with a warning in dev. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
+Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets. Functions and `children` are dropped, with a warning in dev, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
 
 ## Behaviour islands
 
