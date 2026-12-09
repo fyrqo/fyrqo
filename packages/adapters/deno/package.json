@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/adapter-deno",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Fyrqo adapter for Deno: a single Deno.serve entry with static files.",
   "keywords": [
     "fyrqo",

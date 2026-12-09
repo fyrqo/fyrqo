@@ -1,5 +1,11 @@
 # @fyrqo/adapter-utils
 
+## 0.1.6
+
+### Patch Changes
+
+- 9cc5fb5: An app's own `public/_headers` (security headers, CORS, caching rules) is kept: the static, Cloudflare and Netlify adapters wrote their `_headers` over it. Their rules now come first and the app's after them.
+
 ## 0.1.5
 
 No changes in this release.

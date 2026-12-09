@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/adapter-cloudflare",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Fyrqo adapter for Cloudflare Workers (static assets) and Cloudflare Pages.",
   "keywords": [
     "fyrqo",

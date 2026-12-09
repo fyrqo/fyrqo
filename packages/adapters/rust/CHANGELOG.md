@@ -1,5 +1,11 @@
 # @fyrqo/adapter-rust
 
+## 0.1.6
+
+### Patch Changes
+
+- @fyrqo/config@0.1.6
+
 ## 0.1.5
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/adapter-bun",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Fyrqo adapter for Bun: a single self-contained server file with static asset serving.",
   "keywords": [
     "fyrqo",

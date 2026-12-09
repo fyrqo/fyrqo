@@ -1,5 +1,16 @@
 # @fyrqo/server
 
+## 0.1.6
+
+### Patch Changes
+
+- @fyrqo/config@0.1.6
+  - @fyrqo/core@0.1.6
+  - @fyrqo/data@0.1.6
+  - @fyrqo/realtime@0.1.6
+  - @fyrqo/router@0.1.6
+  - @fyrqo/spec@0.1.6
+
 ## 0.1.5
 
 ### Patch Changes
