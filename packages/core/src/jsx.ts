@@ -11,41 +11,41 @@ export type EventHandler<E extends Event, T extends EventTarget = HTMLElement> =
 ) => void
 
 interface EventAttributes {
-  onClick?: EventHandler<MouseEvent>
-  onDblClick?: EventHandler<MouseEvent>
-  onContextMenu?: EventHandler<MouseEvent>
-  onMouseDown?: EventHandler<MouseEvent>
-  onMouseUp?: EventHandler<MouseEvent>
-  onMouseEnter?: EventHandler<MouseEvent>
-  onMouseLeave?: EventHandler<MouseEvent>
-  onMouseMove?: EventHandler<MouseEvent>
-  onMouseOver?: EventHandler<MouseEvent>
-  onMouseOut?: EventHandler<MouseEvent>
-  onPointerDown?: EventHandler<PointerEvent>
-  onPointerUp?: EventHandler<PointerEvent>
-  onPointerMove?: EventHandler<PointerEvent>
-  onPointerEnter?: EventHandler<PointerEvent>
-  onPointerLeave?: EventHandler<PointerEvent>
-  onTouchStart?: EventHandler<TouchEvent>
-  onTouchEnd?: EventHandler<TouchEvent>
-  onTouchMove?: EventHandler<TouchEvent>
-  onKeyDown?: EventHandler<KeyboardEvent>
-  onKeyUp?: EventHandler<KeyboardEvent>
-  onFocus?: EventHandler<FocusEvent>
-  onBlur?: EventHandler<FocusEvent>
-  onFocusIn?: EventHandler<FocusEvent>
-  onFocusOut?: EventHandler<FocusEvent>
-  onInput?: EventHandler<InputEvent>
-  onChange?: EventHandler<Event>
-  onSubmit?: EventHandler<SubmitEvent>
-  onReset?: EventHandler<Event>
-  onScroll?: EventHandler<Event>
-  onWheel?: EventHandler<WheelEvent>
-  onLoad?: EventHandler<Event>
-  onError?: EventHandler<Event>
-  onToggle?: EventHandler<Event>
-  onAnimationEnd?: EventHandler<AnimationEvent>
-  onTransitionEnd?: EventHandler<TransitionEvent>
+  onClick?: EventHandler<MouseEvent> | undefined
+  onDblClick?: EventHandler<MouseEvent> | undefined
+  onContextMenu?: EventHandler<MouseEvent> | undefined
+  onMouseDown?: EventHandler<MouseEvent> | undefined
+  onMouseUp?: EventHandler<MouseEvent> | undefined
+  onMouseEnter?: EventHandler<MouseEvent> | undefined
+  onMouseLeave?: EventHandler<MouseEvent> | undefined
+  onMouseMove?: EventHandler<MouseEvent> | undefined
+  onMouseOver?: EventHandler<MouseEvent> | undefined
+  onMouseOut?: EventHandler<MouseEvent> | undefined
+  onPointerDown?: EventHandler<PointerEvent> | undefined
+  onPointerUp?: EventHandler<PointerEvent> | undefined
+  onPointerMove?: EventHandler<PointerEvent> | undefined
+  onPointerEnter?: EventHandler<PointerEvent> | undefined
+  onPointerLeave?: EventHandler<PointerEvent> | undefined
+  onTouchStart?: EventHandler<TouchEvent> | undefined
+  onTouchEnd?: EventHandler<TouchEvent> | undefined
+  onTouchMove?: EventHandler<TouchEvent> | undefined
+  onKeyDown?: EventHandler<KeyboardEvent> | undefined
+  onKeyUp?: EventHandler<KeyboardEvent> | undefined
+  onFocus?: EventHandler<FocusEvent> | undefined
+  onBlur?: EventHandler<FocusEvent> | undefined
+  onFocusIn?: EventHandler<FocusEvent> | undefined
+  onFocusOut?: EventHandler<FocusEvent> | undefined
+  onInput?: EventHandler<InputEvent> | undefined
+  onChange?: EventHandler<Event> | undefined
+  onSubmit?: EventHandler<SubmitEvent> | undefined
+  onReset?: EventHandler<Event> | undefined
+  onScroll?: EventHandler<Event> | undefined
+  onWheel?: EventHandler<WheelEvent> | undefined
+  onLoad?: EventHandler<Event> | undefined
+  onError?: EventHandler<Event> | undefined
+  onToggle?: EventHandler<Event> | undefined
+  onAnimationEnd?: EventHandler<AnimationEvent> | undefined
+  onTransitionEnd?: EventHandler<TransitionEvent> | undefined
 }
 
 export type ClassValue =
@@ -55,84 +55,107 @@ export type ClassValue =
   | undefined
 
 export interface HTMLAttributes extends EventAttributes {
-  children?: JSX.Element
-  ref?: (el: HTMLElement) => void
+  children?: JSX.Element | undefined
+  ref?: ((el: HTMLElement) => void) | undefined
   /** A string, `{ name: condition }` or a list (falsy entries are skipped). */
-  class?: Value<ClassValue>
-  className?: Value<ClassValue>
+  class?: Value<ClassValue> | undefined
+  className?: Value<ClassValue> | undefined
   id?: Value<string | undefined>
   style?: Value<string | Record<string, string | number | undefined> | undefined>
   title?: Value<string | undefined>
-  lang?: string
-  dir?: 'ltr' | 'rtl' | 'auto'
+  lang?: string | undefined
+  dir?: 'ltr' | 'rtl' | 'auto' | undefined
   hidden?: Value<boolean | undefined>
   tabIndex?: Value<number | undefined>
   tabindex?: Value<number | string | undefined>
-  role?: string
-  slot?: string
-  draggable?: Booleanish
-  contentEditable?: Booleanish | 'plaintext-only'
-  inert?: boolean
-  popover?: 'auto' | 'manual' | 'hint' | ''
-  popovertarget?: string
-  popovertargetaction?: 'show' | 'hide' | 'toggle'
+  role?: string | undefined
+  slot?: string | undefined
+  draggable?: Booleanish | undefined
+  contentEditable?: Booleanish | 'plaintext-only' | undefined
+  inert?: boolean | undefined
+  popover?: 'auto' | 'manual' | 'hint' | '' | undefined
+  popovertarget?: string | undefined
+  popovertargetaction?: 'show' | 'hide' | 'toggle' | undefined
+  spellcheck?: Booleanish | undefined
+  translate?: 'yes' | 'no' | undefined
+  autocapitalize?: 'off' | 'none' | 'on' | 'sentences' | 'words' | 'characters' | undefined
+  autocorrect?: 'on' | 'off' | undefined
+  enterkeyhint?: 'enter' | 'done' | 'go' | 'next' | 'previous' | 'search' | 'send' | undefined
+  inputmode?:
+    | 'none'
+    | 'text'
+    | 'decimal'
+    | 'numeric'
+    | 'tel'
+    | 'search'
+    | 'email'
+    | 'url'
+    | undefined
+  accesskey?: string | undefined
+  nonce?: string | undefined
+  part?: string | undefined
+  exportparts?: string | undefined
+  is?: string | undefined
+  /** Invoker commands: the element `commandfor` names runs `command` when this button is pressed. */
+  command?: string | undefined
+  commandfor?: string | undefined
 
   // Forms, media, links: the commonly used subset across elements.
   href?: Value<string | undefined>
-  target?: string
-  rel?: string
-  download?: string | boolean
+  target?: string | undefined
+  rel?: string | undefined
+  download?: string | boolean | undefined
   src?: Value<string | undefined>
-  srcset?: string
-  sizes?: string
-  alt?: string
-  width?: number | string
-  height?: number | string
-  loading?: 'eager' | 'lazy'
-  decoding?: 'sync' | 'async' | 'auto'
-  fetchpriority?: 'high' | 'low' | 'auto'
-  type?: string
-  name?: string
+  srcset?: string | undefined
+  sizes?: string | undefined
+  alt?: string | undefined
+  width?: number | string | undefined
+  height?: number | string | undefined
+  loading?: 'eager' | 'lazy' | undefined
+  decoding?: 'sync' | 'async' | 'auto' | undefined
+  fetchpriority?: 'high' | 'low' | 'auto' | undefined
+  type?: string | undefined
+  name?: string | undefined
   value?: Value<string | number | readonly string[] | undefined>
   checked?: Value<boolean | undefined>
   selected?: Value<boolean | undefined>
   disabled?: Value<boolean | undefined>
-  readonly?: boolean
-  required?: boolean
+  readonly?: boolean | undefined
+  required?: boolean | undefined
   placeholder?: Value<string | undefined>
-  autocomplete?: string
-  autofocus?: boolean
-  min?: number | string
-  max?: number | string
-  step?: number | string
-  minlength?: number
-  maxlength?: number
-  pattern?: string
-  multiple?: boolean
-  for?: string
-  htmlFor?: string
-  form?: string
-  action?: string
-  method?: 'get' | 'post' | 'dialog' | 'GET' | 'POST'
-  enctype?: string
+  autocomplete?: string | undefined
+  autofocus?: boolean | undefined
+  min?: number | string | undefined
+  max?: number | string | undefined
+  step?: number | string | undefined
+  minlength?: number | undefined
+  maxlength?: number | undefined
+  pattern?: string | undefined
+  multiple?: boolean | undefined
+  for?: string | undefined
+  htmlFor?: string | undefined
+  form?: string | undefined
+  action?: string | undefined
+  method?: 'get' | 'post' | 'dialog' | 'GET' | 'POST' | undefined
+  enctype?: string | undefined
   open?: Value<boolean | undefined>
-  datetime?: string
-  content?: string
-  charset?: string
-  'http-equiv'?: string
-  media?: string
-  as?: string
-  crossorigin?: 'anonymous' | 'use-credentials' | ''
-  integrity?: string
-  colspan?: number
-  rowspan?: number
-  controls?: boolean
-  autoplay?: boolean
-  muted?: boolean
-  loop?: boolean
-  playsinline?: boolean
-  poster?: string
-  innerHTML?: string
+  datetime?: string | undefined
+  content?: string | undefined
+  charset?: string | undefined
+  'http-equiv'?: string | undefined
+  media?: string | undefined
+  as?: string | undefined
+  crossorigin?: 'anonymous' | 'use-credentials' | '' | undefined
+  integrity?: string | undefined
+  colspan?: number | undefined
+  rowspan?: number | undefined
+  controls?: boolean | undefined
+  autoplay?: boolean | undefined
+  muted?: boolean | undefined
+  loop?: boolean | undefined
+  playsinline?: boolean | undefined
+  poster?: string | undefined
+  innerHTML?: string | undefined
   textContent?: Value<string | number | undefined>
 
   [attr: `data-${string}`]: unknown
@@ -141,31 +164,31 @@ export interface HTMLAttributes extends EventAttributes {
 }
 
 export interface SVGAttributes extends HTMLAttributes {
-  viewBox?: string
-  xmlns?: string
-  fill?: string
-  stroke?: string
-  'stroke-width'?: number | string
-  'stroke-linecap'?: string
-  'stroke-linejoin'?: string
-  d?: string
-  cx?: number | string
-  cy?: number | string
-  r?: number | string
-  x?: number | string
-  y?: number | string
-  x1?: number | string
-  y1?: number | string
-  x2?: number | string
-  y2?: number | string
-  points?: string
-  transform?: string
-  'fill-rule'?: string
-  'clip-rule'?: string
-  offset?: string
-  'stop-color'?: string
-  gradientUnits?: string
-  gradientTransform?: string
+  viewBox?: string | undefined
+  xmlns?: string | undefined
+  fill?: string | undefined
+  stroke?: string | undefined
+  'stroke-width'?: number | string | undefined
+  'stroke-linecap'?: string | undefined
+  'stroke-linejoin'?: string | undefined
+  d?: string | undefined
+  cx?: number | string | undefined
+  cy?: number | string | undefined
+  r?: number | string | undefined
+  x?: number | string | undefined
+  y?: number | string | undefined
+  x1?: number | string | undefined
+  y1?: number | string | undefined
+  x2?: number | string | undefined
+  y2?: number | string | undefined
+  points?: string | undefined
+  transform?: string | undefined
+  'fill-rule'?: string | undefined
+  'clip-rule'?: string | undefined
+  offset?: number | string | undefined
+  'stop-color'?: string | undefined
+  gradientUnits?: string | undefined
+  gradientTransform?: string | undefined
   [attr: string]: unknown
 }
 
@@ -173,7 +196,17 @@ export interface SVGAttributes extends HTMLAttributes {
  * A custom element (any tag with a dash) takes the HTML attributes plus its own, which Fyrqo
  * cannot know: `<pm-button variant="soft">`. Functions are reactive, as on any element.
  */
-export type CustomElementAttributes = HTMLAttributes & { [attribute: string]: unknown }
+export type CustomElementAttributes = Pick<
+  HTMLAttributes,
+  | keyof EventAttributes
+  | 'children'
+  | 'ref'
+  | 'class'
+  | 'className'
+  | 'style'
+  | 'innerHTML'
+  | 'textContent'
+> & { [attribute: string]: unknown }
 
 export declare namespace JSX {
   type Element = Node | string | number | boolean | null | undefined | (() => Element) | Element[]
@@ -187,7 +220,10 @@ export declare namespace JSX {
     [attr: `client:${string}`]: unknown
   }
   type IntrinsicElements = {
-    [K in keyof HTMLElementTagNameMap]: HTMLAttributes
+    // A custom element registered in HTMLElementTagNameMap (as element libraries do) keeps its own attributes.
+    [K in keyof HTMLElementTagNameMap]: K extends `${string}-${string}`
+      ? CustomElementAttributes
+      : HTMLAttributes
   } & {
     [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes
   } & {
