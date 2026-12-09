@@ -123,9 +123,9 @@ pub struct ShutdownOptions {
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct StaticOptions {
-    /// Directory to serve files from. Static serving is off without one.
-    #[serde(default)]
-    pub dir: String,
+    /// Directory to serve files from. Static serving is off without one; `serve.json` leaves it to the host, which adds `client/` next to the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
     /// URL prefix of hashed, never-changing assets. Default `/_fyrqo/`.
     #[serde(rename = "immutablePrefix", default, skip_serializing_if = "Option::is_none")]
     pub immutable_prefix: Option<String>,

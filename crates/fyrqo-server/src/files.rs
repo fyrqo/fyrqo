@@ -187,7 +187,7 @@ pub async fn serve_static(
     } else {
         vec![format!("{pathname}.html"), pathname.clone()]
     };
-    let root = PathBuf::from(&options.dir);
+    let root = PathBuf::from(options.dir.as_deref().filter(|d| !d.is_empty())?);
     for candidate in candidates {
         let rel = Path::new(candidate.trim_start_matches('/'));
         if rel.components().any(|c| !matches!(c, Component::Normal(_))) {

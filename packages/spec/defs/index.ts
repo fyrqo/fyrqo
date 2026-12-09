@@ -255,7 +255,12 @@ const Env = (of: ReturnType<typeof s.boolean>) =>
 
 const StaticOptions = s
   .object({
-    dir: s.string().describe('Directory to serve files from. Static serving is off without one.'),
+    dir: s
+      .string()
+      .optional()
+      .describe(
+        'Directory to serve files from. Static serving is off without one; `serve.json` leaves it to the host, which adds `client/` next to the server.',
+      ),
     immutablePrefix: s
       .string()
       .optional()

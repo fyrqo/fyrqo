@@ -474,6 +474,7 @@ export async function build(
     dev ? 'dev' : config.stage,
   )
   const appOptions = { ...baseOptions, headers }
+  // Files get the same rules; the host adds `dir` when it starts.
   const serveOptions = { ...config.server, static: { ...config.server.static, headers } }
   // The same values as JSON, for the Rust runtime (and any other host).
   writeFileSync(join(serverDir, 'manifest.json'), JSON.stringify(manifest))

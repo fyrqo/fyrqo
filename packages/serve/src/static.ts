@@ -115,6 +115,8 @@ export async function serveStatic(
       : extension(pathname) || options.htmlExtension === false
         ? [pathname]
         : [`${pathname}.html`, pathname]
+  // No folder (a partial `serve.json` the host did not complete): no files to serve.
+  if (!options.dir) return null
   const root = normalize(options.dir)
   for (const candidate of candidates) {
     const path = normalize(join(root, candidate))

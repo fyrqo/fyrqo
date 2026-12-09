@@ -16,8 +16,16 @@ function rust(name: string, value: unknown): string {
     return Number.isInteger(value)
       ? `pub const ${name}: u64 = ${value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '_')};`
       : `pub const ${name}: f64 = ${value};`
-  if (Array.isArray(value) && value.every((v) => typeof v === 'string'))
-    return `pub const ${name}: &[&str] = &[${value.map((v) => JSON.stringify(v)).join(', ')}];`
+  if (Array.isArray(value) && value.every((v) => typeof v === 'string')) {
+    // Laid out as rustfmt does (max_width 120 in rustfmt.toml), so `cargo fmt --check` passes.
+    const items = value.map((v) => JSON.stringify(v))
+    const head = `pub const ${name}: &[&str] =`
+    const one = `${head} &[${items.join(', ')}];`
+    if (one.length <= 120) return one
+    const wrapped = `    &[${items.join(', ')}];`
+    if (wrapped.length <= 120) return `${head}\n${wrapped}`
+    return `${head} &[\n${items.map((i) => `    ${i},`).join('\n')}\n];`
+  }
   throw new Error(`defaults.${name}: unsupported value ${JSON.stringify(value)}`)
 }
 

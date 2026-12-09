@@ -24,7 +24,18 @@ pub const CONTENT_TYPE_OPTIONS: &str = "nosniff";
 pub const CORS_MAX_AGE: u64 = 600;
 pub const CORS_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 pub const CROSS_ORIGIN_OPENER_POLICY: &str = "same-origin";
-pub const CSP_DIRECTIVES: &[&str] = &["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "font-src 'self' data:", "connect-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'"];
+pub const CSP_DIRECTIVES: &[&str] = &[
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+];
 pub const CSS_ASSET_INLINE_LIMIT: u64 = 2_048;
 pub const DEV_PORT: u64 = 3_977;
 pub const ENV_HOST: &str = "HOST";
@@ -57,7 +68,8 @@ pub const OPENAPI_ENABLED: bool = false;
 pub const OPENAPI_PATH: &str = "/openapi.json";
 pub const OPENAPI_SERVE: bool = true;
 pub const OUT_DIR: &str = "dist";
-pub const PERMISSIONS_POLICY: &[&str] = &["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()", "browsing-topics=()"];
+pub const PERMISSIONS_POLICY: &[&str] =
+    &["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()", "browsing-topics=()"];
 pub const PORT_ATTEMPTS: u64 = 20;
 pub const PORTABLE: bool = true;
 pub const PUBLIC_DIR: &str = "public";
