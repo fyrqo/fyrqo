@@ -1,0 +1,115 @@
+# AGENTS.md
+
+This is a [Fyrqo](https://fyrqo.com) app: TypeScript, file-based routes, server-rendered HTML,
+and islands (only interactive components ship JavaScript). Fyrqo is not React; read
+"Common mistakes" below and https://fyrqo.com/docs/from-react before writing code.
+Full docs: https://fyrqo.com/docs, for LLMs:
+https://fyrqo.com/llms.txt (index) and https://fyrqo.com/llms-full.txt (every page).
+
+<!-- this app -->
+
+## Commands
+
+```sh
+bun run dev        # dev server, http://localhost:3977 (or the next free port), live reload
+bun run build      # production build: bundles, size budgets, then the adapter
+bun run preview    # serve the production build (port 3978 by default)
+bun run typecheck  # fyrqo sync && tsc --noEmit
+```
+
+## Layout
+
+- `src/routes/`: routes. `src/components/`: any `.tsx`. `src/stores/`: `defineStore` stores.
+- `src/app.css`: global CSS, bundled automatically. Other CSS: `import './x.css'` from a component.
+- `src/hooks.ts` (optional): `export const handle: Handle` middleware for every request.
+- `public/`: copied as-is. `fyrqo.config.ts`: `defineConfig` from `fyrqo/config` (adapter, `app.head`, budgets, `portable`, …).
+- `.fyrqo/` and `dist/` are generated: never edit them.
+
+Route files in a folder under `src/routes` (`blog/[slug]`, `docs/[...path]`, `[[lang]]`, `(group)`):
+
+| File | Purpose |
+| --- | --- |
+| `+page.tsx` | Page. Exports `default` (receives `{ data, params, url, form }`), and optionally `loader`, `action`, `head`, `prerender`, `entries`, `revalidate`, `ssr`, `cache` |
+| `+layout.tsx` | Wraps pages below it: `export default function Layout(props: LayoutProps)` renders `{props.children}`; may export `loader` and `head` |
+| `+server.ts` | Endpoint: `export const GET = (ctx: RequestContext) => json(…)`; also `POST`, `PUT`, … |
+| `+error.tsx` | Error page for this folder and below; receives `ErrorProps` (`status`, `message`) |
+| `+404.tsx` | Not-found page for this folder and below |
+| `+loading.tsx` | Placeholder while a page here loads (client navigation) or streams; takes no props |
+
+## Data flow
+
+- `loader(ctx: RequestContext)` runs on the server; the page gets its result as `data` (`PageProps<T>`). Page and layout loaders run in parallel.
+- `ctx` has `request`, `url`, `params`, `locals`, `platform`, `setHeader`, `kv`, `db`. Params are `string | undefined` under `noUncheckedIndexedAccess`: write `params.slug ?? ''`.
+- Short-circuit with `throw notFound()`, `throw error(403, 'msg')`, `throw redirect('/login')` (all from `fyrqo/server`).
+- `action` handles `<form method="post">` on the same page; its return value arrives as `form`. Works without JS.
+- `head`: an object or `({ data }) => ({ title, description, meta, links })`. Deeper levels replace `title` and `description`.
+- `export const prerender = true` renders at build time; dynamic routes list params with `export const entries = () => [{ slug: 'a' }]`.
+- Loaders, actions and `head` never reach the browser. Only what you render or pass to an island as props does.
+
+## Islands
+
+A top-level, capitalized component becomes an island (gets client JS) if it binds an `on*` event or
+`ref`, calls `signal`, `computed`, `effect`, `onMount`, `onCleanup` or `useStore` (imported from
+`fyrqo` / `fyrqo/store`), or contains `'use island'`. Everything else is static HTML (0 KB).
+
+- When it loads: `client:visible` (default), `client:idle`, `client:load`, `client:interaction`, e.g. `<Search client:idle />`.
+- Island props are serialized to JSON in the HTML: pass strings, numbers, booleans, null, arrays and plain objects. Functions and `children` are dropped; `Map`/`Set` arrive as `{}`. Never pass secrets.
+- Share state between islands with a store (`defineStore` in `src/stores/`, `useStore` in each island), not callback props.
+- Keep layouts static (and pages mostly static); put interactive bits in small island components they render. An island renders its own content in the browser, so a layout that becomes an island loses `props.children`.
+
+## Signals and components
+
+```tsx
+import { computed, effect, onMount, signal } from 'fyrqo'
+
+export function Ticker() {
+  const count = signal(0) // read and write .value
+  const double = computed(() => count.value * 2) // derived, cached
+  effect(() => console.log(count.value)) // runs now (on the server too) and after each change
+  onMount(() => {
+    const id = setInterval(() => count.value++, 1000) // browser only, after mount
+    return () => clearInterval(id) // cleanup when the island is removed
+  })
+  return <button type="button" onClick={() => (count.value = 0)}>{count.value} × 2 = {double.value}</button>
+}
+```
+
+- A component runs **once**; there is no re-render. Reactivity comes from reading `.value` inside JSX, `computed` or `effect`.
+- Inside `effect`, register teardown with `onCleanup(fn)`. Also: `batch`, `untrack`, `sig.peek()`.
+- The component body and `effect` also run during server rendering: touch `window`, `document`, `localStorage` only in `onMount`.
+- Lists: `<For each={items.value}>{(item) => <li>{item.name}</li>}</For>` (no `key`). Conditions: `<Show when={x.value} fallback={…}>` or `{cond && …}`.
+- Do not destructure props if they must stay reactive: read `props.count` where you use it.
+
+## JSX differences from React
+
+- `class` (also `class={{ active: on.value }}`), `for`. `className`/`htmlFor` work but prefer the HTML names.
+- Event name = the part after `on`, lowercased: `onClick` → `click`, `onKeyDown` → `keydown`. So `onInput` (not `onChange`) for every keystroke, `onDblClick` (not `onDoubleClick`). Handlers get the native DOM event.
+- `innerHTML={html}` (unsanitized) instead of `dangerouslySetInnerHTML`. `ref={(el) => …}` is a callback.
+- `style` takes a string or an object; numbers get no `px`.
+- No hooks (`useState`, `useEffect`, …), no `<Link>`: use plain `<a href>`.
+
+## TypeScript only
+
+`fyrqo dev`/`build` refuse `.js`, `.jsx`, `.mjs`, `.cjs` under `src/` and require `strict` and
+`exactOptionalPropertyTypes` in `tsconfig.json`. Local imports keep their extension:
+`import { Counter } from '../components/Counter.tsx'`.
+
+## Portable server code (Rust subset)
+
+`portable` is `true` by default: server-side code (loaders, actions, endpoints, server-rendered
+components) must stay translatable to the Rust runtime. `fyrqo dev` flags anything else and
+`fyrqo build` fails, naming the line (e.g. `Date.now()` arithmetic: use `fyrqo/fmt` or a `rust:`
+function). Islands are never restricted. For a TS-only app that uses any npm package or Node/Bun
+API on the server, set `portable: false` in `fyrqo.config.ts`. See https://fyrqo.com/docs/rust-backend.
+
+## Common mistakes
+
+- Writing React: `useState`/`useEffect`, `onChange` for typing, `onDoubleClick`, `key` props, `dangerouslySetInnerHTML`. Prefer `<For>` over `.map` for lists.
+- Reading `window`/`document`/`localStorage` in a component body or `effect`: they run on the server too. Use `onMount`.
+- Passing callbacks or `children` into an island, or making a layout interactive.
+- Fetching page data in an island with `fetch` + `effect` instead of a `loader` (use `resource()` from `fyrqo/store` for client-side data).
+- Importing server-only modules (DB clients, secrets) into components that become islands: keep them in `loader`/`action`/`+server.ts`.
+- Adding `.js` files, loosening `tsconfig.json`, or editing `.fyrqo/` or `dist/`.
+- `prerender` or `revalidate` on pages that read cookies or need a login (everyone gets the same file).
+- With the static adapter there is no server: no `action`s, no per-request loaders or middleware.
+- Forgetting `entries` for a dynamic route that should be prerendered.

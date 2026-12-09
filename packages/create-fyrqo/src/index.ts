@@ -7,7 +7,15 @@
  * `--backend rust` builds the same TS app into one native binary (no JS engine) and adds a
  * `server/` crate whose `#[fyrqo::export]` functions TS imports from `rust:<crate>`.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
 export interface Options {
@@ -124,6 +132,30 @@ function configFile(o: Options): string {
   return `${imports.join('\n')}\n\nexport default defineConfig({\n${lines.join('\n')}\n})\n`
 }
 
+/** The "This app" section of the starter's AGENTS.md: what this adapter and backend mean for code. */
+export function agentsSetup(o: Options, app: string): string {
+  const lines = ['## This app', '']
+  if (o.adapter === 'bun')
+    lines.push(
+      '- Adapter: Bun server (`@fyrqo/adapter-bun`, the default). `bun run build` writes `dist/index.js`; run it with `bun dist/index.js`.',
+    )
+  if (o.adapter === 'static')
+    lines.push(
+      '- Adapter: static (`@fyrqo/adapter-static`). Every page and static `GET` endpoint is prerendered to `dist/static/`, for any static host. There is no server at runtime: loaders run at build time, dynamic routes need `export const entries`, and `action`s and per-request middleware are not available.',
+    )
+  if (o.adapter === 'rust')
+    lines.push(
+      '- Adapter: Rust (`@fyrqo/adapter-rust`). `bun run build` writes one native binary, `dist/server/app`, plus a `Dockerfile`.',
+    )
+  if (o.backend === 'rust')
+    lines.push(
+      "- Backend: Rust (`backend: { runtime: 'rust' }`). You still write TypeScript: `bun run dev` runs it on Bun, and `bun run build` compiles pages, layouts, loaders, actions and endpoints to Rust (needs cargo). Server-side code must stay portable (see below).",
+      `- \`server/\` is a Rust crate. Functions marked \`#[fyrqo::export]\` in \`server/src/lib.rs\` are imported in TS from \`'rust:${crateName(app).replaceAll('-', '_')}'\` (types: \`.fyrqo/types/rust.d.ts\`, written by \`fyrqo sync\`). See \`src/routes/api/hello/+server.ts\`.`,
+    )
+  else lines.push('- Backend: TypeScript (`backend.runtime` `ts`, the default).')
+  return lines.join('\n')
+}
+
 /** The toolchain new apps get: the same versions the Fyrqo repo itself is checked with (tested). */
 export const DEV_DEPENDENCIES = { typescript: '^7.0.2', '@types/bun': '^1.4.5' }
 
@@ -147,6 +179,11 @@ export function scaffold(o: Options, target: string, version: string): void {
   }
   writeFileSync(join(target, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
   writeFileSync(join(target, 'fyrqo.config.ts'), configFile(o))
+  const agents = join(target, 'AGENTS.md')
+  writeFileSync(
+    agents,
+    readFileSync(agents, 'utf8').replace('<!-- this app -->', agentsSetup(o, basename(target))),
+  )
   if (o.backend === 'rust') {
     for (const [file, text] of Object.entries(rustFiles(basename(target), version))) {
       mkdirSync(dirname(join(target, file)), { recursive: true })
