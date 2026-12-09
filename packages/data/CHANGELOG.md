@@ -1,5 +1,12 @@
 # @fyrqo/data
 
+## 0.2.0
+
+### Patch Changes
+
+- Updated dependencies [8a659ca]
+  - @fyrqo/spec@0.2.0
+
 ## 0.1.7
 
 ### Patch Changes
