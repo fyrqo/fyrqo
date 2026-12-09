@@ -2,7 +2,13 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bundle, staticPathRules } from '../src/index.ts'
+import {
+  bundle,
+  headersFile,
+  IMMUTABLE_HEADERS,
+  staticPathRules,
+  withNoTransform,
+} from '../src/index.ts'
 
 test('static rules: files and folders, prerendered pages by URL, server-rendered folders kept open', () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-rules-'))
@@ -61,4 +67,21 @@ test('bundle: wraps the server entry into one minified file, and reports build e
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('headers file: immutable build files by default; no-transform everywhere when asked', async () => {
+  expect(headersFile()).toBe(IMMUTABLE_HEADERS)
+  const text = headersFile({ noTransform: true })
+  // The build files' rule comes after the one for every path and takes its Cache-Control back.
+  expect(text.indexOf('/*')).toBeLessThan(text.indexOf('/_fyrqo/*'))
+  expect(text).toContain('/_fyrqo/*\n  ! Cache-Control\n')
+  const plain = withNoTransform(new Response('x'))
+  expect(plain.headers.get('cache-control')).toBe('no-transform')
+  const cached = withNoTransform(
+    new Response('x', { headers: { 'cache-control': 'public, max-age=60' } }),
+  )
+  expect(cached.headers.get('cache-control')).toBe('public, max-age=60, no-transform')
+  expect(await cached.text()).toBe('x')
+  const already = new Response('x', { headers: { 'cache-control': 'no-transform' } })
+  expect(withNoTransform(already)).toBe(already)
 })

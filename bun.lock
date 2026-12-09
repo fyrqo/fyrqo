@@ -95,6 +95,7 @@
       "name": "@fyrqo/adapter-static",
       "version": "0.1.2",
       "dependencies": {
+        "@fyrqo/adapter-utils": "workspace:*",
         "@fyrqo/router": "workspace:*",
       },
     },

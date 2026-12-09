@@ -3,11 +3,13 @@ import { join } from 'node:path'
 import {
   type AdapterContext,
   bundle,
-  IMMUTABLE_HEADERS,
+  type HeaderOptions,
+  headersFile,
   staticPathRules,
+  withNoTransform,
 } from '@fyrqo/adapter-utils'
 
-export interface CloudflareAdapterOptions {
+export interface CloudflareAdapterOptions extends HeaderOptions {
   /** Output directory relative to `outDir`. Default `cloudflare`. */
   dir?: string
 }
@@ -23,6 +25,18 @@ const WORKER = `import { handler } from __SERVER_ENTRY__
 export default {
   fetch(request, env, ctx) {
     return handler(request, { env, ctx, cf: request.cf })
+  },
+}
+`
+
+/** The worker with `noTransform`: what it renders is marked `no-transform` too. */
+const WORKER_NO_TRANSFORM = `import { handler } from __SERVER_ENTRY__
+
+const withNoTransform = ${withNoTransform.toString()}
+
+export default {
+  async fetch(request, env, ctx) {
+    return withNoTransform(await handler(request, { env, ctx, cf: request.cf }))
   },
 }
 `
@@ -56,8 +70,19 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
             '@fyrqo/adapter-cloudflare: the Rust Worker needs `fyrqo build --runtime rust`.',
           )
         await ctx.rust.worker(out)
-      } else await bundle(ctx, WORKER, out, '_worker.js', 'browser')
-      writeFileSync(join(out, '_headers'), IMMUTABLE_HEADERS)
+        if (options.noTransform)
+          ctx.log(
+            '  noTransform: set for files; the Rust Worker sends its own Cache-Control (set no-transform in your hooks)',
+          )
+      } else
+        await bundle(
+          ctx,
+          options.noTransform ? WORKER_NO_TRANSFORM : WORKER,
+          out,
+          '_worker.js',
+          'browser',
+        )
+      writeFileSync(join(out, '_headers'), headersFile(options))
       writeFileSync(
         join(out, '.assetsignore'),
         '_worker.js\n_routes.json\n_headers\nfyrqo-addon.wasm\n',

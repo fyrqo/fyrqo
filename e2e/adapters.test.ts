@@ -111,6 +111,26 @@ test('cloudflare adapter emits a worker usable by Workers and Pages', async () =
   expect(await res.text()).toContain('Hello from Fyrqo')
 })
 
+test('cloudflare adapter with noTransform: files and rendered pages say no-transform', async () => {
+  await run(cloudflareAdapter({ noTransform: true }))
+  const dir = join(outDir, 'cloudflare')
+  const headers = readFileSync(join(dir, '_headers'), 'utf8')
+  expect(headers).toContain('/*\n  Cache-Control: public, max-age=0, must-revalidate, no-transform')
+  expect(headers).toContain(
+    '/_fyrqo/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable, no-transform',
+  )
+  const worker = (await import(`${join(dir, '_worker.js')}?nt`)) as {
+    default: { fetch: (r: Request, env: unknown, ctx: unknown) => Promise<Response> }
+  }
+  const res = await worker.default.fetch(
+    new Request('https://x.dev/', { headers: { accept: 'text/html' } }),
+    {},
+    {},
+  )
+  expect(res.headers.get('cache-control')).toContain('no-transform')
+  expect(await res.text()).toContain('Hello from Fyrqo')
+})
+
 test('vercel adapter writes Build Output API v3', async () => {
   await run(vercelAdapter())
   const out = join(root, '.vercel', 'output')
