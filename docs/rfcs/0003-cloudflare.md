@@ -684,12 +684,24 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   platform Worker before starting the new one (same name in the registry); dev's exit also stops it. The CLI gained
   a `routes` field on the dev platform for `/_fyrqo/dev/*`, and passes `data` and a session `workDir`. The tests
   live in `e2e/cloudflare.test.ts` (it installs wrangler); CI's e2e job now sets up Node.*
-- [ ] **8. Realtime on Durable Objects (TS).** `packages/realtime/src/server.ts` (transport abstraction: attachment
+- [x] **8. Realtime on Durable Objects (TS).** `packages/realtime/src/server.ts` (transport abstraction: attachment
   store, hub rebuild), new `packages/realtime/src/cloudflare.ts` (`FyrqoChannels`), forwarding in
   `packages/server/src/handler.ts` dispatch (`:787-812`) when `platform.env.FYRQO_CHANNELS` exists, config entries in
   `config.ts`. Tests: `packages/realtime/test/hibernation.test.ts` (hub rebuilt from attachments after a simulated
   hibernation; 16 KiB limit error frame), `packages/server/test/handler.test.ts` (forwarding, locals header stripped
   from incoming requests).
+  *Done, with one object per room (resolved question 4) instead of per channel: a connection lives in the object
+  `idFromName(JSON.stringify([channel, room]))` of the room it connected with (new client option `room`, sent as
+  `?room=`; joined before `join` on every host, Rust included). The channel's own object (room `''`) indexes the room
+  objects in its storage; `to(room)` is relayed to that room's object and `broadcast` fans out through the index.
+  `presence(room)` and dynamic `join` stay per object. The DO class is `channelsObject(channels, options)` in
+  `packages/realtime/src/cloudflare.ts` (`@fyrqo/realtime/cloudflare`), defined in the worker entry as
+  `FyrqoChannels`; the Durable Object types are declared there, so the package needs no `cloudflare:` import.
+  `serveChannel` gained `hub` and `hibernate` hooks, `Hub` a `Relay` and `restore()`. Responses from the stub are
+  copied (their headers are immutable, and the handler adds its own). Channels use Durable Objects on Workers with
+  the TS runtime unless `realtime: 'isolate'`; Pages, the Rust runtime (until step 11) and `fyrqo dev` keep the
+  in-process hub. Verified on workerd in `e2e/runtimes` (two sockets in a room object; SSE shares the object).*
+
 - [ ] **9. Data: R2 and KV ISR (TS).** `packages/spec/defs/index.ts` (`Driver` + `r2`/`fs`, `DataOptions.files`,
   `IsrOptions.store`), regenerate spec; `packages/data/src/index.ts` (`r2`, `fsFiles`, `kvCache`), `ctx.files` in
   `packages/router/src/types.ts` and `packages/server/src/handler.ts`, schema in `packages/cli/src/schema.ts`

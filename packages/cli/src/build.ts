@@ -510,9 +510,12 @@ export async function build(
   )
   writeFileSync(
     join(serverDir, 'entry.js'),
-    `import { createApp, routes } from './app.js'
+    `import * as app from './app.js'
+import { createApp, routes } from './app.js'
 import { manifest } from './manifest.js'
 export { routes, manifest }
+/** \`src/channels/*\` modules (Cloudflare's channels Durable Object serves them). */
+export const channels = app.channels
 export const options = ${JSON.stringify(appOptions)}
 export const handler = createApp(manifest, options)
 /** \`server\` from fyrqo.config: what @fyrqo/serve (or fyrqo-server) runs this app with. */

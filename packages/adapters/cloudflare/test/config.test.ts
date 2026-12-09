@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLOUDFLARE_COMPATIBILITY_DATE, CLOUDFLARE_ROUTE_RULES_MAX } from '@fyrqo/config/defaults'
 import {
+  addChannelsObject,
   deployRedirect,
   findConfigFile,
   flattenEnv,
@@ -279,4 +280,17 @@ test("runWorkerFirst: 'routes' turns route patterns into Worker-first globs", ()
     ),
   ).toEqual(['/', '/about', '/blog/*', '/docs/*', '/docs', '/*', '/api/users/*', '/_fyrqo/ch/*'])
   expect(workerFirstPatterns(['/'], false)).toEqual(['/'])
+})
+
+test('addChannelsObject: keeps an app that binds it itself, refuses a clash', () => {
+  const own = {
+    durable_objects: { bindings: [{ name: 'FYRQO_CHANNELS', class_name: 'FyrqoChannels' }] },
+    exports: { FyrqoChannels: { type: 'durable-object', storage: 'sqlite' } },
+  }
+  expect(addChannelsObject(own)).toEqual({ config: own, notes: [] })
+  expect(() =>
+    addChannelsObject({
+      durable_objects: { bindings: [{ name: 'FYRQO_CHANNELS', class_name: 'Mine' }] },
+    }),
+  ).toThrow('durable_objects binding "FYRQO_CHANNELS" is Fyrqo\'s')
 })

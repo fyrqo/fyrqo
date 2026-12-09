@@ -277,3 +277,38 @@ test('src/worker.ts: config checks, and cloudflare:* imports left to the platfor
   expect(code).toContain('cloudflare:workers')
   await expect(run(a, { target: 'pages' })).rejects.toThrow("needs target 'workers'")
 })
+
+test('channels: the FyrqoChannels Durable Object, its binding and its declaration', async () => {
+  const a = app({ 'wrangler.jsonc': '{ "name": "shop" }' })
+  writeFileSync(
+    a.serverEntry,
+    `${readFileSync(a.serverEntry, 'utf8')}export const channels = { chat: { async join() {} } }\n`,
+  )
+  await run(a)
+  const config = json(join(a.outDir, 'cloudflare', 'wrangler.json'))
+  expect(config.durable_objects).toEqual({
+    bindings: [{ name: 'FYRQO_CHANNELS', class_name: 'FyrqoChannels' }],
+  })
+  expect(config.exports).toEqual({ FyrqoChannels: { type: 'durable-object', storage: 'sqlite' } })
+  const worker = (await import(join(a.outDir, 'cloudflare', 'worker', 'index.js'))) as {
+    FyrqoChannels: unknown
+  }
+  expect(typeof worker.FyrqoChannels).toBe('function')
+
+  // An app on `migrations` gets one more; `realtime: 'isolate'` adds nothing.
+  writeFileSync(
+    join(a.root, 'wrangler.jsonc'),
+    '{ "name": "shop", "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }], "durable_objects": { "bindings": [{ "name": "C", "class_name": "Counter", "script_name": "other" }] } }',
+  )
+  const logs = await run(a)
+  const migrated = json(join(a.outDir, 'cloudflare', 'wrangler.json'))
+  expect(migrated.migrations).toEqual([
+    { tag: 'v1', new_sqlite_classes: ['Counter'] },
+    { tag: 'fyrqo-channels-v1', new_sqlite_classes: ['FyrqoChannels'] },
+  ])
+  expect(migrated.exports).toBeUndefined()
+  expect(logs.some((l) => l.includes('fyrqo-channels-v1'))).toBe(true)
+  await run(a, { realtime: 'isolate' })
+  const isolate = json(join(a.outDir, 'cloudflare', 'wrangler.json'))
+  expect(JSON.stringify(isolate)).not.toContain('FyrqoChannels')
+})

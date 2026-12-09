@@ -2,6 +2,7 @@ import { readEnv } from '@fyrqo/config'
 import {
   CACHE_PAGE,
   CHANNEL_PREFIX,
+  CLOUDFLARE_CHANNELS_BINDING,
   ENV_MODE,
   ISR_MAX_ENTRIES,
   ISR_STALE_WHILE_REVALIDATE,
@@ -17,6 +18,7 @@ import {
 import { applyHeaderRules, inlineScripts, securityRule } from '@fyrqo/config/headers'
 import { type JSX, Suspense } from '@fyrqo/core'
 import { createData } from '@fyrqo/data'
+import { channelsNamespace, forwardChannel } from '@fyrqo/realtime/cloudflare'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '@fyrqo/realtime/server'
 import type {
   Boundary,
@@ -796,6 +798,12 @@ export function createHandler(app: App): Handler {
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
         if (crossSite({ ...base, params: {} }, trusted))
           return new Response('Cross-site channel connection', { status: 403 })
+        // Cloudflare Workers with the channels Durable Object: the room's object serves it.
+        const ns = channelsNamespace(
+          (base.platform as { env?: unknown } | undefined)?.env,
+          CLOUDFLARE_CHANNELS_BINDING,
+        )
+        if (ns) return forwardChannel(ns, name, request, url, base.locals)
         const upgrade = (base.platform as { upgradeWebSocket?: UpgradeWebSocket } | undefined)
           ?.upgradeWebSocket
         return serveChannel({

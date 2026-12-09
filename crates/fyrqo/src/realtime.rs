@@ -426,6 +426,10 @@ async fn open(
         all.insert(id.clone(), s.clone());
     }
     channel.hub.join(&s, &format!("conn:{id}"));
+    // `connect(name, { room })`: the room is joined before `join` runs (as on the TS runtime).
+    if let Some(room) = s.url.query("room").filter(|r| !r.is_empty() && !r.starts_with("conn:")) {
+        channel.hub.join(&s, &room);
+    }
     s.send(Value::object([("t", Value::str("hello")), ("id", Value::str(id.as_str()))]).to_json().unwrap_or_default());
     if let Some(join) = channel.handlers.get("join").cloned()
         && let Err(e) = join(Conn(s.clone()), Value::Undefined).await

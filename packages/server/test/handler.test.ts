@@ -250,3 +250,53 @@ test('loaders, hooks and channels all see the platform the host passed', async (
   await sse.body?.cancel()
   expect(seen).toEqual({ hook: platform, endpoint: platform, channel: platform })
 })
+
+test('Cloudflare: with the FYRQO_CHANNELS binding, a channel request goes to its room object', async () => {
+  const forwarded: { name: unknown; url: string; locals: string | null }[] = []
+  const FYRQO_CHANNELS = {
+    idFromName: (name: string) => name,
+    get: (id: unknown) => ({
+      fetch: async (request: Request) => {
+        forwarded.push({
+          name: id,
+          url: request.url,
+          locals: request.headers.get('x-fyrqo-channel-locals'),
+        })
+        return new Response('from the object')
+      },
+    }),
+  }
+  const handler = createHandler({
+    routes: [],
+    manifest: { islands: {}, loader: '' },
+    hooks: {
+      handle: ({ ctx, resolve }) => {
+        ctx.locals.user = 'ann'
+        return resolve(ctx)
+      },
+    },
+    channels: { chat: {} },
+  })
+  const res = await handler(
+    new Request('http://localhost/_fyrqo/ch/chat?room=red', {
+      // A client can't pass its own locals: the header is replaced.
+      headers: { 'x-fyrqo-channel-locals': '{"user":"mallory"}' },
+    }),
+    { env: { FYRQO_CHANNELS } },
+  )
+  expect(await res.text()).toBe('from the object')
+  expect(forwarded).toEqual([
+    {
+      name: '["chat","red"]',
+      url: 'http://localhost/_fyrqo/ch/chat?room=red',
+      locals: '{"user":"ann"}',
+    },
+  ])
+  // Cross-site connections are refused before forwarding.
+  const cross = await handler(
+    new Request('http://localhost/_fyrqo/ch/chat', { headers: { 'sec-fetch-site': 'cross-site' } }),
+    { env: { FYRQO_CHANNELS } },
+  )
+  expect(cross.status).toBe(403)
+  expect(forwarded).toHaveLength(1)
+})

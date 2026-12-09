@@ -57,13 +57,16 @@ const isHttp = (e: unknown): e is HttpLike =>
   typeof (e as HttpLike).status === 'number' &&
   typeof (e as HttpLike).message === 'string'
 
-class Session {
+/** @internal One connection. Exported for the Durable Object host (`./cloudflare.ts`). */
+export class Session {
   readonly rooms = new Set<string>()
   data: unknown = null
   private buffer: string[] | null = []
   private sink: ((text: string) => void) | null = null
   private queue: Promise<void> = Promise.resolve()
   closed = false
+  /** Runs after each frame is handled (the Durable Object host saves the connection's state). */
+  afterFrame: (() => void) | null = null
   constructor(
     readonly id: string,
     readonly hub: Hub,
@@ -109,11 +112,16 @@ class Session {
   }
 
   /** Frames are handled one at a time, in order. */
-  receive(text: string, max: number): void {
-    this.queue = this.queue.then(() => this.handle(text, max))
+  receive(text: string, max: number): Promise<void> {
+    this.queue = this.queue.then(async () => {
+      await this.handle(text, max)
+      this.afterFrame?.()
+    })
+    return this.queue
   }
 
-  private fail(problem: Problem, id?: number): void {
+  /** Sends an error frame. */
+  fail(problem: Problem, id?: number): void {
     this.send(id === undefined ? { t: 'error', problem } : { t: 'error', id, problem })
   }
 
@@ -153,10 +161,20 @@ class Session {
   }
 }
 
-/** Connections, rooms and presence of one channel. */
+/**
+ * Where a hub's messages go beyond its own connections: on Cloudflare, each room is a Durable
+ * Object, so `to(room)` and `broadcast` also reach the other rooms' objects.
+ */
+export interface Relay {
+  room(room: string, frame: ServerFrame): void
+  all(frame: ServerFrame): void
+}
+
+/** Connections, rooms and presence of one channel (one Durable Object on Cloudflare). */
 export class Hub {
   readonly sessions = new Map<string, Session>()
   private rooms = new Map<string, Set<Session>>()
+  constructor(readonly relay: Relay | null = null) {}
 
   join(s: Session, room: string): void {
     let set = this.rooms.get(room)
@@ -173,14 +191,33 @@ export class Hub {
     if (set?.size === 0) this.rooms.delete(room)
     s.rooms.delete(room)
   }
-  toRoom(room: string, frame: ServerFrame): void {
+  /** Sends to the room's connections here; `relayed` is false when the frame came from a relay. */
+  toRoom(room: string, frame: ServerFrame, relayed = true): void {
     for (const s of this.rooms.get(room) ?? []) s.send(frame)
+    if (relayed && !room.startsWith('conn:')) this.relay?.room(room, frame)
   }
-  toAll(frame: ServerFrame): void {
+  toAll(frame: ServerFrame, relayed = true): void {
     for (const s of this.sessions.values()) s.send(frame)
+    if (relayed) this.relay?.all(frame)
   }
   presence(room: string): unknown[] {
     return [...(this.rooms.get(room) ?? [])].map((s) => s.data)
+  }
+  /** A connection back from hibernation (Cloudflare): its rooms and data, without running `join`. */
+  restore(
+    id: string,
+    mod: ChannelModule,
+    locals: Record<string, unknown>,
+    url: URL,
+    platform: Platform,
+    data: unknown,
+    rooms: string[],
+  ): Session {
+    const s = new Session(id, this, mod, locals, url, platform)
+    s.data = data
+    this.sessions.set(id, s)
+    for (const room of rooms) this.join(s, room)
+    return s
   }
   /** Ends a session; `leave` runs unless the connection was refused by `join`. */
   async close(s: Session, runLeave = true): Promise<void> {
@@ -200,24 +237,28 @@ export class Hub {
 const hubs = new Map<string, Hub>()
 let counter = 0
 
-/** Opens a session: runs `join`; a thrown HTTP error refuses the connection. */
-async function open(
+/** The room a connection asked for (`connect(name, { room })`), joined before `join` runs. */
+export const ROOM_PARAM = 'room'
+
+/**
+ * @internal Opens a session: joins `conn:<id>` and the requested room, then runs `join`; a thrown
+ * HTTP error refuses the connection.
+ */
+export async function open(
   name: string,
   mod: ChannelModule,
   locals: Record<string, unknown>,
   url: URL,
   platform: Platform,
+  hub: Hub = hubFor(name),
 ): Promise<Session | Response> {
-  let hub = hubs.get(name)
-  if (!hub) {
-    hub = new Hub()
-    hubs.set(name, hub)
-  }
   const id =
     globalThis.crypto?.randomUUID?.() ?? `c${Date.now().toString(36)}${(counter++).toString(36)}`
   const s = new Session(id, hub, mod, locals, url, platform)
   hub.sessions.set(id, s)
   hub.join(s, `conn:${id}`)
+  const room = url.searchParams.get(ROOM_PARAM)
+  if (room && !room.startsWith('conn:')) hub.join(s, room)
   s.send({ t: 'hello', id })
   try {
     await mod.join?.(s.conn())
@@ -231,6 +272,15 @@ async function open(
     })
   }
   return s
+}
+
+function hubFor(name: string): Hub {
+  let hub = hubs.get(name)
+  if (!hub) {
+    hub = new Hub()
+    hubs.set(name, hub)
+  }
+  return hub
 }
 
 /** A WebSocket-like socket a host hands over after an upgrade. */
@@ -253,11 +303,19 @@ export interface ChannelRequest {
   /** `ctx.platform` of the request; handlers see it as `conn.platform`. */
   platform?: Platform | undefined
   upgrade?: UpgradeWebSocket | undefined
+  /** The hub to use instead of this process's one for the channel (a Durable Object's). */
+  hub?: Hub
+  /**
+   * Takes the server end of a `WebSocketPair` instead of `accept()` and listeners: the Durable
+   * Object host accepts it for hibernation and delivers its messages itself.
+   */
+  hibernate?: (socket: UpgradedSocket, session: Session) => void
   options?: RealtimeOptions
   defaults: { heartbeat: number; maxMessageBytes: number; transports: readonly string[] }
 }
 
-const problemResponse = (status: number, detail: string): Response =>
+/** @internal */
+export const problemResponse = (status: number, detail: string): Response =>
   new Response(JSON.stringify(problemOf(status, detail)), {
     status,
     headers: { 'content-type': 'application/problem+json' },
@@ -272,7 +330,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
   // A frame for an SSE session.
   if (method === 'POST') {
     const sid = r.url.searchParams.get('sid') ?? ''
-    const s = hubs.get(r.name)?.sessions.get(sid)
+    const s = (r.hub ?? hubs.get(r.name))?.sessions.get(sid)
     if (!s) return problemResponse(404, 'Unknown session')
     const text = await r.request.text()
     for (const line of text.split('\n')) if (line.trim()) s.receive(line, max)
@@ -290,9 +348,14 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     ).WebSocketPair
     if (!r.upgrade && !pair)
       return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
-    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform)
+    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform, r.hub)
     if (opened instanceof Response) return opened
     const s = opened
+    if (pair && r.hibernate) {
+      const p = new (pair as new () => Record<number, UpgradedSocket & { accept(): void }>)()
+      r.hibernate(p[1] as UpgradedSocket, s)
+      return new Response(null, { status: 101, webSocket: p[0] } as ResponseInit)
+    }
     let socket: UpgradedSocket
     let response: Response
     if (r.upgrade) ({ socket, response } = r.upgrade(r.request))
@@ -311,7 +374,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     return response
   }
   if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
-  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform)
+  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform, r.hub)
   if (opened instanceof Response) return opened
   const s = opened
   const enc = new TextEncoder()

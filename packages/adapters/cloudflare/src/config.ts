@@ -8,6 +8,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import {
   CHANNEL_PREFIX,
   CLOUDFLARE_ASSETS_BINDING,
+  CLOUDFLARE_CHANNELS_BINDING,
+  CLOUDFLARE_CHANNELS_CLASS,
   CLOUDFLARE_COMPATIBILITY_DATE,
   CLOUDFLARE_COMPATIBILITY_FLAGS,
   CLOUDFLARE_CONFIG_FILES,
@@ -260,6 +262,64 @@ export function mergeWranglerConfig(
     },
     notes,
   }
+}
+
+/**
+ * Adds the channels Durable Object (RFC 0003 §6): the `FYRQO_CHANNELS` binding to class
+ * `FyrqoChannels`, declared with `exports` (SQLite storage), or, when the app still uses
+ * `migrations` (the two can't be mixed), with one more migration. An app that binds it itself
+ * keeps its own declaration.
+ */
+export function addChannelsObject(config: WranglerConfig): {
+  config: WranglerConfig
+  notes: string[]
+} {
+  const notes: string[] = []
+  const out: WranglerConfig = { ...config }
+  const dos = isRecord(config.durable_objects) ? config.durable_objects : {}
+  const bindings = Array.isArray(dos.bindings) ? (dos.bindings as unknown[]) : []
+  const named = bindings.find((b) => isRecord(b) && b.name === CLOUDFLARE_CHANNELS_BINDING) as
+    | Record<string, unknown>
+    | undefined
+  if (named && named.class_name !== CLOUDFLARE_CHANNELS_CLASS)
+    throw new WranglerConfigError(
+      `durable_objects binding "${CLOUDFLARE_CHANNELS_BINDING}" is Fyrqo's (channels, class ${CLOUDFLARE_CHANNELS_CLASS}); rename yours, or use cloudflareAdapter({ realtime: 'isolate' })`,
+    )
+  if (!named)
+    out.durable_objects = {
+      ...dos,
+      bindings: [
+        ...bindings,
+        { name: CLOUDFLARE_CHANNELS_BINDING, class_name: CLOUDFLARE_CHANNELS_CLASS },
+      ],
+    }
+  const migrations = Array.isArray(config.migrations) ? (config.migrations as unknown[]) : []
+  const declared = (key: string) =>
+    migrations.some(
+      (m) =>
+        isRecord(m) &&
+        Array.isArray(m[key]) &&
+        (m[key] as unknown[]).includes(CLOUDFLARE_CHANNELS_CLASS),
+    )
+  if (migrations.length > 0) {
+    if (!declared('new_sqlite_classes') && !declared('new_classes')) {
+      out.migrations = [
+        ...migrations,
+        { tag: 'fyrqo-channels-v1', new_sqlite_classes: [CLOUDFLARE_CHANNELS_CLASS] },
+      ]
+      notes.push(
+        `migration "fyrqo-channels-v1" added for ${CLOUDFLARE_CHANNELS_CLASS} (channels); Cloudflare applies each tag once`,
+      )
+    }
+  } else {
+    const exports = isRecord(config.exports) ? config.exports : {}
+    if (!(CLOUDFLARE_CHANNELS_CLASS in exports))
+      out.exports = {
+        ...exports,
+        [CLOUDFLARE_CHANNELS_CLASS]: { type: 'durable-object', storage: 'sqlite' },
+      }
+  }
+  return { config: out, notes }
 }
 
 /**

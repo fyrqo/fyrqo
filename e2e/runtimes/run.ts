@@ -121,7 +121,7 @@ async function waitFor(url: string, proc: Subprocess): Promise<void> {
   throw new Error(`${url} never answered`)
 }
 
-type Target = { port: number; start: () => Promise<Subprocess>; data?: true }
+type Target = { port: number; start: () => Promise<Subprocess>; data?: true; channels?: true }
 
 /** `ctx.db` and `ctx.kv` through /api/notes: a row goes in, the view counter goes up. */
 async function checkData(origin: string): Promise<boolean> {
@@ -142,6 +142,48 @@ async function checkData(origin: string): Promise<boolean> {
   console.log(`${ok ? '✓' : '✗'} ctx.db (D1) and ctx.kv (Workers KV)`)
   return ok
 }
+/** A frame from a channel socket, or a timeout. */
+function nextFrame(ws: WebSocket, test: (f: { t: string; e?: string; d?: unknown }) => boolean) {
+  return new Promise<{ t: string; e?: string; d?: unknown; id?: string }>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('no frame in 10 s')), 10_000)
+    ws.addEventListener('message', (e) => {
+      const f = JSON.parse(String(e.data))
+      if (test(f)) {
+        clearTimeout(timer)
+        resolve(f)
+      }
+    })
+  })
+}
+
+/**
+ * Channels on the channels Durable Object (Cloudflare): two connections in one room's object
+ * see each other's messages over WebSocket (hibernation API).
+ */
+async function checkChannels(origin: string): Promise<boolean> {
+  const url = `${origin.replace('http', 'ws')}/_fyrqo/ch/chat?room=lobby`
+  const open = async () => {
+    const ws = new WebSocket(url)
+    const hello = nextFrame(ws, (f) => f.t === 'hello')
+    return { ws, id: (await hello).id as string }
+  }
+  let ok = false
+  try {
+    const a = await open()
+    const b = await open()
+    const got = nextFrame(b.ws, (f) => f.t === 'emit' && f.e === 'message')
+    a.ws.send(JSON.stringify({ t: 'emit', e: 'send', d: { room: 'lobby', text: 'via the DO' } }))
+    const message = (await got).d as { from: string; text: string }
+    ok = message.from === a.id && message.text === 'via the DO'
+    a.ws.close()
+    b.ws.close()
+  } catch (e) {
+    console.error(e)
+  }
+  console.log(`${ok ? '✓' : '✗'} channels on the FyrqoChannels Durable Object (WebSocket)`)
+  return ok
+}
+
 const targets: Record<string, Target> = {
   node: {
     port: 5101,
@@ -196,6 +238,7 @@ const targets: Record<string, Target> = {
   cloudflare: {
     port: 5105,
     data: true,
+    channels: true,
     start: async () => {
       ensureTools()
       const out = await buildWith('cloudflare')
@@ -287,7 +330,12 @@ for (const name of wanted) {
       stdout: 'inherit',
       stderr: 'inherit',
     })
-    if (smoke.exitCode !== 0 || (target.data && !(await checkData(origin)))) failed.push(name)
+    if (
+      smoke.exitCode !== 0 ||
+      (target.data && !(await checkData(origin))) ||
+      (target.channels && !(await checkChannels(origin)))
+    )
+      failed.push(name)
   } catch (e) {
     console.error(e instanceof Error ? e.message : e)
     failed.push(name)

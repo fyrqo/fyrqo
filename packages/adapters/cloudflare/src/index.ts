@@ -10,15 +10,22 @@ import {
 import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, bundle, staticPathRules, writeHeaders } from '@fyrqo/adapter-utils'
 import {
+  CLOUDFLARE_CHANNELS_BINDING,
+  CLOUDFLARE_CHANNELS_CLASS,
   CLOUDFLARE_DEV_PERSIST,
   CLOUDFLARE_DIR,
+  CLOUDFLARE_REALTIME,
   CLOUDFLARE_ROUTE_RULES_MAX,
   CLOUDFLARE_RUN_WORKER_FIRST,
   CLOUDFLARE_TARGET,
+  REALTIME_HEARTBEAT,
+  REALTIME_MAX_MESSAGE_BYTES,
+  REALTIME_TRANSPORTS,
   SRC_DIR,
   WORKER_ENTRY,
 } from '@fyrqo/config/defaults'
 import {
+  addChannelsObject,
   deployRedirect,
   mergeWranglerConfig,
   readAppConfig,
@@ -50,6 +57,12 @@ export interface CloudflareAdapterOptions {
    * A list: Cloudflare's own patterns. The app's `assets.run_worker_first` wins over this.
    */
   runWorkerFirst?: boolean | 'routes' | string[]
+  /**
+   * Channels (`src/channels/*`) on Workers. `'durable-object'` (default): one Durable Object per
+   * room, `FyrqoChannels` on the `FYRQO_CHANNELS` binding, with WebSocket hibernation. `'isolate'`:
+   * in the isolate that took the request, as on Pages (rooms then span only that isolate).
+   */
+  realtime?: 'durable-object' | 'isolate'
   /** `fyrqo dev`: local bindings through Wrangler's `getPlatformProxy()`. */
   dev?: {
     /** Keep local KV, D1, R2… data in `.wrangler/state` (shared with `wrangler dev`), or in this folder. `false`: in memory. Default `true`. */
@@ -61,6 +74,31 @@ export interface CloudflareAdapterOptions {
 interface RustContext {
   backend?: { runtime: 'ts' | 'rust' }
   rust?: { worker?: (out: string) => Promise<{ bytes: number }> }
+}
+
+/** The channels the build has (`src/channels/*`). */
+async function channelNames(serverEntry: string): Promise<string[]> {
+  const mod = (await import(serverEntry)) as { channels?: Record<string, unknown> }
+  return Object.keys(mod.channels ?? {})
+}
+
+/** The worker entry's lines for the channels Durable Object class. */
+function channelsClass(): string {
+  const options = {
+    binding: CLOUDFLARE_CHANNELS_BINDING,
+    defaults: {
+      heartbeat: REALTIME_HEARTBEAT,
+      maxMessageBytes: REALTIME_MAX_MESSAGE_BYTES,
+      transports: REALTIME_TRANSPORTS,
+    },
+  }
+  const from = JSON.stringify(Bun.resolveSync('@fyrqo/realtime/cloudflare', import.meta.dir))
+  return [
+    'import { channels } from __SERVER_ENTRY__',
+    `import { channelsObject } from ${from}`,
+    `/** Channels: one Durable Object per room (RFC 0003 §6). */`,
+    `export class ${CLOUDFLARE_CHANNELS_CLASS} extends channelsObject(channels, { ...${JSON.stringify(options)}, realtime: options.realtime }) {}`,
+  ].join('\n')
 }
 
 /** Resolves `runWorkerFirst` for the generated config; `'routes'` reads the built routes. */
@@ -130,7 +168,17 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         throw new Error(
           `@fyrqo/adapter-cloudflare: ${relative(ctx.root, user)} is not bundled with the Rust Worker yet`,
         )
-      const entry = workerEntry(user, exports)
+      // Channels on Durable Objects: Workers with the TS runtime (Rust: RFC 0003 step 11).
+      const channelsDo =
+        target === 'workers' &&
+        !rust &&
+        (options.realtime ?? CLOUDFLARE_REALTIME) === 'durable-object' &&
+        (await channelNames(ctx.serverEntry)).length > 0
+      if (channelsDo && exports.classes.includes(CLOUDFLARE_CHANNELS_CLASS))
+        throw new Error(
+          `@fyrqo/adapter-cloudflare: src/worker.ts exports ${CLOUDFLARE_CHANNELS_CLASS}, which is Fyrqo's channels class`,
+        )
+      const entry = workerEntry(user, exports, channelsDo ? channelsClass() : '')
       rmSync(out, { recursive: true, force: true })
       const generated = join(out, 'wrangler.json')
       let merged: ReturnType<typeof mergeWranglerConfig>
@@ -179,6 +227,10 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           },
           source,
         )
+        if (channelsDo) {
+          const added = addChannelsObject(merged.config)
+          merged = { config: added.config, notes: [...merged.notes, ...added.notes] }
+        }
         checkWorkerConfig(merged.config, exports, source)
       }
       const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config

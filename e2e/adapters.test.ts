@@ -115,6 +115,9 @@ test('cloudflare adapter: a Worker with static assets and the wrangler.json to d
       html_handling: 'drop-trailing-slash',
       not_found_handling: 'none',
     },
+    // examples/basic has a channel: one Durable Object per room.
+    durable_objects: { bindings: [{ name: 'FYRQO_CHANNELS', class_name: 'FyrqoChannels' }] },
+    exports: { FyrqoChannels: { type: 'durable-object', storage: 'sqlite' } },
   })
   // `wrangler deploy` from the project root finds the build through the redirect file.
   const redirect = JSON.parse(

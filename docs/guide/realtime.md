@@ -46,17 +46,20 @@ const past = await chat.rpc.history({ room: 'lobby' })
 
 - **`conn`:** `id`, `locals` (from `hooks.ts`), `url`, `platform` (the host's bindings, as `ctx.platform`), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).
+- **Rooms on connect:** `connect('chat', { room: 'lobby' })` joins `lobby` before your `join` runs.
 - **Transports:** WebSocket, falling back to SSE + POST through any proxy. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat` and `maxMessageBytes` are [options](/docs/config).
 - **Security:** cross-site connections are refused (403), like cross-site forms.
 
 | Host | WebSocket | SSE |
 | --- | --- | --- |
 | Rust server, Bun, Node, Deno | yes | yes |
-| Cloudflare (TS) | yes | yes |
+| Cloudflare Workers (TS) | yes, on Durable Objects | yes, on Durable Objects |
 | Cloudflare (Rust) | not yet (needs Durable Objects) | yes, within an isolate |
 | Tauri app with the Rust runtime | IPC, no network | |
 
 Rooms live in the server's memory: run one instance, or use sticky sessions. A pub/sub adapter for several instances is on the [roadmap](/docs/roadmap).
+
+**On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead (as on Pages), and `fyrqo dev` runs them in-process.
 
 ## WebRTC
 
