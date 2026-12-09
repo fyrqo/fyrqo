@@ -169,6 +169,12 @@ export interface SVGAttributes extends HTMLAttributes {
   [attr: string]: unknown
 }
 
+/**
+ * A custom element (any tag with a dash) takes the HTML attributes plus its own, which Fyrqo
+ * cannot know: `<pm-button variant="soft">`. Functions are reactive, as on any element.
+ */
+export type CustomElementAttributes = HTMLAttributes & { [attribute: string]: unknown }
+
 export declare namespace JSX {
   type Element = Node | string | number | boolean | null | undefined | (() => Element) | Element[]
   interface ElementChildrenAttribute {
@@ -185,7 +191,7 @@ export declare namespace JSX {
   } & {
     [K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: SVGAttributes
   } & {
-    [tag: `${string}-${string}`]: HTMLAttributes
+    [tag: `${string}-${string}`]: CustomElementAttributes
   }
 }
 

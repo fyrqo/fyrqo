@@ -24,6 +24,8 @@ import '@fontsource-variable/inter/index.css'
 
 Fonts and images referenced with `url()` become hashed, immutable files under `/_fyrqo/`. They are never base64-inlined into the stylesheet, so browsers only download the font subsets a page uses. The basic-Latin subsets of your first three upright fonts are **preloaded** automatically, which removes late font swaps (layout shift).
 
+TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo declares CSS imports in `.fyrqo/types/assets.d.ts`, which `fyrqo dev`, `fyrqo build` and `fyrqo sync` write; the starter's `tsconfig.json` already includes `.fyrqo/types`.
+
 ## Using a design system: Prismora
 
 This site is built with [Prismora](https://www.prismora.design), a design system whose components are plain CSS classes. That's a perfect fit for Fyrqo, because static pages stay at 0 KB of JavaScript:

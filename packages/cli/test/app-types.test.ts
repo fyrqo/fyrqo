@@ -1,0 +1,22 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ASSETS_DTS, writeAppTypes } from '../src/app-types.ts'
+
+describe('writeAppTypes', () => {
+  test('declares CSS imports in .fyrqo/types, and leaves an unchanged file alone', () => {
+    const root = mkdtempSync(join(tmpdir(), 'fyrqo-types-'))
+    try {
+      writeAppTypes(root)
+      const file = join(root, '.fyrqo', 'types', 'assets.d.ts')
+      expect(readFileSync(file, 'utf8')).toBe(ASSETS_DTS)
+      expect(ASSETS_DTS).toContain("declare module '*.css'")
+      const before = statSync(file).mtimeMs
+      writeAppTypes(root)
+      expect(statSync(file).mtimeMs).toBe(before)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

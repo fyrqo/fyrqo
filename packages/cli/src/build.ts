@@ -10,6 +10,7 @@ import type { RouteDef } from '@fyrqo/router'
 import { type BoundaryFile, importPath, scanRoutes } from '@fyrqo/router/scan'
 import type { Builtin, ClientManifest } from '@fyrqo/server'
 import type { BunPlugin } from 'bun'
+import { writeAppTypes } from './app-types.ts'
 import type { ResolvedConfig } from './config.ts'
 import {
   ADDON_FILE,
@@ -254,6 +255,7 @@ export async function build(
   options: BuildOptions = {},
 ): Promise<BuildResult> {
   assertSources(config.root, config.srcDir, config.typescript)
+  writeAppTypes(config.root)
   const dev = options.dev ?? false
   const outDir = options.outDir ?? config.outDir
   // Dev builds keep their generated entries next to their output, so a dev server and a
