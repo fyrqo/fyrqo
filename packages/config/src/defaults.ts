@@ -82,7 +82,7 @@ export const INLINE_CSS_LIMIT = 14_000
 export const CSS_ASSET_INLINE_LIMIT = 2048
 /** Latin font files preloaded from CSS. */
 export const FONT_PRELOADS = 3
-/** Brotli KB budget for one page's island JS. */
+/** Brotli KB budget for all island JS together (every page and shared chunk). */
 export const BUDGET_CLIENT_JS = 30
 /** Brotli KB budget for CSS. */
 export const BUDGET_CSS = 20

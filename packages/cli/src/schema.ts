@@ -455,7 +455,10 @@ export const configSpec: Spec = {
       type: 'object',
       doc: 'Size budgets enforced by `fyrqo build`.',
       keys: {
-        clientJs: num("Brotli KB for one page's island JS.", d.BUDGET_CLIENT_JS),
+        clientJs: num(
+          'Brotli KB for all island JS together (every page and shared chunk).',
+          d.BUDGET_CLIENT_JS,
+        ),
         css: num('Brotli KB for CSS.', d.BUDGET_CSS),
       },
     },
