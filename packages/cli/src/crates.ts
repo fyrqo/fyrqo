@@ -7,7 +7,7 @@
  * Arguments and results are JSON (serde), so the calls behave the same everywhere.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BunPlugin } from 'bun'
 
 export interface RustParam {
@@ -516,6 +516,28 @@ export function rustClientGuard(): BunPlugin {
         throw new Error(
           `${args.importer}: \`${args.path}\` runs on the server; islands can't import it. Call it in a loader and pass the result as props.`,
         )
+      })
+    },
+  }
+}
+
+/**
+ * Browser bundles can't import `src/worker.ts` (Cloudflare queue, cron and Durable Object code):
+ * it runs in the Worker, with its bindings and secrets.
+ */
+export function workerClientGuard(workerFile: string): BunPlugin {
+  const target = workerFile.replace(/\.ts$/, '')
+  return {
+    name: 'fyrqo:worker-client',
+    setup(build) {
+      build.onResolve({ filter: /worker(\.ts)?$/ }, (args) => {
+        if (!args.path.startsWith('.') && !isAbsolute(args.path)) return undefined
+        const resolved = resolve(dirname(args.importer), args.path).replace(/\.ts$/, '')
+        if (resolved === target)
+          throw new Error(
+            `${args.importer}: src/worker.ts runs in the Cloudflare Worker; islands can't import it. Use it from a loader or endpoint and pass the result as props.`,
+          )
+        return undefined
       })
     },
   }

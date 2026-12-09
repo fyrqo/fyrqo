@@ -70,6 +70,10 @@
       "types": "./dist/realtime.d.ts",
       "default": "./src/realtime.ts"
     },
+    "./cloudflare": {
+      "types": "./dist/cloudflare.d.ts",
+      "default": "./src/cloudflare.ts"
+    },
     "./framework-sizes": {
       "types": "./dist/framework-sizes.d.ts",
       "default": "./src/framework-sizes.ts"
@@ -83,6 +87,7 @@
   ],
   "dependencies": {
     "@fyrqo/adapter-bun": "workspace:*",
+    "@fyrqo/adapter-cloudflare": "workspace:*",
     "@fyrqo/adapter-rust": "workspace:*",
     "@fyrqo/api-docs": "workspace:*",
     "@fyrqo/compiler": "workspace:*",

@@ -53,6 +53,7 @@
       "@fyrqo/adapter-node": ["./packages/adapters/node/src/index.ts"],
       "@fyrqo/adapter-deno": ["./packages/adapters/deno/src/index.ts"],
       "@fyrqo/adapter-cloudflare": ["./packages/adapters/cloudflare/src/index.ts"],
+      "@fyrqo/adapter-cloudflare/runtime": ["./packages/adapters/cloudflare/src/runtime.ts"],
       "@fyrqo/adapter-vercel": ["./packages/adapters/vercel/src/index.ts"],
       "@fyrqo/adapter-netlify": ["./packages/adapters/netlify/src/index.ts"],
       "@fyrqo/adapter-utils": ["./packages/adapters/utils/src/index.ts"],

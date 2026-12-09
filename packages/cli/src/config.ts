@@ -25,6 +25,8 @@ export interface AdapterContext {
   outDir: string
   /** Static assets to serve as-is: `public/` plus `/_fyrqo/*` hashed bundles. */
   clientDir: string
+  /** The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). */
+  srcDir?: string
   /** ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. */
   serverEntry: string
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
@@ -66,6 +68,7 @@ export interface Adapter {
 /** What `types` and `devPlatform` receive. */
 export interface AdapterToolContext {
   root: string
+  srcDir: string
   log: (message: string) => void
 }
 

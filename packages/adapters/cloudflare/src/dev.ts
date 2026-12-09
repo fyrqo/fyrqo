@@ -11,6 +11,8 @@ import { loadWrangler } from './wrangler.ts'
 /** What the dev server hands the adapter. */
 export interface DevPlatformContext {
   root: string
+  /** The app's sources, where `src/worker.ts` lives. Default `<root>/src`. */
+  srcDir?: string
   log: (message: string) => void
 }
 

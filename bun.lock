@@ -60,6 +60,8 @@
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
         "@fyrqo/config": "workspace:*",
+        "@fyrqo/data": "workspace:*",
+        "oxc-parser": "^0.162.0",
       },
       "peerDependencies": {
         "@cloudflare/workers-types": "^5",
@@ -134,6 +136,7 @@
       },
       "dependencies": {
         "@fyrqo/adapter-bun": "workspace:*",
+        "@fyrqo/adapter-cloudflare": "workspace:*",
         "@fyrqo/adapter-rust": "workspace:*",
         "@fyrqo/api-docs": "workspace:*",
         "@fyrqo/compiler": "workspace:*",

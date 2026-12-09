@@ -654,11 +654,21 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   rebuild, and sees a config change. *Done in `e2e/cloudflare.test.ts` (it needs the installed tools): an endpoint
   counts in a KV binding through `ctx.platform.env`, keeps counting across a rebuild and a `wrangler.jsonc` change
   (persisted in `.wrangler/state`), sees the changed var, and SIGTERM exits cleanly; plus a `getPlatformProxy` canary.*
-- [ ] **6. `src/worker.ts`.** Export scanning (oxc) in `packages/adapters/cloudflare/src/worker.ts`, new worker
+- [x] **6. `src/worker.ts`.** Export scanning (oxc) in `packages/adapters/cloudflare/src/worker.ts`, new worker
   entry template in `index.ts`, `platformContext` in `packages/adapters/cloudflare/src/runtime.ts` exported as
   `fyrqo/cloudflare` (new entry in `packages/cli/package.json` exports, `packages/cli/src/cloudflare.ts`), island
   import guard in `packages/cli/src/build.ts`. Tests: unit tests for export scanning and every error; build snapshot
   of the generated entry.
+  *Done. The entry calls `configure(options)` so `platformContext` reads the build's `data` options (shared through a
+  `globalThis` symbol, so a second copy of the module sees them). `export *` is an error (it hides the class list);
+  re-exports from other modules count as classes when capitalised. The deferred checks from §1 run here: a Durable
+  Object or Workflow binding without `script_name` must name an exported class (or `FyrqoChannels`), `triggers.crons`
+  needs `scheduled`, `queues.consumers` needs `queue`. `cloudflare:*` imports stay external. `src/worker.ts` with
+  `target: 'pages'` is an error (Pages Functions run only `fetch`), and with the Rust runtime too until step 11.
+  Typegen with `src/worker.ts` writes `.fyrqo/cloudflare/wrangler.types.json` (the app config, paths rebased, `main`
+  set to the worker) and passes the secret files with `--env-file`, so Durable Object namespaces are typed from the
+  real classes (`e2e/cloudflare.test.ts` type-checks an RPC call on a stub). The island guard is
+  `workerClientGuard` in `packages/cli/src/crates.ts`.*
 - [ ] **7. Dev platform worker.** Background `wrangler dev` for `src/worker.ts` classes/handlers, `script_name`
   rewrite, `/_fyrqo/dev/scheduled`. Files: `packages/adapters/cloudflare/src/dev.ts`, `packages/cli/src/dev.ts`.
   Tests: `e2e/dev.test.ts` (a DO counter called from a loader; a queue message sent in an action reaches
@@ -725,15 +735,14 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
    does not work under Bun (Miniflare's request forwarding needs undici's `dispatcher`), so the e2e runners and step 7
    run it with Node.
 5. **`compatibility_date` when the app's is older.** Raised to Fyrqo's tested date with a build note, not a failure.
+4. **Channel sharding.** One Durable Object per room, its id from the room name (`idFromName`), using the
+   hibernation API. `broadcast` and `presence` stay exact within a room.
+6. **Naming.** `ctx.files` for the R2/filesystem store, and a new public entry point `fyrqo/cloudflare` for
+   `platformContext` and the Durable Object helpers.
+7. **Rust bindings file location.** Generated under `.fyrqo` and included by a proc macro / `include!`, so the app's
+   crate is never edited.
 8. **Workers AI in e2e.** Type-only in CI (the all-bindings fixture types `AI: Ai`); nothing calls it.
 
 ## Unresolved questions
 
-4. **Channel sharding.** One Durable Object per channel name is simple and keeps `broadcast` and `presence` exact,
-   but caps a busy channel at one object. Add a per-channel `shard: (conn) => roomKey` later, or one object per room
-   from the start (then `broadcast` must fan out)?
-6. **Naming.** `ctx.files` vs `ctx.blob` vs `ctx.storage` for the R2/filesystem store; `fyrqo/cloudflare` as a new
-   public entry point vs `fyrqo/server`.
-7. **Rust bindings file location.** `.fyrqo/rust/bindings.rs` included by a proc macro (this RFC) vs a generated
-   file inside the app's crate (`server/src/bindings.rs`), which is simpler for rust-analyzer but writes into user
-   sources.
+None.

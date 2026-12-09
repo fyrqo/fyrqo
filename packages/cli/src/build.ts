@@ -3,7 +3,7 @@ import { basename, dirname, join, relative } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import { renderApiDocs } from '@fyrqo/api-docs'
 import { fyrqoPlugin } from '@fyrqo/compiler'
-import { ASSETS_PREFIX } from '@fyrqo/config/defaults'
+import { ASSETS_PREFIX, WORKER_ENTRY } from '@fyrqo/config/defaults'
 import type { HeaderRule } from '@fyrqo/config/headers'
 import { apiDts, openapiDocument, operationSchemas } from '@fyrqo/openapi'
 import { type Contract, type ContractSchemas, contractSchemas } from '@fyrqo/realtime'
@@ -21,6 +21,7 @@ import {
   rustClientGuard,
   rustImportPlugin,
   WASM_FILE,
+  workerClientGuard,
 } from './crates.ts'
 import { extractDataUrls, latinFonts } from './css-assets.ts'
 import { resolveHeaderRules } from './headers.ts'
@@ -344,6 +345,7 @@ export async function build(
       plugins: [
         frameworkResolver(),
         rustClientGuard(),
+        workerClientGuard(join(config.srcDir, WORKER_ENTRY)),
         fyrqoPlugin({ mode: 'dom', root: config.root }),
       ],
       throw: false,

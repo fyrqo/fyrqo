@@ -7,12 +7,16 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { findConfigFile } from './config.ts'
+import { SRC_DIR, WORKER_ENTRY } from '@fyrqo/config/defaults'
+import { findConfigFile, parseConfig, rebasePaths } from './config.ts'
+import { scanWorker } from './worker.ts'
 import { findPackage } from './wrangler.ts'
 
 /** What `fyrqo sync` and `fyrqo dev` hand the adapter. */
 export interface TypesContext {
   root: string
+  /** The app's sources, where `src/worker.ts` lives. Default `<root>/src`. */
+  srcDir?: string
   log: (message: string) => void
 }
 
@@ -205,19 +209,35 @@ export async function writeCloudflareTypes(
     for (const f of secretFiles(dirname(file), options.env))
       if (existsSync(f)) hash.update(`\0${f}\0`).update(readFileSync(f))
   }
+  // With src/worker.ts, wrangler types reads it as `main`, so Durable Object namespaces and RPC
+  // are typed from the real classes; then the config is a copy, and the secret files are named.
+  const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), WORKER_ENTRY)
+  const worker = file && existsSync(workerFile) ? workerFile : undefined
+  if (worker) hash.update(`\0worker\0${JSON.stringify(scanWorker(readFileSync(worker, 'utf8')))}`)
   const digest = hash.digest('hex')
   if (existsSync(out) && existsSync(stamp) && readFileSync(stamp, 'utf8') === digest) return
   mkdirSync(work, { recursive: true })
   let text = ''
   if (file) {
+    let configArgs = ['-c', file]
+    if (worker) {
+      const typesConfig = join(work, 'wrangler.types.json')
+      const raw = rebasePaths(parseConfig(readFileSync(file, 'utf8'), file), dirname(file), work)
+      writeFileSync(
+        typesConfig,
+        JSON.stringify({ ...raw, $schema: undefined, main: relative(work, worker) }, null, 2),
+      )
+      configArgs = ['-c', typesConfig]
+      for (const f of secretFiles(dirname(file), options.env))
+        if (existsSync(f)) configArgs.push('--env-file', f)
+    }
     const proc = Bun.spawn(
       [
         process.execPath,
         join(wrangler.dir, 'bin', 'wrangler.js'),
         'types',
         envDts,
-        '-c',
-        file,
+        ...configArgs,
         '--include-runtime=false',
         ...(options.env ? ['--env', options.env] : []),
       ],

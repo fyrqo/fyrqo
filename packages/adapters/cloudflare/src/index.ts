@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, bundle, staticPathRules, writeHeaders } from '@fyrqo/adapter-utils'
 import {
@@ -7,6 +15,8 @@ import {
   CLOUDFLARE_ROUTE_RULES_MAX,
   CLOUDFLARE_RUN_WORKER_FIRST,
   CLOUDFLARE_TARGET,
+  SRC_DIR,
+  WORKER_ENTRY,
 } from '@fyrqo/config/defaults'
 import {
   deployRedirect,
@@ -19,6 +29,7 @@ import {
 } from './config.ts'
 import { type DevPlatformContext, type DevPlatformHandle, startDevPlatform } from './dev.ts'
 import { type TypesContext, writeCloudflareTypes } from './types.ts'
+import { checkWorkerConfig, scanWorker, type WorkerExports, workerEntry } from './worker.ts'
 
 export type { DevPlatformContext, DevPlatformHandle } from './dev.ts'
 export type { TypesContext } from './types.ts'
@@ -51,15 +62,6 @@ interface RustContext {
   backend?: { runtime: 'ts' | 'rust' }
   rust?: { worker?: (out: string) => Promise<{ bytes: number }> }
 }
-
-const WORKER = `import { handler } from __SERVER_ENTRY__
-
-export default {
-  fetch(request, env, ctx) {
-    return handler(request, { env, ctx, cf: request.cf })
-  },
-}
-`
 
 /** Resolves `runWorkerFirst` for the generated config; `'routes'` reads the built routes. */
 async function runWorkerFirst(
@@ -114,6 +116,21 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         throw new Error(
           '@fyrqo/adapter-cloudflare: the Rust Worker needs `fyrqo build --runtime rust`.',
         )
+      // src/worker.ts: queue, cron, email and tail handlers and Durable Object classes.
+      const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), WORKER_ENTRY)
+      const user = existsSync(workerFile) ? workerFile : undefined
+      const exports: WorkerExports = user
+        ? scanWorker(readFileSync(user, 'utf8'), relative(ctx.root, user))
+        : { classes: [], handlers: [] }
+      if (user && target === 'pages')
+        throw new Error(
+          `@fyrqo/adapter-cloudflare: ${relative(ctx.root, user)} needs target 'workers' (Pages Functions run only fetch)`,
+        )
+      if (user && rust)
+        throw new Error(
+          `@fyrqo/adapter-cloudflare: ${relative(ctx.root, user)} is not bundled with the Rust Worker yet`,
+        )
+      const entry = workerEntry(user, exports)
       rmSync(out, { recursive: true, force: true })
       const generated = join(out, 'wrangler.json')
       let merged: ReturnType<typeof mergeWranglerConfig>
@@ -126,7 +143,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           ctx.immutable?.prefix,
         )
         if (rust) await ctx.rust?.worker?.(out)
-        else await bundle(ctx, WORKER, out, '_worker.js', 'browser')
+        else await bundle(ctx, entry, out, '_worker.js', 'browser', ['cloudflare:*'])
         writeHeaders(out, ctx)
         writeFileSync(
           join(out, '.assetsignore'),
@@ -149,7 +166,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           // The Rust build writes `_worker.js/` (the Pages layout); Workers take it as `worker/`.
           await ctx.rust?.worker?.(out)
           renameSync(join(out, '_worker.js'), worker)
-        } else await bundle(ctx, WORKER, worker, 'index.js', 'browser')
+        } else await bundle(ctx, entry, worker, 'index.js', 'browser', ['cloudflare:*'])
         writeHeaders(assets, ctx)
         merged = mergeWranglerConfig(
           app?.config ?? {},
@@ -162,6 +179,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           },
           source,
         )
+        checkWorkerConfig(merged.config, exports, source)
       }
       const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config
       mkdirSync(out, { recursive: true })

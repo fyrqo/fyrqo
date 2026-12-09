@@ -25,6 +25,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./src/index.ts"
+    },
+    "./runtime": {
+      "types": "./dist/runtime.d.ts",
+      "default": "./src/runtime.ts"
     }
   },
   "types": "./dist/index.d.ts",
@@ -34,7 +38,9 @@
   ],
   "dependencies": {
     "@fyrqo/adapter-utils": "workspace:*",
-    "@fyrqo/config": "workspace:*"
+    "@fyrqo/config": "workspace:*",
+    "@fyrqo/data": "workspace:*",
+    "oxc-parser": "^0.162.0"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": "^5",

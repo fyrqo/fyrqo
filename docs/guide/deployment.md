@@ -22,7 +22,7 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | Node | `@fyrqo/adapter-node` | `dist/node/` | `node dist/node/index.js` |
 | Deno | `@fyrqo/adapter-deno` | `dist/deno/` | `deno run -A dist/deno/server.js` |
 | Static | `@fyrqo/adapter-static` | `dist/static/` | any static host, GitHub Pages, S3 |
-| Cloudflare | `@fyrqo/adapter-cloudflare` | `dist/cloudflare/` | `wrangler pages deploy dist/cloudflare` |
+| Cloudflare | `@fyrqo/adapter-cloudflare` | `dist/cloudflare/` | `wrangler deploy` |
 | Vercel | `@fyrqo/adapter-vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
 | Netlify | `@fyrqo/adapter-netlify` | `.netlify/functions-internal/` | `netlify deploy` |
 | AWS Lambda | `@fyrqo/adapter-aws-lambda` | `dist/lambda/` | zip, then deploy behind a Function URL or API Gateway |
@@ -93,6 +93,28 @@ export const loader = async ({ platform }: RequestContext) => {
 Without wrangler installed, `platform.env` is a plain record and sync prints one line saying how to fix it.
 
 **Local bindings in dev.** `fyrqo dev` starts your KV, D1, R2, queues, vars and `.dev.vars` secrets locally with Wrangler's `getPlatformProxy()`, the same simulators `wrangler dev` uses. Data is kept in `.wrangler/state`, so `wrangler d1 migrations apply --local` and `fyrqo dev` see the same database. The bindings survive rebuilds and restart when `wrangler.jsonc` changes.
+
+**Queues, crons, Durable Objects: `src/worker.ts`.** Fyrqo owns the Worker's `fetch`; everything else goes in an optional `src/worker.ts`, as named exports. Classes (Durable Objects, Workflows, entrypoints) are exported from the Worker by name, and `queue`, `scheduled`, `email` and `tail` join its default export. `platformContext(env, ctx)` from `fyrqo/cloudflare` gives that code the same `ctx.kv` and `ctx.db` your loaders get.
+
+```ts title="src/worker.ts"
+import { DurableObject } from 'cloudflare:workers'
+import { platformContext } from 'fyrqo/cloudflare'
+
+export class Counter extends DurableObject<Env> {
+  async add(by: number): Promise<number> {
+    const n = ((await this.ctx.storage.get<number>('n')) ?? 0) + by
+    await this.ctx.storage.put('n', n)
+    return n
+  }
+}
+
+export async function queue(batch: MessageBatch<{ id: string }>, env: Env, ctx: ExecutionContext) {
+  const { kv } = platformContext(env, ctx)
+  for (const m of batch.messages) await kv.set(`job:${m.body.id}`, 'done')
+}
+```
+
+The build checks the file against your config: a Durable Object or Workflow binding without `script_name` must name a class `src/worker.ts` exports, `triggers.crons` needs `scheduled`, and `queues.consumers` needs `queue`. A `default` or `fetch` export is an error (request middleware goes in `src/hooks.ts`), and so is `export *`. With `src/worker.ts`, typegen reads it too, so `platform.env.COUNTER.get(id)` returns a stub typed with `add()`. Islands can't import it: it runs only in the Worker. It needs the Workers target (Pages Functions run only `fetch`).
 
 | Option | |
 | --- | --- |

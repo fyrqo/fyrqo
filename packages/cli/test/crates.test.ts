@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dispatchRs, findCrates, rustDts, rustToTs } from '../src/crates.ts'
+import { dispatchRs, findCrates, rustDts, rustToTs, workerClientGuard } from '../src/crates.ts'
 
 function crate(): string {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-'))
@@ -122,4 +122,30 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
     { package: 'my-server', dir: '/a/server', exports: [] } as never,
   ])
   expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
+})
+
+test('workerClientGuard: an island importing src/worker.ts fails the client build', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-worker-guard-'))
+  mkdirSync(join(dir, 'src', 'islands'), { recursive: true })
+  writeFileSync(join(dir, 'src', 'worker.ts'), 'export const SECRET = 1\n')
+  writeFileSync(
+    join(dir, 'src', 'islands', 'a.ts'),
+    "import { SECRET } from '../worker'\nconsole.log(SECRET)\n",
+  )
+  writeFileSync(
+    join(dir, 'src', 'islands', 'b.ts'),
+    "import { x } from './workers'\nconsole.log(x)\n",
+  )
+  writeFileSync(join(dir, 'src', 'islands', 'workers.ts'), 'export const x = 1\n')
+  const build = (file: string) =>
+    Bun.build({
+      entrypoints: [join(dir, 'src', 'islands', file)],
+      plugins: [workerClientGuard(join(dir, 'src', 'worker.ts'))],
+      throw: false,
+    })
+  const bad = await build('a.ts')
+  expect(bad.success).toBe(false)
+  expect(String(bad.logs[0]?.message ?? bad.logs[0])).toContain('runs in the Cloudflare Worker')
+  expect((await build('b.ts')).success).toBe(true)
+  rmSync(dir, { recursive: true, force: true })
 })

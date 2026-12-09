@@ -122,6 +122,54 @@ export const missing = (ctx: RequestContext): unknown => ctx.platform.env.NOPE
   expect(proc.exitCode).toBe(0)
 }, 120_000)
 
+test('wrangler types with src/worker.ts as main: Durable Object namespaces typed from the class', async () => {
+  const app = appDir('worker-types-app')
+  writeFileSync(
+    join(app, 'wrangler.jsonc'),
+    '{ "name": "rooms", "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] } }',
+  )
+  writeFileSync(join(app, '.dev.vars'), 'TOKEN=dev\n')
+  mkdirSync(join(app, 'src'))
+  writeFileSync(
+    join(app, 'src', 'worker.ts'),
+    `import { DurableObject } from 'cloudflare:workers'
+export class Counter extends DurableObject {
+  async add(by: number): Promise<number> {
+    return by
+  }
+}
+`,
+  )
+  writeFileSync(
+    join(app, 'src', 'use.ts'),
+    `import type { RequestContext } from 'fyrqo'
+export async function loader({ platform }: RequestContext): Promise<number> {
+  const stub = platform.env.COUNTER.get(platform.env.COUNTER.idFromName('a'))
+  const token: string = platform.env.TOKEN
+  void token
+  return stub.add(1)
+}
+`,
+  )
+  await cloudflareAdapter().types({ root: app, srcDir: join(app, 'src'), log: () => {} })
+  const dts = readFileSync(join(app, '.fyrqo', 'types', 'cloudflare.d.ts'), 'utf8')
+  expect(dts).toContain('src/worker')
+  expect(dts).toContain('TOKEN')
+  writeFileSync(
+    join(app, 'tsconfig.json'),
+    JSON.stringify({
+      extends: join(root, 'tsconfig.json'),
+      compilerOptions: { types: ['@cloudflare/workers-types'] },
+      include: ['src', '.fyrqo/types'],
+      exclude: [],
+    }),
+  )
+  const tsc = join(dirname(Bun.resolveSync('typescript/package.json', root)), 'bin', 'tsc')
+  const proc = Bun.spawnSync([process.execPath, tsc, '-p', join(app, 'tsconfig.json')])
+  expect(proc.stdout.toString() + proc.stderr.toString()).toBe('')
+  expect(proc.exitCode).toBe(0)
+}, 120_000)
+
 test('getPlatformProxy under Bun (canary)', async () => {
   const app = appDir('proxy-app')
   writeFileSync(

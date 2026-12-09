@@ -58,13 +58,13 @@ export async function dev(
     const adapter = config.adapter
     const log = (m: string): void => console.log(`  ${m}`)
     try {
-      await adapter?.types?.({ root, log })
+      await adapter?.types?.({ root, srcDir: config.srcDir, log })
     } catch (e) {
       console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
     }
     let next: DevPlatform | undefined
     try {
-      next = await adapter?.devPlatform?.({ root, log })
+      next = await adapter?.devPlatform?.({ root, srcDir: config.srcDir, log })
     } catch (e) {
       console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
     }

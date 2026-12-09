@@ -33,6 +33,7 @@ function app(files: Record<string, string> = {}) {
   writeFileSync(
     serverEntry,
     `export const routes = [{ pattern: '/' }, { pattern: '/blog/[slug]' }]
+export const options = { data: { kv: { driver: 'cloudflare-kv', binding: 'KV' } } }
 export async function handler(request, platform) {
   return new Response('env ' + JSON.stringify(platform?.env ?? null))
 }
@@ -224,4 +225,55 @@ test('Rust runtime: the Wasm Worker goes in worker/', async () => {
   const out = join(a.outDir, 'cloudflare')
   expect(existsSync(join(out, '_worker.js'))).toBe(false)
   expect(tree(join(out, 'worker'))).toEqual(['index.js', 'index.wasm'])
+})
+
+test('src/worker.ts: its classes and handlers join the Worker, with platformContext', async () => {
+  const runtime = join(import.meta.dir, '..', 'src', 'runtime.ts')
+  const a = app({
+    'wrangler.jsonc': JSON.stringify({
+      name: 'shop',
+      kv_namespaces: [{ binding: 'KV', id: 'x' }],
+      durable_objects: { bindings: [{ name: 'COUNTER', class_name: 'Counter' }] },
+      queues: { consumers: [{ queue: 'jobs' }] },
+    }),
+  })
+  mkdirSync(join(a.root, 'src'))
+  writeFileSync(
+    join(a.root, 'src', 'worker.ts'),
+    `import { platformContext } from ${JSON.stringify(runtime)}
+export class Counter {}
+export async function queue(batch: { messages: { body: string }[] }, env: Record<string, unknown>) {
+  const { kv } = platformContext(env)
+  for (const m of batch.messages) await kv.set('last', m.body)
+}
+`,
+  )
+  await run(a)
+  const worker = (await import(join(a.outDir, 'cloudflare', 'worker', 'index.js'))) as {
+    Counter: unknown
+    default: { queue: (b: unknown, env: unknown) => Promise<void> }
+  }
+  expect(typeof worker.Counter).toBe('function')
+  const put: [string, string][] = []
+  const KV = { put: async (k: string, v: string) => void put.push([k, v]) }
+  await worker.default.queue({ messages: [{ body: 'job-1' }] }, { KV })
+  // The app's data options (kv on the KV binding) reached platformContext through the entry.
+  expect(put).toEqual([['last', '"job-1"']])
+})
+
+test('src/worker.ts: config checks, and cloudflare:* imports left to the platform', async () => {
+  const a = app({ 'wrangler.json': '{ "name": "x", "triggers": { "crons": ["* * * * *"] } }' })
+  mkdirSync(join(a.root, 'src'))
+  writeFileSync(
+    join(a.root, 'src', 'worker.ts'),
+    "import { DurableObject } from 'cloudflare:workers'\nexport class Counter extends DurableObject {}\n",
+  )
+  await expect(run(a)).rejects.toThrow(
+    'triggers.crons is set, but src/worker.ts has no `scheduled`',
+  )
+  writeFileSync(join(a.root, 'wrangler.json'), '{ "name": "x" }')
+  await run(a)
+  const code = readFileSync(join(a.outDir, 'cloudflare', 'worker', 'index.js'), 'utf8')
+  expect(code).toContain('cloudflare:workers')
+  await expect(run(a, { target: 'pages' })).rejects.toThrow("needs target 'workers'")
 })

@@ -1,0 +1,20 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`the Worker entry: fetch, the handlers, the classes and the data options (snapshot) 1`] = `
+"import { handler, options } from __SERVER_ENTRY__
+import { configure } from "<runtime>"
+import * as user from "/app/src/worker.ts"
+export { Counter, Import } from "/app/src/worker.ts"
+
+// \`platformContext()\` in src/worker.ts builds ctx.kv / ctx.db from the same options as loaders.
+configure(options)
+
+export default {
+  fetch(request, env, ctx) {
+    return handler(request, { env, ctx, cf: request.cf })
+  },
+  queue: user.queue,
+  scheduled: user.scheduled,
+}
+"
+`;

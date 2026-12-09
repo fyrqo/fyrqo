@@ -78,7 +78,11 @@ export async function run(args: string[]): Promise<void> {
     console.log(
       `  .fyrqo/types/rust.d.ts: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
     )
-    await config.adapter?.types?.({ root, log: (m) => console.log(`  ${m}`) })
+    await config.adapter?.types?.({
+      root,
+      srcDir: config.srcDir,
+      log: (m) => console.log(`  ${m}`),
+    })
     return
   }
   if (command === 'add') {
@@ -177,6 +181,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       root,
       outDir: config.outDir,
       clientDir: result.clientDir,
+      srcDir: config.srcDir,
       serverEntry: result.serverEntry,
       prerendered,
       headers: result.headers,
