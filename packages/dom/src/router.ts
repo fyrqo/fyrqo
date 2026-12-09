@@ -396,6 +396,11 @@ function linkTarget(e: Event): URL | null {
   return url
 }
 
+// The outlet a page is swapped into is a custom element like any other: defined, so it matches `:defined` (code that
+// waits for every element of the page, and the common `:not(:defined) { visibility: hidden }`, would wait forever).
+if (!customElements.get('fyrqo-outlet'))
+  customElements.define('fyrqo-outlet', class extends HTMLElement {})
+
 // On `window`, after every handler on the page (islands' delegated ones on `document` included): a link an island
 // handles itself (`preventDefault()`) is left alone.
 window.addEventListener('click', (e) => {
