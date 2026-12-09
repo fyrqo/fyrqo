@@ -1,5 +1,32 @@
 # fyrqo
 
+## 0.3.1
+
+### Patch Changes
+
+- d287d7d: Islands hydrate: they adopt the HTML the server sent instead of rendering it again, so entrance animations
+  (`@starting-style`, CSS animations) play once, images and custom elements inside are kept, and focus, scroll and
+  selection survive. The server marks dynamic children inside islands with `<!--[-->…<!--]-->` (both runtimes); an
+  island whose HTML doesn't match is rendered from scratch, with a warning in `fyrqo dev`. Islands also always
+  hydrate within a bounded time: idle waits have a timer, and a `client:visible` island whose content has no box
+  (`display: none`) no longer waits forever. RFC 0006.
+- Updated dependencies [d287d7d]
+  - @fyrqo/dom@0.3.1
+  - @fyrqo/server@0.3.1
+  - @fyrqo/compiler@0.3.1
+  - @fyrqo/config@0.3.1
+  - @fyrqo/adapter-rust@0.3.1
+  - @fyrqo/serve@0.3.1
+  - @fyrqo/adapter-bun@0.3.1
+  - @fyrqo/realtime@0.3.1
+  - @fyrqo/api-docs@0.3.1
+  - @fyrqo/core@0.3.1
+  - @fyrqo/data@0.3.1
+  - @fyrqo/fmt@0.3.1
+  - @fyrqo/openapi@0.3.1
+  - @fyrqo/router@0.3.1
+  - @fyrqo/store@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes
