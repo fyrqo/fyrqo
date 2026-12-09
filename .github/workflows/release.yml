@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: npm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
@@ -33,11 +33,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: bun install --frozen-lockfile
       - run: bun run lint && bun run typecheck && bun run test && bun run size
-      - uses: changesets/action@v1
+      - uses: changesets/action@v2
         with:
-          version: bun run version
-          publish: bun run release
-          title: "chore: version packages"
-          commit: "chore: version packages"
+          version-script: bun run version
+          publish-script: bun run release
+          pr-title: "chore: version packages"
+          commit-message: "chore: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
