@@ -85,6 +85,16 @@ What's never cached, so ISR can't leak one visitor's page to another:
 
 Each query string is its own cache entry (`/news?page=2`).
 
+**Where pages are cached.** In memory by default, per server instance (`isr.maxEntries` pages). On Cloudflare Workers every isolate would have its own copy, so keep them in Workers KV instead, shared by all of them:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  app: { isr: { store: { driver: 'cloudflare-kv', binding: 'ISR_CACHE' } } },
+})
+```
+
+Entries live under `isr:` and expire once they are too old to serve even stale. KV is eventually consistent: after a `revalidatePath`, another location may serve the old page for up to a minute. For anything else, pass your own `CacheStore` as `app.cache`.
+
 > [!WARNING]
 > Everyone gets the same cached copy. Don't use `revalidate` on a page whose loader reads cookies, an `Authorization` header or `locals.user`: the first visitor's page would be shown to everybody. Keep personal pages on plain SSR.
 

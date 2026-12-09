@@ -205,6 +205,10 @@ export const CORS_MAX_AGE = 600
 export const STORE_VERSION = 1
 export const STORE_DEBOUNCE = 0
 
+// Data (`ctx.kv`, `ctx.db`, `ctx.files`)
+/** The `fs` file store's folder, relative to the project root. */
+export const DATA_FILES_DIR = '.data/files'
+
 // Languages: TypeScript and Rust only
 /** The app's tsconfig, relative to the project root. */
 export const TSCONFIG = 'tsconfig.json'

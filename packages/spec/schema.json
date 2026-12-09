@@ -77,7 +77,7 @@
         },
         "data": {
           "$ref": "#/$defs/DataOptions",
-          "description": "`ctx.kv` and `ctx.db` drivers."
+          "description": "`ctx.kv`, `ctx.db` and `ctx.files` drivers."
         },
         "builtins": {
           "type": "array",
@@ -385,14 +385,18 @@
         "db": {
           "$ref": "#/$defs/DriverOptions",
           "description": "SQL database. Off unless set."
+        },
+        "files": {
+          "$ref": "#/$defs/DriverOptions",
+          "description": "File store (`ctx.files`). Off unless set."
         }
       },
-      "description": "`ctx.kv` and `ctx.db` drivers."
+      "description": "`ctx.kv`, `ctx.db` and `ctx.files` drivers."
     },
     "Driver": {
       "type": "string",
-      "enum": ["memory", "sqlite", "cloudflare-kv", "d1"],
-      "description": "`memory` (KV only), `sqlite`, or on Workers `cloudflare-kv` (KV only) / `d1` (database only)."
+      "enum": ["memory", "sqlite", "cloudflare-kv", "d1", "r2", "fs"],
+      "description": "`memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the ISR cache) / `d1` (database only) / `r2` (files only)."
     },
     "DriverOptions": {
       "type": "object",
@@ -402,11 +406,11 @@
         },
         "path": {
           "type": "string",
-          "description": "SQLite file. Default `:memory:`."
+          "description": "SQLite file (default `:memory:`), or the folder of the `fs` file store."
         },
         "binding": {
           "type": "string",
-          "description": "Workers binding name (`cloudflare-kv`, `d1`)."
+          "description": "Workers binding name (`cloudflare-kv`, `d1`, `r2`)."
         }
       },
       "required": ["driver"]
@@ -456,6 +460,10 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400."
+        },
+        "store": {
+          "$ref": "#/$defs/DriverOptions",
+          "description": "Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers)."
         }
       },
       "description": "Incremental static regeneration settings."

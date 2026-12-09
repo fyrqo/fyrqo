@@ -1,6 +1,6 @@
 /** Shapes of route modules under `src/routes`. */
 import type { JSX } from '@fyrqo/core'
-import type { Database, KvStore } from '@fyrqo/data'
+import type { Database, FileStore, KvStore } from '@fyrqo/data'
 
 export type Params = Record<string, string>
 
@@ -26,6 +26,8 @@ export interface RequestContext<P extends Params = Params> {
   kv: KvStore
   /** SQL database (`data.db`). The same on the Rust runtime. */
   db: Database
+  /** Files (`data.files`: R2 on Workers, a folder on servers). */
+  files: FileStore
 }
 
 export interface HeadData {

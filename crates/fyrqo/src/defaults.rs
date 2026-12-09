@@ -53,6 +53,7 @@ pub const CSP_DIRECTIVES: &[&str] = &[
     "frame-ancestors 'self'",
 ];
 pub const CSS_ASSET_INLINE_LIMIT: u64 = 2_048;
+pub const DATA_FILES_DIR: &str = ".data/files";
 pub const DEV_PORT: u64 = 3_977;
 pub const ENV_HOST: &str = "HOST";
 pub const ENV_MODE: &str = "FYRQO_MODE";

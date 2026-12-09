@@ -22,7 +22,7 @@ export interface AppOptions {
   mode?: Mode
   /** Cross-origin access for browsers on other origins. Off unless set. */
   cors?: CorsOptions | false
-  /** `ctx.kv` and `ctx.db` drivers. */
+  /** `ctx.kv`, `ctx.db` and `ctx.files` drivers. */
   data?: DataOptions
   /** Fixed documents served at a path in both modes, after hooks (so hooks can guard them). */
   builtins?: Builtin[]
@@ -138,22 +138,24 @@ export type Css =
       href: string
     }
 
-/** `ctx.kv` and `ctx.db` drivers. */
+/** `ctx.kv`, `ctx.db` and `ctx.files` drivers. */
 export interface DataOptions {
   /** Key-value store. Default: in memory. */
   kv?: DriverOptions
   /** SQL database. Off unless set. */
   db?: DriverOptions
+  /** File store (`ctx.files`). Off unless set. */
+  files?: DriverOptions
 }
 
-/** `memory` (KV only), `sqlite`, or on Workers `cloudflare-kv` (KV only) / `d1` (database only). */
-export type Driver = 'memory' | 'sqlite' | 'cloudflare-kv' | 'd1'
+/** `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the ISR cache) / `d1` (database only) / `r2` (files only). */
+export type Driver = 'memory' | 'sqlite' | 'cloudflare-kv' | 'd1' | 'r2' | 'fs'
 
 export interface DriverOptions {
   driver: Driver
-  /** SQLite file. Default `:memory:`. */
+  /** SQLite file (default `:memory:`), or the folder of the `fs` file store. */
   path?: string
-  /** Workers binding name (`cloudflare-kv`, `d1`). */
+  /** Workers binding name (`cloudflare-kv`, `d1`, `r2`). */
   binding?: string
 }
 
@@ -175,6 +177,8 @@ export interface IsrOptions {
   maxEntries?: number
   /** Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400. */
   staleWhileRevalidate?: number
+  /** Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers). */
+  store?: DriverOptions
 }
 
 export interface Issue {

@@ -702,11 +702,20 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   the TS runtime unless `realtime: 'isolate'`; Pages, the Rust runtime (until step 11) and `fyrqo dev` keep the
   in-process hub. Verified on workerd in `e2e/runtimes` (two sockets in a room object; SSE shares the object).*
 
-- [ ] **9. Data: R2 and KV ISR (TS).** `packages/spec/defs/index.ts` (`Driver` + `r2`/`fs`, `DataOptions.files`,
+- [x] **9. Data: R2 and KV ISR (TS).** `packages/spec/defs/index.ts` (`Driver` + `r2`/`fs`, `DataOptions.files`,
   `IsrOptions.store`), regenerate spec; `packages/data/src/index.ts` (`r2`, `fsFiles`, `kvCache`), `ctx.files` in
   `packages/router/src/types.ts` and `packages/server/src/handler.ts`, schema in `packages/cli/src/schema.ts`
   (regenerates `docs/guide/config.md`). Tests: `packages/data/test/data.test.ts` (R2 and KV fakes: TTL floor,
   prefix listing, `revalidatePath` through `keys()`), `packages/server/test/cache.test.ts`.
+  *Done. `FileStore` (`get`/`put`/`delete`/`list`), `r2` (streams buffered before upload: R2 needs a known length)
+  and `fsFiles` (keys checked to stay inside the folder; content types kept in `.fyrqo-meta/`; folder default
+  `DATA_FILES_DIR = '.data/files'` in defaults.ts, resolved against the root by the CLI) in `@fyrqo/data`;
+  `ctx.files` on `RequestContext`. `kvCache` with `isrStore()` in `packages/server/src/cache.ts`; `CacheStore.set`
+  gained an optional `{ ttl }` (seconds the entry can still be served: `revalidate + staleWhileRevalidate`), so KV
+  entries expire. `@fyrqo/data` now depends on `@fyrqo/config` (for the default folder). Tests in
+  `packages/data/test/data.test.ts` (both file drivers against one suite, paged listing, key checks, KV TTL floor)
+  and `packages/server/test/cache.test.ts` (two handlers sharing pages through KV, `revalidatePath` via `keys()`).*
+
 - [ ] **10. Rust platform access and bindings.** `crates/fyrqo/src/platform.rs` (`as_any`, `bindings`, `Bindings`
   trait), `crates/fyrqo/src/ctx.rs` (`binding_kv/d1/r2/queue`), `crates/fyrqo-worker/src/lib.rs`
   (`CloudflarePlatform`, `Bindings` impl, keep ctx/cf), `crates/fyrqo-macros/src/lib.rs` (`bindings!`, `ctx`

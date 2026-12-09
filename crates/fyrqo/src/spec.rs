@@ -77,7 +77,7 @@ pub struct AppOptions {
     /// Cross-origin access for browsers on other origins. Off unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cors: Option<Toggle<CorsOptions>>,
-    /// `ctx.kv` and `ctx.db` drivers.
+    /// `ctx.kv`, `ctx.db` and `ctx.files` drivers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<DataOptions>,
     /// Fixed documents served at a path in both modes, after hooks (so hooks can guard them).
@@ -176,7 +176,7 @@ pub enum Css {
     Href { href: String },
 }
 
-/// `ctx.kv` and `ctx.db` drivers.
+/// `ctx.kv`, `ctx.db` and `ctx.files` drivers.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct DataOptions {
     /// Key-value store. Default: in memory.
@@ -185,9 +185,12 @@ pub struct DataOptions {
     /// SQL database. Off unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub db: Option<DriverOptions>,
+    /// File store (`ctx.files`). Off unless set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<DriverOptions>,
 }
 
-/// `memory` (KV only), `sqlite`, or on Workers `cloudflare-kv` (KV only) / `d1` (database only).
+/// `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the ISR cache) / `d1` (database only) / `r2` (files only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 pub enum Driver {
     #[serde(rename = "memory")]
@@ -198,6 +201,10 @@ pub enum Driver {
     CloudflareKv,
     #[serde(rename = "d1")]
     D1,
+    #[serde(rename = "r2")]
+    R2,
+    #[serde(rename = "fs")]
+    Fs,
 }
 
 impl Driver {
@@ -208,6 +215,8 @@ impl Driver {
             Driver::Sqlite => "sqlite",
             Driver::CloudflareKv => "cloudflare-kv",
             Driver::D1 => "d1",
+            Driver::R2 => "r2",
+            Driver::Fs => "fs",
         }
     }
 }
@@ -215,10 +224,10 @@ impl Driver {
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct DriverOptions {
     pub driver: Driver,
-    /// SQLite file. Default `:memory:`.
+    /// SQLite file (default `:memory:`), or the folder of the `fs` file store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Workers binding name (`cloudflare-kv`, `d1`).
+    /// Workers binding name (`cloudflare-kv`, `d1`, `r2`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
 }
@@ -246,6 +255,9 @@ pub struct IsrOptions {
     /// Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400.
     #[serde(rename = "staleWhileRevalidate", default, skip_serializing_if = "Option::is_none")]
     pub stale_while_revalidate: Option<u64>,
+    /// Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<DriverOptions>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]

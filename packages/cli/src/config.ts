@@ -369,7 +369,12 @@ function resolveDataPaths(root: string, data: DataOptions): DataOptions {
     d?.path && d.path !== ':memory:' && !isAbsolute(d.path) ? { ...d, path: join(root, d.path) } : d
   const kv = fix(data.kv)
   const db = fix(data.db)
-  return { ...(kv ? { kv } : {}), ...(db ? { db } : {}) }
+  // The `fs` file store always gets an absolute folder (`.data/files` by default).
+  const files =
+    data.files?.driver === 'fs'
+      ? fix({ ...data.files, path: data.files.path ?? d.DATA_FILES_DIR })
+      : data.files
+  return { ...(kv ? { kv } : {}), ...(db ? { db } : {}), ...(files ? { files } : {}) }
 }
 
 const expandHome = (p: string): string =>

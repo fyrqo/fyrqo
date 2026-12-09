@@ -41,7 +41,7 @@ import {
   type CacheEntry,
   type CacheStore,
   cacheKey,
-  memoryCache,
+  isrStore,
   registerStore,
   waitUntil,
 } from './cache.ts'
@@ -478,7 +478,7 @@ export function createHandler(app: App): Handler {
   if (cors) checkCors(cors)
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
-  const { kv, db } = createData(app.options?.data, () => bindings)
+  const { kv, db, files } = createData(app.options?.data, () => bindings)
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
   const trusted = [
@@ -500,7 +500,13 @@ export function createHandler(app: App): Handler {
     test: createPrefixMatcher(f.pattern),
   }))
 
-  const store = app.options?.cache ?? memoryCache(app.options?.isr?.maxEntries ?? ISR_MAX_ENTRIES)
+  const store =
+    app.options?.cache ??
+    isrStore(
+      app.options?.isr?.store,
+      () => bindings,
+      app.options?.isr?.maxEntries ?? ISR_MAX_ENTRIES,
+    )
   const swr = app.options?.isr?.staleWhileRevalidate ?? ISR_STALE_WHILE_REVALIDATE
   registerStore(store)
   /** Pages regenerating right now: one render per page, however many requests arrive. */
@@ -511,6 +517,7 @@ export function createHandler(app: App): Handler {
     key: string,
     route: RouteDef,
     ctx: RequestContext,
+    seconds: number,
   ): Promise<CacheEntry | null> {
     let running = regenerating.get(key)
     if (!running) {
@@ -535,7 +542,8 @@ export function createHandler(app: App): Handler {
           headers: [...res.headers].filter(([k]) => k !== 'cache-control'),
           time: Date.now(),
         }
-        await store.set(key, entry)
+        // Kept while it can still be served: fresh, then stale while it regenerates.
+        await store.set(key, entry, { ttl: seconds + swr })
         return entry
       })().finally(() => regenerating.delete(key))
       regenerating.set(key, running)
@@ -568,13 +576,13 @@ export function createHandler(app: App): Handler {
     const entry = await store.get(key)
     if (entry && Date.now() - entry.time < seconds * 1000) return send(entry, 'HIT')
     if (entry) {
-      const task = regenerate(key, route, ctx).catch((e) =>
+      const task = regenerate(key, route, ctx, seconds).catch((e) =>
         console.error(`[fyrqo] regenerating ${key} failed:`, e),
       )
       waitUntil(ctx.platform, task)
       return send(entry, 'STALE')
     }
-    const fresh = await regenerate(key, route, ctx)
+    const fresh = await regenerate(key, route, ctx, seconds)
     if (fresh) return send(fresh, 'MISS')
     // Not cacheable (an error, or a cookie was set): render it normally for this visitor.
     return renderPage(page, route.layouts, ctx, requestHeaders, route.loading)
@@ -778,6 +786,7 @@ export function createHandler(app: App): Handler {
       setHeader: (name, value) => headers.set(name, value),
       kv,
       db,
+      files,
     }
     const hook = app.hooks?.handle
     if (!hook) return dispatch(base, headers)

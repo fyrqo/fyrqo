@@ -1,8 +1,9 @@
 /**
- * `ctx.kv` and `ctx.db`: storage that portable server code uses, with the same behaviour on
- * the TS and Rust runtimes. Drivers: `memory` (KV) and `sqlite` (KV and database) on Bun,
- * Node (22.5+) and Deno (2.2+), via `bun:sqlite` or `node:sqlite`; on Cloudflare Workers,
- * `cloudflare-kv` (Workers KV) and `d1` (D1), through a binding.
+ * `ctx.kv`, `ctx.db` and `ctx.files`: storage that portable server code uses, with the same
+ * behaviour on the TS and Rust runtimes. Drivers: `memory` (KV), `sqlite` (KV and database) and
+ * `fs` (files) on Bun, Node (22.5+) and Deno (2.2+), via `bun:sqlite` or `node:sqlite`; on
+ * Cloudflare Workers, `cloudflare-kv` (Workers KV), `d1` (D1) and `r2` (R2), through a binding.
+ * `kvCache` keeps ISR pages in Workers KV.
  */
 
 /** JSON values, with an optional time to live in seconds. */
@@ -23,6 +24,30 @@ export interface Database {
   run(sql: string, params?: unknown[]): Promise<RunResult>
 }
 
+/** A stored file: its bytes as a stream, and what is known about it. */
+export interface StoredFile {
+  body: ReadableStream<Uint8Array>
+  size: number
+  /** The content type it was stored with. */
+  type?: string
+  /** Changes whenever the file does (for `ETag`). */
+  etag: string
+}
+
+/** Files by key (`avatars/ann.png`): R2 on Workers, a folder on servers. */
+export interface FileStore {
+  get(key: string): Promise<StoredFile | null>
+  put(
+    key: string,
+    body: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array | string,
+    options?: { type?: string },
+  ): Promise<void>
+  delete(key: string): Promise<void>
+  /** Keys starting with `prefix`, sorted. */
+  list(prefix?: string): Promise<string[]>
+}
+
+import { DATA_FILES_DIR } from '@fyrqo/config/defaults'
 import type { DataOptions, DriverOptions } from '@fyrqo/spec'
 
 export type { DataOptions, DriverOptions }
@@ -34,6 +59,30 @@ interface WorkersKvBinding {
   get(key: string): Promise<string | null>
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>
   delete(key: string): Promise<void>
+  list(options: { prefix?: string; cursor?: string }): Promise<{
+    keys: { name: string }[]
+    list_complete: boolean
+    cursor?: string
+  }>
+}
+interface R2Binding {
+  get(key: string): Promise<{
+    body: ReadableStream<Uint8Array>
+    size: number
+    httpEtag: string
+    httpMetadata?: { contentType?: string }
+  } | null>
+  put(
+    key: string,
+    value: ArrayBuffer | Uint8Array | string,
+    options?: { httpMetadata?: { contentType?: string } },
+  ): Promise<unknown>
+  delete(key: string): Promise<void>
+  list(options: { prefix?: string; cursor?: string }): Promise<{
+    objects: { key: string }[]
+    truncated: boolean
+    cursor?: string
+  }>
 }
 interface D1Binding {
   prepare(sql: string): {
@@ -61,14 +110,7 @@ export function cloudflareKv(bindings: Bindings, name?: string): KvStore {
       return text === null ? null : JSON.parse(text)
     },
     async set(key, value, options) {
-      const ttl = options?.ttl
-      await kv().put(
-        key,
-        encode(value),
-        ttl !== undefined && Number.isFinite(ttl) && ttl > 0
-          ? { expirationTtl: Math.max(60, Math.ceil(ttl)) }
-          : undefined,
-      )
+      await kv().put(key, encode(value), kvTtl(options?.ttl))
     },
     async delete(key) {
       await kv().delete(key)
@@ -94,6 +136,186 @@ export function d1(bindings: Bindings, name?: string): Database {
         .bind(...bind(params))
         .run()
       return { changes: meta.changes ?? 0, lastInsertRowid: meta.last_row_id ?? 0 }
+    },
+  }
+}
+
+/** Workers KV wants at least 60 s; no TTL (or a bad one) means none. */
+const kvTtl = (ttl: number | undefined): { expirationTtl: number } | undefined =>
+  ttl !== undefined && Number.isFinite(ttl) && ttl > 0
+    ? { expirationTtl: Math.max(60, Math.ceil(ttl)) }
+    : undefined
+
+/** R2 needs a known length, so a stream is read into memory first. */
+const bytes = async (
+  body: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array | string,
+): Promise<ArrayBuffer | Uint8Array | string> =>
+  body instanceof ReadableStream ? new Response(body).arrayBuffer() : body
+
+/** R2: `ctx.files` on Workers. Streams are buffered before upload (R2 needs the length). */
+export function r2(bindings: Bindings, name?: string): FileStore {
+  const bucket = (): R2Binding => binding(bindings, name, 'files')
+  return {
+    async get(key) {
+      const o = await bucket().get(key)
+      if (!o) return null
+      const type = o.httpMetadata?.contentType
+      return { body: o.body, size: o.size, etag: o.httpEtag, ...(type ? { type } : {}) }
+    },
+    async put(key, body, options) {
+      await bucket().put(
+        key,
+        await bytes(body),
+        options?.type ? { httpMetadata: { contentType: options.type } } : undefined,
+      )
+    },
+    async delete(key) {
+      await bucket().delete(key)
+    },
+    async list(prefix = '') {
+      const keys: string[] = []
+      let cursor: string | undefined
+      do {
+        const page = await bucket().list({ prefix, ...(cursor ? { cursor } : {}) })
+        for (const o of page.objects) keys.push(o.key)
+        cursor = page.truncated ? page.cursor : undefined
+      } while (cursor)
+      return keys.sort()
+    },
+  }
+}
+
+/** A key as a relative path: no `..`, no absolute paths, no backslashes or NUL. */
+function safeKey(key: string): string {
+  const parts = key.split('/')
+  if (
+    !key ||
+    key.startsWith('/') ||
+    /[\\\0]/.test(key) ||
+    parts.some((p) => p === '' || p === '.' || p === '..' || p === META)
+  )
+    throw new Error(`ctx.files: invalid key ${JSON.stringify(key)}`)
+  return key
+}
+
+/** Where the `fs` store keeps content types, beside the files. */
+const META = '.fyrqo-meta'
+
+interface Fs {
+  readFile(path: string): Promise<Uint8Array<ArrayBuffer>>
+  readFile(path: string, encoding: 'utf8'): Promise<string>
+  writeFile(path: string, data: Uint8Array | string): Promise<void>
+  rm(path: string, options: { force: boolean }): Promise<void>
+  mkdir(path: string, options: { recursive: boolean }): Promise<unknown>
+  stat(path: string): Promise<{ size: number; mtimeMs: number; isFile(): boolean }>
+  readdir(path: string, options: { recursive: true }): Promise<string[]>
+}
+
+/** Files in a folder (`.data/files`), for Bun, Node and Deno servers. */
+export function fsFiles(dir: string = DATA_FILES_DIR): FileStore {
+  let fs: Promise<Fs> | undefined
+  // Built at run time, like the SQLite modules: edge bundles never load it.
+  const load = (): Promise<Fs> => {
+    fs ??= import(['node', 'fs/promises'].join(':')) as Promise<Fs>
+    return fs
+  }
+  const root = dir.replace(/\/+$/, '')
+  const path = (key: string): string => `${root}/${safeKey(key)}`
+  const meta = (key: string): string => `${root}/${META}/${safeKey(key)}.json`
+  const parent = (p: string): string => p.slice(0, p.lastIndexOf('/'))
+  return {
+    async get(key) {
+      const f = await load()
+      const stat = await f.stat(path(key)).catch(() => null)
+      if (!stat?.isFile()) return null
+      const data = await f.readFile(path(key))
+      const type = await f
+        .readFile(meta(key), 'utf8')
+        .then((t) => (JSON.parse(t) as { type?: string }).type)
+        .catch(() => undefined)
+      return {
+        body: new Response(data).body as ReadableStream<Uint8Array>,
+        size: stat.size,
+        etag: `"${stat.size.toString(36)}-${Math.floor(stat.mtimeMs).toString(36)}"`,
+        ...(type ? { type } : {}),
+      }
+    },
+    async put(key, body, options) {
+      const f = await load()
+      const data =
+        typeof body === 'string'
+          ? body
+          : new Uint8Array(
+              body instanceof Uint8Array ? body : await new Response(body).arrayBuffer(),
+            )
+      await f.mkdir(parent(path(key)), { recursive: true })
+      await f.writeFile(path(key), data)
+      if (options?.type) {
+        await f.mkdir(parent(meta(key)), { recursive: true })
+        await f.writeFile(meta(key), JSON.stringify({ type: options.type }))
+      } else await f.rm(meta(key), { force: true })
+    },
+    async delete(key) {
+      const f = await load()
+      await f.rm(path(key), { force: true })
+      await f.rm(meta(key), { force: true })
+    },
+    async list(prefix = '') {
+      const f = await load()
+      const names = await f.readdir(root, { recursive: true }).catch(() => [] as string[])
+      const keys: string[] = []
+      for (const name of names) {
+        const key = name.split('\\').join('/')
+        if (key === META || key.startsWith(`${META}/`) || !key.startsWith(prefix)) continue
+        if ((await f.stat(`${root}/${key}`)).isFile()) keys.push(key)
+      }
+      return keys.sort()
+    },
+  }
+}
+
+/** A cached ISR page, as the server stores it (opaque here). */
+export interface CachedPage {
+  time: number
+  [key: string]: unknown
+}
+
+/**
+ * ISR pages in Workers KV, shared by every isolate and location (eventually consistent: a page
+ * may stay stale elsewhere for up to a minute). Implements the server's `CacheStore`.
+ */
+export function kvCache(
+  bindings: Bindings,
+  name: string | undefined,
+  options: { prefix: string },
+): {
+  get(key: string): Promise<CachedPage | undefined>
+  set(key: string, entry: CachedPage, options?: { ttl?: number }): Promise<void>
+  delete(key: string): Promise<void>
+  keys(): Promise<string[]>
+} {
+  const kv = (): WorkersKvBinding => binding(bindings, name, 'isr.store')
+  const { prefix } = options
+  return {
+    async get(key) {
+      const text = await kv().get(prefix + key)
+      return text === null ? undefined : (JSON.parse(text) as CachedPage)
+    },
+    async set(key, entry, options) {
+      await kv().put(prefix + key, JSON.stringify(entry), kvTtl(options?.ttl))
+    },
+    async delete(key) {
+      await kv().delete(prefix + key)
+    },
+    async keys() {
+      const keys: string[] = []
+      let cursor: string | undefined
+      do {
+        const page = await kv().list({ prefix, ...(cursor ? { cursor } : {}) })
+        for (const k of page.keys) keys.push(k.name.slice(prefix.length))
+        cursor = page.list_complete ? undefined : page.cursor
+      } while (cursor)
+      return keys
     },
   }
 }
@@ -219,6 +441,10 @@ export function sqliteKv(path = ':memory:'): KvStore {
   return kv
 }
 
+const noFiles = (): Promise<never> =>
+  Promise.reject(new Error('ctx.files is not configured: set `data.files` in fyrqo.config.ts'))
+const unconfiguredFiles: FileStore = { get: noFiles, put: noFiles, delete: noFiles, list: noFiles }
+
 const unconfigured: Database = {
   query: () =>
     Promise.reject(new Error('ctx.db is not configured: set `data.db` in fyrqo.config.ts')),
@@ -233,13 +459,16 @@ const unconfigured: Database = {
 export function createData(
   options: DataOptions = {},
   bindings: Bindings = () => undefined,
-): { kv: KvStore; db: Database } {
+): { kv: KvStore; db: Database; files: FileStore } {
   const kvDriver = options.kv?.driver ?? 'memory'
   if (kvDriver !== 'memory' && kvDriver !== 'sqlite' && kvDriver !== 'cloudflare-kv')
     throw new Error(`data.kv: unknown driver "${kvDriver}"`)
   const dbDriver = options.db?.driver
   if (dbDriver !== undefined && dbDriver !== 'sqlite' && dbDriver !== 'd1')
     throw new Error(`data.db: unknown driver "${dbDriver}"`)
+  const filesDriver = options.files?.driver
+  if (filesDriver !== undefined && filesDriver !== 'r2' && filesDriver !== 'fs')
+    throw new Error(`data.files: unknown driver "${filesDriver}"`)
   return {
     kv:
       kvDriver === 'sqlite'
@@ -253,5 +482,11 @@ export function createData(
         : dbDriver === 'd1'
           ? d1(bindings, options.db?.binding)
           : unconfigured,
+    files:
+      filesDriver === 'r2'
+        ? r2(bindings, options.files?.binding)
+        : filesDriver === 'fs'
+          ? fsFiles(options.files?.path)
+          : unconfiguredFiles,
   }
 }

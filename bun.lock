@@ -186,6 +186,7 @@
       "name": "@fyrqo/data",
       "version": "0.3.0",
       "dependencies": {
+        "@fyrqo/config": "workspace:*",
         "@fyrqo/spec": "workspace:*",
       },
     },
