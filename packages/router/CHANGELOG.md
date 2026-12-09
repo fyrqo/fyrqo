@@ -1,5 +1,12 @@
 # @fyrqo/router
 
+## 0.3.0
+
+### Patch Changes
+
+- @fyrqo/core@0.3.0
+  - @fyrqo/data@0.3.0
+
 ## 0.2.0
 
 ### Patch Changes

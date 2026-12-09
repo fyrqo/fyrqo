@@ -1,5 +1,34 @@
 # fyrqo
 
+## 0.3.0
+
+### Minor Changes
+
+- 71c7e5d: App icons and PWA from the config (RFC 0002):
+  
+  - `icon`: one SVG (or a PNG of at least 512×512) gives `favicon.ico`, an SVG favicon, the Apple touch icon, manifest icons (plain and maskable), and Tauri's desktop and mobile icons. Their tags are added to every page, unless `app.head` has its own. Cached between builds.
+  - `pwa`: a web app manifest from the config (any member can be passed through), and by default a service worker: build files cached for good, pages network-first with the last copy offline, an optional `fallback` page, a new cache per build. Registered by one inline script that the CSP hashes. No worker in dev.
+  - `fyrqo tauri init` and Tauri builds write the icons when `icon` is set, instead of a placeholder.
+
+### Patch Changes
+
+- Updated dependencies [71c7e5d]
+  - @fyrqo/config@0.3.0
+  - @fyrqo/adapter-rust@0.3.0
+  - @fyrqo/dom@0.3.0
+  - @fyrqo/serve@0.3.0
+  - @fyrqo/server@0.3.0
+  - @fyrqo/adapter-bun@0.3.0
+  - @fyrqo/realtime@0.3.0
+  - @fyrqo/api-docs@0.3.0
+  - @fyrqo/compiler@0.3.0
+  - @fyrqo/core@0.3.0
+  - @fyrqo/data@0.3.0
+  - @fyrqo/fmt@0.3.0
+  - @fyrqo/openapi@0.3.0
+  - @fyrqo/router@0.3.0
+  - @fyrqo/store@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

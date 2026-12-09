@@ -1,5 +1,17 @@
 # @fyrqo/server
 
+## 0.3.0
+
+### Patch Changes
+
+- Updated dependencies [71c7e5d]
+  - @fyrqo/config@0.3.0
+  - @fyrqo/realtime@0.3.0
+  - @fyrqo/core@0.3.0
+  - @fyrqo/data@0.3.0
+  - @fyrqo/router@0.3.0
+  - @fyrqo/spec@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

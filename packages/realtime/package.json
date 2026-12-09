@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/realtime",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Typed realtime channels for Fyrqo: WebSocket and SSE transports, rooms, presence, RPC and WebRTC signalling, the same on the TS and Rust runtimes.",
   "keywords": [
     "fyrqo",

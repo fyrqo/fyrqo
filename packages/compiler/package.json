@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/compiler",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Fyrqo TSX compiler: DOM and SSR output with island detection.",
   "keywords": [
     "fyrqo",
