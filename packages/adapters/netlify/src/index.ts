@@ -1,6 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { type AdapterContext, bundle, IMMUTABLE_HEADERS } from '@fyrqo/adapter-utils'
+import { type AdapterContext, bundle, writeHeaders } from '@fyrqo/adapter-utils'
 
 const FUNCTION = `import { handler } from __SERVER_ENTRY__
 
@@ -25,7 +25,7 @@ export function netlifyAdapter(): {
       const fnDir = join(ctx.root, '.netlify', 'functions-internal')
       mkdirSync(fnDir, { recursive: true })
       await bundle(ctx, FUNCTION, fnDir, 'fyrqo-server.mjs', 'node')
-      writeFileSync(join(ctx.clientDir, '_headers'), IMMUTABLE_HEADERS)
+      writeHeaders(ctx.clientDir)
       ctx.log(`netlify: function ${join(fnDir, 'fyrqo-server.mjs')}`)
       ctx.log(`  netlify.toml → [build] publish = "${relative(ctx.root, ctx.clientDir)}"`)
     },

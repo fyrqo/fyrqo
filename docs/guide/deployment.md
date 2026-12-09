@@ -46,6 +46,14 @@ export const entries = () => posts.map((p) => ({ slug: p.slug }))
 
 `/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
+A `_headers` file of your own in `public/` (security headers, CORS for a JSON file, longer caching for an image) is kept: the build writes its rules first and yours after them. Cloudflare joins the values of a header that two rules set, so to replace a header the build sets, such as `Cache-Control`, take it back first:
+
+```text
+/logo.svg
+  ! Cache-Control
+  Cache-Control: public, max-age=604800
+```
+
 ### Leaving pages as built (`noTransform`)
 
 Cloudflare can change pages on the way out: with Web Analytics on, it injects its beacon script into every page, which costs Lighthouse points. `noTransform` (off by default; on `staticAdapter` and `cloudflareAdapter`) adds `no-transform` to `Cache-Control`, and Cloudflare leaves such responses alone:

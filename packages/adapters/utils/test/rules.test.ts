@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -8,6 +8,7 @@ import {
   IMMUTABLE_HEADERS,
   staticPathRules,
   withNoTransform,
+  writeHeaders,
 } from '../src/index.ts'
 
 test('static rules: files and folders, prerendered pages by URL, server-rendered folders kept open', () => {
@@ -84,4 +85,22 @@ test('headers file: immutable build files by default; no-transform everywhere wh
   expect(await cached.text()).toBe('x')
   const already = new Response('x', { headers: { 'cache-control': 'no-transform' } })
   expect(withNoTransform(already)).toBe(already)
+})
+
+test("writeHeaders keeps the app's own _headers rules, after ours", () => {
+  const out = mkdtempSync(join(tmpdir(), 'fyrqo-headers-'))
+  const own = '/*\n  X-Frame-Options: SAMEORIGIN\n'
+  writeFileSync(join(out, '_headers'), own)
+  writeHeaders(out, { noTransform: true })
+  const text = readFileSync(join(out, '_headers'), 'utf8')
+  expect(text.startsWith(headersFile({ noTransform: true }))).toBe(true)
+  expect(text.endsWith(own)).toBe(true)
+  // Written again into the same folder: the app's rules are not repeated.
+  writeHeaders(out, { noTransform: true })
+  expect(readFileSync(join(out, '_headers'), 'utf8')).toBe(text)
+  // No file of the app's own: only ours.
+  rmSync(join(out, '_headers'))
+  writeHeaders(out)
+  expect(readFileSync(join(out, '_headers'), 'utf8')).toBe(IMMUTABLE_HEADERS)
+  rmSync(out, { recursive: true })
 })
