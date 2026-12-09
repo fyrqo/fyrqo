@@ -34,6 +34,8 @@ describe('ssr runtime', () => {
     expect(ssrAttr('style', { marginTop: '1px', color: null })).toBe(' style="margin-top:1px"')
     expect(ssrAttr('title', '"q"')).toBe(' title="&quot;q&quot;"')
     expect(ssrAttr('hidden', true)).toBe(' hidden')
+    // A custom element's object property is set in the browser, not written as an attribute.
+    expect(ssrAttr('controller', { state: {} })).toBe('')
     expect(ssrAttr('hidden', false)).toBe('')
     expect(ssrSpread({ id: 'x', onClick: () => {}, children: 'c', className: 'k' })).toBe(
       ' id="x" class="k"',

@@ -101,6 +101,8 @@ export function ssrAttr(name: string, value: unknown): string {
   }
   if (v == null || v === false) return ''
   if (v === true) return ` ${name}`
+  // An object for any other attribute is a custom element's property, set in the browser: no attribute for it.
+  if (typeof v === 'object') return ''
   return ` ${name}="${escapeHtml(String(v))}"`
 }
 

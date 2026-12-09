@@ -94,6 +94,12 @@ function classValue(v: Value): string | null | undefined {
 
 function setAttr(el: Element, name: string, v: Value): void {
   if (name === 'class') v = classValue(v)
+  // An object (or array) for a custom element is one of its properties: `<pm-chart data={rows}>`, as in Svelte and
+  // React 19. Strings, numbers and booleans stay attributes.
+  else if (v !== null && typeof v === 'object' && el.localName.includes('-')) {
+    ;(el as unknown as Record<string, unknown>)[name] = v
+    return
+  }
   if (v == null || v === false) el.removeAttribute(name)
   else el.setAttribute(name, v === true ? '' : String(v))
 }
