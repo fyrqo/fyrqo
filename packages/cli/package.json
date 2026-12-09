@@ -1,6 +1,6 @@
 {
   "name": "fyrqo",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Fyrqo: zero-JS-by-default web framework with compiled signals and lazy islands. Runs on every runtime and host.",
   "keywords": [
     "framework",

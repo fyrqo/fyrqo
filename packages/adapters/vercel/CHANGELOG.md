@@ -1,5 +1,12 @@
 # @fyrqo/adapter-vercel
 
+## 0.1.3
+
+### Patch Changes
+
+- Updated dependencies [8a1cb78]
+  - @fyrqo/adapter-utils@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes

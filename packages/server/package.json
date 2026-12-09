@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/server",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Fyrqo server: web-standard request handler, SSR runtime, document and performance defaults.",
   "keywords": [
     "fyrqo",

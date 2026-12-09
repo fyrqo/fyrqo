@@ -1,5 +1,11 @@
 # @fyrqo/adapter-utils
 
+## 0.1.3
+
+### Patch Changes
+
+- 8a1cb78: `noTransform` option for `staticAdapter` and `cloudflareAdapter` (off by default): `no-transform` is added to `Cache-Control` in the `_headers` file (pages still revalidate on every visit; hashed build files stay immutable), and on the pages the Cloudflare worker renders, so Cloudflare serves them as built and injects nothing (its Web Analytics beacon, for one).
+
 ## 0.1.2
 
 No changes in this release.

@@ -1,5 +1,20 @@
 # @fyrqo/server
 
+## 0.1.3
+
+### Patch Changes
+
+- 8a1cb78: Boolean ARIA attributes are written as `"true"` and `"false"`, on the server and in the browser: `aria-pressed={false}` is a toggle that is off, where it used to drop the attribute (no toggle at all) and `true` gave an empty value.
+- 8a1cb78: An object or array given to a custom element is set as its property (`<pm-chart data={rows}>`, `<pm-theme-settings controller={controller}>`), as in Svelte and React 19; strings, numbers and booleans stay attributes. Server rendering leaves such values out of the HTML instead of writing `[object Object]`.
+- 8a1cb78: A page that is itself an island (`+page.tsx`, `+error.tsx`, `+404.tsx`) comes to life at load, with a `modulepreload`, as `client:load`: it is the page's content and on screen from the start, where it used to wait for idle time and replace the server HTML after the page was ready.
+- Updated dependencies [8a1cb78]
+  - @fyrqo/core@0.1.3
+  - @fyrqo/router@0.1.3
+  - @fyrqo/realtime@0.1.3
+  - @fyrqo/spec@0.1.3
+  - @fyrqo/config@0.1.3
+  - @fyrqo/data@0.1.3
+
 ## 0.1.2
 
 ### Patch Changes
