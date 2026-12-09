@@ -1,5 +1,12 @@
 # @fyrqo/adapter-static
 
+## 0.1.5
+
+### Patch Changes
+
+- @fyrqo/adapter-utils@0.1.5
+  - @fyrqo/router@0.1.5
+
 ## 0.1.4
 
 ### Patch Changes
