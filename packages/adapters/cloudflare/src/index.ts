@@ -35,7 +35,8 @@ import {
   workerName,
 } from './config.ts'
 import { type DevPlatformContext, type DevPlatformHandle, startDevPlatform } from './dev.ts'
-import { type TypesContext, writeCloudflareTypes } from './types.ts'
+import { writeRustBindings } from './rust-bindings.ts'
+import { devVarsFiles, type TypesContext, writeCloudflareTypes } from './types.ts'
 import { checkWorkerConfig, scanWorker, type WorkerExports, workerEntry } from './worker.ts'
 
 export type { DevPlatformContext, DevPlatformHandle } from './dev.ts'
@@ -190,8 +191,11 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           ctx.prerendered,
           ctx.immutable?.prefix,
         )
-        if (rust) await ctx.rust?.worker?.(out)
-        else await bundle(ctx, entry, out, '_worker.js', 'browser', ['cloudflare:*'])
+        if (rust) {
+          if (app)
+            writeRustBindings(ctx.root, app, devVarsFiles(dirname(app.file), app.env), source)
+          await ctx.rust?.worker?.(out)
+        } else await bundle(ctx, entry, out, '_worker.js', 'browser', ['cloudflare:*'])
         writeHeaders(out, ctx)
         writeFileSync(
           join(out, '.assetsignore'),
@@ -211,6 +215,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         const worker = join(out, 'worker')
         cpSync(ctx.clientDir, assets, { recursive: true })
         if (rust) {
+          if (app)
+            writeRustBindings(ctx.root, app, devVarsFiles(dirname(app.file), app.env), source)
           // The Rust build writes `_worker.js/` (the Pages layout); Workers take it as `worker/`.
           await ctx.rust?.worker?.(out)
           renameSync(join(out, '_worker.js'), worker)
@@ -255,7 +261,18 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       if (!app)
         ctx.log('  bindings: add a wrangler.jsonc (KV, D1, R2, vars…); Fyrqo fills in the rest')
     },
-    types: (ctx) => writeCloudflareTypes(ctx, { config: options.config, env: env() }),
+    async types(ctx) {
+      await writeCloudflareTypes(ctx, { config: options.config, env: env() })
+      // The Rust side of the same bindings: bindings.rs and bindings.json.
+      const app = readAppConfig(ctx.root, { config: options.config, env: env() })
+      if (app)
+        writeRustBindings(
+          ctx.root,
+          app,
+          devVarsFiles(dirname(app.file), app.env),
+          relative(ctx.root, app.file),
+        )
+    },
     devPlatform: (ctx) =>
       startDevPlatform(ctx, {
         config: options.config,

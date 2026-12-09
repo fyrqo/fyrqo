@@ -19,12 +19,17 @@
 //!
 //! `ctx.kv` and `ctx.db` use Workers KV and D1 bindings (`data: { kv: { driver: 'cloudflare-kv',
 //! binding: 'KV' }, db: { driver: 'd1', binding: 'DB' } }`). `FYRQO_MODE` can be a var.
+//!
+//! Raw access from Rust code: `ctx.platform.cloudflare()` ([`CloudflarePlatform`]) gives the
+//! `worker::Env`, and `fyrqo_worker::bindings!();` includes typed accessors generated from the
+//! app's `wrangler.jsonc` (`Bindings(env).kv()`…).
 
 #![cfg(target_arch = "wasm32")] // Workers only: an empty crate elsewhere.
 #![allow(clippy::arc_with_non_send_sync)] // Wasm is single-threaded: Arc is only for the API.
 
 use futures_util::StreamExt;
 use fyrqo::data::{Database, DriverOptions, KvStore};
+use fyrqo::platform::{RawD1, RawKv, RawQueue, RawR2};
 use fyrqo::{App, AppBuilder, BoxFuture, Platform, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,6 +37,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use worker;
+/// Includes `.fyrqo/rust/bindings.rs`, the typed bindings `fyrqo sync` writes from `wrangler.jsonc`.
+pub use fyrqo::__bindings as bindings;
 
 /// The build's JSON files, embedded with `include_str!` (Workers have no file system).
 pub struct Build {
@@ -41,11 +48,37 @@ pub struct Build {
     pub channels: Option<&'static str>,
 }
 
-/// The Workers platform: vars and secrets, `waitUntil`, `Date.now`, timers.
+/// The Workers platform: vars and secrets, `waitUntil`, `Date.now`, timers, and the raw
+/// `Env`, `Context` and `cf` for [`CloudflarePlatform`].
 pub struct WorkerPlatform {
     env: worker::Env,
     ctx: Rc<worker::Context>,
+    cf: Option<worker::Cf>,
     client: Option<String>,
+}
+
+/// Cloudflare's own objects behind `ctx.platform`, on Workers (`None` on every other host):
+///
+/// ```ignore
+/// use fyrqo_worker::CloudflarePlatform;
+/// let env = ctx.platform.cloudflare().ok_or_else(|| fyrqo::other("not on Workers"))?;
+/// ```
+pub trait CloudflarePlatform {
+    fn cloudflare(&self) -> Option<&worker::Env>;
+    fn cloudflare_ctx(&self) -> Option<&worker::Context>;
+    fn cloudflare_cf(&self) -> Option<&worker::Cf>;
+}
+
+impl CloudflarePlatform for dyn Platform + '_ {
+    fn cloudflare(&self) -> Option<&worker::Env> {
+        self.as_any()?.downcast_ref::<WorkerPlatform>().map(|p| &p.env)
+    }
+    fn cloudflare_ctx(&self) -> Option<&worker::Context> {
+        self.as_any()?.downcast_ref::<WorkerPlatform>().map(|p| p.ctx.as_ref())
+    }
+    fn cloudflare_cf(&self) -> Option<&worker::Cf> {
+        self.as_any()?.downcast_ref::<WorkerPlatform>().and_then(|p| p.cf.as_ref())
+    }
 }
 
 impl Platform for WorkerPlatform {
@@ -63,6 +96,31 @@ impl Platform for WorkerPlatform {
     }
     fn client_address(&self) -> Option<String> {
         self.client.clone()
+    }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+    fn bindings(&self) -> Option<&dyn fyrqo::platform::Bindings> {
+        Some(self)
+    }
+}
+
+fn binding_error(name: &str, kind: &str, e: impl std::fmt::Display) -> fyrqo::Error {
+    fyrqo::other(format!("binding {name} ({kind}): {e}"))
+}
+
+impl fyrqo::platform::Bindings for WorkerPlatform {
+    fn kv(&self, name: &str) -> fyrqo::Result<Arc<dyn RawKv>> {
+        Ok(Arc::new(RawWorkersKv(self.env.kv(name).map_err(|e| binding_error(name, "KV", e))?)))
+    }
+    fn d1(&self, name: &str) -> fyrqo::Result<Arc<dyn RawD1>> {
+        Ok(Arc::new(D1(self.env.d1(name).map_err(|e| binding_error(name, "D1", e))?)))
+    }
+    fn r2(&self, name: &str) -> fyrqo::Result<Arc<dyn RawR2>> {
+        Ok(Arc::new(R2(self.env.bucket(name).map_err(|e| binding_error(name, "R2", e))?)))
+    }
+    fn queue(&self, name: &str) -> fyrqo::Result<Arc<dyn RawQueue>> {
+        Ok(Arc::new(Queue(self.env.queue(name).map_err(|e| binding_error(name, "queue", e))?)))
     }
 }
 
@@ -147,9 +205,10 @@ pub async fn fetch(
         },
     };
     let client = request.headers().get("cf-connecting-ip").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let cf = request.extensions().get::<worker::Cf>().cloned();
     let (parts, body) = request.into_parts();
     let body = fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })));
-    let platform = Arc::new(WorkerPlatform { env, ctx: Rc::new(ctx), client });
+    let platform = Arc::new(WorkerPlatform { env, ctx: Rc::new(ctx), cf, client });
     app.fetch(http::Request::from_parts(parts, body), platform).await
 }
 
@@ -218,6 +277,120 @@ impl Database for D1 {
             let (changes, last) =
                 meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
             Ok(Value::object([("changes", Value::Number(changes)), ("lastInsertRowid", Value::Number(last))]))
+        })
+    }
+}
+
+/// `platform.env.KV`: string values, as Workers KV stores them.
+pub struct RawWorkersKv(pub worker::KvStore);
+
+impl RawKv for RawWorkersKv {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<String>>> {
+        Box::pin(async move { self.0.get(key).text().await.map_err(other) })
+    }
+    fn put<'a>(&'a self, key: &'a str, value: &'a str, ttl: Option<f64>) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move {
+            let mut put = self.0.put(key, value).map_err(other)?;
+            if let Some(t) = ttl {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let secs = (t.ceil() as u64).max(60);
+                put = put.expiration_ttl(secs);
+            }
+            put.execute().await.map_err(other)
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move { self.0.delete(key).await.map_err(other) })
+    }
+}
+
+fn d1_meta(meta: Option<worker::D1ResultMeta>) -> Value {
+    #[allow(clippy::cast_precision_loss)]
+    let (changes, last) = meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
+    Value::object([("changes", Value::Number(changes)), ("last_row_id", Value::Number(last))])
+}
+
+impl RawD1 for D1 {
+    fn all<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
+        Box::pin(async move {
+            let result = self.0.prepare(sql).bind(&bind(params)).map_err(other)?.all().await.map_err(other)?;
+            let rows: Vec<serde_json::Value> = result.results().map_err(other)?;
+            Ok(Value::object([
+                ("results", Value::array(rows.into_iter().map(Value::from).collect())),
+                ("success", Value::Bool(result.success())),
+                ("meta", d1_meta(result.meta().map_err(other)?)),
+            ]))
+        })
+    }
+    fn first<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
+        Box::pin(async move {
+            let stmt = self.0.prepare(sql).bind(&bind(params)).map_err(other)?;
+            let row: Option<serde_json::Value> = stmt.first(None).await.map_err(other)?;
+            Ok(row.map_or(Value::Null, Value::from))
+        })
+    }
+    fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
+        Box::pin(async move {
+            let result = self.0.prepare(sql).bind(&bind(params)).map_err(other)?.run().await.map_err(other)?;
+            Ok(Value::object([
+                ("success", Value::Bool(result.success())),
+                ("meta", d1_meta(result.meta().map_err(other)?)),
+            ]))
+        })
+    }
+}
+
+/// `platform.env.FILES`: an R2 bucket, text bodies.
+pub struct R2(pub worker::Bucket);
+
+impl RawR2 for R2 {
+    fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<String>>> {
+        Box::pin(async move {
+            let Some(object) = self.0.get(key).execute().await.map_err(other)? else { return Ok(None) };
+            match object.body() {
+                Some(body) => body.text().await.map(Some).map_err(other),
+                None => Ok(Some(String::new())),
+            }
+        })
+    }
+    fn put<'a>(&'a self, key: &'a str, body: &'a str, content_type: Option<&'a str>) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move {
+            let mut put = self.0.put(key, body.to_string());
+            if let Some(t) = content_type {
+                put = put.http_metadata(worker::HttpMetadata { content_type: Some(t.to_string()), ..Default::default() });
+            }
+            put.execute().await.map(|_| ()).map_err(other)
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move { self.0.delete(key).await.map_err(other) })
+    }
+    fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<Value>>> {
+        Box::pin(async move {
+            #[allow(clippy::cast_precision_loss)]
+            Ok(self.0.head(key).await.map_err(other)?.map(|o| {
+                Value::object([
+                    ("key", Value::str(o.key().as_str())),
+                    ("size", Value::Number(o.size() as f64)),
+                    ("etag", Value::str(o.etag().as_str())),
+                    ("httpEtag", Value::str(o.http_etag().as_str())),
+                ])
+            }))
+        })
+    }
+}
+
+/// `platform.env.JOBS`: a queue producer, JSON bodies.
+pub struct Queue(pub worker::Queue);
+
+impl RawQueue for Queue {
+    fn send<'a>(&'a self, body: &'a Value) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move { self.0.send(body.to_json_value()).await.map_err(other) })
+    }
+    fn send_batch<'a>(&'a self, bodies: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move {
+            let messages: Vec<serde_json::Value> = bodies.iter().map(Value::to_json_value).collect();
+            self.0.send_batch(messages).await.map(|_| ()).map_err(other)
         })
     }
 }

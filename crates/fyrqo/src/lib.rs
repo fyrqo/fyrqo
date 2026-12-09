@@ -38,6 +38,8 @@ pub use ctx::Ctx;
 pub use error::{Error, Result, error, not_found, other, redirect};
 /// `#[fyrqo::export]`: call this function from TypeScript (see `fyrqo-macros`).
 pub use fyrqo_macros::export;
+#[doc(hidden)]
+pub use fyrqo_macros::bindings as __bindings;
 pub use http::{self, Method, StatusCode};
 pub use js::Value;
 pub use options::{AppOptions, ClientManifest};

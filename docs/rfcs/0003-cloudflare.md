@@ -716,13 +716,26 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   `packages/data/test/data.test.ts` (both file drivers against one suite, paged listing, key checks, KV TTL floor)
   and `packages/server/test/cache.test.ts` (two handlers sharing pages through KV, `revalidatePath` via `keys()`).*
 
-- [ ] **10. Rust platform access and bindings.** `crates/fyrqo/src/platform.rs` (`as_any`, `bindings`, `Bindings`
+- [x] **10. Rust platform access and bindings.** `crates/fyrqo/src/platform.rs` (`as_any`, `bindings`, `Bindings`
   trait), `crates/fyrqo/src/ctx.rs` (`binding_kv/d1/r2/queue`), `crates/fyrqo-worker/src/lib.rs`
   (`CloudflarePlatform`, `Bindings` impl, keep ctx/cf), `crates/fyrqo-macros/src/lib.rs` (`bindings!`, `ctx`
   parameter in `#[fyrqo::export]`), `packages/cli/src/crates.ts` (hide `ctx` from `rust.d.ts`),
   `packages/adapters/cloudflare/src/rust-bindings.ts` (writes `.fyrqo/rust/bindings.rs`, `bindings.json`). Tests:
   `bindings.rs` snapshot for the all-bindings fixture; `cargo test -p fyrqo` for the trait defaults;
   `packages/cli/test/crates.test.ts` for the hidden `ctx` parameter.
+  *Done. `Platform::as_any` and `Platform::bindings` (defaulted to `None`), the object-safe `Bindings` trait with
+  `RawKv`/`RawD1`/`RawR2`/`RawQueue` in `crates/fyrqo/src/platform.rs`, `Ctx::binding_kv/d1/r2/queue` ("binding KV:
+  not available on this host" elsewhere). `fyrqo-worker`: `CloudflarePlatform` on `dyn Platform` (`cloudflare()`,
+  `cloudflare_ctx()`, `cloudflare_cf()`; `cf` now kept from the request's extensions), the raw impls, and the `queue`
+  feature. Deviation: the `ctx: &fyrqo::Ctx` parameter of an export is not passed by compiled TS (exports are called
+  through a JSON wrapper from helpers too, where no request is in scope); the wrapper fills it with
+  `Ctx::detached()`, a context on the current request's platform without request data. `bindings!()` lives in
+  `fyrqo-macros`, is re-exported as `fyrqo_worker::bindings!` and `include!`s the file it finds walking up from
+  `CARGO_MANIFEST_DIR` (resolved question 7). The generator is `packages/adapters/cloudflare/src/rust-bindings.ts`,
+  run by the adapter's `types` hook (sync and dev) and before the Rust Worker build; secret names come from the files
+  Wrangler would load and `secrets.required`. Verified: the generated file for the all-bindings fixture compiles
+  against workers-rs 0.9 on `wasm32-unknown-unknown`.*
+
 - [ ] **11. Rust entries and realtime DO.** `packages/cli/src/rust.ts` (`workerCrate`: scheduled/queue wrappers,
   `pub use` of DO classes, `FyrqoChannels`; shim re-exports and bundled `src/worker.ts`),
   `packages/cli/src/crates.ts` (scan `#[fyrqo::scheduled]`, `#[fyrqo::queue]`, `#[durable_object]`),

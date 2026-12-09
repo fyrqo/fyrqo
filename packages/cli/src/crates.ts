@@ -98,6 +98,9 @@ function splitTop(s: string): string[] {
   return out
 }
 
+/** `&Ctx` / `&fyrqo::Ctx`: the platform context an export may take first. */
+const CTX_PARAM = /^&\s*(?:'\w+\s+)?(?:(?:::)?fyrqo\s*::\s*)?Ctx$/
+
 const stripComments = (src: string): string =>
   src
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
@@ -130,7 +133,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
         if (rest[i] === ')') depth--
         i++
       }
-      const params = splitTop(rest.slice(start, i - 1)).map((p) => {
+      const all = splitTop(rest.slice(start, i - 1)).map((p) => {
         const at = p.indexOf(':')
         return {
           name: p
@@ -140,6 +143,8 @@ export function scanCrate(dir: string): CrateInfo | undefined {
           rust: p.slice(at + 1).trim(),
         }
       })
+      // A leading `ctx: &Ctx` is filled in by the macro, not passed from TypeScript.
+      const params = all[0] && CTX_PARAM.test(all[0].rust) ? all.slice(1) : all
       const tail = /^\s*(?:->\s*([^{]+?))?\s*(?:where\b[^{]*)?\{/.exec(rest.slice(i))
       const name = sig[2] as string
       exports.push({

@@ -163,6 +163,37 @@ impl Ctx {
         self.platform.env(name)
     }
 
+    fn host_bindings(&self, name: &str) -> Result<&dyn crate::platform::Bindings> {
+        self.platform.bindings().ok_or_else(|| crate::other(format!("binding {name}: not available on this host")))
+    }
+    /// `platform.env.NAME` as a Workers KV namespace.
+    pub fn binding_kv(&self, name: &str) -> Result<Arc<dyn crate::platform::RawKv>> {
+        self.host_bindings(name)?.kv(name)
+    }
+    /// `platform.env.NAME` as a D1 database.
+    pub fn binding_d1(&self, name: &str) -> Result<Arc<dyn crate::platform::RawD1>> {
+        self.host_bindings(name)?.d1(name)
+    }
+    /// `platform.env.NAME` as an R2 bucket.
+    pub fn binding_r2(&self, name: &str) -> Result<Arc<dyn crate::platform::RawR2>> {
+        self.host_bindings(name)?.r2(name)
+    }
+    /// `platform.env.NAME` as a queue producer.
+    pub fn binding_queue(&self, name: &str) -> Result<Arc<dyn crate::platform::RawQueue>> {
+        self.host_bindings(name)?.queue(name)
+    }
+
+    /// A context with no request, on the current platform (or a [`TestPlatform`] when there is
+    /// none): what a `#[fyrqo::export]` function's `ctx: &Ctx` parameter receives, so it can
+    /// reach `ctx.platform` and its bindings.
+    ///
+    /// [`TestPlatform`]: crate::TestPlatform
+    pub fn detached() -> Ctx {
+        let platform = crate::platform::current().unwrap_or_else(|| Arc::new(crate::TestPlatform::default()));
+        let (parts, ()) = http::Request::new(()).into_parts();
+        Ctx::new(parts, Url::new("http", "localhost", "/"), Body::default(), platform)
+    }
+
     /// The request body (once).
     pub async fn bytes(&self) -> Result<Bytes> {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();

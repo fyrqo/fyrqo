@@ -5,6 +5,11 @@
 //! Node-API addon (dev and the TS runtime), the Wasm build (edge) and compiled TS (the Rust
 //! runtime) all call. Arguments and results go through serde, so any `Deserialize` argument
 //! and `Serialize` result works. `async fn` and `Result<T, E: Display>` returns are supported.
+//! A first parameter `ctx: &fyrqo::Ctx` is not an argument: it receives
+//! [`Ctx::detached()`](../fyrqo/struct.Ctx.html), the current platform and its bindings.
+//!
+//! `fyrqo_worker::bindings!()` includes the typed Cloudflare bindings `fyrqo sync` writes to
+//! `.fyrqo/rust/bindings.rs`, so the app's own crate is never edited.
 
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
@@ -20,6 +25,16 @@ fn is_result(ret: &ReturnType) -> bool {
     }
 }
 
+/// `&Ctx` / `&fyrqo::Ctx`: the platform context parameter.
+fn is_ctx(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(r) => {
+            matches!(r.elem.as_ref(), Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Ctx"))
+        }
+        _ => false,
+    }
+}
+
 #[proc_macro_attribute]
 pub fn export(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let f = parse_macro_input!(item as ItemFn);
@@ -27,7 +42,14 @@ pub fn export(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let wrapper = format_ident!("__fyrqo_export_{}", name);
     let mut binds = Vec::new();
     let mut call_args = Vec::new();
-    for (i, input) in f.sig.inputs.iter().enumerate() {
+    // A leading `ctx: &Ctx` is filled in here; the JSON arguments are the rest.
+    let takes_ctx = f.sig.inputs.first().is_some_and(|a| matches!(a, FnArg::Typed(pt) if is_ctx(&pt.ty)));
+    if takes_ctx {
+        binds.push(quote! { let __ctx = ::fyrqo::Ctx::detached(); });
+        call_args.push(quote!(&__ctx));
+    }
+    for (i, input) in f.sig.inputs.iter().enumerate().skip(usize::from(takes_ctx)) {
+        let i = i - usize::from(takes_ctx);
         let FnArg::Typed(pt) = input else {
             return syn::Error::new_spanned(input, "#[fyrqo::export] functions take no `self`")
                 .to_compile_error()
@@ -74,4 +96,24 @@ pub fn export(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     };
     expanded.into()
+}
+
+/// `fyrqo_worker::bindings!();`: includes `.fyrqo/rust/bindings.rs` (written by `fyrqo sync` from
+/// the app's `wrangler.jsonc`), found by walking up from the crate being compiled.
+#[proc_macro]
+pub fn bindings(input: TokenStream) -> TokenStream {
+    if !input.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "bindings!() takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    let start = std::env::var("CARGO_MANIFEST_DIR").map(std::path::PathBuf::from).unwrap_or_default();
+    let found = start.ancestors().map(|d| d.join(".fyrqo").join("rust").join("bindings.rs")).find(|p| p.is_file());
+    match found.and_then(|p| p.to_str().map(str::to_string)) {
+        Some(path) => quote!(include!(#path);).into(),
+        None => quote!(::std::compile_error!(
+            "fyrqo_worker::bindings!: .fyrqo/rust/bindings.rs not found; run `fyrqo sync` (it is written from wrangler.jsonc)"
+        );)
+        .into(),
+    }
 }

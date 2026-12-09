@@ -18,4 +18,4 @@ bytes.workspace = true
 http.workspace = true
 futures-util.workspace = true
 serde_json.workspace = true
-worker = { version = "0.9", features = ["http", "d1"] }
+worker = { version = "0.9", features = ["http", "d1", "queue"] }

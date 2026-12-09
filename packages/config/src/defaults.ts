@@ -26,7 +26,7 @@ export const RUST_GEN_DIR = '.fyrqo/rust'
 export const RUST_DOCKER_IMAGE = 'gcr.io/distroless/cc-debian12'
 /** The `worker` crate (workers-rs) the Cloudflare Rust Worker is built with, and its features. */
 export const RUST_WORKER_CRATE = '0.9'
-export const RUST_WORKER_FEATURES = ['http', 'd1']
+export const RUST_WORKER_FEATURES = ['http', 'd1', 'queue']
 
 // Cloudflare (@fyrqo/adapter-cloudflare; RFC 0003)
 /** `workers` (Workers with static assets) or `pages`. */
