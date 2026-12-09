@@ -91,6 +91,63 @@ test('island hydrates and reacts, replaying an early click', async () => {
   await page.close()
 })
 
+test('an island hydrates its server HTML: nothing is rebuilt, entrances play once', async () => {
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await page.addInitScript(() => {
+    const w = window as unknown as { removed: string[]; entrances: number; first?: Element | null }
+    w.removed = []
+    w.entrances = 0
+    // From the first byte of the page: every node removed from inside an island.
+    new MutationObserver((records) => {
+      for (const r of records) {
+        const at = r.target as Element
+        if (at.closest?.('fyrqo-island') || at.parentElement?.closest('fyrqo-island'))
+          for (const n of r.removedNodes) w.removed.push(n.nodeName)
+      }
+    }).observe(document, { childList: true, subtree: true })
+    addEventListener(
+      'transitionrun',
+      (e) => {
+        const t = e as TransitionEvent
+        if ((t.target as Element).matches('.double') && t.propertyName === 'opacity') w.entrances++
+      },
+      true,
+    )
+    addEventListener('DOMContentLoaded', () => {
+      w.first = document.querySelector('fyrqo-island .double')
+    })
+  })
+  await page.goto(`${origin}/counter`)
+  // Wait until the island is live (the chunk has run), then use it.
+  await page.waitForFunction(() =>
+    performance.getEntriesByType('resource').some((e) => e.name.includes('Counter')),
+  )
+  await page.click('button[aria-label="Increment"]')
+  await page.waitForFunction(
+    () => document.querySelector('fyrqo-island output')?.textContent?.trim() === '4',
+  )
+  await page.waitForTimeout(800)
+  const result = await page.evaluate(() => {
+    const w = window as unknown as { removed: string[]; entrances: number; first?: Element | null }
+    const p = document.querySelector('fyrqo-island .double')
+    return {
+      removed: w.removed,
+      entrances: w.entrances,
+      same: !!p && p === w.first,
+      text: p?.textContent,
+    }
+  })
+  expect(result.removed).toEqual([])
+  expect(result.same).toBe(true)
+  expect(result.text).toBe('Double: 8')
+  // The @starting-style entrance ran at most once (a re-render would run it again).
+  expect(result.entrances).toBeLessThanOrEqual(1)
+  expect(errors).toEqual([])
+  await page.close()
+})
+
 test('crashes render the +error page inside the layout, without leaking details', async () => {
   const res = await fetch(`${origin}/errors/crash`, { headers: { accept: 'text/html' } })
   expect(res.status).toBe(500)

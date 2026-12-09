@@ -32,7 +32,16 @@ test('expressions use JS semantics', () => {
   )
   expect(code).toContain('fyrqo::js::add(&')
   expect(code).toContain('.is_nullish()')
-  expect(code).toContain('fyrqo::html::esc_into(&mut __h,')
+  // Dynamic children: marked inside islands, where the browser hydrates them.
+  expect(code).toContain('r.hole(&mut __h,')
+})
+
+test('raw text elements hold no hydration markers', () => {
+  const code = emit(
+    'export default function T(props: { v: string }) { return <div><textarea>{props.v}</textarea></div> }',
+  )
+  expect(code).toContain('fyrqo::html::esc_into(&mut __h, &v_props')
+  expect(code).not.toContain('r.hole(')
 })
 
 test('array callbacks become loops', () => {

@@ -1,4 +1,4 @@
-import { createRoot, effect, isSignal, untrack } from '@fyrqo/core'
+import { createRoot, effect, getOwner, isSignal, runWithOwner, untrack } from '@fyrqo/core'
 
 type Value = unknown
 
@@ -13,17 +13,96 @@ function read(value: Value): Value {
 
 const reactive = (value: Value): boolean => typeof value === 'function' || isSignal(value)
 
-/** Creates a cloner for a static HTML template. Parsing happens once, on first use. */
-export function template(html: string, svg = false): () => Node {
+/*
+ * Hydration. Inside an island the server wraps every dynamic child in `<!--[-->…<!--]-->`. While
+ * an island hydrates, `cursor` is set: templates then adopt the server's nodes instead of cloning,
+ * and each `insert` claims the nodes of its region in order (like Solid's and Svelte's claiming).
+ * A template's nodes are claimed when they are inserted, not when the JSX runs, because JSX is a
+ * value that may be created before (or without) its place: until then it is a function that
+ * claims them, run in the owner the JSX was created in.
+ */
+
+/** The region being claimed: the next server node and the node the region ends before. */
+let cursor: { next: Node | null; stop: Node | null } | null = null
+/** Set when the server HTML did not match, even if an error boundary caught the error. */
+let failed = false
+
+function mismatch(): never {
+  failed = true
+  throw new Error('hydration mismatch')
+}
+
+const isMark = (n: Node | null, data: string): boolean =>
+  n?.nodeType === 8 && (n as Comment).data === data
+
+/** Steps from a region's `<!--[-->` to its `<!--]-->`; other nodes are returned as they are. */
+function skip(n: Node | null): Node | null {
+  if (isMark(n, '[')) while (n && !isMark(n, ']')) n = n.nextSibling
+  return n
+}
+
+/** Whether server node `s` has the static structure of template node `t` (regions skipped). */
+function same(t: Node, s: Node | null): boolean {
+  if (s?.nodeType !== t.nodeType || (t as Element).localName !== (s as Element).localName)
+    return false
+  let tc = t.firstChild
+  // No children in the template: a sole dynamic child, or `innerHTML`.
+  if (!tc) return true
+  let sc: Node | null = s.firstChild
+  for (; tc; tc = tc.nextSibling, sc = (sc as Node).nextSibling) {
+    sc = skip(sc)
+    if (!same(tc, sc)) return false
+  }
+  // A dynamic last child has no `<!>` in the template: only its region may follow.
+  return !sc || (isMark(sc, '[') && !skip(sc)?.nextSibling)
+}
+
+/**
+ * The node at a template child-index `path` below `node`. In server HTML a dynamic child's region
+ * counts as one node, its `<!--]-->`, which stands where the template has its `<!>`.
+ */
+export function n(node: Node, ...path: number[]): Node {
+  for (let i of path) {
+    let c = skip(node.firstChild)
+    while (c && i--) c = skip(c.nextSibling)
+    node = c ?? mismatch()
+  }
+  return node
+}
+
+/**
+ * Creates a template from static HTML, parsed once on first use. Calling it returns a copy, after
+ * running `bind` on it; while an island hydrates, the matching server nodes instead.
+ */
+export function template(html: string, svg = false): (bind?: (el: Node) => void) => Node {
   let node: Node | null = null
-  return () => {
+  return (bind) => {
     if (!node) {
       const t = document.createElement('template')
       t.innerHTML = svg ? `<svg>${html}</svg>` : html
       const first = t.content.firstChild as Node
       node = svg ? (first.firstChild as Node) : first
     }
-    return node.cloneNode(true)
+    const source = node
+    const make = (): Node => {
+      const c = cursor
+      let el: Node
+      if (c) {
+        // The stop is a `<!--]-->` (or the end), which `same` never matches.
+        if (!same(source, c.next)) mismatch()
+        el = c.next as Node
+        c.next = el.nextSibling
+      } else el = source.cloneNode(true)
+      bind?.(el)
+      return el
+    }
+    if (!cursor) return make()
+    const owner = getOwner()
+    let el: Node | undefined
+    return (() => {
+      el ??= runWithOwner(owner, () => untrack(make))
+      return el
+    }) as unknown as Node
   }
 }
 
@@ -48,13 +127,17 @@ function toNodes(value: Value, out: Node[], prev: Node[]): void {
     return
   }
   const text = String(value)
-  const reuse = prev[out.length]
-  if (reuse && reuse.nodeType === 3 && !out.includes(reuse)) {
-    if ((reuse as Text).data !== text) (reuse as Text).data = text
-    out.push(reuse)
-  } else {
-    out.push(document.createTextNode(text))
-  }
+  const c = cursor
+  // Claiming: the server's text node, split where it merged adjacent texts, patched if it differs.
+  let t = (c ? text && c.next !== c.stop && c.next : prev[out.length]) as Text | null
+  if (t?.nodeType === 3 && !out.includes(t)) {
+    if (c) {
+      if (t.data !== text && t.data.startsWith(text)) t.splitText(text.length)
+      c.next = t.nextSibling
+    }
+    if (t.data !== text) t.data = text
+  } else t = document.createTextNode(text)
+  out.push(t)
 }
 
 function reconcile(parent: Node, value: Value, current: Node[], marker: Node | null): Node[] {
@@ -73,14 +156,34 @@ function reconcile(parent: Node, value: Value, current: Node[], marker: Node | n
 
 /** Inserts `value` into `parent` before `marker`, updating it when its signals change. */
 export function insert(parent: Node, value: Value, marker: Node | null = null): void {
-  if (reactive(value) || Array.isArray(value)) {
-    let current: Node[] = []
-    effect(() => {
-      current = reconcile(parent, value, current, marker)
-    })
-  } else {
-    reconcile(parent, value, [], marker)
+  let current: Node[] = []
+  // Hydrating: claim the server nodes of this child's region on the first run. The region ends
+  // at `marker` (or a trailing `<!--]-->`, which then stays the marker) and starts after its
+  // `<!--[-->`; without either, it is all of `parent` (an island's root).
+  let claim: { next: Node | null; stop: Node | null } | null = null
+  if (cursor) {
+    const last = parent.lastChild
+    marker ??= isMark(last, ']') ? last : null
+    claim = { next: parent.firstChild, stop: marker }
+    if (marker) {
+      let open = marker.previousSibling
+      while (open && !isMark(open, '[')) open = open.previousSibling
+      claim.next = (open ?? mismatch()).nextSibling
+    }
   }
+  const run = (): void => {
+    const outer = cursor
+    cursor = claim
+    try {
+      current = reconcile(parent, value, current, marker)
+      if (claim && claim.next !== marker) mismatch()
+    } finally {
+      cursor = outer
+      claim = null
+    }
+  }
+  if (reactive(value) || Array.isArray(value)) effect(run)
+  else run()
 }
 
 function classValue(v: Value): string | null | undefined {
@@ -103,7 +206,11 @@ function setAttr(el: Element, name: string, v: Value): void {
   // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
   if (typeof v === 'boolean' && name.startsWith('aria-')) v = String(v)
   if (v == null || v === false) el.removeAttribute(name)
-  else el.setAttribute(name, v === true ? '' : String(v))
+  else {
+    // Unchanged values are not written again (hydration sets every binding once).
+    const s = v === true ? '' : String(v)
+    if (el.getAttribute(name) !== s) el.setAttribute(name, s)
+  }
 }
 
 /** Binds an attribute. Functions and signals update it reactively. */
@@ -114,7 +221,13 @@ export function attr(el: Element, name: string, value: Value): void {
 
 /** Binds a DOM property such as `value` or `checked`. */
 export function prop(el: Element, name: string, value: Value): void {
+  // While hydrating, `innerHTML` is already what the server rendered.
+  let keep = !!cursor && name === 'innerHTML'
   const set = (v: Value): void => {
+    if (keep) {
+      keep = false
+      return
+    }
     const target = el as unknown as Record<string, unknown>
     if (target[name] !== v) target[name] = name === 'value' && v == null ? '' : v
   }
@@ -211,17 +324,42 @@ export function delegate(events: string[]): void {
 
 /** Renders `fn()` into `container`, replacing its content. Returns a disposer. */
 export function render(fn: () => Value, container: Element): () => void {
+  return mount(fn, container, false)
+}
+
+/**
+ * Hydrates `container`: adopts the server-rendered DOM inside it as the output of `fn()`, binding
+ * events and effects to the existing nodes. If the DOM does not match, dispatches `fyrqo:mismatch`
+ * on `container` and renders `fn()` from scratch instead. Returns a disposer.
+ */
+export function hydrate(fn: () => Value, container: Element): () => void {
+  try {
+    return mount(fn, container, true)
+  } catch (error) {
+    container.dispatchEvent(new CustomEvent('fyrqo:mismatch', { bubbles: true, detail: error }))
+    return render(fn, container)
+  }
+}
+
+function mount(fn: () => Value, container: Element, claim: boolean): () => void {
   return createRoot((dispose) => {
     // Keep the server HTML if rendering fails, so the page stays usable.
     const before = [...container.childNodes]
+    const outer = cursor
+    // Any cursor makes JSX wait to be claimed; the root `insert` claims the whole container.
+    cursor = claim ? { next: null, stop: null } : null
+    failed = false
     try {
       const view = untrack(fn)
-      container.textContent = ''
+      if (!claim) container.textContent = ''
       insert(container, view)
+      if (failed) mismatch()
     } catch (e) {
       dispose()
       container.replaceChildren(...before)
       throw e
+    } finally {
+      cursor = outer
     }
     return () => {
       dispose()

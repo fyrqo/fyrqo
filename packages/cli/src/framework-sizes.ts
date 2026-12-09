@@ -17,8 +17,9 @@ import { brotliCompressSync, gzipSync } from 'node:zlib'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
-  // 3.1 KB since custom elements take objects as properties (0.1.3).
-  runtime: 3.1 * 1024,
+  // 3.1 KB since custom elements take objects as properties (0.1.3); 3.6 KB since islands hydrate
+  // (adopt the server HTML) instead of rendering again (0.3.1): +0.5 KB.
+  runtime: 3.6 * 1024,
   loader: 1 * 1024,
   store: 1.75 * 1024,
   'store-full': 2 * 1024,

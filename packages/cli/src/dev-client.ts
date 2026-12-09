@@ -52,6 +52,14 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     const [message, stack] = describe((e as CustomEvent).detail)
     show(`Island <${island.e}> failed to load`, message, `${island.c ?? ''}\n\n${stack}`)
   })
+  // An island whose server HTML did not match was rendered from scratch: worth knowing, not an error.
+  addEventListener('fyrqo:mismatch', (e) => {
+    const island = (e.target as HTMLElement).dataset
+    console.warn(
+      `[fyrqo] island <${island.e}> did not match its server HTML, so it was rendered again (its entrance animations replay, focus and scroll inside reset). Make the server and browser render the same structure.`,
+      (e as CustomEvent).detail,
+    )
+  })
   if (initial) show('Build error', initial)
   // Reloads keep your place: the client router turns off the browser's own scroll restoration.
   const KEY = 'fyrqo:dev-scroll'

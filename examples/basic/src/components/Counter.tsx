@@ -12,7 +12,7 @@ export function Counter(props: { start?: number }) {
       <button type="button" onClick={() => count.value++} aria-label="Increment">
         +
       </button>
-      <p>Double: {double.value}</p>
+      <p class="double">Double: {double.value}</p>
     </div>
   )
 }

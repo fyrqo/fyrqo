@@ -1,7 +1,7 @@
 //! Server rendering: what compiled TSX calls. Mirrors `@fyrqo/server/runtime` — escaping,
 //! islands, `<Suspense>` streaming — so the HTML is identical to the TypeScript runtime's.
 
-use crate::html::{esc, escape};
+use crate::html::{esc, esc_into, escape};
 use crate::js::Value;
 use crate::options::ClientManifest;
 use crate::{BoxFuture, Error, Result};
@@ -77,6 +77,18 @@ impl Render {
         };
         let fb = fallback(self.clone()).await?;
         Ok(Value::html(format!("<fyrqo-suspense id=\"fq{id}\">{}</fyrqo-suspense>", esc(&fb))))
+    }
+
+    /// Writes a dynamic child of an element (`hole` in the TS runtime). Inside an island it goes
+    /// between `<!--[-->` and `<!--]-->`, so the browser can adopt it when hydrating.
+    pub fn hole(&self, out: &mut String, v: &Value) {
+        if self.island_depth > 0 {
+            out.push_str("<!--[-->");
+            esc_into(out, v);
+            out.push_str("<!--]-->");
+        } else {
+            esc_into(out, v);
+        }
     }
 
     /// Waits for a deferred value (`<Await value={data.x}>`); plain values pass through.

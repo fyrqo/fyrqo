@@ -5,6 +5,7 @@ import { createHandler, defer } from '../src/index.ts'
 import {
   c,
   esc,
+  hole,
   island,
   type RenderContext,
   RenderTimeoutError,
@@ -118,6 +119,46 @@ describe('renderToStream', () => {
       '<p>post</p><fyrqo-island data-c="/_fyrqo/like.js" data-e="Like" data-p="{&quot;n&quot;:7}"><button>7</button></fyrqo-island>',
     )
     expect(ctx.islands.map((i) => i.url)).toEqual(['/_fyrqo/like.js'])
+  })
+
+  test('dynamic children are marked for hydration inside islands only, streamed regions too', async () => {
+    const Cell = (p: { v: unknown }) => html(`<td>${hole(p.v)}</td>`)
+    const Live = island('/live.tsx', 'Live', (p: { v: string }) =>
+      join(
+        c(Cell, { v: p.v }),
+        Suspense({
+          fallback: html('<i>…</i>') as never,
+          get children() {
+            return Await({
+              value: later('late', 10),
+              children: (v) => c(Cell, { v }) as never,
+            })
+          },
+        }),
+      ),
+    )
+    const ctx: RenderContext = { resolveIsland: () => '/_fyrqo/live.js', islands: [], dev: false }
+    const stream = await renderToStream(
+      () => join(c(Cell, { v: 'out' }), c(Live, { v: 'in' })),
+      ctx,
+    )
+    expect(stream.shell).toBe(
+      '<td>out</td><fyrqo-island data-c="/_fyrqo/live.js" data-e="Live" data-p="{&quot;v&quot;:&quot;in&quot;}"><td><!--[-->in<!--]--></td><fyrqo-suspense id="fq1"><i>…</i></fyrqo-suspense></fyrqo-island>',
+    )
+    // A region that streams later is still inside the island.
+    expect(await collect(stream.chunks)).toEqual([
+      '<template data-fq="1"><td><!--[-->late<!--]--></td></template><fyrqo-swap></fyrqo-swap>',
+    ])
+  })
+
+  test("a client-only page's fallback holds no hydration markers: it is rendered over", () => {
+    const Page = island('/page.tsx', 'Page', () => html('never on the server'))
+    const ctx: RenderContext = { resolveIsland: () => '/_fyrqo/page.js', islands: [], dev: false }
+    const out = renderToString(
+      () => c(Page, { 'client:only': () => html(`<p>${hole('Loading')}</p>`) } as never),
+      ctx,
+    )
+    expect(out).toContain('data-u><p>Loading</p></fyrqo-island>')
   })
 
   test('renderToStringAsync waits for Suspense regions too: complete HTML for prerendering', async () => {

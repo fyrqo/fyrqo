@@ -114,7 +114,23 @@ describe('dom mode', () => {
       export const Plain = () => <i />`)
     expect(islands).toEqual(['Counter', 'Hidden'])
     expect(code).toContain('export { Counter as __fi_Counter, Hidden as __fi_Hidden }')
-    expect(code).toContain('export { render as __fr } from "@fyrqo/dom"')
+    expect(code).toContain('export { hydrate as __fh, render as __fr } from "@fyrqo/dom"')
+  })
+
+  test('binds inside the template call, so hydration can run the bindings on server nodes', () => {
+    const { code } = dom(
+      'export const A = (p) => <ul><li>a</li><li onClick={p.go}>{p.x} b</li>{p.rest}</ul>',
+    )
+    expect(code).toContain('_$template("<ul><li>a</li><li><!> b</li></ul>")')
+    // Child nodes are found by `n` (which steps over server regions), never by childNodes.
+    expect(code).toContain(
+      'export const A = (p) => _tmpl$0((_el$0) => { const _el$0_0 = _$n(_el$0, 1); const _el$0_1 = _$n(_el$0, 1, 0);',
+    )
+    expect(code).toContain('_el$0_0.$$click = p.go')
+    expect(code).toContain('_$insert(_el$0_0, () => p.x, _el$0_1)')
+    expect(code).toContain('_$insert(_el$0, () => p.rest) })')
+    expect(code).not.toContain('childNodes')
+    expect(code).not.toContain('return _el$0')
   })
 })
 
@@ -124,9 +140,18 @@ describe('ssr mode', () => {
       'export const A = (p) => <p class="x" title={p.t} onClick={p.go}>Hi {p.name}<br /></p>',
     )
     expect(code).toContain(
-      '_$ssr(["<p class=\\"x\\"",">Hi ","<br></p>"], _$ssrAttr("title", p.t), _$esc(() => p.name))',
+      '_$ssr(["<p class=\\"x\\"",">Hi ","<br></p>"], _$ssrAttr("title", p.t), _$hole(() => p.name))',
     )
     expect(code).not.toContain('onClick')
+  })
+
+  test('marks dynamic children for hydration, except in raw text elements', () => {
+    const { code } = ssr(
+      'export const A = (p) => <div>{p.a}<Card />{p.b}<title>{p.t}</title><textarea>{p.v}</textarea></div>',
+    )
+    expect(code).toContain('_$hole(() => p.a), _$hole(_$c(Card, {})), _$hole(() => p.b)')
+    expect(code).toContain('_$esc(() => p.t)')
+    expect(code).toContain('_$esc(() => p.v)')
   })
 
   test('handles innerHTML, spread and self-closing elements', () => {

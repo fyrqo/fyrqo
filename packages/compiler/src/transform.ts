@@ -18,6 +18,7 @@ import {
   decodeEntities,
   escapeAttr,
   escapeText,
+  RAW_TEXT_ELEMENTS,
   SVG_ELEMENTS,
   VOID_ELEMENTS,
 } from './html.ts'
@@ -27,7 +28,7 @@ import { stripServerExports } from './server-exports.ts'
 export type CompileMode = 'dom' | 'ssr'
 
 export interface CompileOptions {
-  /** `dom` emits client code (template cloning + bindings); `ssr` emits string rendering. */
+  /** `dom` emits client code (templates + bindings, which also hydrate); `ssr` emits string rendering. */
   mode: CompileMode
   /** Stable module id used for island lookup, usually the path relative to the project root. */
   id?: string
@@ -390,11 +391,13 @@ class Transformer {
     this.hoisted.push(
       `const ${tmpl} = ${this.helper('template')}(${JSON.stringify(html)}${svgRoot ? ', true' : ''})`,
     )
+    // `n` walks the template's child indexes; in server HTML it steps over dynamic regions.
     const decls = refs.map(
-      (r) => `const ${r.name} = ${root}${r.path.map((i) => `.childNodes[${i}]`).join('')}`,
+      (r) => `const ${r.name} = ${this.helper('n')}(${root}, ${r.path.join(', ')})`,
     )
     if (decls.length === 0 && ops.length === 0) return `${tmpl}()`
-    return `(() => { const ${root} = ${tmpl}(); ${[...decls, ...ops].join('; ')}; return ${root} })()`
+    // The template runs the bindings on its copy, or on the server's nodes while hydrating.
+    return `${tmpl}((${root}) => { ${[...decls, ...ops].join('; ')} })`
   }
 
   domAttr(attr: JSXAttributeItem, el: () => string, ops: string[]): string {
@@ -502,11 +505,14 @@ class Transformer {
       if (raw !== undefined) {
         value(raw)
       } else {
+        // Dynamic children are marked inside islands (`hole`), where the browser adopts them;
+        // raw text elements can't hold the markers.
+        const hole = RAW_TEXT_ELEMENTS.has(tag) ? 'esc' : 'hole'
         for (const kid of meaningfulChildren(el.children)) {
           if (kid.kind === 'text')
             push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
           else if (kid.kind === 'element') build(kid.node as JSXElement)
-          else value(`${this.helper('esc')}(${this.childValue(kid)})`)
+          else value(`${this.helper(hole)}(${this.childValue(kid)})`)
         }
       }
       push(`</${tag}>`)
@@ -595,7 +601,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   if (islands.length > 0 && options.mode === 'dom') {
     const domRuntime = options.domRuntime ?? '@fyrqo/dom'
     s.append(
-      `\nexport { ${islands.map((i) => `${i.name} as __fi_${i.name}`).join(', ')} }\nexport { render as __fr } from ${JSON.stringify(domRuntime)}\n`,
+      `\nexport { ${islands.map((i) => `${i.name} as __fi_${i.name}`).join(', ')} }\nexport { hydrate as __fh, render as __fr } from ${JSON.stringify(domRuntime)}\n`,
     )
   }
 

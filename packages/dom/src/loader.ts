@@ -3,12 +3,18 @@
  *
  * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
  * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
- * `interaction`. Intent (pointer over, focus, touch) starts loading early. Events that arrive
- * before the island is live are captured and replayed on the rendered element afterwards.
+ * `interaction`. Intent (pointer over, focus, touch) starts loading early. The island then adopts
+ * its server HTML (hydration). Events that arrive before the island is live are captured and
+ * replayed on the same element afterwards.
  */
 
+type Mount = (fn: () => unknown, el: Element) => () => void
+
 interface IslandModule {
-  __fr: (fn: () => unknown, el: Element) => () => void
+  /** Adopts the server HTML (falling back to a render if it does not match). */
+  __fh: Mount
+  /** Renders from scratch: client-only pages, whose server HTML is only a fallback. */
+  __fr: Mount
   [exportName: string]: unknown
 }
 
@@ -29,11 +35,12 @@ function hydrate(island: HTMLElement): Promise<void> {
     p = import(c as string).then((mod: IslandModule) => {
       const component = mod[`__fi_${e}`] as (props: unknown) => unknown
       const parsed: Record<string, unknown> = JSON.parse(props || '{}')
-      // A client-only page (`ssr = false`) gets the page URL as a real URL.
-      if (island.hasAttribute('data-u')) parsed.url = new URL(location.href)
+      // A client-only page (`ssr = false`) gets the page URL as a real URL, and renders.
+      const only = island.hasAttribute('data-u')
+      if (only) parsed.url = new URL(location.href)
       disposers.set(
         island,
-        mod.__fr(() => component(parsed), island),
+        (only ? mod.__fr : mod.__fh)(() => component(parsed), island),
       )
       live.add(island)
     })

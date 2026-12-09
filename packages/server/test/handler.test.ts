@@ -94,7 +94,7 @@ describe('handler', () => {
       )
     ).text()
     expect(html).toContain(
-      '<fyrqo-island data-c="/_fyrqo/counter-abc.js" data-e="Counter" data-p="{&quot;start&quot;:5}" data-s="idle"><button>5</button></fyrqo-island>',
+      '<fyrqo-island data-c="/_fyrqo/counter-abc.js" data-e="Counter" data-p="{&quot;start&quot;:5}" data-s="idle"><button><!--[-->5<!--]--></button></fyrqo-island>',
     )
     expect(html).toContain('<script type="module">LOADER()</script>')
     expect(html).toContain('fyrqo-island{display:contents}')
@@ -120,7 +120,7 @@ describe('handler', () => {
       })(get('/'))
     ).text()
     expect(html).toMatch(
-      /<fyrqo-island [^>]*data-s="load"[^>]*><button>3<\/button><\/fyrqo-island>/,
+      /<fyrqo-island [^>]*data-s="load"[^>]*><button><!--\[-->3<!--\]--><\/button><\/fyrqo-island>/,
     )
     expect(html).not.toContain('client:load')
   })
