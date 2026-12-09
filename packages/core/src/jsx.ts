@@ -157,6 +157,44 @@ export interface HTMLAttributes extends EventAttributes {
   poster?: string | undefined
   innerHTML?: string | undefined
   textContent?: Value<string | number | undefined>
+  // Element-specific attributes the list above did not have.
+  /** `<input type="checkbox" switch>`: drawn as a switch. */
+  switch?: boolean | undefined
+  /** An `<input>`'s `<datalist>`. */
+  list?: string | undefined
+  accept?: string | undefined
+  capture?: 'user' | 'environment' | boolean | undefined
+  dirname?: string | undefined
+  formaction?: string | undefined
+  formmethod?: string | undefined
+  formnovalidate?: boolean | undefined
+  formtarget?: string | undefined
+  novalidate?: boolean | undefined
+  label?: string | undefined
+  scope?: 'row' | 'col' | 'rowgroup' | 'colgroup' | undefined
+  headers?: string | undefined
+  abbr?: string | undefined
+  span?: number | undefined
+  cols?: number | undefined
+  rows?: number | string | undefined
+  wrap?: 'hard' | 'soft' | 'off' | undefined
+  start?: number | undefined
+  reversed?: boolean | undefined
+  low?: number | undefined
+  high?: number | undefined
+  optimum?: number | undefined
+  cite?: string | undefined
+  kind?: string | undefined
+  srclang?: string | undefined
+  default?: boolean | undefined
+  sandbox?: string | undefined
+  allow?: string | undefined
+  allowfullscreen?: boolean | undefined
+  referrerpolicy?: string | undefined
+  ping?: string | undefined
+  hreflang?: string | undefined
+  usemap?: string | undefined
+  shadowrootmode?: 'open' | 'closed' | undefined
 
   [attr: `data-${string}`]: unknown
   [attr: `aria-${string}`]: unknown
