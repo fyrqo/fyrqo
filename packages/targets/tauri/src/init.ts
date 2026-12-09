@@ -6,6 +6,10 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { deflateSync } from 'node:zlib'
+import pkg from '../package.json' with { type: 'json' }
+
+/** The crates are released in lockstep with this package: the same version, pinned exactly. */
+const CRATE_DEP = JSON.stringify(`=${pkg.version}`)
 
 export interface InitOptions {
   /** The app's root (where fyrqo.config.ts is). */
@@ -232,7 +236,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
-${rust ? `fyrqo = ${o.fyrqoDep ?? '"0.1"'}\nfyrqo-tauri = ${o.fyrqoTauriDep ?? '"0.1"'}\n${userDeps}` : ''}
+${rust ? `fyrqo = ${o.fyrqoDep ?? CRATE_DEP}\nfyrqo-tauri = ${o.fyrqoTauriDep ?? CRATE_DEP}\n${userDeps}` : ''}
 [workspace]
 `,
     'build.rs': 'fn main() {\n    tauri_build::build()\n}\n',
