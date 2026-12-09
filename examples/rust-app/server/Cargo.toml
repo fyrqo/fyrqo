@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-fyrqo = "0.2"
+fyrqo = "0.3"
 serde = { version = "1", features = ["derive"] }
 
 # Its own workspace: `fyrqo build` links it into the generated server crate.

@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/router",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Fyrqo file-based routing: route scanning, matching and route module types.",
   "keywords": [
     "fyrqo",
