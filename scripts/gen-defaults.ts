@@ -16,6 +16,10 @@ function rust(name: string, value: unknown): string {
     return Number.isInteger(value)
       ? `pub const ${name}: u64 = ${value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '_')};`
       : `pub const ${name}: f64 = ${value};`
+  if (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === 'number')) {
+    const int = value.every((v) => Number.isInteger(v))
+    return `pub const ${name}: &[${int ? 'u64' : 'f64'}] = &[${value.join(', ')}];`
+  }
   if (Array.isArray(value) && value.every((v) => typeof v === 'string')) {
     // Laid out as rustfmt does (max_width 120 in rustfmt.toml), so `cargo fmt --check` passes.
     const items = value.map((v) => JSON.stringify(v))

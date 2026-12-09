@@ -45,4 +45,12 @@ It routes channels over IPC and handles the **Android back button**: it goes bac
 
 ## Requirements
 
-Linux builds need WebKitGTK (`libwebkit2gtk-4.1-dev`), Android builds the Android SDK and NDK, iOS builds macOS with Xcode. Generate icons with `bunx @tauri-apps/cli icon icon.png`.
+Linux builds need WebKitGTK (`libwebkit2gtk-4.1-dev`), Android builds the Android SDK and NDK, iOS builds macOS with Xcode.
+
+## Icons
+
+Set `icon` in `fyrqo.config.ts` (an SVG, or a PNG of at least 512×512): `fyrqo tauri init` and every build
+write Tauri's icons from it, the desktop set in `src-tauri/icons` (PNGs, `icon.ico`, `icon.icns`) and, once
+`tauri android init` or `tauri ios init` has made the mobile projects, their launcher and App Store icons at the
+sizes those projects list. The same `icon` gives the web app its favicon and manifest icons: see
+[PWA & icons](/docs/pwa).

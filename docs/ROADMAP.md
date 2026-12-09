@@ -68,7 +68,6 @@ Fyrqo is a long-term project. Versions follow semver; until 1.0, minor versions 
 
 ## Phase 3: App targets (0.5–0.8)
 
-- **PWA**: manifest, offline-first service worker for hashed assets
 - **Browser extensions**: MV3 popup, options, side panel, content scripts and background, for Chrome, Edge, Firefox and Safari
 
 ## Phase 4: Ecosystem and 1.0

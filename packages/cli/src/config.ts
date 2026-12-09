@@ -10,6 +10,8 @@ import type { OpenApiOptions } from '@fyrqo/openapi'
 import type { ServeOptions } from '@fyrqo/serve'
 import type { AppOptions, CorsOptions } from '@fyrqo/server'
 import type { DepEquivalent } from './add.ts'
+import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
+import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import { configSpec } from './schema.ts'
 import type { TypeScriptOptions } from './sources.ts'
 
@@ -31,6 +33,8 @@ export interface AdapterContext {
   headers: Required<HeaderRule>[]
   /** Hashed build files: their URL prefix and `Cache-Control` (`server.static`). */
   immutable: { prefix: string; cacheControl: string }
+  /** With `icon` in the config: writes Tauri's icons into a Tauri project; returns the files. */
+  icons?: { tauri: (tauriDir: string) => Promise<string[]> }
   /** The resolved backend: which runtime and default mode this build targets. */
   backend?: { runtime: Runtime; mode: Mode }
   /**
@@ -136,6 +140,13 @@ export interface FyrqoConfig {
    * An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`.
    */
   headers?: HeadersConfig
+  /**
+   * The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch
+   * icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page.
+   */
+  icon?: string | IconConfig
+  /** Installable and offline: a web app manifest and a service worker. `true` for the defaults. */
+  pwa?: boolean | PwaConfig
   /** Security headers, including a Content Security Policy with the hashes of Fyrqo's inline scripts. */
   security?: SecurityConfig
   srcDir?: string
@@ -175,6 +186,8 @@ export interface ResolvedConfig {
   app: Omit<AppOptions, 'dev'>
   headers: HeadersConfig
   security: SecurityConfig
+  icon?: ResolvedIcon
+  pwa?: ResolvedPwa
   srcDir: string
   outDir: string
   publicDir: string
@@ -333,6 +346,14 @@ function resolveDataPaths(root: string, data: DataOptions): DataOptions {
 const expandHome = (p: string): string =>
   p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p
 
+/** `name` from the app's package.json, if any. */
+async function packageName(root: string): Promise<{ name?: string }> {
+  const pkg = (await Bun.file(join(root, 'package.json'))
+    .json()
+    .catch(() => ({}))) as { name?: unknown }
+  return typeof pkg.name === 'string' ? { name: pkg.name } : {}
+}
+
 export async function loadConfig(
   root: string,
   stage: Stage = 'production',
@@ -355,6 +376,13 @@ export async function loadConfig(
       '[fyrqo] `portable: false` apps run on the TS runtime only. Set `portable: true` (and fix what the check reports) to build for Rust.',
     )
   const cors = config.backend?.cors ?? false
+  const icon = resolveIcon(config.icon, root)
+  const pwa = config.pwa
+    ? resolvePwa(config.pwa, {
+        ...(config.app?.lang ? { lang: config.app.lang } : {}),
+        ...(await packageName(root)),
+      })
+    : undefined
   const app = config.navigation
     ? { ...config.app, navigation: config.navigation }
     : { ...config.app }
@@ -385,6 +413,8 @@ export async function loadConfig(
     },
     headers: config.headers ?? {},
     security: config.security ?? {},
+    ...(icon ? { icon } : {}),
+    ...(pwa ? { pwa } : {}),
     srcDir: join(root, config.srcDir ?? d.SRC_DIR),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),

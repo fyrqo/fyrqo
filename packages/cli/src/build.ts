@@ -24,6 +24,8 @@ import {
 } from './crates.ts'
 import { extractDataUrls, latinFonts } from './css-assets.ts'
 import { resolveHeaderRules } from './headers.ts'
+import { type ManifestIcon, webIcons } from './icons.ts'
+import { mergeHead, writePwa } from './pwa.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { assertSources } from './sources.ts'
 
@@ -108,6 +110,8 @@ export interface BuildResult {
   builtins: Builtin[]
   /** Response header rules (`security` and `headers`), as every host applies them. */
   headers: Required<HeaderRule>[]
+  /** The page `head`: the config's, plus the icon and PWA tags. */
+  head: string
 }
 
 const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
@@ -461,8 +465,23 @@ export async function build(
   }
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime.
   const api = await apiArtifacts(config, serverDir, outDir)
+  // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
+  let generated = ''
+  let manifestIcons: ManifestIcon[] = []
+  if (config.icon) {
+    const icons = await webIcons(
+      config.icon,
+      clientDir,
+      join(config.root, '.fyrqo', 'cache', 'icons'),
+    )
+    generated += icons.head
+    manifestIcons = icons.manifest
+  }
+  if (config.pwa) generated += writePwa(config.pwa, manifestIcons, clientDir, dev)
+  const head = mergeHead(config.app.head ?? '', generated)
   const baseOptions = {
     ...config.app,
+    ...(head ? { head } : {}),
     dev,
     ...(api.builtins.length > 0 ? { builtins: api.builtins } : {}),
   }
@@ -515,6 +534,7 @@ export default {
     cssBytes,
     builtins: api.builtins,
     headers,
+    head,
   }
 }
 

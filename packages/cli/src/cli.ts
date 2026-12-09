@@ -6,6 +6,7 @@ import { build, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
+import { tauriIcons } from './icons.ts'
 import { prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
 import {
@@ -125,11 +126,12 @@ export async function run(args: string[]): Promise<void> {
       fyrqoDep: fyrqoDep('fyrqo', local),
       fyrqoTauriDep: fyrqoDep('fyrqo-tauri', local),
     })
-    for (const f of written) console.log(`  + ${f}`)
+    if (config.icon) written.push(...(await tauriIcons(config.icon, join(root, 'src-tauri'), root)))
+    for (const f of [...new Set(written)]) console.log(`  + ${f}`)
     const configured = config.adapter?.name === '@fyrqo/target-tauri'
     console.log(`
 ${configured ? '' : "  Add the target to fyrqo.config.ts:  adapter: tauri()  (from '@fyrqo/target-tauri')\n"}  Then: bun run build, and bunx @tauri-apps/cli dev (or build; android init / ios init for mobile).
-  Icons (a placeholder was written): bunx @tauri-apps/cli icon path/to/icon.png`)
+${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a placeholder was written); every build updates them.\n"}`)
     return
   }
   if (command === 'preview') return preview(root, port, strict, overrides)
@@ -156,6 +158,7 @@ ${configured ? '' : "  Add the target to fyrqo.config.ts:  adapter: tauri()  (fr
       : adapter.name === '@fyrqo/adapter-static'
         ? []
         : await prerenderPages(result.serverEntry, result.clientDir, log)
+    const icon = config.icon
     await adapter.build({
       ...(native
         ? {
@@ -176,6 +179,7 @@ ${configured ? '' : "  Add the target to fyrqo.config.ts:  adapter: tauri()  (fr
         prefix: config.server.static?.immutablePrefix ?? ASSETS_PREFIX,
         cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
       },
+      ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
       backend: { runtime: config.backend.runtime, mode: config.backend.mode },
       log,
     })

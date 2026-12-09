@@ -186,3 +186,36 @@ export const REALTIME_HEARTBEAT = 25_000
 /** Largest accepted channel message, in bytes. */
 export const REALTIME_MAX_MESSAGE_BYTES = 65_536
 export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
+
+// App icons (`icon` in the config): every size is made from one source image
+/** Where the generated icons are served (`favicon.ico` stays at the root, where browsers look for it). */
+export const ICONS_PREFIX = '/icons/'
+/** The sizes inside `favicon.ico`. */
+export const FAVICON_SIZES = [16, 32, 48] as const
+/** `apple-touch-icon.png`: iOS home screens (opaque, on the icon background). */
+export const APPLE_TOUCH_ICON_SIZE = 180
+/** PNG icons listed in the web app manifest, each also as a maskable icon. */
+export const PWA_ICON_SIZES = [192, 512] as const
+/** Background behind transparent parts where an icon must be opaque (Apple, maskable). */
+export const ICON_BACKGROUND = '#ffffff'
+/** Space around a maskable icon, per side, as a share of its size: keeps it inside the safe zone (the middle 80%). */
+export const MASKABLE_PADDING = 0.1
+/** Space around the Apple touch icon, per side, as a share of its size. */
+export const APPLE_TOUCH_PADDING = 0
+/** Smallest PNG source accepted, in pixels per side (an SVG is drawn at every size). */
+export const ICON_MIN_SOURCE = 512
+/** Tauri desktop icons in `src-tauri/icons`: PNG sizes (`128x128@2x.png` is 256), and the sizes in `icon.ico` and `icon.icns`. */
+export const TAURI_ICON_SIZES = [32, 128, 256, 512] as const
+export const TAURI_ICO_SIZES = [16, 24, 32, 48, 64, 256] as const
+export const TAURI_ICNS_SIZES = [16, 32, 64, 128, 256, 512, 1024] as const
+
+// Progressive web app (`pwa` in the config)
+export const PWA_MANIFEST_PATH = '/manifest.webmanifest'
+export const PWA_DISPLAY = 'standalone'
+export const PWA_START_URL = '/'
+export const PWA_SCOPE = '/'
+/** Cache pages and build files in a service worker, so the app opens offline. */
+export const PWA_OFFLINE = true
+export const SERVICE_WORKER_PATH = '/sw.js'
+/** Name prefix of the service worker's caches: older ones with it are deleted when a new build activates. */
+export const SERVICE_WORKER_CACHE = 'fyrqo-'

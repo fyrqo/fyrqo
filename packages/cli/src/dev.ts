@@ -79,7 +79,7 @@ export async function dev(
         ...config.app,
         builtins: result.builtins,
         dev: true,
-        head: (config.app.head ?? '') + devClient(),
+        head: result.head + devClient(),
       }
       // The dev client is in `head`, so a CSP asked for in dev lists its hash too.
       devHeaders = await resolveHeaderRules(config, manifest as ClientManifest, devOptions, 'dev')
