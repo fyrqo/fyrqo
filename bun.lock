@@ -61,6 +61,14 @@
         "@fyrqo/adapter-utils": "workspace:*",
         "@fyrqo/config": "workspace:*",
       },
+      "peerDependencies": {
+        "@cloudflare/workers-types": "^5",
+        "wrangler": "^4",
+      },
+      "optionalPeers": [
+        "@cloudflare/workers-types",
+        "wrangler",
+      ],
     },
     "packages/adapters/deno": {
       "name": "@fyrqo/adapter-deno",

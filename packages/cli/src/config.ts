@@ -57,6 +57,26 @@ export interface Adapter {
   /** Runtimes this adapter can deploy. Default `['ts']`. */
   runtimes?: Runtime[]
   build: (ctx: AdapterContext) => Promise<void>
+  /** `fyrqo sync` and `fyrqo dev`: write the host's declarations into `.fyrqo/types` (Cloudflare: `Platform` from the bindings). */
+  types?: (ctx: AdapterToolContext) => Promise<void>
+  /** `fyrqo dev`: what the host would pass as `platform` (Cloudflare: local bindings). Kept across rebuilds. */
+  devPlatform?: (ctx: AdapterToolContext) => Promise<DevPlatform | undefined>
+}
+
+/** What `types` and `devPlatform` receive. */
+export interface AdapterToolContext {
+  root: string
+  log: (message: string) => void
+}
+
+/** A running dev platform (see `Adapter.devPlatform`). */
+export interface DevPlatform {
+  /** Merged into every dev request's `platform`. */
+  platform: Record<string, unknown>
+  /** Files whose change replaces it (and runs `types` again). */
+  files: string[]
+  /** Stops it; awaited on exit and when it is replaced. */
+  dispose: () => Promise<void>
 }
 
 export interface Budgets {

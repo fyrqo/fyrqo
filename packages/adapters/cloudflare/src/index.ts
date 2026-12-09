@@ -2,6 +2,7 @@ import { cpSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, bundle, staticPathRules, writeHeaders } from '@fyrqo/adapter-utils'
 import {
+  CLOUDFLARE_DEV_PERSIST,
   CLOUDFLARE_DIR,
   CLOUDFLARE_ROUTE_RULES_MAX,
   CLOUDFLARE_RUN_WORKER_FIRST,
@@ -16,6 +17,11 @@ import {
   workerFirstPatterns,
   workerName,
 } from './config.ts'
+import { type DevPlatformContext, type DevPlatformHandle, startDevPlatform } from './dev.ts'
+import { type TypesContext, writeCloudflareTypes } from './types.ts'
+
+export type { DevPlatformContext, DevPlatformHandle } from './dev.ts'
+export type { TypesContext } from './types.ts'
 
 export interface CloudflareAdapterOptions {
   /** `workers` (Workers with static assets, the default) or `pages` (Pages, advanced mode `_worker.js`). */
@@ -33,6 +39,11 @@ export interface CloudflareAdapterOptions {
    * A list: Cloudflare's own patterns. The app's `assets.run_worker_first` wins over this.
    */
   runWorkerFirst?: boolean | 'routes' | string[]
+  /** `fyrqo dev`: local bindings through Wrangler's `getPlatformProxy()`. */
+  dev?: {
+    /** Keep local KV, D1, R2… data in `.wrangler/state` (shared with `wrangler dev`), or in this folder. `false`: in memory. Default `true`. */
+    persist?: boolean | string
+  }
 }
 
 /** What `fyrqo build --runtime rust` adds to the adapter context. */
@@ -78,13 +89,15 @@ async function runWorkerFirst(
  * Workers: `dist/cloudflare/{wrangler.json, worker/, assets/}` plus `.wrangler/deploy/config.json`,
  * so `wrangler deploy` (and `wrangler dev`) from the project root use the build. Pages: one
  * directory with `_worker.js` and the static files, deployed with `wrangler pages deploy`.
- * Bindings reach loaders as `ctx.platform.env`.
+ * Bindings reach loaders as `ctx.platform.env`, typed by `fyrqo sync`.
  */
 export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   name: string
   serverTarget: 'browser'
   runtimes: ['ts', 'rust']
   build: (ctx: AdapterContext & RustContext) => Promise<void>
+  types: (ctx: TypesContext) => Promise<void>
+  devPlatform: (ctx: DevPlatformContext) => Promise<DevPlatformHandle | undefined>
 } {
   const env = (): string | undefined => options.env ?? (process.env.CLOUDFLARE_ENV || undefined)
   return {
@@ -172,5 +185,12 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       if (!app)
         ctx.log('  bindings: add a wrangler.jsonc (KV, D1, R2, vars…); Fyrqo fills in the rest')
     },
+    types: (ctx) => writeCloudflareTypes(ctx, { config: options.config, env: env() }),
+    devPlatform: (ctx) =>
+      startDevPlatform(ctx, {
+        config: options.config,
+        env: env(),
+        persist: options.dev?.persist ?? CLOUDFLARE_DEV_PERSIST,
+      }),
   }
 }

@@ -64,7 +64,7 @@ Keep your own `wrangler.jsonc` (or `wrangler.json`, `wrangler.toml`) at the proj
 ```
 
 ```bash
-bun add -d wrangler
+bun add -d wrangler @cloudflare/workers-types
 fyrqo build && wrangler deploy
 ```
 
@@ -80,6 +80,20 @@ fyrqo build && wrangler deploy
 
 **Environments.** `fyrqo build --cf-env staging` (or `CLOUDFLARE_ENV=staging`, or `cloudflareAdapter({ env: 'staging' })`) flattens `env.staging` the way Wrangler does: bindings and `vars` come from the environment only, keys like `compatibility_date` and `routes` are inherited, and the Worker is named `<name>-staging`.
 
+**Typed bindings.** `fyrqo sync` (and `fyrqo dev`) run `wrangler types` on your config and write `.fyrqo/types/cloudflare.d.ts`, so `platform` is typed everywhere: loaders, actions, endpoints, hooks and channel handlers (`conn.platform`).
+
+```ts
+export const loader = async ({ platform }: RequestContext) => {
+  const posts = await platform.env.DB.prepare('select * from posts').all() // D1Database
+  platform.ctx.waitUntil(platform.env.KV.put('seen', Date.now().toString()))
+  return posts.results
+}
+```
+
+Without wrangler installed, `platform.env` is a plain record and sync prints one line saying how to fix it.
+
+**Local bindings in dev.** `fyrqo dev` starts your KV, D1, R2, queues, vars and `.dev.vars` secrets locally with Wrangler's `getPlatformProxy()`, the same simulators `wrangler dev` uses. Data is kept in `.wrangler/state`, so `wrangler d1 migrations apply --local` and `fyrqo dev` see the same database. The bindings survive rebuilds and restart when `wrangler.jsonc` changes.
+
 | Option | |
 | --- | --- |
 | `target` | `'workers'` (default) or `'pages'` |
@@ -87,6 +101,7 @@ fyrqo build && wrangler deploy
 | `config` | Your Wrangler config. Default: `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml` |
 | `env` | Wrangler environment. Default `$CLOUDFLARE_ENV` |
 | `runWorkerFirst` | `false` (default: files first), `'routes'` (every route runs the Worker first, so hooks see it), `true`, or Cloudflare patterns |
+| `dev.persist` | Keep local data in `.wrangler/state` (default), in another folder, or `false` for memory only |
 
 **Pages.** `cloudflareAdapter({ target: 'pages' })` writes one folder with `_worker.js` (advanced mode), `_routes.json` (static files skip the worker) and the files, plus a `wrangler.json` with `pages_build_output_dir`: deploy with `wrangler pages deploy`.
 

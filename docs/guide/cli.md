@@ -16,7 +16,7 @@ fyrqo <command> [options]
 | `fyrqo dev` | Dev server with live reload (WebSocket). Rebuilds on save; build errors show in the terminal and as a page in the browser |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
-| `fyrqo sync` | Writes generated types (`.fyrqo/types`: CSS imports, `rust:` imports, the API client). `fyrqo dev` and `fyrqo build` write them too |
+| `fyrqo sync` | Writes generated types (`.fyrqo/types`: CSS imports, `rust:` imports, the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
 | `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps |
 | `fyrqo tauri init` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
@@ -27,7 +27,7 @@ fyrqo <command> [options]
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
 | `--strict-port` | Fail if the port is taken, instead of moving to the next free one |
 | `--root <dir>` | Project root (default: current directory) |
-| `--cf-env <name>` | Cloudflare: the Wrangler environment to build for (env `CLOUDFLARE_ENV`) |
+| `--cf-env <name>` | Cloudflare: the Wrangler environment to build, sync or dev for (env `CLOUDFLARE_ENV`) |
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
 

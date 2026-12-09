@@ -30,7 +30,7 @@ Commands:
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
   add       Add npm packages, or crates with crate:<name> (fyrqo add zod crate:argon2)
-  sync      Write generated types (.fyrqo/types: CSS imports, rust: imports)
+  sync      Write generated types (.fyrqo/types: CSS imports, rust: imports, adapter bindings)
   tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
 
 Options:
@@ -39,7 +39,7 @@ Options:
   --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
   --strict-port        Fail instead of moving to the next free port
   --root <dir>         Project root (default: current directory)
-  --cf-env <name>      Cloudflare: the wrangler environment to build for (env CLOUDFLARE_ENV)
+  --cf-env <name>      Cloudflare: the wrangler environment to build, sync or dev for (env CLOUDFLARE_ENV)
   -v, --version
   -h, --help
 `
@@ -78,6 +78,7 @@ export async function run(args: string[]): Promise<void> {
     console.log(
       `  .fyrqo/types/rust.d.ts: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
     )
+    await config.adapter?.types?.({ root, log: (m) => console.log(`  ${m}`) })
     return
   }
   if (command === 'add') {

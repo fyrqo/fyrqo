@@ -36,6 +36,18 @@
     "@fyrqo/adapter-utils": "workspace:*",
     "@fyrqo/config": "workspace:*"
   },
+  "peerDependencies": {
+    "@cloudflare/workers-types": "^5",
+    "wrangler": "^4"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/workers-types": {
+      "optional": true
+    },
+    "wrangler": {
+      "optional": true
+    }
+  },
   "publishConfig": {
     "access": "public"
   }
