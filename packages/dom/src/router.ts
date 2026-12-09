@@ -396,7 +396,9 @@ function linkTarget(e: Event): URL | null {
   return url
 }
 
-document.addEventListener('click', (e) => {
+// On `window`, after every handler on the page (islands' delegated ones on `document` included): a link an island
+// handles itself (`preventDefault()`) is left alone.
+window.addEventListener('click', (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
     return
   const url = linkTarget(e)
@@ -407,7 +409,7 @@ document.addEventListener('click', (e) => {
   void go(url.href, { type: 'link' })
 })
 
-document.addEventListener('submit', (e) => {
+window.addEventListener('submit', (e) => {
   if (e.defaultPrevented) return
   const form = e.target as HTMLFormElement
   const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null

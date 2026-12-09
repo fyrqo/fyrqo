@@ -625,7 +625,8 @@ export function createHandler(app: App): Handler {
             ...props,
             'client:only': loading ? () => loading.default() : true,
           } as never)
-        const view = (): unknown => page.default(props)
+        // A page that is an island is the page itself, on screen from the start: it comes to life at load.
+        const view = (): unknown => page.default({ ...props, 'client:load': true } as never)
         // With a `+loading` page, a page that waits for data streams: layouts and the
         // loading page first, the page when its data arrives.
         return loading
@@ -678,7 +679,7 @@ export function createHandler(app: App): Handler {
     if (!boundary) return plainError(status, message, headers)
     const props: ErrorProps = { status, message, params: ctx.params, url: ctx.url }
     if (stack) props.stack = stack
-    const view = (): unknown => boundary.page.default(props)
+    const view = (): unknown => boundary.page.default({ ...props, 'client:load': true } as never)
     for (const layouts of [boundary.layouts, []]) {
       try {
         return await renderTree(boundary.page, layouts, ctx, headers, status, () => props, view)

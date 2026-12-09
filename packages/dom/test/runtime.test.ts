@@ -106,6 +106,33 @@ describe('runtime primitives', () => {
     expect(el.style.display).toBe('none')
   })
 
+  test('an object for a custom element is a property; other values stay attributes', () => {
+    const el = document.createElement('x-chart') as HTMLElement & { data?: unknown }
+    const rows = signal([{ x: 1 }])
+    attr(el, 'data', () => rows.value)
+    attr(el, 'label', 'Sales')
+    expect(el.data).toEqual([{ x: 1 }])
+    expect(el.hasAttribute('data')).toBe(false)
+    expect(el.getAttribute('label')).toBe('Sales')
+    rows.value = [{ x: 2 }]
+    expect(el.data).toEqual([{ x: 2 }])
+    // A built-in element keeps attributes, objects included (as before).
+    const div = document.createElement('div')
+    attr(div, 'data-x', { toString: () => 'y' })
+    expect(div.getAttribute('data-x')).toBe('y')
+  })
+
+  test('boolean ARIA states are written as "true" and "false"', () => {
+    const el = document.createElement('button')
+    const on = signal(false)
+    attr(el, 'aria-pressed', () => on.value)
+    expect(el.getAttribute('aria-pressed')).toBe('false')
+    on.value = true
+    expect(el.getAttribute('aria-pressed')).toBe('true')
+    attr(el, 'aria-current', undefined)
+    expect(el.hasAttribute('aria-current')).toBe(false)
+  })
+
   test('spread applies mixed props', () => {
     const el = document.createElement('button')
     let clicked = 0

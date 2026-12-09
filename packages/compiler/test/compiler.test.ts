@@ -54,6 +54,15 @@ describe('dom mode', () => {
     expect(code).toContain('_$delegate(["click"])')
   })
 
+  test("sets a select's value once its options are in", () => {
+    const { code } = dom(
+      `const f = (p) => <select value={p.v} onChange={p.f}>{p.list.map((o) => <option value={o}>{o}</option>)}</select>`,
+    )
+    const options = code.indexOf('_$insert(_el$0')
+    expect(options).toBeGreaterThan(-1)
+    expect(code.indexOf('_$prop(_el$0, "value"')).toBeGreaterThan(options)
+  })
+
   test('inlines literal expressions and drops false attributes', () => {
     const { code } = dom(
       'export const A = () => <input type={"text"} size={3} disabled={true} hidden={false} />',

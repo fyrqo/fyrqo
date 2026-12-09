@@ -99,8 +99,12 @@ export function ssrAttr(name: string, value: unknown): string {
       .map((k) => `${kebab(k)}:${style[k]}`)
       .join(';')
   }
+  // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
+  if (typeof v === 'boolean' && name.startsWith('aria-')) v = String(v)
   if (v == null || v === false) return ''
   if (v === true) return ` ${name}`
+  // An object for any other attribute is a custom element's property, set in the browser: no attribute for it.
+  if (typeof v === 'object') return ''
   return ` ${name}="${escapeHtml(String(v))}"`
 }
 

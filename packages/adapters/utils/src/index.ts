@@ -47,6 +47,46 @@ export async function bundle(
 
 export const IMMUTABLE_HEADERS = '/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n'
 
+/** Options for the `_headers` file static hosts read (Cloudflare Pages and Workers assets, Netlify). */
+export interface HeaderOptions {
+  /**
+   * Adds `no-transform` to `Cache-Control` on every page and file, so the host serves them as built. Cloudflare then
+   * injects nothing into the pages (its Web Analytics beacon, for one). Off by default.
+   */
+  noTransform?: boolean
+}
+
+/** `Cache-Control` of pages: always checked with the host (`max-age=0`), as the hosts send them by default. */
+export const PAGE_CACHE_CONTROL = 'public, max-age=0, must-revalidate'
+/** `Cache-Control` of hashed build files (`/_fyrqo/*`): kept for good. */
+export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
+
+/**
+ * The `_headers` file: long-lived caching for hashed build files and, with `noTransform`, `no-transform` everywhere.
+ * Rules apply in order and a header set by two joins their values, so the build files' rule takes back (`!`) what the
+ * rule for every path set.
+ */
+export function headersFile(options: HeaderOptions = {}): string {
+  if (!options.noTransform) return IMMUTABLE_HEADERS
+  return [
+    '/*',
+    `  Cache-Control: ${PAGE_CACHE_CONTROL}, no-transform`,
+    '/_fyrqo/*',
+    '  ! Cache-Control',
+    `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}, no-transform`,
+    '',
+  ].join('\n')
+}
+
+/** Adds `no-transform` to a response's `Cache-Control` (for responses a server renders, not files). */
+export function withNoTransform(response: Response): Response {
+  const cc = response.headers.get('cache-control')
+  if (cc && /(^|,)\s*no-transform\s*(,|$)/i.test(cc)) return response
+  const out = new Response(response.body, response)
+  out.headers.set('cache-control', cc ? `${cc}, no-transform` : 'no-transform')
+  return out
+}
+
 /**
  * Path rules for static files in `dir`, e.g. `/favicon.svg`, `/images/*`, plus prerendered
  * pages by their URL (`/about`, not `/about.html`).

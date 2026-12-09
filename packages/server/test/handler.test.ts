@@ -34,6 +34,11 @@ describe('ssr runtime', () => {
     expect(ssrAttr('style', { marginTop: '1px', color: null })).toBe(' style="margin-top:1px"')
     expect(ssrAttr('title', '"q"')).toBe(' title="&quot;q&quot;"')
     expect(ssrAttr('hidden', true)).toBe(' hidden')
+    expect(ssrAttr('aria-pressed', false)).toBe(' aria-pressed="false"')
+    expect(ssrAttr('aria-expanded', true)).toBe(' aria-expanded="true"')
+    expect(ssrAttr('aria-current', undefined)).toBe('')
+    // A custom element's object property is set in the browser, not written as an attribute.
+    expect(ssrAttr('controller', { state: {} })).toBe('')
     expect(ssrAttr('hidden', false)).toBe('')
     expect(ssrSpread({ id: 'x', onClick: () => {}, children: 'c', className: 'k' })).toBe(
       ' id="x" class="k"',
@@ -93,6 +98,31 @@ describe('handler', () => {
     )
     expect(html).toContain('<script type="module">LOADER()</script>')
     expect(html).toContain('fyrqo-island{display:contents}')
+  })
+
+  test('a page that is an island comes to life at load', async () => {
+    const mod = await load<{ default: (p: { data: { n: number } }) => JSX.Element }>(
+      `import { signal } from '@fyrqo/core'
+       export default function Page(props: { data: { n: number } }) {
+         const n = signal(props.data.n)
+         return <button onClick={() => n.value++}>{n.value}</button>
+       }`,
+      'src/routes/+page.tsx',
+    )
+    const page: PageModule = {
+      default: mod.default as PageModule['default'],
+      loader: () => ({ n: 3 }),
+    }
+    const html = await (
+      await createHandler({
+        routes: [{ id: '/', pattern: '/', page, layouts: [] }],
+        manifest: { ...manifest, islands: { 'src/routes/+page.tsx': '/_fyrqo/page-abc.js' } },
+      })(get('/'))
+    ).text()
+    expect(html).toMatch(
+      /<fyrqo-island [^>]*data-s="load"[^>]*><button>3<\/button><\/fyrqo-island>/,
+    )
+    expect(html).not.toContain('client:load')
   })
 
   test('routes params, endpoints, actions, redirects and errors', async () => {

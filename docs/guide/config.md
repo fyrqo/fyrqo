@@ -150,7 +150,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and images referenced from CSS under this many bytes stay inline. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
 | `budgets` | `object` | — | Size budgets enforced by `fyrqo build`. |
-| `budgets.clientJs` | `number` | `30` | Brotli KB for one page's island JS. |
+| `budgets.clientJs` | `number` | `30` | Brotli KB for all island JS together (every page and shared chunk). |
 | `budgets.css` | `number` | `20` | Brotli KB for CSS. |
 | `navigation` | `"document" \| "client" \| object` | `"document"` | Same as `app.navigation`. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |

@@ -155,6 +155,22 @@ describe('client router', () => {
     expect(requests.length).toBe(before)
   })
 
+  test('a link a handler on the document takes over (preventDefault) is left alone', () => {
+    const before = requests.length
+    const wrap = document.createElement('div')
+    wrap.innerHTML = '<a href="/a">open here</a>'
+    document.body.append(wrap)
+    // An island's delegated handler: on the document, added after the router.
+    const own = (e: Event): void => {
+      if ((e.target as Element).closest('a')) e.preventDefault()
+    }
+    document.addEventListener('click', own)
+    ;(wrap.querySelector('a') as HTMLAnchorElement).click()
+    document.removeEventListener('click', own)
+    wrap.remove()
+    expect(requests.length).toBe(before)
+  })
+
   test('forms: GET navigates to the query URL, POST sends the body and follows redirects', async () => {
     pages['/search'] = { html: doc_('Search', '<h1>Results</h1>') }
     document

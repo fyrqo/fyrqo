@@ -339,8 +339,10 @@ class Transformer {
       const tag = tagName(el.openingElement.name)
       const svg = inSvg || tag === 'svg'
       let html = `<${tag}`
+      // A <select>'s value picks one of its options: it is set once they are in (a dynamic list of them included).
+      const own: string[] = tag === 'select' ? [] : ops
       for (const attr of el.openingElement.attributes)
-        html += this.domAttr(attr, () => ref(path), ops)
+        html += this.domAttr(attr, () => ref(path), own)
       const selfClosing = el.openingElement.selfClosing || el.children.length === 0
       if (VOID_ELEMENTS.has(tag)) return `${html}>`
       html += '>'
@@ -377,6 +379,7 @@ class Transformer {
           }
         }
       }
+      if (own !== ops) ops.push(...own)
       return `${html}</${tag}>`
     }
 

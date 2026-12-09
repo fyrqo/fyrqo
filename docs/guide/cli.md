@@ -48,4 +48,4 @@ bun create fyrqo my-site --adapter static  # static site
 bun create fyrqo my-api --backend rust     # compiled to Rust, with a server/ crate
 ```
 
-The template contains a layout, a home page with a counter island, a stylesheet, a favicon, `fyrqo.config.ts`, a strict `tsconfig.json` and `.gitignore`.
+The template contains a layout, a home page with a counter island, a stylesheet, a favicon, `fyrqo.config.ts`, a strict `tsconfig.json`, `.gitignore`, and an `AGENTS.md` (with a `CLAUDE.md` that imports it) that tells AI coding assistants how to write Fyrqo code for this app.
