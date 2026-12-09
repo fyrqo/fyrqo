@@ -1,5 +1,11 @@
 # @fyrqo/adapter-bun
 
+## 0.1.2
+
+### Patch Changes
+
+- @fyrqo/serve@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes

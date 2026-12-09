@@ -1,5 +1,27 @@
 # fyrqo
 
+## 0.1.2
+
+### Patch Changes
+
+- f4442ff: TSX accepts any attribute on custom elements (`<pm-button variant="soft">`), and `fyrqo dev`, `fyrqo build` and `fyrqo sync` write `.fyrqo/types/assets.d.ts`, so `import './app.css'` type-checks with TypeScript 6.
+- Updated dependencies [f4442ff]
+  - @fyrqo/core@0.1.2
+  - @fyrqo/dom@0.1.2
+  - @fyrqo/router@0.1.2
+  - @fyrqo/server@0.1.2
+  - @fyrqo/store@0.1.2
+  - @fyrqo/compiler@0.1.2
+  - @fyrqo/openapi@0.1.2
+  - @fyrqo/realtime@0.1.2
+  - @fyrqo/adapter-bun@0.1.2
+  - @fyrqo/adapter-rust@0.1.2
+  - @fyrqo/api-docs@0.1.2
+  - @fyrqo/config@0.1.2
+  - @fyrqo/data@0.1.2
+  - @fyrqo/fmt@0.1.2
+  - @fyrqo/serve@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes

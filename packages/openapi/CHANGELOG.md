@@ -1,5 +1,11 @@
 # @fyrqo/openapi
 
+## 0.1.2
+
+### Patch Changes
+
+- @fyrqo/router@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes
