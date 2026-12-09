@@ -43,9 +43,49 @@ interface EventAttributes {
   onWheel?: EventHandler<WheelEvent> | undefined
   onLoad?: EventHandler<Event> | undefined
   onError?: EventHandler<Event> | undefined
-  onToggle?: EventHandler<Event> | undefined
+  onToggle?: EventHandler<ToggleEvent> | undefined
   onAnimationEnd?: EventHandler<AnimationEvent> | undefined
   onTransitionEnd?: EventHandler<TransitionEvent> | undefined
+  onAuxClick?: EventHandler<MouseEvent> | undefined
+  onPointerCancel?: EventHandler<PointerEvent> | undefined
+  onPointerOver?: EventHandler<PointerEvent> | undefined
+  onPointerOut?: EventHandler<PointerEvent> | undefined
+  onGotPointerCapture?: EventHandler<PointerEvent> | undefined
+  onLostPointerCapture?: EventHandler<PointerEvent> | undefined
+  onTouchCancel?: EventHandler<TouchEvent> | undefined
+  onBeforeInput?: EventHandler<InputEvent> | undefined
+  onInvalid?: EventHandler<Event> | undefined
+  onSelect?: EventHandler<Event> | undefined
+  onFormData?: EventHandler<FormDataEvent> | undefined
+  onCompositionStart?: EventHandler<CompositionEvent> | undefined
+  onCompositionUpdate?: EventHandler<CompositionEvent> | undefined
+  onCompositionEnd?: EventHandler<CompositionEvent> | undefined
+  onCopy?: EventHandler<ClipboardEvent> | undefined
+  onCut?: EventHandler<ClipboardEvent> | undefined
+  onPaste?: EventHandler<ClipboardEvent> | undefined
+  onDrag?: EventHandler<DragEvent> | undefined
+  onDragStart?: EventHandler<DragEvent> | undefined
+  onDragEnd?: EventHandler<DragEvent> | undefined
+  onDragEnter?: EventHandler<DragEvent> | undefined
+  onDragLeave?: EventHandler<DragEvent> | undefined
+  onDragOver?: EventHandler<DragEvent> | undefined
+  onDrop?: EventHandler<DragEvent> | undefined
+  onScrollEnd?: EventHandler<Event> | undefined
+  /** `<dialog>` and popovers. */
+  onBeforeToggle?: EventHandler<ToggleEvent> | undefined
+  onCancel?: EventHandler<Event> | undefined
+  onClose?: EventHandler<Event> | undefined
+  /** Invoker commands (`command` / `commandfor`). */
+  onCommand?: EventHandler<Event> | undefined
+  /** `hidden="until-found"` content found by find-in-page or a fragment link. */
+  onBeforeMatch?: EventHandler<Event> | undefined
+  onContentVisibilityAutoStateChange?: EventHandler<Event> | undefined
+  onAnimationStart?: EventHandler<AnimationEvent> | undefined
+  onAnimationIteration?: EventHandler<AnimationEvent> | undefined
+  onAnimationCancel?: EventHandler<AnimationEvent> | undefined
+  onTransitionStart?: EventHandler<TransitionEvent> | undefined
+  onTransitionRun?: EventHandler<TransitionEvent> | undefined
+  onTransitionCancel?: EventHandler<TransitionEvent> | undefined
 }
 
 export type ClassValue =
@@ -65,7 +105,7 @@ export interface HTMLAttributes extends EventAttributes {
   title?: Value<string | undefined>
   lang?: string | undefined
   dir?: 'ltr' | 'rtl' | 'auto' | undefined
-  hidden?: Value<boolean | undefined>
+  hidden?: Value<boolean | 'until-found' | undefined>
   tabIndex?: Value<number | undefined>
   tabindex?: Value<number | string | undefined>
   role?: string | undefined
