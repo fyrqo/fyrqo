@@ -1,5 +1,13 @@
 # @fyrqo/dom
 
+## 0.1.4
+
+### Patch Changes
+
+- c8d9233: `<fyrqo-outlet>` (client navigation) is a defined custom element: it matched `:not(:defined)` forever, so code waiting for every element of a page to be defined never finished, and a `:not(:defined) { visibility: hidden }` rule hid the page.
+- @fyrqo/config@0.1.4
+  - @fyrqo/core@0.1.4
+
 ## 0.1.3
 
 ### Patch Changes

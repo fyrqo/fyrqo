@@ -1,5 +1,11 @@
 # @fyrqo/adapter-aws-lambda
 
+## 0.1.4
+
+### Patch Changes
+
+- @fyrqo/adapter-utils@0.1.4
+
 ## 0.1.3
 
 ### Patch Changes
