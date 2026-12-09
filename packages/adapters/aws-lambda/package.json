@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/adapter-aws-lambda",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Fyrqo adapter for AWS Lambda (function URLs / API Gateway HTTP API, payload v2).",
   "keywords": [
     "fyrqo",
