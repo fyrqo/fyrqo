@@ -67,3 +67,28 @@ test('island props that JSON cannot carry fail with a message that says what to 
   expect(await res.text()).toContain('island &lt;Chart&gt;: its props must be JSON values')
   expect(logged.join('\n')).toContain('BigInt')
 })
+
+test('a function inside an island prop is named in a dev warning (JSON drops it without a word)', async () => {
+  const Isl = island('i', 'Preview', () => new SSRNode('<b></b>'))
+  const data = { pattern: { id: 'a', behavior: () => {} }, list: [{ run() {} }] }
+  const routes: RouteDef[] = [
+    {
+      id: '/',
+      pattern: '/',
+      layouts: [],
+      page: { default: () => Isl({ data } as never) as never },
+    },
+  ]
+  const handler = createHandler({
+    routes,
+    manifest: { islands: { i: '/i.js' }, loader: '' },
+    options: { dev: true },
+  })
+  const original = console.warn
+  const warned: string[] = []
+  console.warn = (...a: unknown[]) => warned.push(a.map(String).join(' '))
+  const res = await handler(get('/'))
+  console.warn = original
+  expect(res.status).toBe(200)
+  expect(warned.join('\n')).toContain('island <Preview>: data.pattern.behavior is a function')
+})
