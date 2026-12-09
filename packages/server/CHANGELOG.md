@@ -1,5 +1,17 @@
 # @fyrqo/server
 
+## 0.1.5
+
+### Patch Changes
+
+- d40d334: In dev, a function nested inside an island prop (`data.pattern.behavior`) is named in a warning: JSON leaves it out, so it was `undefined` in the browser without a word. Functions passed directly as props were already reported.
+- @fyrqo/config@0.1.5
+  - @fyrqo/core@0.1.5
+  - @fyrqo/data@0.1.5
+  - @fyrqo/realtime@0.1.5
+  - @fyrqo/router@0.1.5
+  - @fyrqo/spec@0.1.5
+
 ## 0.1.4
 
 ### Patch Changes

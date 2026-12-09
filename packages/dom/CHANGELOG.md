@@ -1,5 +1,13 @@
 # @fyrqo/dom
 
+## 0.1.5
+
+### Patch Changes
+
+- 754de3e: An overlay opened while another one closes (a menu item that opens a confirm dialog) stays open. The closing menu stepped back over its history entry, the step arrived after the dialog had pushed its own, and the router took it for the back button and closed the dialog.
+- @fyrqo/config@0.1.5
+  - @fyrqo/core@0.1.5
+
 ## 0.1.4
 
 ### Patch Changes

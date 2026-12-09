@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/adapter-netlify",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Fyrqo adapter for Netlify (Functions v2 with web-standard Request/Response).",
   "keywords": [
     "fyrqo",

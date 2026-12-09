@@ -1,5 +1,12 @@
 # @fyrqo/adapter-node
 
+## 0.1.5
+
+### Patch Changes
+
+- @fyrqo/adapter-utils@0.1.5
+  - @fyrqo/serve@0.1.5
+
 ## 0.1.4
 
 ### Patch Changes

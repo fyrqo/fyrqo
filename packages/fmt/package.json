@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/fmt",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Formatting helpers (numbers, plurals, dates, sizes) with identical output on the TS and Rust runtimes.",
   "keywords": [
     "fyrqo",

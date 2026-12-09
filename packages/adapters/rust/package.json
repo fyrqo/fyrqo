@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/adapter-rust",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Fyrqo adapter for the Rust runtime: one native server binary (no JS engine), plus a Dockerfile.",
   "keywords": [
     "fyrqo",
