@@ -50,8 +50,9 @@ export const IMMUTABLE_HEADERS = '/_fyrqo/*\n  Cache-Control: public, max-age=31
 /** Options for the `_headers` file static hosts read (Cloudflare Pages and Workers assets, Netlify). */
 export interface HeaderOptions {
   /**
-   * Adds `no-transform` to `Cache-Control` on every page and file, so the host serves them as built. Cloudflare then
-   * injects nothing into the pages (its Web Analytics beacon, for one). Off by default.
+   * Adds `no-transform` to the pages' `Cache-Control`, so Cloudflare injects nothing into them (its Web Analytics
+   * beacon, for one). Cloudflare then also leaves them uncompressed: turn the beacon off in its dashboard instead when
+   * you can. Build files (`/_fyrqo/*`) are never marked, so they stay compressed. Off by default.
    */
   noTransform?: boolean
 }
@@ -62,7 +63,7 @@ export const PAGE_CACHE_CONTROL = 'public, max-age=0, must-revalidate'
 export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
 
 /**
- * The `_headers` file: long-lived caching for hashed build files and, with `noTransform`, `no-transform` everywhere.
+ * The `_headers` file: long-lived caching for hashed build files and, with `noTransform`, `no-transform` on pages.
  * Rules apply in order and a header set by two joins their values, so the build files' rule takes back (`!`) what the
  * rule for every path set.
  */
@@ -73,7 +74,7 @@ export function headersFile(options: HeaderOptions = {}): string {
     `  Cache-Control: ${PAGE_CACHE_CONTROL}, no-transform`,
     '/_fyrqo/*',
     '  ! Cache-Control',
-    `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}, no-transform`,
+    `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`,
     '',
   ].join('\n')
 }

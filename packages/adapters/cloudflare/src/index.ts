@@ -72,7 +72,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         await ctx.rust.worker(out)
         if (options.noTransform)
           ctx.log(
-            '  noTransform: set for files; the Rust Worker sends its own Cache-Control (set no-transform in your hooks)',
+            '  noTransform: set for prerendered pages; the Rust Worker sends its own Cache-Control (set no-transform in your hooks)',
           )
       } else
         await bundle(

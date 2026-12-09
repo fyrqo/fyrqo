@@ -70,12 +70,14 @@ test('bundle: wraps the server entry into one minified file, and reports build e
   }
 })
 
-test('headers file: immutable build files by default; no-transform everywhere when asked', async () => {
+test('headers file: immutable build files by default; no-transform on pages when asked, never on build files (Cloudflare would not compress them)', async () => {
   expect(headersFile()).toBe(IMMUTABLE_HEADERS)
   const text = headersFile({ noTransform: true })
   // The build files' rule comes after the one for every path and takes its Cache-Control back.
   expect(text.indexOf('/*')).toBeLessThan(text.indexOf('/_fyrqo/*'))
-  expect(text).toContain('/_fyrqo/*\n  ! Cache-Control\n')
+  expect(text).toContain(
+    '/_fyrqo/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n',
+  )
   const plain = withNoTransform(new Response('x'))
   expect(plain.headers.get('cache-control')).toBe('no-transform')
   const cached = withNoTransform(
