@@ -155,6 +155,10 @@ describe('client router', () => {
     expect(requests.length).toBe(before)
   })
 
+  test('the outlet is a defined element', () => {
+    expect(customElements.get('fyrqo-outlet')).toBeDefined()
+  })
+
   test('a link a handler on the document takes over (preventDefault) is left alone', () => {
     const before = requests.length
     const wrap = document.createElement('div')
