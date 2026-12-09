@@ -1,0 +1,7 @@
+// The bindings the cloudflare and rust-cloudflare targets use; `wrangler dev` simulates them locally.
+// Fyrqo merges this into dist/cloudflare/wrangler.json (main, assets, compatibility settings).
+{
+  "name": "fyrqo-runtimes",
+  "kv_namespaces": [{ "binding": "KV", "id": "local" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "e2e", "database_id": "local" }]
+}

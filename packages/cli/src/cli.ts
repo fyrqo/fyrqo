@@ -39,6 +39,7 @@ Options:
   --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
   --strict-port        Fail instead of moving to the next free port
   --root <dir>         Project root (default: current directory)
+  --cf-env <name>      Cloudflare: the wrangler environment to build for (env CLOUDFLARE_ENV)
   -v, --version
   -h, --help
 `
@@ -55,6 +56,9 @@ export async function run(args: string[]): Promise<void> {
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')
   const overrides = { runtime: flag(args, '--runtime'), mode: flag(args, '--mode') }
+  // Read by @fyrqo/adapter-cloudflare, under the name Cloudflare's own tools use.
+  const cfEnv = flag(args, '--cf-env')
+  if (cfEnv) process.env.CLOUDFLARE_ENV = cfEnv
 
   if (!command || command === '-h' || command === '--help') {
     console.log(HELP)
@@ -83,7 +87,7 @@ export async function run(args: string[]): Promise<void> {
       .filter(
         (a, i, all) =>
           !a.startsWith('-') &&
-          !['--root', '--port', '--runtime', '--mode'].includes(all[i - 1] ?? ''),
+          !['--root', '--port', '--runtime', '--mode', '--cf-env'].includes(all[i - 1] ?? ''),
       )
     await add(config, names, {
       dev: args.includes('-d') || args.includes('--dev'),

@@ -126,7 +126,7 @@ export default defineConfig({
 | `@fyrqo/adapter-bun` (default) | `dist/index.js`, a self-contained server | Bun, in real browsers |
 | `@fyrqo/adapter-static` | Prerendered HTML for any static host (GitHub Pages, Cloudflare Pages, Netlify, S3) | real browsers (this website) |
 | `@fyrqo/adapter-node` | `node:http` server, Node 20+ | Node 22 |
-| `@fyrqo/adapter-cloudflare` | `_worker.js` + assets for Workers **and** Pages | workerd (`wrangler pages dev` and `wrangler dev`) |
+| `@fyrqo/adapter-cloudflare` | Workers with static assets (or Pages) from your `wrangler.jsonc` | workerd (`wrangler dev`) |
 | `@fyrqo/adapter-vercel` | Build Output API v3, edge function | Vercel Edge Runtime |
 | `@fyrqo/adapter-netlify` | Functions v2 | Node 22, called as Netlify calls it |
 | `@fyrqo/adapter-deno` | `Deno.serve` entry | Deno 2 |

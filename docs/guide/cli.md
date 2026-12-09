@@ -27,6 +27,7 @@ fyrqo <command> [options]
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
 | `--strict-port` | Fail if the port is taken, instead of moving to the next free one |
 | `--root <dir>` | Project root (default: current directory) |
+| `--cf-env <name>` | Cloudflare: the Wrangler environment to build for (env `CLOUDFLARE_ENV`) |
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
 

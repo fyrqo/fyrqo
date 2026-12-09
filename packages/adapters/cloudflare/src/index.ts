@@ -1,10 +1,38 @@
-import { cpSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { cpSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, bundle, staticPathRules, writeHeaders } from '@fyrqo/adapter-utils'
+import {
+  CLOUDFLARE_DIR,
+  CLOUDFLARE_ROUTE_RULES_MAX,
+  CLOUDFLARE_RUN_WORKER_FIRST,
+  CLOUDFLARE_TARGET,
+} from '@fyrqo/config/defaults'
+import {
+  deployRedirect,
+  mergeWranglerConfig,
+  readAppConfig,
+  rebasePaths,
+  redirectDir,
+  workerFirstPatterns,
+  workerName,
+} from './config.ts'
 
 export interface CloudflareAdapterOptions {
+  /** `workers` (Workers with static assets, the default) or `pages` (Pages, advanced mode `_worker.js`). */
+  target?: 'workers' | 'pages'
   /** Output directory relative to `outDir`. Default `cloudflare`. */
   dir?: string
+  /** The app's Wrangler config, relative to the root. Default: `wrangler.json`, `wrangler.jsonc` or `wrangler.toml`. */
+  config?: string
+  /** Wrangler environment (`env.<name>`) to build for. Default: `$CLOUDFLARE_ENV` (`fyrqo build --cf-env <name>`), else the top level. */
+  env?: string
+  /**
+   * Workers: which requests run the Worker before static files are looked up. `false` (default):
+   * files first, as on every other Fyrqo host. `'routes'`: every route pattern (and channels), so
+   * a route always wins over a same-named file and hooks see every route request. `true`: all.
+   * A list: Cloudflare's own patterns. The app's `assets.run_worker_first` wins over this.
+   */
+  runWorkerFirst?: boolean | 'routes' | string[]
 }
 
 /** What `fyrqo build --runtime rust` adds to the adapter context. */
@@ -22,13 +50,35 @@ export default {
 }
 `
 
+/** Resolves `runWorkerFirst` for the generated config; `'routes'` reads the built routes. */
+async function runWorkerFirst(
+  option: CloudflareAdapterOptions['runWorkerFirst'],
+  serverEntry: string,
+  log: (message: string) => void,
+): Promise<boolean | string[]> {
+  if (option !== 'routes') return option ?? CLOUDFLARE_RUN_WORKER_FIRST
+  const mod = (await import(serverEntry)) as {
+    routes?: { pattern: string }[]
+    channels?: Record<string, unknown>
+  }
+  const patterns = workerFirstPatterns(
+    (mod.routes ?? []).map((r) => r.pattern),
+    Object.keys(mod.channels ?? {}).length > 0,
+  )
+  if (patterns.length <= CLOUDFLARE_ROUTE_RULES_MAX) return patterns
+  log(
+    `cloudflare: warning: ${patterns.length} route patterns are over Cloudflare's ${CLOUDFLARE_ROUTE_RULES_MAX}; the Worker runs first for every request instead`,
+  )
+  return true
+}
+
 /**
- * Builds one directory that deploys to both (the TS runtime as JS; `--runtime rust` as a Rust
- * Worker: `_worker.js` loading `index.wasm`, no JS rendering):
- *   - Cloudflare Workers with static assets: main = "<dir>/_worker.js", [assets] directory = "<dir>"
- *   - Cloudflare Pages: deploy "<dir>" (advanced mode `_worker.js`)
- * Static files are served by the platform before the worker runs; bindings reach loaders as
- * `platform.env`.
+ * Cloudflare Workers with static assets (default) or Pages, from the app's own `wrangler.jsonc`.
+ *
+ * Workers: `dist/cloudflare/{wrangler.json, worker/, assets/}` plus `.wrangler/deploy/config.json`,
+ * so `wrangler deploy` (and `wrangler dev`) from the project root use the build. Pages: one
+ * directory with `_worker.js` and the static files, deployed with `wrangler pages deploy`.
+ * Bindings reach loaders as `ctx.platform.env`.
  */
 export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   name: string
@@ -36,37 +86,91 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   runtimes: ['ts', 'rust']
   build: (ctx: AdapterContext & RustContext) => Promise<void>
 } {
+  const env = (): string | undefined => options.env ?? (process.env.CLOUDFLARE_ENV || undefined)
   return {
     name: '@fyrqo/adapter-cloudflare',
     serverTarget: 'browser',
     runtimes: ['ts', 'rust'],
     async build(ctx) {
-      const out = join(ctx.outDir, options.dir ?? 'cloudflare')
-      cpSync(ctx.clientDir, out, { recursive: true })
-      const exclude = staticPathRules(ctx.clientDir, 90, ctx.prerendered, ctx.immutable?.prefix)
+      const target = options.target ?? CLOUDFLARE_TARGET
+      const out = join(ctx.outDir, options.dir ?? CLOUDFLARE_DIR)
+      const app = readAppConfig(ctx.root, { config: options.config, env: env() })
+      const source = app ? relative(ctx.root, app.file) : 'wrangler config'
       const rust = ctx.backend?.runtime === 'rust'
-      if (rust) {
-        if (!ctx.rust?.worker)
-          throw new Error(
-            '@fyrqo/adapter-cloudflare: the Rust Worker needs `fyrqo build --runtime rust`.',
-          )
-        await ctx.rust.worker(out)
-      } else await bundle(ctx, WORKER, out, '_worker.js', 'browser')
-      // Files: caching for hashed assets, then `security` and `headers` (the worker applies them to what it renders).
-      writeHeaders(out, ctx)
+      if (rust && !ctx.rust?.worker)
+        throw new Error(
+          '@fyrqo/adapter-cloudflare: the Rust Worker needs `fyrqo build --runtime rust`.',
+        )
+      rmSync(out, { recursive: true, force: true })
+      const generated = join(out, 'wrangler.json')
+      let merged: ReturnType<typeof mergeWranglerConfig>
+      if (target === 'pages') {
+        cpSync(ctx.clientDir, out, { recursive: true })
+        const exclude = staticPathRules(
+          ctx.clientDir,
+          CLOUDFLARE_ROUTE_RULES_MAX - 10,
+          ctx.prerendered,
+          ctx.immutable?.prefix,
+        )
+        if (rust) await ctx.rust?.worker?.(out)
+        else await bundle(ctx, WORKER, out, '_worker.js', 'browser')
+        writeHeaders(out, ctx)
+        writeFileSync(
+          join(out, '.assetsignore'),
+          '_worker.js\n_routes.json\n_headers\nfyrqo-addon.wasm\nwrangler.json\n',
+        )
+        writeFileSync(
+          join(out, '_routes.json'),
+          JSON.stringify({ version: 1, include: ['/*'], exclude }),
+        )
+        merged = mergeWranglerConfig(
+          app?.config ?? {},
+          { target, name: workerName(ctx.root) },
+          source,
+        )
+      } else {
+        const assets = join(out, 'assets')
+        const worker = join(out, 'worker')
+        cpSync(ctx.clientDir, assets, { recursive: true })
+        if (rust) {
+          // The Rust build writes `_worker.js/` (the Pages layout); Workers take it as `worker/`.
+          await ctx.rust?.worker?.(out)
+          renameSync(join(out, '_worker.js'), worker)
+        } else await bundle(ctx, WORKER, worker, 'index.js', 'browser')
+        writeHeaders(assets, ctx)
+        merged = mergeWranglerConfig(
+          app?.config ?? {},
+          {
+            target,
+            main: 'worker/index.js',
+            assetsDirectory: 'assets',
+            runWorkerFirst: await runWorkerFirst(options.runWorkerFirst, ctx.serverEntry, ctx.log),
+            name: workerName(ctx.root),
+          },
+          source,
+        )
+      }
+      const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config
+      mkdirSync(out, { recursive: true })
+      writeFileSync(generated, `${JSON.stringify(config, null, 2)}\n`)
+      // Wrangler only follows the redirect next to the app's own config file.
+      const from = redirectDir(ctx.root, app)
+      mkdirSync(join(from, '.wrangler', 'deploy'), { recursive: true })
       writeFileSync(
-        join(out, '.assetsignore'),
-        '_worker.js\n_routes.json\n_headers\nfyrqo-addon.wasm\n',
+        join(from, '.wrangler', 'deploy', 'config.json'),
+        deployRedirect(from, generated),
       )
-      writeFileSync(
-        join(out, '_routes.json'),
-        JSON.stringify({ version: 1, include: ['/*'], exclude }),
-      )
-      ctx.log(`cloudflare: ${out}`)
+
+      const shown = relative(ctx.root, out) || out
       ctx.log(
-        `  workers: wrangler deploy (main = "<dir>/_worker.js${rust ? '/index.js' : ''}", [assets] directory = "<dir>")`,
+        `cloudflare: ${shown} (${target === 'pages' ? 'Pages' : 'Workers with static assets'}${app ? `, from ${source}${app.env ? ` env.${app.env}` : ''}` : ''})`,
       )
-      ctx.log(`  pages:   wrangler pages deploy ${out}`)
+      for (const note of [...(app?.notes ?? []), ...merged.notes]) ctx.log(`  note: ${note}`)
+      ctx.log(
+        `  deploy: ${target === 'pages' ? 'wrangler pages deploy' : 'wrangler deploy'} (from ${from === ctx.root ? 'the project root' : relative(ctx.root, from)}; it reads ${relative(ctx.root, generated)})`,
+      )
+      if (!app)
+        ctx.log('  bindings: add a wrangler.jsonc (KV, D1, R2, vars…); Fyrqo fills in the rest')
     },
   }
 }

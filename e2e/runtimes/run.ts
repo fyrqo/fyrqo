@@ -19,20 +19,32 @@ const example = join(root, 'examples', 'basic')
 const tools = join(root, '.fyrqo', 'runtimes')
 const here = import.meta.dir
 
-/** Cloudflare targets use Workers KV and D1 (local bindings from `wrangler pages dev`). */
+/** Cloudflare targets use Workers KV and D1 (local bindings from `wrangler dev`, declared in wrangler.jsonc here). */
 const WORKERS_DATA = {
   kv: { driver: 'cloudflare-kv', binding: 'KV' },
   db: { driver: 'd1', binding: 'DB' },
 } as const
 const workersData = <T extends { app: object }>(config: T, name: string): T =>
   name === 'cloudflare' ? { ...config, app: { ...config.app, data: WORKERS_DATA } } : config
+/** Adapter options per target: Cloudflare reads this folder's wrangler.jsonc. */
+const adapterOptions = (name: string): Record<string, unknown> | undefined =>
+  name === 'cloudflare' ? { config: join(here, 'wrangler.jsonc') } : undefined
+
+/** `wrangler dev` for a build: its generated config, under Node when installed (else Bun). */
+function wranglerDev(out: string, port: number): string[] {
+  const config = join(out, 'cloudflare', 'wrangler.json')
+  const args = ['dev', '-c', config, '--port', String(port)]
+  return Bun.which('node')
+    ? [join(tools, 'node_modules', '.bin', 'wrangler'), ...args]
+    : [process.execPath, join(tools, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args]
+}
 
 async function buildWith(name: string): Promise<string> {
   const mod = await import(`../../packages/adapters/${name}/src/index.ts`)
   const factory = Object.values(mod).find(
     (v) => typeof v === 'function' && /Adapter$/.test((v as { name: string }).name),
-  ) as () => { build: (ctx: unknown) => Promise<void> }
-  const adapter = factory()
+  ) as (options?: Record<string, unknown>) => { build: (ctx: unknown) => Promise<void> }
+  const adapter = factory(adapterOptions(name))
   const outDir = join(example, '.fyrqo', `runtime-${name}`)
   const config = workersData(
     { ...(await loadConfig(example)), adapter: adapter as never, outDir },
@@ -57,8 +69,8 @@ async function buildRustWith(name: string): Promise<string> {
   const mod = await import(`../../packages/adapters/${name}/src/index.ts`)
   const factory = Object.values(mod).find(
     (v) => typeof v === 'function' && /Adapter$/.test((v as { name: string }).name),
-  ) as () => { build: (ctx: unknown) => Promise<void> }
-  const adapter = factory()
+  ) as (options?: Record<string, unknown>) => { build: (ctx: unknown) => Promise<void> }
+  const adapter = factory(adapterOptions(name))
   const outDir = join(example, '.fyrqo', `runtime-rust-${name}`)
   const loaded = await loadConfig(example, 'production', { runtime: 'rust' })
   const config = workersData({ ...loaded, adapter: adapter as never, outDir }, name)
@@ -187,26 +199,12 @@ const targets: Record<string, Target> = {
     start: async () => {
       ensureTools()
       const out = await buildWith('cloudflare')
-      return Bun.spawn(
-        [
-          join(tools, 'node_modules', '.bin', 'wrangler'),
-          'pages',
-          'dev',
-          join(out, 'cloudflare'),
-          '--port',
-          '5105',
-          '--kv',
-          'KV',
-          '--d1',
-          'DB',
-        ],
-        {
-          cwd: out,
-          env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
-          stdout: 'ignore',
-          stderr: 'ignore',
-        },
-      )
+      return Bun.spawn(wranglerDev(out, 5105), {
+        cwd: out,
+        env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
+        stdout: 'ignore',
+        stderr: 'ignore',
+      })
     },
   },
   vercel: {
@@ -264,26 +262,12 @@ const targets: Record<string, Target> = {
     start: async () => {
       ensureTools()
       const out = await buildRustWith('cloudflare')
-      return Bun.spawn(
-        [
-          join(tools, 'node_modules', '.bin', 'wrangler'),
-          'pages',
-          'dev',
-          join(out, 'cloudflare'),
-          '--port',
-          '5108',
-          '--kv',
-          'KV',
-          '--d1',
-          'DB',
-        ],
-        {
-          cwd: out,
-          env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
-          stdout: 'ignore',
-          stderr: 'inherit',
-        },
-      )
+      return Bun.spawn(wranglerDev(out, 5108), {
+        cwd: out,
+        env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
+        stdout: 'ignore',
+        stderr: 'inherit',
+      })
     },
   },
 }

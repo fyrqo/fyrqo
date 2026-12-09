@@ -50,20 +50,49 @@ The `_headers` file holds long-lived caching for the hashed build files, then th
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.
 
-## Cloudflare Pages / Workers
+## Cloudflare Workers / Pages
 
-`dist/cloudflare` contains `_worker.js` (advanced mode), `_routes.json` (static assets skip the worker) and the static files. Bindings arrive as `platform`:
+Keep your own `wrangler.jsonc` (or `wrangler.json`, `wrangler.toml`) at the project root, with your bindings, vars and routes. Fyrqo fills in the rest at build time:
 
-```ts
-export const loader = async ({ platform }: RequestContext) => {
-  const { env } = platform as { env: { DB: D1Database } }
-  return env.DB.prepare('select * from posts').all()
+```jsonc title="wrangler.jsonc"
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-app",
+  "kv_namespaces": [{ "binding": "KV", "id": "…" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "main", "database_id": "…" }]
 }
 ```
 
+```bash
+bun add -d wrangler
+fyrqo build && wrangler deploy
+```
+
+`fyrqo build` writes `dist/cloudflare/wrangler.json` (your config plus `main`, `assets` and the compatibility settings), `dist/cloudflare/worker/` and `dist/cloudflare/assets/`, and a `.wrangler/deploy/config.json` that points Wrangler at it, so `wrangler deploy` and `wrangler dev` need no flags. Static files are served before the Worker runs, as on every other host.
+
+| Key | Who sets it |
+| --- | --- |
+| `main`, `assets.directory`, `assets.not_found_handling` (`none`: a miss renders `+404`) | Fyrqo. Setting them yourself is a build error |
+| `compatibility_date` | The newer of yours and the date Fyrqo is tested at (an older one is raised, with a note) |
+| `compatibility_flags` | Yours, plus `nodejs_compat` (streaming uses `AsyncLocalStorage`) |
+| `assets.binding`, `assets.run_worker_first`, `assets.html_handling` | You, else Fyrqo (`ASSETS`, `false`, `drop-trailing-slash`) |
+| Everything else (bindings, `vars`, `routes`, `triggers`, …) | You, passed through |
+
+**Environments.** `fyrqo build --cf-env staging` (or `CLOUDFLARE_ENV=staging`, or `cloudflareAdapter({ env: 'staging' })`) flattens `env.staging` the way Wrangler does: bindings and `vars` come from the environment only, keys like `compatibility_date` and `routes` are inherited, and the Worker is named `<name>-staging`.
+
+| Option | |
+| --- | --- |
+| `target` | `'workers'` (default) or `'pages'` |
+| `dir` | Output folder under `dist`. Default `cloudflare` |
+| `config` | Your Wrangler config. Default: `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml` |
+| `env` | Wrangler environment. Default `$CLOUDFLARE_ENV` |
+| `runWorkerFirst` | `false` (default: files first), `'routes'` (every route runs the Worker first, so hooks see it), `true`, or Cloudflare patterns |
+
+**Pages.** `cloudflareAdapter({ target: 'pages' })` writes one folder with `_worker.js` (advanced mode), `_routes.json` (static files skip the worker) and the files, plus a `wrangler.json` with `pages_build_output_dir`: deploy with `wrangler pages deploy`.
+
 ### The Rust runtime on Cloudflare
 
-With `--runtime rust`, `dist/cloudflare/_worker.js/` holds `index.js` (a small loader) and `index.wasm`: your pages and API compiled to Wasm, with no JavaScript rendering. Deploy it the same way (for Workers, `main = "dist/cloudflare/_worker.js/index.js"`). It needs `wasm-bindgen-cli` at the version the build names. `ctx.kv` and `ctx.db` can use Workers KV and D1 on either runtime ([Storage](/docs/storage)).
+With `--runtime rust`, `dist/cloudflare/worker/` holds `index.js` (a small loader) and `index.wasm`: your pages and API compiled to Wasm, with no JavaScript rendering (`_worker.js/` with `target: 'pages'`). Deploy it the same way. It needs `wasm-bindgen-cli` at the version the build names. `ctx.kv` and `ctx.db` can use Workers KV and D1 on either runtime ([Storage](/docs/storage)).
 
 ## Vercel
 

@@ -33,7 +33,8 @@
     "dist"
   ],
   "dependencies": {
-    "@fyrqo/adapter-utils": "workspace:*"
+    "@fyrqo/adapter-utils": "workspace:*",
+    "@fyrqo/config": "workspace:*"
   },
   "publishConfig": {
     "access": "public"
