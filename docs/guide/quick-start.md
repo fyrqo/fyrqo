@@ -34,7 +34,7 @@ The scaffolder defaults to a self-contained Bun server. For a static site:
 bun create fyrqo my-site --adapter static
 ```
 
-Any other host is one line in `fyrqo.config.ts`: see [Deployment](/docs/deployment).
+For Cloudflare Workers, `--adapter cloudflare` ([Cloudflare](/docs/cloudflare)). Any other host is one line in `fyrqo.config.ts`: see [Deployment](/docs/deployment).
 
 ## Your first island
 

@@ -66,7 +66,7 @@ export async function GET(ctx: RequestContext) {
 | Driver | Where |
 | --- | --- |
 | `r2` | Cloudflare Workers (`binding`). Streams are read into memory before upload (R2 needs the length): for very large uploads, use the R2 binding directly through `ctx.platform.env` |
-| `fs` | Bun, Node, Deno (`path`, default `.data/files`) |
+| `fs` | Bun, Node, Deno, the Rust server (`path`, default `.data/files`) |
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({

@@ -30,7 +30,7 @@ Commands:
   dev       Start the dev server with live reload
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
-  add       Add npm packages, or crates with crate:<name> (fyrqo add zod crate:argon2)
+  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or cloudflare
   sync      Write generated types (.fyrqo/types: CSS imports, rust: imports, adapter bindings)
   tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
 
@@ -99,6 +99,7 @@ export async function run(args: string[]): Promise<void> {
       dev: args.includes('-d') || args.includes('--dev'),
       cargo: cargoBin(),
       fyrqoDep: fyrqoDep('fyrqo', localCrates(config.rust.fyrqo)),
+      version: VERSION,
     })
     return
   }

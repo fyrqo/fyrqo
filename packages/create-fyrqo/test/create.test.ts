@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { crateName, parseArgs, scaffold } from '../src/index.ts'
+import { wranglerStarter as addStarter } from '../../cli/src/add.ts'
+import { crateName, parseArgs, scaffold, wranglerStarter } from '../src/index.ts'
 
 test('parses flags; the rust backend defaults to the rust adapter', () => {
   expect(parseArgs(['my-app'])).toEqual({ name: 'my-app', adapter: 'bun', backend: 'ts' })
@@ -71,4 +72,26 @@ test('every app gets an AGENTS.md for its adapter and backend, and a CLAUDE.md t
   const staticAgents = readFileSync(join(site, 'AGENTS.md'), 'utf8')
   expect(staticAgents).toContain('@fyrqo/adapter-static')
   expect(staticAgents).not.toContain('#[fyrqo::export]')
+})
+
+test('a Cloudflare app gets wrangler.jsonc, the adapter and wrangler, on either backend', () => {
+  expect(parseArgs(['x', '--adapter', 'cloudflare', '--backend', 'rust'])).toMatchObject({
+    adapter: 'cloudflare',
+    backend: 'rust',
+  })
+  const dir = join(mkdtempSync(join(tmpdir(), 'create-fyrqo-')), 'Edge App')
+  scaffold({ name: 'Edge App', adapter: 'cloudflare', backend: 'ts' }, dir, '0.1.0')
+  expect(readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')).toContain(
+    'adapter: cloudflareAdapter()',
+  )
+  expect(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8')).toContain('"name": "edge-app"')
+  const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+  expect(pkg.dependencies['@fyrqo/adapter-cloudflare']).toBe('^0.1.0')
+  expect(Object.keys(pkg.devDependencies)).toContain('wrangler')
+  expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe(
+    'node_modules\ndist\n.fyrqo\n.wrangler\n.dev.vars\n',
+  )
+  expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('src/worker.ts')
+  // `fyrqo add cloudflare` writes the same file.
+  expect(wranglerStarter('a')).toBe(addStarter('a'))
 })

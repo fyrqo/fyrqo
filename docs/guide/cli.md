@@ -17,7 +17,7 @@ fyrqo <command> [options]
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: CSS imports, `rust:` imports, the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
-| `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps |
+| `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add cloudflare` sets the app up for [Cloudflare](/docs/cloudflare) |
 | `fyrqo tauri init` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
 | Option | |
@@ -44,9 +44,10 @@ Production servers built by the Bun, Node and Deno adapters follow the hosting c
 ## create-fyrqo
 
 ```bash
-bun create fyrqo my-app                    # Bun server
-bun create fyrqo my-site --adapter static  # static site
-bun create fyrqo my-api --backend rust     # compiled to Rust, with a server/ crate
+bun create fyrqo my-app                       # Bun server
+bun create fyrqo my-site --adapter static     # static site
+bun create fyrqo my-app --adapter cloudflare  # Cloudflare Workers
+bun create fyrqo my-api --backend rust        # compiled to Rust, with a server/ crate
 ```
 
 The template contains a layout, a home page with a counter island, a stylesheet, a favicon, `fyrqo.config.ts`, a strict `tsconfig.json`, `.gitignore`, and an `AGENTS.md` (with a `CLAUDE.md` that imports it) that tells AI coding assistants how to write Fyrqo code for this app.

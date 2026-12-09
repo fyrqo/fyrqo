@@ -2,7 +2,7 @@
 /**
  * Scaffolds a Fyrqo app:
  *
- *   bun create fyrqo my-app [--adapter bun|static|rust] [--backend ts|rust]
+ *   bun create fyrqo my-app [--adapter bun|static|cloudflare|rust] [--backend ts|rust]
  *
  * `--backend rust` builds the same TS app into one native binary (no JS engine) and adds a
  * `server/` crate whose `#[fyrqo::export]` functions TS imports from `rust:<crate>`.
@@ -20,7 +20,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 export interface Options {
   name: string
-  adapter: 'bun' | 'static' | 'rust'
+  adapter: 'bun' | 'static' | 'cloudflare' | 'rust'
   backend: 'ts' | 'rust'
 }
 
@@ -35,10 +35,10 @@ export function parseArgs(args: string[]): Options | string {
   const backend = flag(args, '--backend') ?? 'ts'
   if (backend !== 'ts' && backend !== 'rust') return '--backend must be "ts" or "rust"'
   const adapter = flag(args, '--adapter') ?? (backend === 'rust' ? 'rust' : 'bun')
-  if (adapter !== 'bun' && adapter !== 'static' && adapter !== 'rust')
-    return '--adapter must be "bun", "static" or "rust"'
+  if (adapter !== 'bun' && adapter !== 'static' && adapter !== 'cloudflare' && adapter !== 'rust')
+    return '--adapter must be "bun", "static", "cloudflare" or "rust"'
   if (backend === 'rust' && adapter === 'bun')
-    return 'The bun adapter runs the TS build; use --adapter rust (or static) with --backend rust'
+    return 'The bun adapter runs the TS build; use --adapter rust (or static, cloudflare) with --backend rust'
   if (backend === 'ts' && adapter === 'rust') return 'The rust adapter needs --backend rust'
   return { name, adapter, backend }
 }
@@ -110,6 +110,27 @@ export async function GET(ctx: RequestContext) {
   }
 }
 
+/** The app's `wrangler.jsonc` (the same file `fyrqo add cloudflare` writes). */
+export function wranglerStarter(name: string): string {
+  return `// Yours: bindings, vars, routes, crons. Fyrqo adds main, assets and the compatibility settings
+// when it builds (dist/cloudflare/wrangler.json). See https://fyrqo.com/docs/cloudflare
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "${name}"
+  // "kv_namespaces": [{ "binding": "KV", "id": "…" }],
+  // "d1_databases": [{ "binding": "DB", "database_name": "main", "database_id": "…" }]
+}
+`
+}
+
+/** A Worker name from the app's folder name (lowercase letters, digits and dashes). */
+export const workerName = (app: string): string =>
+  app
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 63) || 'fyrqo-app'
+
 function configFile(o: Options): string {
   const imports = ["import { defineConfig } from 'fyrqo/config'"]
   const lines = [
@@ -121,6 +142,10 @@ function configFile(o: Options): string {
   if (o.adapter === 'static') {
     imports.unshift("import { staticAdapter } from '@fyrqo/adapter-static'")
     lines.push('  adapter: staticAdapter(),')
+  }
+  if (o.adapter === 'cloudflare') {
+    imports.unshift("import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'")
+    lines.push('  adapter: cloudflareAdapter(),')
   }
   if (o.adapter === 'rust') {
     imports.unshift("import { rustAdapter } from '@fyrqo/adapter-rust'")
@@ -143,6 +168,10 @@ export function agentsSetup(o: Options, app: string): string {
     lines.push(
       '- Adapter: static (`@fyrqo/adapter-static`). Every page and static `GET` endpoint is prerendered to `dist/static/`, for any static host. There is no server at runtime: loaders run at build time, dynamic routes need `export const entries`, and `action`s and per-request middleware are not available.',
     )
+  if (o.adapter === 'cloudflare')
+    lines.push(
+      '- Adapter: Cloudflare Workers (`@fyrqo/adapter-cloudflare`). Bindings, vars and crons go in `wrangler.jsonc`; `fyrqo sync` types them as `ctx.platform.env`, and `bun run dev` runs them locally. `bun run build` writes `dist/cloudflare/`; deploy with `bunx wrangler deploy`. Queue, cron and Durable Object code goes in `src/worker.ts`. See https://fyrqo.com/docs/cloudflare.',
+    )
   if (o.adapter === 'rust')
     lines.push(
       '- Adapter: Rust (`@fyrqo/adapter-rust`). `bun run build` writes one native binary, `dist/server/app`, plus a `Dockerfile`.',
@@ -155,6 +184,9 @@ export function agentsSetup(o: Options, app: string): string {
   else lines.push('- Backend: TypeScript (`backend.runtime` `ts`, the default).')
   return lines.join('\n')
 }
+
+/** Wrangler and the Workers types: the adapter's optional peers, for typed bindings and deploys. */
+export const CLOUDFLARE_DEV = { wrangler: '^4', '@cloudflare/workers-types': '^5' }
 
 /** The toolchain new apps get: the same versions the Fyrqo repo itself is checked with (tested). */
 export const DEV_DEPENDENCIES = { typescript: '^7.0.2', '@types/bun': '^1.4.5' }
@@ -175,7 +207,8 @@ export function scaffold(o: Options, target: string, version: string): void {
       typecheck: 'fyrqo sync && tsc --noEmit',
     },
     dependencies: { fyrqo: range, ...(adapterPkg ? { [adapterPkg]: range } : {}) },
-    devDependencies: DEV_DEPENDENCIES,
+    devDependencies:
+      o.adapter === 'cloudflare' ? { ...DEV_DEPENDENCIES, ...CLOUDFLARE_DEV } : DEV_DEPENDENCIES,
   }
   writeFileSync(join(target, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
   writeFileSync(join(target, 'fyrqo.config.ts'), configFile(o))
@@ -190,6 +223,11 @@ export function scaffold(o: Options, target: string, version: string): void {
       writeFileSync(join(target, file), text)
     }
     writeFileSync(join(target, '.gitignore'), 'node_modules\ndist\n.fyrqo\ntarget\n')
+  }
+  if (o.adapter === 'cloudflare') {
+    writeFileSync(join(target, 'wrangler.jsonc'), wranglerStarter(workerName(basename(target))))
+    const ignore = join(target, '.gitignore')
+    writeFileSync(ignore, `${readFileSync(ignore, 'utf8')}.wrangler\n.dev.vars\n`)
   }
 }
 

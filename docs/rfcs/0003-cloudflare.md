@@ -792,7 +792,7 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   Hyperdrive and AI bindings are not in the fixture (TS-only and not portable, so they add no Rust coverage); the
   checks do not force the object to hibernate between messages. The `wrangler dev` runs need Node and are covered by
   the CI `runtimes` job.*
-- [ ] **14. Docs and starter.** New `docs/guide/cloudflare.md` (frontmatter `section: Deploy`, after `pwa.md`):
+- [x] **14. Docs and starter.** New `docs/guide/cloudflare.md` (frontmatter `section: Deploy`, after `pwa.md`):
   setup, `wrangler.jsonc` ownership table, typed bindings, dev, `src/worker.ts`, Durable Objects realtime, Rust
   bindings, environments, migration. Update `docs/guide/deployment.md:53-66` (point to the new page; Workers default;
   remove the cast example), `docs/guide/storage.md` (`ctx.files`, R2, KV ISR), `docs/guide/realtime.md:52-58` (table:
@@ -800,6 +800,15 @@ Each box is one PR. Every PR runs `bun run lint && bun run typecheck && bun run 
   store), `docs/guide/data-loading.md:17` and `middleware.md:49` (`platform` is typed), `docs/guide/rust-backend.md`
   (`ctx` parameter, `Bindings`), `docs/guide/roadmap.md:36,43` (move to done). `fyrqo add cloudflare` in
   `packages/cli/src/add.ts`; changeset.
+  *Done. `docs/guide/cloudflare.md` (order 7) holds what `deployment.md` had, plus setup, channels, storage, Rust,
+  options and the migration list; `deployment.md` keeps a short section that points there. `realtime.md`,
+  `storage.md`, `rendering.md`, `data-loading.md`, `middleware.md` and `rust-backend.md` were updated by the steps
+  that changed them. `fyrqo add cloudflare` (`setupCloudflare` in `add.ts`) installs the adapter, wrangler and the
+  Workers types, writes `wrangler.jsonc` when there is no config (else lists `main`, `assets.directory`,
+  `pages_build_output_dir` to remove; it doesn't edit the user's file) and sets `cloudflareAdapter()` in
+  `fyrqo.config.ts` when no other adapter is set. The starter gains `--adapter cloudflare` (either backend) with the
+  same `wrangler.jsonc`; the three exported templates are unchanged, and there is no `cloudflare-app` entry in
+  `scripts/export-templates.ts` yet, since the templates repo would need it added in the same change.*
 
 ## Resolved questions
 
