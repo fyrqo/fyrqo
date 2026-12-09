@@ -1,5 +1,11 @@
 # @fyrqo/data
 
+## 0.3.1
+
+### Patch Changes
+
+- @fyrqo/spec@0.3.1
+
 ## 0.3.0
 
 ### Patch Changes
