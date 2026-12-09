@@ -285,7 +285,7 @@ fn streaming_suspense_sends_the_shell_then_regions() {
         assert!(first.contains(fyrqo::html::SWAP_SCRIPT));
         tx();
         let second = next_chunk(&mut body).await.unwrap();
-        assert_eq!(second, "<template data-fq=\"1\"><p>done</p></template><script>$fq(1)</script>");
+        assert_eq!(second, "<template data-fq=\"1\"><p>done</p></template><fyrqo-swap></fyrqo-swap>");
         assert_eq!(next_chunk(&mut body).await.unwrap(), "</body></html>");
         assert!(next_chunk(&mut body).await.is_none());
     });

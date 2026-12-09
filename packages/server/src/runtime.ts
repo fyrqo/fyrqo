@@ -378,9 +378,13 @@ export interface RenderStream {
   chunks: AsyncGenerator<string>
 }
 
-/** Replaces a streamed region's fallback (inlined once per streamed page, ~120 bytes). */
+/**
+ * Puts each streamed region in place of its fallback (inlined once per streamed page). A region ends with
+ * `<fyrqo-swap>`, not a script of its own, so the page's inline scripts are the same on every request and a
+ * Content Security Policy can list their hashes.
+ */
 export const SWAP_SCRIPT =
-  '<script>$fq=i=>{const t=document.querySelector(\'template[data-fq="\'+i+\'"]\'),s=document.getElementById("fq"+i);t&&s&&s.replaceWith(t.content),t?.remove()}</script>'
+  '<script>customElements.get("fyrqo-swap")||customElements.define("fyrqo-swap",class extends HTMLElement{connectedCallback(){const t=this.previousElementSibling;if(t?.dataset.fq){document.getElementById("fq"+t.dataset.fq)?.replaceWith(t.content);t.remove()}this.remove()}})</script>'
 
 /**
  * Renders the page shell (waiting only for data outside any Suspense region), then streams
@@ -419,7 +423,7 @@ export async function renderToStream(
       // A finished region may contain regions of its own: they stream too.
       startNew()
       if (done.html !== null)
-        yield `<template data-fq="${done.id}">${done.html}</template><script>$fq(${done.id})</script>`
+        yield `<template data-fq="${done.id}">${done.html}</template><fyrqo-swap></fyrqo-swap>`
     }
   }
   return { shell, streaming: r.deferred.length > 0, chunks: chunks() }

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createServer, type ServeOptions } from '@fyrqo/serve'
 import { bunFiles, serveBun } from '@fyrqo/serve/bun'
@@ -21,6 +21,12 @@ export async function preview(
     shutdown: { ...config.server.shutdown, signals: false },
     env: { FYRQO_MODE: config.backend.mode },
   }
+  // The header rules the build resolved (`security`, with the CSP hashes, and `headers`), as production has them.
+  const serveJson = join(config.outDir, 'server', 'serve.json')
+  const built = existsSync(serveJson)
+    ? (JSON.parse(readFileSync(serveJson, 'utf8')) as ServeOptions).static?.headers
+    : undefined
+  const headers = built ? { headers: built } : {}
   if (existsSync(staticDir) && config.adapter?.name === '@fyrqo/adapter-static') {
     // Like a static host: files first, then 404.html. Compressed like a CDN would, so local
     // Lighthouse runs match production.
@@ -37,7 +43,7 @@ export async function preview(
       (p) => {
         const s = createServer(
           missing,
-          { ...base, static: { ...config.server.static, dir: staticDir } },
+          { ...base, static: { ...config.server.static, ...headers, dir: staticDir } },
           { files: bunFiles, host: 'bun' },
         )
         return Bun.serve({ port: p, hostname: 'localhost', fetch: (r) => s.fetch(r) })
@@ -83,7 +89,7 @@ export async function preview(
       serveBun(handler, {
         ...base,
         port: p,
-        static: { ...config.server.static, dir: join(config.outDir, 'client') },
+        static: { ...config.server.static, ...headers, dir: join(config.outDir, 'client') },
       }),
     wanted,
     { strict, attempts: config.portAttempts },

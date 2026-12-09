@@ -1,0 +1,176 @@
+/**
+ * Response headers from the config (`headers` and `security`), as rules both runtimes and the static adapters apply
+ * the same way. The Rust runtime implements `pathMatches` and `applyHeaderRules` identically (crates/fyrqo/src/headers.rs).
+ */
+import * as d from './defaults.ts'
+import { type Env, isPerStage, resolveEnv, type Stage } from './env.ts'
+
+/** Headers for the responses whose path matches (`HeaderRule` in @fyrqo/spec). */
+export interface HeaderRule {
+  /** An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path). */
+  path: string
+  set?: Record<string, string>
+  remove?: string[]
+}
+
+/** `headers` in fyrqo.config.ts: by path, header values; `null` removes a header. */
+export type HeadersConfig = Record<string, Record<string, string | null>>
+
+/** CSP directives by name: a list of sources replaces the default one, `false` drops the directive. */
+export type CspDirectives = Record<string, string[] | false>
+
+/** `security` in fyrqo.config.ts. Each key is a header; `false` leaves it out. */
+export interface SecurityConfig {
+  /** `Content-Security-Policy`. `true`: a strict default policy; an object changes its directives. Off by default, and not sent in dev unless `{ dev: … }` asks. */
+  csp?: Env<boolean | CspDirectives>
+  /** Send `Content-Security-Policy-Report-Only` instead, to try a policy before enforcing it. */
+  cspReportOnly?: boolean
+  /** `Strict-Transport-Security`. Off by default: browsers remember it, so turn it on once HTTPS is there to stay. */
+  hsts?: boolean | { maxAge?: number; includeSubDomains?: boolean; preload?: boolean }
+  /** `X-Frame-Options` (and CSP `frame-ancestors`). Off by default; `true` is `SAMEORIGIN`. */
+  frameOptions?: boolean | 'DENY' | 'SAMEORIGIN'
+  /** `Cross-Origin-Opener-Policy`. Off by default; `true` is `same-origin`. */
+  crossOriginOpenerPolicy?: boolean | 'same-origin' | 'same-origin-allow-popups' | 'unsafe-none'
+  /** `Permissions-Policy`: features by name, with the origins allowed (`[]` for none). Off by default; `true` turns off camera, microphone, geolocation, payment, USB and topics. */
+  permissionsPolicy?: boolean | Record<string, string[]>
+  /** `X-Content-Type-Options`. `nosniff` by default. */
+  contentTypeOptions?: 'nosniff' | false
+  /** `Referrer-Policy`. `strict-origin-when-cross-origin` by default. */
+  referrerPolicy?: string | false
+}
+
+/** True if `path` matches a rule's path: exact, or a prefix when the rule's path ends in `*`. */
+export function pathMatches(pattern: string, path: string): boolean {
+  return pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern
+}
+
+/**
+ * Applies the rules that match `path` to `headers`, in order; a later rule wins for a header. A header is set when the
+ * response lacks it or when the framework set it as a default (`defaults`); headers the app set itself are kept.
+ * Removing always applies.
+ */
+export function applyHeaderRules(
+  headers: Headers,
+  path: string,
+  rules: readonly HeaderRule[],
+  defaults?: ReadonlySet<string>,
+): void {
+  const out = new Map<string, string | null>()
+  for (const rule of rules) {
+    if (!pathMatches(rule.path, path)) continue
+    for (const [name, value] of Object.entries(rule.set ?? {})) out.set(name.toLowerCase(), value)
+    for (const name of rule.remove ?? []) out.set(name.toLowerCase(), null)
+  }
+  for (const [name, value] of out) {
+    if (value === null) headers.delete(name)
+    else if (!headers.has(name) || defaults?.has(name)) headers.set(name, value)
+  }
+}
+
+/** `headers` from the config as rules, in the order written. */
+export function headerRules(config: HeadersConfig | undefined): Required<HeaderRule>[] {
+  return Object.entries(config ?? {}).map(([path, values]) => {
+    const set: Record<string, string> = {}
+    const remove: string[] = []
+    for (const [name, value] of Object.entries(values)) {
+      if (value === null) remove.push(name)
+      else set[name] = value
+    }
+    return { path, set, remove }
+  })
+}
+
+/** `'sha256-…'` of an inline script, as CSP wants it. */
+export async function scriptHash(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  let bin = ''
+  for (const b of new Uint8Array(digest)) bin += String.fromCharCode(b)
+  return `'sha256-${btoa(bin)}'`
+}
+
+/** The bodies of the inline, executable scripts in an HTML fragment (the config's `head`). */
+export function inlineScripts(html: string): string[] {
+  const out: string[] = []
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    const attrs = m[1] ?? ''
+    if (/\bsrc\s*=/i.test(attrs)) continue
+    const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1]?.toLowerCase()
+    // Data blocks (JSON, JSON-LD) are not run, so CSP does not apply to them.
+    if (type && type !== 'module' && type !== 'text/javascript' && type !== 'speculationrules')
+      continue
+    out.push(m[2] ?? '')
+  }
+  return out
+}
+
+/** The CSP header value: the default directives changed by `directives`, `script-src` with `hashes`. */
+export function cspValue(
+  directives: CspDirectives | true,
+  hashes: readonly string[],
+  frameAncestors?: string,
+): string {
+  const policy = new Map<string, string[]>()
+  for (const line of d.CSP_DIRECTIVES) {
+    const [name = '', ...sources] = line.split(' ')
+    policy.set(name, sources)
+  }
+  if (frameAncestors && (directives === true || !('frame-ancestors' in directives)))
+    policy.set('frame-ancestors', [frameAncestors])
+  if (directives !== true)
+    for (const [name, sources] of Object.entries(directives)) {
+      if (sources === false) policy.delete(name)
+      else policy.set(name, sources)
+    }
+  const script = policy.get('script-src')
+  if (script) policy.set('script-src', [...new Set([...script, ...hashes])])
+  return [...policy].map(([name, sources]) => [name, ...sources].join(' ')).join('; ')
+}
+
+/**
+ * `security` as one rule for every path. `hashes` are the CSP hashes of the inline scripts the build writes;
+ * the CSP is left out in dev unless asked for there.
+ */
+export function securityRule(
+  security: SecurityConfig | undefined,
+  stage: Stage,
+  hashes: readonly string[],
+): Required<HeaderRule> {
+  const s = security ?? {}
+  const set: Record<string, string> = {}
+  const contentType = s.contentTypeOptions ?? d.CONTENT_TYPE_OPTIONS
+  if (contentType) set['X-Content-Type-Options'] = contentType
+  const referrer = s.referrerPolicy ?? d.REFERRER_POLICY
+  if (referrer) set['Referrer-Policy'] = referrer
+  const frame = s.frameOptions === true ? d.FRAME_OPTIONS : s.frameOptions
+  if (frame) set['X-Frame-Options'] = frame
+  const coop =
+    s.crossOriginOpenerPolicy === true ? d.CROSS_ORIGIN_OPENER_POLICY : s.crossOriginOpenerPolicy
+  if (coop) set['Cross-Origin-Opener-Policy'] = coop
+  if (s.hsts) {
+    const h = s.hsts === true ? {} : s.hsts
+    set['Strict-Transport-Security'] = [
+      `max-age=${h.maxAge ?? d.HSTS_MAX_AGE}`,
+      ...((h.includeSubDomains ?? d.HSTS_INCLUDE_SUBDOMAINS) ? ['includeSubDomains'] : []),
+      ...((h.preload ?? d.HSTS_PRELOAD) ? ['preload'] : []),
+    ].join('; ')
+  }
+  if (s.permissionsPolicy)
+    set['Permissions-Policy'] =
+      s.permissionsPolicy === true
+        ? d.PERMISSIONS_POLICY.join(', ')
+        : Object.entries(s.permissionsPolicy)
+            .map(([name, allow]) => `${name}=(${allow.join(' ')})`)
+            .join(', ')
+  // A plain value applies outside dev; `{ dev, preview, production }` says where.
+  const csp = isPerStage(s.csp)
+    ? resolveEnv(s.csp, stage)
+    : stage === 'dev'
+      ? undefined
+      : (s.csp as boolean | CspDirectives | undefined)
+  if (csp) {
+    const ancestors = frame === 'DENY' ? "'none'" : frame ? "'self'" : undefined
+    set[s.cspReportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'] =
+      cspValue(csp, hashes, ancestors)
+  }
+  return { path: '/*', set, remove: [] }
+}

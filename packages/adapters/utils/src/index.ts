@@ -1,7 +1,9 @@
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { ASSETS_PREFIX, CACHE_IMMUTABLE } from '@fyrqo/config/defaults'
+import { type HeaderRule, pathMatches, securityRule } from '@fyrqo/config/headers'
 
-export interface AdapterContext {
+export interface AdapterContext extends HeadersContext {
   root: string
   outDir: string
   clientDir: string
@@ -45,69 +47,80 @@ export async function bundle(
   }
 }
 
-export const IMMUTABLE_HEADERS = '/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n'
-
-/** Options for the `_headers` file static hosts read (Cloudflare Pages and Workers assets, Netlify). */
-export interface HeaderOptions {
-  /**
-   * Adds `no-transform` to the pages' `Cache-Control`, so Cloudflare injects nothing into them (its Web Analytics
-   * beacon, for one). Cloudflare then also leaves them uncompressed: turn the beacon off in its dashboard instead when
-   * you can. Build files (`/_fyrqo/*`) are never marked, so they stay compressed. Off by default.
-   */
-  noTransform?: boolean
+/** What the `_headers` file is made of. */
+export interface HeadersContext {
+  /** The build's rules: `security` (with the CSP hashes) and `headers` from the config. Default: the default security headers. */
+  headers?: readonly HeaderRule[]
+  /** Hashed build files: their URL prefix and `Cache-Control` (`server.static` in the config). */
+  immutable?: { prefix: string; cacheControl: string }
 }
 
-/** `Cache-Control` of pages: always checked with the host (`max-age=0`), as the hosts send them by default. */
-export const PAGE_CACHE_CONTROL = 'public, max-age=0, must-revalidate'
-/** `Cache-Control` of hashed build files (`/_fyrqo/*`): kept for good. */
-export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable'
+/** Could one path match both rules? */
+function overlap(a: string, b: string): boolean {
+  if (!a.endsWith('*')) return pathMatches(b, a)
+  if (!b.endsWith('*')) return pathMatches(a, b)
+  const x = a.slice(0, -1)
+  const y = b.slice(0, -1)
+  return x.startsWith(y) || y.startsWith(x)
+}
 
 /**
- * The `_headers` file: long-lived caching for hashed build files and, with `noTransform`, `no-transform` on pages.
- * Rules apply in order and a header set by two joins their values, so the build files' rule takes back (`!`) what the
- * rule for every path set.
+ * The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read: long-lived caching for hashed build files,
+ * then the build's rules. Hosts join the values of a header two rules set, so a rule takes a header back (`! Name`)
+ * before setting it when an earlier rule could have set it too: the last rule wins, as on the servers.
  */
-export function headersFile(options: HeaderOptions = {}): string {
-  if (!options.noTransform) return IMMUTABLE_HEADERS
-  return [
-    '/*',
-    `  Cache-Control: ${PAGE_CACHE_CONTROL}, no-transform`,
-    '/_fyrqo/*',
-    '  ! Cache-Control',
-    `  Cache-Control: ${IMMUTABLE_CACHE_CONTROL}`,
-    '',
-  ].join('\n')
+export function headersFile(ctx: HeadersContext = {}): string {
+  const prefix = ctx.immutable?.prefix ?? ASSETS_PREFIX
+  const rules: HeaderRule[] = [
+    {
+      path: `${prefix}*`,
+      set: { 'Cache-Control': ctx.immutable?.cacheControl ?? CACHE_IMMUTABLE },
+    },
+    ...(ctx.headers ?? [securityRule(undefined, 'production', [])]),
+  ]
+  const lines: string[] = []
+  rules.forEach((rule, i) => {
+    const before = rules.slice(0, i).filter((r) => overlap(r.path, rule.path))
+    const setBefore = (name: string): boolean =>
+      before.some((r) =>
+        Object.keys(r.set ?? {}).some((n) => n.toLowerCase() === name.toLowerCase()),
+      )
+    const body: string[] = []
+    for (const [name, value] of Object.entries(rule.set ?? {})) {
+      if (setBefore(name)) body.push(`  ! ${name}`)
+      body.push(`  ${name}: ${value}`)
+    }
+    for (const name of rule.remove ?? []) body.push(`  ! ${name}`)
+    if (body.length > 0) lines.push(rule.path, ...body)
+  })
+  return `${lines.join('\n')}\n`
 }
 
 /**
  * Writes `_headers` to `out`, keeping the rules of an app's own `_headers` (copied there from its
  * public dir): ours first, theirs after, so theirs can take back (`!`) and set what ours set.
  */
-export function writeHeaders(out: string, options: HeaderOptions = {}): void {
+export function writeHeaders(out: string, ctx: HeadersContext = {}): void {
   const file = join(out, '_headers')
   const own = existsSync(file) ? readFileSync(file, 'utf8') : ''
-  const ours = headersFile(options)
+  const ours = headersFile(ctx)
   // Built again into the same folder: the file already starts with our rules.
   const kept = own.startsWith(ours) ? own.slice(ours.length) : own && `\n${own}`
   writeFileSync(file, ours + kept)
-}
-
-/** Adds `no-transform` to a response's `Cache-Control` (for responses a server renders, not files). */
-export function withNoTransform(response: Response): Response {
-  const cc = response.headers.get('cache-control')
-  if (cc && /(^|,)\s*no-transform\s*(,|$)/i.test(cc)) return response
-  const out = new Response(response.body, response)
-  out.headers.set('cache-control', cc ? `${cc}, no-transform` : 'no-transform')
-  return out
 }
 
 /**
  * Path rules for static files in `dir`, e.g. `/favicon.svg`, `/images/*`, plus prerendered
  * pages by their URL (`/about`, not `/about.html`).
  */
-export function staticPathRules(dir: string, limit = 90, prerendered: string[] = []): string[] {
+export function staticPathRules(
+  dir: string,
+  limit = 90,
+  prerendered: string[] = [],
+  assetsPrefix = ASSETS_PREFIX,
+): string[] {
   const pages = new Set(prerendered)
-  const rules = ['/_fyrqo/*', ...prerendered]
+  const rules = [`${assetsPrefix}*`, ...prerendered]
   const walk = (folder: string, prefix: string): void => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
       if (entry.name.startsWith('_') || entry.name.startsWith('.')) continue

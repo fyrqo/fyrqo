@@ -4,6 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import type { ApiDocsOptions } from '@fyrqo/api-docs'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '@fyrqo/config'
 import * as d from '@fyrqo/config/defaults'
+import type { HeaderRule, HeadersConfig, SecurityConfig } from '@fyrqo/config/headers'
 import type { DataOptions } from '@fyrqo/data'
 import type { OpenApiOptions } from '@fyrqo/openapi'
 import type { ServeOptions } from '@fyrqo/serve'
@@ -26,6 +27,10 @@ export interface AdapterContext {
   serverEntry: string
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
   prerendered: string[]
+  /** Response header rules (`security`, with the CSP hashes, and `headers`): for a `_headers` file or the like. */
+  headers: Required<HeaderRule>[]
+  /** Hashed build files: their URL prefix and `Cache-Control` (`server.static`). */
+  immutable: { prefix: string; cacheControl: string }
   /** The resolved backend: which runtime and default mode this build targets. */
   backend?: { runtime: Runtime; mode: Mode }
   /**
@@ -125,7 +130,14 @@ export interface FyrqoConfig {
   /** Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. */
   realtime?: { heartbeat?: number; maxMessageBytes?: number; transports?: ('websocket' | 'sse')[] }
   /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`. */
-  app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data'>
+  app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data' | 'headers'>
+  /**
+   * Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`.
+   * An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`.
+   */
+  headers?: HeadersConfig
+  /** Security headers, including a Content Security Policy with the hashes of Fyrqo's inline scripts. */
+  security?: SecurityConfig
   srcDir?: string
   outDir?: string
   publicDir?: string
@@ -161,6 +173,8 @@ export interface ResolvedConfig {
   api: ResolvedApi
   rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
   app: Omit<AppOptions, 'dev'>
+  headers: HeadersConfig
+  security: SecurityConfig
   srcDir: string
   outDir: string
   publicDir: string
@@ -369,6 +383,8 @@ export async function loadConfig(
       ...(config.data ? { data: resolveDataPaths(root, config.data) } : {}),
       ...(config.realtime ? { realtime: config.realtime } : {}),
     },
+    headers: config.headers ?? {},
+    security: config.security ?? {},
     srcDir: join(root, config.srcDir ?? d.SRC_DIR),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),

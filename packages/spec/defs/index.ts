@@ -137,6 +137,21 @@ const ClientNavigation = s
 
 const Mode = s.enum(['app', 'api']).named('Mode')
 
+const HeaderRule = s
+  .object({
+    path: s
+      .string()
+      .describe(
+        'An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path).',
+      ),
+    set: s.record(s.string()).default({}).describe('Headers to set, by name.'),
+    remove: s.array(s.string()).default([]).describe('Headers to remove, by name.'),
+  })
+  .named('HeaderRule')
+  .describe(
+    'Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself.',
+  )
+
 const AppOptions = s
   .object({
     lang: s.string().optional().describe('`<html lang>`. Default `en`.'),
@@ -187,6 +202,12 @@ const AppOptions = s
         'Fixed documents served at a path in both modes, after hooks (so hooks can guard them).',
       ),
     realtime: RealtimeOptions.optional(),
+    headers: s
+      .array(HeaderRule)
+      .optional()
+      .describe(
+        'Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`).',
+      ),
     dev: s.boolean().default(false).describe('Set by `fyrqo dev`.'),
   })
   .named('AppOptions')
@@ -270,6 +291,12 @@ const StaticOptions = s
       .default({})
       .describe(
         "Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`.",
+      ),
+    headers: s
+      .array(HeaderRule)
+      .optional()
+      .describe(
+        'Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers.',
       ),
   })
   .named('StaticOptions')
@@ -486,6 +513,7 @@ export const NAMED = [
   Driver,
   DriverOptions,
   Encoding,
+  HeaderRule,
   Issue,
   IsrOptions,
   JsonSchema,

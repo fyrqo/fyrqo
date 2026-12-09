@@ -378,7 +378,7 @@ describe('client router', () => {
     pages['/streamed'] = {
       html: doc_(
         'Streamed',
-        '<h1>Report</h1><fyrqo-suspense id="fq1"><p>Loading…</p></fyrqo-suspense><template data-fq="1"><ul><li>row</li></ul></template><script>$fq(1)</script>',
+        '<h1>Report</h1><fyrqo-suspense id="fq1"><p>Loading…</p></fyrqo-suspense><template data-fq="1"><ul><li>row</li></ul></template><fyrqo-swap></fyrqo-swap>',
       ),
     }
     await navigate('/streamed')

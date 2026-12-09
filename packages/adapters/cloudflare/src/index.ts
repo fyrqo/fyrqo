@@ -1,15 +1,8 @@
 import { cpSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  type AdapterContext,
-  bundle,
-  type HeaderOptions,
-  staticPathRules,
-  withNoTransform,
-  writeHeaders,
-} from '@fyrqo/adapter-utils'
+import { type AdapterContext, bundle, staticPathRules, writeHeaders } from '@fyrqo/adapter-utils'
 
-export interface CloudflareAdapterOptions extends HeaderOptions {
+export interface CloudflareAdapterOptions {
   /** Output directory relative to `outDir`. Default `cloudflare`. */
   dir?: string
 }
@@ -25,18 +18,6 @@ const WORKER = `import { handler } from __SERVER_ENTRY__
 export default {
   fetch(request, env, ctx) {
     return handler(request, { env, ctx, cf: request.cf })
-  },
-}
-`
-
-/** The worker with `noTransform`: what it renders is marked `no-transform` too. */
-const WORKER_NO_TRANSFORM = `import { handler } from __SERVER_ENTRY__
-
-const withNoTransform = ${withNoTransform.toString()}
-
-export default {
-  async fetch(request, env, ctx) {
-    return withNoTransform(await handler(request, { env, ctx, cf: request.cf }))
   },
 }
 `
@@ -62,7 +43,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
     async build(ctx) {
       const out = join(ctx.outDir, options.dir ?? 'cloudflare')
       cpSync(ctx.clientDir, out, { recursive: true })
-      const exclude = staticPathRules(ctx.clientDir, 90, ctx.prerendered)
+      const exclude = staticPathRules(ctx.clientDir, 90, ctx.prerendered, ctx.immutable?.prefix)
       const rust = ctx.backend?.runtime === 'rust'
       if (rust) {
         if (!ctx.rust?.worker)
@@ -70,19 +51,9 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
             '@fyrqo/adapter-cloudflare: the Rust Worker needs `fyrqo build --runtime rust`.',
           )
         await ctx.rust.worker(out)
-        if (options.noTransform)
-          ctx.log(
-            '  noTransform: set for prerendered pages; the Rust Worker sends its own Cache-Control (set no-transform in your hooks)',
-          )
-      } else
-        await bundle(
-          ctx,
-          options.noTransform ? WORKER_NO_TRANSFORM : WORKER,
-          out,
-          '_worker.js',
-          'browser',
-        )
-      writeHeaders(out, options)
+      } else await bundle(ctx, WORKER, out, '_worker.js', 'browser')
+      // Files: caching for hashed assets, then `security` and `headers` (the worker applies them to what it renders).
+      writeHeaders(out, ctx)
       writeFileSync(
         join(out, '.assetsignore'),
         '_worker.js\n_routes.json\n_headers\nfyrqo-addon.wasm\n',

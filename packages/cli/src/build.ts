@@ -4,6 +4,7 @@ import { brotliCompressSync } from 'node:zlib'
 import { renderApiDocs } from '@fyrqo/api-docs'
 import { fyrqoPlugin } from '@fyrqo/compiler'
 import { ASSETS_PREFIX } from '@fyrqo/config/defaults'
+import type { HeaderRule } from '@fyrqo/config/headers'
 import { apiDts, openapiDocument, operationSchemas } from '@fyrqo/openapi'
 import { type Contract, type ContractSchemas, contractSchemas } from '@fyrqo/realtime'
 import type { RouteDef } from '@fyrqo/router'
@@ -22,6 +23,7 @@ import {
   WASM_FILE,
 } from './crates.ts'
 import { extractDataUrls, latinFonts } from './css-assets.ts'
+import { resolveHeaderRules } from './headers.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { assertSources } from './sources.ts'
 
@@ -104,6 +106,8 @@ export interface BuildResult {
   cssBytes: number
   /** Documents served at fixed paths (OpenAPI, API docs): part of the app options. */
   builtins: Builtin[]
+  /** Response header rules (`security` and `headers`), as every host applies them. */
+  headers: Required<HeaderRule>[]
 }
 
 const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
@@ -457,17 +461,26 @@ export async function build(
   }
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime.
   const api = await apiArtifacts(config, serverDir, outDir)
-  const appOptions = {
+  const baseOptions = {
     ...config.app,
     dev,
     ...(api.builtins.length > 0 ? { builtins: api.builtins } : {}),
   }
+  // `security` and `headers`, resolved once for every host: the app, the file server and `_headers`.
+  const headers = await resolveHeaderRules(
+    config,
+    manifest,
+    baseOptions,
+    dev ? 'dev' : config.stage,
+  )
+  const appOptions = { ...baseOptions, headers }
+  const serveOptions = { ...config.server, static: { ...config.server.static, headers } }
   // The same values as JSON, for the Rust runtime (and any other host).
   writeFileSync(join(serverDir, 'manifest.json'), JSON.stringify(manifest))
   writeFileSync(join(serverDir, 'options.json'), JSON.stringify(appOptions))
   writeFileSync(
     join(serverDir, 'serve.json'),
-    JSON.stringify(config.server, (_k, v) => (v instanceof RegExp ? v.source : v)),
+    JSON.stringify(serveOptions, (_k, v) => (v instanceof RegExp ? v.source : v)),
   )
   writeFileSync(
     join(serverDir, 'manifest.js'),
@@ -481,7 +494,7 @@ export { routes, manifest }
 export const options = ${JSON.stringify(appOptions)}
 export const handler = createApp(manifest, options)
 /** \`server\` from fyrqo.config: what @fyrqo/serve (or fyrqo-server) runs this app with. */
-export const serveOptions = ${JSON.stringify(config.server, (_k, v) => (v instanceof RegExp ? v.source : v))}
+export const serveOptions = ${JSON.stringify(serveOptions, (_k, v) => (v instanceof RegExp ? v.source : v))}
 /** WinterTC fetch handler: Cloudflare, Deno, Bun and @fyrqo/serve call this. */
 export default {
   fetch(request, env, ctx) {
@@ -500,6 +513,7 @@ export default {
     sizes,
     cssBytes,
     builtins: api.builtins,
+    headers,
   }
 }
 

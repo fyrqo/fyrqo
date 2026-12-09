@@ -49,7 +49,7 @@ describe('renderToStream', () => {
       '<h1>Shell</h1><fyrqo-suspense id="fq1"><p>Loading…</p></fyrqo-suspense>',
     )
     expect(await collect(stream.chunks)).toEqual([
-      '<template data-fq="1"><p>loaded!</p></template><script>$fq(1)</script>',
+      '<template data-fq="1"><p>loaded!</p></template><fyrqo-swap></fyrqo-swap>',
     ])
   })
 
@@ -240,7 +240,7 @@ describe('streaming responses', () => {
     const decoder = new TextDecoder()
     const first = decoder.decode((await reader.read()).value)
     expect(first).toContain('<main><h1>Report</h1><fyrqo-suspense id="fq1"><p>Loading rows…</p>')
-    expect(first).toContain('$fq=i=>')
+    expect(first).toContain('customElements.define("fyrqo-swap"')
     expect(first).toContain('fyrqo-suspense{display:contents}')
     expect(first).toContain('<script type="module" async>console.log("loader")</script>')
     expect(first).not.toContain('</html>')
@@ -251,7 +251,7 @@ describe('streaming responses', () => {
       rest += decoder.decode(value)
     }
     expect(rest).toContain(
-      '<template data-fq="1"><ul><li>a</li><li>b</li></ul></template><script>$fq(1)</script>',
+      '<template data-fq="1"><ul><li>a</li><li>b</li></ul></template><fyrqo-swap></fyrqo-swap>',
     )
     expect(rest).toContain(
       '<script type="application/json" data-fyrqo-state>{"report":{"count":2}}</script>',
@@ -263,7 +263,7 @@ describe('streaming responses', () => {
     const text = await (await handler(get('/report', { 'x-fyrqo-prerender': '1' }))).text()
     expect(text).toContain('<main><h1>Report</h1><ul><li>a</li><li>b</li></ul></main>')
     expect(text).not.toContain('fyrqo-suspense')
-    expect(text).not.toContain('$fq')
+    expect(text).not.toContain('fyrqo-swap')
   })
 
   test('+loading: a page that waits for data streams after its loading page', async () => {

@@ -123,7 +123,7 @@ pub fn tag(name: &str, attrs: &[(&str, &str)]) -> String {
 }
 
 /// Replaces a streamed region's fallback; identical to the TS runtime's `SWAP_SCRIPT`.
-pub const SWAP_SCRIPT: &str = "<script>$fq=i=>{const t=document.querySelector('template[data-fq=\"'+i+'\"]'),s=document.getElementById(\"fq\"+i);t&&s&&s.replaceWith(t.content),t?.remove()}</script>";
+pub const SWAP_SCRIPT: &str = "<script>customElements.get(\"fyrqo-swap\")||customElements.define(\"fyrqo-swap\",class extends HTMLElement{connectedCallback(){const t=this.previousElementSibling;if(t?.dataset.fq){document.getElementById(\"fq\"+t.dataset.fq)?.replaceWith(t.content);t.remove()}this.remove()}})</script>";
 
 /// A weak ETag from a body: its UTF-16 length and 32-bit FNV-1a over UTF-16 code units, so
 /// the TS and Rust runtimes tag the same page identically.

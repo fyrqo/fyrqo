@@ -14,6 +14,7 @@ import {
   RENDER_TIMEOUT,
   SPECULATION_EAGERNESS,
 } from '@fyrqo/config/defaults'
+import { applyHeaderRules, inlineScripts, securityRule } from '@fyrqo/config/headers'
 import { type JSX, Suspense } from '@fyrqo/core'
 import { createData } from '@fyrqo/data'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '@fyrqo/realtime/server'
@@ -175,11 +176,6 @@ export function json(data: unknown, init: ResponseInit = {}): Response {
   return buffered(JSON.stringify(data), { ...init, headers })
 }
 
-const SECURITY_HEADERS: Record<string, string> = {
-  'x-content-type-options': 'nosniff',
-  'referrer-policy': 'strict-origin-when-cross-origin',
-}
-
 const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
 
 function resolveHead(
@@ -206,8 +202,40 @@ const tag = (name: string, attrs: Record<string, string>): string =>
 const stateScript = (state: Record<string, unknown>, first: boolean): string =>
   `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${JSON.stringify(state).replace(/</g, '\\u003c')}</script>`
 
+const loaderBody = (manifest: ClientManifest): string =>
+  manifest.loader.replace(/<\/script/gi, '<\\/script')
+
 const loaderScript = (app: App, async: boolean): string =>
-  `<script type="module"${async ? ' async' : ''}>${app.manifest.loader.replace(/<\/script/gi, '<\\/script')}</script>`
+  `<script type="module"${async ? ' async' : ''}>${loaderBody(app.manifest)}</script>`
+
+/** The Speculation Rules of every page, or `undefined` when there are none (client navigation, dev, `prerender: false`). */
+function speculationRules(o: AppOptions): string | undefined {
+  // Client navigation fetches pages itself (on hover); browser prerendering would double the work.
+  if (o.prerender === false || o.dev || clientNavigation(o)) return undefined
+  return JSON.stringify({
+    prerender: [
+      {
+        where: {
+          and: [{ href_matches: '/*' }, { not: { selector_matches: '[data-no-prerender]' } }],
+        },
+        eagerness: o.prerender ?? SPECULATION_EAGERNESS,
+      },
+    ],
+  })
+}
+
+/**
+ * The bodies of every inline script a page of this build can have: what a Content Security Policy lists the hashes
+ * of. The same for every page and request, so the policy is one string, computed at build time.
+ */
+export function inlineScriptBodies(manifest: ClientManifest, options: AppOptions = {}): string[] {
+  const out = [SWAP_SCRIPT.slice('<script>'.length, -'</script>'.length)]
+  if (manifest.loader) out.push(loaderBody(manifest))
+  const rules = speculationRules(options)
+  if (rules) out.push(rules)
+  if (options.head) out.push(...inlineScripts(options.head))
+  return out
+}
 
 function document(
   app: App,
@@ -255,20 +283,8 @@ function documentStart(app: App, head: HeadData, islands: IslandUse[], streaming
     })
     h += `<script type="module" src="${escapeHtml(app.manifest.router)}"></script>`
   }
-  // Client navigation fetches pages itself (on hover); browser prerendering would double the work.
-  if (o.prerender !== false && !o.dev && !nav) {
-    const rules = {
-      prerender: [
-        {
-          where: {
-            and: [{ href_matches: '/*' }, { not: { selector_matches: '[data-no-prerender]' } }],
-          },
-          eagerness: o.prerender ?? SPECULATION_EAGERNESS,
-        },
-      ],
-    }
-    h += `<script type="speculationrules">${JSON.stringify(rules)}</script>`
-  }
+  const rules = speculationRules(o)
+  if (rules) h += `<script type="speculationrules">${rules}</script>`
   if (o.head) h += o.head
   return `<!doctype html><html lang="${escapeHtml(o.lang ?? LANG)}"><head>${h}</head><body>${streaming ? SWAP_SCRIPT : ''}`
 }
@@ -282,7 +298,6 @@ function clientNavigation(o: AppOptions): ClientNavigation | null {
 
 function htmlResponse(html: string, status: number, headers: Headers): Response {
   headers.set('content-type', 'text/html; charset=utf-8')
-  for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!headers.has(k)) headers.set(k, v)
   return buffered(html, { status, headers })
 }
 
@@ -301,6 +316,28 @@ function notModified(header: string | null, tag: string): boolean {
     const v = t.trim()
     return v === '*' || v.replace(/^W\//, '') === bare
   })
+}
+
+/** Headers the framework set as defaults on a response, which `headers` rules may replace. */
+const defaulted = new WeakMap<Response, Set<string>>()
+
+/** The config's `headers` and `security` rules (see @fyrqo/config/headers), on a response. */
+function withHeaderRules(
+  request: Request,
+  response: Response,
+  rules: readonly Spec.HeaderRule[],
+): Response {
+  const path = new URL(request.url).pathname
+  const own = defaulted.get(response)
+  try {
+    applyHeaderRules(response.headers, path, rules, own)
+    return response
+  } catch {
+    // Headers of a `fetch` response or `Response.redirect` cannot change: copy them.
+    const copy = new Response(response.body, response)
+    applyHeaderRules(copy.headers, path, rules, own)
+    return copy
+  }
 }
 
 /** ETag + 304 for pages, and no body for HEAD, whatever the runtime does with it. */
@@ -402,7 +439,6 @@ function streamResponse(
   headers.set('content-type', 'text/html; charset=utf-8')
   // Proxies that buffer (nginx) would hold the shell back.
   headers.set('x-accel-buffering', 'no')
-  for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!headers.has(k)) headers.set(k, v)
   return new Response(body, { status, headers })
 }
 
@@ -434,6 +470,8 @@ export function createHandler(app: App): Handler {
   const match = createMatcher(app.routes)
   const dev = app.options?.dev ?? false
   const cors = app.options?.cors || null
+  // Without rules from the build (an app made by hand), the default security headers.
+  const headerRules = app.options?.headers ?? [securityRule(undefined, 'production', [])]
   if (cors) checkCors(cors)
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
@@ -642,8 +680,11 @@ export function createHandler(app: App): Handler {
           : view()
       },
     )
-    if (!response.headers.has('cache-control'))
+    if (!response.headers.has('cache-control')) {
       response.headers.set('cache-control', page.cache ?? CACHE_PAGE)
+      // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
+      defaulted.set(response, new Set(['cache-control']))
+    }
     return response
   }
 
@@ -818,7 +859,8 @@ export function createHandler(app: App): Handler {
   return async (request, platform) => {
     try {
       if (cors && isPreflight(request)) return preflight(request, cors)
-      const response = finish(request, await handle(request, platform))
+      let response = finish(request, await handle(request, platform))
+      if (headerRules.length > 0) response = withHeaderRules(request, response, headerRules)
       return cors ? withCors(request, response, cors) : response
     } catch (e) {
       if (e instanceof Response) return e

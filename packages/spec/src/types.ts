@@ -28,6 +28,8 @@ export interface AppOptions {
   builtins?: Builtin[]
   /** Realtime channels: heartbeat, message size limit, transports. */
   realtime?: RealtimeOptions
+  /** Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`). */
+  headers?: HeaderRule[]
   /** Set by `fyrqo dev`. */
   dev?: boolean
 }
@@ -156,6 +158,16 @@ export interface DriverOptions {
 }
 
 export type Encoding = 'br' | 'gzip'
+
+/** Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself. */
+export interface HeaderRule {
+  /** An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path). */
+  path: string
+  /** Headers to set, by name. */
+  set?: Record<string, string>
+  /** Headers to remove, by name. */
+  remove?: string[]
+}
 
 /** Incremental static regeneration settings. */
 export interface IsrOptions {
@@ -324,6 +336,8 @@ export interface StaticOptions {
   dotfiles?: boolean
   /** Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`. */
   types?: Record<string, string>
+  /** Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers. */
+  headers?: HeaderRule[]
 }
 
 export type Transport = 'websocket' | 'sse'

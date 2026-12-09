@@ -17,6 +17,7 @@ export {
   defer,
   error,
   HttpError,
+  inlineScriptBodies,
   json,
   notFound,
   redirect,

@@ -1,5 +1,5 @@
 import { basename, join, relative, resolve } from 'node:path'
-import { DEV_PORT } from '@fyrqo/config/defaults'
+import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT } from '@fyrqo/config/defaults'
 import { add } from './add.ts'
 import { writeAppTypes } from './app-types.ts'
 import { build, checkBudgets } from './build.ts'
@@ -171,6 +171,11 @@ ${configured ? '' : "  Add the target to fyrqo.config.ts:  adapter: tauri()  (fr
       clientDir: result.clientDir,
       serverEntry: result.serverEntry,
       prerendered,
+      headers: result.headers,
+      immutable: {
+        prefix: config.server.static?.immutablePrefix ?? ASSETS_PREFIX,
+        cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
+      },
       backend: { runtime: config.backend.runtime, mode: config.backend.mode },
       log,
     })

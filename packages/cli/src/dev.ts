@@ -1,11 +1,14 @@
 import { rmSync, watch } from 'node:fs'
 import { join } from 'node:path'
+import type { HeaderRule } from '@fyrqo/config/headers'
 import { isUpgraded, serveStatic } from '@fyrqo/serve'
 import { bunFiles, bunUpgrader, bunWebSocket } from '@fyrqo/serve/bun'
+import type { ClientManifest } from '@fyrqo/server'
 import { build } from './build.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { devClient, RELOAD_PATH } from './dev-client.ts'
+import { resolveHeaderRules } from './headers.ts'
 import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { removeStaleSessions } from './sessions.ts'
@@ -22,6 +25,8 @@ export async function dev(
   let config: ResolvedConfig = await loadConfig(root, 'dev', overrides)
   let handler: Handler | null = null
   let clientDir = ''
+  /** `security` and `headers` for dev: pages and files alike. */
+  let devHeaders: Required<HeaderRule>[] | undefined
   let buildError: string | null = null
   let generation = 0
   // Each dev server builds into its own folder, so several can run side by side with `fyrqo build`.
@@ -70,12 +75,15 @@ export async function dev(
       const { manifest } = (await import(join(outDir, 'server', 'manifest.js'))) as {
         manifest: unknown
       }
-      handler = createApp(manifest, {
+      const devOptions = {
         ...config.app,
         builtins: result.builtins,
         dev: true,
         head: (config.app.head ?? '') + devClient(),
-      })
+      }
+      // The dev client is in `head`, so a CSP asked for in dev lists its hash too.
+      devHeaders = await resolveHeaderRules(config, manifest as ClientManifest, devOptions, 'dev')
+      handler = createApp(manifest, { ...devOptions, headers: devHeaders })
       clientDir = result.clientDir
       buildError = rustError ?? (await checkPortable(config))
       // Modules are loaded; the previous generation's files are no longer needed.
@@ -105,8 +113,18 @@ export async function dev(
           // Static files keep working while the build is broken: from the last good build, or
           // straight from public/ when no build has succeeded yet (favicon, images, fonts).
           const file =
-            (clientDir ? await serveStatic(request, { dir: clientDir }, bunFiles) : null) ??
-            (await serveStatic(request, { dir: config.publicDir }, bunFiles))
+            (clientDir
+              ? await serveStatic(
+                  request,
+                  { dir: clientDir, ...(devHeaders ? { headers: devHeaders } : {}) },
+                  bunFiles,
+                )
+              : null) ??
+            (await serveStatic(
+              request,
+              { dir: config.publicDir, ...(devHeaders ? { headers: devHeaders } : {}) },
+              bunFiles,
+            ))
           if (file) return file
           if (buildError) {
             const page = (request.headers.get('accept') ?? '').includes('text/html')

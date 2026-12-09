@@ -117,6 +117,38 @@ export const NAV_SHOW_AFTER = 120
 /** Milliseconds a prefetched page stays fresh. */
 export const NAV_PREFETCH_TTL = 30_000
 
+// Security headers (`security` in fyrqo.config.ts). The first two are on by default; the others when asked for.
+export const CONTENT_TYPE_OPTIONS = 'nosniff'
+export const REFERRER_POLICY = 'strict-origin-when-cross-origin'
+export const FRAME_OPTIONS = 'SAMEORIGIN'
+export const CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+/** `Strict-Transport-Security` max-age in seconds: two years, what the preload list asks for. */
+export const HSTS_MAX_AGE = 63_072_000
+export const HSTS_INCLUDE_SUBDOMAINS = true
+export const HSTS_PRELOAD = false
+/** `Permissions-Policy`: the powerful features a page does not get unless it asks. */
+export const PERMISSIONS_POLICY = [
+  'camera=()',
+  'microphone=()',
+  'geolocation=()',
+  'payment=()',
+  'usb=()',
+  'browsing-topics=()',
+]
+/** `csp: true`: a strict policy. The build adds the hashes of the inline scripts Fyrqo writes to `script-src`. */
+export const CSP_DIRECTIVES = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+]
+
 // CORS (off unless `backend.cors` is set)
 export const CORS_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 /** Seconds browsers may cache a preflight answer. */

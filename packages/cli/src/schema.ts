@@ -255,6 +255,96 @@ export const configSpec: Spec = {
     },
     app: appSpec,
     server: serverSpec,
+    headers: {
+      type: 'record',
+      of: {
+        type: 'record',
+        of: { type: 'union', of: [{ type: 'string' }, { type: 'enum', values: [null] }] },
+      },
+      doc: "Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes.",
+    },
+    security: {
+      type: 'object',
+      doc: 'Security headers. Each key is a header; `false` leaves it out.',
+      keys: {
+        csp: {
+          type: 'env',
+          of: {
+            type: 'union',
+            of: [
+              { type: 'boolean' },
+              {
+                type: 'record',
+                of: {
+                  type: 'union',
+                  of: [
+                    { type: 'array', of: { type: 'string' } },
+                    { type: 'enum', values: [false] },
+                  ],
+                },
+              },
+            ],
+          },
+          doc: "`Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': [\"'self'\", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks.",
+        },
+        cspReportOnly: bool(
+          'Send `Content-Security-Policy-Report-Only` instead, to try a policy first.',
+          false,
+        ),
+        hsts: {
+          type: 'union',
+          of: [
+            { type: 'boolean' },
+            {
+              type: 'object',
+              keys: {
+                maxAge: num('Seconds.', d.HSTS_MAX_AGE),
+                includeSubDomains: bool('Subdomains too.', d.HSTS_INCLUDE_SUBDOMAINS),
+                preload: bool("Ask to be on the browsers' preload list.", d.HSTS_PRELOAD),
+              },
+            },
+          ],
+          doc: '`Strict-Transport-Security`. Off by default: browsers remember it, so turn it on once HTTPS is there to stay.',
+          default: false,
+        },
+        frameOptions: {
+          type: 'union',
+          of: [{ type: 'boolean' }, { type: 'enum', values: ['DENY', 'SAMEORIGIN'] }],
+          doc: '`X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`.',
+          default: false,
+        },
+        crossOriginOpenerPolicy: {
+          type: 'union',
+          of: [
+            { type: 'boolean' },
+            { type: 'enum', values: ['same-origin', 'same-origin-allow-popups', 'unsafe-none'] },
+          ],
+          doc: '`Cross-Origin-Opener-Policy`. `true` is `same-origin`.',
+          default: false,
+        },
+        permissionsPolicy: {
+          type: 'union',
+          of: [
+            { type: 'boolean' },
+            { type: 'record', of: { type: 'array', of: { type: 'string' } } },
+          ],
+          doc: '`Permissions-Policy`: features with the origins allowed (`{ camera: [] }`). `true` turns off camera, microphone, geolocation, payment, USB and topics.',
+          default: false,
+        },
+        contentTypeOptions: {
+          type: 'enum',
+          values: ['nosniff', false],
+          doc: '`X-Content-Type-Options`.',
+          default: d.CONTENT_TYPE_OPTIONS,
+        },
+        referrerPolicy: {
+          type: 'union',
+          of: [{ type: 'string' }, { type: 'enum', values: [false] }],
+          doc: '`Referrer-Policy`.',
+          default: d.REFERRER_POLICY,
+        },
+      },
+    },
     realtime: {
       type: 'object',
       doc: 'Realtime channels (`src/channels/<name>.ts`), the same on both runtimes.',

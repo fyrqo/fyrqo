@@ -449,8 +449,8 @@ impl AppBuilder {
     }
 }
 
-const SECURITY_HEADERS: [(&str, &str); 2] =
-    [("x-content-type-options", "nosniff"), ("referrer-policy", "strict-origin-when-cross-origin")];
+static DEFAULT_RULES: std::sync::LazyLock<Vec<crate::spec::HeaderRule>> =
+    std::sync::LazyLock::new(crate::headers::default_rules);
 const ENDPOINT_METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 fn header_str<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -500,11 +500,6 @@ fn with_headers(mut r: Response, set: &HeaderMap) -> Response {
 fn html_response(body: String, status: u16, mut headers: HeaderMap) -> Response {
     let mut r = html(body, status);
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
-    for (k, v) in SECURITY_HEADERS {
-        if !headers.contains_key(k) {
-            set_header(&mut headers, k, v);
-        }
-    }
     *r.headers_mut() = headers;
     r
 }
@@ -672,7 +667,13 @@ impl App {
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
         let ctx = Arc::new(ctx);
-        let response = inner.finish(&method, &req_headers, inner.handle(ctx).await);
+        let path = target.split('?').next().unwrap_or("/").to_string();
+        let mut response = inner.finish(&method, &req_headers, inner.handle(ctx).await);
+        // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
+        let defaulted =
+            response.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default();
+        let rules = inner.options.headers.as_deref().unwrap_or(&DEFAULT_RULES);
+        crate::headers::apply_header_rules(response.headers_mut(), &path, rules, &defaulted);
         match &cors {
             Some(c) => with_cors(&req_headers, response, c),
             None => response,
@@ -895,6 +896,8 @@ impl Inner {
             .await?;
         if !response.headers().contains_key(header::CACHE_CONTROL) {
             set_header(response.headers_mut(), "cache-control", page.cache.as_deref().unwrap_or(d::CACHE_PAGE));
+            // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
+            response.extensions_mut().insert(crate::headers::Defaulted(vec!["cache-control"]));
         }
         let _ = base;
         Ok(response)
@@ -1046,7 +1049,7 @@ impl Inner {
                 }
                 if let Some(h) = html {
                     return Some((
-                        Ok(Bytes::from(format!("<template data-fq=\"{id}\">{h}</template><script>$fq({id})</script>"))),
+                        Ok(Bytes::from(format!("<template data-fq=\"{id}\">{h}</template><fyrqo-swap></fyrqo-swap>"))),
                         s,
                     ));
                 }
@@ -1054,11 +1057,6 @@ impl Inner {
         });
         set_header(&mut headers, "content-type", "text/html; charset=utf-8");
         set_header(&mut headers, "x-accel-buffering", "no");
-        for (k, v) in SECURITY_HEADERS {
-            if !headers.contains_key(k) {
-                set_header(&mut headers, k, v);
-            }
-        }
         let mut r = with_status(http::Response::new(Body::stream(stream)), status);
         *r.headers_mut() = headers;
         r

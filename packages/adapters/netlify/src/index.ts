@@ -25,7 +25,7 @@ export function netlifyAdapter(): {
       const fnDir = join(ctx.root, '.netlify', 'functions-internal')
       mkdirSync(fnDir, { recursive: true })
       await bundle(ctx, FUNCTION, fnDir, 'fyrqo-server.mjs', 'node')
-      writeHeaders(ctx.clientDir)
+      writeHeaders(ctx.clientDir, ctx)
       ctx.log(`netlify: function ${join(fnDir, 'fyrqo-server.mjs')}`)
       ctx.log(`  netlify.toml → [build] publish = "${relative(ctx.root, ctx.clientDir)}"`)
     },
