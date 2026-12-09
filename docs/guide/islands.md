@@ -43,6 +43,8 @@ The island loader ({{size:loader}}, inlined only on pages that have islands) bri
 <Checkout client:load />
 ```
 
+A page (`+page.tsx`, `+error.tsx`, `+404.tsx`) that is itself an island is the page's content, on screen from the start: it loads as `client:load`.
+
 Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it has rendered. Users never lose an interaction.
 
 ## Props
