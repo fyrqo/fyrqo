@@ -1,4 +1,4 @@
-# RFC 0003: Islands hydrate instead of rendering again
+# RFC 0006: Islands hydrate instead of rendering again
 
 - Start date: 2026-12-10
 - Author(s): axxra

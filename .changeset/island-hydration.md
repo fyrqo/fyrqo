@@ -11,4 +11,4 @@ Islands hydrate: they adopt the HTML the server sent instead of rendering it aga
 selection survive. The server marks dynamic children inside islands with `<!--[-->…<!--]-->` (both runtimes); an
 island whose HTML doesn't match is rendered from scratch, with a warning in `fyrqo dev`. Islands also always
 hydrate within a bounded time: idle waits have a timer, and a `client:visible` island whose content has no box
-(`display: none`) no longer waits forever. RFC 0003.
+(`display: none`) no longer waits forever. RFC 0006.

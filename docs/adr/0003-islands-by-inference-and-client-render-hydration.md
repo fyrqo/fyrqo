@@ -1,6 +1,6 @@
 # ADR 0003: Islands by inference; hydration by client render
 
-- Status: accepted; point 2 superseded by [RFC 0003](../rfcs/0003-island-hydration.md) (islands adopt the server HTML)
+- Status: accepted; point 2 superseded by [RFC 0006](../rfcs/0006-island-hydration.md) (islands adopt the server HTML)
 - Date: 2026-12-08
 
 ## Decision
