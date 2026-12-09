@@ -17,7 +17,11 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { compileRustApp, PortableError } from '@fyrqo/compiler/rust'
-import { CLOUDFLARE_WORKER_MAX_GZIP } from '@fyrqo/config/defaults'
+import {
+  CLOUDFLARE_WORKER_MAX_GZIP,
+  RUST_WORKER_CRATE,
+  RUST_WORKER_FEATURES,
+} from '@fyrqo/config/defaults'
 import pkg from '../package.json' with { type: 'json' }
 import type { ResolvedConfig } from './config.ts'
 import {
@@ -289,7 +293,7 @@ crate-type = ["cdylib"]
 [dependencies]
 fyrqo = ${dep('fyrqo')}
 fyrqo-worker = ${dep('fyrqo-worker')}
-worker = { version = "0.9", features = ["http", "d1"] }
+worker = { version = ${JSON.stringify(RUST_WORKER_CRATE)}, features = [${RUST_WORKER_FEATURES.map((f) => JSON.stringify(f)).join(', ')}] }
 ${userDeps}
 [profile.release]
 opt-level = "z"

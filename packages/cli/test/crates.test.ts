@@ -92,6 +92,8 @@ test('the Cloudflare Worker crate embeds the build data and links the app crates
   expect(files['Cargo.toml']).toContain('crate-type = ["cdylib"]')
   expect(files['Cargo.toml']).toContain('fyrqo-worker = { path = "/repo/crates/fyrqo-worker" }')
   expect(files['Cargo.toml']).toContain('"my-server" = { path = "/app/server" }')
+  // The workers-rs version and features come from the defaults, not the generator.
+  expect(files['Cargo.toml']).toContain('worker = { version = "0.9", features = ["http", "d1"] }')
   expect(files['src/lib.rs']).toContain('include_str!("/d/manifest.json")')
   expect(files['src/lib.rs']).toContain('operations: None')
   expect(files['src/lib.rs']).toContain('channels: Some(include_str!("/d/channels.json"))')
