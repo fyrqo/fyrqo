@@ -102,6 +102,9 @@
     "packages/adapters/utils": {
       "name": "@fyrqo/adapter-utils",
       "version": "0.1.7",
+      "dependencies": {
+        "@fyrqo/config": "workspace:*",
+      },
     },
     "packages/adapters/vercel": {
       "name": "@fyrqo/adapter-vercel",

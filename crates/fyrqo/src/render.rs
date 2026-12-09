@@ -53,7 +53,7 @@ impl Render {
     }
 
     /// `<Suspense fallback={...}>children</Suspense>`. When streaming and the children wait for
-    /// data, sends the fallback now and the children later (`<template data-fq>` + `$fq(id)`).
+    /// data, sends the fallback now and the children later (`<template data-fq>` + `<fyrqo-swap>`).
     pub async fn suspense<C, F, FF>(&self, children: C, fallback: F) -> Result<Value>
     where
         C: FnOnce(Render) -> BoxFuture<'static, Result<Value>>,

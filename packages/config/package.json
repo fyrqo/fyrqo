@@ -26,7 +26,11 @@
       "types": "./dist/defaults.d.ts",
       "default": "./src/defaults.ts"
     },
-    "./deps-map.json": "./src/deps-map.json"
+    "./deps-map.json": "./src/deps-map.json",
+    "./headers": {
+      "types": "./dist/headers.d.ts",
+      "default": "./src/headers.ts"
+    }
   },
   "types": "./dist/index.d.ts",
   "files": [

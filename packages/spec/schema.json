@@ -92,6 +92,14 @@
           "$ref": "#/$defs/RealtimeOptions",
           "description": "Realtime channels: heartbeat, message size limit, transports."
         },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeaderRule",
+            "description": "Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself."
+          },
+          "description": "Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`)."
+        },
         "dev": {
           "type": "boolean",
           "default": false,
@@ -406,6 +414,33 @@
     "Encoding": {
       "type": "string",
       "enum": ["br", "gzip"]
+    },
+    "HeaderRule": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path)."
+        },
+        "set": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Headers to set, by name."
+        },
+        "remove": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Headers to remove, by name."
+        }
+      },
+      "required": ["path"],
+      "description": "Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself."
     },
     "IsrOptions": {
       "type": "object",
@@ -815,7 +850,7 @@
       "properties": {
         "dir": {
           "type": "string",
-          "description": "Directory to serve files from. Static serving is off without one."
+          "description": "Directory to serve files from. Static serving is off without one; `serve.json` leaves it to the host, which adds `client/` next to the server."
         },
         "immutablePrefix": {
           "type": "string",
@@ -859,9 +894,15 @@
           },
           "default": {},
           "description": "Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`."
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeaderRule"
+          },
+          "description": "Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers."
         }
-      },
-      "required": ["dir"]
+      }
     },
     "Transport": {
       "type": "string",

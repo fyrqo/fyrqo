@@ -1,0 +1,102 @@
+//! Response headers from the config (`headers` and `security`), applied as `@fyrqo/config/headers` applies them in
+//! the TS runtime: the same path matching, the same order, the same precedence.
+
+use crate::defaults as d;
+use crate::spec::HeaderRule;
+use http::{HeaderMap, HeaderName, HeaderValue};
+
+/// Headers the framework set as defaults on a response (a response extension): rules may replace them.
+#[derive(Clone, Debug, Default)]
+pub struct Defaulted(pub Vec<&'static str>);
+
+/// True if `path` matches a rule's path: exact, or a prefix when the rule's path ends in `*`.
+pub fn path_matches(pattern: &str, path: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => path.starts_with(prefix),
+        None => path == pattern,
+    }
+}
+
+/// The rules without a build to resolve them: the default security headers for every path.
+pub fn default_rules() -> Vec<HeaderRule> {
+    let mut set = indexmap::IndexMap::new();
+    set.insert("X-Content-Type-Options".to_string(), d::CONTENT_TYPE_OPTIONS.to_string());
+    set.insert("Referrer-Policy".to_string(), d::REFERRER_POLICY.to_string());
+    vec![HeaderRule { path: "/*".into(), set, remove: Vec::new() }]
+}
+
+/// Applies the rules that match `path`, in order; a later rule wins for a header. A header is set when the response
+/// lacks it or when it is one of the framework's `defaults`; headers the app set itself are kept. Removing always applies.
+pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRule], defaults: &[&str]) {
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    let mut put = |name: String, value: Option<String>| match out.iter_mut().find(|(n, _)| *n == name) {
+        Some(entry) => entry.1 = value,
+        None => out.push((name, value)),
+    };
+    for rule in rules.iter().filter(|r| path_matches(&r.path, path)) {
+        for (name, value) in &rule.set {
+            put(name.to_ascii_lowercase(), Some(value.clone()));
+        }
+        for name in &rule.remove {
+            put(name.to_ascii_lowercase(), None);
+        }
+    }
+    for (name, value) in out {
+        let Ok(key) = HeaderName::from_bytes(name.as_bytes()) else { continue };
+        match value {
+            None => {
+                headers.remove(&key);
+            }
+            Some(v) => {
+                if (!headers.contains_key(&key) || defaults.contains(&name.as_str()))
+                    && let Ok(v) = HeaderValue::from_str(&v)
+                {
+                    headers.insert(key, v);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(path: &str, set: &[(&str, &str)], remove: &[&str]) -> HeaderRule {
+        HeaderRule {
+            path: path.into(),
+            set: set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            remove: remove.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn matches_like_the_ts_runtime() {
+        assert!(path_matches("/*", "/"));
+        assert!(path_matches("/docs/*", "/docs/a/b"));
+        assert!(!path_matches("/docs/*", "/docs"));
+        assert!(path_matches("/feed.xml", "/feed.xml"));
+        assert!(!path_matches("/feed.xml", "/feed.xml/x"));
+    }
+
+    #[test]
+    fn order_removal_and_precedence() {
+        let rules = vec![
+            rule("/*", &[("X-A", "all"), ("X-B", "all"), ("Cache-Control", "public, max-age=60")], &[]),
+            rule("/docs/*", &[("X-A", "docs")], &["X-B"]),
+        ];
+        let mut h = HeaderMap::new();
+        h.insert("x-b", HeaderValue::from_static("mine"));
+        h.insert("x-app", HeaderValue::from_static("1"));
+        h.insert("cache-control", HeaderValue::from_static("no-cache"));
+        apply_header_rules(&mut h, "/docs/x", &rules, &["cache-control"]);
+        assert_eq!(h.get("x-a").unwrap(), "docs");
+        assert!(h.get("x-b").is_none());
+        assert_eq!(h.get("x-app").unwrap(), "1");
+        assert_eq!(h.get("cache-control").unwrap(), "public, max-age=60");
+        let mut own = HeaderMap::new();
+        own.insert("cache-control", HeaderValue::from_static("private"));
+        apply_header_rules(&mut own, "/", &rules, &[]);
+        assert_eq!(own.get("cache-control").unwrap(), "private");
+    }
+}

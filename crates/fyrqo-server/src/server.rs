@@ -305,7 +305,7 @@ impl Server {
             other => other,
         };
         if let Some(s) = &self.options.r#static
-            && !s.dir.is_empty()
+            && s.dir.as_deref().is_some_and(|d| !d.is_empty())
             && let Some(file) = serve_static(&parts.method, &path, &parts.headers, s).await
         {
             return (file, id, ip, log_path);

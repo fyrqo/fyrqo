@@ -64,6 +64,8 @@ const ref = (s: Schema): string | undefined => s.$ref?.replace('#/$defs/', '')
 function claim(name: string, crate: Crate, seen = new Set<string>()): void {
   if (seen.has(name)) return
   seen.add(name)
+  // fyrqo-server depends on fyrqo, so it may use fyrqo's types (as `fyrqo::spec::Name`).
+  if (owner[name] === 'fyrqo' && crate === 'fyrqo-server') return
   if (crate && owner[name] && owner[name] !== crate)
     throw new Error(`spec: ${name} is used by both ${owner[name]} and ${crate}; give it to one`)
   if (crate || owner[name] === undefined) owner[name] = crate || (owner[name] ?? false)

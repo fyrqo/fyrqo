@@ -123,9 +123,9 @@ pub struct ShutdownOptions {
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct StaticOptions {
-    /// Directory to serve files from. Static serving is off without one.
-    #[serde(default)]
-    pub dir: String,
+    /// Directory to serve files from. Static serving is off without one; `serve.json` leaves it to the host, which adds `client/` next to the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
     /// URL prefix of hashed, never-changing assets. Default `/_fyrqo/`.
     #[serde(rename = "immutablePrefix", default, skip_serializing_if = "Option::is_none")]
     pub immutable_prefix: Option<String>,
@@ -150,4 +150,7 @@ pub struct StaticOptions {
     /// Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`.
     #[serde(default)]
     pub types: HashMap<String, String>,
+    /// Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<Vec<fyrqo::spec::HeaderRule>>,
 }

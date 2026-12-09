@@ -6,7 +6,7 @@ export type Spec =
   | { type: 'string' | 'number' | 'boolean' | 'function' | 'any'; doc?: string; default?: unknown }
   | {
       type: 'enum'
-      values: readonly (string | number | boolean)[]
+      values: readonly (string | number | boolean | null)[]
       doc?: string
       default?: unknown
     }

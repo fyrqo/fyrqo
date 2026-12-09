@@ -187,7 +187,7 @@ pub async fn serve_static(
     } else {
         vec![format!("{pathname}.html"), pathname.clone()]
     };
-    let root = PathBuf::from(&options.dir);
+    let root = PathBuf::from(options.dir.as_deref().filter(|d| !d.is_empty())?);
     for candidate in candidates {
         let rel = Path::new(candidate.trim_start_matches('/'));
         if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
@@ -233,9 +233,15 @@ async fn respond(
         o.cache_control.as_deref().unwrap_or(d::CACHE_REVALIDATE)
     };
     set(&mut h, "cache-control", cc);
-    set(&mut h, "x-content-type-options", "nosniff");
     set(&mut h, "etag", &tag);
     set(&mut h, "last-modified", &http_date(mtime / 1000));
+    // `security` and `headers` from the config; the cache-control above is a default they may replace.
+    match &o.headers {
+        Some(rules) => fyrqo::headers::apply_header_rules(&mut h, pathname, rules, &["cache-control"]),
+        None => {
+            fyrqo::headers::apply_header_rules(&mut h, pathname, &fyrqo::headers::default_rules(), &["cache-control"])
+        }
+    }
     let get = |k: &str| req.get(k).and_then(|v| v.to_str().ok());
     let unchanged = match (get("if-none-match"), get("if-modified-since")) {
         (Some(inm), _) => none_match(inm, &tag),

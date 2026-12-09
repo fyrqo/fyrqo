@@ -5,6 +5,7 @@ import {
   CACHE_REVALIDATE,
   INDEX_FILE,
 } from '@fyrqo/config/defaults'
+import { applyHeaderRules, securityRule } from '@fyrqo/config/headers'
 import type { Files } from './files.ts'
 import type { StaticOptions } from './types.ts'
 
@@ -114,6 +115,8 @@ export async function serveStatic(
       : extension(pathname) || options.htmlExtension === false
         ? [pathname]
         : [`${pathname}.html`, pathname]
+  // No folder (a partial `serve.json` the host did not complete): no files to serve.
+  if (!options.dir) return null
   const root = normalize(options.dir)
   for (const candidate of candidates) {
     const path = normalize(join(root, candidate))
@@ -124,6 +127,10 @@ export async function serveStatic(
   }
   return null
 }
+
+const CACHE_DEFAULT: ReadonlySet<string> = new Set(['cache-control'])
+/** Without rules from the build, the default security headers. */
+const DEFAULT_RULES = [securityRule(undefined, 'production', [])]
 
 function respond(
   request: Request,
@@ -141,10 +148,11 @@ function respond(
     'cache-control': pathname.startsWith(prefix)
       ? (options.immutableCacheControl ?? CACHE_IMMUTABLE)
       : (options.cacheControl ?? CACHE_REVALIDATE),
-    'x-content-type-options': 'nosniff',
     etag: tag,
     'last-modified': new Date(info.mtimeMs).toUTCString(),
   })
+  // `security` and `headers` from the config; the cache-control above is a default they may replace.
+  applyHeaderRules(headers, pathname, options.headers ?? DEFAULT_RULES, CACHE_DEFAULT)
   const inm = request.headers.get('if-none-match')
   const ims = request.headers.get('if-modified-since')
   const unchanged = inm

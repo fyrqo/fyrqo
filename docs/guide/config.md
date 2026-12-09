@@ -92,6 +92,16 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.shutdown` | `object` | — | Graceful shutdown. |
 | `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
 | `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
+| `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes. |
+| `security` | `object` | — | Security headers. Each key is a header; `false` leaves it out. |
+| `security.csp` | `boolean \| object of string[] \| false (or per stage)` | — | `Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': ["'self'", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks. |
+| `security.cspReportOnly` | `boolean` | `false` | Send `Content-Security-Policy-Report-Only` instead, to try a policy first. |
+| `security.hsts` | `boolean \| object` | `false` | `Strict-Transport-Security`. Off by default: browsers remember it, so turn it on once HTTPS is there to stay. |
+| `security.frameOptions` | `boolean \| "DENY" \| "SAMEORIGIN"` | `false` | `X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`. |
+| `security.crossOriginOpenerPolicy` | `boolean \| "same-origin" \| "same-origin-allow-popups" \| "unsafe-none"` | `false` | `Cross-Origin-Opener-Policy`. `true` is `same-origin`. |
+| `security.permissionsPolicy` | `boolean \| object of string[]` | `false` | `Permissions-Policy`: features with the origins allowed (`{ camera: [] }`). `true` turns off camera, microphone, geolocation, payment, USB and topics. |
+| `security.contentTypeOptions` | `"nosniff" \| false` | `"nosniff"` | `X-Content-Type-Options`. |
+| `security.referrerPolicy` | `string \| false` | `"strict-origin-when-cross-origin"` | `Referrer-Policy`. |
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |

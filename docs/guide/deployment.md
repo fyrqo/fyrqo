@@ -46,35 +46,9 @@ export const entries = () => posts.map((p) => ({ slug: p.slug }))
 
 `/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
-A `_headers` file of your own in `public/` (security headers, CORS for a JSON file, longer caching for an image) is kept: the build writes its rules first and yours after them. Cloudflare joins the values of a header that two rules set, so to replace a header the build sets, such as `Cache-Control`, take it back first:
-
-```text
-/logo.svg
-  ! Cache-Control
-  Cache-Control: public, max-age=604800
-```
-
-### Leaving pages as built (`noTransform`)
-
-Cloudflare can change pages on the way out: with Web Analytics on, it injects its beacon script into every page, which costs Lighthouse points. **The better fix is in Cloudflare:** turn off the automatic setup of Web Analytics (your Pages project → Metrics, or Analytics & Logs → Web Analytics → your site). Pages stay compressed that way.
-
-If you cannot change the dashboard, `noTransform` (off by default; on `staticAdapter` and `cloudflareAdapter`) adds `no-transform` to the pages' `Cache-Control`, and Cloudflare leaves them alone. **Cloudflare then does not compress them either**, so a page is sent at its full size. Build files are never marked, so they stay compressed and cached for good:
-
-```ts
-export default defineConfig({ adapter: staticAdapter({ noTransform: true }) })
-```
-
-The `_headers` file then reads:
-
-```text
-/*
-  Cache-Control: public, max-age=0, must-revalidate, no-transform
-/_fyrqo/*
-  ! Cache-Control
-  Cache-Control: public, max-age=31536000, immutable
-```
-
-With `cloudflareAdapter`, the pages the worker renders get `no-transform` too. The Rust Worker sends its own `Cache-Control`: set `no-transform` in your hooks there. To measure visits without the injected script, add Cloudflare's beacon to your pages yourself (it is then yours to defer) or use another analytics tool.
+The `_headers` file holds long-lived caching for the hashed build files, then the `security` and `headers` rules of
+your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
+them.
 
 ## Cloudflare Pages / Workers
 

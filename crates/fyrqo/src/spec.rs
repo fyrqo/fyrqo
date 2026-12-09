@@ -86,6 +86,9 @@ pub struct AppOptions {
     /// Realtime channels: heartbeat, message size limit, transports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realtime: Option<RealtimeOptions>,
+    /// Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<Vec<HeaderRule>>,
     /// Set by `fyrqo dev`.
     #[serde(default)]
     pub dev: bool,
@@ -218,6 +221,20 @@ pub struct DriverOptions {
     /// Workers binding name (`cloudflare-kv`, `d1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
+}
+
+/// Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct HeaderRule {
+    /// An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path).
+    #[serde(default)]
+    pub path: String,
+    /// Headers to set, by name.
+    #[serde(default)]
+    pub set: IndexMap<String, String>,
+    /// Headers to remove, by name.
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 /// Incremental static regeneration settings.

@@ -229,7 +229,7 @@ function swap(next: Document): void {
   // A streamed page arrives whole here: put each finished region in place of its fallback.
   for (const t of next.querySelectorAll<HTMLTemplateElement>('template[data-fq]')) {
     next.getElementById(`fq${t.dataset.fq}`)?.replaceWith(t.content)
-    t.nextElementSibling?.remove() // its `$fq(id)` call
+    t.nextElementSibling?.remove() // its `<fyrqo-swap>`
     t.remove()
   }
   // Overlays belong to the page being left.

@@ -148,7 +148,7 @@ const normalize = (s: string): string =>
 /** A streamed page: the shell, then regions in the order they finished. */
 const regions = (s: string): string => {
   const chunks = [
-    ...s.matchAll(/<template data-fq="\d+">[\s\S]*?<\/template><script>\$fq\(\d+\)<\/script>/g),
+    ...s.matchAll(/<template data-fq="\d+">[\s\S]*?<\/template><fyrqo-swap><\/fyrqo-swap>/g),
   ].map((m) => m[0])
   let shell = s
   for (const c of chunks) shell = shell.replace(c, '')

@@ -23,11 +23,14 @@ afterAll(() => {
   rmSync(join(root, '.netlify'), { recursive: true, force: true })
 })
 
-async function run(adapter: {
-  serverTarget?: 'node' | 'bun' | 'browser'
-  build: (ctx: never) => Promise<void>
-}) {
-  const config = { ...(await loadConfig(root)), adapter: adapter as never, outDir }
+async function run(
+  adapter: {
+    serverTarget?: 'node' | 'bun' | 'browser'
+    build: (ctx: never) => Promise<void>
+  },
+  extra: Partial<Awaited<ReturnType<typeof loadConfig>>> = {},
+) {
+  const config = { ...(await loadConfig(root)), ...extra, adapter: adapter as never, outDir }
   const result = await build(config)
   const prerendered = await prerenderPages(result.serverEntry, result.clientDir, () => {})
   await adapter.build({
@@ -36,6 +39,7 @@ async function run(adapter: {
     clientDir: result.clientDir,
     serverEntry: result.serverEntry,
     prerendered,
+    headers: result.headers,
     log: () => {},
   } as never)
 }
@@ -111,15 +115,20 @@ test('cloudflare adapter emits a worker usable by Workers and Pages', async () =
   expect(await res.text()).toContain('Hello from Fyrqo')
 })
 
-test('cloudflare adapter with noTransform: pages say no-transform, build files do not', async () => {
-  await run(cloudflareAdapter({ noTransform: true }))
+test('cloudflare adapter: security and headers from the config, in _headers and on what the worker renders', async () => {
+  await run(cloudflareAdapter(), {
+    security: { csp: true, frameOptions: 'DENY' },
+    headers: { '/*': { 'X-Robots-Tag': 'noindex' }, '/_fyrqo/*': { 'X-Robots-Tag': null } },
+  })
   const dir = join(outDir, 'cloudflare')
-  const headers = readFileSync(join(dir, '_headers'), 'utf8')
-  expect(headers).toContain('/*\n  Cache-Control: public, max-age=0, must-revalidate, no-transform')
-  expect(headers).toContain(
-    '/_fyrqo/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n',
-  )
-  const worker = (await import(`${join(dir, '_worker.js')}?nt`)) as {
+  const file = readFileSync(join(dir, '_headers'), 'utf8')
+  expect(
+    file.startsWith('/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n/*\n'),
+  ).toBe(true)
+  expect(file).toMatch(/Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-/)
+  expect(file).toContain('  X-Frame-Options: DENY\n')
+  expect(file).toContain('/_fyrqo/*\n  ! X-Robots-Tag\n')
+  const worker = (await import(`${join(dir, '_worker.js')}?headers`)) as {
     default: { fetch: (r: Request, env: unknown, ctx: unknown) => Promise<Response> }
   }
   const res = await worker.default.fetch(
@@ -127,8 +136,17 @@ test('cloudflare adapter with noTransform: pages say no-transform, build files d
     {},
     {},
   )
-  expect(res.headers.get('cache-control')).toContain('no-transform')
-  expect(await res.text()).toContain('Hello from Fyrqo')
+  const html = await res.text()
+  expect(res.headers.get('x-robots-tag')).toBe('noindex')
+  expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  // Every inline script of the page is allowed by its hash.
+  const csp = res.headers.get('content-security-policy') ?? ''
+  for (const [, body] of html.matchAll(
+    /<script(?![^>]*\bsrc=)(?![^>]*type="application\/(?:ld\+)?json")[^>]*>([\s\S]*?)<\/script>/g,
+  )) {
+    const hash = new Bun.CryptoHasher('sha256').update(body ?? '').digest('base64')
+    expect(csp).toContain(`'sha256-${hash}'`)
+  }
 })
 
 test('vercel adapter writes Build Output API v3', async () => {

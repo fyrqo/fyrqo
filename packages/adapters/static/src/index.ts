@@ -1,10 +1,10 @@
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { type HeaderOptions, writeHeaders } from '@fyrqo/adapter-utils'
+import { type HeadersContext, writeHeaders } from '@fyrqo/adapter-utils'
 import type { RouteDef } from '@fyrqo/router'
 import { buildPath, fileFor } from '@fyrqo/router'
 
-export interface StaticAdapterOptions extends HeaderOptions {
+export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */
   dir?: string
   /** Origin used for prerender requests. Default `http://localhost`. */
@@ -13,7 +13,7 @@ export interface StaticAdapterOptions extends HeaderOptions {
   paths?: string[]
 }
 
-interface ContextLike {
+interface ContextLike extends HeadersContext {
   outDir: string
   clientDir: string
   serverEntry: string
@@ -106,8 +106,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
           writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
         }
       const count = jobs.length
-      // Long-lived caching for hashed assets on Cloudflare Pages and Netlify (and `no-transform`, if asked for).
-      writeHeaders(out, options)
+      // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
+      writeHeaders(out, ctx)
       ctx.log(`static: prerendered ${count} files to ${out}${ctx.rust ? ' (Rust)' : ''}`)
     },
   }
