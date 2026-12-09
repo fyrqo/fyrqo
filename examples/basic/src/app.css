@@ -51,3 +51,16 @@ button {
   font-weight: 600;
   cursor: pointer;
 }
+/* An entrance on server-rendered content inside an island: it plays once, because the island
+   adopts its server HTML instead of rendering it again (e2e/basic.test.ts checks this). */
+.counter .double {
+  transition:
+    opacity 0.6s,
+    translate 0.6s;
+}
+@starting-style {
+  .counter .double {
+    opacity: 0;
+    translate: 0 0.5rem;
+  }
+}

@@ -3,12 +3,24 @@
  *
  * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
  * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
- * `interaction`. Intent (pointer over, focus, touch) starts loading early. Events that arrive
- * before the island is live are captured and replayed on the rendered element afterwards.
+ * `interaction`. Intent (pointer over, focus, touch) starts loading early. The island then adopts
+ * its server HTML (hydration). Events that arrive before the island is live are captured and
+ * replayed on the same element afterwards.
  */
 
+import {
+  ISLAND_IDLE_FALLBACK,
+  ISLAND_IDLE_TIMEOUT,
+  ISLAND_VISIBLE_MARGIN,
+} from '@fyrqo/config/defaults'
+
+type Mount = (fn: () => unknown, el: Element) => () => void
+
 interface IslandModule {
-  __fr: (fn: () => unknown, el: Element) => () => void
+  /** Adopts the server HTML (falling back to a render if it does not match). */
+  __fh: Mount
+  /** Renders from scratch: client-only pages, whose server HTML is only a fallback. */
+  __fr: Mount
   [exportName: string]: unknown
 }
 
@@ -17,9 +29,13 @@ const live = new WeakSet<Element>()
 const disposers = new WeakMap<Element, () => void>()
 const ISLAND = 'fyrqo-island'
 
+/** Runs `fn` when the browser is idle, and in any case within ISLAND_IDLE_TIMEOUT. */
 const idle = (fn: () => void): void => {
-  if ('requestIdleCallback' in window) requestIdleCallback(fn, { timeout: 2000 })
-  else setTimeout(fn, 200)
+  const ric = 'requestIdleCallback' in window
+  if (ric) requestIdleCallback(fn, { timeout: ISLAND_IDLE_TIMEOUT })
+  // Idle callbacks can wait without end (a busy machine, a hidden tab): the timer bounds them.
+  // `hydrate` runs once, so whichever comes second does nothing.
+  setTimeout(fn, ric ? ISLAND_IDLE_TIMEOUT : ISLAND_IDLE_FALLBACK)
 }
 
 function hydrate(island: HTMLElement): Promise<void> {
@@ -29,11 +45,12 @@ function hydrate(island: HTMLElement): Promise<void> {
     p = import(c as string).then((mod: IslandModule) => {
       const component = mod[`__fi_${e}`] as (props: unknown) => unknown
       const parsed: Record<string, unknown> = JSON.parse(props || '{}')
-      // A client-only page (`ssr = false`) gets the page URL as a real URL.
-      if (island.hasAttribute('data-u')) parsed.url = new URL(location.href)
+      // A client-only page (`ssr = false`) gets the page URL as a real URL, and renders.
+      const only = island.hasAttribute('data-u')
+      if (only) parsed.url = new URL(location.href)
       disposers.set(
         island,
-        mod.__fr(() => component(parsed), island),
+        (only ? mod.__fr : mod.__fh)(() => component(parsed), island),
       )
       live.add(island)
     })
@@ -99,14 +116,16 @@ for (const type of [...REPLAY, ...INTENT]) document.addEventListener(type, captu
 const observer = new IntersectionObserver(
   (entries) => {
     for (const entry of entries) {
-      if (!entry.isIntersecting) continue
+      // No box at all (`display: none`, such as a custom element hidden until it is defined, which
+      // only the island defines): it can never intersect, so it hydrates when idle instead.
+      if (!entry.isIntersecting && entry.target.getClientRects().length) continue
       const island = entry.target.parentElement?.closest(ISLAND) as HTMLElement | null
       if (!island) continue
       for (const child of island.children) observer.unobserve(child)
       idle(() => hydrate(island))
     }
   },
-  { rootMargin: '200px' },
+  { rootMargin: ISLAND_VISIBLE_MARGIN },
 )
 
 customElements.define(

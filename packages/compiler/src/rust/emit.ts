@@ -4,7 +4,14 @@
  * produces; loaders, actions, endpoints, hooks and helpers become async Rust functions.
  * Anything outside the portable subset is a `PortableError` with a code frame.
  */
-import { cleanJsxText, decodeEntities, escapeAttr, escapeText, VOID_ELEMENTS } from '../html.ts'
+import {
+  cleanJsxText,
+  decodeEntities,
+  escapeAttr,
+  escapeText,
+  RAW_TEXT_ELEMENTS,
+  VOID_ELEMENTS,
+} from '../html.ts'
 import { HINT, PortableError } from './errors.ts'
 
 /** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
@@ -1412,13 +1419,15 @@ export class Emitter {
       }
       push('>')
       if (VOID_ELEMENTS.has(tag)) return
+      // Dynamic children are marked inside islands (`hole`), like the TS runtime does.
+      const hole = RAW_TEXT_ELEMENTS.has(tag) ? 'fyrqo::html::esc_into(' : 'r.hole('
       if (raw !== undefined) op(raw)
       else
         for (const kid of children(el.children)) {
           if (kid.kind === 'text')
             push(escapeText(kid.text ?? '').replace(/&amp;(?=[#\w]+;)/g, '&'))
           else if (kid.kind === 'element') build(kid.node)
-          else op(`fyrqo::html::esc_into(&mut __h, &${this.childValue(kid, scope)});`)
+          else op(`${hole}&mut __h, &${this.childValue(kid, scope)});`)
         }
       push(`</${tag}>`)
     }

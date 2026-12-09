@@ -73,6 +73,15 @@ export function esc(value: unknown): string {
   return escapeHtml(String(v))
 }
 
+/**
+ * Renders a dynamic child of an element. Inside an island it goes between `<!--[-->` and
+ * `<!--]-->`, so the browser can tell it from its static siblings and adopt it when hydrating.
+ */
+export function hole(value: unknown): string {
+  const html = esc(value)
+  return islandDepth > 0 ? `<!--[-->${html}<!--]-->` : html
+}
+
 /** Renders a value as raw HTML (for `innerHTML`). */
 export function raw(value: unknown): string {
   const v = read(value)
@@ -212,6 +221,8 @@ interface Deferred {
   render: () => unknown
   path: string
   counter: number
+  /** Inside an island: the region renders the same way when it streams. */
+  depth: number
   pending: Set<PromiseLike<unknown>>
 }
 
@@ -250,7 +261,7 @@ function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
   const r = state as RenderState
   const outer = region
   const own: Region = { pending: new Set() }
-  const start = { path, counter }
+  const start = { path, counter, depth: islandDepth }
   region = own
   let html: string
   try {
@@ -269,12 +280,19 @@ function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
   return new SSRNode(`<fyrqo-suspense id="fq${id}">${esc(fallback())}</fyrqo-suspense>`)
 }
 
+/** Where a render pass starts: its place in the tree and its island depth. */
+interface Position {
+  path: string
+  counter: number
+  depth: number
+}
+
 /** One synchronous render pass with `ctx` active; returns the HTML and what it waited for. */
 function pass(
   ctx: RenderContext,
   r: RenderState | null,
   fn: () => unknown,
-  at = { path: '', counter: 0 },
+  at: Position = { path: '', counter: 0, depth: 0 },
 ): { html: string; pending: Set<PromiseLike<unknown>> } {
   const saved = { context, state, region, path, counter, hooks: { ...SSR_HOOKS } }
   const own: Region = { pending: new Set() }
@@ -283,7 +301,7 @@ function pass(
   region = own
   path = at.path
   counter = at.counter
-  islandDepth = 0
+  islandDepth = at.depth
   SSR_HOOKS.suspend = suspend
   SSR_HOOKS.boundary = r ? boundary : undefined
   ctx.scope ??= { data: new Map() }
@@ -325,7 +343,7 @@ async function complete(
   r: RenderState,
   fn: () => unknown,
   deadline: number,
-  at?: { path: string; counter: number },
+  at?: Position,
 ): Promise<string> {
   rendering++
   try {
@@ -340,7 +358,7 @@ async function completeLoop(
   r: RenderState,
   fn: () => unknown,
   deadline: number,
-  at?: { path: string; counter: number },
+  at?: Position,
 ): Promise<string> {
   for (;;) {
     const mark = r.deferred.length
@@ -507,12 +525,16 @@ export function island<P extends object>(
     // A client-only page: the server sends its fallback, the browser renders it right away.
     const only = record['client:only']
     if (only) strategy = 'load'
-    islandDepth++
     let html: string
-    try {
-      html = only ? (typeof only === 'function' ? esc(only()) : '') : esc(component(props))
-    } finally {
-      islandDepth--
+    // A client-only page's fallback is replaced, not hydrated: it renders as outside the island.
+    if (only) html = typeof only === 'function' ? esc(only()) : ''
+    else {
+      islandDepth++
+      try {
+        html = esc(component(props))
+      } finally {
+        islandDepth--
+      }
     }
     ctx.islands.push({ id, url, strategy })
     const data = escapeHtml(

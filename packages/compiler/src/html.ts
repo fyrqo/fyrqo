@@ -16,6 +16,20 @@ export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
   'wbr',
 ])
 
+/** Elements whose content is raw text, where comments (hydration markers) would show as text. */
+export const RAW_TEXT_ELEMENTS: ReadonlySet<string> = new Set([
+  'iframe',
+  'noembed',
+  'noframes',
+  'noscript',
+  'plaintext',
+  'script',
+  'style',
+  'textarea',
+  'title',
+  'xmp',
+])
+
 /** SVG child tags. A template whose root is one of these must be parsed inside `<svg>`. */
 export const SVG_ELEMENTS: ReadonlySet<string> = new Set([
   'animate',

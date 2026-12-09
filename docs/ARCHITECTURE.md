@@ -69,7 +69,7 @@ Push-pull with three node states (`CLEAN`, `CHECK`, `DIRTY`):
 
 Parses with oxc (a native Rust parser), rewrites only JSX ranges with `magic-string`, and leaves TypeScript for Bun to strip.
 
-**dom mode.** Each host-element tree becomes one hoisted `template("<div>…<!>…</div>")`, cloned per instance. Dynamic parts compile to:
+**dom mode.** Each host-element tree becomes one hoisted `template("<div>…<!>…</div>")`. A use is `tmpl((el) => { …bindings })`: the template copies itself (or, while hydrating, claims the server's nodes) and runs the bindings on the result. Nodes inside are found with `n(el, 1, 0)` (child indexes, which in server HTML step over dynamic regions). Dynamic parts compile to:
 
 - `insert(parent, value, marker)` for children (the `<!>` comment is the insertion anchor; a trailing or sole child needs no marker)
 - `attr` / `prop` / `style` / `spread` for attributes
@@ -77,12 +77,12 @@ Parses with oxc (a native Rust parser), rewrites only JSX ranges with `magic-str
 
 An expression is *dynamic* if it contains a call, member access or JSX outside a nested function, and dynamic expressions are wrapped in `() =>` so the runtime can track them. Components compile to `c(Comp, props)`, with getters for dynamic props, which keeps props reactive without re-calling the component.
 
-**ssr mode.** The same tree compiles to `ssr(["<div", ">…"], ssrAttr(...), esc(...))`: string concatenation with escaping. Event handlers and refs are removed.
+**ssr mode.** The same tree compiles to `ssr(["<div", ">…"], ssrAttr(...), hole(...))`: string concatenation with escaping. Event handlers and refs are removed. `hole` renders a dynamic child; inside an island it wraps it in `<!--[-->…<!--]-->` (not in raw text elements such as `<textarea>`), so the browser can hydrate it. The Rust renderer writes the same markers (`Render::hole`).
 
 **Island detection.** A top-level component is an island if its body binds an event (`on*`) or `ref`, calls `signal`/`computed`/`effect`/`onCleanup` imported from `fyrqo`, or contains `'use island'` (per function, or at the top of the file).
 
 - In ssr mode the component is wrapped with `island(id, name, Comp)`.
-- In dom mode the module re-exports it as `__fi_<Name>` and re-exports `render` as `__fr`.
+- In dom mode the module re-exports it as `__fi_<Name>`, `hydrate` as `__fh` and `render` as `__fr`.
 
 ## Islands at runtime
 
@@ -98,14 +98,16 @@ The loader defines the `fyrqo-island` custom element. On connect it schedules hy
 
 | Strategy | When it hydrates |
 | --- | --- |
-| `visible` (default) | IntersectionObserver with a 200 px margin, then idle |
+| `visible` (default) | IntersectionObserver with a 200 px margin, then idle; idle at once if what it rendered has no box |
 | `idle` | when the browser is idle |
 | `load` | immediately |
 | `interaction` | on first interaction |
 
 Pointer-over, focus or touch start loading early. Click, input, change, submit or keydown events that arrive before the island is live are captured, and replayed after rendering on the element at the same child-index path.
 
-Hydration is a client render of the island component with its serialized props, replacing the server markup inside the island. This keeps the model simple and robust: there is no DOM claiming and no mismatch bugs. Its cost is bounded by island size.
+Every wait is bounded: idle callbacks also get a timer (`ISLAND_IDLE_TIMEOUT`), and a `visible` island whose content has no box (`display: none`) hydrates when idle, since it can never intersect.
+
+Hydration adopts the server markup inside the island ([RFC 0006](rfcs/0006-island-hydration.md)). While it runs, a template call returns a function that claims its nodes when they are inserted, in the owner the JSX was created in: JSX is a value that may be created before its place (a variable, an eager component argument), so claiming at creation would take nodes out of order. Each `insert` claims its region (between `<!--[-->` and `<!--]-->`, or the whole island at the root) in order: template roots whose structure matches, text nodes (split where the server merged adjacent texts, patched where text differs). A region left with extra or missing nodes, or a template that doesn't match, is a mismatch, even when an error boundary catches it: the island is disposed, `fyrqo:mismatch` is dispatched on it (`fyrqo dev` logs it) and it is rendered from scratch. Client-only pages (`data-u`) always render.
 
 ## Server (`@fyrqo/server`)
 

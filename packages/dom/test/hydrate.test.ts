@@ -1,0 +1,310 @@
+import './setup.ts'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { compile } from '@fyrqo/compiler'
+import { type RenderContext, renderToString, c as ssrCall } from '@fyrqo/server/runtime'
+import { hydrate, render } from '../src/index.ts'
+
+/*
+ * Hydration against the real server output: each source is compiled for the server (ssr) and the
+ * browser (dom), rendered to HTML inside its <fyrqo-island>, then hydrated.
+ */
+
+let seq = 0
+const dir = join(import.meta.dir, '.compiled')
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+type Component = (props: Record<string, unknown>) => unknown
+
+async function load(source: string, mode: 'ssr' | 'dom'): Promise<Record<string, Component>> {
+  const { code } = compile(source, 'island.tsx', { mode, id: 'src/island.tsx' })
+  const file = join(dir, `h${seq++}-${mode}-${Bun.hash(code)}.ts`)
+  await Bun.write(file, code)
+  return import(file)
+}
+
+interface Island {
+  /** An element in the document holding the island's server HTML. */
+  el: HTMLElement
+  /** The browser module's island export. */
+  Comp: Component
+  html: string
+}
+
+/** Server-renders island `name` from `source` with `props`, and loads its browser module. */
+async function serve(
+  source: string,
+  name: string,
+  props: Record<string, unknown> = {},
+): Promise<Island> {
+  const server = await load(source, 'ssr')
+  const browser = await load(source, 'dom')
+  const ctx: RenderContext = { resolveIsland: () => '/island.js', islands: [], dev: false }
+  const html = renderToString(() => ssrCall(server[name] as Component, props), ctx)
+  const host = document.createElement('div')
+  host.innerHTML = html
+  const island = host.querySelector('fyrqo-island') as HTMLElement
+  expect(island).not.toBeNull()
+  // The island's server HTML in a plain element: the loader (loader.test.ts) must not take it.
+  const el = document.createElement('x-island')
+  el.innerHTML = island.innerHTML
+  document.body.append(el)
+  return { el, Comp: browser[`__fi_${name}`] as Component, html: el.innerHTML }
+}
+
+/** Every node below `root`, in document order. */
+const nodes = (root: Node): Node[] => {
+  const out: Node[] = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL)
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n)
+  return out
+}
+
+/** Whether two lists hold the same nodes. Booleans, so a failure never diffs DOM objects. */
+const identical = (a: readonly Node[], b: readonly Node[]): boolean =>
+  a.length === b.length && a.every((n, i) => n === b[i])
+
+/** Names of the nodes removed while `fn` runs. */
+async function removals(root: Node, fn: () => void): Promise<string[]> {
+  const removed: Node[] = []
+  const observer = new MutationObserver((records) => {
+    for (const r of records) removed.push(...r.removedNodes)
+  })
+  observer.observe(root, { childList: true, subtree: true })
+  fn()
+  await Promise.resolve()
+  for (const r of observer.takeRecords()) removed.push(...r.removedNodes)
+  observer.disconnect()
+  return removed.map((n) => n.nodeName)
+}
+
+const click = (el: Element | null): void => {
+  el?.dispatchEvent(new Event('click', { bubbles: true }))
+}
+
+const COUNTER = `import { computed, signal } from '@fyrqo/core'
+export function Counter(props: { start: number }) {
+  const count = signal(props.start)
+  const double = computed(() => count.value * 2)
+  return (
+    <div class="counter">
+      <button type="button" onClick={() => count.value--}>-</button>
+      <output> {count.value} </output>
+      <button type="button" class="inc" onClick={() => count.value++}>+</button>
+      <p class="enter">Double: {double.value}</p>
+    </div>
+  )
+}`
+
+describe('hydrate', () => {
+  test('adopts the server nodes instead of rendering new ones', async () => {
+    const { el, Comp, html } = await serve(COUNTER, 'Counter', { start: 3 })
+    expect(html).toContain('<output> <!--[-->3<!--]--> </output>')
+    const before = nodes(el)
+    const removed = await removals(el, () => hydrate(() => Comp({ start: 3 }), el))
+    expect(removed).toEqual([])
+    // Same nodes, same order, same markup.
+    expect(identical(nodes(el), before)).toBe(true)
+    expect(el.innerHTML).toBe(html)
+  })
+
+  test('events and reactive updates work on the adopted nodes', async () => {
+    const { el, Comp } = await serve(COUNTER, 'Counter', { start: 3 })
+    const output = el.querySelector('output') as HTMLOutputElement
+    const text = nodes(output).find((n) => n.nodeType === 3 && n.nodeValue === '3')
+    const p = el.querySelector('p')
+    hydrate(() => Comp({ start: 3 }), el)
+    click(el.querySelector('.inc'))
+    expect(output.textContent).toBe(' 4 ')
+    expect(text?.nodeValue).toBe('4')
+    expect(el.querySelector('p') === p).toBe(true)
+    expect(p?.textContent).toBe('Double: 8')
+    click(el.querySelector('button'))
+    click(el.querySelector('button'))
+    expect(output.textContent).toBe(' 2 ')
+  })
+
+  test('nested components, fragments, adjacent texts, refs and non-delegated events', async () => {
+    const source = `import { signal } from '@fyrqo/core'
+function Badge(props: { label: string; n: number }) {
+  return <><b>{props.label}</b> {props.n}{props.n}!</>
+}
+export function Card(props: { title: string }) {
+  const n = signal(1)
+  let scrolled = 0
+  ;(globalThis as Record<string, unknown>).cardScrolls = () => scrolled
+  const icon = <svg viewBox="0 0 2 2"><circle r={n.value} /></svg>
+  return (
+    <section ref={(e) => ((globalThis as Record<string, unknown>).cardRef = e)} onScroll={() => scrolled++}>
+      <h2>{props.title}: {icon}</h2>
+      <Badge label="count" n={n.value} />
+      <button onClick={() => n.value++}>more</button>
+    </section>
+  )
+}`
+    const { el, Comp, html } = await serve(source, 'Card', { title: 'Hi' })
+    const section = el.querySelector('section')
+    const circle = el.querySelector('circle')
+    const before = nodes(el)
+    const removed = await removals(el, () => hydrate(() => Comp({ title: 'Hi' }), el))
+    expect(removed).toEqual([])
+    expect(el.querySelector('section') === section).toBe(true)
+    expect(el.querySelector('circle') === circle).toBe(true)
+    // Adjacent texts in a fragment (" ", "1", "1", "!") arrive as one text node and are split.
+    expect(
+      nodes(el)
+        .filter((n) => !before.includes(n))
+        .map((n) => n.nodeValue),
+    ).toEqual(['1', '1', '!'])
+    expect(el.textContent).toBe(new DOMParser().parseFromString(html, 'text/html').body.textContent)
+    const g = globalThis as Record<string, unknown>
+    expect(g.cardRef === section).toBe(true)
+    section?.dispatchEvent(new Event('scroll'))
+    expect((g.cardScrolls as () => number)()).toBe(1)
+    click(el.querySelector('button'))
+    expect(el.querySelector('section')?.textContent).toContain('count 22!')
+    expect(el.querySelector('circle') === circle).toBe(true)
+    expect(circle?.getAttribute('r')).toBe('2')
+  })
+
+  test('For, Show and Suspense claim their nodes, and keep updating them', async () => {
+    const source = `import { For, Show, signal, Suspense } from '@fyrqo/core'
+export function List(props: { items: string[] }) {
+  const items = signal(props.items)
+  const open = signal(true)
+  return (
+    <div>
+      <ul>
+        <For each={items.value} fallback={<li>none</li>}>{(item) => <li>{item}</li>}</For>
+      </ul>
+      <Show when={open.value} fallback={<p class="closed">closed</p>}>
+        <p class="open">open</p>
+      </Show>
+      <Suspense fallback={<i>…</i>}>
+        <span>{items.value.length} items</span>
+      </Suspense>
+      <button class="add" onClick={() => (items.value = [...items.value, 'c'])}>add</button>
+      <button class="toggle" onClick={() => (open.value = !open.value)}>toggle</button>
+    </div>
+  )
+}`
+    const { el, Comp } = await serve(source, 'List', { items: ['a', 'b'] })
+    const lis = [...el.querySelectorAll('li')]
+    const span = el.querySelector('span')
+    const removed = await removals(el, () => hydrate(() => Comp({ items: ['a', 'b'] }), el))
+    expect(removed).toEqual([])
+    expect(identical([...el.querySelectorAll('li')], lis)).toBe(true)
+    click(el.querySelector('.add'))
+    const after = [...el.querySelectorAll('li')]
+    expect(after.map((li) => li.textContent)).toEqual(['a', 'b', 'c'])
+    expect(identical(after.slice(0, 2), lis)).toBe(true)
+    expect(el.querySelector('span') === span).toBe(true)
+    expect(span?.textContent).toBe('3 items')
+    click(el.querySelector('.toggle'))
+    expect(el.querySelector('.open')).toBeNull()
+    expect(el.querySelector('.closed')?.textContent).toBe('closed')
+    click(el.querySelector('.toggle'))
+    expect(el.querySelector('.open')).not.toBeNull()
+  })
+
+  test('a list rendered with map claims its items and their bindings', async () => {
+    const source = `import { signal } from '@fyrqo/core'
+export function Todos(props: { todos: string[] }) {
+  const done = signal<string[]>([])
+  return (
+    <ul>
+      {props.todos.map((t) => (
+        <li class={done.value.includes(t) ? 'done' : ''} onClick={() => (done.value = [...done.value, t])}>
+          {t}
+        </li>
+      ))}
+    </ul>
+  )
+}`
+    const { el, Comp } = await serve(source, 'Todos', { todos: ['x', 'y'] })
+    const lis = [...el.querySelectorAll('li')]
+    hydrate(() => Comp({ todos: ['x', 'y'] }), el)
+    expect(identical([...el.querySelectorAll('li')], lis)).toBe(true)
+    click(lis[1] as Element)
+    expect(lis.map((li) => li.className)).toEqual(['', 'done'])
+  })
+
+  test('server text that differs is patched in place, without a fallback', async () => {
+    const source = `export function Clock(props: { t: string }) {
+  'use island'
+  return <time>{props.t}</time>
+}`
+    const { el, Comp } = await serve(source, 'Clock', { t: '10:00' })
+    const time = el.querySelector('time')
+    let mismatches = 0
+    el.addEventListener('fyrqo:mismatch', () => mismatches++)
+    hydrate(() => Comp({ t: '10:01' }), el)
+    expect(el.querySelector('time') === time).toBe(true)
+    expect(time?.textContent).toBe('10:01')
+    expect(mismatches).toBe(0)
+  })
+
+  test('a mismatch falls back to rendering that island, reported once', async () => {
+    const { el, Comp } = await serve(COUNTER, 'Counter', { start: 3 })
+    // Something (a browser extension, a stale cache) changed the server HTML.
+    el.querySelector('p')?.replaceWith(document.createElement('table'))
+    const reports: unknown[] = []
+    el.addEventListener('fyrqo:mismatch', (e) => reports.push((e as CustomEvent).detail))
+    const dispose = hydrate(() => Comp({ start: 3 }), el)
+    expect(reports).toHaveLength(1)
+    expect(String(reports[0])).toContain('hydration mismatch')
+    // Rendered from scratch, complete and interactive.
+    expect(el.querySelector('table')).toBeNull()
+    expect(el.querySelector('p')?.textContent).toBe('Double: 6')
+    click(el.querySelector('.inc'))
+    expect(el.querySelector('output')?.textContent).toBe(' 4 ')
+    dispose()
+    expect(el.innerHTML).toBe('')
+  })
+
+  test('extra or missing server nodes in a region are mismatches too', async () => {
+    const source = `import { signal } from '@fyrqo/core'
+export function Tags(props: { tags: string[] }) {
+  const tags = signal(props.tags)
+  return <p onClick={() => (tags.value = [])}>{tags.value.map((t) => <em>{t}</em>)}</p>
+}`
+    for (const edit of [
+      (p: Element) => p.querySelector('em')?.after(document.createElement('em')),
+      (p: Element) => p.querySelector('em')?.remove(),
+    ]) {
+      const { el, Comp } = await serve(source, 'Tags', { tags: ['a', 'b'] })
+      edit(el.querySelector('p') as Element)
+      let reports = 0
+      el.addEventListener('fyrqo:mismatch', () => reports++)
+      hydrate(() => Comp({ tags: ['a', 'b'] }), el)
+      expect(reports).toBe(1)
+      expect(el.querySelectorAll('em')).toHaveLength(2)
+      click(el.querySelector('p'))
+      expect(el.querySelectorAll('em')).toHaveLength(0)
+    }
+  })
+
+  test('a mismatch caught by an ErrorBoundary still falls back', async () => {
+    const source = `import { ErrorBoundary } from '@fyrqo/core'
+export function Safe() {
+  'use island'
+  return <div><ErrorBoundary fallback={<b>oops</b>}><p><i>x</i></p></ErrorBoundary></div>
+}`
+    const { el, Comp } = await serve(source, 'Safe')
+    ;(el.querySelector('p') as Element).innerHTML = '<u>changed</u>'
+    let reports = 0
+    el.addEventListener('fyrqo:mismatch', () => reports++)
+    hydrate(() => Comp({}), el)
+    expect(reports).toBe(1)
+    expect(el.innerHTML).toBe('<div><p><i>x</i></p></div>')
+  })
+
+  test('render still renders from scratch (client-only pages)', async () => {
+    const { el, Comp } = await serve(COUNTER, 'Counter', { start: 3 })
+    const p = el.querySelector('p')
+    render(() => Comp({ start: 3 }), el)
+    expect(el.querySelector('p') === p).toBe(false)
+    expect(el.querySelector('p')?.textContent).toBe('Double: 6')
+  })
+})

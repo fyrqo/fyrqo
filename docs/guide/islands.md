@@ -32,8 +32,8 @@ The island loader ({{size:loader}}, inlined only on pages that have islands) bri
 
 | Directive | Loads |
 | --- | --- |
-| *(default)* `client:visible` | When what the island rendered comes within 200 px of the viewport, during idle time (an island that renders nothing loads when idle) |
-| `client:idle` | As soon as the browser is idle |
+| *(default)* `client:visible` | When what the island rendered comes within 200 px of the viewport, during idle time (an island that renders nothing, or only content without a box, such as `display: none`, loads when idle) |
+| `client:idle` | As soon as the browser is idle, and within 2 s even on a busy page |
 | `client:load` | Immediately (also adds a `modulepreload`) |
 | `client:interaction` | On first interaction only |
 
@@ -45,7 +45,17 @@ The island loader ({{size:loader}}, inlined only on pages that have islands) bri
 
 A page (`+page.tsx`, `+error.tsx`, `+404.tsx`) that is itself an island is the page's content, on screen from the start: it loads as `client:load`.
 
-Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it has rendered. Users never lose an interaction.
+Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it is live. Users never lose an interaction.
+
+## Hydration
+
+An island **hydrates**: its code adopts the HTML the server sent instead of rendering it again. Event handlers, effects and refs attach to the nodes already on the page, so nothing is removed or rebuilt. CSS entrance animations and `@starting-style` transitions play once, images and custom elements inside stay as they are, and focus, scroll position and text selection survive.
+
+To make that possible, the server wraps each dynamic child inside an island in a pair of comments, `<!--[-->…<!--]-->`. Static pages and the static parts of a page carry none.
+
+When the HTML in the browser doesn't match what the island renders (something edited it before the island loaded, or the server and browser computed different structure), that island alone is rendered from scratch, as if it had no server HTML, and `fyrqo dev` logs a warning naming it. Text that differs (a clock, a random id) is simply updated in place. A [client-only page](/docs/rendering) (`export const ssr = false`) is always rendered in the browser: its server HTML is only the loading state.
+
+JSX inside an island is placed when it is inserted. While an island hydrates, a JSX value is not a DOM node yet: don't call DOM methods on it directly (`(<div />).append(…)`); use a `ref` instead.
 
 ## Props
 
