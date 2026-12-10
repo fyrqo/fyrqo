@@ -79,3 +79,30 @@ import { handler } from './dist/server/entry.js'
 Bun.serve({ fetch: handler })
 // Deno.serve(handler) · export default { fetch: handler } · …
 ```
+
+### An adapter of your own
+
+An adapter is the `adapter` of `fyrqo.config.ts`: a `name` and a `build` step that turns the build (`ctx.serverEntry`, the static files in `ctx.clientDir`, the prerendered pages) into what a host deploys. Its type comes from `fyrqo/config`, the helpers the built-in adapters use from `fyrqo/adapters/utils`:
+
+```ts title="my-host.ts"
+import type { Adapter } from 'fyrqo/config'
+import { writeHeaders } from 'fyrqo/adapters/utils'
+
+export function myHost(): Adapter {
+  return {
+    name: 'my-host',
+    async build(ctx) {
+      // Copy or bundle ctx.serverEntry and ctx.clientDir into what the host expects, then:
+      writeHeaders(ctx.clientDir)
+      ctx.log('ready for my-host')
+    },
+  }
+}
+```
+
+| `fyrqo/adapters/utils` | |
+| --- | --- |
+| `bundle(ctx, code, outdir, naming, target)` | Writes a wrapper entry around the server build and bundles both into one file |
+| `writeHeaders(out, ctx?)`, `headersFile(ctx?)` | The `_headers` file Cloudflare and Netlify read: long-lived caching for hashed files and the build's header rules, keeping the app's own |
+| `staticPathRules(dir, limit?, prerendered?)` | Path rules for static files and prerendered pages (`/about`, `/images/*`), for a host's routing config |
+| `remotePattern(pattern)`, `remoteRegex(pattern)` | An `images.remote` pattern split into its parts, or as a regex |

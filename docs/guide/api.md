@@ -56,6 +56,19 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 | `afterNavigate(fn)` | After the new page has rendered |
 | `historyLayer(onBack)` | History entry for an overlay, so back closes it |
 
+## `fyrqo/router`
+
+Route matching and the route types, for tools and adapters. Apps import `href` and the props types from `fyrqo`.
+
+| Export | |
+| --- | --- |
+| `href(route, params?, options?)`, `searchString(search)` | A link to a route id; `?a=1&b=2` from an object |
+| `buildPath(pattern, params)` | Fills a pattern: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a` |
+| `createMatcher(routes)` | `(pathname) => Match \| null`, static segments before params before rest params |
+| `compilePattern(pattern)`, `createPrefixMatcher(pattern)` | A pattern as a regex; a test for "inside this folder" |
+| `fileFor(path, isPage?)` | The file a prerendered URL is written to: `/about` → `about.html` |
+| types | `PageProps`, `LayoutProps`, `RequestContext`, `RouteDef`, `Match`, `HeadData`, … |
+
 ## `fyrqo/server`
 
 | Export | |
