@@ -355,48 +355,48 @@ switch at once. The struct-regex fallback for `rust.d.ts` stays one minor.
 
 ## Implementation plan
 
-- [ ] **1. Generator.** New `packages/router/src/typegen.ts` (`routeTypes(scan, channels, root): string`, using
+- [x] **1. Generator.** New `packages/router/src/typegen.ts` (`routeTypes(scan, channels, root): string`, using
   `compilePattern`), `writeRouteTypes` in `packages/cli/src/app-types.ts`, called from `packages/cli/src/build.ts`
   (after `scanRoutes`) and the `sync` branch of `packages/cli/src/cli.ts:68-77`; `TYPES_DIR` and `ROUTE_TYPES` in
   `packages/config/src/defaults.ts`. Tests: `packages/router/test/typegen.test.ts` (snapshot for the patterns of
   `scripts/gen-route-fixtures.ts:15-30`, groups, optional/rest params, `/files/[name].txt`, endpoints-only routes),
   `packages/cli/test/app-types.test.ts` (no rewrite when unchanged).
-- [ ] **2. Types.** `Routes`, `Layouts`, `RouteId`, `PageId`, dispatching `PageProps`/`LayoutProps`/
+- [x] **2. Types.** `Routes`, `Layouts`, `RouteId`, `PageId`, dispatching `PageProps`/`LayoutProps`/
   `RequestContext`/`EndpointHandler` in `packages/router/src/types.ts`, exports in `packages/router/src/index.ts`
   and `packages/cli/src/index.ts`. Tests: type tests `packages/router/test/types.test-d.ts` run by
   `bun run typecheck` (data/form/params inference, legacy form still compiles, unknown id fails with `never`), plus
   `examples/basic` and `examples/rust-app` migrated (`chart/+page.tsx`, `greet/[name]/+page.tsx`).
-- [ ] **3. `search`.** `ctx.search` in `packages/router/src/types.ts`, parsing in `packages/server/src/handler.ts`
+- [x] **3. `search`.** `ctx.search` in `packages/router/src/types.ts`, parsing in `packages/server/src/handler.ts`
   (pages, endpoints, `props.search`), `INVALID_SEARCH` default and `AppOptions.invalidSearch` in
   `packages/spec/defs/index.ts` (regenerate), `operations.json` entries for page `search` schemas in
   `packages/cli/src/build.ts`; Rust parsing in `crates/fyrqo/src/app.rs` and `ctx.rs`. Tests:
   `packages/server/test/handler.test.ts` (defaults vs 400), Rust parity through `scripts/rust-parity.ts` with a
   `search` page added to `examples/basic`.
-- [ ] **4. `href`.** `packages/router/src/match.ts` (`searchString`), `href` in `packages/dom/src/navigation.ts`
+- [x] **4. `href`.** `packages/router/src/match.ts` (`searchString`), `href` in `packages/dom/src/navigation.ts`
   (re-exported by `fyrqo/navigation`), literal inlining in `packages/compiler/src/transform.ts`, Rust mapping in
   `packages/compiler/src/rust/emit.ts` and `fyrqo::router::search_string` in `crates/fyrqo/src/router.rs`. Tests:
   `scripts/gen-route-fixtures.ts` gains search cases (checked by `scripts/route-fixtures.test.ts` and
   `crates/fyrqo/tests/router.rs`), `packages/compiler/test/compiler.test.ts` (inlined literal), size report.
-- [ ] **5. ID check.** Literal check in `packages/compiler/src/transform.ts` with the route id passed from
+- [x] **5. ID check.** Literal check in `packages/compiler/src/transform.ts` with the route id passed from
   `packages/compiler/src/plugin.ts`; `ROUTE_ID_CHECK`. Tests: `packages/compiler/test/compiler.test.ts` (error with
   code frame; off when `false`).
-- [ ] **6. API client.** `Endpoints` in the generator, `TypedResponse` and generic `json` in
+- [x] **6. API client.** `Endpoints` in the generator, `TypedResponse` and generic `json` in
   `packages/server/src/handler.ts`, route-id keys in `packages/openapi/src/client.ts` (mapping with `openapiPath`,
   `document.ts:67`). Tests: `packages/openapi/test` type tests (route-id and OpenAPI keys, plain handler response
   inferred, schema types win), runtime test that both key forms hit the same URL.
-- [ ] **7. Channels.** `Channels` interface and `connect` overloads in `packages/realtime/src/client.ts`. Tests:
+- [x] **7. Channels.** `Channels` interface and `connect` overloads in `packages/realtime/src/client.ts`. Tests:
   `packages/realtime/test` type test; unknown name fails.
-- [ ] **8. `#[derive(fyrqo::Data)]`.** `crates/fyrqo-macros/src/lib.rs` (derive: `ts()`, `schema()` from serde
+- [x] **8. `#[derive(fyrqo::Data)]`.** `crates/fyrqo-macros/src/lib.rs` (derive: `ts()`, `schema()` from serde
   attributes), `fyrqo::Data` trait in `crates/fyrqo/src/lib.rs`, scanner and `rustToTs` for enums in
   `packages/cli/src/crates.ts`, exact-path check in `packages/cli/src/rust.ts`. Tests:
   `crates/fyrqo/tests/data.rs` (TS text and JSON Schema for structs, tagged/untagged enums, renames, options);
   `packages/cli/test/crates.test.ts` (fast path equals the macro output for the same fixtures, kept in
   `packages/cli/test/fixtures`).
-- [ ] **9. Rust routes.** `routes.rs` generation in `packages/router/src/typegen.ts`, `fyrqo::routes!()` in
+- [x] **9. Rust routes.** `routes.rs` generation in `packages/router/src/typegen.ts`, `fyrqo::routes!()` in
   `crates/fyrqo-macros`, `fyrqo::Route` and `page_loader`/`page_action`/typed `api` in `crates/fyrqo/src/app.rs`,
   `#[fyrqo::loader]` scanning in `packages/cli/src/crates.ts`. Tests: `crates/fyrqo/tests/app.rs` (typed loader
   serves a page; params struct), generator snapshot.
-- [ ] **10. Docs and codemod.** `docs/guide/routing.md` (route ids, `href`, `search`), `data-loading.md`
+- [x] **10. Docs and codemod.** `docs/guide/routing.md` (route ids, `href`, `search`), `data-loading.md`
   (`PageProps<'…'>`, `RequestContext<'…'>`), `navigation.md` (`href`), `api.md` / `openapi.md` (route-id keys,
   typed `json`), `realtime.md` (`connect('chat')`), `rust-backend.md` (`Data`, routes), `project-structure.md`
   (`.fyrqo/types/routes.d.ts`); starter in `packages/create-fyrqo/template` then
@@ -440,6 +440,11 @@ Decisions taken while implementing:
 10. **Example type checks.** Each example fills `Routes` with its own routes, so `bun run typecheck` checks the
     examples with their own `tsconfig.json` (extending the root one for the workspace paths) after the root project,
     which no longer includes them.
+11. **The route trait is `fyrqo::router::Route`.** `fyrqo::Route` already names the runtime's route struct (used by
+    the generated app code), so the trait lives in `fyrqo::router`, next to `build_path`. `routes.rs` wraps its types in
+    `pub mod routes`, so `fyrqo::routes!();` at the crate root gives `routes::BlogSlug`. The typed builder method for
+    endpoints is `endpoint::<R, _, _>(method, f)` (`api` keeps its `&str` form). Generic `Data` types are not
+    supported by the derive yet.
 
 ## Unresolved questions
 
