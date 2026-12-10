@@ -1,5 +1,11 @@
 # @fyrqo/store
 
+## 0.6.1
+
+### Patch Changes
+
+- @fyrqo/core@0.6.1
+
 ## 0.6.0
 
 ### Patch Changes

@@ -1,5 +1,15 @@
 # @fyrqo/adapter-cloudflare
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [a8cd6da]
+  - @fyrqo/config@0.6.1
+  - @fyrqo/adapter-utils@0.6.1
+  - @fyrqo/data@0.6.1
+  - @fyrqo/realtime@0.6.1
+
 ## 0.6.0
 
 ### Patch Changes
