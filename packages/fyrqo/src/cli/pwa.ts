@@ -271,9 +271,12 @@ self.addEventListener('fetch', (event) => {
 `
 }
 
-/** The one inline script: registers the service worker once the page has loaded. */
+/**
+ * The one inline script: registers the service worker once the page has loaded. A failed registration is caught: it
+ * only means no offline copy yet, and leaving the page before it settles rejects it (Firefox: InvalidStateError).
+ */
 export function registerScript(path: string, scope: string): string {
-  return `<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register(${JSON.stringify(path)},{scope:${JSON.stringify(scope)}}))</script>`
+  return `<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register(${JSON.stringify(path)},{scope:${JSON.stringify(scope)}}).catch(()=>{}))</script>`
 }
 
 /**

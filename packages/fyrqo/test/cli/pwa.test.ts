@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { serviceWorker, swLoads } from '../../src/cli/pwa.ts'
+import { registerScript, serviceWorker, swLoads } from '../../src/cli/pwa.ts'
 
 test('the worker precaches what a page loads: build files named in its HTML', () => {
   const html =
@@ -64,4 +64,25 @@ test('the worker embeds the same rules, falls back to the network, and survives 
   expect(sw).toContain(
     "['image', 'font', 'style', 'script', 'manifest'].includes(request.destination)",
   )
+})
+
+test('a registration that fails (the page left before it settled) is not an uncaught error', async () => {
+  const code = /<script>(.*)<\/script>/.exec(registerScript('/sw.js', '/'))?.[1] ?? ''
+  let onLoad: (() => void) | undefined
+  const navigator = {
+    serviceWorker: {
+      register: () => Promise.reject(new DOMException('not usable', 'InvalidStateError')),
+    },
+  }
+  const unhandled: unknown[] = []
+  const track = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', track)
+  new Function('navigator', 'addEventListener', code)(navigator, (_: string, f: () => void) => {
+    onLoad = f
+  })
+  onLoad?.()
+  await new Promise((r) => setTimeout(r, 10))
+  process.off('unhandledRejection', track)
+  expect(onLoad).toBeDefined()
+  expect(unhandled).toEqual([])
 })
