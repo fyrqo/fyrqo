@@ -19,6 +19,11 @@ fyrqo <command> [options]
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
 | `fyrqo migrate typed-routes` | Rewrites `PageProps<T>`, `LayoutProps` and `RequestContext` in route files to their route ids (`PageProps<'/blog/[slug]'>`). Review the diff; the generic forms keep working |
 | `fyrqo migrate one-package` | Moves an app from the `@fyrqo/*` packages to `fyrqo` alone (0.7): rewrites imports such as `@fyrqo/adapter-node` to `fyrqo/adapters/node` in code and tsconfig, removes `@fyrqo/*` from package.json and depends on `fyrqo`. Then run your install. An import with no public path now is reported, not changed |
+| `fyrqo i18n extract` | Brings every translation catalog in step with the code ([Translation](/docs/i18n)) |
+| `fyrqo i18n status` | Translated, fuzzy and missing messages per locale |
+| `fyrqo i18n check` | Fails on broken translations, or a locale under `--min <percent>`; `--no-fuzzy`, `--no-ai` (for CI) |
+| `fyrqo i18n add <locale>` | A new catalog, and the locale in the config; `--from <locale>` copies one |
+| `fyrqo i18n prune` | Drops obsolete messages |
 | `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
 | `fyrqo tauri init` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 

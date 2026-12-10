@@ -1,0 +1,26 @@
+/** `fyrqo --help` after the version line: also what scripts/docs.test.ts checks docs/guide/cli.md against. */
+export const HELP = `Usage: fyrqo <command> [options]
+
+Commands:
+  dev       Start the dev server with live reload
+  build     Build for production (runs the configured adapter)
+  preview   Serve the production build locally
+  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
+            images, icons, og, cloudflare, tauri (each runs the install command its docs give)
+  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings)
+  i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,
+            CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries
+  migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
+  migrate one-package   Move from the @fyrqo/* packages to fyrqo alone: imports, tsconfig, package.json
+  tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
+
+Options:
+  --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)
+  --mode <app|api>     app: pages, frontend and API; api: API only (env FYRQO_MODE)
+  --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
+  --strict-port        Fail instead of moving to the next free port
+  --root <dir>         Project root (default: current directory)
+  --cf-env <name>      Cloudflare: the wrangler environment to build, sync or dev for (env CLOUDFLARE_ENV)
+  -v, --version
+  -h, --help
+`

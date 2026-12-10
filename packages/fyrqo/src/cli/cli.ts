@@ -8,6 +8,7 @@ import { build, channelFiles, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
+import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
 import { tauriIcons } from './icons.ts'
@@ -37,34 +38,6 @@ function field(value: unknown, key: string): string | undefined {
   return typeof v === 'string' ? v : undefined
 }
 
-const HELP = `fyrqo ${VERSION}
-
-Usage: fyrqo <command> [options]
-
-Commands:
-  dev       Start the dev server with live reload
-  build     Build for production (runs the configured adapter)
-  preview   Serve the production build locally
-  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
-            images, icons, og, cloudflare, tauri (each runs the install command its docs give)
-  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings)
-  i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,
-            CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries
-  migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
-  migrate one-package   Move from the @fyrqo/* packages to fyrqo alone: imports, tsconfig, package.json
-  tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
-
-Options:
-  --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)
-  --mode <app|api>     app: pages, frontend and API; api: API only (env FYRQO_MODE)
-  --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
-  --strict-port        Fail instead of moving to the next free port
-  --root <dir>         Project root (default: current directory)
-  --cf-env <name>      Cloudflare: the wrangler environment to build, sync or dev for (env CLOUDFLARE_ENV)
-  -v, --version
-  -h, --help
-`
-
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name)
   return i >= 0 ? args[i + 1] : undefined
@@ -82,7 +55,7 @@ export async function run(args: string[]): Promise<void> {
   if (cfEnv) process.env.CLOUDFLARE_ENV = cfEnv
 
   if (!command || command === '-h' || command === '--help') {
-    console.log(HELP)
+    console.log(`fyrqo ${VERSION}\n\n${HELP}`)
     return
   }
   if (command === '-v' || command === '--version') {
@@ -277,6 +250,6 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     return
   }
   console.error(`Unknown command "${command}".\n`)
-  console.log(HELP)
+  console.log(`fyrqo ${VERSION}\n\n${HELP}`)
   process.exitCode = 1
 }
