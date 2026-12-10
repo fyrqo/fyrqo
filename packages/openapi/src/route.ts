@@ -16,10 +16,13 @@ export interface ResponseSpec {
   contentType?: string
 }
 
+type Responses = Partial<Record<number | 'default', Schema<unknown> | ResponseSpec>>
+
 export interface RouteSpec<
   P extends AnyObject | undefined = undefined,
   Q extends AnyObject | undefined = undefined,
   B extends Schema<unknown> | undefined = undefined,
+  Rs extends Responses = Responses,
 > {
   summary?: string
   description?: string
@@ -32,10 +35,44 @@ export interface RouteSpec<
   query?: Q
   body?: B
   /** Response schemas by status code (or `default`). */
-  responses?: Partial<Record<number | 'default', Schema<unknown> | ResponseSpec>>
+  responses?: Rs
 }
 
-type In<S> = S extends Schema<unknown> ? Infer<S> : Record<string, never>
+type Ok = 200 | 201 | 202 | 203 | 204 | 206
+/** The body type of a spec's 2xx response, `undefined` when it names none. */
+type OkBody<Rs> = [keyof Rs & Ok] extends [never]
+  ? undefined
+  : {
+      [K in keyof Rs & Ok]: Rs[K] extends Schema<infer T>
+        ? T
+        : Rs[K] extends { schema: Schema<infer T> }
+          ? T
+          : unknown
+    }[keyof Rs & Ok]
+
+/** What the typed client reads from a `route()` endpoint. Types only. */
+export interface RouteTypes<P, Q, B, R> {
+  params: In<P>
+  query: In<Q>
+  body: B extends Schema<unknown> ? Infer<B> : undefined
+  /** The 2xx schema of `responses`, else what the handler's `json()` returns. */
+  response: R
+}
+
+/** A `route()` endpoint with its input and response types (for the typed client). */
+export interface TypedRouteHandler<P, Q, B, R> extends RouteHandler {
+  readonly '~types'?: RouteTypes<P, Q, B, R>
+}
+
+/** The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`. */
+export type ResponseData<T> = Awaited<T> extends { readonly '~data'?: () => infer D } ? D : unknown
+
+/** What a schema parses to (keys with a default always set), `{}` without one. */
+type In<S> = S extends { readonly '~output': infer O }
+  ? O
+  : S extends Schema<unknown>
+    ? Infer<S>
+    : Record<string, never>
 
 export interface RouteInput<P, Q, B> {
   params: In<P>
@@ -128,6 +165,61 @@ async function readBody(
 const isArrayProp = (schema: Record<string, unknown>): boolean =>
   schema.type === 'array' || (Array.isArray(schema.type) && schema.type.includes('array'))
 
+/** The query values a schema declares: arrays where it wants one, else the first value. */
+function rawQuery(
+  schema: Record<string, unknown>,
+  params: URLSearchParams,
+): Record<string, unknown> {
+  const raw: Record<string, unknown> = {}
+  const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>
+  for (const [k, p] of Object.entries(props)) {
+    const all = params.getAll(k)
+    if (all.length === 0) continue
+    raw[k] = isArrayProp(p) ? all : all[0]
+  }
+  return raw
+}
+
+const searchSchemas = new WeakMap<object, Record<string, unknown>>()
+
+/** The JSON Schema of a route module's `search` export (an `s.object(…)`, or JSON Schema). */
+export function searchSchema(search: unknown): Record<string, unknown> {
+  if (typeof search !== 'object' || search === null)
+    throw new TypeError('`search` must be a schema')
+  let json = searchSchemas.get(search)
+  if (!json) {
+    const s = search as { toJsonSchema?: () => Record<string, unknown> }
+    json =
+      typeof s.toJsonSchema === 'function' ? s.toJsonSchema() : (search as Record<string, unknown>)
+    searchSchemas.set(search, json)
+  }
+  return json
+}
+
+/**
+ * Parses a query string with a route module's `search` schema, into `ctx.search`. Invalid
+ * values: with `strict`, a 400 problem response (like `route()`); otherwise the bad keys are
+ * dropped and their defaults applied. The Rust runtime does the same (`fyrqo::schema`).
+ */
+export function parseSearch(
+  search: unknown,
+  params: URLSearchParams,
+  strict = false,
+): { value: Record<string, unknown> } | { response: Response } {
+  const schema = searchSchema(search)
+  const raw = rawQuery(schema, params)
+  let r = validate(schema, raw, '/search', true)
+  if (r.issues.length > 0 && !strict) {
+    for (const issue of r.issues) {
+      const key = issue.path.split('/')[2]
+      if (key !== undefined) delete raw[key.replaceAll('~1', '/').replaceAll('~0', '~')]
+    }
+    r = validate(schema, raw, '/search', true)
+  }
+  if (r.issues.length > 0) return { response: invalid(r.issues) }
+  return { value: r.value as Record<string, unknown> }
+}
+
 /** Validates params, query and body against a route's JSON Schemas (also used for docs tests). */
 export async function readInput(
   ctx: RequestContext,
@@ -146,13 +238,7 @@ export async function readInput(
     issues.push(...r.issues)
   }
   if (schemas.query) {
-    const raw: Record<string, unknown> = {}
-    const props = (schemas.query.properties ?? {}) as Record<string, Record<string, unknown>>
-    for (const [k, p] of Object.entries(props)) {
-      const all = ctx.url.searchParams.getAll(k)
-      if (all.length === 0) continue
-      raw[k] = isArrayProp(p) ? all : all[0]
-    }
+    const raw = rawQuery(schemas.query, ctx.url.searchParams)
     const r = validate(schemas.query, raw, '/query', true)
     input.query = r.value
     issues.push(...r.issues)
@@ -193,10 +279,12 @@ export function route<
   P extends AnyObject | undefined = undefined,
   Q extends AnyObject | undefined = undefined,
   B extends Schema<unknown> | undefined = undefined,
+  Rs extends Responses = Record<never, never>,
+  Res extends Response = Response,
 >(
-  spec: RouteSpec<P, Q, B>,
-  handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Response | Promise<Response>,
-): RouteHandler {
+  spec: RouteSpec<P, Q, B, Rs>,
+  handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>,
+): TypedRouteHandler<P, Q, B, [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>> {
   let schemas: ReturnType<typeof routeSchemas> | undefined
   const fn = (async (ctx: RequestContext) => {
     schemas ??= routeSchemas(spec as RouteHandler['openapi'])
@@ -204,6 +292,6 @@ export function route<
     if (issues.length > 0) return invalid(issues)
     return handler(ctx, input as RouteInput<P, Q, B>)
   }) as RouteHandler
-  fn.openapi = spec as RouteHandler['openapi']
+  fn.openapi = spec as unknown as RouteHandler['openapi']
   return fn
 }

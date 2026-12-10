@@ -91,6 +91,11 @@ const basicCases: Case[] = [
   { path: '/stream?slow=40', headers: html },
   { path: '/stream/async', headers: html },
   { path: '/chart', headers: html },
+  // Typed search params (`export const search`): parsed, defaulted, invalid values dropped.
+  { path: '/search', headers: html },
+  { path: '/search?q=rust&page=2', headers: html },
+  { path: '/search?q=a%20b&page=0', headers: html },
+  { path: '/search?page=abc&q=i', headers: html },
   { path: '/errors/private', headers: html },
   { path: '/errors/crash', headers: html },
   { path: '/errors/broken-island', headers: html },

@@ -214,6 +214,31 @@ test('typed client declarations and calls', async () => {
   })
   expect(seen).toEqual(['POST http://h/a/1 {"x":1}'])
   await expect(client.get('/bad')).rejects.toThrow('nope')
+  // A route id and the OpenAPI path of the same endpoint are the same URL.
+  seen.length = 0
+  await client.get('/api/users/[id]', { params: { id: 'x y' }, query: { n: 1 } })
+  await client.get('/api/users/{id}', { params: { id: 'x y' }, query: { n: 1 } })
+  await client.get('/docs/[...path]', { params: { path: 'a/b' } })
+  await client.get('/[[lang]]/pricing')
+  expect(seen).toEqual([
+    'GET http://h/api/users/x%20y?n=1 ',
+    'GET http://h/api/users/x%20y?n=1 ',
+    'GET http://h/docs/a/b ',
+    'GET http://h/pricing ',
+  ])
+})
+
+test("operations.json lists search schemas: the page's, else the endpoint's", () => {
+  const search = s.object({ page: s.integer().default(1) })
+  const ops = operationSchemas([
+    { id: 'a', pattern: '/a', layouts: [], page: { default: () => null as never, search } },
+    { id: 'b', pattern: '/b', layouts: [], endpoint: { search, GET: () => new Response() } },
+    { id: 'c', pattern: '/c', layouts: [], endpoint: { GET: () => new Response() } },
+  ])
+  expect(ops).toEqual({
+    'SEARCH /a': { query: search.toJsonSchema() },
+    'SEARCH /b': { query: search.toJsonSchema() },
+  })
 })
 
 test('the document validates against the official OpenAPI 3.2 schema', async () => {

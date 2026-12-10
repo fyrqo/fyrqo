@@ -1,4 +1,11 @@
-export { ApiError, buildUrl, type Client, type ClientOptions, createClient } from './client.ts'
+export {
+  ApiError,
+  buildUrl,
+  type Client,
+  type ClientOptions,
+  createClient,
+  type RoutePaths,
+} from './client.ts'
 export {
   OPENAPI_VERSION,
   type OpenApiOptions,
@@ -11,17 +18,23 @@ export {
   invalid,
   Problem,
   type ProblemDetails,
+  parseSearch,
   problem,
+  type ResponseData,
   type RouteHandler,
   type RouteInput,
   type RouteSpec,
+  type RouteTypes,
   readInput,
   route,
   routeSchemas,
+  searchSchema,
+  type TypedRouteHandler,
 } from './route.ts'
 export {
   type Infer,
   type JsonSchema,
+  type ObjectOutput,
   type ObjectSchema,
   Schema,
   SchemaError,

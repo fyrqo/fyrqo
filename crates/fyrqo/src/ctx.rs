@@ -32,6 +32,8 @@ pub struct Ctx {
     pub files: Option<Arc<dyn crate::data::FileStore>>,
     /// Validated `route()` input: `{ params, query, body }`.
     pub input: std::sync::OnceLock<Value>,
+    /// The query string parsed with the route's `search` schema (`ctx.search`).
+    pub search: std::sync::OnceLock<Value>,
 }
 
 impl Ctx {
@@ -52,6 +54,7 @@ impl Ctx {
             db: None,
             files: None,
             input: std::sync::OnceLock::new(),
+            search: std::sync::OnceLock::new(),
         }
     }
 
@@ -73,6 +76,7 @@ impl Ctx {
             db: self.db.clone(),
             files: self.files.clone(),
             input: self.input.clone(),
+            search: self.search.clone(),
         })
     }
 
@@ -85,6 +89,11 @@ impl Ctx {
                 ("body", Value::Undefined),
             ])
         })
+    }
+
+    /// `ctx.search`: the query string parsed with the route's `search` schema, `{}` without one.
+    pub fn search(&self) -> Value {
+        self.search.get().cloned().unwrap_or_else(|| Value::object(Vec::<(String, Value)>::new()))
     }
 
     /// A route param (`[slug]`).
@@ -267,6 +276,7 @@ impl Ctx {
                 ]),
             ),
             ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
+            ("search", self.search()),
         ])
     }
 }

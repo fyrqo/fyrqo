@@ -86,12 +86,34 @@ pub struct AppOptions {
     /// Realtime channels: heartbeat, message size limit, transports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub realtime: Option<RealtimeOptions>,
+    /// A query string that fails the route's `search` schema: `defaults` (drop the bad keys, apply their defaults) or `400` (problem response, like `route()`). Default `defaults`.
+    #[serde(rename = "invalidSearch", default, skip_serializing_if = "Option::is_none")]
+    pub invalid_search: Option<AppOptionsInvalidSearch>,
     /// Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<Vec<HeaderRule>>,
     /// Set by `fyrqo dev`.
     #[serde(default)]
     pub dev: bool,
+}
+
+/// A query string that fails the route's `search` schema: `defaults` (drop the bad keys, apply their defaults) or `400` (problem response, like `route()`). Default `defaults`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum AppOptionsInvalidSearch {
+    #[serde(rename = "defaults")]
+    Defaults,
+    #[serde(rename = "400")]
+    Status400,
+}
+
+impl AppOptionsInvalidSearch {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AppOptionsInvalidSearch::Defaults => "defaults",
+            AppOptionsInvalidSearch::Status400 => "400",
+        }
+    }
 }
 
 /// A fixed document served at a path (the OpenAPI document, the API reference page).

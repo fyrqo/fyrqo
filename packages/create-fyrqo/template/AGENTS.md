@@ -30,16 +30,17 @@ Route files in a folder under `src/routes` (`blog/[slug]`, `docs/[...path]`, `[[
 | File | Purpose |
 | --- | --- |
 | `+page.tsx` | Page. Exports `default` (receives `{ data, params, url, form }`), and optionally `loader`, `action`, `head`, `prerender`, `entries`, `revalidate`, `ssr`, `cache` |
-| `+layout.tsx` | Wraps pages below it: `export default function Layout(props: LayoutProps)` renders `{props.children}`; may export `loader` and `head` |
-| `+server.ts` | Endpoint: `export const GET = (ctx: RequestContext) => json(…)`; also `POST`, `PUT`, … |
+| `+layout.tsx` | Wraps pages below it: `export default function Layout(props: LayoutProps<'/'>)` renders `{props.children}`; may export `loader` and `head` |
+| `+server.ts` | Endpoint: `export const GET = (ctx: RequestContext<'/api/x'>) => json(…)`; also `POST`, `PUT`, … |
 | `+error.tsx` | Error page for this folder and below; receives `ErrorProps` (`status`, `message`) |
 | `+404.tsx` | Not-found page for this folder and below |
 | `+loading.tsx` | Placeholder while a page here loads (client navigation) or streams; takes no props |
 
 ## Data flow
 
-- `loader(ctx: RequestContext)` runs on the server; the page gets its result as `data` (`PageProps<T>`). Page and layout loaders run in parallel.
-- `ctx` has `request`, `url`, `params`, `locals`, `platform`, `setHeader`, `kv`, `db`. Params are `string | undefined` under `noUncheckedIndexedAccess`: write `params.slug ?? ''`.
+- Types take the route id (the folder path without groups): `loader(ctx: RequestContext<'/blog/[slug]'>)` runs on the server; the page gets its result as `data`, typed by `PageProps<'/blog/[slug]'>` (no hand-written data type). Page and layout loaders run in parallel. `fyrqo sync` writes the ids to `.fyrqo/types/routes.d.ts`; the build fails when an id doesn't match its file.
+- Links: `href('/blog/[slug]', { slug })` from `fyrqo` checks the route and params. Query strings: `export const search = s.object({ … })` (from `fyrqo/openapi`) types `ctx.search` and `props.search`.
+- `ctx` has `request`, `url`, `params`, `search`, `locals`, `platform`, `setHeader`, `kv`, `db`. With a route id, `params.slug` is a `string`; with plain `RequestContext` it is `string | undefined`.
 - Short-circuit with `throw notFound()`, `throw error(403, 'msg')`, `throw redirect('/login')` (all from `fyrqo/server`).
 - `action` handles `<form method="post">` on the same page; its return value arrives as `form`. Works without JS.
 - `head`: an object or `({ data }) => ({ title, description, meta, links })`. Deeper levels replace `title` and `description`.

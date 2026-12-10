@@ -1,0 +1,99 @@
+/** Type assertions over the generated `routes.d.ts`; `route-types.test.ts` runs tsc on this app. */
+import {
+  type EndpointId,
+  href,
+  type LayoutProps,
+  type PageId,
+  type PageProps,
+  type RequestContext,
+} from 'fyrqo'
+import { createClient } from 'fyrqo/client'
+import { connect } from 'fyrqo/realtime'
+import type { Post } from './routes/blog/[slug]/+page.tsx'
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+type Expect<T extends true> = T
+type Blog = PageProps<'/blog/[slug]'>
+
+export type Checks = [
+  Expect<Equal<PageId, '/about' | '/blog/[slug]' | '/docs/[...path]' | '/[[lang]]/pricing'>>,
+  Expect<Equal<EndpointId, '/api/items' | '/api/users/[id]' | '/files/[name].txt'>>,
+  // Pages: data from the loader, form from the action (minus Response), params, search.
+  Expect<Equal<Blog['data'], { post: Post; page: number }>>,
+  Expect<Equal<Blog['params'], { slug: string }>>,
+  Expect<Equal<Blog['search'], { page: number; q?: string | undefined }>>,
+  Expect<Equal<Blog['form'], { saved: true } | undefined>>,
+  Expect<Equal<PageProps<'/docs/[...path]'>['data'], number>>,
+  Expect<Equal<PageProps<'/docs/[...path]'>['params'], { path: string }>>,
+  Expect<Equal<PageProps<'/[[lang]]/pricing'>['params'], { lang?: string }>>,
+  Expect<Equal<PageProps<'/about'>['data'], undefined>>,
+  Expect<Equal<PageProps<'/about'>['search'], undefined>>,
+  // Layouts: their own loader's data; ids keep route groups.
+  Expect<Equal<LayoutProps<'/'>['data'], { user: string }>>,
+  Expect<Equal<LayoutProps<'/(marketing)'>['data'], undefined>>,
+  // Contexts.
+  Expect<Equal<RequestContext<'/api/users/[id]'>['params'], { id: string }>>,
+  Expect<Equal<RequestContext<'/blog/[slug]'>['search'], { page: number; q?: string | undefined }>>,
+  Expect<Equal<RequestContext<'/about'>['search'], Record<string, never>>>,
+  // A literal that is no route: `never`, not `unknown`.
+  Expect<Equal<PageProps<'/blgo'>['data'], never>>,
+  // The generic forms still work.
+  Expect<Equal<PageProps<{ a: 1 }>['data'], { a: 1 }>>,
+  Expect<Equal<PageProps<string>['data'], string>>,
+  Expect<Equal<RequestContext<{ id: string }>['params'], { id: string }>>,
+  Expect<Equal<RequestContext['params'], Record<string, string>>>,
+]
+
+export const links: string[] = [
+  href('/blog/[slug]', { slug: 'x' }, { search: { page: 2 }, hash: 'top' }),
+  href('/about'),
+  href('/about', {}),
+  href('/docs/[...path]', { path: 'a/b' }),
+  href('/[[lang]]/pricing'),
+  href('/[[lang]]/pricing', { lang: 'fr' }),
+  href('/api/users/[id]', { id: '1' }),
+  href('/files/[name].txt'),
+  // @ts-expect-error: not a route
+  href('/blgo'),
+  // @ts-expect-error: missing param
+  href('/blog/[slug]'),
+  // @ts-expect-error: extra param
+  href('/about', { x: '1' }),
+  // @ts-expect-error: wrong param name
+  href('/blog/[slug]', { id: 'x' }),
+  // @ts-expect-error: search that does not match the page's schema
+  href('/blog/[slug]', { slug: 'x' }, { search: { page: 'two' } }),
+]
+
+const api = createClient()
+
+export async function client(): Promise<void> {
+  const user = await api.get('/api/users/[id]', { params: { id: '1' } })
+  const item = await api.post('/api/items', { body: { name: 'x' } })
+  const list = await api.get('/api/items', { query: { limit: 5 } })
+  const types: [
+    Expect<Equal<typeof user, { id: string; name: string }>>,
+    Expect<Equal<typeof item, { id: number; name: string }>>,
+    Expect<Equal<typeof list, { limit: number }>>,
+  ] = [true, true, true]
+  void types
+  // @ts-expect-error: not an endpoint
+  await api.get('/api/nope')
+  // @ts-expect-error: the endpoint has no PUT
+  await api.put('/api/users/[id]', { params: { id: '1' } })
+  // @ts-expect-error: params are required
+  await api.get('/api/users/[id]')
+}
+
+export function realtime(): void {
+  const chat = connect('chat')
+  chat.emit('send', { text: 'hi' })
+  chat.on('message', (m) => {
+    const from: string = m.from
+    void from
+  })
+  // @ts-expect-error: not a client event of the contract
+  chat.emit('nope', {})
+  // @ts-expect-error: no such channel
+  connect('chta')
+}

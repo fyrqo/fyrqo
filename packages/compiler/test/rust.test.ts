@@ -361,3 +361,85 @@ test('bindings that are not portable are errors that say what to do', () => {
   )
   failsBound(`return json(await ctx.files.get('a'))`, 'Read a file with')
 })
+
+test('typed routes: `search` schema, `ctx.search` and `href()`', async () => {
+  const source = `import { href } from 'fyrqo'
+import { s } from 'fyrqo/openapi'
+export const search = s.object({ q: s.string().optional(), page: s.integer().default(1) })
+export function loader(ctx) { return { q: ctx.search.q } }
+export default function P(props) {
+  return <a href={href('/blog/[slug]', { slug: props.data.q }, { search: { page: 2 } })}>{props.search.page}</a>
+}`
+  const code = emit(source)
+  expect(code).toContain('.search().get("q")')
+  expect(code).toContain('fyrqo::router::href(&')
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rust-search-'))
+  mkdirSync(join(root, 'src/routes/find'), { recursive: true })
+  writeFileSync(join(root, 'src/routes/find/+page.tsx'), source)
+  const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  expect(app.code).toContain('p.search = true;')
+})
+
+test('portable globals, array callbacks and destructuring all translate', () => {
+  const code = emit(`import { number, plural, sleep } from 'fyrqo'
+export async function loader(ctx) {
+  const { a = 1, b: { c }, ...rest } = ctx.locals
+  const [first, , ...others] = [1, 2, 3]
+  const n = Number(ctx.url.searchParams.get('n')) + parseInt('4') + parseFloat('1.5')
+  const s = String(n) + Boolean(rest)
+  const xs = [1, 2, 3]
+  const found = xs.find((x) => x > 1)
+  const idx = xs.findIndex((x) => x > 1)
+  const any = xs.some((x) => x > 2) && xs.every((x) => x > 0)
+  const sum = xs.reduce((acc, x) => acc + x, 0)
+  const flat = xs.flatMap((x) => [x, x])
+  const keys = Object.keys(rest).concat(Object.values(rest))
+  const pairs = Object.entries(rest)
+  const isInt = Number.isInteger(n) && Array.isArray(xs)
+  const json = JSON.parse(JSON.stringify({ a, c }))
+  const enc = encodeURIComponent('a b')
+  const p = Number.parseFloat('2') + Number.parseInt('3')
+  console.log(first)
+  return { n, s, found, idx, any, sum, flat, keys, pairs, isInt, json, enc, p, others }
+}
+export default function P(props) { return <p>{props.data.n}</p> }`)
+  for (const s of [
+    'fyrqo::js::number(&',
+    'fyrqo::js::string(&',
+    'fyrqo::js::boolean(&',
+    'fyrqo::js::parse_int(&',
+    'fyrqo::js::parse_float(&',
+    'fyrqo::js::is_integer(&',
+    'fyrqo::js::is_array(&',
+    'fyrqo::js::entries(&',
+    '.to_json()',
+    'fyrqo::js::parse(&',
+    'encode_uri_component(',
+    'break',
+  ])
+    expect(code).toContain(s)
+})
+
+test('non-portable calls name the way out', () => {
+  fails('export function loader() { return Math.random() }', /Math.random/)
+  fails('export function loader() { return performance.mark("x") }', /performance.mark/)
+  fails('export function loader() { return setTimeout(1) }', /ctx.fetch/)
+  fails('export function loader() { return structuredClone(1) }', /not available in portable code/)
+  fails(
+    "import { error } from 'fyrqo/server'\nexport function loader() { const e = error(404); return 1 }",
+    /must be thrown/,
+  )
+  fails(
+    "import { json } from 'fyrqo/server'\nexport function loader() { const r = json(1); return 1 }",
+    /return value of an endpoint/,
+  )
+  fails(
+    "import { revalidatePath } from 'fyrqo/server'\nexport async function loader() { revalidatePath('/') }",
+    /must be awaited/,
+  )
+  fails('export function loader() { return [1].reduce((a, b) => a + b) }', /initial value/)
+  fails(
+    "import { signal } from 'fyrqo'\nexport function loader() { return signal(1) }",
+    /only belongs in islands/,
+  )
+})

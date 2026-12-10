@@ -36,13 +36,14 @@ export async function history(conn: Conn, input: { room: string }) {
 
 ```ts title="an island"
 import { connect } from 'fyrqo/realtime'
-import type { contract } from '../channels/chat.ts'
 
-const chat = connect<typeof contract>('chat')
+const chat = connect('chat') // typed from src/channels/chat.ts
 chat.on('message', (m) => console.log(m.from, m.text))
 chat.emit('send', { room: 'lobby', text: 'hi' })
 const past = await chat.rpc.history({ room: 'lobby' })
 ```
+
+Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `connect('chta')` is a type error, and the events and RPCs come from the channel's `contract` with no type import. `connect<typeof contract>('chat')` still works, for a client outside the app.
 
 - **`conn`:** `id`, `locals` (from `hooks.ts`), `url`, `platform` (the host's bindings, as `ctx.platform`), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).

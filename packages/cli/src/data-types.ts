@@ -1,0 +1,322 @@
+/**
+ * The fast path of `#[derive(fyrqo::Data)]`: the same TypeScript text the derive's `ts()` returns,
+ * read from the source without compiling it, so `fyrqo sync` stays instant. The shared fixture
+ * (`crates/fyrqo/tests/fixtures/data.rs` and `data.json`) keeps the two equal.
+ */
+
+/** A `#[derive(Data)]` struct or enum, as TypeScript. */
+export interface DataType {
+  name: string
+  ts: string
+  /** Type names it refers to (to declare the ones the crate does not define). */
+  refs: string[]
+}
+
+interface Serde {
+  rename?: string
+  renameAll?: string
+  renameAllFields?: string
+  tag?: string
+  content?: string
+  untagged: boolean
+  transparent: boolean
+  skip: boolean
+  optional: boolean
+  flatten: boolean
+}
+
+/** Splits on top-level commas (outside `<([{` and strings). */
+function splitTop(s: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let cur = ''
+  let str = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i] as string
+    if (str) {
+      if (c === '\\') {
+        cur += c + (s[++i] ?? '')
+        continue
+      }
+      if (c === '"') str = false
+    } else if (c === '"') str = true
+    else if ('<([{'.includes(c)) depth++
+    else if ('>)]}'.includes(c) && s[i - 1] !== '-') depth--
+    if (c === ',' && depth === 0 && !str) {
+      if (cur.trim()) out.push(cur.trim())
+      cur = ''
+    } else cur += c
+  }
+  if (cur.trim()) out.push(cur.trim())
+  return out
+}
+
+/** `#[...]` attributes at the start of `s`, and the rest. */
+function leadingAttrs(s: string): { attrs: string; rest: string } {
+  let i = 0
+  let attrs = ''
+  for (;;) {
+    while (i < s.length && /\s/.test(s[i] as string)) i++
+    if (s[i] !== '#' || s[i + 1] !== '[') break
+    const end = matching(s, i + 1)
+    attrs += `${s.slice(i, end + 1)}\n`
+    i = end + 1
+  }
+  return { attrs, rest: s.slice(i).trim() }
+}
+
+/** The index of the bracket closing the one at `open`. */
+function matching(s: string, open: number): number {
+  let depth = 0
+  let str = false
+  for (let i = open; i < s.length; i++) {
+    const c = s[i] as string
+    if (str) {
+      if (c === '\\') i++
+      else if (c === '"') str = false
+      continue
+    }
+    if (c === '"') str = true
+    else if ('([{'.includes(c)) depth++
+    else if (')]}'.includes(c) && --depth === 0) return i
+  }
+  return s.length - 1
+}
+
+function serde(attrs: string): Serde {
+  const inner = [...attrs.matchAll(/#\[\s*serde\s*\(([\s\S]*?)\)\s*\]/g)].map((m) => m[1]).join(',')
+  const str = (key: string): string | undefined =>
+    new RegExp(`\\b${key}\\s*=\\s*"([^"]*)"`).exec(inner)?.[1] ??
+    new RegExp(`\\b${key}\\s*\\([^)]*\\bserialize\\s*=\\s*"([^"]*)"`).exec(inner)?.[1]
+  return {
+    rename: str('rename'),
+    renameAll: str('rename_all'),
+    renameAllFields: str('rename_all_fields'),
+    tag: str('tag'),
+    content: str('content'),
+    untagged: /\buntagged\b/.test(inner),
+    transparent: /\btransparent\b/.test(inner),
+    skip: /\bskip\b|\bskip_serializing\b/.test(inner),
+    optional: /\bdefault\b|\bskip_serializing_if\b/.test(inner),
+    flatten: /\bflatten\b/.test(inner),
+  } as Serde
+}
+
+/** serde's `rename_all` for a variant name (PascalCase in Rust). */
+export function renameVariant(name: string, rule: string): string {
+  const snake = name.replace(/(?!^)([A-Z])/g, '_$1').toLowerCase()
+  switch (rule) {
+    case 'lowercase':
+      return name.toLowerCase()
+    case 'UPPERCASE':
+      return name.toUpperCase()
+    case 'camelCase':
+      return name.slice(0, 1).toLowerCase() + name.slice(1)
+    case 'snake_case':
+      return snake
+    case 'SCREAMING_SNAKE_CASE':
+      return snake.toUpperCase()
+    case 'kebab-case':
+      return snake.replace(/_/g, '-')
+    case 'SCREAMING-KEBAB-CASE':
+      return snake.toUpperCase().replace(/_/g, '-')
+    default:
+      return name
+  }
+}
+
+/** serde's `rename_all` for a field name (snake_case in Rust). */
+export function renameField(name: string, rule: string): string {
+  const pascal = name
+    .split('_')
+    .filter(Boolean)
+    .map((w) => w.slice(0, 1).toUpperCase() + w.slice(1))
+    .join('')
+  switch (rule) {
+    case 'UPPERCASE':
+    case 'SCREAMING_SNAKE_CASE':
+      return name.toUpperCase()
+    case 'PascalCase':
+      return pascal
+    case 'camelCase':
+      return pascal.slice(0, 1).toLowerCase() + pascal.slice(1)
+    case 'kebab-case':
+      return name.replace(/_/g, '-')
+    case 'SCREAMING-KEBAB-CASE':
+      return name.toUpperCase().replace(/_/g, '-')
+    default:
+      return name
+  }
+}
+
+/** An object key: bare when it is an identifier (`fyrqo::types::key`). */
+const key = (name: string): string =>
+  /^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name)
+
+const wrap = (ts: string): string => (ts.includes(' | ') || ts.includes(' & ') ? `(${ts})` : ts)
+
+const NUMBER = /^(?:[iu](?:8|16|32|64|128|size)|f32|f64)$/
+
+/** A field type as `Data::ts_ref()` writes it; names it cannot resolve go to `refs`. */
+export function dataRef(rust: string, refs: Set<string>): string {
+  const t = rust
+    .trim()
+    .replace(/^&\s*(?:'\w+\s+)?(?:mut\s+)?/, '')
+    .replace(/^(?:::)?(?:std|core|alloc)::(?:\w+::)*/, '')
+  if (t === 'str' || t === 'String' || t === 'char') return 'string'
+  if (NUMBER.test(t)) return 'number'
+  if (t === 'bool') return 'boolean'
+  if (t === '()') return 'null'
+  if (/^(?:(?:::)?(?:fyrqo::)?serde_json::)?Value$/.test(t)) return 'unknown'
+  const generic = /^([\w:]+)\s*<(.*)>$/s.exec(t)
+  if (generic) {
+    const name = (generic[1] as string).split('::').pop() as string
+    const args = splitTop(generic[2] as string).filter((a) => !a.startsWith("'"))
+    const arg = (i: number): string => dataRef(args[i] ?? '', refs)
+    if (['Vec', 'VecDeque', 'HashSet', 'BTreeSet', 'IndexSet'].includes(name))
+      return `${wrap(arg(0))}[]`
+    if (name === 'Option') return `${arg(0)} | null`
+    if (['Box', 'Arc', 'Rc', 'Cow'].includes(name)) return arg(0)
+    if (['HashMap', 'BTreeMap', 'IndexMap'].includes(name)) return `Record<string, ${arg(1)}>`
+  }
+  const slice = /^\[(.+?)(?:;\s*[^\]]+)?\]$/s.exec(t)
+  if (slice) return `${wrap(dataRef(slice[1] as string, refs))}[]`
+  const tuple = /^\((.*)\)$/s.exec(t)
+  if (tuple) {
+    const items = splitTop(tuple[1] as string)
+    return items.length === 1
+      ? dataRef(items[0] as string, refs)
+      : `[${items.map((x) => dataRef(x, refs)).join(', ')}]`
+  }
+  const last = t.split('::').pop() as string
+  if (!/^[A-Za-z_]\w*$/.test(last)) return 'unknown'
+  refs.add(last)
+  return last
+}
+
+/** `pub(crate) r#type: Type`: the name and the type. */
+const FIELD = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?([A-Za-z_]\w*)\s*:\s*([\s\S]+)$/
+
+/** `{ a: string; b?: number }` (with the tag first), `&` flattened fields. */
+function object(
+  body: string,
+  rule: string | undefined,
+  allDefault: boolean,
+  refs: Set<string>,
+  tag?: [string, string],
+): string {
+  const parts: string[] = []
+  const flat: string[] = []
+  if (tag) parts.push(`${key(tag[0])}: ${JSON.stringify(tag[1])}`)
+  for (const field of splitTop(body)) {
+    const { attrs, rest } = leadingAttrs(field)
+    const s = serde(attrs)
+    if (s.skip) continue
+    const m = FIELD.exec(rest)
+    if (!m) continue
+    const rust = m[2] as string
+    if (s.flatten) {
+      flat.push(dataRef(rust, refs))
+      continue
+    }
+    const raw = m[1] as string
+    const name = s.rename ?? (rule ? renameField(raw, rule) : raw)
+    const optional =
+      /^(?:(?:::)?(?:std|core)::option::)?Option\s*</.test(rust) || s.optional || allDefault
+    parts.push(`${key(name)}${optional ? '?' : ''}: ${dataRef(rust, refs)}`)
+  }
+  const all: string[] = []
+  if (parts.length || !flat.length)
+    all.push(parts.length ? `{ ${parts.join('; ')} }` : 'Record<string, never>')
+  return [...all, ...flat].join(' & ')
+}
+
+/** `(A, B)` fields: `[A, B]`, or the inner type for one. */
+function tuple(body: string, refs: Set<string>): string {
+  const tys = splitTop(body).map((f) =>
+    leadingAttrs(f).rest.replace(/^pub(?:\s*\([^)]*\))?\s+/, ''),
+  )
+  if (tys.length === 1) return dataRef(tys[0] as string, refs)
+  return `[${tys.map((t) => dataRef(t, refs)).join(', ')}]`
+}
+
+type Shape = { kind: 'named' | 'tuple'; body: string } | { kind: 'unit' }
+
+/** The fields after a struct or variant name. */
+function shape(s: string): { shape: Shape; end: number } {
+  let i = 0
+  while (i < s.length && /\s/.test(s[i] as string)) i++
+  if (s[i] === '{' || s[i] === '(') {
+    const end = matching(s, i)
+    return {
+      shape: { kind: s[i] === '{' ? 'named' : 'tuple', body: s.slice(i + 1, end) },
+      end: end + 1,
+    }
+  }
+  return { shape: { kind: 'unit' }, end: i }
+}
+
+function enumTs(body: string, attrs: Serde, refs: Set<string>): string {
+  const out: string[] = []
+  for (const variant of splitTop(body)) {
+    const { attrs: va, rest } = leadingAttrs(variant)
+    const vs = serde(va)
+    if (vs.skip) continue
+    const m = /^([A-Za-z_]\w*)/.exec(rest)
+    if (!m) continue
+    const raw = m[1] as string
+    const name = vs.rename ?? (attrs.renameAll ? renameVariant(raw, attrs.renameAll) : raw)
+    const rule = vs.renameAll ?? attrs.renameAllFields
+    const { shape: f } = shape(rest.slice(raw.length))
+    const inner = (): string =>
+      f.kind === 'named'
+        ? object(f.body, rule, false, refs)
+        : f.kind === 'tuple'
+          ? tuple(f.body, refs)
+          : 'null'
+    const tag = attrs.untagged ? undefined : attrs.tag
+    if (attrs.untagged) out.push(inner())
+    else if (tag && attrs.content === undefined) {
+      if (f.kind === 'named') out.push(object(f.body, rule, false, refs, [tag, name]))
+      else if (f.kind === 'unit') out.push(`{ ${key(tag)}: ${JSON.stringify(name)} }`)
+      else out.push(`{ ${key(tag)}: ${JSON.stringify(name)} } & ${inner()}`)
+    } else if (tag && attrs.content !== undefined) {
+      out.push(
+        f.kind === 'unit'
+          ? `{ ${key(tag)}: ${JSON.stringify(name)} }`
+          : `{ ${key(tag)}: ${JSON.stringify(name)}; ${key(attrs.content)}: ${inner()} }`,
+      )
+    } else if (f.kind === 'unit') out.push(JSON.stringify(name))
+    else out.push(`{ ${key(name)}: ${inner()} }`)
+  }
+  return out.length ? out.join(' | ') : 'never'
+}
+
+/** Every non-generic `#[derive(..., Data)]` item in one (comment-free) source file. */
+export function scanDataTypes(code: string): DataType[] {
+  const out: DataType[] = []
+  const item = /(?:pub(?:\s*\([^)]*\))?\s+)?(struct|enum)\s+([A-Za-z_]\w*)\s*(<)?/g
+  for (let m = item.exec(code); m; m = item.exec(code)) {
+    // The attributes right before the item.
+    const before = code.slice(Math.max(0, m.index - 4000), m.index)
+    const attrs = /((?:#\[[^\]]*(?:\[[^\]]*\][^\]]*)*\]\s*)*)$/.exec(before)?.[1] ?? ''
+    const derive = [...attrs.matchAll(/#\[\s*derive\s*\(([^)]*)\)/g)].map((d) => d[1]).join(',')
+    if (!/(?:^|[\s,:])Data\s*(?:,|$)/.test(derive) || m[3]) continue
+    const s = serde(attrs)
+    const refs = new Set<string>()
+    const { shape: f } = shape(code.slice(m.index + m[0].length))
+    let ts: string
+    if (m[1] === 'enum') ts = f.kind === 'named' ? enumTs(f.body, s, refs) : 'never'
+    else if (f.kind === 'named' && s.transparent) {
+      const field = splitTop(f.body)
+        .map(leadingAttrs)
+        .find((x) => !serde(x.attrs).skip)
+      const fm = field && FIELD.exec(field.rest)
+      ts = fm ? dataRef(fm[2] as string, refs) : 'unknown'
+    } else if (f.kind === 'named') ts = object(f.body, s.renameAll, s.optional, refs)
+    else if (f.kind === 'tuple') ts = tuple(f.body, refs)
+    else ts = 'null'
+    out.push({ name: m[2] as string, ts, refs: [...refs] })
+  }
+  return out
+}

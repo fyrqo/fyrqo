@@ -9,6 +9,16 @@
 export const SRC_DIR = 'src'
 export const OUT_DIR = 'dist'
 export const PUBLIC_DIR = 'public'
+/** Generated declarations (`routes.d.ts`, `assets.d.ts`, `rust.d.ts`…), relative to the app root. */
+export const TYPES_DIR = '.fyrqo/types'
+
+// Typed routes (`routes` in the config)
+/** Write `.fyrqo/types/routes.d.ts`, and `.fyrqo/rust/routes.rs` when the app has a crate. */
+export const ROUTE_TYPES = true
+/** `PageProps<'/x'>` (or `LayoutProps`, `RequestContext`) in a route file naming another route: `'error'`, `'warn'` or `false`. */
+export const ROUTE_ID_CHECK = 'error' as const
+/** A query string that fails the route's `search` schema: `'defaults'` (drop the bad keys, apply defaults) or `'400'` (problem response). */
+export const INVALID_SEARCH = 'defaults' as const
 
 // Runtime matrix
 export const RUNTIME = 'ts' as const

@@ -25,7 +25,7 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - array callbacks: `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `flatMap`
 - strings: `slice`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`
 - JSX, components, `For`, `Show`, `Suspense`, `Await`, `ErrorBoundary`, `defer`
-- `ctx.params`, `ctx.url`, `ctx.request.json()`, cookies, headers, `ctx.kv`, `ctx.db`, `fetch`
+- `ctx.params`, `ctx.search`, `ctx.url`, `ctx.request.json()`, cookies, headers, `ctx.kv`, `ctx.db`, `fetch`, `href()`
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`
 
 Anything else is a compile error with a code frame and a way out:
@@ -86,6 +86,50 @@ pub async fn visits(ctx: &fyrqo::Ctx, page: String) -> Result<u32, String> {
 `fyrqo_worker::bindings!()` includes `.fyrqo/rust/bindings.rs` (one method per binding, typed by kind; your crate is never edited), and needs `fyrqo-worker` as a `wasm32` dependency of the crate. `ctx.platform.cloudflare()` is `None` everywhere else, including the TS runtime's addon and Wasm builds, where `ctx` has no host bindings.
 
 `fyrqo add crate:argon2` adds a crate (creating `server/` if needed). For an npm package on the server of a portable app, `fyrqo add` suggests a Rust equivalent, and `runtime({ ts, rust })` pairs the two per function.
+
+## Exact types with `#[derive(fyrqo::Data)]`
+
+Derive `fyrqo::Data` on the types your exports return, and their TypeScript type follows serde exactly: `rename`, `rename_all`, `tag`, `content`, `untagged`, `skip`, `default`, `skip_serializing_if` and `flatten` are read, and enums become unions.
+
+```rust title="server/src/lib.rs"
+#[derive(serde::Serialize, fyrqo::Data)]
+#[serde(rename_all = "camelCase")]
+pub struct Post { pub slug: String, pub published_at: Option<String>, pub blocks: Vec<Block> }
+
+#[derive(serde::Serialize, fyrqo::Data)]
+#[serde(tag = "kind")]
+pub enum Block { Text { body: String }, Image { src: String } }
+
+#[fyrqo::export]
+pub async fn get_post(slug: String) -> Result<Post, String> { /* … */ }
+```
+
+```ts title=".fyrqo/types/rust.d.ts (generated)"
+export type Post = { slug: string; publishedAt?: string | null; blocks: Block[] }
+export type Block = { kind: "Text"; body: string } | { kind: "Image"; src: string }
+```
+
+A TS loader that returns `await get_post(slug)` then types `PageProps<'/blog/[slug]'>['data']` from Rust. `Post::ts()` and `Post::schema()` (JSON Schema) are also there at runtime. Fields must be `Data` too: std types, `Option`, `Vec`, maps, tuples, `Box`/`Arc` and `serde_json::Value` (`unknown`) are; generic types are not supported yet. `fyrqo sync` reads the same types from the source without compiling, and Fyrqo's tests keep the two identical. Structs without the derive keep the older approximate typing (`export interface`), which will be removed in a later minor.
+
+## Typed routes in Rust
+
+`fyrqo sync` also writes `.fyrqo/rust/routes.rs` when the app has a crate: one type per route id, with its params struct and `href`. Include it with `fyrqo::routes!()`:
+
+```rust title="server/src/lib.rs"
+fyrqo::routes!(); // mod routes { pub struct BlogSlug; pub struct BlogSlugParams { pub slug: String } … }
+
+let link = routes::BlogSlug::href("hello-world"); // "/blog/hello-world"
+```
+
+An app built from Rust alone (`App::builder()`) registers handlers by route type, so a misspelled route is a compile error and params arrive as a struct:
+
+```rust
+App::builder()
+    .page_loader::<routes::BlogSlug, _, _, _>(|ctx, params| async move { load_post(&params.slug).await })
+    .endpoint::<routes::ApiUsersId, _, _>(Method::GET, |ctx, params| async move { Ok(json(&find(&params.id))) })
+```
+
+`page_loader` returns a `fyrqo::Data` type; `page_action` is the same for form posts.
 
 ## Build options
 

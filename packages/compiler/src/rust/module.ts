@@ -47,8 +47,14 @@ export interface ModuleScan {
   /** `export const ssr = false`. */
   clientOnly: boolean
   islands: string[]
-  /** Literal route options: `prerender`, `revalidate`, `cache`. */
-  options: { prerender?: boolean; revalidate?: number; cache?: string; ssr?: boolean }
+  /** Literal route options: `prerender`, `revalidate`, `cache`; `search`: it exports a schema. */
+  options: {
+    prerender?: boolean
+    revalidate?: number
+    cache?: string
+    ssr?: boolean
+    search?: boolean
+  }
 }
 
 export interface Decl {
@@ -238,6 +244,8 @@ export function scanModule(file: string, id: string, source: string): ModuleScan
               scan.options.cache = literalOf(init) as string
             if (name === 'ssr' && typeof literalOf(init) === 'boolean')
               scan.options.ssr = literalOf(init) as boolean
+            // The schema itself reaches the Rust runtime through operations.json.
+            if (name === 'search') scan.options.search = true
           }
         }
         if (exported) scan.exports.set(name, name)
@@ -346,6 +354,9 @@ const FYRQO_SOURCES = new Set([
   '@fyrqo/server',
   'fyrqo/store',
   '@fyrqo/store',
+  // `href` (and the client navigation functions, which fail as not portable).
+  'fyrqo/navigation',
+  '@fyrqo/router',
 ])
 
 /** `s`, `Problem`, `route`…: describe endpoints; only `problem()` runs in handlers. */

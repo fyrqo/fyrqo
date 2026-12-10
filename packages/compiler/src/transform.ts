@@ -23,6 +23,7 @@ import {
   VOID_ELEMENTS,
 } from './html.ts'
 import { findIslands } from './islands.ts'
+import { inlineHref, type RouteFileId, type RouteIdIssue, routeIdIssues } from './routes.ts'
 import { stripServerExports } from './server-exports.ts'
 
 export type CompileMode = 'dom' | 'ssr'
@@ -36,12 +37,16 @@ export interface CompileOptions {
   domRuntime?: string
   /** Module the ssr-mode helpers are imported from. */
   ssrRuntime?: string
+  /** This module is a route file: check that the route ids in its types name it. */
+  routeFile?: RouteFileId
 }
 
 export interface CompileResult {
   code: string
   /** Local names of components that need client JavaScript. */
   islands: string[]
+  /** `PageProps<'/x'>` and friends naming another route (with `routeFile`). */
+  routeIdIssues?: RouteIdIssue[]
 }
 
 export class CompileError extends Error {
@@ -554,6 +559,10 @@ function clientOnly(program: Program): boolean {
 export function compile(input: string, filename: string, options: CompileOptions): CompileResult {
   let source = input
   let program = parse(filename, source)
+  const idIssues = options.routeFile
+    ? routeIdIssues(source, filename, program, options.routeFile)
+    : []
+  const issues = idIssues.length > 0 ? { routeIdIssues: idIssues } : {}
   const route = isRouteModule(filename)
   const page = route && clientOnly(program)
   if (route && options.mode === 'dom') {
@@ -563,6 +572,11 @@ export function compile(input: string, filename: string, options: CompileOptions
       source = stripped
       program = parse(filename, source)
     }
+  }
+  const inlined = inlineHref(source, program)
+  if (inlined !== source) {
+    source = inlined
+    program = parse(filename, source)
   }
   const t = new Transformer(source, options.mode)
   const s = new MagicString(source)
@@ -577,7 +591,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   })
 
   const islands = findIslands(program, source, page)
-  if (roots.length === 0 && islands.length === 0) return { code: source, islands: [] }
+  if (roots.length === 0 && islands.length === 0) return { code: source, islands: [], ...issues }
 
   for (const root of roots) s.overwrite(root.start, root.end, t.jsx(root as unknown as JSXRoot))
 
@@ -619,7 +633,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   if (t.delegated.size > 0) prelude += `_$delegate(${JSON.stringify([...t.delegated].sort())});\n`
   if (prelude) s.prepend(prelude)
 
-  return { code: s.toString(), islands: islands.map((i) => i.name) }
+  return { code: s.toString(), islands: islands.map((i) => i.name), ...issues }
 }
 
 export type { Expression }

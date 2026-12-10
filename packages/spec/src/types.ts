@@ -28,6 +28,8 @@ export interface AppOptions {
   builtins?: Builtin[]
   /** Realtime channels: heartbeat, message size limit, transports. */
   realtime?: RealtimeOptions
+  /** A query string that fails the route's `search` schema: `defaults` (drop the bad keys, apply their defaults) or `400` (problem response, like `route()`). Default `defaults`. */
+  invalidSearch?: 'defaults' | '400'
   /** Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`). */
   headers?: HeaderRule[]
   /** Set by `fyrqo dev`. */

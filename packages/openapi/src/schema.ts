@@ -58,11 +58,11 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
     })
   }
   /** Used when the value is missing (objects fill it in). */
-  default(value: T): Schema<T> & { isOptional: true } {
+  default(value: T): Schema<T> & { isOptional: true; readonly hasDefault: true } {
     return this.clone((s) => {
       s.meta.default = value
       s.isOptional = true
-    }) as Schema<T> & { isOptional: true }
+    }) as unknown as Schema<T> & { isOptional: true; readonly hasDefault: true }
   }
   deprecated(): this {
     return this.clone((s) => {
@@ -268,6 +268,15 @@ export type ObjectType<S extends Shape> = Simplify<
     [K in OptionalKeys<S>]?: Infer<S[K]>
   }
 >
+type DefaultKeys<S extends Shape> = {
+  [K in keyof S]: S[K] extends { hasDefault: true } ? K : never
+}[keyof S]
+/** What an object parses to: like `ObjectType`, with keys that have a default always set. */
+export type ObjectOutput<S extends Shape> = Simplify<
+  { [K in Exclude<keyof S, Exclude<OptionalKeys<S>, DefaultKeys<S>>>]: Infer<S[K]> } & {
+    [K in Exclude<OptionalKeys<S>, DefaultKeys<S>>]?: Infer<S[K]>
+  }
+>
 
 export class ObjectSchema<S extends Shape> extends Schema<ObjectType<S>> {
   private extra: boolean | Schema<unknown> = true
@@ -287,6 +296,8 @@ export class ObjectSchema<S extends Shape> extends Schema<ObjectType<S>> {
       out.additionalProperties = this.extra === false ? false : emit(this.extra)
     return out
   }
+  /** Phantom: what parsing returns, keys with a default always set (`ctx.search`). */
+  declare readonly '~output': ObjectOutput<S>
   /** Rejects properties not in the shape. */
   strict(): this {
     return this.clone((s) => {

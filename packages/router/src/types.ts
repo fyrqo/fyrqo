@@ -12,10 +12,114 @@ export type Params = Record<string, string>
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
 export interface Platform {}
 
-export interface RequestContext<P extends Params = Params> {
+/**
+ * The routes of the app, by id (the URL pattern: `'/blog/[slug]'`). Empty here; `fyrqo sync`,
+ * `fyrqo dev` and `fyrqo build` fill it in from `src/routes` (`.fyrqo/types/routes.d.ts`).
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface Routes {}
+
+/** Layouts by folder id: the URL pattern with route groups kept (`'/'`, `'/(app)'`, `'/blog'`). */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface Layouts {}
+
+type Get<T, K> = K extends keyof T ? T[K] : never
+
+/** Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`… */
+export type RouteId = keyof Routes & string
+/** Ids of layouts (`+layout` files). */
+export type LayoutId = keyof Layouts & string
+/** Ids of routes with a `+page`. */
+export type PageId = {
+  [K in RouteId]: Get<Routes, K> extends { page: unknown } ? K : never
+}[RouteId]
+/** Ids of routes with a `+server` endpoint. */
+export type EndpointId = {
+  [K in RouteId]: Get<Routes, K> extends { endpoint: unknown } ? K : never
+}[RouteId]
+
+/** The params of a route or layout, as the matcher fills them in. */
+export type RouteParams<R extends string> = R extends RouteId
+  ? Get<Get<Routes, R>, 'params'>
+  : R extends LayoutId
+    ? Get<Get<Layouts, R>, 'params'>
+    : never
+
+type PageOf<R> = Get<Get<Routes, R>, 'page'>
+type EndpointOf<R> = Get<Get<Routes, R>, 'endpoint'>
+type LayoutOf<R> = Get<Get<Layouts, R>, 'module'>
+
+/**
+ * What a schema (`s.object(…)`, or any Standard Schema) parses to, or accepts. `s.object` says
+ * what it parses to with `~output`: keys with a default are always set.
+ */
+type SchemaTypes<S, Side extends 'input' | 'output'> = Side extends 'output'
+  ? S extends { readonly '~output': infer O }
+    ? O
+    : StandardTypes<S, Side>
+  : StandardTypes<S, Side>
+type StandardTypes<S, Side extends 'input' | 'output'> = S extends {
+  readonly '~standard': { readonly types?: infer T }
+}
+  ? NonNullable<T> extends { readonly [K in Side]: infer O }
+    ? O
+    : Record<string, never>
+  : Record<string, never>
+
+type SearchSchema<R> =
+  PageOf<R> extends { search: infer S }
+    ? S
+    : EndpointOf<R> extends { search: infer S }
+      ? S
+      : undefined
+
+/**
+ * `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the
+ * page's when it exports one, else the endpoint's), `{}` without one.
+ */
+export type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined]
+  ? Record<string, never>
+  : SchemaTypes<SearchSchema<R>, 'output'>
+
+/** What `href(route, params, { search })` accepts for a route's search. */
+export type SearchInput<R extends string> = [SearchSchema<R>] extends [undefined]
+  ? Record<string, SearchValue | readonly SearchValue[] | undefined>
+  : Partial<SchemaTypes<SearchSchema<R>, 'input'>>
+
+/** A value `href` can put in a query string. */
+export type SearchValue = string | number | boolean
+
+/** Loader data of a route module: what its `loader` resolves to, `undefined` without one. */
+export type LoaderData<Mod> = Mod extends { loader: (...a: never[]) => infer T }
+  ? Awaited<T>
+  : undefined
+/** The result of a route module's `action`, minus the `Response`s it may return. */
+export type ActionData<Mod> = Mod extends { action: (...a: never[]) => infer T }
+  ? Exclude<Awaited<T>, Response>
+  : never
+
+/** `'/…'`: a route or layout id, not a data type. */
+type IsId<R> = [R] extends [never] ? false : [R] extends [`/${string}`] ? true : false
+
+/** A literal that names no route or layout: a typo, a deleted folder, or types not written yet. */
+export interface UnknownRoute<R> {
+  /** `fyrqo sync` writes the route types; check the spelling of the id. */
+  'unknown route': R
+  data: never
+  params: never
+  search: never
+  url: URL
+}
+
+interface ContextBase<P, S> {
   request: Request
   url: URL
   params: P
+  /**
+   * The query string parsed with the route module's `search` schema (`export const search =
+   * s.object({…})`); `{}` without one (`url.searchParams` has everything).
+   */
+  search: S
   /** Host bindings from the adapter: Cloudflare `env`, Vercel context, and so on (typed by `fyrqo sync`). */
   platform: Platform
   /** Per-request storage shared by loaders, actions and endpoints. */
@@ -30,6 +134,18 @@ export interface RequestContext<P extends Params = Params> {
   files: FileStore
 }
 
+/**
+ * What loaders, actions and endpoints receive. Name the route to type `params` and `search`:
+ * `RequestContext<'/blog/[slug]'>`. `RequestContext<{ slug: string }>` (params only) and plain
+ * `RequestContext` work too.
+ */
+export type RequestContext<R = Params> =
+  IsId<R> extends true
+    ? R extends RouteId | LayoutId
+      ? ContextBase<RouteParams<R>, SearchParams<R>>
+      : ContextBase<never, never> & { 'unknown route': R }
+    : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
+
 export interface HeadData {
   title?: string
   description?: string
@@ -39,20 +155,75 @@ export interface HeadData {
   links?: Record<string, string>[]
 }
 
-export interface PageProps<D = unknown, P extends Params = Params> {
+/** Props of a page typed by hand: `PageProps<Data, Params>` (shared components, older code). */
+export interface DataPageProps<D = unknown, P extends Params = Params> {
   data: D
   params: P
   url: URL
   /** Result of this page's `action` after a form POST. */
   form?: unknown
+  /** The parsed `search` of the page (typed when you name the route: `PageProps<'/x'>`). */
+  search?: Record<string, unknown>
 }
 
-export interface LayoutProps<D = unknown, P extends Params = Params> extends PageProps<D, P> {
+interface PagePropsBase<R extends string> {
+  /** What the page's `loader` returned. */
+  data: LoaderData<PageOf<R>>
+  params: RouteParams<R>
+  url: URL
+  /** Result of this page's `action` after a form POST (a returned `Response` is sent as is). */
+  form?: ActionData<PageOf<R>>
+}
+
+/** Props of the page of route `R`, inferred from its module. */
+export type RoutePageProps<R extends string> = PagePropsBase<R> &
+  (PageOf<R> extends { search: infer S }
+    ? {
+        /** The query string parsed with the page's `search` schema. */
+        search: SchemaTypes<S, 'output'>
+      }
+    : { search?: undefined })
+
+/**
+ * Props of a page. Name the route and everything is inferred from its module:
+ * `PageProps<'/blog/[slug]'>` (`data` from the `loader`, `form` from the `action`, `params`,
+ * `search`). `PageProps<Data>` types `data` by hand, for components outside `src/routes`.
+ */
+export type PageProps<R = unknown, P extends Params = Params> =
+  IsId<R> extends true
+    ? R extends PageId
+      ? RoutePageProps<R>
+      : UnknownRoute<R>
+    : DataPageProps<R, P>
+
+/** Props of a layout typed by hand: `LayoutProps<Data>`. */
+export interface DataLayoutProps<D = unknown, P extends Params = Params>
+  extends DataPageProps<D, P> {
   children: JSX.Element
 }
 
+/** Props of the layout `R`: its own loader's data and its folder's params. */
+export interface RouteLayoutProps<R extends string> {
+  /** What this layout's `loader` returned (each layout gets its own). */
+  data: LoaderData<LayoutOf<R>>
+  params: RouteParams<R>
+  url: URL
+  children: JSX.Element
+}
+
+/**
+ * Props of a layout: `LayoutProps<'/blog'>` (the folder, route groups kept: `'/(app)'`) infers
+ * `data` from the layout's `loader`. `LayoutProps<Data>` types it by hand.
+ */
+export type LayoutProps<R = unknown, P extends Params = Params> =
+  IsId<R> extends true
+    ? R extends LayoutId
+      ? RouteLayoutProps<R>
+      : UnknownRoute<R> & { children: JSX.Element }
+    : DataLayoutProps<R, P>
+
 export interface PageModule {
-  default: (props: PageProps<never>) => JSX.Element
+  default: (props: DataPageProps<never>) => JSX.Element
   loader?: (ctx: RequestContext) => unknown
   action?: (ctx: RequestContext) => unknown
   head?: HeadData | ((ctx: RequestContext & { data: unknown }) => HeadData)
@@ -76,6 +247,8 @@ export interface PageModule {
   ssr?: boolean
   /** `Cache-Control` for the HTML response. */
   cache?: string
+  /** The query string's schema (`s.object({…})`): parsed into `ctx.search` and `props.search`. */
+  search?: unknown
 }
 
 /** Props of a `+error` or `+404` page. */
@@ -113,12 +286,13 @@ export interface Fallback {
 }
 
 export interface LayoutModule {
-  default: (props: LayoutProps<never>) => JSX.Element
+  default: (props: DataLayoutProps<never>) => JSX.Element
   loader?: (ctx: RequestContext) => unknown
   head?: PageModule['head']
 }
 
-export type EndpointHandler = (ctx: RequestContext) => Response | Promise<Response>
+/** An endpoint function: `EndpointHandler<'/api/users/[id]'>` types `ctx.params` and `ctx.search`. */
+export type EndpointHandler<R = Params> = (ctx: RequestContext<R>) => Response | Promise<Response>
 
 export interface EndpointModule {
   GET?: EndpointHandler
@@ -127,6 +301,8 @@ export interface EndpointModule {
   PATCH?: EndpointHandler
   DELETE?: EndpointHandler
   OPTIONS?: EndpointHandler
+  /** The query string's schema, parsed into `ctx.search`. */
+  search?: unknown
 }
 
 /** A route as compiled into the server bundle. */

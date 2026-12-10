@@ -15,6 +15,24 @@ use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{FnArg, ItemFn, Pat, ReturnType, Type, parse_macro_input};
 
+mod data;
+mod routes;
+
+/// `#[derive(fyrqo::Data)]`: implements `fyrqo::Data`, the exact TypeScript type and JSON Schema
+/// of the type's serde JSON form (it reads the `#[serde(...)]` attributes).
+#[proc_macro_derive(Data, attributes(serde))]
+pub fn derive_data(input: TokenStream) -> TokenStream {
+    let item = parse_macro_input!(input as syn::DeriveInput);
+    data::expand(&item).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// `fyrqo::routes!();`: includes `.fyrqo/rust/routes.rs` (written by `fyrqo sync` from
+/// `src/routes`): one type per route, with its params struct and `href`.
+#[proc_macro]
+pub fn routes(input: TokenStream) -> TokenStream {
+    routes::include(input.into()).into()
+}
+
 fn is_result(ret: &ReturnType) -> bool {
     match ret {
         ReturnType::Type(_, ty) => match ty.as_ref() {

@@ -29,9 +29,8 @@ export async function send(conn: Conn, msg: { room: string; text: string }) {
 ```ts
 // an island
 import { connect } from 'fyrqo/realtime'
-import type { contract } from '../channels/chat.ts'
 
-const chat = connect<typeof contract>('chat')
+const chat = connect('chat') // typed from src/channels/chat.ts by fyrqo sync
 chat.on('message', (m) => console.log(m.from, m.text))
 chat.emit('send', { room: 'lobby', text: 'hi' })
 ```

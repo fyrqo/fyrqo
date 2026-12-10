@@ -20,6 +20,9 @@
     "**/.fyrqo/cloudflare",
     "**/.fyrqo/runtime-*",
     "examples/cloudflare/.fyrqo",
+    "examples/basic",
+    "examples/rust-app",
+    "examples/*/.fyrqo/types/routes.d.ts",
     "**/test/fixtures"
   ],
   "compilerOptions": {

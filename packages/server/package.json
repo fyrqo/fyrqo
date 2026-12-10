@@ -45,7 +45,8 @@
     "@fyrqo/spec": "workspace:*"
   },
   "devDependencies": {
-    "@fyrqo/compiler": "workspace:*"
+    "@fyrqo/compiler": "workspace:*",
+    "@fyrqo/openapi": "workspace:*"
   },
   "publishConfig": {
     "access": "public"

@@ -634,6 +634,28 @@ export const configSpec: Spec = {
         },
       },
     },
+    routes: {
+      type: 'object',
+      doc: 'Typed routes: `.fyrqo/types/routes.d.ts`, route id checks, `search` params.',
+      keys: {
+        types: bool(
+          'Write `.fyrqo/types/routes.d.ts` (and `.fyrqo/rust/routes.rs` with a crate).',
+          d.ROUTE_TYPES,
+        ),
+        checkIds: {
+          type: 'enum',
+          values: ['error', 'warn', false],
+          doc: "`PageProps<'/x'>`, `LayoutProps<'/x'>` or `RequestContext<'/x'>` in a route file naming another route: fail the build, warn, or `false`.",
+          default: d.ROUTE_ID_CHECK,
+        },
+        invalidSearch: {
+          type: 'enum',
+          values: ['defaults', '400'],
+          doc: "A query string that fails the route's `search` schema: drop the bad keys and apply defaults, or answer 400.",
+          default: d.INVALID_SEARCH,
+        },
+      },
+    },
     srcDir: str('Source directory.', d.SRC_DIR),
     outDir: str('Build output directory.', d.OUT_DIR),
     publicDir: str('Files copied to the output as-is.', d.PUBLIC_DIR),

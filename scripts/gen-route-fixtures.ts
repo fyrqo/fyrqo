@@ -5,6 +5,7 @@
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { href, searchString } from '../packages/router/src/href.ts'
 import {
   buildPath,
   createMatcher,
@@ -95,7 +96,27 @@ export function cases() {
     inside: createPrefixMatcher(pattern as string)(path as string),
   }))
   const files = ['/', '/about', '/blog/a'].map((path) => ({ path, file: fileFor(path) }))
-  return { patterns, matches, builds, prefixes, files }
+  // `href`: buildPath plus the query string (URLSearchParams encoding) and the fragment.
+  const searches: Record<string, unknown>[] = [
+    {},
+    { page: 2, q: 'a b' },
+    { tag: ['x', 'y z'], empty: '', skip: null },
+    { flag: true, n: 1.5, neg: -0, big: 1e21 },
+    { 'k&=': 'v?#/+%', é: 'ü 😀' },
+  ]
+  const search = searches.map((s) => ({ search: s, query: searchString(s) }))
+  const hrefs = [
+    ['/blog/[slug]', { slug: 'a b' }, { search: { page: 2 }, hash: 'top' }],
+    ['/about', {}, { hash: '#x' }],
+    ['/docs/[...path]', { path: 'a/b' }, { search: { q: 'é' } }],
+    ['/[[lang]]/pricing', {}, {}],
+  ].map(([pattern, params, options]) => ({
+    pattern,
+    params,
+    options,
+    href: href(pattern as never, params as never, options as never),
+  }))
+  return { patterns, matches, builds, prefixes, files, search, hrefs }
 }
 
 if (import.meta.main)

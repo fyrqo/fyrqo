@@ -3,7 +3,13 @@
  * one are listed with what the path tells). Both runtimes serve this exact document.
  */
 import type { RouteDef } from '@fyrqo/router'
-import { Problem, type ResponseSpec, type RouteHandler, routeSchemas } from './route.ts'
+import {
+  Problem,
+  type ResponseSpec,
+  type RouteHandler,
+  routeSchemas,
+  searchSchema,
+} from './route.ts'
 import type { JsonSchema, Schema } from './schema.ts'
 
 const isSchema = (v: unknown): v is Schema<unknown> =>
@@ -211,6 +217,9 @@ export function operationSchemas(
       const fn = r.endpoint?.[method] as Partial<RouteHandler> | undefined
       if (fn?.openapi) out[`${method} ${r.pattern}`] = routeSchemas(fn.openapi)
     }
+    // A route's `search` schema (the page's, else the endpoint's): `ctx.search` on both runtimes.
+    const search = r.page?.search ?? r.endpoint?.search
+    if (search !== undefined) out[`SEARCH ${r.pattern}`] = { query: searchSchema(search) }
   }
   return out
 }

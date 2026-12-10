@@ -1,5 +1,6 @@
 /**
- * `connect<typeof contract>('chat')`: a typed connection to a channel. Picks WebSocket, falls
+ * `connect('chat')`: a typed connection to a channel (`src/channels/chat.ts`; types from
+ * `.fyrqo/types/routes.d.ts`). `connect<typeof contract>(name)` for a channel on another server. Picks WebSocket, falls
  * back to SSE + POST, reconnects with backoff, and sends heartbeats. Works in islands, separate
  * frontends and Tauri apps (pass `baseUrl`).
  */
@@ -82,6 +83,32 @@ interface Link {
 
 const DEFAULTS = { min: 250, max: 10_000, heartbeat: 25_000, timeout: 15_000 }
 
+/** The app's channels by name (`src/channels/<name>.ts`), filled in by `fyrqo sync`. */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface Channels {}
+
+/** Names of the app's channels. */
+export type ChannelId = keyof Channels & string
+
+declare const unnamed: unique symbol
+/** No contract type given: the name must be one of the app's channels. */
+type Unnamed = typeof unnamed
+type Given<T> = [T] extends [Unnamed] ? ([Unnamed] extends [T] ? false : true) : true
+type ContractOf<N> = N extends keyof Channels
+  ? Channels[N] extends { contract: infer C }
+    ? C
+    : unknown
+  : unknown
+
+/**
+ * Connects to a channel: `connect('chat')` (typed from the app's `src/channels/chat.ts`; an
+ * unknown name is a type error), or `connect<typeof contract>(name, { baseUrl })` for a channel
+ * on another server.
+ */
+export function connect<T = Unnamed, const N extends string = string>(
+  name: N & (Given<T> extends true ? string : ChannelId),
+  options?: ConnectOptions,
+): Connection<Given<T> extends true ? T : ContractOf<N>>
 export function connect<T>(name: string, options: ConnectOptions = {}): Connection<T> {
   const origin = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
   const room = options.room ? `?room=${encodeURIComponent(options.room)}` : ''

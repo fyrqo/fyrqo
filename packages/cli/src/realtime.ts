@@ -1,5 +1,7 @@
 export type {
   ChannelContract,
+  ChannelId,
+  Channels,
   Conn,
   Connection,
   ConnectOptions,
