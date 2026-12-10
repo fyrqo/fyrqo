@@ -87,10 +87,11 @@ Two npm packages are published, `fyrqo` and `create-fyrqo`, each versioned on it
 1. `bun run release:npm`. Log in on the page it opens. If the account stages publishes, approve each version at npmjs.com → Staged Packages (or `npm stage approve`).
 2. For each package on npmjs.com → Settings → Trusted publishing → GitHub Actions: repository `fyrqo/fyrqo`, workflow `release.yml`, environment `npm`, and tick "Allow npm publish" (without it the workflow can only stage). Then set "Require two-factor authentication and disallow tokens".
 3. GitHub → repository Settings → Environments → create `npm` (optionally with a required reviewer).
+4. The crates: `cargo login` with a crates.io token (scopes publish-new and publish-update, crates `fyrqo*`), then `cargo publish --workspace` from the release commit, then `cargo logout` and revoke the token. For each crate on crates.io → Settings → Trusted Publishing → GitHub: repository `fyrqo/fyrqo`, workflow `release.yml`, environment `crates`.
 
 ### Every release after that
 
-Changesets opens a "chore: version packages" PR on `main`. Merging it runs `bun run release` in `.github/workflows/release.yml`, with no token stored anywhere.
+Changesets opens a "chore: version packages" PR on `main`. Merging it runs `bun run release` in `.github/workflows/release.yml`, then the `crates` job publishes the crates at the same version, with no token stored anywhere. Both skip versions already published, so rerunning a failed run is safe.
 
 ### The packages that moved into `fyrqo` (once)
 

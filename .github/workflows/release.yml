@@ -1,7 +1,8 @@
 # Opens a "version packages" PR from changesets; merging it publishes every package whose version
 # isn't on npm yet (scripts/publish.ts --ci). npm trusted publishing (OIDC): no npm token is stored.
 # Each package on npmjs.com → Settings → Trusted publishing → GitHub Actions: repository fyrqo/fyrqo,
-# workflow release.yml, environment npm, "Allow npm publish" ticked. See CONTRIBUTING.md → Releasing.
+# workflow release.yml, environment npm, "Allow npm publish" ticked. The crates job then publishes the Rust crates at
+# the same version (crates.io trusted publishing). See CONTRIBUTING.md → Releasing.
 name: Release
 
 on:
@@ -26,6 +27,8 @@ jobs:
   release:
     if: github.repository == 'fyrqo/fyrqo' && github.event_name == 'push'
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
     permissions:
       contents: write # version commits and tags
       pull-requests: write # the version PR
@@ -44,7 +47,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - run: bun install --frozen-lockfile
       - run: bun run lint && bun run typecheck && bun run test && bun run size
-      - uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+      - id: changesets
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           version-script: bun run version
           publish-script: bun run release
@@ -52,6 +56,37 @@ jobs:
           commit-message: "chore: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The crates follow fyrqo's version (`bun run version` moves them), so they are published when a release published
+  # packages. crates.io trusted publishing (OIDC): no token is stored. Each crate on crates.io → Settings → Trusted
+  # Publishing → GitHub: repository fyrqo/fyrqo, workflow release.yml, environment crates.
+  crates:
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # crates.io trusted publishing (OIDC)
+    environment: crates
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # Dependencies first. Versions already on crates.io are skipped, so a rerun after a failure publishes only what
+      # is missing.
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "fyrqo") | .version')
+          for crate in fyrqo-macros fyrqo fyrqo-server fyrqo-worker fyrqo-tauri; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' -A 'fyrqo-release (github.com/fyrqo/fyrqo)' "https://crates.io/api/v1/crates/$crate/$version")
+            if [ "$status" = 200 ]; then echo "skip $crate@$version (on crates.io)"; continue; fi
+            cargo publish -p "$crate" --locked
+          done
 
   moved:
     if: github.repository == 'fyrqo/fyrqo' && github.event_name == 'workflow_dispatch' && inputs.moved
