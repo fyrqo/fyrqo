@@ -170,9 +170,17 @@ test('pwa: manifest from the config, a service worker listing the build files, o
     icons,
   )
   const sw = readFileSync(join(client, 'sw.js'), 'utf8')
-  expect(sw).toContain('const PRECACHE = ["/_fyrqo/island-abc.js","/","/offline"]')
+  // Pages only: the build files they load are found at install, not the whole build.
+  expect(sw).toContain('const PRECACHE = ["/","/offline"]')
   expect(sw).toContain('const FALLBACK = "/offline"')
   expect(sw).toMatch(/const CACHE = "fyrqo-[0-9a-z]+"/)
+  // It is valid script.
+  expect(() => new Function(sw)).not.toThrow()
+  // A new build (other files) gets a new cache.
+  writeFileSync(join(client, '_fyrqo', 'island-def.js'), '')
+  writePwa(pwa, icons, client, false)
+  const cacheOf = (text: string) => /const CACHE = "([^"]+)"/.exec(text)?.[1]
+  expect(cacheOf(readFileSync(join(client, 'sw.js'), 'utf8'))).not.toBe(cacheOf(sw))
   // Dev: the manifest, but no worker.
   rmSync(join(client, 'sw.js'))
   expect(writePwa(pwa, icons, client, true)).not.toContain('<script>')

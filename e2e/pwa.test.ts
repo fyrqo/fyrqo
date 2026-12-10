@@ -119,10 +119,27 @@ test('installs the service worker without CSP errors, then opens offline', async
   await page.reload()
   expect(await page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
   expect(await page.evaluate(() => caches.keys())).toEqual([expect.stringMatching(/^fyrqo-/)])
+  // Install cached the start page and the build files it loads, not the whole build.
+  const cachedUrls = await page.evaluate(async () => {
+    const cache = await caches.open((await caches.keys())[0] ?? '')
+    return (await cache.keys()).map((r) => new URL(r.url).pathname)
+  })
+  expect(cachedUrls).toContain('/')
+  const loaded = await page.evaluate(() =>
+    performance
+      .getEntriesByType('resource')
+      .map((e) => new URL(e.name).pathname)
+      .filter((p) => p.startsWith('/_fyrqo/')),
+  )
+  for (const path of loaded) expect(cachedUrls).toContain(path)
+  const failed: string[] = []
+  page.on('requestfailed', (r) => failed.push(new URL(r.url()).pathname))
   await context.setOffline(true)
   await page.reload()
   expect(await page.textContent('h1')).toBe('Hello from Fyrqo')
   await context.setOffline(false)
+  // Offline, everything the page loads came from the cache: build files and public/ (its icon).
+  expect(failed).toEqual([])
   expect(errors.filter((e) => /Content Security Policy/i.test(e))).toEqual([])
   await context.close()
 })

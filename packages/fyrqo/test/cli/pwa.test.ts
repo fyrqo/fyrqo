@@ -1,0 +1,67 @@
+import { expect, test } from 'bun:test'
+import { serviceWorker, swLoads } from '../../src/cli/pwa.ts'
+
+test('the worker precaches what a page loads: build files named in its HTML', () => {
+  const html =
+    '<link rel="stylesheet" href="/_fyrqo/app-1.css"><link rel="modulepreload" href="/_fyrqo/i-a.js">' +
+    '<fyrqo-island data-url="/_fyrqo/i-b.js"></fyrqo-island><a href="/about">About</a>' +
+    '<img src="https://cdn.example/_fyrqo/x.png"><div style="background:url(/_fyrqo/bg.webp)"></div>'
+  expect(swLoads(html, 'html', '/docs/intro', '/_fyrqo/')).toEqual([
+    '/_fyrqo/app-1.css',
+    '/_fyrqo/i-a.js',
+    '/_fyrqo/i-b.js',
+    '/_fyrqo/bg.webp',
+  ])
+  // From public/: what the page shows (icon, image, manifest), not the pages it links to.
+  const shell =
+    '<link rel="icon" href="/favicon.svg"><link rel="manifest" href="/manifest.webmanifest">' +
+    '<img src="/images/logo.png"><a href="/blog">Blog</a><a href="/blog/feed.xml">Feed</a>'
+  expect(swLoads(shell, 'html', '/', '/_fyrqo/')).toEqual([
+    '/favicon.svg',
+    '/manifest.webmanifest',
+    '/images/logo.png',
+  ])
+})
+
+test('then what those import statically, never every lazy chunk a script names', () => {
+  const js =
+    'import{a as b}from"./c-shared.js";import"./c-side.js";export{x}from"../_fyrqo/c-re.js";' +
+    'const lazy={dialog:()=>import("./c-dialog.js"),menu:"./c-menu.js"};'
+  expect(swLoads(js, 'js', '/_fyrqo/i-a.js', '/_fyrqo/')).toEqual([
+    '/_fyrqo/c-shared.js',
+    '/_fyrqo/c-side.js',
+    '/_fyrqo/c-re.js',
+  ])
+  // Minified across lines, and an import from outside the build files.
+  expect(
+    swLoads(
+      'import {\n a\n} from "./c-m.js"\nimport "/vendor.js"',
+      'js',
+      '/_fyrqo/x.js',
+      '/_fyrqo/',
+    ),
+  ).toEqual(['/_fyrqo/c-m.js'])
+})
+
+test('and the fonts and images a stylesheet uses', () => {
+  const css =
+    '@font-face{src:url(./inter.woff2) format("woff2")}.a{background:url("/_fyrqo/bg.png")}.b{background:url(data:image/png;base64,AA)}'
+  expect(swLoads(css, 'css', '/_fyrqo/app-1.css', '/_fyrqo/')).toEqual([
+    '/_fyrqo/inter.woff2',
+    '/_fyrqo/bg.png',
+  ])
+})
+
+test('the worker embeds the same rules, falls back to the network, and survives a missing file', () => {
+  const sw = serviceWorker({ cache: 'fyrqo-1', precache: ['/'], assetsPrefix: '/_fyrqo/' })
+  expect(() => new Function(sw)).not.toThrow()
+  expect(sw).toContain('const LOADS = { html: /')
+  // A cache read that throws is a miss; a failed precache fetch is skipped, not fatal.
+  expect(sw).toContain('caches.match(request, options).catch(() => undefined)')
+  expect(sw).toContain('await fetch(path).catch(() => undefined)')
+  expect(sw).not.toContain('addAll')
+  // Files a page loads from public/ have a copy offline; the app's fetch() calls do not.
+  expect(sw).toContain(
+    "['image', 'font', 'style', 'script', 'manifest'].includes(request.destination)",
+  )
+})

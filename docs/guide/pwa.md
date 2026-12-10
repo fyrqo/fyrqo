@@ -91,8 +91,15 @@ adds `<link rel="manifest">` to every page.
 With `offline` (on by default), the build also writes a service worker, `/sw.js`, and one small script that
 registers it after the page has loaded, so it costs nothing on the way to the first paint.
 
-- **Build files** (`/_fyrqo/*`, hashed, never changing) are fetched when the app is installed, then served from the
-  cache.
+- **Build files** (`/_fyrqo/*`, hashed, never changing) are served from the cache. At install the worker fetches the
+  ones the `precache` pages load (what their HTML names, and what those import statically), not the whole build:
+  an app with a thousand lazy chunks downloads only what its start page uses. Any other build file is cached the first
+  time a page uses it.
+- **Files from `public/` a page shows** (its icon, images, fonts, the manifest) are fetched with the `precache` pages
+  that name them, then come from the network with the last copy kept for offline, like pages. The app's own `fetch()`
+  calls are left to the network.
+- **The cache never breaks the app.** A cache that cannot answer is treated as a miss and the request goes to the
+  network, and a `precache` page that fails to load is skipped instead of stopping the worker from installing.
 - **Pages** come from the network, so they are always current. The last copy of each page visited is kept, and it is
   shown when the network is not there.
 - **`precache`**: pages fetched at install, so they open offline before a first visit. Default: the start URL.
