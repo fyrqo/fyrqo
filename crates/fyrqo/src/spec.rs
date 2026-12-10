@@ -95,6 +95,12 @@ pub struct AppOptions {
     /// `images`: what `<Image>` needs at render time, in both runtimes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<ImageOptions>,
+    /// `i18n`: what both runtimes need to resolve the locale and render messages (RFC 0007).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub i18n: Option<I18nOptions>,
+    /// Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferences: Option<PreferencesOptions>,
     /// Set by `fyrqo dev`.
     #[serde(default)]
     pub dev: bool,
@@ -155,6 +161,9 @@ pub struct ClientManifest {
     /// Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loading: Option<String>,
+    /// Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it).
+    #[serde(default)]
+    pub i18n: IndexMap<String, IndexMap<String, String>>,
 }
 
 /// A channel's contract as JSON Schemas: an entry of `channels.json` (channel name → contract).
@@ -269,6 +278,141 @@ pub struct HeaderRule {
     /// Headers to remove, by name.
     #[serde(default)]
     pub remove: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct I18nCookie {
+    #[serde(default)]
+    pub name: String,
+    /// Seconds.
+    #[serde(rename = "maxAge")]
+    pub max_age: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct I18nLocale {
+    /// BCP 47 tag, as configured.
+    #[serde(default)]
+    pub code: String,
+    /// Its own name (`Español`, `العربية`), from `Intl.DisplayNames`.
+    #[serde(default)]
+    pub name: String,
+    /// Writing direction, for `<html dir>`.
+    pub dir: I18nLocaleDir,
+    /// `og:locale` form (`es_ES`).
+    #[serde(default)]
+    pub og: String,
+    pub plural: I18nPlural,
+}
+
+/// Writing direction, for `<html dir>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum I18nLocaleDir {
+    #[serde(rename = "ltr")]
+    Ltr,
+    #[serde(rename = "rtl")]
+    Rtl,
+}
+
+impl I18nLocaleDir {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            I18nLocaleDir::Ltr => "ltr",
+            I18nLocaleDir::Rtl => "rtl",
+        }
+    }
+}
+
+/// `i18n`: what both runtimes need to resolve the locale and render messages (RFC 0007).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct I18nOptions {
+    /// The language the code is written in.
+    #[serde(default)]
+    pub source: String,
+    /// Every locale, the source included, in config order.
+    #[serde(default)]
+    pub locales: Vec<I18nLocale>,
+    pub routing: I18nRouting,
+    /// `domain` routing: host → locale.
+    #[serde(default)]
+    pub domains: IndexMap<String, String>,
+    /// `query` routing: the parameter naming the locale.
+    #[serde(rename = "queryParam", default)]
+    pub query_param: String,
+    /// How a request whose URL names no locale is matched, in order.
+    #[serde(default)]
+    pub detect: Vec<I18nOptionsDetectItem>,
+    /// The cookie that keeps the reader's choice, or `false` for none.
+    pub cookie: Toggle<I18nCookie>,
+    /// Absolute origin for alternate and canonical links (`https://acme.dev`). Default: the request's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+    pub catalogs: serde_json::Value,
+    /// `head` strings (title, description, meta content) → message id.
+    #[serde(default)]
+    pub head: IndexMap<String, u32>,
+    /// `query` and `none` routing: body of the head script of prerendered pages that opens the reader's locale's file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum I18nOptionsDetectItem {
+    #[serde(rename = "url")]
+    Url,
+    #[serde(rename = "cookie")]
+    Cookie,
+    #[serde(rename = "header")]
+    Header,
+}
+
+impl I18nOptionsDetectItem {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            I18nOptionsDetectItem::Url => "url",
+            I18nOptionsDetectItem::Cookie => "cookie",
+            I18nOptionsDetectItem::Header => "header",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct I18nPlural {
+    /// The plural categories of the language, in CLDR order (`one`, `other`…): what `msgstr[i]` holds.
+    #[serde(default)]
+    pub categories: Vec<String>,
+    /// The gettext `Plural-Forms` expression of `n` (an integer) giving the index into `categories`, derived from `Intl.PluralRules`.
+    #[serde(default)]
+    pub expr: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum I18nRouting {
+    #[serde(rename = "prefix")]
+    Prefix,
+    #[serde(rename = "prefix-except-source")]
+    PrefixExceptSource,
+    #[serde(rename = "domain")]
+    Domain,
+    #[serde(rename = "query")]
+    Query,
+    #[serde(rename = "none")]
+    None,
+}
+
+impl I18nRouting {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            I18nRouting::Prefix => "prefix",
+            I18nRouting::PrefixExceptSource => "prefix-except-source",
+            I18nRouting::Domain => "domain",
+            I18nRouting::Query => "query",
+            I18nRouting::None => "none",
+        }
+    }
 }
 
 /// `images`: what `<Image>` needs at render time, in both runtimes.
@@ -394,6 +538,39 @@ pub struct Operation {
     /// The body may be missing.
     #[serde(rename = "bodyOptional", default)]
     pub body_optional: bool,
+}
+
+/// A reader preference declared with `preference()` from `fyrqo/store`.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct Preference {
+    /// Its key in the cookie.
+    #[serde(default)]
+    pub name: String,
+    /// The allowed values.
+    #[serde(default)]
+    pub values: Vec<String>,
+    #[serde(default)]
+    pub default: String,
+    /// Set on `<html>` (`data-text-size` for `textSize`).
+    #[serde(default)]
+    pub attribute: String,
+}
+
+/// Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct PreferencesOptions {
+    /// The one cookie all preferences are kept in.
+    #[serde(default)]
+    pub cookie: String,
+    /// Seconds the cookie is kept.
+    #[serde(rename = "maxAge")]
+    pub max_age: u64,
+    /// Every declared preference, in declaration order.
+    #[serde(default)]
+    pub declared: Vec<Preference>,
+    /// Body of the head script of prerendered pages that sets the attributes before the first paint.
+    #[serde(default)]
+    pub script: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]

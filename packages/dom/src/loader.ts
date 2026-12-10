@@ -3,9 +3,9 @@
  *
  * Each `<fyrqo-island>` names its client chunk (`data-c`), component export (`data-e`),
  * serialized props (`data-p`) and strategy (`data-s`): `load`, `idle`, `visible` (default) or
- * `interaction`. Intent (pointer over, focus, touch) starts loading early. The island then adopts
- * its server HTML (hydration). Events that arrive before the island is live are captured and
- * replayed on the same element afterwards.
+ * `interaction`; on a translated page, its catalog chunk (`data-l`) too. Intent (pointer over,
+ * focus, touch) starts loading early. The island then adopts its server HTML (hydration). Events
+ * that arrive before the island is live are captured and replayed on the same element afterwards.
  */
 
 import {
@@ -41,19 +41,22 @@ const idle = (fn: () => void): void => {
 function hydrate(island: HTMLElement): Promise<void> {
   let p = pending.get(island)
   if (!p) {
-    const { c, e, p: props } = island.dataset
-    p = import(c as string).then((mod: IslandModule) => {
-      const component = mod[`__fi_${e}`] as (props: unknown) => unknown
-      const parsed: Record<string, unknown> = JSON.parse(props || '{}')
-      // A client-only page (`ssr = false`) gets the page URL as a real URL, and renders.
-      const only = island.hasAttribute('data-u')
-      if (only) parsed.url = new URL(location.href)
-      disposers.set(
-        island,
-        (only ? mod.__fr : mod.__fh)(() => component(parsed), island),
-      )
-      live.add(island)
-    })
+    const { c, e, p: props, l } = island.dataset
+    // `data-l`: the island's catalog chunk for the page's locale (`fyrqo/i18n`), loaded alongside.
+    p = Promise.all([import(c as string), l && import(l)]).then(
+      ([mod]: [IslandModule, unknown]) => {
+        const component = mod[`__fi_${e}`] as (props: unknown) => unknown
+        const parsed: Record<string, unknown> = JSON.parse(props || '{}')
+        // A client-only page (`ssr = false`) gets the page URL as a real URL, and renders.
+        const only = island.hasAttribute('data-u')
+        if (only) parsed.url = new URL(location.href)
+        disposers.set(
+          island,
+          (only ? mod.__fr : mod.__fh)(() => component(parsed), island),
+        )
+        live.add(island)
+      },
+    )
     p.catch((error: unknown) => {
       // Give up on this island: keep its server HTML and stop intercepting its events.
       live.add(island)

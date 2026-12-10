@@ -22,6 +22,7 @@ import {
   SVG_ELEMENTS,
   VOID_ELEMENTS,
 } from './html.ts'
+import { type ExtractedMessage, type LocalizeOptions, localize } from './i18n.ts'
 import { findIslands } from './islands.ts'
 import { inlineHref, type RouteFileId, type RouteIdIssue, routeIdIssues } from './routes.ts'
 import { stripServerExports } from './server-exports.ts'
@@ -39,6 +40,8 @@ export interface CompileOptions {
   ssrRuntime?: string
   /** This module is a route file: check that the route ids in its types name it. */
   routeFile?: RouteFileId
+  /** `i18n` is on: extract this module's messages and compile them to lookups (RFC 0007). */
+  i18n?: LocalizeOptions
 }
 
 export interface CompileResult {
@@ -47,6 +50,8 @@ export interface CompileResult {
   islands: string[]
   /** `PageProps<'/x'>` and friends naming another route (with `routeFile`). */
   routeIdIssues?: RouteIdIssue[]
+  /** With `i18n`: the module's messages. */
+  messages?: ExtractedMessage[]
 }
 
 export class CompileError extends Error {
@@ -578,6 +583,16 @@ export function compile(input: string, filename: string, options: CompileOptions
     source = inlined
     program = parse(filename, source)
   }
+  let messages: ExtractedMessage[] | undefined
+  if (options.i18n) {
+    const localized = localize(source, filename, options.i18n)
+    messages = localized.messages
+    if (localized.code !== source) {
+      source = localized.code
+      program = parse(filename, source)
+    }
+  }
+  const extra = messages ? { ...issues, messages } : issues
   const t = new Transformer(source, options.mode)
   const s = new MagicString(source)
 
@@ -591,7 +606,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   })
 
   const islands = findIslands(program, source, page)
-  if (roots.length === 0 && islands.length === 0) return { code: source, islands: [], ...issues }
+  if (roots.length === 0 && islands.length === 0) return { code: source, islands: [], ...extra }
 
   for (const root of roots) s.overwrite(root.start, root.end, t.jsx(root as unknown as JSXRoot))
 
@@ -633,7 +648,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   if (t.delegated.size > 0) prelude += `_$delegate(${JSON.stringify([...t.delegated].sort())});\n`
   if (prelude) s.prepend(prelude)
 
-  return { code: s.toString(), islands: islands.map((i) => i.name), ...issues }
+  return { code: s.toString(), islands: islands.map((i) => i.name), ...extra }
 }
 
 export type { Expression }

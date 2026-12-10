@@ -1,15 +1,18 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
-import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT } from '@fyrqo/config/defaults'
+import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT, TYPES_DIR } from '@fyrqo/config/defaults'
 import { add } from './add.ts'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { build, channelFiles, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
+import { i18nCommand } from './i18n/command.ts'
+import { localeTypes } from './i18n/index.ts'
 import { tauriIcons } from './icons.ts'
 import { migrateTypedRoutes } from './migrate.ts'
 import { generatePreviews } from './og.ts'
-import { prerenderPages } from './prerender.ts'
+import { finishStatic, prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
 import {
   buildRust,
@@ -33,7 +36,9 @@ Commands:
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
   add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or cloudflare
-  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, adapter bindings)
+  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings)
+  i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,
+            CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries
   migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
   tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
 
@@ -88,6 +93,12 @@ export async function run(args: string[]): Promise<void> {
       if (crates.length) console.log('  .fyrqo/rust/routes.rs: for fyrqo::routes!()')
     }
     writeRustTypes(root, crates)
+    if (config.i18n) {
+      // `ctx.locale` and `Locale`: the configured locales.
+      mkdirSync(join(root, TYPES_DIR), { recursive: true })
+      writeFileSync(join(root, TYPES_DIR, 'i18n.d.ts'), localeTypes(config.i18n))
+      console.log(`  .fyrqo/types/i18n.d.ts: ${config.i18n.locales.length} locales`)
+    }
     const n = crates.reduce((a, c) => a + c.exports.length, 0)
     console.log(
       `  .fyrqo/types/rust.d.ts: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
@@ -97,6 +108,11 @@ export async function run(args: string[]): Promise<void> {
       srcDir: config.srcDir,
       log: (m) => console.log(`  ${m}`),
     })
+    return
+  }
+  if (command === 'i18n') {
+    const config = await loadConfig(root, 'dev', overrides)
+    await i18nCommand(config, args.slice(1), (m) => console.log(`  ${m}`))
     return
   }
   if (command === 'migrate') {
@@ -201,6 +217,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
         }
       : undefined
     if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
+    finishStatic(result.clientDir, join(config.outDir, 'server'), prerendered, log)
     const icon = config.icon
     await adapter.build({
       ...(native

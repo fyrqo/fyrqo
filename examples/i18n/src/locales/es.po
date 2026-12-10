@@ -1,0 +1,70 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: es\n"
+"Plural-Forms: nplurals=3; plural=n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 "
+": 2;\n"
+
+#: src/components/Counter.tsx:9
+msgid "Add one"
+msgstr "Sumar uno"
+
+#: src/components/Counter.tsx:13
+msgid "Clicked # time"
+msgid_plural "Clicked # times"
+msgstr[0] "Un clic"
+msgstr[1] "# clics"
+msgstr[2] "# clics"
+
+#: src/components/LanguagePicker.tsx:8
+msgid "Language"
+msgstr "Idioma"
+
+#: src/components/TextSize.tsx:12
+msgid "Larger text"
+msgstr "Texto más grande"
+
+#: src/routes/+layout.tsx:10
+msgid "Home"
+msgstr "Inicio"
+
+#: src/routes/+layout.tsx:11
+#: src/routes/about/+page.tsx:3
+#: src/routes/about/+page.tsx:8
+msgid "About us"
+msgstr "Quiénes somos"
+
+#: src/routes/+page.tsx:5
+#: src/routes/+page.tsx:18
+msgid "Simple pricing"
+msgstr "Precios sencillos"
+
+#: src/routes/+page.tsx:6
+msgid "Plans for teams of every size."
+msgstr "Planes para equipos de cualquier tamaño."
+
+#: src/routes/+page.tsx:19
+msgid "Start free, upgrade when your team grows to <0>{seats} seats</0>."
+msgstr ""
+"Empieza gratis y mejora cuando tu equipo llegue a <0>{seats} puestos</0>."
+
+#: src/routes/+page.tsx:22
+msgid "A quiet fjord at dawn"
+msgstr "Un fiordo tranquilo al amanecer"
+
+#: src/routes/+page.tsx:24
+msgid "Read <0>more about us</0>, or run <1/> to start."
+msgstr "Lee <0>más sobre nosotros</0> o ejecuta <1/> para empezar."
+
+#: src/routes/about/+page.tsx:10
+msgid "We build <0/> in the open."
+msgstr "Construimos <0/> en abierto."
+
+#: src/routes/about/+page.tsx:14
+msgctxt "navigation"
+msgid "Home"
+msgstr "Volver al inicio"
+
+#: src/routes/about/+page.tsx:16
+msgid "Send"
+msgstr "Enviar"

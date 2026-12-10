@@ -19,6 +19,8 @@ export interface RustAppOptions {
   bindings?: Record<string, string>
   /** The `ImageSource` of an image file (absolute path), as the TS build gives it on import. */
   image?: (file: string) => unknown
+  /** Rewrites a module's source before it is translated (`i18n`: messages to compiled lookups). */
+  transform?: (file: string, source: string) => string
 }
 
 export interface RustApp {
@@ -51,7 +53,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const load = (file: string): ModuleScan => {
     let m = modules.get(file)
     if (m) return m
-    m = scanModule(file, id(file), readFileSync(file, 'utf8'))
+    const source = readFileSync(file, 'utf8')
+    m = scanModule(file, id(file), options.transform ? options.transform(file, source) : source)
     modules.set(file, m)
     for (const imp of m.imports) {
       if (!imp.source.startsWith('.')) continue

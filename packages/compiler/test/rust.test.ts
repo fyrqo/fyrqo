@@ -486,3 +486,53 @@ export default function P() { return <p>{renderImage({ src: '/a.jpg', alt: '' })
     /renderImage/,
   )
 })
+
+test('compiled messages become fyrqo::i18n lookups, tags render inline', () => {
+  const code = emit(`import { l, m, plural, select, t, locale, locales } from '@fyrqo/i18n'
+import { For } from 'fyrqo'
+export default function P(props: { n: number; g: string }) {
+  return (
+    <div title={t(3, "Hi {who}", { who: props.g })} lang={locale()}>
+      {m(1, "Read <0>more</0> or <1/>", { n: props.n }, [(c) => <a href={l("/about")}>{c}</a>, () => <code>x</code>])}
+      {plural(props.n, { one: '# item', other: '# items' }, 2)}
+      {select(props.g, { f: 'She', other: 'They' })}
+      <For each={locales}>{(x) => <span>{x.name}</span>}</For>
+    </div>
+  )
+}`)
+  expect(code).toContain('fyrqo::i18n::t(r.i18n(), 3u32, "Hi {who}", &')
+  expect(code).toContain('fyrqo::i18n::message(r.i18n(), 1u32, "Read <0>more</0> or <1/>")')
+  expect(code).toContain('fyrqo::i18n::Token::Tag(')
+  expect(code).toContain('fyrqo::i18n::l(r.i18n(), &fyrqo::Value::str("/about")')
+  expect(code).toContain('fyrqo::i18n::plural(r.i18n(), &')
+  expect(code).toContain(', Some(2u32), None)')
+  expect(code).toContain('fyrqo::i18n::select(&')
+  expect(code).toContain('fyrqo::i18n::locale(r.i18n())')
+  expect(code).toContain('fyrqo::i18n::locales(r.i18n())')
+})
+
+test('messages need a render context: loaders use ctx.locale', () => {
+  const code = emit(`export function loader(ctx) { return { lang: ctx.locale } }
+export default function P() { return <p /> }`)
+  expect(code).toContain('ctx.to_value().get("locale")')
+  expect(() =>
+    emit(`import { t } from '@fyrqo/i18n'
+export function loader() { return { x: t(1, "Hi") } }
+export default function P() { return <p /> }`),
+  ).toThrow(/use it in components/)
+})
+
+test('a preference reads the reader value while rendering', () => {
+  const code = emit(`import { preference } from 'fyrqo/store'
+export const size = preference('textSize', { values: ['normal', 'large'], default: 'normal' })
+export default function P() { return <p data-big={size.value === 'large'}>x</p> }`)
+  expect(code).toContain('r.preference("textSize")')
+  expect(code).not.toContain('k_size')
+  fails(
+    `import { preference } from 'fyrqo/store'
+const name = 'x'
+export const size = preference(name, { values: ['a'], default: 'a' })
+export default function P() { return <p>{size.value}</p> }`,
+    /string literal/,
+  )
+})

@@ -183,6 +183,31 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.docs.staticExport.out` | `string` | `"api-docs/index.html"` | File, relative to the output directory. |
 | `deps` | `object` | — | `fyrqo add`: npm packages and their Rust equivalents. |
 | `deps.map` | `object of object` | — | npm name → `{ crate?, builtin?, note? }`, merged over the built-in map. |
+| `i18n` | `object` | — | Translation (RFC 0007): text is extracted from the code into `.po` catalogs and rendered in the request's locale. Off unless set. |
+| `i18n.source` | `string` | — | The language the code is written in (BCP 47). Required. |
+| `i18n.locales` | `string[]` | — | Every locale, the source included (BCP 47). Required. |
+| `i18n.routing` | `"prefix" \| "prefix-except-source" \| "domain" \| "query" \| "none"` | `"prefix-except-source"` | Where the locale lives in the address: `/es/pricing`, `/pricing` for the source and `/es/pricing` for others, a domain per locale, `?lang=es`, or nowhere (cookie and `Accept-Language`). |
+| `i18n.domains` | `object of string` | — | `domain` routing: host → locale (`{ "acme.es": "es" }`). |
+| `i18n.queryParam` | `string` | `"lang"` | `query` routing: the parameter naming the locale. |
+| `i18n.detect` | `"url" \| "cookie" \| "header"[]` | `["url","cookie","header"]` | How a request whose URL names no locale is matched, in order. A URL that names one always wins. |
+| `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice (set only when they pick one), or `false` for none. |
+| `i18n.authored` | `string[]` | — | Locales written by people, never machine-translated. |
+| `i18n.from` | `object of string` | — | The language each locale is translated from (`{ "pt-BR": "pt" }`). Default: `source`. |
+| `i18n.sourceByPath` | `object of string` | — | Glob → source language, for code written in another language (`{ "src/routes/(de)/**": "de" }`). |
+| `i18n.ship` | `"all" \| "approved"` | `"all"` | `approved`: machine translations (`ai`) show the fallback until a person approves them. |
+| `i18n.fallback` | `object of string` | — | Locale → the locale it falls back to (`{ "pt-BR": "pt" }`); region → language is implicit; then the source. |
+| `i18n.missing` | `"source" \| "fallback" \| "key" \| "error"` | `"source"` | What an untranslated message shows: the source, the fallback chain, `[msgid]` (dev only), or a build error. |
+| `i18n.fuzzy` | `"source" \| "show"` | `"source"` | Whether `fuzzy` translations (made for an older source text) are shown. |
+| `i18n.dir` | `string` | `"src/locales"` | Where catalogs live. |
+| `i18n.format` | `"po" \| "json"` | `"po"` | Catalog file format. |
+| `i18n.attributes` | `string[]` | — | Attributes to extract besides the built-in list. |
+| `i18n.scripts` | `string[]` | — | Globs of files whose script strings are extracted by the heuristic. |
+| `i18n.translatePaths` | `boolean` | `false` | Translated route segments (`/es/precios`). Not available yet. |
+| `i18n.switch` | `"swap" \| "reload"` | `"swap"` | `setLocale()`: swap the page in place, or load it. |
+| `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links. |
+| `preferences` | `object` | — | Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept. |
+| `preferences.cookie` | `string` | `"fyrqo-prefs"` | The one cookie every preference is kept in. |
+| `preferences.maxAge` | `number` | `31536000` | Seconds the cookie is kept. |
 | `routes` | `object` | — | Typed routes: `.fyrqo/types/routes.d.ts`, route id checks, `search` params. |
 | `routes.types` | `boolean` | `true` | Write `.fyrqo/types/routes.d.ts` (and `.fyrqo/rust/routes.rs` with a crate). |
 | `routes.checkIds` | `"error" \| "warn" \| false` | `"error"` | `PageProps<'/x'>`, `LayoutProps<'/x'>` or `RequestContext<'/x'>` in a route file naming another route: fail the build, warn, or `false`. |

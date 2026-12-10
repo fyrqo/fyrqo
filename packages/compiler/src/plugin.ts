@@ -1,6 +1,7 @@
 import { relative } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { parseSync } from 'oxc-parser'
+import type { ExtractedMessage, LocalizeOptions } from './i18n.ts'
 import { type RouteIdIssue, routeFileId, routeIdIssues } from './routes.ts'
 import { CompileError, type CompileMode, compile } from './transform.ts'
 
@@ -17,6 +18,10 @@ export interface FyrqoPluginOptions {
    * `RequestContext`, `EndpointHandler`) names another route: fail, warn, or nothing.
    */
   routes?: { dir: string; checkIds: 'error' | 'warn' | false }
+  /** `i18n`: the localize options of a file (ids from the build's catalogs), or none to leave it. */
+  i18n?: (file: string) => LocalizeOptions | undefined
+  /** Called with the messages of every compiled file (with `i18n`). */
+  onMessages?: (file: string, messages: ExtractedMessage[]) => void
 }
 
 /** Fails the build (`'error'`) or warns about route ids that name another route. */
@@ -38,11 +43,14 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
         const source = await Bun.file(args.path).text()
         const id = relative(options.root, args.path).split('\\').join('/')
         const routeFile = check ? routeFileId(check.dir, args.path) : undefined
+        const i18n = options.i18n?.(args.path)
         const result = compile(source, args.path, {
           mode: options.mode,
           id,
           ...(routeFile ? { routeFile } : {}),
+          ...(i18n ? { i18n } : {}),
         })
+        if (result.messages) options.onMessages?.(args.path, result.messages)
         report(result.routeIdIssues, check?.checkIds ?? false)
         if (result.islands.length > 0) options.onIslands?.(args.path, id, result.islands)
         return { contents: result.code, loader: args.path.endsWith('.jsx') ? 'js' : 'ts' }

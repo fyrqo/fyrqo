@@ -141,7 +141,7 @@ pub struct Next {
 
 impl Next {
     pub async fn resolve(&self, ctx: Arc<Ctx>) -> Response {
-        self.app.dispatch(ctx).await
+        self.app.run(ctx).await
     }
 }
 
@@ -192,6 +192,8 @@ struct Inner {
     regenerating: Mutex<HashMap<String, Shared<BoxFuture<'static, Option<CacheEntry>>>>>,
     /// `images` as a JS value, for `<Image>` (`fyrqo::image`).
     image_options: Arc<Value>,
+    /// `i18n`: catalogs and locale rules, read once.
+    i18n: Option<Arc<crate::i18n::I18n>>,
 }
 
 /// A Fyrqo app: a WinterTC-style fetch handler (`app.fetch(request, platform)`).
@@ -494,6 +496,7 @@ impl AppBuilder {
                 image_options: Arc::new(
                     self.options.images.as_ref().map(Value::from_serde).unwrap_or_else(crate::image::default_options),
                 ),
+                i18n: self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o))),
                 options: self.options,
                 trusted,
                 store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
@@ -607,17 +610,32 @@ fn replace_ci(s: &str, needle: &str, with: &str) -> String {
     out
 }
 
+/// What a page adds to the document for its locale and the reader's preferences.
+#[derive(Clone, Debug, Default)]
+struct PageExtras {
+    /// Attributes of `<html>`, with their leading space.
+    html: String,
+    /// Inline scripts at the top of `<head>` (prerendered pages).
+    scripts: String,
+    /// Alternate, canonical and `og:locale` tags, after the page's links.
+    seo: String,
+}
+
 fn document_start(
     o: &AppOptions,
     m: &ClientManifest,
     head: &HeadData,
     islands: &[IslandUse],
     streaming: bool,
+    extras: Option<&PageExtras>,
 ) -> String {
     let nav = o.client_navigation();
     let mut h = String::from(
         "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
     );
+    if let Some(x) = extras {
+        h.push_str(&x.scripts);
+    }
     h.push_str(&format!("<title>{}</title>", escape(head.title.as_deref().unwrap_or(""))));
     if let Some(desc) = head.description.as_deref().filter(|s| !s.is_empty()) {
         h.push_str(&tag("meta", &[("name", "description"), ("content", desc)]));
@@ -630,6 +648,9 @@ fn document_start(
     }
     for l in &head.links {
         h.push_str(&tag("link", &attrs(l)));
+    }
+    if let Some(x) = extras {
+        h.push_str(&x.seo);
     }
     let mut style =
         if o.view_transitions == Some(false) { String::new() } else { "@view-transition{navigation:auto}".into() };
@@ -659,8 +680,11 @@ fn document_start(
     }
     let mut preload: Vec<&str> = Vec::new();
     for i in islands.iter().filter(|i| i.strategy == "load") {
-        if !preload.contains(&i.url.as_str()) {
-            preload.push(&i.url);
+        // The island's catalog chunk loads with it (`fyrqo/i18n`).
+        for href in std::iter::once(&i.url).chain(i.catalog.as_ref()) {
+            if !preload.contains(&href.as_str()) {
+                preload.push(href);
+            }
         }
     }
     for href in preload {
@@ -689,11 +713,11 @@ fn document_start(
     if let Some(extra) = &o.head {
         h.push_str(extra);
     }
-    format!(
-        "<!doctype html><html lang=\"{}\"><head>{h}</head><body>{}",
-        escape(o.lang.as_deref().unwrap_or(d::LANG)),
-        if streaming { SWAP_SCRIPT } else { "" }
-    )
+    let html = match extras {
+        Some(x) => x.html.clone(),
+        None => format!(" lang=\"{}\"", escape(o.lang.as_deref().unwrap_or(d::LANG))),
+    };
+    format!("<!doctype html><html{html}><head>{h}</head><body>{}", if streaming { SWAP_SCRIPT } else { "" })
 }
 
 impl App {
@@ -734,6 +758,22 @@ impl App {
         let req_headers = parts.headers.clone();
         crate::platform::set_current(platform.clone());
         let mut ctx = Ctx::new(parts, url, body, platform);
+        // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
+        match &inner.i18n {
+            Some(i18n) => {
+                let loc = i18n.resolve(
+                    &ctx.url,
+                    crate::i18n::LocaleRequest {
+                        cookie: header_str(&req_headers, "cookie"),
+                        accept_language: header_str(&req_headers, "accept-language"),
+                        user_agent: header_str(&req_headers, "user-agent"),
+                    },
+                );
+                ctx.locale.clone_from(&loc.locale);
+                ctx.resolution = Some(Arc::new(loc));
+            }
+            None => ctx.locale = inner.options.lang.clone().unwrap_or_else(|| d::LANG.to_string()),
+        }
         ctx.store = Some(inner.store.clone());
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
@@ -754,14 +794,34 @@ impl App {
 
     /// Renders a URL to complete HTML (for prerendering / SSG), with the status.
     pub async fn render_static(&self, url: &str, platform: Arc<dyn Platform>) -> (u16, Response) {
-        let req = http::Request::builder()
-            .uri(url)
-            .header("accept", "text/html")
-            .header("x-fyrqo-prerender", "1")
-            .body(Body::Empty)
-            .unwrap_or_default();
-        let r = self.fetch(req, platform).await;
+        self.render_static_with(url, &[], platform).await
+    }
+
+    /// [`App::render_static`] with request headers (a locale's cookie or `Accept-Language`).
+    pub async fn render_static_with(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        platform: Arc<dyn Platform>,
+    ) -> (u16, Response) {
+        let mut req = http::Request::builder().uri(url).header("accept", "text/html").header("x-fyrqo-prerender", "1");
+        for (k, v) in headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let r = self.fetch(req.body(Body::Empty).unwrap_or_default(), platform).await;
         (r.status().as_u16(), r)
+    }
+
+    /// The files a prerendered page is written to: one per locale with `i18n` (RFC 0007 §6).
+    pub fn static_pages(&self, path: &str) -> Vec<crate::i18n::StaticPage> {
+        match &self.inner.i18n {
+            Some(i) => crate::i18n::static_pages(&i.options, path),
+            None => vec![crate::i18n::StaticPage {
+                url: path.to_string(),
+                file: crate::router::file_for(path, true),
+                headers: Vec::new(),
+            }],
+        }
     }
 }
 
@@ -819,11 +879,31 @@ impl Inner {
             }
             return redirect(&url.href(), 308);
         }
-        let Some(hook) = self.hooks.clone() else { return self.dispatch(ctx).await };
+        let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
         match hook(ctx.clone(), Next { app: self.clone() }).await {
             Ok(r) => r,
             Err(e) => self.from_thrown(e, &ctx, None).await,
         }
+    }
+
+    /// Routes the request; with `i18n`, redirects stay in the request's locale and pages whose
+    /// locale was detected say what it depended on (`Vary`).
+    async fn run(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
+        let mut r = self.dispatch(ctx.clone()).await;
+        let (Some(i18n), Some(loc)) = (&self.i18n, &ctx.resolution) else { return r };
+        let status = r.status().as_u16();
+        if (300..400).contains(&status)
+            && let Some(location) = header_str(r.headers(), "location").filter(|l| l.starts_with('/'))
+        {
+            let to = crate::i18n::localize_href(&i18n.options, location, &ctx.locale, &ctx.locale, &ctx.url.protocol);
+            set_header(r.headers_mut(), "location", &to);
+        }
+        if header_str(r.headers(), "content-type").is_some_and(|c| c.starts_with("text/html")) {
+            for v in &loc.vary {
+                r.headers_mut().append(header::VARY, HeaderValue::from_static(v));
+            }
+        }
+        r
     }
 
     async fn dispatch(self: &Arc<Self>, base: Arc<Ctx>) -> Response {
@@ -850,11 +930,16 @@ impl Inner {
             return with_headers(r, &Self::out_headers(&base));
         }
         let api = self.mode(&*base.platform) == "api";
-        let found = match self.matcher.find(&base.url.pathname) {
+        let loc = base.resolution.clone();
+        let found = match self.matcher.find(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str())) {
             Ok(f) => f,
             Err(_) => return self.from_thrown(crate::error(400, "Malformed URL"), &base, None).await,
         };
-        let Some((route, params)) = found.filter(|(r, _)| !api || r.endpoint.is_some()) else {
+        // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
+        let first = |p: &str| p.split('/').nth(1).map(str::to_string);
+        let unknown_locale = loc.as_ref().is_some_and(|l| l.not_found)
+            && found.as_ref().is_some_and(|(r, _)| first(&r.pattern) != first(&base.url.pathname));
+        let Some((route, params)) = found.filter(|(r, _)| !unknown_locale && (!api || r.endpoint.is_some())) else {
             return self.from_thrown(crate::not_found(), &base, None).await;
         };
         let route = route.clone();
@@ -878,6 +963,18 @@ impl Inner {
         }
         let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
         let wants_page = !api && route.page.is_some() && get && wants_html(&ctx.headers);
+        // A page at a URL without its locale: to the reader's locale's URL.
+        if wants_page
+            && let Some(loc) = &ctx.resolution
+            && let Some(to) = &loc.redirect
+        {
+            let mut r = crate::response::redirect(to, loc.status.unwrap_or(302));
+            set_header(r.headers_mut(), "cache-control", "no-store");
+            for v in &loc.vary {
+                r.headers_mut().append(header::VARY, HeaderValue::from_static(v));
+            }
+            return Ok(r);
+        }
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
             if is_form(&ctx.method, &ctx.headers) && cross_site(ctx, &self.trusted) {
                 return Ok(text("Cross-site form submission", 403));
@@ -1033,8 +1130,10 @@ impl Inner {
             head.merge(&h(&with_data(&cv, &leaf_data)));
         }
         let prerender = ctx.header("x-fyrqo-prerender") == Some("1");
-        let render =
-            Render::new(self.manifest.clone(), self.dev(), !prerender).with_image_options(self.image_options.clone());
+        let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender);
+        let render = Render::new(self.manifest.clone(), self.dev(), !prerender)
+            .with_image_options(self.image_options.clone())
+            .with_page(page, prefs);
         let outlet = self.options.client_navigation().is_some();
         let params = cv.get("params");
         let url = cv.get("url");
@@ -1059,7 +1158,7 @@ impl Inner {
             let tail = if islands.is_empty() { String::new() } else { loader_script(&self.manifest, false) };
             let doc = format!(
                 "{}{shell}{tail}</body></html>",
-                document_start(&self.options, &self.manifest, &head, &islands, false)
+                document_start(&self.options, &self.manifest, &head, &islands, false, extras.as_ref())
             );
             return Ok(html_response(doc, status, headers));
         }
@@ -1073,7 +1172,71 @@ impl Inner {
             headers,
             ctx.platform.clone(),
             deadline,
+            extras.as_ref(),
         ))
+    }
+
+    /// What a page adds to the document for its locale and the reader's preferences (`None`:
+    /// neither, and the document is what it always was), its head translated.
+    fn page_extras(
+        &self,
+        ctx: &Ctx,
+        head: &mut HeadData,
+        prerender: bool,
+    ) -> (Option<PageExtras>, Option<crate::i18n::Page>, Vec<(String, String)>) {
+        let prefs = self.options.preferences.as_ref().filter(|p| !p.declared.is_empty());
+        if self.i18n.is_none() && prefs.is_none() {
+            return (None, None, Vec::new());
+        }
+        let mut x = PageExtras::default();
+        let mut page = None;
+        if let Some(i18n) = &self.i18n {
+            let o = &i18n.options;
+            let locale = ctx.locale.as_str();
+            head.title = head.title.take().map(|t| i18n.translate_head(locale, &t));
+            head.description = head.description.take().map(|t| i18n.translate_head(locale, &t));
+            for m in &mut head.meta {
+                for (k, v) in m.iter_mut() {
+                    if k == "content" {
+                        *v = i18n.translate_head(locale, v);
+                    }
+                }
+            }
+            x.html = format!(" {}", i18n.html_lang(locale));
+            let prefixed = matches!(o.routing, crate::spec::I18nRouting::Prefix | crate::spec::I18nRouting::PrefixExceptSource);
+            let path = if prefixed { crate::i18n::split_prefix(o, &ctx.url.pathname).1 } else { ctx.url.pathname.clone() };
+            let origin = ctx.url.origin();
+            let canonical = head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"));
+            x.seo = i18n.seo_tags(
+                &crate::i18n::SeoPage {
+                    locale,
+                    path: &path,
+                    search: &ctx.url.search,
+                    origin: (!prerender).then_some(origin.as_str()),
+                    protocol: &ctx.url.protocol,
+                },
+                canonical,
+            );
+            if prerender && let Some(s) = &o.script {
+                x.scripts = format!("<script>{s}</script>");
+            }
+            page = Some(crate::i18n::Page {
+                i18n: i18n.clone(),
+                locale: locale.to_string(),
+                protocol: ctx.url.protocol.clone(),
+            });
+        } else {
+            x.html = format!(" lang=\"{}\"", escape(self.options.lang.as_deref().unwrap_or(d::LANG)));
+        }
+        let mut values = Vec::new();
+        if let Some(p) = prefs {
+            values = crate::i18n::read_preferences(p, ctx.header("cookie"));
+            x.html.push_str(&crate::i18n::preference_attrs(p, &values));
+            if prerender {
+                x.scripts = format!("<script>{}</script>{}", p.script, x.scripts);
+            }
+        }
+        (Some(x), page, values)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1088,10 +1251,11 @@ impl Inner {
         mut headers: HeaderMap,
         platform: Arc<dyn Platform>,
         deadline: f64,
+        extras: Option<&PageExtras>,
     ) -> Response {
         let first = format!(
             "{}{shell}{}",
-            document_start(&self.options, &self.manifest, head, islands, true),
+            document_start(&self.options, &self.manifest, head, islands, true, extras),
             loader_script(&self.manifest, true)
         );
         let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();
@@ -1259,7 +1423,9 @@ impl Inner {
 
     /// Serves a `revalidate` page from the cache: HIT, STALE (and refresh), or MISS.
     async fn from_cache(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, seconds: f64) -> Result<Response> {
-        let key = cache_key(&ctx.url);
+        // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
+        let key =
+            if self.i18n.is_some() { format!("{}#{}", cache_key(&ctx.url), ctx.locale) } else { cache_key(&ctx.url) };
         let page = route.page.clone().ok_or_else(crate::not_found)?;
         let swr =
             self.options.isr.as_ref().and_then(|i| i.stale_while_revalidate).unwrap_or(d::ISR_STALE_WHILE_REVALIDATE);

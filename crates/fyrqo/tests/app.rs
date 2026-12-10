@@ -394,3 +394,89 @@ fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
     assert!(fyrqo::response::null_body_status(res.status()));
     assert!(!fyrqo::response::null_body_status(fyrqo::http::StatusCode::OK));
 }
+
+/// `i18n` and preferences, as `packages/server/test/i18n.test.ts` checks the TS handler.
+fn translated() -> App {
+    let options: AppOptions = serde_json::from_value(serde_json::json!({
+        "i18n": {
+            "source": "en",
+            "locales": [
+                { "code": "en", "name": "English", "dir": "ltr", "og": "en_US", "plural": { "categories": ["one", "other"], "expr": "n == 1 ? 0 : 1" } },
+                { "code": "es", "name": "Español", "dir": "ltr", "og": "es_ES", "plural": { "categories": ["one", "many", "other"], "expr": "n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 : 2" } },
+                { "code": "ar", "name": "العربية", "dir": "rtl", "og": "ar_EG", "plural": { "categories": ["other"], "expr": "0" } }
+            ],
+            "routing": "prefix-except-source",
+            "queryParam": "lang",
+            "detect": ["url", "cookie", "header"],
+            "cookie": { "name": "fyrqo-locale", "maxAge": 60 },
+            "site": "https://acme.dev",
+            "catalogs": { "en": [null, null, null], "es": ["¡Hola, {who}!", "Inicio", ["# archivo", "# de archivos", "# archivos"]], "ar": [null, null, null] },
+            "head": { "Home": 1 }
+        },
+        "preferences": {
+            "cookie": "fyrqo-prefs",
+            "maxAge": 60,
+            "declared": [{ "name": "textSize", "values": ["normal", "large"], "default": "normal", "attribute": "data-text-size" }],
+            "script": "SET()"
+        }
+    }))
+    .unwrap();
+    let mut home = Route::new("/");
+    let mut p = PageModule::new(Arc::new(|r: fyrqo::Render, _props| {
+        Box::pin(async move {
+            let page = r.i18n();
+            let hello = fyrqo::i18n::t(page, 0, "Hello, {who}!", &Value::object([("who", Value::str("Ada"))]));
+            let files = fyrqo::i18n::plural(page, &Value::Number(3.0), &Value::object([("one", "# file".into()), ("other", "# files".into())]), Some(2), None);
+            let link = fyrqo::i18n::l(page, &Value::str("/about"), &Value::Undefined);
+            Ok(Value::html(format!(
+                "<p>{}|{}|{}|{}</p>",
+                esc(&hello),
+                esc(&files),
+                esc(&link),
+                esc(&r.preference("textSize"))
+            )))
+        })
+    }));
+    p.head = Some(Arc::new(|_v: &Value| Value::object([("title", Value::str("Home"))])));
+    home.page = Some(p);
+    let mut about = Route::new("/about");
+    about.page = Some(page(|_| "about".into()));
+    App::builder()
+        .route(home)
+        .route(about)
+        .api(Method::GET, "/api/where", |ctx| async move { Ok(json(&HashMap::from([("locale", ctx.locale.clone())]))) })
+        .options(options)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn i18n_locales_render_and_route() {
+    let a = translated();
+    let (status, _, body) = send(&a, req("GET", "/es", &[HTML, ("accept-language", "en")], ""));
+    assert_eq!(status, 200);
+    assert!(body.starts_with("<!doctype html><html lang=\"es\" dir=\"ltr\" data-text-size=\"normal\"><head>"), "{body}");
+    assert!(body.contains("<title>Inicio</title>"));
+    assert!(body.contains("<p>¡Hola, Ada!|3 archivos|/es/about|normal</p>"), "{body}");
+    assert!(body.contains("<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/\"><link rel=\"canonical\" href=\"https://acme.dev/es\"><meta property=\"og:locale\" content=\"es_ES\">"));
+    let (_, _, body) = send(&a, req("GET", "/ar", &[HTML, ("accept-language", "en"), ("cookie", "fyrqo-prefs=textSize%3Dlarge")], ""));
+    assert!(body.starts_with("<!doctype html><html lang=\"ar\" dir=\"rtl\" data-text-size=\"large\">"), "{body}");
+    assert!(body.contains("<p>Hello, Ada!|3 files|/ar/about|large</p>"), "{body}");
+
+    // `/` goes to the reader's locale (not crawlers); other unprefixed paths are the source.
+    let (status, h, _) = send(&a, req("GET", "/", &[HTML, ("accept-language", "es-AR,es;q=0.9")], ""));
+    assert_eq!((status, h["location"].to_str().unwrap()), (302, "/es"));
+    assert_eq!(h["cache-control"], "no-store");
+    let vary: Vec<&str> = h.get_all("vary").iter().map(|v| v.to_str().unwrap()).collect();
+    assert_eq!(vary, ["Cookie", "Accept-Language"]);
+    let (status, _, _) = send(&a, req("GET", "/", &[HTML, ("accept-language", "es"), ("user-agent", "Googlebot")], ""));
+    assert_eq!(status, 200);
+    let (status, _, body) = send(&a, req("GET", "/about", &[HTML, ("accept-language", "es")], ""));
+    assert_eq!((status, body.contains("<html lang=\"en\"")), (200, true));
+    let (status, h, _) = send(&a, req("GET", "/en/about?x=1", &[HTML], ""));
+    assert_eq!((status, h["location"].to_str().unwrap()), (308, "/about?x=1"));
+    assert_eq!(send(&a, req("GET", "/es-xx/about", &[HTML], "")).0, 404);
+    assert_eq!(send(&a, req("GET", "/fr", &[HTML], "")).0, 404);
+    let (_, _, body) = send(&a, req("GET", "/es/api/where", &[], ""));
+    assert_eq!(body, "{\"locale\":\"es\"}");
+}

@@ -10,6 +10,9 @@
  *   router:      the opt-in client router (navigation: 'client'); core excluded
  *   stream-swap: the inline script streamed pages start with
  *   image:       `<Image>` in an island (fyrqo/image), compiled for the browser; core and dom excluded
+ *   i18n:        the fyrqo/i18n runtime of a translated app (lookups, links, locale); core excluded
+ *   i18n-switch: what `setLocale()` loads on first use (the in-place swap); core and dom's morph excluded
+ *   preference:  `preference()` from fyrqo/store; core excluded
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,11 +27,16 @@ export const BUDGETS = {
   runtime: 3.6 * 1024,
   loader: 1 * 1024,
   store: 1.75 * 1024,
-  'store-full': 2 * 1024,
+  // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load.
+  'store-full': 2.6 * 1024,
   router: 4.25 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
+  // Only translated apps load it (RFC 0007), the app's locale list included.
+  i18n: 1.75 * 1024,
+  'i18n-switch': 1 * 1024,
+  preference: 0.75 * 1024,
 }
 
 export interface Size {
@@ -40,6 +48,23 @@ export interface Size {
 }
 
 const at = (specifier: string): string => Bun.resolveSync(specifier, import.meta.dir)
+
+/** What the build defines in a translated app (two locales). */
+const I18N_DEFINE = {
+  __FYRQO_I18N__: JSON.stringify({
+    source: 'en',
+    locales: [
+      { code: 'en', name: 'English', dir: 'ltr' },
+      { code: 'es', name: 'Español', dir: 'ltr' },
+    ],
+    routing: 'prefix-except-source',
+    domains: {},
+    queryParam: 'lang',
+    detect: ['url', 'cookie', 'header'],
+    cookie: { name: 'fyrqo-locale', maxAge: 31536000 },
+    switch: 'swap',
+  }),
+}
 
 function size(name: keyof typeof BUDGETS, bytes: Uint8Array): Size {
   return {
@@ -59,6 +84,8 @@ export async function measureSizes(): Promise<Size[]> {
     code: string,
     external: string[] = [],
     file?: string,
+    define?: Record<string, string>,
+    lazy?: RegExp,
   ): Promise<Size> => {
     // A side-effect-only module is measured as the entry itself (an import of it would be shaken).
     const entry = file ?? join(tmp, `${name}.ts`)
@@ -69,8 +96,18 @@ export async function measureSizes(): Promise<Size[]> {
       minify: true,
       format: 'esm',
       external,
+      ...(define ? { define } : {}),
       // `<Image>` is TSX: compiled as the build compiles islands.
-      plugins: [fyrqoPlugin({ mode: 'dom', root: tmp })],
+      plugins: [
+        fyrqoPlugin({ mode: 'dom', root: tmp }),
+        // Modules loaded with `import()` on first use: their own chunk, measured on their own.
+        {
+          name: 'lazy',
+          setup(b) {
+            if (lazy) b.onResolve({ filter: lazy }, (a) => ({ path: a.path, external: true }))
+          },
+        },
+      ],
     })
     if (!result.success) throw new Error(result.logs.map((l) => l.message).join('\n'))
     return size(name, new Uint8Array(await (result.outputs[0] as Blob).arrayBuffer()))
@@ -93,6 +130,26 @@ export async function measureSizes(): Promise<Size[]> {
       await measure('image', `export { Image } from ${q('@fyrqo/image')}`, [
         '@fyrqo/core',
         '@fyrqo/dom',
+      ]),
+      await measure(
+        'i18n',
+        `export { l, locale, locales, m, plural, select, setLocale, t } from ${q('@fyrqo/i18n')}`,
+        ['@fyrqo/core'],
+        undefined,
+        I18N_DEFINE,
+        /\/swap\.ts$/,
+      ),
+      await measure(
+        'i18n-switch',
+        `export { switchLocale } from ${q('@fyrqo/i18n/swap')}`,
+        ['@fyrqo/core', '@fyrqo/dom/morph'],
+        undefined,
+        I18N_DEFINE,
+        // Link rules: in the runtime already.
+        /\/link\.ts$/,
+      ),
+      await measure('preference', `export { preference } from ${q('@fyrqo/store')}`, [
+        '@fyrqo/core',
       ]),
     ]
   } finally {

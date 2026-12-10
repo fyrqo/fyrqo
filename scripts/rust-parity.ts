@@ -142,7 +142,39 @@ const basicCases: Case[] = [
   { path: '/openapi.json' },
   { path: '/docs/api' },
 ]
-const cases = basic ? basicCases : rustAppCases
+/** examples/i18n: every locale, the redirects and 404s of locale routing, preferences. */
+const translated = dir.endsWith(join('examples', 'i18n'))
+const form = {
+  ...html,
+  origin: 'http://localhost',
+  'content-type': 'application/x-www-form-urlencoded',
+}
+// Prerendered pages (`/`, `/es`, `/ar`) are files the Rust server serves as is: compared below.
+const i18nCases: Case[] = [
+  { path: '/about', headers: html },
+  { path: '/about', headers: { ...html, 'accept-language': 'es-AR,es;q=0.9' } },
+  { path: '/about?x=1', headers: { ...html, cookie: 'fyrqo-locale=ar', 'accept-language': 'es' } },
+  {
+    path: '/about',
+    headers: {
+      ...html,
+      'accept-language': 'es',
+      'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1)',
+    },
+  },
+  { path: '/es/about', headers: html },
+  { path: '/ar/about', headers: { ...html, cookie: 'fyrqo-prefs=textSize%3Dlarge' } },
+  { path: '/es/about?x=1', headers: { ...html, cookie: 'fyrqo-prefs=textSize%3Dhuge' } },
+  { path: '/en/about?x=1', headers: html },
+  { path: '/es-xx/about', headers: html },
+  { path: '/fr', headers: html },
+  { path: '/missing', headers: html },
+  { path: '/es/missing', headers: html },
+  { path: '/es/about', method: 'POST', headers: form, body: 'x=1' },
+  { path: '/api/hello' },
+  { path: '/es/api/hello' },
+]
+const cases = basic ? basicCases : translated ? i18nCases : rustAppCases
 
 /** Values that differ per render by design: timestamps, timings, build-time dates. */
 const normalize = (s: string): string =>
@@ -179,8 +211,24 @@ for (const c of cases) {
   const [a, b] = [normalize(regions(await ts.text())), normalize(regions(await rs.text()))]
   const problems: string[] = []
   if (ts.status !== rs.status) problems.push(`status ${ts.status} ≠ ${rs.status}`)
-  for (const h of ['content-type', 'location', 'cache-control', 'etag', 'allow']) {
-    const [x, y] = [ts.headers.get(h), rs.headers.get(h)]
+  for (const h of [
+    'content-type',
+    'location',
+    'cache-control',
+    'etag',
+    'allow',
+    ...(translated ? ['vary'] : []),
+  ]) {
+    // The Rust server compresses: its own `Vary: accept-encoding` is not the app's.
+    const own = (v: string | null): string | null =>
+      h === 'vary' && v !== null
+        ? v
+            .split(',')
+            .map((x) => x.trim())
+            .filter((x) => x.toLowerCase() !== 'accept-encoding')
+            .join(', ') || null
+        : v
+    const [x, y] = [own(ts.headers.get(h)), own(rs.headers.get(h))]
     if (h === 'etag' && c.path === '/news') continue
     if (x !== y) problems.push(`${h}: ${x} ≠ ${y}`)
   }
@@ -200,6 +248,24 @@ for (const c of cases) {
 console.error = logError
 
 if (basic) await basicOnly()
+if (translated) await i18nOnly()
+
+/** The pages the binary prerendered, one file per locale, match the TS render of each. */
+async function i18nOnly(): Promise<void> {
+  for (const [path, file] of [
+    ['/', 'index.html'],
+    ['/es', 'es.html'],
+    ['/ar', 'ar.html'],
+  ] as const) {
+    const written = normalize(readFileSync(join(dist, 'client', file), 'utf8'))
+    const res = await handler(
+      new Request(`http://localhost${path}`, { headers: { ...html, 'x-fyrqo-prerender': '1' } }),
+    )
+    const same = written === normalize(await res.text())
+    console.log(`${same ? '✓' : '✗'} prerendered ${file}`)
+    if (!same) failed++
+  }
+}
 async function basicOnly(): Promise<void> {
   // The page the binary prerendered matches the TS render of it.
   const file = normalize(readFileSync(join(dist, 'client', 'about.html'), 'utf8'))

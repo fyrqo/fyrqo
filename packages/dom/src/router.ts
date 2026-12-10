@@ -10,7 +10,7 @@
  * a network failure), it falls back to a normal page load.
  */
 import { NAV_PREFETCH_TTL, NAV_SHOW_AFTER } from '@fyrqo/config/defaults'
-import { morph } from './morph.ts'
+import { mergeHead, morph } from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -39,6 +39,14 @@ interface Loaded {
   type: string
   html: string
 }
+
+/** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
+interface SwapHooks {
+  prepare: (next: Document) => Promise<unknown> | undefined
+  apply: (next: Document) => void
+}
+const swapHooks = (): SwapHooks | undefined =>
+  (globalThis as Record<symbol, SwapHooks | undefined>)[Symbol.for('fyrqo.swap')]
 
 interface HistoryState {
   fyrqo?: 1
@@ -206,25 +214,6 @@ function takePrefetched(url: URL): Promise<Loaded> | undefined {
 
 /* ---------------------------------------------------------------- render */
 
-function mergeHead(next: Document): void {
-  const head = document.head
-  const wanted = new Map<string, Element>()
-  for (const el of next.head.children) wanted.set(el.outerHTML, el)
-  for (const el of [...head.children]) {
-    if (wanted.has(el.outerHTML)) wanted.delete(el.outerHTML)
-    else if (!el.hasAttribute('data-fyrqo-keep')) el.remove()
-  }
-  for (const el of wanted.values()) {
-    if (el.tagName === 'SCRIPT') {
-      const s = document.createElement('script')
-      for (const a of el.attributes) s.setAttribute(a.name, a.value)
-      s.textContent = el.textContent
-      head.append(s)
-    } else head.append(document.importNode(el, true))
-  }
-  if (document.title !== next.title) document.title = next.title
-}
-
 function swap(next: Document): void {
   // A streamed page arrives whole here: put each finished region in place of its fallback.
   for (const t of next.querySelectorAll<HTMLTemplateElement>('template[data-fq]')) {
@@ -236,7 +225,12 @@ function swap(next: Document): void {
   for (const el of document.querySelectorAll(':popover-open')) (el as HTMLElement).hidePopover()
   for (const el of document.querySelectorAll('dialog[open]')) (el as HTMLDialogElement).close()
   mergeHead(next)
-  if (next.documentElement.lang) root.lang = next.documentElement.lang
+  // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
+  for (const a of ['lang', 'dir']) {
+    const v = next.documentElement.getAttribute(a)
+    if (v) root.setAttribute(a, v)
+    else if (a === 'dir') root.removeAttribute(a)
+  }
   // The `+loading` page was a placeholder: the new content replaces it.
   if (stashed) {
     stashed.outlet.removeAttribute('data-loading')
@@ -336,6 +330,9 @@ async function go(href: string, options: GoOptions): Promise<void> {
       location.assign(loaded.url)
       return
     }
+    // Nothing changes on screen until what the new page needs is here (a locale's catalogs).
+    await swapHooks()?.prepare(next)
+    if (ctl !== controller) return
     const final = new URL(loaded.url)
     if (!final.hash) final.hash = to.hash
     // Close overlays that own history entries without stepping back (we replace their entry).
@@ -351,7 +348,10 @@ async function go(href: string, options: GoOptions): Promise<void> {
       else history.pushState(state, '', final)
     }
     current = new URL(location.href)
-    const run = (): void => swap(next)
+    const run = (): void => {
+      swap(next)
+      swapHooks()?.apply(next)
+    }
     const doc = document as Document & { startViewTransition?: (fn: () => void) => ViewTransition }
     const animate =
       config.viewTransition !== false &&

@@ -25,7 +25,7 @@ into `dist/server`, which whichever runtime serves the app reads:
 
 | File | Spec type |
 | --- | --- |
-| `options.json` | `AppOptions` (with `images`: what `<Image>` renders with) |
+| `options.json` | `AppOptions` (with `images`: what `<Image>` renders with; `i18n`: locales, rules and compiled catalogs; `preferences`) |
 | `manifest.json` | `ClientManifest` |
 | `serve.json` | `ServeOptions` |
 | `operations.json` | `Operation` per route |
@@ -33,7 +33,10 @@ into `dist/server`, which whichever runtime serves the app reads:
 
 Image imports are compiled into both: an `ImageSource` (the build's measured, hashed files) in the
 TS bundle and as a constant in the Rust crate, and `<Image>` renders the same markup in both
-(`@fyrqo/image`, `fyrqo::image`).
+(`@fyrqo/image`, `fyrqo::image`). Translated messages work the same way: the compiler rewrites
+each text into a lookup by id before either backend compiles the module, and both runtimes render
+it from the same catalogs, with locale resolution checked against shared vectors
+(`packages/spec/fixtures/i18n.json`; `@fyrqo/i18n`, `fyrqo::i18n`).
 
 Their shapes, and the realtime wire frames, are defined once in `@fyrqo/spec` (`packages/spec/defs`)
 and generated as TS types, JSON Schema and serde types, so the runtimes can't disagree on a shape.
@@ -56,6 +59,7 @@ conformance suite for Bun, Node, Deno and Rust (`bun run e2e:server`), and share
 | `@fyrqo/serve` | WinterTC fetch handlers on Bun, Node, Deno | the framework (serves any handler) |
 | `@fyrqo/openapi`, `@fyrqo/realtime`, `@fyrqo/data` | their feature, `@fyrqo/spec` types | DOM (`realtime` client aside) |
 | `@fyrqo/image` | `<Image>` markup from build-time data, core, `@fyrqo/spec` types | codecs (they are a CLI build dependency only) |
+| `@fyrqo/i18n` | compiled message lookups, locale resolution and links, core, `@fyrqo/spec` types | server internals (the handler receives `resolve` from the generated entry) |
 | crates `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` | the same behaviour in Rust, `spec.rs` types | a JS engine |
 
 The server bundle must stay web-standard so the same output runs on edge runtimes. CI builds it with `target: 'browser'` through the Cloudflare, Vercel and Deno adapters to enforce this.

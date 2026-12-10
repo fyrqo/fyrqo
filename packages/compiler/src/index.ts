@@ -1,3 +1,5 @@
+export type { ExtractedMessage, LocalizeOptions, LocalizeResult } from './i18n.ts'
+export { localize, messageKey } from './i18n.ts'
 export type { IslandSite } from './islands.ts'
 export { findIslands } from './islands.ts'
 export type { FyrqoPluginOptions } from './plugin.ts'

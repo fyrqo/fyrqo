@@ -1,0 +1,143 @@
+//! The translation vectors in `packages/spec/fixtures/i18n.json`, which the TS runtime is tested
+//! against too (`packages/i18n/test/spec.test.ts`): locale resolution, links, static files per
+//! locale, messages and plural rules.
+
+use fyrqo::Url;
+use fyrqo::i18n::{self, LocaleRequest};
+use fyrqo::spec::I18nOptions;
+use serde_json::Value as Json;
+
+fn vectors() -> Json {
+    serde_json::from_str(include_str!("../../../packages/spec/fixtures/i18n.json")).expect("fixture parses")
+}
+
+/// The vectors give what resolution reads; the rest of the options are filled in.
+fn options(v: &Json) -> I18nOptions {
+    let mut o = v.clone();
+    let map = o.as_object_mut().expect("options object");
+    if let Some(Json::Array(locales)) = map.get_mut("locales") {
+        for l in locales.iter_mut().filter_map(Json::as_object_mut) {
+            l.entry("dir").or_insert_with(|| "ltr".into());
+            l.entry("plural").or_insert_with(|| serde_json::json!({}));
+        }
+    }
+    map.entry("catalogs").or_insert_with(|| serde_json::json!({}));
+    serde_json::from_value(o).expect("options parse")
+}
+
+fn str_of<'a>(v: &'a Json, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Json::as_str)
+}
+
+#[test]
+fn resolve() {
+    for c in vectors()["resolve"].as_array().unwrap() {
+        let name = str_of(c, "name").unwrap();
+        let o = options(&c["options"]);
+        let req = &c["request"];
+        let url = Url::parse(str_of(req, "url").unwrap()).unwrap();
+        let r = i18n::resolve(
+            &o,
+            &url,
+            LocaleRequest {
+                cookie: str_of(req, "cookie"),
+                accept_language: str_of(req, "acceptLanguage"),
+                user_agent: str_of(req, "userAgent"),
+            },
+        );
+        let e = &c["expect"];
+        assert_eq!(r.locale, str_of(e, "locale").unwrap(), "{name}: locale");
+        assert_eq!(r.path, str_of(e, "path").unwrap(), "{name}: path");
+        assert_eq!(r.redirect.as_deref(), str_of(e, "redirect"), "{name}: redirect");
+        assert_eq!(r.status.map(u64::from), e.get("status").and_then(Json::as_u64), "{name}: status");
+        assert_eq!(r.not_found, e.get("notFound").and_then(Json::as_bool).unwrap_or(false), "{name}: notFound");
+        let vary: Vec<&str> =
+            e.get("vary").and_then(Json::as_array).map(|a| a.iter().filter_map(Json::as_str).collect()).unwrap_or_default();
+        assert_eq!(r.vary, vary, "{name}: vary");
+    }
+}
+
+#[test]
+fn links() {
+    for c in vectors()["links"].as_array().unwrap() {
+        let o = options(&c["options"]);
+        let got = i18n::localize_href(
+            &o,
+            str_of(c, "href").unwrap(),
+            str_of(c, "target").unwrap(),
+            str_of(c, "current").unwrap(),
+            str_of(c, "protocol").unwrap(),
+        );
+        assert_eq!(got, str_of(c, "expect").unwrap(), "{}", str_of(c, "name").unwrap());
+    }
+}
+
+#[test]
+fn static_pages() {
+    for c in vectors()["static"].as_array().unwrap() {
+        let o = options(&c["options"]);
+        let got = i18n::static_pages(&o, str_of(c, "path").unwrap());
+        let expect = c["expect"].as_array().unwrap();
+        assert_eq!(got.len(), expect.len(), "{}", str_of(c, "name").unwrap());
+        for (g, e) in got.iter().zip(expect) {
+            assert_eq!(g.url, str_of(e, "url").unwrap());
+            assert_eq!(g.file, str_of(e, "file").unwrap());
+            let headers: Vec<(String, String)> = e
+                .get("headers")
+                .and_then(Json::as_object)
+                .map(|h| h.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect())
+                .unwrap_or_default();
+            assert_eq!(g.headers, headers);
+        }
+    }
+}
+
+#[test]
+fn messages() {
+    for c in vectors()["messages"].as_array().unwrap() {
+        let name = str_of(c, "name").unwrap();
+        let message = str_of(c, "message").unwrap();
+        let slots = c.get("slots").map_or(fyrqo::Value::Undefined, |s| fyrqo::Value::from(s.clone()));
+        let got = match str_of(c, "count") {
+            // `#` is the count only in plurals: a plural with one form renders it.
+            Some(count) => {
+                let n = fyrqo::Value::Number(count.parse().unwrap());
+                let forms = fyrqo::Value::object([("other", fyrqo::Value::str(message))]);
+                i18n::plural(None, &n, &forms, None, None)
+            }
+            None => i18n::t(None, 0, message, &slots),
+        };
+        assert_eq!(got.as_str(), str_of(c, "expect"), "{name}");
+    }
+}
+
+#[test]
+fn plural_rules() {
+    for c in vectors()["plural"].as_array().unwrap() {
+        let expr = str_of(c, "expr").unwrap();
+        let ns = c["n"].as_array().unwrap();
+        let expect = c["expect"].as_array().unwrap();
+        for (n, e) in ns.iter().zip(expect) {
+            let got = i18n::eval_plural(expr, n.as_f64().unwrap());
+            assert_eq!(Some(got), e.as_f64(), "{} n={n}", str_of(c, "locale").unwrap());
+        }
+    }
+}
+
+#[test]
+fn tokens() {
+    use i18n::Token::{Open, Slot, Tag, Text};
+    assert_eq!(
+        i18n::tokens("Hi {name}, <0>more</0> <1/>", None),
+        vec![
+            Text("Hi ".into()),
+            Slot("name".into()),
+            Text(", ".into()),
+            Open,
+            Text("more".into()),
+            Tag(0, true),
+            Text(" ".into()),
+            Tag(1, false)
+        ]
+    );
+}

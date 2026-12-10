@@ -109,6 +109,14 @@
           "$ref": "#/$defs/ImageOptions",
           "description": "`images`: what `<Image>` needs at render time, in both runtimes."
         },
+        "i18n": {
+          "$ref": "#/$defs/I18nOptions",
+          "description": "`i18n`: what both runtimes need to resolve the locale and render messages (RFC 0007)."
+        },
+        "preferences": {
+          "$ref": "#/$defs/PreferencesOptions",
+          "description": "Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages."
+        },
         "dev": {
           "type": "boolean",
           "default": false,
@@ -215,6 +223,17 @@
         "loading": {
           "type": "string",
           "description": "Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON)."
+        },
+        "i18n": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "default": {},
+          "description": "Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it)."
         }
       },
       "required": ["islands", "loader"],
@@ -455,6 +474,155 @@
       "required": ["path"],
       "description": "Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself."
     },
+    "I18nCatalogs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": ["string", "array", "null"],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "x-rust": "serde_json::Value",
+      "description": "Locale → message id → its translation (`null`: render the source). A plural is an array of forms, by `plural.categories`."
+    },
+    "I18nCookie": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "maxAge": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds."
+        }
+      },
+      "required": ["name", "maxAge"]
+    },
+    "I18nLocale": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "BCP 47 tag, as configured."
+        },
+        "name": {
+          "type": "string",
+          "description": "Its own name (`Español`, `العربية`), from `Intl.DisplayNames`."
+        },
+        "dir": {
+          "type": "string",
+          "enum": ["ltr", "rtl"],
+          "description": "Writing direction, for `<html dir>`."
+        },
+        "og": {
+          "type": "string",
+          "description": "`og:locale` form (`es_ES`)."
+        },
+        "plural": {
+          "$ref": "#/$defs/I18nPlural"
+        }
+      },
+      "required": ["code", "name", "dir", "og", "plural"]
+    },
+    "I18nOptions": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "The language the code is written in."
+        },
+        "locales": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/I18nLocale"
+          },
+          "description": "Every locale, the source included, in config order."
+        },
+        "routing": {
+          "$ref": "#/$defs/I18nRouting"
+        },
+        "domains": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "`domain` routing: host → locale."
+        },
+        "queryParam": {
+          "type": "string",
+          "description": "`query` routing: the parameter naming the locale."
+        },
+        "detect": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["url", "cookie", "header"]
+          },
+          "description": "How a request whose URL names no locale is matched, in order."
+        },
+        "cookie": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/I18nCookie"
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "The cookie that keeps the reader's choice, or `false` for none."
+        },
+        "site": {
+          "type": "string",
+          "description": "Absolute origin for alternate and canonical links (`https://acme.dev`). Default: the request's."
+        },
+        "catalogs": {
+          "$ref": "#/$defs/I18nCatalogs"
+        },
+        "head": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "default": {},
+          "description": "`head` strings (title, description, meta content) → message id."
+        },
+        "script": {
+          "type": "string",
+          "description": "`query` and `none` routing: body of the head script of prerendered pages that opens the reader's locale's file."
+        }
+      },
+      "required": ["source", "locales", "routing", "queryParam", "detect", "cookie", "catalogs"],
+      "description": "`i18n`: what both runtimes need to resolve the locale and render messages (RFC 0007)."
+    },
+    "I18nPlural": {
+      "type": "object",
+      "properties": {
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The plural categories of the language, in CLDR order (`one`, `other`…): what `msgstr[i]` holds."
+        },
+        "expr": {
+          "type": "string",
+          "description": "The gettext `Plural-Forms` expression of `n` (an integer) giving the index into `categories`, derived from `Intl.PluralRules`."
+        }
+      },
+      "required": ["categories", "expr"]
+    },
+    "I18nRouting": {
+      "type": "string",
+      "enum": ["prefix", "prefix-except-source", "domain", "query", "none"]
+    },
     "ImageOptions": {
       "type": "object",
       "properties": {
@@ -672,6 +840,60 @@
         }
       },
       "description": "The input schemas of one `route()`: an entry of `operations.json` (`\"GET /api/users/[id]\"` → operation)."
+    },
+    "Preference": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Its key in the cookie."
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The allowed values."
+        },
+        "default": {
+          "type": "string"
+        },
+        "attribute": {
+          "type": "string",
+          "description": "Set on `<html>` (`data-text-size` for `textSize`)."
+        }
+      },
+      "required": ["name", "values", "default", "attribute"],
+      "description": "A reader preference declared with `preference()` from `fyrqo/store`."
+    },
+    "PreferencesOptions": {
+      "type": "object",
+      "properties": {
+        "cookie": {
+          "type": "string",
+          "description": "The one cookie all preferences are kept in."
+        },
+        "maxAge": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds the cookie is kept."
+        },
+        "declared": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Preference"
+          },
+          "default": [],
+          "description": "Every declared preference, in declaration order."
+        },
+        "script": {
+          "type": "string",
+          "description": "Body of the head script of prerendered pages that sets the attributes before the first paint."
+        }
+      },
+      "required": ["cookie", "maxAge", "script"],
+      "description": "Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages."
     },
     "Prerender": {
       "type": "string",

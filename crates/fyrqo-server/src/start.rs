@@ -113,7 +113,8 @@ pub fn serve_options(dist: &Path) -> std::io::Result<ServeOptions> {
     serde_json::from_value(v).map_err(|e| invalid("serve.json", e))
 }
 
-/// Renders `paths` to HTML files in `client_dir` (`/about` → `about.html`); returns them.
+/// Renders `paths` to HTML files in `client_dir` (`/about` → `about.html`), once per locale
+/// with `i18n` (`/es/about.html`…); returns the root-relative paths of the files written.
 pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> std::io::Result<Vec<String>> {
     let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
         env: Arc::new(HashMap::new()),
@@ -122,17 +123,24 @@ pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> s
     });
     let mut done = Vec::new();
     for path in paths {
-        let (status, res) = app.render_static(&format!("http://localhost{path}"), platform.clone()).await;
-        if status != 200 {
-            return Err(std::io::Error::other(format!("Prerendering {path} returned {status}")));
+        for page in app.static_pages(path) {
+            let url =
+                if page.url.starts_with("http") { page.url.clone() } else { format!("http://localhost{}", page.url) };
+            let (status, res) = app.render_static_with(&url, &page.headers, platform.clone()).await;
+            if status != 200 {
+                return Err(std::io::Error::other(format!("Prerendering {} returned {status}", page.url)));
+            }
+            let body = res.into_body().bytes(None).await.map_err(|e| std::io::Error::other(e.to_string()))?;
+            let file = client_dir.join(&page.file);
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(file, body)?;
+            let bare = page.url.split('?').next().unwrap_or("");
+            if page.url.starts_with('/') && page.file == fyrqo::router::file_for(bare, true) {
+                done.push(page.url);
+            }
         }
-        let body = res.into_body().bytes(None).await.map_err(|e| std::io::Error::other(e.to_string()))?;
-        let file = client_dir.join(fyrqo::router::file_for(path, true));
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(file, body)?;
-        done.push((*path).to_string());
     }
     Ok(done)
 }
@@ -148,6 +156,9 @@ pub struct RenderJob {
     /// Any status is fine (the 404 page).
     #[serde(default)]
     pub any_status: bool,
+    /// Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`).
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
 }
 
 /// Renders `jobs` to files under `out` (static site generation): complete HTML, streamed
@@ -159,12 +170,16 @@ pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io
         client: None,
     });
     for job in jobs {
-        let req = http::Request::builder()
-            .uri(format!("http://localhost{}", job.path))
+        // An absolute URL: a locale's domain (`i18n` with `domain` routing).
+        let url = if job.path.starts_with("http") { job.path.clone() } else { format!("http://localhost{}", job.path) };
+        let mut req = http::Request::builder()
+            .uri(url)
             .header("accept", if job.page { "text/html" } else { "*/*" })
-            .header("x-fyrqo-prerender", "1")
-            .body(fyrqo::Body::Empty)
-            .map_err(|e| std::io::Error::other(e.to_string()))?;
+            .header("x-fyrqo-prerender", "1");
+        for (k, v) in &job.headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let req = req.body(fyrqo::Body::Empty).map_err(|e| std::io::Error::other(e.to_string()))?;
         let res = app.fetch(req, platform.clone()).await;
         if res.status() != 200 && !job.any_status {
             return Err(std::io::Error::other(format!("Prerender {} returned {}", job.path, res.status())));

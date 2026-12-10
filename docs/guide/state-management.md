@@ -92,4 +92,6 @@ await cart.$ready
 > [!TIP]
 > Keep stores in `src/stores/`. Rather than one giant store, prefer one store per domain (cart, session, preferences). Unused stores ship no code.
 
+A setting that changes how the whole page looks (text size, density) is not store state: declare it with [`preference()`](/docs/persistence#reader-preferences-preference), and the server renders it into the first HTML, so it never flashes.
+
 Next: [Persistence & sync](/docs/persistence) saves stores to localStorage or IndexedDB and syncs them across tabs.
