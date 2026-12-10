@@ -97,6 +97,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |
+| `og` | `boolean \| object` | — | Link preview images: a PNG card for every prerendered page from its title and description, and its `og:` and `twitter:` tags. `true` for the built-in card. |
 | `pwa` | `boolean \| object` | — | Installable and offline: a web app manifest (with the `icon` set) and a service worker. `true` for the defaults. |
 | `images` | `object` | — | `fyrqo/image`: how imported images are encoded, and how `<Image>` renders. |
 | `images.widths` | `number[]` | `[640,960,1280,1920,2560]` | Widths (px) images are encoded at; never above the source width. |

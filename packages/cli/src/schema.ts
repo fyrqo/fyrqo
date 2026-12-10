@@ -301,6 +301,47 @@ export const configSpec: Spec = {
       ],
       doc: "The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own).",
     },
+    og: {
+      type: 'union',
+      of: [
+        { type: 'boolean' },
+        {
+          type: 'object',
+          keys: {
+            template: str(
+              'The card component (a default export taking `{ title, description, path, site, lang, width, height }`).',
+              d.OG_TEMPLATE,
+            ),
+            site: str(
+              "Origin the image URLs are made absolute with (`https://acme.dev`). Default: each page's canonical link.",
+            ),
+            name: str(
+              'Site name on the built-in card; also cut from the end of page titles. Default: what follows the last `|`, `–` or `—` of the title.',
+            ),
+            logo: str('Logo on the built-in card: an SVG or PNG file.'),
+            background: str('Background colour of the built-in card.'),
+            foreground: str('Text colour of the built-in card.'),
+            accent: str('Accent colour of the built-in card.'),
+            fonts: {
+              type: 'array',
+              of: {
+                type: 'object',
+                keys: {
+                  path: str('TTF, OTF or WOFF file (not WOFF2), or a package path.'),
+                  name: str('Family name the card uses.'),
+                  weight: { type: 'number', doc: 'Weight, 100 to 900.' },
+                  style: { type: 'enum', values: ['normal', 'italic'], doc: 'Style.' },
+                },
+              },
+              doc: 'Fonts the card uses. Default: Inter 400 and 700.',
+            },
+            width: { type: 'number', doc: 'Image width.', default: d.OG_WIDTH },
+            height: { type: 'number', doc: 'Image height.', default: d.OG_HEIGHT },
+          },
+        },
+      ],
+      doc: 'Link preview images: a PNG card for every prerendered page from its title and description, and its `og:` and `twitter:` tags. `true` for the built-in card.',
+    },
     pwa: {
       type: 'union',
       of: [

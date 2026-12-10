@@ -43,6 +43,42 @@ export default defineConfig({
 })
 ```
 
+## Link preview images
+
+Shared links show a large image only when the page has `og:image`. Turn on `og` and every prerendered page gets one,
+drawn at build time from its own title and description:
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({
+  og: { site: 'https://acme.dev', name: 'Acme', accent: '#ff7a1a', logo: 'static/logo.svg' },
+})
+```
+
+The build writes `/og/<path>.png` (1200 × 630) for each page and adds `og:image`, `og:title`, `og:description`,
+`og:url` and `twitter:card` (`summary_large_image`) to its HTML, leaving out any tag the page sets itself. A page with
+its own `og:image` keeps it. Images are cached in `.fyrqo/cache/og`, so a build redraws only pages whose title or
+description changed.
+
+For your own design, add `src/og.tsx`. It is an ordinary component, laid out with flexbox (the CSS subset
+[satori](https://github.com/vercel/satori) supports):
+
+```tsx
+// src/og.tsx
+export default function Card(p: { title: string; description: string; site: string }) {
+  return (
+    <div style="display:flex;flex-direction:column;justify-content:center;width:100%;height:100%;padding:80px;background:#fff">
+      <div style="display:flex;font-size:72px;font-weight:700">{p.title}</div>
+      <div style="display:flex;font-size:32px;color:#555">{p.description}</div>
+    </div>
+  )
+}
+```
+
+Its props are `title`, `description`, `path`, `site`, `lang`, `width` and `height`. Every element with more than one
+child needs `display:flex`. Fonts default to Inter 400 and 700; set `og.fonts` to TTF, OTF or WOFF files for others.
+Pages rendered per request (not prerendered) get no generated image; set `og:image` in their `head`.
+
 ## What Fyrqo adds for you
 
 - `<meta charset>` and a responsive `viewport`

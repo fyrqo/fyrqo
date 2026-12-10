@@ -19,6 +19,8 @@ interface ContextLike extends HeadersContext {
   serverEntry: string
   /** `--runtime rust`: pages are rendered by the native binary. */
   rust?: { binary: string }
+  /** `og` in the config: draws the link preview images of the pages written to `dir`. */
+  previews?: (dir: string, paths: string[]) => Promise<void>
   log: (message: string) => void
 }
 
@@ -105,6 +107,12 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
           mkdirSync(dirname(file), { recursive: true })
           writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
         }
+      // Link preview images (`og`): drawn from the pages just written.
+      if (ctx.previews)
+        await ctx.previews(
+          out,
+          jobs.filter((j) => j.isPage).map((j) => j.path),
+        )
       const count = jobs.length
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
       writeHeaders(out, ctx)
