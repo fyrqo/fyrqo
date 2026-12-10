@@ -91,7 +91,8 @@ export async function scriptHash(text: string): Promise<string> {
 /** The bodies of the inline, executable scripts in an HTML fragment (the config's `head`). */
 export function inlineScripts(html: string): string[] {
   const out: string[] = []
-  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+  // A script ends at `</script` followed by whitespace, `/` or `>`, as in the HTML parser (`</script >` too).
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script[\s/>]/gi)) {
     const attrs = m[1] ?? ''
     if (/\bsrc\s*=/i.test(attrs)) continue
     const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1]?.toLowerCase()

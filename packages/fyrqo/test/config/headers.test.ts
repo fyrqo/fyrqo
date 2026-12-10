@@ -101,6 +101,11 @@ describe('security', () => {
     const head =
       '<script>a()</script><script src="/x.js"></script><script type="application/ld+json">{}</script><script type="module">b()</script>'
     expect(inlineScripts(head)).toEqual(['a()', 'b()'])
+    // An end tag with a space or in capitals ends the script, as in the browser.
+    expect(inlineScripts('<script>a()</script ><p>x</p><SCRIPT>b()</SCRIPT\n>')).toEqual([
+      'a()',
+      'b()',
+    ])
     // echo -n 'a()' | openssl dgst -sha256 -binary | base64
     expect(await scriptHash('a()')).toBe(`'sha256-${await b64('a()')}'`)
   })
