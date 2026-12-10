@@ -118,9 +118,54 @@ function files(dir: string, base: string): string[] {
 }
 
 /**
- * The service worker. Build files (hashed, never changing) are fetched when the app is installed
- * and then served from the cache; pages come from the network, with the last copy (or the
- * fallback page) when offline. Each build has its own cache; older ones go when it activates.
+ * What a file surely loads, as the service worker reads it at install (embedded in it, tested here): root paths named
+ * in HTML, static `import`/`export … from` in JS (not `import()` or plain strings: a chunk may list every lazy chunk of
+ * the app), `url()` in CSS.
+ */
+export const SW_LOADS = {
+  html: /["'(](\/[^"'()\s]+)["')]/g,
+  js: /\b(?:import|export)\s*(?:[^"';()]*?\bfrom\s*)?["']([^"']+\.js)["']/g,
+  css: /url\(\s*["']?([^"')]+)/g,
+} as const
+
+/**
+ * Files from `public/` a page may name, precached with it: icons, images, fonts, the manifest. A link to another page
+ * has no such extension, so pages are never precached by being linked.
+ */
+export const SW_STATIC_FILE = /\.(?:svg|png|ico|webp|avif|jpe?g|gif|woff2?|webmanifest)$/i
+
+/**
+ * The paths `text` (a page, script or stylesheet at `from`) surely loads: build files under `assetsPrefix`, and from a
+ * page also the static files it names (`SW_STATIC_FILE`).
+ */
+export function swLoads(
+  text: string,
+  kind: keyof typeof SW_LOADS,
+  from: string,
+  assetsPrefix: string,
+): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(SW_LOADS[kind])) {
+    const ref = m[1]
+    if (!ref) continue
+    const url = new URL(ref, new URL(from, 'http://x'))
+    if (url.origin !== 'http://x') continue
+    if (
+      url.pathname.startsWith(assetsPrefix) ||
+      (kind === 'html' && SW_STATIC_FILE.test(url.pathname))
+    )
+      out.push(url.pathname)
+  }
+  return out
+}
+
+/**
+ * The service worker. At install it fetches the precache pages and the build files they load: those their HTML names,
+ * then what those import statically (CSS `url()` too), never the whole build, which can be thousands of lazy chunks.
+ * Build files (hashed, never changing) are then served from the cache, and cached on first use; pages come from the
+ * network, with the last copy (or the fallback page) when offline. A cache that fails to answer falls back to the
+ * network: the worker never fails a request the server can serve. Each build has its own cache; older ones go when
+ * it activates.
  */
 export function serviceWorker(o: {
   cache: string
@@ -135,10 +180,46 @@ const PRECACHE = ${JSON.stringify(o.precache)}
 const FALLBACK = ${JSON.stringify(o.fallback ?? null)}
 const ASSETS = ${JSON.stringify(o.assetsPrefix)}
 
+// What a file loads for sure: build files named in HTML, static imports in JS (not import() or strings: a chunk may
+// list every lazy chunk of the app), url() in CSS.
+const LOADS = { html: ${SW_LOADS.html}, js: ${SW_LOADS.js}, css: ${SW_LOADS.css} }
+
+const STATIC_FILE = ${SW_STATIC_FILE}
+
+const loads = (text, kind, from) => {
+  const out = []
+  for (const m of text.matchAll(LOADS[kind])) {
+    const url = new URL(m[1], new URL(from, self.location.origin))
+    if (url.origin !== self.location.origin) continue
+    if (url.pathname.startsWith(ASSETS) || (kind === 'html' && STATIC_FILE.test(url.pathname))) out.push(url.pathname)
+  }
+  return out
+}
+
+const put = (cache, request, response) => cache.put(request, response).catch(() => undefined)
+
+async function precache() {
+  const cache = await caches.open(CACHE)
+  const seen = new Set()
+  let wave = PRECACHE
+  while (wave.length) {
+    const next = []
+    await Promise.all(
+      wave.filter((p) => !seen.has(p) && seen.add(p)).map(async (path) => {
+        // One missing file must not leave the whole app without its worker.
+        const response = await fetch(path).catch(() => undefined)
+        if (!response || !response.ok) return
+        const kind = STATIC_FILE.test(path) ? '' : !path.startsWith(ASSETS) ? 'html' : path.endsWith('.js') ? 'js' : path.endsWith('.css') ? 'css' : ''
+        if (kind) next.push(...loads(await response.clone().text(), kind, path))
+        await put(cache, path, response)
+      }),
+    )
+    wave = next
+  }
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting()),
-  )
+  event.waitUntil(precache().then(() => self.skipWaiting()))
 })
 
 self.addEventListener('activate', (event) => {
@@ -155,10 +236,13 @@ self.addEventListener('activate', (event) => {
 const keep = (request, response) => {
   if (response.ok && response.type === 'basic' && !/no-store/i.test(response.headers.get('cache-control') || '')) {
     const copy = response.clone()
-    caches.open(CACHE).then((cache) => cache.put(request, copy))
+    caches.open(CACHE).then((cache) => put(cache, request, copy), () => undefined)
   }
   return response
 }
+
+// A cache that cannot answer (storage error, eviction) is a miss, never a failed request.
+const cached = (request, options) => caches.match(request, options).catch(() => undefined)
 
 self.addEventListener('fetch', (event) => {
   const request = event.request
@@ -166,18 +250,21 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
   if (url.pathname.startsWith(ASSETS)) {
-    event.respondWith(caches.match(request).then((hit) => hit || fetch(request).then((r) => keep(request, r))))
+    event.respondWith(cached(request).then((hit) => hit || fetch(request).then((r) => keep(request, r))))
     return
   }
   const page = request.mode === 'navigate' || (request.headers.get('accept') || '').includes('text/html')
-  if (!page) return
+  // What a page loads from public/ (its icon, images, fonts, the manifest): current from the network, the last copy
+  // offline. fetch() calls (destination '') are the app's data and stay with the network.
+  const file = ['image', 'font', 'style', 'script', 'manifest'].includes(request.destination)
+  if (!page && !file) return
   event.respondWith(
     fetch(request)
       .then((r) => keep(request, r))
       .catch(() =>
-        caches
-          .match(request, { ignoreVary: true })
-          .then((hit) => hit || (FALLBACK && caches.match(FALLBACK)) || Response.error()),
+        cached(request, { ignoreVary: true })
+          .then((hit) => hit || (page && FALLBACK && cached(FALLBACK)))
+          .then((hit) => hit || Response.error()),
       ),
   )
 })
@@ -217,12 +304,12 @@ export function writePwa(
     ).filter((f) => !f.endsWith('.map'))
     const precache = [
       ...new Set([
-        ...assets,
         ...pwa.offline.precache,
         ...(pwa.offline.fallback ? [pwa.offline.fallback] : []),
       ]),
     ]
-    const cache = `${SERVICE_WORKER_CACHE}${Bun.hash(JSON.stringify([precache, pwa.offline.fallback])).toString(36)}`
+    // The build's files name its cache: a new build gets a new one, and the old one goes when it activates.
+    const cache = `${SERVICE_WORKER_CACHE}${Bun.hash(JSON.stringify([assets, precache, pwa.offline.fallback])).toString(36)}`
     writeFileSync(
       join(clientDir, pwa.offline.path.replace(/^\//, '')),
       serviceWorker({
