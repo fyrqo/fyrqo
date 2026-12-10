@@ -1,0 +1,145 @@
+import './setup.ts'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { ISLAND_IDLE_TIMEOUT } from '#config/defaults'
+
+/*
+ * The island loader on a machine that is never idle: `requestIdleCallback` never calls back, and
+ * IntersectionObserver reports only what a test tells it to.
+ */
+
+interface Entry {
+  target: Element
+  isIntersecting: boolean
+}
+
+let observe: ((entries: Entry[]) => void) | undefined
+const observed = new Set<Element>()
+const mounted: { el: Element; how: string }[] = []
+
+const dir = join(import.meta.dir, '.compiled')
+const chunk = join(dir, 'loader-island.ts')
+const w = window as unknown as Record<string, unknown>
+const saved = { ric: w.requestIdleCallback, io: w.IntersectionObserver }
+afterAll(() => {
+  // Other test files share this window (the router waits for idle callbacks).
+  for (const [key, value] of [
+    ['requestIdleCallback', saved.ric],
+    ['IntersectionObserver', saved.io],
+  ] as const) {
+    if (value === undefined) delete w[key]
+    else w[key] = value
+  }
+  rmSync(dir, { recursive: true, force: true })
+})
+
+beforeAll(async () => {
+  w.requestIdleCallback = () => 0
+  w.IntersectionObserver = class {
+    constructor(cb: (entries: Entry[]) => void) {
+      observe = cb
+    }
+    observe(el: Element): void {
+      observed.add(el)
+    }
+    unobserve(el: Element): void {
+      observed.delete(el)
+    }
+  }
+  ;(globalThis as Record<string, unknown>).__mounted = mounted
+  await Bun.write(
+    chunk,
+    `const mount = (how) => (fn, el) => { fn(); globalThis.__mounted.push({ el, how }); return () => {} }
+export const __fi_Chrome = () => null
+export const __fh = mount('hydrate')
+export const __fr = mount('render')
+`,
+  )
+  await import('../../src/dom/loader.ts')
+})
+
+/** Connects an island and returns it with the timers its connection scheduled. */
+function connect(html: string): { island: HTMLElement; timers: { run: () => void; ms: number }[] } {
+  const timers: { run: () => void; ms: number }[] = []
+  const real = globalThis.setTimeout
+  globalThis.setTimeout = ((run: () => void, ms: number) => {
+    timers.push({ run, ms })
+    return 0
+  }) as unknown as typeof setTimeout
+  const host = document.createElement('div')
+  try {
+    host.innerHTML = `<fyrqo-island data-c="${chunk}" data-e="Chrome" data-p="{}"${html}</fyrqo-island>`
+    document.body.append(host)
+  } finally {
+    globalThis.setTimeout = real
+  }
+  return { island: host.firstElementChild as HTMLElement, timers }
+}
+
+const settle = (): Promise<void> => Bun.sleep(20)
+const isMounted = (el: Element): string | undefined => mounted.find((m) => m.el === el)?.how
+
+test('an empty island hydrates within the idle timeout, even if the browser is never idle', async () => {
+  const { island, timers } = connect('>')
+  expect(timers.map((t) => t.ms)).toEqual([ISLAND_IDLE_TIMEOUT])
+  await settle()
+  expect(isMounted(island)).toBeUndefined()
+  for (const t of timers) t.run()
+  await settle()
+  expect(isMounted(island)).toBe('hydrate')
+})
+
+test('a visible island whose content has no box (hidden until defined) still hydrates', async () => {
+  const { island } = connect('><pm-drawer></pm-drawer>')
+  const drawer = island.firstElementChild as Element
+  expect(observed.has(drawer)).toBe(true)
+  drawer.getClientRects = () => [] as unknown as DOMRectList
+  const real = globalThis.setTimeout
+  const timers: (() => void)[] = []
+  globalThis.setTimeout = ((run: () => void) => {
+    timers.push(run)
+    return 0
+  }) as unknown as typeof setTimeout
+  try {
+    observe?.([{ target: drawer, isIntersecting: false }])
+  } finally {
+    globalThis.setTimeout = real
+  }
+  expect(timers).toHaveLength(1)
+  for (const run of timers) run()
+  await settle()
+  expect(isMounted(island)).toBe('hydrate')
+})
+
+test('a visible island below the fold waits until it is near the viewport', async () => {
+  const { island } = connect('><nav>menu</nav>')
+  const nav = island.firstElementChild as Element
+  nav.getClientRects = () => [{ width: 100, height: 20 }] as unknown as DOMRectList
+  observe?.([{ target: nav, isIntersecting: false }])
+  await settle()
+  expect(isMounted(island)).toBeUndefined()
+  // Scrolled near: hydrates when idle, within the timeout at the latest.
+  const real = globalThis.setTimeout
+  const timers: (() => void)[] = []
+  globalThis.setTimeout = ((run: () => void) => {
+    timers.push(run)
+    return 0
+  }) as unknown as typeof setTimeout
+  try {
+    observe?.([{ target: nav, isIntersecting: true }])
+  } finally {
+    globalThis.setTimeout = real
+  }
+  for (const run of timers) run()
+  await settle()
+  expect(isMounted(island)).toBe('hydrate')
+})
+
+test('islands hydrate; a client-only page renders', async () => {
+  const loaded = connect(' data-s="load">')
+  const only = connect(' data-s="load" data-u>')
+  await settle()
+  expect(isMounted(loaded.island)).toBe('hydrate')
+  expect(isMounted(only.island)).toBe('render')
+})

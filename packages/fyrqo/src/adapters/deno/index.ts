@@ -1,0 +1,47 @@
+import { cpSync } from 'node:fs'
+import { join } from 'node:path'
+import { type AdapterContext, bundle } from '#adapters/utils'
+
+export interface DenoAdapterOptions {
+  /** Output directory relative to `outDir`. Default `deno`. */
+  dir?: string
+}
+
+const SERVER = `import { fileURLToPath } from 'node:url'
+import { serveDeno } from __SERVE_DENO__
+import { handler, serveOptions } from __SERVER_ENTRY__
+
+const dir = fileURLToPath(new URL('./client', import.meta.url))
+const server = serveDeno(handler, { ...serveOptions, static: { ...serveOptions.static, dir } }, Deno.args)
+console.log('fyrqo listening on ' + server.url)
+`
+
+/** Builds `dist/deno/server.js`. Run with `deno run --allow-net --allow-read --allow-env --allow-sys dist/deno/server.js`. */
+export function denoAdapter(options: DenoAdapterOptions = {}): {
+  name: string
+  serverTarget: 'node'
+  build: (ctx: AdapterContext) => Promise<void>
+} {
+  return {
+    name: '@fyrqo/adapter-deno',
+    serverTarget: 'node',
+    async build(ctx) {
+      const out = join(ctx.outDir, options.dir ?? 'deno')
+      // Deno runs `node:` built-ins natively, so the server is bundled for the node target.
+      await bundle(
+        ctx,
+        SERVER.replace(
+          '__SERVE_DENO__',
+          JSON.stringify(Bun.resolveSync('#serve/deno', import.meta.dir)),
+        ),
+        out,
+        'server.js',
+        'node',
+      )
+      cpSync(ctx.clientDir, join(out, 'client'), { recursive: true })
+      ctx.log(
+        `deno server: ${join(out, 'server.js')}  (run: deno run -A ${join(out, 'server.js')})`,
+      )
+    },
+  }
+}

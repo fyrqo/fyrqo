@@ -1,7 +1,7 @@
 /** Regenerates the options table in the config docs from the config schema. `--check` fails if stale. */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { withOptions } from '../packages/cli/src/config-docs.ts'
+import { withOptions } from '../packages/fyrqo/src/cli/config-docs.ts'
 
 const file = join(import.meta.dir, '..', 'docs', 'guide', 'config.md')
 const before = readFileSync(file, 'utf8')

@@ -1,0 +1,67 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`cloudflare.d.ts for every binding kind (snapshot) 1`] = `
+"// Written by fyrqo sync from wrangler.jsonc (wrangler types). Do not edit.
+import type {
+  Ai,
+  AnalyticsEngineDataset,
+  BrowserRun,
+  D1Database,
+  DurableObjectNamespace,
+  ExecutionContext,
+  Fetcher,
+  Hyperdrive,
+  ImagesBinding,
+  IncomingRequestCfProperties,
+  KVNamespace,
+  Queue,
+  R2Bucket,
+  SendEmail,
+  VectorizeIndex,
+  WorkerVersionMetadata,
+  Workflow,
+} from '@cloudflare/workers-types/index.ts'
+
+/** The bindings of wrangler.jsonc: KV, D1, R2, queues, services, vars, secrets… */
+interface CloudflareEnv {
+  KV: KVNamespace;
+  FILES: R2Bucket;
+  DB: D1Database;
+  VECTORS: VectorizeIndex;
+  PG: Hyperdrive;
+  MAIL: SendEmail;
+  EVENTS: AnalyticsEngineDataset;
+  JOBS: Queue;
+  BROWSER: BrowserRun;
+  AI: Ai;
+  IMAGES: ImagesBinding;
+  VERSION: WorkerVersionMetadata;
+  FYRQO_MODE: "app";
+  RETRIES: 3;
+  FEATURES: {"beta":true};
+  API_KEY: string;
+  ROOMS: DurableObjectNamespace /* Room from rooms */;
+  AUTH: Fetcher /* auth */;
+  IMPORT: Workflow /* Import from jobs */;
+}
+
+declare global {
+  /** Workers' \`Env\`, for src/worker.ts and \`import { env } from 'cloudflare:workers'\`. */
+  interface Env extends CloudflareEnv {}
+  namespace Cloudflare {
+    interface Env extends CloudflareEnv {}
+  }
+}
+
+declare module 'fyrqo/router' {
+  interface Platform {
+    /** Bindings from wrangler.jsonc. */
+    env: CloudflareEnv
+    /** \`waitUntil\` for work after the response. */
+    ctx: ExecutionContext
+    /** Request metadata from Cloudflare (country, colo, TLS…). */
+    cf: IncomingRequestCfProperties
+  }
+}
+"
+`;

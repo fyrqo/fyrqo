@@ -1,0 +1,930 @@
+import type { Spec } from '#config'
+import * as d from '#config/defaults'
+
+const str = (doc: string, def?: unknown): Spec => ({ type: 'string', doc, default: def })
+const num = (doc: string, def?: unknown): Spec => ({ type: 'number', doc, default: def })
+const bool = (doc: string, def?: unknown): Spec => ({ type: 'boolean', doc, default: def })
+
+const cors: Spec = {
+  type: 'object',
+  doc: 'Cross-origin access for browsers on other origins (api mode with a separate frontend). Off unless set.',
+  keys: {
+    origins: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials).',
+    },
+    credentials: bool('Allow cookies and auth headers.', false),
+    methods: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Allowed methods.',
+      default: d.CORS_METHODS,
+    },
+    headers: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Allowed request headers. Default: whatever the preflight asks for.',
+    },
+    exposeHeaders: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Response headers scripts may read.',
+    },
+    maxAge: num('Seconds browsers may cache a preflight.', d.CORS_MAX_AGE),
+  },
+}
+
+const navigation: Spec = {
+  type: 'union',
+  doc: '`document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state.',
+  default: 'document',
+  of: [
+    { type: 'enum', values: ['document', 'client'] },
+    {
+      type: 'object',
+      keys: {
+        mode: { type: 'enum', values: ['client'] },
+        prefetch: {
+          type: 'enum',
+          values: ['hover', 'viewport', 'none'],
+          doc: 'When to fetch pages ahead.',
+          default: d.NAV_PREFETCH,
+        },
+        viewTransition: bool('Animate page swaps.', d.NAV_VIEW_TRANSITION),
+        showAfter: num('Milliseconds before `<html data-nav>` is set.', d.NAV_SHOW_AFTER),
+        prefetchTtl: num('Milliseconds a prefetched page stays fresh.', d.NAV_PREFETCH_TTL),
+      },
+    },
+  ],
+}
+
+export const appSpec: Spec = {
+  type: 'object',
+  doc: 'Document and request handling options.',
+  keys: {
+    lang: str('`<html lang>`.', d.LANG),
+    prerender: {
+      type: 'enum',
+      values: ['conservative', 'moderate', 'eager', false],
+      doc: 'Speculation Rules eagerness, or `false`.',
+      default: d.SPECULATION_EAGERNESS,
+    },
+    viewTransitions: bool('Cross-document View Transitions.', d.VIEW_TRANSITIONS),
+    head: str('Extra HTML appended to every `<head>`.'),
+    navigation,
+    renderTimeout: num('Milliseconds a page may wait for its data.', d.RENDER_TIMEOUT),
+    trustedOrigins: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Other origins allowed to submit forms here.',
+    },
+    cache: { type: 'any', doc: 'Where ISR pages are cached (`CacheStore`). Default: in memory.' },
+    isr: {
+      type: 'object',
+      doc: 'Incremental static regeneration.',
+      keys: {
+        maxEntries: num('Pages kept by the default in-memory cache.', d.ISR_MAX_ENTRIES),
+        staleWhileRevalidate: num(
+          'Seconds a stale page may be served while it regenerates.',
+          d.ISR_STALE_WHILE_REVALIDATE,
+        ),
+        store: {
+          type: 'object',
+          doc: 'Where cached pages live. Default: in memory, per instance.',
+          keys: {
+            driver: {
+              type: 'enum',
+              values: ['memory', 'cloudflare-kv'],
+              doc: '`cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent).',
+              default: 'memory',
+            },
+            binding: str('Workers KV binding name (`cloudflare-kv`).'),
+          },
+        },
+      },
+    },
+  },
+}
+
+const perStage = (of: Spec, doc: string, def?: unknown): Spec => ({
+  type: 'env',
+  of,
+  doc,
+  default: def,
+})
+
+export const serverSpec: Spec = {
+  type: 'object',
+  doc: 'The production server. Flags (`--port`, `--host`, `--mode`) and `PORT` / `HOST` override it.',
+  keys: {
+    port: num('Port.', d.SERVER_PORT),
+    host: str('Interface.', d.SERVER_HOST),
+    static: {
+      type: 'object',
+      doc: "Static files (the build's client folder).",
+      keys: {
+        immutablePrefix: str('URL prefix of hashed assets.', d.ASSETS_PREFIX),
+        immutableCacheControl: str('`cache-control` for hashed assets.', d.CACHE_IMMUTABLE),
+        cacheControl: str('`cache-control` for other files.', d.CACHE_REVALIDATE),
+        htmlExtension: bool('Serve `/about` from `about.html`.', true),
+        index: {
+          type: 'union',
+          of: [{ type: 'string' }, { type: 'enum', values: [false] }],
+          doc: 'File for `/`.',
+          default: d.INDEX_FILE,
+        },
+        ranges: bool('Answer `Range` requests.', true),
+        dotfiles: bool('Serve dotfiles.', false),
+        types: { type: 'record', of: { type: 'string' }, doc: 'Media types by extension.' },
+      },
+    },
+    compression: {
+      type: 'union',
+      doc: 'Compression of text responses.',
+      of: [
+        { type: 'enum', values: [false] },
+        {
+          type: 'object',
+          keys: {
+            enabled: bool('Compress.', true),
+            encodings: {
+              type: 'array',
+              of: { type: 'enum', values: ['br', 'gzip'] },
+              doc: 'Preference order.',
+              default: d.COMPRESS_ENCODINGS,
+            },
+            minBytes: num('Smaller bodies are sent as is.', d.COMPRESS_MIN_BYTES),
+            types: {
+              type: 'any',
+              doc: 'Media types to compress: a RegExp or its source string.',
+              default: d.COMPRESSIBLE,
+            },
+            brotliQuality: {
+              type: 'object',
+              keys: {
+                dynamic: num('', d.BROTLI_QUALITY),
+                static: num('', d.BROTLI_QUALITY_STATIC),
+              },
+            },
+            gzipLevel: {
+              type: 'object',
+              keys: { dynamic: num('', d.GZIP_LEVEL), static: num('', d.GZIP_LEVEL_STATIC) },
+            },
+            cacheEntries: num('Hashed assets kept compressed in memory.', d.COMPRESS_CACHE_ENTRIES),
+          },
+        },
+      ],
+    },
+    limits: {
+      type: 'object',
+      doc: 'Request limits.',
+      keys: {
+        bodyBytes: num('Largest request body (413 above).', d.BODY_LIMIT),
+        headersTimeout: num('Milliseconds to receive the headers.', d.HEADERS_TIMEOUT),
+        requestTimeout: num('Milliseconds to receive the whole request.', d.REQUEST_TIMEOUT),
+        keepAliveTimeout: num('Seconds an idle connection stays open.', d.KEEP_ALIVE_TIMEOUT),
+      },
+    },
+    trustProxy: {
+      type: 'union',
+      of: [{ type: 'boolean' }, { type: 'number' }],
+      doc: 'Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies.',
+      default: false,
+    },
+    requestId: {
+      type: 'union',
+      of: [
+        { type: 'boolean' },
+        { type: 'object', keys: { header: str('Header name.', d.REQUEST_ID_HEADER) } },
+      ],
+      doc: 'Request ids. Off by default.',
+      default: false,
+    },
+    health: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        { type: 'object', keys: { path: str('Path.', d.HEALTH_PATH) } },
+      ],
+      doc: 'Health endpoint. Off by default.',
+      default: false,
+    },
+    logs: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        { type: 'object', keys: { format: { type: 'enum', values: ['json', 'text'] } } },
+      ],
+      doc: 'Access logs. Off by default.',
+      default: false,
+    },
+    shutdown: {
+      type: 'object',
+      doc: 'Graceful shutdown.',
+      keys: {
+        signals: {
+          type: 'union',
+          of: [
+            { type: 'array', of: { type: 'string' } },
+            { type: 'enum', values: [false] },
+          ],
+          doc: 'Signals that stop the server.',
+          default: d.SHUTDOWN_SIGNALS,
+        },
+        timeout: num('Milliseconds in-flight requests get to finish.', d.SHUTDOWN_TIMEOUT),
+      },
+    },
+  },
+}
+
+export const configSpec: Spec = {
+  type: 'object',
+  keys: {
+    adapter: { type: 'any', doc: 'Deployment adapter. Default: `fyrqo/adapters/bun`.' },
+    backend: {
+      type: 'object',
+      doc: 'Which runtime serves the app, and what it serves.',
+      keys: {
+        runtime: {
+          type: 'enum',
+          values: ['ts', 'rust'],
+          doc: 'Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it.',
+          default: d.RUNTIME,
+        },
+        mode: {
+          type: 'env',
+          of: { type: 'enum', values: ['app', 'api'] },
+          doc: '`app`: pages, frontend and API. `api`: API only. `--mode` or `FYRQO_MODE` override it at deploy time.',
+          default: d.MODE,
+        },
+        crate: str("Rust runtime: the app's server crate directory.", d.RUST_CRATE),
+        cors: {
+          type: 'union',
+          of: [cors, { type: 'enum', values: [false] }],
+          doc: 'Cross-origin access for browsers on other origins. Off unless set.',
+        },
+      },
+    },
+    app: appSpec,
+    server: serverSpec,
+    headers: {
+      type: 'record',
+      of: {
+        type: 'record',
+        of: { type: 'union', of: [{ type: 'string' }, { type: 'enum', values: [null] }] },
+      },
+      doc: "Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes.",
+    },
+    icon: {
+      type: 'union',
+      of: [
+        { type: 'string' },
+        {
+          type: 'object',
+          keys: {
+            src: str('The source image: an SVG, or a PNG of at least 512×512.'),
+            background: str(
+              'Hex color behind the icon where it must be opaque (Apple touch, maskable and iOS icons).',
+              d.ICON_BACKGROUND,
+            ),
+            maskablePadding: num(
+              'Space around a maskable icon, per side, as a share of its size (keeps it in the safe zone).',
+              d.MASKABLE_PADDING,
+            ),
+            appleTouchPadding: num(
+              'Space around the Apple touch icon, per side, as a share of its size.',
+              d.APPLE_TOUCH_PADDING,
+            ),
+          },
+        },
+      ],
+      doc: "The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own).",
+    },
+    og: {
+      type: 'union',
+      of: [
+        { type: 'boolean' },
+        {
+          type: 'object',
+          keys: {
+            template: str(
+              'The card component (a default export taking `{ title, description, path, site, lang, width, height }`).',
+              d.OG_TEMPLATE,
+            ),
+            site: str(
+              "Origin the image URLs are made absolute with (`https://acme.dev`). Default: each page's canonical link.",
+            ),
+            name: str(
+              'Site name on the built-in card; also cut from the end of page titles. Default: what follows the last `|`, `–` or `—` of the title.',
+            ),
+            logo: str('Logo on the built-in card: an SVG or PNG file.'),
+            background: str('Background colour of the built-in card.'),
+            foreground: str('Text colour of the built-in card.'),
+            accent: str('Accent colour of the built-in card.'),
+            fonts: {
+              type: 'array',
+              of: {
+                type: 'object',
+                keys: {
+                  path: str('TTF, OTF or WOFF file (not WOFF2), or a package path.'),
+                  name: str('Family name the card uses.'),
+                  weight: { type: 'number', doc: 'Weight, 100 to 900.' },
+                  style: { type: 'enum', values: ['normal', 'italic'], doc: 'Style.' },
+                },
+              },
+              doc: 'Fonts the card uses. Default: Inter 400 and 700.',
+            },
+            width: { type: 'number', doc: 'Image width.', default: d.OG_WIDTH },
+            height: { type: 'number', doc: 'Image height.', default: d.OG_HEIGHT },
+          },
+        },
+      ],
+      doc: 'Link preview images: a PNG card for every prerendered page from its title and description, and its `og:` and `twitter:` tags. `true` for the built-in card.',
+    },
+    pwa: {
+      type: 'union',
+      of: [
+        { type: 'boolean' },
+        {
+          type: 'object',
+          keys: {
+            name: str('App name. Default: `name` in package.json.'),
+            shortName: str('Name under the icon on a home screen. Default: `name`.'),
+            description: str('What the app does.'),
+            themeColor: str(
+              'Hex color of the browser UI around the app (also `<meta name="theme-color">`).',
+            ),
+            backgroundColor: str('Hex color of the splash screen.'),
+            display: {
+              type: 'enum',
+              values: ['fullscreen', 'standalone', 'minimal-ui', 'browser'],
+              doc: 'How the installed app opens.',
+              default: d.PWA_DISPLAY,
+            },
+            startUrl: str('The page the installed app opens.', d.PWA_START_URL),
+            scope: str('The URLs that belong to the app.', d.PWA_SCOPE),
+            id: str("The app's identity across manifest changes. Default: the start URL."),
+            manifest: {
+              type: 'record',
+              of: { type: 'any' },
+              doc: 'More manifest members as written in the manifest (`orientation`, `categories`, `shortcuts`, `screenshots`…).',
+            },
+            offline: {
+              type: 'union',
+              of: [
+                { type: 'boolean' },
+                {
+                  type: 'object',
+                  keys: {
+                    fallback: str('Page shown offline for a page never visited, e.g. `/offline`.'),
+                    precache: {
+                      type: 'array',
+                      of: { type: 'string' },
+                      doc: 'Pages fetched at install, to open offline before a visit. Default: the start URL.',
+                    },
+                  },
+                },
+              ],
+              doc: 'A service worker: build files cached for good, pages from the network with the last copy offline. Not registered in dev.',
+              default: d.PWA_OFFLINE,
+            },
+            manifestPath: str('Where the manifest is served.', d.PWA_MANIFEST_PATH),
+            serviceWorker: str('Where the service worker is served.', d.SERVICE_WORKER_PATH),
+          },
+        },
+      ],
+      doc: 'Installable and offline: a web app manifest (with the `icon` set) and a service worker. `true` for the defaults.',
+    },
+    images: {
+      type: 'object',
+      doc: '`fyrqo/image`: how imported images are encoded, and how `<Image>` renders.',
+      keys: {
+        widths: {
+          type: 'array',
+          of: { type: 'number' },
+          doc: 'Widths (px) images are encoded at; never above the source width.',
+          default: d.IMAGE_WIDTHS,
+        },
+        densities: {
+          type: 'array',
+          of: { type: 'number' },
+          doc: 'Pixel densities offered for an image with a display `width` and no `sizes`.',
+          default: d.IMAGE_DENSITIES,
+        },
+        formats: {
+          type: 'array',
+          of: { type: 'enum', values: ['avif', 'webp'] },
+          doc: "Modern formats offered before the source's own format (always the fallback).",
+          default: d.IMAGE_FORMATS,
+        },
+        quality: {
+          type: 'object',
+          doc: 'Encoder quality, 0–100 (PNG is lossless).',
+          keys: {
+            avif: num('AVIF quality.', d.IMAGE_QUALITY_AVIF),
+            webp: num('WebP quality.', d.IMAGE_QUALITY_WEBP),
+            jpeg: num('JPEG quality (MozJPEG).', d.IMAGE_QUALITY_JPEG),
+            loader: num(
+              'The quality a runtime loader asks the image CDN for.',
+              d.IMAGE_QUALITY_LOADER,
+            ),
+          },
+        },
+        avifSpeed: num(
+          'AVIF encoder speed: 0 (slowest, smallest) … 10 (fastest).',
+          d.IMAGE_AVIF_SPEED,
+        ),
+        sizes: str('`sizes` when an image has neither `sizes` nor `width`.', d.IMAGE_DEFAULT_SIZES),
+        sizesAuto: bool(
+          'Lazy images get `sizes="auto, …"`, so supporting browsers use the laid-out width.',
+          d.IMAGE_SIZES_AUTO,
+        ),
+        priority: {
+          type: 'enum',
+          values: ['first', false],
+          doc: '`first`: the first large image of each document (outside islands and Suspense) gets `fetchpriority="high"`. `false`: only images with `priority`.',
+          default: d.IMAGE_AUTO_PRIORITY,
+        },
+        priorityMinWidth: num(
+          'Display width (CSS px) an image needs to be chosen as the priority image.',
+          d.IMAGE_PRIORITY_MIN_WIDTH,
+        ),
+        loader: str(
+          "How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`.",
+          d.IMAGE_LOADER,
+        ),
+        remote: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Remote URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`).',
+        },
+        public: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`.',
+        },
+        jobs: num(
+          'Encoder workers (each holds its codecs in memory). Default: half the CPU cores.',
+        ),
+        cache: {
+          type: 'object',
+          doc: 'The encoded-image cache, `.fyrqo/cache/images`.',
+          keys: {
+            maxAgeDays: num(
+              'Cached files no build used for this many days are deleted.',
+              d.IMAGE_CACHE_MAX_AGE_DAYS,
+            ),
+          },
+        },
+      },
+    },
+    security: {
+      type: 'object',
+      doc: 'Security headers. Each key is a header; `false` leaves it out.',
+      keys: {
+        csp: {
+          type: 'env',
+          of: {
+            type: 'union',
+            of: [
+              { type: 'boolean' },
+              {
+                type: 'record',
+                of: {
+                  type: 'union',
+                  of: [
+                    { type: 'array', of: { type: 'string' } },
+                    { type: 'enum', values: [false] },
+                  ],
+                },
+              },
+            ],
+          },
+          doc: "`Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': [\"'self'\", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks.",
+        },
+        cspReportOnly: bool(
+          'Send `Content-Security-Policy-Report-Only` instead, to try a policy first.',
+          false,
+        ),
+        hsts: {
+          type: 'union',
+          of: [
+            { type: 'boolean' },
+            {
+              type: 'object',
+              keys: {
+                maxAge: num('Seconds.', d.HSTS_MAX_AGE),
+                includeSubDomains: bool('Subdomains too.', d.HSTS_INCLUDE_SUBDOMAINS),
+                preload: bool("Ask to be on the browsers' preload list.", d.HSTS_PRELOAD),
+              },
+            },
+          ],
+          doc: '`Strict-Transport-Security`. Off by default: browsers remember it, so turn it on once HTTPS is there to stay.',
+          default: false,
+        },
+        frameOptions: {
+          type: 'union',
+          of: [{ type: 'boolean' }, { type: 'enum', values: ['DENY', 'SAMEORIGIN'] }],
+          doc: '`X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`.',
+          default: false,
+        },
+        crossOriginOpenerPolicy: {
+          type: 'union',
+          of: [
+            { type: 'boolean' },
+            { type: 'enum', values: ['same-origin', 'same-origin-allow-popups', 'unsafe-none'] },
+          ],
+          doc: '`Cross-Origin-Opener-Policy`. `true` is `same-origin`.',
+          default: false,
+        },
+        permissionsPolicy: {
+          type: 'union',
+          of: [
+            { type: 'boolean' },
+            { type: 'record', of: { type: 'array', of: { type: 'string' } } },
+          ],
+          doc: '`Permissions-Policy`: features with the origins allowed (`{ camera: [] }`). `true` turns off camera, microphone, geolocation, payment, USB and topics.',
+          default: false,
+        },
+        contentTypeOptions: {
+          type: 'enum',
+          values: ['nosniff', false],
+          doc: '`X-Content-Type-Options`.',
+          default: d.CONTENT_TYPE_OPTIONS,
+        },
+        referrerPolicy: {
+          type: 'union',
+          of: [{ type: 'string' }, { type: 'enum', values: [false] }],
+          doc: '`Referrer-Policy`.',
+          default: d.REFERRER_POLICY,
+        },
+      },
+    },
+    realtime: {
+      type: 'object',
+      doc: 'Realtime channels (`src/channels/<name>.ts`), the same on both runtimes.',
+      keys: {
+        heartbeat: num('Milliseconds between SSE keep-alive comments.', d.REALTIME_HEARTBEAT),
+        maxMessageBytes: num('Largest accepted message, in bytes.', d.REALTIME_MAX_MESSAGE_BYTES),
+        transports: {
+          type: 'array',
+          of: { type: 'enum', values: ['websocket', 'sse'] },
+          doc: 'Transports offered (clients fall back from WebSocket to SSE).',
+          default: d.REALTIME_TRANSPORTS,
+        },
+      },
+    },
+    data: {
+      type: 'object',
+      doc: '`ctx.kv`, `ctx.db` and `ctx.files` drivers, the same on the TS and Rust runtimes.',
+      keys: {
+        kv: {
+          type: 'object',
+          doc: 'Key-value store. Default: in memory.',
+          keys: {
+            driver: {
+              type: 'enum',
+              values: ['memory', 'sqlite', 'cloudflare-kv'],
+              doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
+              default: 'memory',
+            },
+            path: str('SQLite file.', ':memory:'),
+            binding: str('Workers KV binding name (`cloudflare-kv`).'),
+          },
+        },
+        db: {
+          type: 'object',
+          doc: 'SQL database. Off unless set.',
+          keys: {
+            driver: {
+              type: 'enum',
+              values: ['sqlite', 'd1'],
+              doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
+            },
+            path: str('SQLite file.', ':memory:'),
+            binding: str('D1 binding name (`d1`).'),
+          },
+        },
+        files: {
+          type: 'object',
+          doc: 'File store (`ctx.files`). Off unless set.',
+          keys: {
+            driver: {
+              type: 'enum',
+              values: ['r2', 'fs'],
+              doc: 'Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers).',
+            },
+            path: str('Folder of the `fs` store, relative to the root.', d.DATA_FILES_DIR),
+            binding: str('R2 binding name (`r2`).'),
+          },
+        },
+      },
+    },
+    rust: {
+      type: 'object',
+      doc: 'Building the Rust runtime (`--runtime rust`).',
+      keys: {
+        targetDir: str(
+          'Cargo target dir, shared by projects so crates compile once.',
+          d.RUST_TARGET_DIR,
+        ),
+        jobs: {
+          type: 'number',
+          doc: 'Parallel compile jobs. Default: half the CPU cores (keeps memory use low).',
+        },
+        release: bool('Optimized build (`cargo build --release`).', d.RUST_RELEASE),
+        binary: str('Name of the server binary written to `dist/server`.', d.RUST_BINARY),
+        genDir: str('Where the generated crate is written, relative to the root.', d.RUST_GEN_DIR),
+        fyrqo: {
+          type: 'string',
+          doc: 'Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo.',
+        },
+      },
+    },
+    typescript: {
+      type: 'object',
+      doc: 'TypeScript checks.',
+      keys: {
+        tsconfig: str('The tsconfig to check.', d.TSCONFIG),
+        strict: bool('Require a strict tsconfig.', true),
+        require: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Compiler options that must be true.',
+          default: d.STRICT_OPTIONS,
+        },
+      },
+    },
+    portable: bool('Keep server-side TS translatable to Rust.', d.PORTABLE),
+    api: {
+      type: 'object',
+      doc: 'OpenAPI document and API reference page (both off unless enabled).',
+      keys: {
+        openapi: {
+          type: 'object',
+          doc: 'The OpenAPI 3.2 document.',
+          keys: {
+            enabled: perStage({ type: 'boolean' }, 'Generate the document.', d.OPENAPI_ENABLED),
+            serve: perStage(
+              { type: 'boolean' },
+              'Serve it over HTTP (else only written at build time).',
+              d.OPENAPI_SERVE,
+            ),
+            path: str('Where it is served.', d.OPENAPI_PATH),
+            output: { type: 'string', doc: 'Also write it to this file at build time.' },
+            info: {
+              type: 'object',
+              keys: {},
+              open: true,
+              doc: '`info` (title, version, description, contact, license). Default: package.json.',
+            },
+            servers: {
+              type: 'array',
+              of: { type: 'object', keys: {}, open: true },
+              doc: '`servers`.',
+            },
+            security: {
+              type: 'record',
+              of: { type: 'object', keys: {}, open: true },
+              doc: '`components.securitySchemes`.',
+            },
+            include: {
+              type: 'array',
+              of: { type: 'string' },
+              doc: 'Path globs or tags to include.',
+            },
+            exclude: {
+              type: 'array',
+              of: { type: 'string' },
+              doc: 'Path globs or tags to leave out.',
+            },
+          },
+        },
+        docs: {
+          type: 'object',
+          doc: 'The API reference page.',
+          keys: {
+            enabled: perStage({ type: 'boolean' }, 'Serve the page.', d.API_DOCS_ENABLED),
+            path: str('Where it is served.', d.API_DOCS_PATH),
+            title: { type: 'string', doc: 'Page title. Default: `info.title`.' },
+            logo: { type: 'string', doc: 'Logo URL.' },
+            favicon: { type: 'string', doc: 'Favicon URL.' },
+            tryIt: perStage({ type: 'boolean' }, 'The "Try it" panel.', d.API_DOCS_TRY_IT),
+            codeSamples: {
+              type: 'array',
+              of: { type: 'enum', values: ['curl', 'fetch', 'client'] },
+              doc: 'Code samples per operation.',
+            },
+            groups: {
+              type: 'enum',
+              values: ['tags', 'paths'],
+              doc: 'Group operations by tag or path.',
+              default: 'tags',
+            },
+            theme: {
+              type: 'object',
+              keys: {},
+              open: true,
+              doc: '`mode`, `accent`, `stylesheet`, `css`.',
+            },
+            staticExport: {
+              type: 'object',
+              doc: 'Write the page as static HTML at build time.',
+              keys: {
+                enabled: { type: 'boolean', doc: 'Write it.' },
+                out: str('File, relative to the output directory.', d.API_DOCS_STATIC_OUT),
+              },
+            },
+          },
+        },
+      },
+    },
+    deps: {
+      type: 'object',
+      doc: '`fyrqo add`: npm packages and their Rust equivalents.',
+      keys: {
+        map: {
+          type: 'record',
+          doc: 'npm name → `{ crate?, builtin?, note? }`, merged over the built-in map.',
+          of: {
+            type: 'object',
+            keys: {
+              crate: { type: 'string', doc: 'Rust crate name.' },
+              builtin: { type: 'string', doc: 'A Fyrqo built-in that covers it.' },
+              note: { type: 'string', doc: 'What to use from it.' },
+            },
+          },
+        },
+      },
+    },
+    i18n: {
+      type: 'object',
+      doc: "Translation (RFC 0007): text is extracted from the code into `.po` catalogs and rendered in the request's locale. Off unless set.",
+      keys: {
+        source: str('The language the code is written in (BCP 47). Required.'),
+        locales: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Every locale, the source included (BCP 47). Required.',
+        },
+        routing: {
+          type: 'enum',
+          values: ['prefix', 'prefix-except-source', 'domain', 'query', 'none'],
+          doc: 'Where the locale lives in the address: `/es/pricing`, `/pricing` for the source and `/es/pricing` for others, a domain per locale, `?lang=es`, or nowhere (cookie and `Accept-Language`).',
+          default: d.I18N_ROUTING,
+        },
+        domains: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: '`domain` routing: host → locale (`{ "acme.es": "es" }`).',
+        },
+        queryParam: str('`query` routing: the parameter naming the locale.', d.I18N_QUERY_PARAM),
+        detect: {
+          type: 'array',
+          of: { type: 'enum', values: ['url', 'cookie', 'header'] },
+          doc: 'How a request whose URL names no locale is matched, in order. A URL that names one always wins.',
+          default: d.I18N_DETECT,
+        },
+        cookie: {
+          type: 'union',
+          of: [
+            { type: 'enum', values: [false] },
+            {
+              type: 'object',
+              keys: {
+                name: str('Cookie name.', d.I18N_COOKIE),
+                maxAge: num('Seconds the choice is kept.', d.I18N_COOKIE_MAX_AGE),
+              },
+            },
+          ],
+          doc: "The cookie that keeps the reader's choice (set only when they pick one), or `false` for none.",
+        },
+        authored: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Locales written by people, never machine-translated.',
+        },
+        from: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'The language each locale is translated from (`{ "pt-BR": "pt" }`). Default: `source`.',
+        },
+        sourceByPath: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'Glob → source language, for code written in another language (`{ "src/routes/(de)/**": "de" }`).',
+        },
+        ship: {
+          type: 'enum',
+          values: ['all', 'approved'],
+          doc: '`approved`: machine translations (`ai`) show the fallback until a person approves them.',
+          default: d.I18N_SHIP,
+        },
+        fallback: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'Locale → the locale it falls back to (`{ "pt-BR": "pt" }`); region → language is implicit; then the source.',
+        },
+        missing: {
+          type: 'enum',
+          values: ['source', 'fallback', 'key', 'error'],
+          doc: 'What an untranslated message shows: the source, the fallback chain, `[msgid]` (dev only), or a build error.',
+          default: d.I18N_MISSING,
+        },
+        fuzzy: {
+          type: 'enum',
+          values: ['source', 'show'],
+          doc: 'Whether `fuzzy` translations (made for an older source text) are shown.',
+          default: d.I18N_FUZZY,
+        },
+        dir: str('Where catalogs live.', d.I18N_DIR),
+        format: {
+          type: 'enum',
+          values: ['po', 'json'],
+          doc: 'Catalog file format.',
+          default: d.I18N_FORMAT,
+        },
+        attributes: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Attributes to extract besides the built-in list.',
+        },
+        scripts: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Globs of files whose script strings are extracted by the heuristic.',
+        },
+        translatePaths: bool(
+          'Translated route segments (`/es/precios`). Not available yet.',
+          d.I18N_TRANSLATE_PATHS,
+        ),
+        switch: {
+          type: 'enum',
+          values: ['swap', 'reload'],
+          doc: '`setLocale()`: swap the page in place, or load it.',
+          default: d.I18N_SWITCH,
+        },
+        site: str(
+          "Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links.",
+        ),
+      },
+    },
+    preferences: {
+      type: 'object',
+      doc: 'Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept.',
+      keys: {
+        cookie: str('The one cookie every preference is kept in.', d.PREFERENCES_COOKIE),
+        maxAge: num('Seconds the cookie is kept.', d.PREFERENCES_MAX_AGE),
+      },
+    },
+    routes: {
+      type: 'object',
+      doc: 'Typed routes: `.fyrqo/types/routes.d.ts`, route id checks, `search` params.',
+      keys: {
+        types: bool(
+          'Write `.fyrqo/types/routes.d.ts` (and `.fyrqo/rust/routes.rs` with a crate).',
+          d.ROUTE_TYPES,
+        ),
+        checkIds: {
+          type: 'enum',
+          values: ['error', 'warn', false],
+          doc: "`PageProps<'/x'>`, `LayoutProps<'/x'>` or `RequestContext<'/x'>` in a route file naming another route: fail the build, warn, or `false`.",
+          default: d.ROUTE_ID_CHECK,
+        },
+        invalidSearch: {
+          type: 'enum',
+          values: ['defaults', '400'],
+          doc: "A query string that fails the route's `search` schema: drop the bad keys and apply defaults, or answer 400.",
+          default: d.INVALID_SEARCH,
+        },
+      },
+    },
+    srcDir: str('Source directory.', d.SRC_DIR),
+    outDir: str('Build output directory.', d.OUT_DIR),
+    publicDir: str('Files copied to the output as-is.', d.PUBLIC_DIR),
+    inlineCssLimit: num(
+      'CSS at or under this many bytes is inlined into `<head>`.',
+      d.INLINE_CSS_LIMIT,
+    ),
+    cssAssetInlineLimit: num(
+      'Fonts and images referenced from CSS under this many bytes stay inline.',
+      d.CSS_ASSET_INLINE_LIMIT,
+    ),
+    fontPreloads: num('Latin font files preloaded from CSS.', d.FONT_PRELOADS),
+    budgets: {
+      type: 'object',
+      doc: 'Size budgets enforced by `fyrqo build`.',
+      keys: {
+        clientJs: num(
+          'Brotli KB for all island JS together (every page and shared chunk).',
+          d.BUDGET_CLIENT_JS,
+        ),
+        css: num('Brotli KB for CSS.', d.BUDGET_CSS),
+      },
+    },
+    navigation: { ...navigation, doc: 'Same as `app.navigation`.' },
+    port: num('Dev server port; preview uses the next one.', d.DEV_PORT),
+    portAttempts: num('Ports dev/preview try when the port is taken.', d.PORT_ATTEMPTS),
+  },
+}

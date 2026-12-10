@@ -1,0 +1,295 @@
+import { type FSWatcher, rmSync, watch } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import type { HeaderRule } from '#config/headers'
+import { isUpgraded, serveStatic } from '#serve'
+import { bunFiles, bunUpgrader, bunWebSocket } from '#serve/bun'
+import type { ClientManifest } from '#server'
+import { build } from './build.ts'
+import {
+  type ConfigOverrides,
+  type DevPlatform,
+  loadConfig,
+  type ResolvedConfig,
+} from './config.ts'
+import { findCrates } from './crates.ts'
+import { devClient, RELOAD_PATH } from './dev-client.ts'
+import { resolveHeaderRules } from './headers.ts'
+import { ImagePipeline } from './images/index.ts'
+import { listen, movedNote } from './listen.ts'
+import { buildAddon, checkPortable } from './rust.ts'
+import { removeStaleSessions } from './sessions.ts'
+
+type Handler = (request: Request, platform?: unknown) => Promise<Response>
+
+/** Starts the dev server: rebuilds on change and live-reloads open pages. */
+export async function dev(
+  root: string,
+  port?: number,
+  strict = false,
+  overrides: ConfigOverrides = {},
+): Promise<void> {
+  let config: ResolvedConfig = await loadConfig(root, 'dev', overrides)
+  // Kept across rebuilds: it encodes `/_fyrqo/img/` files when they are first requested.
+  let images = new ImagePipeline(config.images, config.publicDir)
+  let handler: Handler | null = null
+  let clientDir = ''
+  /** `security` and `headers` for dev: pages and files alike. */
+  let devHeaders: Required<HeaderRule>[] | undefined
+  let buildError: string | null = null
+  let generation = 0
+  // Each dev server builds into its own folder, so several can run side by side with `fyrqo build`.
+  const devRoot = join(root, '.fyrqo', 'dev')
+  const session = join(devRoot, String(process.pid))
+  removeStaleSessions(devRoot)
+  const cleanup = (): void => rmSync(session, { recursive: true, force: true })
+  process.once('exit', cleanup)
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, async () => {
+      // Local bindings run in workerd: stop it (and let `waitUntil` work finish) before leaving.
+      await Promise.race([platform?.dispose().catch(() => {}), Bun.sleep(5000)])
+      cleanup()
+      process.exit(0)
+    })
+  }
+
+  // The adapter's platform (Cloudflare: local KV, D1, R2… through wrangler). One per dev server,
+  // kept across rebuilds; replaced when its config file changes, the old one disposed after the swap.
+  let platform: DevPlatform | undefined
+  const platformFiles = new Set<string>()
+  const watchedDirs = new Map<string, FSWatcher>()
+  const startPlatform = async (): Promise<void> => {
+    const adapter = config.adapter
+    const log = (m: string): void => console.log(`  ${m}`)
+    try {
+      await adapter?.types?.({ root, srcDir: config.srcDir, log })
+    } catch (e) {
+      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+    }
+    let next: DevPlatform | undefined
+    try {
+      next = await adapter?.devPlatform?.({
+        root,
+        srcDir: config.srcDir,
+        ...(config.app.data ? { data: config.app.data } : {}),
+        workDir: join(session, 'platform'),
+        log,
+      })
+    } catch (e) {
+      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+    }
+    const old = platform
+    platform = next
+    platformFiles.clear()
+    for (const f of next?.files ?? []) {
+      platformFiles.add(f)
+      const dir = dirname(f)
+      if (watchedDirs.has(dir)) continue
+      try {
+        watchedDirs.set(
+          dir,
+          watch(dir, (_event, file) => {
+            if (file && platformFiles.has(join(dir, basename(file)))) restartPlatform()
+          }),
+        )
+      } catch {
+        // Not watchable: changes need a restart.
+      }
+    }
+    await old?.dispose().catch((e: unknown) => console.error('[fyrqo] dev platform:', e))
+  }
+  let reloadPages: (() => void) | undefined
+  let platformChain = startPlatform()
+  const firstPlatform = platformChain
+  let platformTimer: ReturnType<typeof setTimeout> | undefined
+  const restartPlatform = (): void => {
+    clearTimeout(platformTimer)
+    platformTimer = setTimeout(() => {
+      platformChain = platformChain.then(startPlatform).then(() => {
+        // Open pages show what the new bindings give.
+        reloadPages?.()
+      })
+    }, 100)
+  }
+
+  // `rust:` imports: the addon is rebuilt only when Rust sources change (cargo is incremental).
+  let addon: string | undefined
+  let rustDirty = true
+  let rustError: string | null = null
+  const rebuildAddon = async (): Promise<void> => {
+    if (!rustDirty) return
+    rustDirty = false
+    const crates = findCrates(root, config.backend.crate)
+    if (!crates.some((c) => c.exports.length > 0)) return
+    try {
+      // A new file each time: a loaded addon can't be replaced in-process.
+      addon = await buildAddon(config, crates, join(session, `addon-${generation + 1}.node`), {
+        release: false,
+        log: (m) => console.log(`  ${m}`),
+      })
+      rustError = null
+    } catch (e) {
+      rustError = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  const rebuild = async (): Promise<void> => {
+    const started = performance.now()
+    await rebuildAddon()
+    const outDir = join(session, String(++generation))
+    try {
+      const result = await build(config, {
+        dev: true,
+        outDir,
+        images,
+        ...(addon ? { addon } : {}),
+      })
+      const { createApp } = (await import(join(outDir, 'server', 'app.js'))) as {
+        createApp: (manifest: unknown, options: unknown) => Handler
+      }
+      const { manifest } = (await import(join(outDir, 'server', 'manifest.js'))) as {
+        manifest: unknown
+      }
+      const devOptions = {
+        ...config.app,
+        builtins: result.builtins,
+        dev: true,
+        head: result.head + devClient(),
+      }
+      // The dev client is in `head`, so a CSP asked for in dev lists its hash too.
+      devHeaders = await resolveHeaderRules(config, manifest as ClientManifest, devOptions, 'dev')
+      handler = createApp(manifest, { ...devOptions, headers: devHeaders })
+      clientDir = result.clientDir
+      buildError = rustError ?? (await checkPortable(config))
+      // Modules are loaded; the previous generation's files are no longer needed.
+      rmSync(join(session, String(generation - 1)), { recursive: true, force: true })
+      if (buildError) console.error(`\x1b[31m✗\x1b[0m ${buildError}`)
+      else console.log(`\x1b[32m✓\x1b[0m built in ${Math.round(performance.now() - started)} ms`)
+    } catch (e) {
+      buildError = e instanceof Error ? e.message : String(e)
+      console.error(`\x1b[31m✗\x1b[0m ${buildError}`)
+    }
+  }
+
+  await rebuild()
+
+  const wanted = port ?? config.port
+  const listening = listen(
+    (p) =>
+      Bun.serve<{ fyrqo?: unknown } | undefined>({
+        port: p,
+        async fetch(request, srv) {
+          const url = new URL(request.url)
+          // The platform's dev endpoints (Cloudflare: `/_fyrqo/dev/scheduled` runs a cron).
+          if (url.pathname.startsWith('/_fyrqo/dev/')) {
+            await platformChain
+            const route = platform?.routes?.[url.pathname]
+            if (route) return route(request)
+          }
+          if (url.pathname === RELOAD_PATH) {
+            return srv.upgrade(request, { data: undefined })
+              ? undefined
+              : new Response('Expected WebSocket', { status: 400 })
+          }
+          const image = await images.serve(url.pathname).catch((e: unknown) => {
+            console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+            return new Response('Image encoding failed', { status: 500 })
+          })
+          if (image) return image
+          // Static files keep working while the build is broken: from the last good build, or
+          // straight from public/ when no build has succeeded yet (favicon, images, fonts).
+          const file =
+            (clientDir
+              ? await serveStatic(
+                  request,
+                  { dir: clientDir, ...(devHeaders ? { headers: devHeaders } : {}) },
+                  bunFiles,
+                )
+              : null) ??
+            (await serveStatic(
+              request,
+              { dir: config.publicDir, ...(devHeaders ? { headers: devHeaders } : {}) },
+              bunFiles,
+            ))
+          if (file) return file
+          if (buildError) {
+            const page = (request.headers.get('accept') ?? '').includes('text/html')
+            return page
+              ? new Response(
+                  `<!doctype html><meta charset="utf-8"><title>Build error</title>${config.app.head ?? ''}<body style="background:#100c0a">${devClient(buildError)}`,
+                  { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } },
+                )
+              : new Response(`Build error: ${buildError}`, { status: 500 })
+          }
+          if (!handler) return new Response('Starting…', { status: 503 })
+          await firstPlatform
+          // Channels can upgrade to WebSocket in dev too.
+          const response = await handler(request, {
+            ...platform?.platform,
+            upgradeWebSocket: bunUpgrader(srv),
+          })
+          return isUpgraded(response) ? undefined : response
+        },
+        websocket: {
+          open(ws) {
+            if (ws.data) bunWebSocket.open(ws)
+            else ws.subscribe('reload')
+          },
+          message(ws, message) {
+            if (ws.data) bunWebSocket.message(ws, message)
+          },
+          close(ws) {
+            if (ws.data) bunWebSocket.close(ws)
+          },
+        },
+      }),
+    wanted,
+    { strict, attempts: config.portAttempts },
+  )
+  const server = listening.server
+  if (listening.moved) console.log(movedNote(wanted, listening.port))
+  reloadPages = () => server.publish('reload', JSON.stringify({ type: 'reload' }))
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const schedule = (file: string | null): void => {
+    clearTimeout(timer)
+    timer = setTimeout(async () => {
+      if (file && /fyrqo\.config\.[jt]s$/.test(file)) {
+        config = await loadConfig(root, 'dev', overrides)
+        images.close()
+        images = new ImagePipeline(config.images, config.publicDir)
+        // The adapter (or its options) may have changed.
+        restartPlatform()
+      }
+      await rebuild()
+      server.publish(
+        'reload',
+        JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: 'reload' }),
+      )
+    }, 40)
+  }
+  for (const dir of [config.srcDir, config.publicDir]) {
+    try {
+      watch(dir, { recursive: true }, (_event, file) => schedule(file))
+    } catch {
+      // Directory missing: nothing to watch.
+    }
+  }
+  // Rust crates (`backend.crate` and workspace members): rebuild the addon on change.
+  for (const c of findCrates(root, config.backend.crate)) {
+    try {
+      watch(c.dir, { recursive: true }, (_event, file) => {
+        if (file && /(\.rs|Cargo\.toml)$/.test(file) && !file.startsWith('target')) {
+          rustDirty = true
+          schedule(file)
+        }
+      })
+    } catch {
+      // Not watchable: changes need a restart.
+    }
+  }
+  watch(root, (_event, file) => {
+    if (file && /^fyrqo\.config\.[jt]s$/.test(file)) schedule(file)
+  })
+
+  console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev server ready at \x1b[36m${server.url}\x1b[0m\n`)
+}

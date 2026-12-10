@@ -7,34 +7,34 @@ order: 1
 
 # Deployment
 
-A Fyrqo app compiles to one function, `(Request) => Promise<Response>`, plus a folder of static files. Adapters wrap that function for each host.
+A Fyrqo app compiles to one function, `(Request) => Promise<Response>`, plus a folder of static files. Adapters wrap that function for each host. They are part of `fyrqo`: import one from `fyrqo/adapters/<name>`, nothing else to install.
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
-import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
 
 export default defineConfig({ adapter: cloudflareAdapter() })
 ```
 
-| Adapter | Package | Output | Run / deploy |
+| Adapter | Import | Output | Run / deploy |
 | --- | --- | --- | --- |
-| Bun *(default)* | `@fyrqo/adapter-bun` | `dist/index.js` | `bun dist/index.js` |
-| Node | `@fyrqo/adapter-node` | `dist/node/` | `node dist/node/index.js` |
-| Deno | `@fyrqo/adapter-deno` | `dist/deno/` | `deno run -A dist/deno/server.js` |
-| Static | `@fyrqo/adapter-static` | `dist/static/` | any static host, GitHub Pages, S3 |
-| Cloudflare | `@fyrqo/adapter-cloudflare` | `dist/cloudflare/` | `wrangler deploy` ([Cloudflare](/docs/cloudflare)) |
-| Vercel | `@fyrqo/adapter-vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
-| Netlify | `@fyrqo/adapter-netlify` | `.netlify/functions-internal/` | `netlify deploy` |
-| AWS Lambda | `@fyrqo/adapter-aws-lambda` | `dist/lambda/` | zip, then deploy behind a Function URL or API Gateway |
-| Rust *(Rust runtime)* | `@fyrqo/adapter-rust` | `dist/server/app` + `Dockerfile` | `./dist/server/app --port 8080` |
-| Tauri | `@fyrqo/target-tauri` | `dist/tauri/` | `bunx @tauri-apps/cli build` ([Apps](/docs/apps)) |
+| Bun *(default)* | `fyrqo/adapters/bun` | `dist/index.js` | `bun dist/index.js` |
+| Node | `fyrqo/adapters/node` | `dist/node/` | `node dist/node/index.js` |
+| Deno | `fyrqo/adapters/deno` | `dist/deno/` | `deno run -A dist/deno/server.js` |
+| Static | `fyrqo/adapters/static` | `dist/static/` | any static host, GitHub Pages, S3 |
+| Cloudflare | `fyrqo/adapters/cloudflare` | `dist/cloudflare/` | `wrangler deploy` ([Cloudflare](/docs/cloudflare)) |
+| Vercel | `fyrqo/adapters/vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
+| Netlify | `fyrqo/adapters/netlify` | `.netlify/functions-internal/` | `netlify deploy` |
+| AWS Lambda | `fyrqo/adapters/aws-lambda` | `dist/lambda/` | zip, then deploy behind a Function URL or API Gateway |
+| Rust *(Rust runtime)* | `fyrqo/adapters/rust` | `dist/server/app` + `Dockerfile` | `./dist/server/app --port 8080` |
+| Tauri | `fyrqo/tauri` | `dist/tauri/` | `bunx @tauri-apps/cli build` ([Apps](/docs/apps)) |
 
 With `backend: { runtime: 'rust' }` the same app is compiled to native Rust: see [Runtimes](/docs/runtimes).
 
 ## Static
 
 ```ts
-import { staticAdapter } from '@fyrqo/adapter-static'
+import { staticAdapter } from 'fyrqo/adapters/static'
 export default defineConfig({ adapter: staticAdapter() })
 ```
 
@@ -53,7 +53,7 @@ them.
 ## Cloudflare
 
 ```bash
-fyrqo add cloudflare            # the adapter, wrangler and a wrangler.jsonc
+fyrqo add cloudflare            # wrangler, the Workers types and a wrangler.jsonc
 fyrqo build && wrangler deploy
 ```
 

@@ -1,0 +1,271 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { compile } from '#compiler'
+import * as resolve from '#i18n/resolve'
+import type { LayoutModule, PageModule, RouteDef } from '#router'
+import type { I18nLocale, I18nOptions, I18nRouting, PreferencesOptions } from '#spec'
+import type { App } from '../../src/server/index.ts'
+import { createHandler } from '../../src/server/index.ts'
+
+let seq = 0
+const out = join(import.meta.dir, '.compiled-i18n')
+afterAll(() => rmSync(out, { recursive: true, force: true }))
+
+async function load<T>(source: string, id = 'src/routes/+page.tsx'): Promise<T> {
+  const { code } = compile(source, 'test.tsx', {
+    mode: 'ssr',
+    id,
+    domRuntime: '#dom',
+    ssrRuntime: '#server/runtime',
+  })
+  const file = join(out, `m${seq++}.ts`)
+  await Bun.write(file, code)
+  return import(file) as Promise<T>
+}
+
+const locale = (
+  code: string,
+  dir: 'ltr' | 'rtl',
+  og: string,
+  plural = 'n == 1 ? 0 : 1',
+): I18nLocale => ({
+  code,
+  name: code,
+  dir,
+  og,
+  plural: { categories: plural === '0' ? ['other'] : ['one', 'other'], expr: plural },
+})
+
+/** The test app's options; an `undefined` in `extra` removes that option. */
+const options = (
+  routing: I18nRouting,
+  extra: { [K in keyof I18nOptions]?: I18nOptions[K] | undefined } = {},
+): I18nOptions =>
+  Object.fromEntries(
+    Object.entries({ ...base(routing), ...extra }).filter(([, v]) => v !== undefined),
+  ) as unknown as I18nOptions
+
+const base = (routing: I18nRouting): I18nOptions => ({
+  source: 'en',
+  locales: [
+    locale('en', 'ltr', 'en_US'),
+    locale('es', 'ltr', 'es_ES'),
+    locale('ar', 'rtl', 'ar_EG'),
+  ],
+  routing,
+  domains: {},
+  queryParam: 'lang',
+  detect: ['url', 'cookie', 'header'],
+  cookie: { name: 'fyrqo-locale', maxAge: 60 },
+  site: 'https://acme.dev',
+  // Message 0: the heading; 1: the head title; 2: the link's text.
+  catalogs: {
+    en: [null, null, null],
+    es: ['¡Hola, <0>mundo</0>!', 'Inicio', 'Acerca'],
+    ar: [null, null, null],
+  },
+  head: { Home: 1 },
+})
+
+const manifest = { islands: {}, loader: 'LOADER()' }
+const page = await load<PageModule>(`
+  import { l, m } from 'fyrqo/i18n'
+  export const head = { title: 'Home' }
+  export default function Page() {
+    return <main><h1>{m(0, "Hello, <0>world</0>!", undefined, [(c) => <b>{c}</b>])}</h1><a href={l('/about')}>{m(2, "About")}</a></main>
+  }`)
+const about = await load<PageModule>(`export default function About() { return <p>about</p> }`)
+const go = await load<PageModule>(
+  `import { redirect } from 'fyrqo/server'
+   export function loader() { throw redirect('/about') }
+   export default function Go() { return <p /> }`,
+)
+const api: RouteDef['endpoint'] = {
+  GET: (ctx) => Response.json({ locale: ctx.locale, path: ctx.url.pathname }),
+}
+const routes: RouteDef[] = [
+  { id: '/', pattern: '/', page, layouts: [] },
+  { id: '/about', pattern: '/about', page: about, layouts: [] },
+  { id: '/go', pattern: '/go', page: go, layouts: [] },
+  { id: '/api/where', pattern: '/api/where', endpoint: api, layouts: [] },
+]
+
+const handler = (o: I18nOptions | undefined, extra: Partial<App> = {}) =>
+  createHandler({ routes, manifest, options: o ? { i18n: o } : {}, i18n: resolve, ...extra })
+const get = (url: string, headers: Record<string, string> = {}): Request =>
+  new Request(url.startsWith('http') ? url : `http://localhost${url}`, {
+    headers: { accept: 'text/html', 'accept-language': 'en', ...headers },
+  })
+
+describe('without i18n', () => {
+  test('the document is what it was: no locale code, attributes or tags', async () => {
+    const plain = await (await createHandler({ routes, manifest })(get('/'))).text()
+    // The resolve module passed in changes nothing without `i18n` options.
+    const withRuntime = await (await handler(undefined)(get('/'))).text()
+    expect(withRuntime).toBe(plain)
+    expect(plain).toStartWith('<!doctype html><html lang="en"><head><meta charset="utf-8">')
+    expect(plain).toContain('<h1>Hello, <b>world</b>!</h1><a href="/about">About</a>')
+    expect(plain).not.toContain('hreflang')
+    expect(plain).not.toContain('dir=')
+  })
+})
+
+describe('prefix-except-source', () => {
+  const h = handler(options('prefix-except-source'))
+
+  test('the source at its own URL, others under their prefix', async () => {
+    const en = await (await h(get('/'))).text()
+    expect(en).toContain('<html lang="en" dir="ltr">')
+    expect(en).toContain('<h1>Hello, <b>world</b>!</h1><a href="/about">About</a>')
+    const res = await h(get('/es'))
+    const es = await res.text()
+    expect(res.status).toBe(200)
+    expect(es).toContain('<html lang="es" dir="ltr">')
+    expect(es).toContain('<title>Inicio</title>')
+    expect(es).toContain('<h1>¡Hola, <b>mundo</b>!</h1><a href="/es/about">Acerca</a>')
+    // Untranslated: the source.
+    expect(await (await h(get('/ar'))).text()).toContain('<html lang="ar" dir="rtl">')
+  })
+
+  test('SEO: alternates, x-default, canonical and og:locale', async () => {
+    const es = await (await h(get('/es/about?q=1'))).text()
+    expect(es).toContain(
+      '<link rel="alternate" hreflang="en" href="https://acme.dev/about?q=1"><link rel="alternate" hreflang="es" href="https://acme.dev/es/about?q=1"><link rel="alternate" hreflang="ar" href="https://acme.dev/ar/about?q=1"><link rel="alternate" hreflang="x-default" href="https://acme.dev/about?q=1"><link rel="canonical" href="https://acme.dev/es/about?q=1"><meta property="og:locale" content="es_ES"><meta property="og:locale:alternate" content="en_US"><meta property="og:locale:alternate" content="ar_EG">',
+    )
+  })
+
+  test('detection sends / to the reader’s locale, never crawlers', async () => {
+    const res = await h(get('/', { 'accept-language': 'es-AR,es;q=0.9' }))
+    expect(res.status).toBe(302)
+    expect(res.headers.get('location')).toBe('/es')
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(res.headers.get('vary')).toBe('Cookie, Accept-Language')
+    const cookie = await h(get('/', { cookie: 'fyrqo-locale=ar', 'accept-language': 'es' }))
+    expect(cookie.headers.get('location')).toBe('/ar')
+    const bot = await h(get('/', { 'accept-language': 'es', 'user-agent': 'Googlebot/2.1' }))
+    expect(bot.status).toBe(200)
+    expect(bot.headers.get('vary')).toBe('Cookie, Accept-Language')
+  })
+
+  test('the source’s prefix, unknown locales and redirects', async () => {
+    const en = await h(get('/en/about?x=1'))
+    expect([en.status, en.headers.get('location')]).toEqual([308, '/about?x=1'])
+    expect((await h(get('/es-xx/about'))).status).toBe(404)
+    expect((await h(get('/fr'))).status).toBe(404)
+    // A loader's redirect stays in the request's locale.
+    const r = await h(get('/es/go'))
+    expect([r.status, r.headers.get('location')]).toEqual([303, '/es/about'])
+  })
+
+  test('ctx.locale in endpoints; the prefix is stripped before matching', async () => {
+    const api = (path: string) => h(new Request(`http://localhost${path}`)).then((r) => r.json())
+    expect(await api('/api/where')).toEqual({ locale: 'en', path: '/api/where' })
+    expect(await api('/es/api/where')).toEqual({ locale: 'es', path: '/es/api/where' })
+  })
+
+  test('hooks see ctx.locale before routing', async () => {
+    const hooked = handler(options('prefix-except-source'), {
+      hooks: {
+        handle: async ({ ctx, resolve }) => {
+          const res = await resolve(ctx)
+          res.headers.set('x-locale', ctx.locale)
+          return res
+        },
+      },
+    })
+    expect((await hooked(get('/ar/about'))).headers.get('x-locale')).toBe('ar')
+  })
+})
+
+describe('other routing modes', () => {
+  test('prefix: every locale has one; unprefixed pages redirect', async () => {
+    const h = handler(options('prefix'))
+    const res = await h(get('/about', { 'accept-language': 'es' }))
+    expect([res.status, res.headers.get('location')]).toEqual([302, '/es/about'])
+    expect((await h(get('/about'))).headers.get('location')).toBe('/en/about')
+    expect(await (await h(get('/en'))).text()).toContain('<a href="/en/about">About</a>')
+  })
+
+  test('domain: the host names the locale', async () => {
+    const h = handler(
+      options('domain', { domains: { 'acme.dev': 'en', 'acme.es': 'es' }, site: undefined }),
+    )
+    const es = await (await h(get('http://acme.es/'))).text()
+    expect(es).toContain('<html lang="es" dir="ltr">')
+    expect(es).toContain('<link rel="alternate" hreflang="en" href="http://acme.dev/">')
+    expect(es).toContain('<link rel="canonical" href="http://acme.es/">')
+  })
+
+  test('query: the parameter names the locale; links keep it', async () => {
+    const h = handler(options('query'))
+    const es = await (await h(get('/?lang=es'))).text()
+    expect(es).toContain('<a href="/about?lang=es">Acerca</a>')
+    expect(es).toContain('<link rel="alternate" hreflang="en" href="https://acme.dev/?lang=en">')
+    const detected = await h(get('/', { 'accept-language': 'es' }))
+    expect(await detected.text()).toContain('<html lang="es"')
+    expect(detected.headers.get('vary')).toBe('Cookie, Accept-Language')
+  })
+
+  test('none: cookie and header only', async () => {
+    const h = handler(options('none'))
+    const res = await h(get('/about', { cookie: 'fyrqo-locale=es' }))
+    expect(res.status).toBe(200)
+    expect(await res.text()).toContain('<html lang="es"')
+    expect(res.headers.get('vary')).toBe('Cookie')
+  })
+})
+
+describe('prerendering', () => {
+  test('a static locale script for query routing, and root-relative alternates without site', async () => {
+    const h = handler(options('query', { site: undefined, script: 'OPEN_LOCALE()' }))
+    const html = await (await h(get('/', { 'x-fyrqo-prerender': '1' }))).text()
+    expect(html).toContain('initial-scale=1"><script>OPEN_LOCALE()</script><title>Home</title>')
+    expect(html).toContain('<link rel="alternate" hreflang="es" href="/?lang=es">')
+  })
+})
+
+const preferences: PreferencesOptions = {
+  cookie: 'fyrqo-prefs',
+  maxAge: 60,
+  declared: [
+    {
+      name: 'textSize',
+      values: ['normal', 'large'],
+      default: 'normal',
+      attribute: 'data-text-size',
+    },
+    { name: 'density', values: ['comfy', 'compact'], default: 'comfy', attribute: 'data-density' },
+  ],
+  script: 'SET_PREFS()',
+}
+const sized = await load<LayoutModule>(`
+  import { preference } from 'fyrqo/store'
+  const size = preference('textSize', { values: ['normal', 'large'], default: 'normal' })
+  export default function L(props: { children: unknown }) {
+    return <div data-size={size.value}>{props.children}</div>
+  }`)
+
+describe('preferences', () => {
+  const h = createHandler({
+    routes: [{ id: '/about', pattern: '/about', page: about, layouts: [sized] }],
+    manifest,
+    options: { preferences },
+  })
+
+  test('the server renders the reader’s values into <html> and components', async () => {
+    const html = await (
+      await h(get('/about', { cookie: 'a=1; fyrqo-prefs=textSize%3Dlarge%26density%3Dhuge' }))
+    ).text()
+    // A value that is not declared is the default.
+    expect(html).toContain('<html lang="en" data-text-size="large" data-density="comfy">')
+    expect(html).toContain('<div data-size="large"><p>about</p></div>')
+    expect(html).not.toContain('SET_PREFS')
+  })
+
+  test('defaults without the cookie; prerendered pages set them before paint', async () => {
+    const html = await (await h(get('/about', { 'x-fyrqo-prerender': '1' }))).text()
+    expect(html).toContain('<html lang="en" data-text-size="normal" data-density="comfy">')
+    expect(html).toContain('initial-scale=1"><script>SET_PREFS()</script><title>')
+  })
+})

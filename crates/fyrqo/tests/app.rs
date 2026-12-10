@@ -1,4 +1,4 @@
-//! HTTP behaviour of the Rust core, matching `packages/server/test` for the TS handler.
+//! HTTP behaviour of the Rust core, matching `packages/fyrqo/test/server` for the TS handler.
 
 use futures_executor::block_on;
 use fyrqo::app::{LayoutModule, RenderFn};
@@ -395,7 +395,7 @@ fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
     assert!(!fyrqo::response::null_body_status(fyrqo::http::StatusCode::OK));
 }
 
-/// `i18n` and preferences, as `packages/server/test/i18n.test.ts` checks the TS handler.
+/// `i18n` and preferences, as `packages/fyrqo/test/server/i18n.test.ts` checks the TS handler.
 fn translated() -> App {
     let options: AppOptions = serde_json::from_value(serde_json::json!({
         "i18n": {

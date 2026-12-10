@@ -16,7 +16,7 @@ symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(app, 'node_mod
 const port = 4996
 const origin = `http://localhost:${port}`
 const proc = Bun.spawn(
-  ['bun', join(root, 'packages', 'cli', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
+  ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
   {
     cwd: app,
     stdout: 'ignore',

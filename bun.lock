@@ -7,14 +7,9 @@
       "devDependencies": {
         "@biomejs/biome": "^2.6.10",
         "@changesets/cli": "^3.1.0",
-        "@fyrqo/adapter-aws-lambda": "workspace:*",
-        "@fyrqo/adapter-cloudflare": "workspace:*",
-        "@fyrqo/adapter-deno": "workspace:*",
-        "@fyrqo/adapter-netlify": "workspace:*",
-        "@fyrqo/adapter-node": "workspace:*",
-        "@fyrqo/adapter-vercel": "workspace:*",
         "@types/bun": "^1.4.5",
         "ajv": "8",
+        "fyrqo": "workspace:*",
         "lefthook": "^2.3.2",
         "oxc-parser": "^0.162.0",
         "playwright-core": "^1.65.2",
@@ -30,14 +25,12 @@
     "examples/blog": {
       "name": "example-blog",
       "dependencies": {
-        "@fyrqo/adapter-static": "workspace:*",
         "fyrqo": "workspace:*",
       },
     },
     "examples/cloudflare": {
       "name": "example-cloudflare",
       "dependencies": {
-        "@fyrqo/adapter-cloudflare": "workspace:*",
         "fyrqo": "workspace:*",
       },
     },
@@ -50,156 +43,8 @@
     "examples/rust-app": {
       "name": "example-rust-app",
       "dependencies": {
-        "@fyrqo/adapter-rust": "workspace:*",
         "fyrqo": "workspace:*",
       },
-    },
-    "packages/adapters/aws-lambda": {
-      "name": "@fyrqo/adapter-aws-lambda",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/adapter-utils": "workspace:*",
-      },
-    },
-    "packages/adapters/bun": {
-      "name": "@fyrqo/adapter-bun",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/serve": "workspace:*",
-      },
-    },
-    "packages/adapters/cloudflare": {
-      "name": "@fyrqo/adapter-cloudflare",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/adapter-utils": "workspace:*",
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/data": "workspace:*",
-        "@fyrqo/realtime": "workspace:*",
-        "oxc-parser": "^0.162.0",
-      },
-      "peerDependencies": {
-        "@cloudflare/workers-types": "^5",
-        "wrangler": "^4",
-      },
-      "optionalPeers": [
-        "@cloudflare/workers-types",
-        "wrangler",
-      ],
-    },
-    "packages/adapters/deno": {
-      "name": "@fyrqo/adapter-deno",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/adapter-utils": "workspace:*",
-        "@fyrqo/serve": "workspace:*",
-      },
-    },
-    "packages/adapters/netlify": {
-      "name": "@fyrqo/adapter-netlify",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/adapter-utils": "workspace:*",
-      },
-    },
-    "packages/adapters/node": {
-      "name": "@fyrqo/adapter-node",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/adapter-utils": "workspace:*",
-        "@fyrqo/serve": "workspace:*",
-      },
-    },
-    "packages/adapters/rust": {
-      "name": "@fyrqo/adapter-rust",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/config": "workspace:*",
-      },
-    },
-    "packages/adapters/static": {
-      "name": "@fyrqo/adapter-static",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/adapter-utils": "workspace:*",
-        "@fyrqo/i18n": "workspace:*",
-        "@fyrqo/router": "workspace:*",
-      },
-    },
-    "packages/adapters/utils": {
-      "name": "@fyrqo/adapter-utils",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/config": "workspace:*",
-      },
-    },
-    "packages/adapters/vercel": {
-      "name": "@fyrqo/adapter-vercel",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/adapter-utils": "workspace:*",
-      },
-    },
-    "packages/api-docs": {
-      "name": "@fyrqo/api-docs",
-      "version": "0.6.1",
-    },
-    "packages/cli": {
-      "name": "fyrqo",
-      "version": "0.6.1",
-      "bin": {
-        "fyrqo": "./bin/fyrqo.ts",
-      },
-      "dependencies": {
-        "@fontsource/inter": "^5.3.1",
-        "@fyrqo/adapter-bun": "workspace:*",
-        "@fyrqo/adapter-cloudflare": "workspace:*",
-        "@fyrqo/adapter-rust": "workspace:*",
-        "@fyrqo/api-docs": "workspace:*",
-        "@fyrqo/compiler": "workspace:*",
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/core": "workspace:*",
-        "@fyrqo/data": "workspace:*",
-        "@fyrqo/dom": "workspace:*",
-        "@fyrqo/fmt": "workspace:*",
-        "@fyrqo/i18n": "workspace:*",
-        "@fyrqo/image": "workspace:*",
-        "@fyrqo/openapi": "workspace:*",
-        "@fyrqo/realtime": "workspace:*",
-        "@fyrqo/router": "workspace:*",
-        "@fyrqo/serve": "workspace:*",
-        "@fyrqo/server": "workspace:*",
-        "@fyrqo/spec": "workspace:*",
-        "@fyrqo/store": "workspace:*",
-        "@jsquash/avif": "^2.1.1",
-        "@jsquash/jpeg": "^1.6.0",
-        "@jsquash/oxipng": "^2.3.0",
-        "@jsquash/png": "^3.1.1",
-        "@jsquash/resize": "^2.1.1",
-        "@jsquash/webp": "^1.5.0",
-        "@resvg/resvg-wasm": "^2.6.2",
-        "satori": "^0.64.3",
-      },
-      "devDependencies": {
-        "@fyrqo/target-tauri": "workspace:*",
-      },
-    },
-    "packages/compiler": {
-      "name": "@fyrqo/compiler",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/router": "workspace:*",
-        "magic-string": "^0.30.21",
-        "oxc-parser": "^0.162.0",
-      },
-    },
-    "packages/config": {
-      "name": "@fyrqo/config",
-      "version": "0.6.1",
-    },
-    "packages/core": {
-      "name": "@fyrqo/core",
-      "version": "0.6.1",
     },
     "packages/create-fyrqo": {
       "name": "create-fyrqo",
@@ -208,141 +53,44 @@
         "create-fyrqo": "./src/index.ts",
       },
     },
-    "packages/data": {
-      "name": "@fyrqo/data",
+    "packages/fyrqo": {
+      "name": "fyrqo",
       "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/spec": "workspace:*",
+      "bin": {
+        "fyrqo": "./bin/fyrqo.ts",
       },
-    },
-    "packages/dom": {
-      "name": "@fyrqo/dom",
-      "version": "0.6.1",
       "dependencies": {
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/core": "workspace:*",
-      },
-      "devDependencies": {
-        "@fyrqo/compiler": "workspace:*",
-        "@happy-dom/global-registrator": "^20.0.0",
-      },
-    },
-    "packages/fmt": {
-      "name": "@fyrqo/fmt",
-      "version": "0.6.1",
-    },
-    "packages/i18n": {
-      "name": "@fyrqo/i18n",
-      "version": "0.6.0",
-      "dependencies": {
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/core": "workspace:*",
-        "@fyrqo/dom": "workspace:*",
-        "@fyrqo/spec": "workspace:*",
+        "@fontsource/inter": "^5.3.1",
+        "@jsquash/avif": "^2.1.1",
+        "@jsquash/jpeg": "^1.6.0",
+        "@jsquash/oxipng": "^2.3.0",
+        "@jsquash/png": "^3.1.1",
+        "@jsquash/resize": "^2.1.1",
+        "@jsquash/webp": "^1.5.0",
+        "@resvg/resvg-wasm": "^2.6.2",
+        "magic-string": "^0.30.21",
+        "oxc-parser": "^0.162.0",
+        "satori": "^0.64.3",
       },
       "devDependencies": {
         "@happy-dom/global-registrator": "^20.0.0",
-      },
-    },
-    "packages/image": {
-      "name": "@fyrqo/image",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/core": "workspace:*",
-        "@fyrqo/spec": "workspace:*",
-      },
-    },
-    "packages/openapi": {
-      "name": "@fyrqo/openapi",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/router": "workspace:*",
-      },
-    },
-    "packages/realtime": {
-      "name": "@fyrqo/realtime",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/openapi": "workspace:*",
-        "@fyrqo/router": "workspace:*",
-        "@fyrqo/spec": "workspace:*",
-      },
-      "devDependencies": {
-        "@fyrqo/serve": "workspace:*",
-      },
-    },
-    "packages/router": {
-      "name": "@fyrqo/router",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/core": "workspace:*",
-        "@fyrqo/data": "workspace:*",
-      },
-    },
-    "packages/serve": {
-      "name": "@fyrqo/serve",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/spec": "workspace:*",
-      },
-    },
-    "packages/server": {
-      "name": "@fyrqo/server",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/core": "workspace:*",
-        "@fyrqo/data": "workspace:*",
-        "@fyrqo/realtime": "workspace:*",
-        "@fyrqo/router": "workspace:*",
-        "@fyrqo/spec": "workspace:*",
-      },
-      "devDependencies": {
-        "@fyrqo/compiler": "workspace:*",
-        "@fyrqo/image": "workspace:*",
-        "@fyrqo/openapi": "workspace:*",
-      },
-    },
-    "packages/spec": {
-      "name": "@fyrqo/spec",
-      "version": "0.6.1",
-      "devDependencies": {
-        "@fyrqo/openapi": "workspace:*",
-      },
-    },
-    "packages/store": {
-      "name": "@fyrqo/store",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/core": "workspace:*",
-      },
-      "devDependencies": {
-        "@happy-dom/global-registrator": "^20.0.0",
+        "@tauri-apps/api": "^2.13.0",
         "fake-indexeddb": "^6.0.0",
       },
+      "peerDependencies": {
+        "@cloudflare/workers-types": "^5",
+        "@tauri-apps/api": "^2.12.0",
+        "wrangler": "^4",
+      },
+      "optionalPeers": [
+        "@cloudflare/workers-types",
+        "@tauri-apps/api",
+        "wrangler",
+      ],
     },
     "packages/targets/extension": {
       "name": "@fyrqo/target-extension",
       "version": "0.0.0",
-    },
-    "packages/targets/tauri": {
-      "name": "@fyrqo/target-tauri",
-      "version": "0.6.1",
-      "dependencies": {
-        "@fyrqo/adapter-static": "workspace:*",
-        "@fyrqo/config": "workspace:*",
-        "@fyrqo/realtime": "workspace:*",
-      },
-      "devDependencies": {
-        "@tauri-apps/api": "^2.13.0",
-      },
-      "peerDependencies": {
-        "@tauri-apps/api": "^2.12.0",
-      },
     },
   },
   "packages": {
@@ -404,61 +152,7 @@
 
     "@fontsource/inter": ["@fontsource/inter@5.3.1", "", {}, "sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw=="],
 
-    "@fyrqo/adapter-aws-lambda": ["@fyrqo/adapter-aws-lambda@workspace:packages/adapters/aws-lambda"],
-
-    "@fyrqo/adapter-bun": ["@fyrqo/adapter-bun@workspace:packages/adapters/bun"],
-
-    "@fyrqo/adapter-cloudflare": ["@fyrqo/adapter-cloudflare@workspace:packages/adapters/cloudflare"],
-
-    "@fyrqo/adapter-deno": ["@fyrqo/adapter-deno@workspace:packages/adapters/deno"],
-
-    "@fyrqo/adapter-netlify": ["@fyrqo/adapter-netlify@workspace:packages/adapters/netlify"],
-
-    "@fyrqo/adapter-node": ["@fyrqo/adapter-node@workspace:packages/adapters/node"],
-
-    "@fyrqo/adapter-rust": ["@fyrqo/adapter-rust@workspace:packages/adapters/rust"],
-
-    "@fyrqo/adapter-static": ["@fyrqo/adapter-static@workspace:packages/adapters/static"],
-
-    "@fyrqo/adapter-utils": ["@fyrqo/adapter-utils@workspace:packages/adapters/utils"],
-
-    "@fyrqo/adapter-vercel": ["@fyrqo/adapter-vercel@workspace:packages/adapters/vercel"],
-
-    "@fyrqo/api-docs": ["@fyrqo/api-docs@workspace:packages/api-docs"],
-
-    "@fyrqo/compiler": ["@fyrqo/compiler@workspace:packages/compiler"],
-
-    "@fyrqo/config": ["@fyrqo/config@workspace:packages/config"],
-
-    "@fyrqo/core": ["@fyrqo/core@workspace:packages/core"],
-
-    "@fyrqo/data": ["@fyrqo/data@workspace:packages/data"],
-
-    "@fyrqo/dom": ["@fyrqo/dom@workspace:packages/dom"],
-
-    "@fyrqo/fmt": ["@fyrqo/fmt@workspace:packages/fmt"],
-
-    "@fyrqo/i18n": ["@fyrqo/i18n@workspace:packages/i18n"],
-
-    "@fyrqo/image": ["@fyrqo/image@workspace:packages/image"],
-
-    "@fyrqo/openapi": ["@fyrqo/openapi@workspace:packages/openapi"],
-
-    "@fyrqo/realtime": ["@fyrqo/realtime@workspace:packages/realtime"],
-
-    "@fyrqo/router": ["@fyrqo/router@workspace:packages/router"],
-
-    "@fyrqo/serve": ["@fyrqo/serve@workspace:packages/serve"],
-
-    "@fyrqo/server": ["@fyrqo/server@workspace:packages/server"],
-
-    "@fyrqo/spec": ["@fyrqo/spec@workspace:packages/spec"],
-
-    "@fyrqo/store": ["@fyrqo/store@workspace:packages/store"],
-
     "@fyrqo/target-extension": ["@fyrqo/target-extension@workspace:packages/targets/extension"],
-
-    "@fyrqo/target-tauri": ["@fyrqo/target-tauri@workspace:packages/targets/tauri"],
 
     "@happy-dom/global-registrator": ["@happy-dom/global-registrator@20.14.6", "", { "dependencies": { "@types/node": ">=20.0.0", "happy-dom": "^20.14.6" } }, "sha512-Xd2FwCdm0cAZ+EG0upp69tpxBT9jtvVxaZv1lnbgWsNaZyEuPs0PojYgvCmtQ1RRdRCYCyWTeLjn3Z0aSxDchA=="],
 
@@ -634,7 +328,7 @@
 
     "fflate": ["fflate@0.7.5", "", {}, "sha512-QieYf//cis6ywHNi5qW1+PXPQ4bC+XVJAtS4AXIML8P76GroEiOxm/oQtn1f02UkJY1+KsXMJcC+R2v/Eg4G3g=="],
 
-    "fyrqo": ["fyrqo@workspace:packages/cli"],
+    "fyrqo": ["fyrqo@workspace:packages/fyrqo"],
 
     "happy-dom": ["happy-dom@20.14.6", "", { "dependencies": { "@types/node": ">=20.0.0", "@types/whatwg-mimetype": "^3.0.2", "@types/ws": "^8.18.1", "buffer-image-size": "^0.6.4", "entities": "^7.0.1", "whatwg-mimetype": "^3.0.0", "ws": "^8.21.0" } }, "sha512-5DDsf4QmEIlRL6NkCv/fxSjYHHkZceL/IaYQdJc2h3G7DRTEai++VTjbfL0LB9geW2VrA3+vrjF3Efx+OTtX0Q=="],
 

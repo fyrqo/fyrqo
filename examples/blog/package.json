@@ -8,7 +8,6 @@
     "preview": "fyrqo preview"
   },
   "dependencies": {
-    "@fyrqo/adapter-static": "workspace:*",
     "fyrqo": "workspace:*"
   }
 }

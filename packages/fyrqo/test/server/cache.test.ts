@@ -1,0 +1,216 @@
+import { describe, expect, test } from 'bun:test'
+import type { PageModule, RouteDef } from '#router'
+import { createHandler, memoryCache, revalidatePath } from '../../src/server/index.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
+
+const manifest = { islands: {}, loader: '' }
+const get = (path: string, method = 'GET'): Request =>
+  new Request(`http://localhost${path}`, { method, headers: { accept: 'text/html' } })
+
+function counterApp(page: Partial<PageModule> = {}, dev = false) {
+  let renders = 0
+  const routes: RouteDef[] = [
+    {
+      id: '/news',
+      pattern: '/news',
+      layouts: [],
+      page: {
+        revalidate: 0.05,
+        loader: async () => {
+          renders++
+          await Bun.sleep(5)
+          return renders
+        },
+        default: (p) => new SSRNode(`<p>render ${p.data as number}</p>`) as never,
+        ...page,
+      },
+    },
+  ]
+  const handler = createHandler({ routes, manifest, options: { dev } })
+  return { handler, renders: () => renders }
+}
+
+const body = async (res: Response): Promise<string> =>
+  (await res.text()).match(/<p>(.*?)<\/p>/)?.[1] ?? ''
+
+describe('incremental regeneration', () => {
+  test('MISS renders and stores; HIT serves the copy; STALE serves it and refreshes behind', async () => {
+    const { handler, renders } = counterApp()
+    const first = await handler(get('/news'))
+    expect(first.headers.get('x-fyrqo-cache')).toBe('MISS')
+    expect(first.headers.get('cache-control')).toBe(
+      'public, max-age=0, s-maxage=0.05, stale-while-revalidate=86400',
+    )
+    expect(await body(first)).toBe('render 1')
+    const hit = await handler(get('/news'))
+    expect(hit.headers.get('x-fyrqo-cache')).toBe('HIT')
+    expect(await body(hit)).toBe('render 1')
+    await Bun.sleep(60)
+    const stale = await handler(get('/news'))
+    expect(stale.headers.get('x-fyrqo-cache')).toBe('STALE')
+    expect(await body(stale)).toBe('render 1')
+    await Bun.sleep(20) // the background render finishes
+    const fresh = await handler(get('/news'))
+    expect(fresh.headers.get('x-fyrqo-cache')).toBe('HIT')
+    expect(await body(fresh)).toBe('render 2')
+    expect(renders()).toBe(2)
+  })
+
+  test('many requests at once render the page once', async () => {
+    const { handler, renders } = counterApp()
+    const all = await Promise.all(Array.from({ length: 8 }, () => handler(get('/news'))))
+    expect(renders()).toBe(1)
+    expect(new Set(await Promise.all(all.map(body)))).toEqual(new Set(['render 1']))
+  })
+
+  test('query strings are separate pages; revalidatePath drops a path and its variants', async () => {
+    const { handler, renders } = counterApp({ revalidate: 3600 })
+    await handler(get('/news'))
+    await handler(get('/news?page=2'))
+    expect(renders()).toBe(2)
+    expect((await handler(get('/news?page=2'))).headers.get('x-fyrqo-cache')).toBe('HIT')
+    await revalidatePath('/news')
+    expect((await handler(get('/news'))).headers.get('x-fyrqo-cache')).toBe('MISS')
+    expect((await handler(get('/news?page=2'))).headers.get('x-fyrqo-cache')).toBe('MISS')
+    expect(renders()).toBe(4)
+  })
+
+  test('personal (set-cookie) and failed pages are never shared', async () => {
+    const cookie = counterApp({
+      loader: (ctx) => {
+        ctx.setHeader('set-cookie', 'seen=1')
+        return 1
+      },
+    })
+    const res = await cookie.handler(get('/news'))
+    expect(res.headers.get('x-fyrqo-cache')).toBeNull()
+    expect(res.headers.get('set-cookie')).toBe('seen=1')
+    expect((await cookie.handler(get('/news'))).headers.get('x-fyrqo-cache')).toBeNull()
+
+    const failing = counterApp({
+      loader: () => {
+        throw new Error('db down')
+      },
+    })
+    const original = console.error
+    console.error = () => {}
+    const failed = await failing.handler(get('/news'))
+    console.error = original
+    expect(failed.status).toBe(500)
+    expect(failed.headers.get('x-fyrqo-cache')).toBeNull()
+  })
+
+  test('HEAD gets headers only; dev mode never caches', async () => {
+    const { handler } = counterApp()
+    const head = await handler(get('/news', 'HEAD'))
+    expect(head.headers.get('x-fyrqo-cache')).toBe('MISS')
+    expect(await head.text()).toBe('')
+    const dev = counterApp({}, true)
+    await dev.handler(get('/news'))
+    const again = await dev.handler(get('/news'))
+    expect(again.headers.get('x-fyrqo-cache')).toBeNull()
+    expect(dev.renders()).toBe(2)
+  })
+
+  test('the background render runs under the platform waitUntil (Cloudflare, Vercel, Netlify)', async () => {
+    const { handler } = counterApp()
+    await handler(get('/news'))
+    await Bun.sleep(60)
+    const tasks: Promise<unknown>[] = []
+    await handler(get('/news'), { ctx: { waitUntil: (t: Promise<unknown>) => tasks.push(t) } })
+    expect(tasks.length).toBe(1)
+    await tasks[0]
+  })
+})
+
+test('each host has its own cached copy, and revalidatePath clears them all', async () => {
+  let renders = 0
+  const routes: RouteDef[] = [
+    {
+      id: '/home',
+      pattern: '/home',
+      layouts: [],
+      page: {
+        revalidate: 3600,
+        loader: (ctx) => {
+          renders++
+          return ctx.url.host
+        },
+        default: (p) => new SSRNode(`<p>${p.data as string}</p>`) as never,
+      },
+    },
+  ]
+  const handler = createHandler({ routes, manifest })
+  const at = (host: string) =>
+    handler(new Request(`http://${host}/home`, { headers: { accept: 'text/html' } }))
+  expect(await body(await at('site.example'))).toBe('site.example')
+  // A forged Host renders (and caches) separately: it can't replace the real site's page.
+  expect(await body(await at('evil.example'))).toBe('evil.example')
+  const real = await at('site.example')
+  expect(real.headers.get('x-fyrqo-cache')).toBe('HIT')
+  expect(await body(real)).toBe('site.example')
+  await revalidatePath('/home')
+  expect((await at('site.example')).headers.get('x-fyrqo-cache')).toBe('MISS')
+  expect((await at('evil.example')).headers.get('x-fyrqo-cache')).toBe('MISS')
+  expect(renders).toBe(4)
+})
+
+test('memoryCache drops the least recently used page past its limit', () => {
+  const store = memoryCache(2)
+  const entry = (body: string) => ({ body, status: 200, headers: [], time: 0 })
+  store.set('/a', entry('a'))
+  store.set('/b', entry('b'))
+  store.get('/a') // used: now newer than /b
+  store.set('/c', entry('c'))
+  expect(store.get('/b')).toBeUndefined()
+  const keys = store.keys?.() as Iterable<string>
+  expect([...keys]).toEqual(['/a', '/c'])
+})
+
+test('isr.store cloudflare-kv: pages in Workers KV, shared between handlers, with a TTL', async () => {
+  const map = new Map<string, string>()
+  const ttls: Record<string, number | undefined> = {}
+  const ISR = {
+    get: async (k: string) => map.get(k) ?? null,
+    put: async (k: string, v: string, o?: { expirationTtl?: number }) => {
+      map.set(k, v)
+      ttls[k] = o?.expirationTtl
+    },
+    delete: async (k: string) => void map.delete(k),
+    list: async ({ prefix = '' }: { prefix?: string }) => ({
+      keys: [...map.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+      list_complete: true,
+    }),
+  }
+  let renders = 0
+  const routes: RouteDef[] = [
+    {
+      id: '/kv',
+      pattern: '/kv',
+      layouts: [],
+      page: {
+        revalidate: 120,
+        loader: () => ++renders,
+        default: (p) => new SSRNode(`<p>${p.data as number}</p>`) as never,
+      },
+    },
+  ]
+  const options = { isr: { store: { driver: 'cloudflare-kv' as const, binding: 'ISR' } } }
+  // Two handlers: two isolates of the same Worker.
+  const a = createHandler({ routes, manifest, options })
+  const b = createHandler({ routes, manifest, options })
+  const platform = { env: { ISR } }
+  const first = await a(get('/kv'), platform)
+  expect(first.headers.get('x-fyrqo-cache')).toBe('MISS')
+  expect(ttls).toEqual({ 'isr:localhost/kv': 120 + 86_400 })
+  const other = await b(get('/kv'), platform)
+  expect(other.headers.get('x-fyrqo-cache')).toBe('HIT')
+  expect(await body(other)).toBe('1')
+  // revalidatePath reaches the KV keys (query variants too, through keys()).
+  await b(get('/kv?page=2'), platform)
+  await revalidatePath('/kv')
+  expect([...map.keys()]).toEqual([])
+  expect(() =>
+    createHandler({ routes, manifest, options: { isr: { store: { driver: 'd1' } } } }),
+  ).toThrow('isr.store: unsupported driver "d1"')
+})

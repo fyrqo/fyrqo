@@ -1,0 +1,113 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { generatePreviews, imageFile, previewTags, readHead, splitTitle } from '../../src/cli/og.ts'
+
+const page = (head: string) =>
+  `<!doctype html><html lang="es"><head><meta charset="utf-8">${head}</head><body><h1>x</h1></body></html>`
+
+describe('og', () => {
+  test('reads the title, description, language, canonical link and existing tags', () => {
+    const h = readHead(
+      page(
+        '<title>Routing &amp; links | Fyrqo</title><meta name="description" content="How &quot;routes&quot; work"><link rel="canonical" href="https://fyrqo.com/docs/routing"><meta name="twitter:card" content="summary">',
+      ),
+    )
+    expect(h).toMatchObject({
+      title: 'Routing & links | Fyrqo',
+      description: 'How "routes" work',
+      lang: 'es',
+      canonical: 'https://fyrqo.com/docs/routing',
+    })
+    expect(h.has.has('twitter:card')).toBe(true)
+  })
+
+  test('splits the site name off the title', () => {
+    expect(splitTitle('Routing | Fyrqo')).toEqual({ title: 'Routing', site: 'Fyrqo' })
+    expect(splitTitle('Fyrqo')).toEqual({ title: 'Fyrqo', site: '' })
+    expect(splitTitle('Pricing - Acme', 'Acme')).toEqual({ title: 'Pricing', site: 'Acme' })
+  })
+
+  test('image paths follow the page path', () => {
+    expect(imageFile('/')).toBe('og/index.png')
+    expect(imageFile('/docs/routing/')).toBe('og/docs/routing.png')
+  })
+
+  test('a page keeps the tags it already has', () => {
+    const head = readHead(page('<title>A</title><meta property="og:title" content="Mine">'))
+    const tags = previewTags(
+      head,
+      { title: 'A', description: '', path: '/', site: '', lang: 'en', width: 1200, height: 630 },
+      'https://a.dev/og/index.png',
+      'https://a.dev/',
+    )
+    expect(tags).not.toContain('og:title')
+    expect(tags).not.toContain('og:description')
+    expect(tags).toContain('<meta property="og:image" content="https://a.dev/og/index.png">')
+    expect(tags).toContain('<meta name="twitter:card" content="summary_large_image">')
+  })
+
+  test('draws a 1200×630 PNG per page, adds the tags, skips pages with their own image, and caches', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fyrqo-og-'))
+    const client = join(root, 'dist', 'client')
+    mkdirSync(join(client, 'docs'), { recursive: true })
+    writeFileSync(
+      join(client, 'index.html'),
+      page('<title>Fyrqo</title><meta name="description" content="Fast">'),
+    )
+    writeFileSync(join(client, 'docs', 'routing.html'), page('<title>Routing | Fyrqo</title>'))
+    writeFileSync(
+      join(client, 'own.html'),
+      page('<title>Own</title><meta property="og:image" content="https://x/y.png">'),
+    )
+    const logs: string[] = []
+    const run = () =>
+      generatePreviews({
+        root,
+        clientDir: client,
+        paths: ['/', '/docs/routing', '/own'],
+        options: { site: 'https://fyrqo.com' },
+        log: (m) => logs.push(m),
+      })
+    expect(await run()).toBe(2)
+    const png = readFileSync(join(client, 'og', 'docs', 'routing.png'))
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    expect(png.readUInt32BE(16)).toBe(1200)
+    expect(png.readUInt32BE(20)).toBe(630)
+    const html = readFileSync(join(client, 'docs', 'routing.html'), 'utf8')
+    expect(html).toContain(
+      '<meta property="og:image" content="https://fyrqo.com/og/docs/routing.png">',
+    )
+    expect(html).toContain('<meta property="og:title" content="Routing">')
+    expect(html).toContain('<meta property="og:url" content="https://fyrqo.com/docs/routing">')
+    expect(readFileSync(join(client, 'own.html'), 'utf8')).not.toContain('/og/')
+    // Second build: nothing redrawn.
+    writeFileSync(
+      join(client, 'index.html'),
+      page('<title>Fyrqo</title><meta name="description" content="Fast">'),
+    )
+    expect(await run()).toBe(0)
+  }, 60_000)
+
+  test('uses the app card component when there is one', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fyrqo-og-'))
+    const client = join(root, 'dist', 'client')
+    mkdirSync(join(root, 'src'), { recursive: true })
+    mkdirSync(client, { recursive: true })
+    writeFileSync(
+      join(root, 'src', 'og.tsx'),
+      `export default function Card(p: { title: string }) {\n  return <div style="display:flex;width:100%;height:100%;background:#123;color:#fff;font-size:80px">{p.title}</div>\n}\n`,
+    )
+    writeFileSync(join(client, 'index.html'), page('<title>Custom &lt;card&gt;</title>'))
+    const drawn = await generatePreviews({
+      root,
+      clientDir: client,
+      paths: ['/'],
+      options: {},
+      log: () => {},
+    })
+    expect(drawn).toBe(1)
+    expect(readFileSync(join(client, 'og', 'index.png')).length).toBeGreaterThan(1000)
+  }, 60_000)
+})

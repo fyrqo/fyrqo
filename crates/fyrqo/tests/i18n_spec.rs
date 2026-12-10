@@ -1,5 +1,5 @@
-//! The translation vectors in `packages/spec/fixtures/i18n.json`, which the TS runtime is tested
-//! against too (`packages/i18n/test/spec.test.ts`): locale resolution, links, static files per
+//! The translation vectors in `packages/fyrqo/spec/fixtures/i18n.json`, which the TS runtime is tested
+//! against too (`packages/fyrqo/test/i18n/spec.test.ts`): locale resolution, links, static files per
 //! locale, messages and plural rules.
 
 use fyrqo::Url;
@@ -8,7 +8,7 @@ use fyrqo::spec::I18nOptions;
 use serde_json::Value as Json;
 
 fn vectors() -> Json {
-    serde_json::from_str(include_str!("../../../packages/spec/fixtures/i18n.json")).expect("fixture parses")
+    serde_json::from_str(include_str!("../../../packages/fyrqo/spec/fixtures/i18n.json")).expect("fixture parses")
 }
 
 /// The vectors give what resolution reads; the rest of the options are filled in.

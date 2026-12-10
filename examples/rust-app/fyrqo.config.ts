@@ -1,4 +1,4 @@
-import { rustAdapter } from '@fyrqo/adapter-rust'
+import { rustAdapter } from 'fyrqo/adapters/rust'
 import { defineConfig } from 'fyrqo/config'
 
 export default defineConfig({

@@ -1,4 +1,4 @@
-import { staticAdapter } from '@fyrqo/adapter-static'
+import { staticAdapter } from 'fyrqo/adapters/static'
 import { defineConfig } from 'fyrqo/config'
 
 export default defineConfig({

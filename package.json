@@ -4,7 +4,6 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "packages/adapters/*",
     "packages/targets/*",
     "examples/*"
   ],
@@ -25,24 +24,19 @@
     "e2e:runtimes": "bun e2e/runtimes/run.ts",
     "e2e:server": "bun e2e/server/conformance.ts",
     "e2e:rust": "bun scripts/rust-parity.ts examples/basic && bun scripts/rust-parity.ts examples/rust-app && bun scripts/rust-parity.ts examples/i18n && bun scripts/rust-static-parity.ts examples/blog",
-    "gen": "bun scripts/gen-defaults.ts && bun packages/spec/gen.ts && bun scripts/gen-config-docs.ts",
-    "gen:check": "bun scripts/gen-defaults.ts --check && bun packages/spec/gen.ts --check && bun scripts/gen-config-docs.ts --check",
+    "gen": "bun scripts/gen-defaults.ts && bun packages/fyrqo/spec/gen.ts && bun scripts/gen-config-docs.ts && bun scripts/gen-imports.ts",
+    "gen:check": "bun scripts/gen-defaults.ts --check && bun packages/fyrqo/spec/gen.ts --check && bun scripts/gen-config-docs.ts --check && bun scripts/gen-imports.ts --check",
     "standards": "bun scripts/standards.ts --latest",
     "bench": "bun scripts/bench.ts",
     "crates:check": "cargo publish --workspace --dry-run --allow-dirty",
-    "sync": "bun packages/cli/bin/fyrqo.ts sync --root examples/basic && bun packages/cli/bin/fyrqo.ts sync --root examples/rust-app && bun packages/cli/bin/fyrqo.ts sync --root examples/blog && bun packages/cli/bin/fyrqo.ts sync --root examples/i18n"
+    "sync": "bun packages/fyrqo/bin/fyrqo.ts sync --root examples/basic && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/rust-app && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/blog && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/i18n"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
     "@changesets/cli": "^3.1.0",
-    "@fyrqo/adapter-aws-lambda": "workspace:*",
-    "@fyrqo/adapter-cloudflare": "workspace:*",
-    "@fyrqo/adapter-deno": "workspace:*",
-    "@fyrqo/adapter-netlify": "workspace:*",
-    "@fyrqo/adapter-node": "workspace:*",
-    "@fyrqo/adapter-vercel": "workspace:*",
     "@types/bun": "^1.4.5",
     "ajv": "8",
+    "fyrqo": "workspace:*",
     "lefthook": "^2.3.2",
     "oxc-parser": "^0.162.0",
     "playwright-core": "^1.65.2",

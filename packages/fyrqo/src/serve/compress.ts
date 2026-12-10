@@ -1,0 +1,170 @@
+import {
+  brotliCompressSync,
+  constants,
+  createBrotliCompress,
+  createGzip,
+  gzipSync,
+} from 'node:zlib'
+import {
+  ASSETS_PREFIX,
+  BROTLI_QUALITY,
+  BROTLI_QUALITY_STATIC,
+  COMPRESS_CACHE_ENTRIES,
+  COMPRESS_ENCODINGS,
+  COMPRESS_MIN_BYTES,
+  COMPRESSIBLE,
+  GZIP_LEVEL,
+  GZIP_LEVEL_STATIC,
+} from '#config/defaults'
+import type { CompressionOptions } from './types.ts'
+
+type Encoding = 'br' | 'gzip'
+
+/** RFC 9110 §12.5.3: the best encoding the client accepts (q > 0), in our order of preference. */
+export function negotiate(accept: string, offered: readonly Encoding[]): Encoding | null {
+  const q = new Map<string, number>()
+  for (const part of accept.split(',')) {
+    const [name = '', ...params] = part.trim().toLowerCase().split(';')
+    const qp = params.map((p) => p.trim()).find((p) => p.startsWith('q='))
+    q.set(name.trim(), qp ? Number(qp.slice(2)) : 1)
+  }
+  for (const e of offered) {
+    const weight = q.get(e) ?? q.get('*')
+    if (weight !== undefined && weight > 0) return e
+  }
+  return null
+}
+
+export interface Compressor {
+  compress(request: Request, response: Response, immutablePrefix?: string): Promise<Response>
+}
+
+/** Compresses text responses: streams chunk by chunk (flushed), small bodies are left alone. */
+export function compressor(options: CompressionOptions = {}): Compressor {
+  const offered = options.encodings ?? [...COMPRESS_ENCODINGS]
+  const types =
+    options.types instanceof RegExp ? options.types : new RegExp(options.types ?? COMPRESSIBLE)
+  const minBytes = options.minBytes ?? COMPRESS_MIN_BYTES
+  const brDynamic = options.brotliQuality?.dynamic ?? BROTLI_QUALITY
+  const brStatic = options.brotliQuality?.static ?? BROTLI_QUALITY_STATIC
+  const gzDynamic = options.gzipLevel?.dynamic ?? GZIP_LEVEL
+  const gzStatic = options.gzipLevel?.static ?? GZIP_LEVEL_STATIC
+  const max = options.cacheEntries ?? COMPRESS_CACHE_ENTRIES
+  const cache = new Map<string, Uint8Array<ArrayBuffer>>()
+
+  const sync = (raw: Uint8Array, encoding: Encoding, hashed: boolean): Uint8Array<ArrayBuffer> =>
+    new Uint8Array(
+      encoding === 'br'
+        ? brotliCompressSync(raw, {
+            params: { [constants.BROTLI_PARAM_QUALITY]: hashed ? brStatic : brDynamic },
+          })
+        : gzipSync(raw, { level: hashed ? gzStatic : gzDynamic }),
+    ) as Uint8Array<ArrayBuffer>
+
+  return {
+    async compress(request, response, immutablePrefix = ASSETS_PREFIX) {
+      if (
+        !response.body ||
+        request.method === 'HEAD' ||
+        response.status === 206 ||
+        response.status === 204 ||
+        response.status === 304 ||
+        response.headers.has('content-encoding') ||
+        /\bno-transform\b/.test(response.headers.get('cache-control') ?? '') ||
+        !types.test(response.headers.get('content-type') ?? '')
+      )
+        return response
+      const encoding = negotiate(request.headers.get('accept-encoding') ?? '', offered)
+      if (!encoding) return withVary(response)
+      const length = response.headers.get('content-length')
+      if (length !== null && Number(length) < minBytes) return withVary(response)
+      // Streamed pages: compress as they flow, flushing each chunk so nothing is held back.
+      if (length === null && response.headers.get('x-accel-buffering') === 'no')
+        return encoded(
+          response,
+          streamCompress(response.body, encoding, brDynamic, gzDynamic),
+          encoding,
+        )
+      const path = new URL(request.url).pathname
+      const hashed = path.startsWith(immutablePrefix)
+      const key = `${encoding}:${path}`
+      const cached = hashed ? cache.get(key) : undefined
+      if (cached) return encoded(response, cached, encoding)
+      const raw = new Uint8Array(await response.arrayBuffer())
+      if (raw.byteLength < minBytes)
+        return withVary(new Response(raw as Uint8Array<ArrayBuffer>, response))
+      const body = sync(raw, encoding, hashed)
+      if (hashed) {
+        if (cache.size >= max) cache.delete(cache.keys().next().value as string)
+        cache.set(key, body)
+      }
+      return encoded(response, body, encoding)
+    },
+  }
+}
+
+function withVary(response: Response): Response {
+  const vary = response.headers.get('vary')
+  if (vary && /\baccept-encoding\b/i.test(vary)) return response
+  try {
+    response.headers.set('vary', vary ? `${vary}, accept-encoding` : 'accept-encoding')
+    return response
+  } catch {
+    const copy = new Response(response.body, response)
+    copy.headers.set('vary', vary ? `${vary}, accept-encoding` : 'accept-encoding')
+    return copy
+  }
+}
+
+function encoded(response: Response, body: BodyInit, encoding: Encoding): Response {
+  const headers = new Headers(response.headers)
+  headers.set('content-encoding', encoding)
+  headers.delete('content-length')
+  // Strong ETags name exact bytes; the encoded body is different bytes (RFC 9110 §8.8.3).
+  const tag = headers.get('etag')
+  if (tag && !tag.startsWith('W/')) headers.set('etag', `W/${tag}`)
+  const vary = headers.get('vary')
+  if (!vary || !/\baccept-encoding\b/i.test(vary))
+    headers.set('vary', vary ? `${vary}, accept-encoding` : 'accept-encoding')
+  return new Response(body, { status: response.status, statusText: response.statusText, headers })
+}
+
+/** Compresses a stream chunk by chunk, flushing after each one so the browser gets it right away. */
+export function streamCompress(
+  body: ReadableStream<Uint8Array>,
+  encoding: Encoding,
+  brotliQuality: number = BROTLI_QUALITY,
+  gzipLevel: number = GZIP_LEVEL,
+): ReadableStream<Uint8Array> {
+  const z =
+    encoding === 'br'
+      ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: brotliQuality } })
+      : createGzip({ level: gzipLevel })
+  let open = true
+  const reader = body.getReader()
+  return new ReadableStream({
+    start(controller) {
+      // After the client goes away, nothing may touch the controller again.
+      z.on('data', (d: Buffer) => open && controller.enqueue(new Uint8Array(d)))
+      z.on('end', () => open && controller.close())
+      z.on('error', (e) => open && controller.error(e))
+      void (async () => {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done || !open) break
+            z.write(value)
+            await new Promise<void>((resolve) => z.flush(() => resolve()))
+          }
+        } finally {
+          z.end()
+        }
+      })().catch((e) => open && controller.error(e))
+    },
+    cancel(reason) {
+      open = false
+      z.destroy()
+      return reader.cancel(reason)
+    },
+  })
+}

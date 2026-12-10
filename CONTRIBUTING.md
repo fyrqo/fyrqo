@@ -21,7 +21,7 @@ the CPU cores by default (`rust.jobs`), so they fit in little memory.
 
 | Repo | What |
 | --- | --- |
-| [fyrqo/fyrqo](https://github.com/fyrqo/fyrqo) (this one) | packages, crates, `@fyrqo/spec`, examples, the user docs (`docs/guide`), all cross-runtime tests |
+| [fyrqo/fyrqo](https://github.com/fyrqo/fyrqo) (this one) | the `fyrqo` and `create-fyrqo` packages, crates, the shared spec, examples, the user docs (`docs/guide`), all cross-runtime tests |
 | [fyrqo/site](https://github.com/fyrqo/site) | fyrqo.com; it copies `docs/guide` from here at build time |
 | [fyrqo/templates](https://github.com/fyrqo/templates) | the `create-fyrqo` starters, written by `bun scripts/export-templates.ts ../templates` |
 
@@ -33,9 +33,9 @@ Never edit these by hand; change the source and run `bun run gen` (CI runs `bun 
 
 | Generated | From |
 | --- | --- |
-| `packages/spec/src/types.ts`, `packages/spec/schema.json`, `crates/*/src/spec.rs` | `packages/spec/defs` (every JSON shape both runtimes share) |
-| `crates/fyrqo/src/defaults.rs` | `packages/config/src/defaults.ts` |
-| the options table in `docs/guide/config.md` | the config schema, `packages/cli/src/schema.ts` |
+| `packages/fyrqo/src/spec/types.ts`, `packages/fyrqo/spec/schema.json`, `crates/*/src/spec.rs` | `packages/fyrqo/spec/defs` (every JSON shape both runtimes share) |
+| `crates/fyrqo/src/defaults.rs` | `packages/fyrqo/src/config/defaults.ts` |
+| the options table in `docs/guide/config.md` | the config schema, `packages/fyrqo/src/cli/schema.ts` |
 
 ## Before you open a PR
 
@@ -58,23 +58,23 @@ Never edit these by hand; change the source and run `bun run gen` (CI runs `bun 
 ## Commits
 
 [Conventional Commits](https://www.conventionalcommits.org): `feat(compiler): …`, `fix(dom): …`, `docs: …`, `perf(core): …`, `chore: …`.
-Scopes are package names without the `@fyrqo/` prefix.
+Scopes are the areas of `packages/fyrqo/src` (`compiler`, `dom`, `cli`, `adapters`, …) or `create-fyrqo`.
 
 ## Tests
 
 | What | Where |
 | --- | --- |
-| Reactivity semantics | `packages/core/test` |
-| Compiler output | `packages/compiler/test` (assert on emitted code) |
-| DOM runtime + compiled components | `packages/dom/test` (happy-dom) |
-| Request handling, SSR | `packages/server/test` |
+| Reactivity semantics | `packages/fyrqo/test/core` |
+| Compiler output | `packages/fyrqo/test/compiler` (assert on emitted code) |
+| DOM runtime + compiled components | `packages/fyrqo/test/dom` (happy-dom) |
+| Request handling, SSR | `packages/fyrqo/test/server` |
 | Real browser, adapters | `e2e/` |
 
 ## Releasing (maintainers)
 
-All npm packages and the Rust crates share one version (Changesets `fixed`); `bun run version` moves the crates with them.
+Two npm packages are published, `fyrqo` and `create-fyrqo`, each versioned on its own ([RFC 0010](docs/rfcs/0010-one-package.md)). The Rust crates follow `fyrqo`'s version (the CLI pins them exactly), and `create-fyrqo` writes `^<fyrqo's version>` into new apps: `bun run version` moves both (`packages/create-fyrqo/src/versions.ts`). A change under `crates/` needs a changeset for `fyrqo`.
 
-`scripts/publish.ts` builds the `.d.ts` declarations, packs every public package with `bun pm pack` (which pins `workspace:*`) into `.publish/tarballs/`, writes the dependency order to `.publish/order.json`, then publishes the tarballs in that order. Versions already on npm are skipped, so a run that stopped half way can be run again. It uses `npm` from the PATH, or `bunx npm@latest` when there is none. `e2e/package.test.ts` installs the packed packages into a fresh app, so a broken package fails CI before it reaches npm.
+`scripts/publish.ts` builds the `.d.ts` declarations, packs the two public packages with `bun pm pack` (which pins `workspace:*`) into `.publish/tarballs/`, writes the dependency order to `.publish/order.json`, then publishes the tarballs in that order. Versions already on npm are skipped, so a run that stopped half way can be run again. It uses `npm` from the PATH, or `bunx npm@latest` when there is none. `e2e/package.test.ts` installs the packed packages into a fresh app, so a broken package fails CI before it reaches npm.
 
 | Command | Does |
 | --- | --- |
@@ -91,5 +91,9 @@ All npm packages and the Rust crates share one version (Changesets `fixed`); `bu
 ### Every release after that
 
 Changesets opens a "chore: version packages" PR on `main`. Merging it runs `bun run release` in `.github/workflows/release.yml`, with no token stored anywhere.
+
+### The packages that moved into `fyrqo` (once)
+
+The 26 packages that were published before RFC 0010 (`@fyrqo/core`, `@fyrqo/adapter-node`, …) get one last release, after the first one-package release of `fyrqo`: `bun scripts/publish-moved.ts` writes them into `.publish/moved/` (each depends on `fyrqo` alone and re-exports its new import path) with `deprecations.json`, the message for `npm deprecate`. Publishing them and deprecating them is done by hand.
 
 Crates go to crates.io by hand, after npm, in this order: `fyrqo-macros`, `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` (`cargo publish -p <name>`).

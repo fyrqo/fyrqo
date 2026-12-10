@@ -1,0 +1,103 @@
+import { expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { tauri } from '../../../src/targets/tauri/index.ts'
+import { tauriFiles } from '../../../src/targets/tauri/init.ts'
+
+const base = {
+  root: '/app',
+  name: 'Notes',
+  identifier: 'com.example.notes',
+  outDir: '/app/dist',
+  devUrl: 'http://localhost:3977',
+}
+
+test('TS runtime: a window on the static build, no Rust deps', () => {
+  const f = tauriFiles({ ...base, runtime: 'ts' })
+  const conf = JSON.parse(f['tauri.conf.json'] as string)
+  expect(conf.build).toMatchObject({
+    frontendDist: '../dist/tauri',
+    devUrl: 'http://localhost:3977',
+  })
+  expect(conf.app.windows).toHaveLength(1)
+  expect(conf.bundle.resources).toBeUndefined()
+  expect(f['Cargo.toml']).not.toContain('fyrqo')
+  expect(f['src/lib.rs']).toContain('tauri::Builder::default()')
+})
+
+test('Rust runtime: custom scheme, IPC commands, bundled app data, linked crates', async () => {
+  const f = tauriFiles({
+    ...base,
+    runtime: 'rust',
+    crates: [{ package: 'notes-server', dir: '/app/server' }],
+    fyrqoTauriDep: '{ path = "/repo/crates/fyrqo-tauri" }',
+  })
+  const conf = JSON.parse(f['tauri.conf.json'] as string)
+  expect(conf.build.frontendDist).toBe('../dist/tauri/frontend')
+  expect(conf.app.windows).toEqual([])
+  expect(conf.bundle.resources).toEqual({ '../dist/tauri/fyrqo/': 'fyrqo/' })
+  expect(f['Cargo.toml']).toContain('"notes-server" = { path = "../server" }')
+  expect(f['Cargo.toml']).toContain('fyrqo-tauri = { path = "/repo/crates/fyrqo-tauri" }')
+  const lib = f['src/lib.rs'] as string
+  expect(lib).toContain('#[path = "../../dist/tauri/app.rs"]')
+  expect(lib).toContain('register_asynchronous_uri_scheme_protocol(fyrqo_tauri::SCHEME')
+  expect(lib).toContain('generate_handler![fyrqo_open, fyrqo_send, fyrqo_close]')
+  const cap = JSON.parse(f['capabilities/default.json'] as string)
+  expect(cap.permissions).toContain('core:app:allow-exit')
+  expect(cap.remote.urls).toContain('fyrqo://localhost/*')
+  // The generated Rust is valid syntax (Tauri itself needs system libraries to compile).
+  // (From stdin, so rustfmt parses without resolving `mod app`.)
+  const rustfmt = Bun.which('rustfmt') ?? join(process.env.HOME ?? '', '.cargo', 'bin', 'rustfmt')
+  if (existsSync(rustfmt)) {
+    const r = Bun.spawn([rustfmt, '--edition', '2024', '--emit', 'stdout'], {
+      stdin: 'pipe',
+      stdout: 'ignore',
+      stderr: 'pipe',
+    })
+    r.stdin.write(lib)
+    await r.stdin.end()
+    expect(await new Response(r.stderr).text()).toBe('')
+    expect(await r.exited).toBe(0)
+  }
+})
+
+test('the adapter bundles the embedded app: client files, server JSON, app.rs', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-tauri-app-'))
+  const outDir = join(root, 'dist')
+  mkdirSync(join(outDir, 'client', '_fyrqo'), { recursive: true })
+  mkdirSync(join(outDir, 'server'), { recursive: true })
+  writeFileSync(join(outDir, 'client', '_fyrqo', 'a.js'), 'x')
+  writeFileSync(join(outDir, 'server', 'options.json'), '{}')
+  writeFileSync(join(outDir, 'server', 'app'), 'binary')
+  writeFileSync(join(root, 'app.rs'), '// routes')
+  const logs: string[] = []
+  await tauri().build({
+    root,
+    outDir,
+    clientDir: join(outDir, 'client'),
+    serverEntry: '',
+    backend: { runtime: 'rust' },
+    rust: { binary: join(outDir, 'server', 'app'), appRs: join(root, 'app.rs') },
+    log: (m) => logs.push(m),
+  })
+  const out = join(outDir, 'tauri')
+  expect(readFileSync(join(out, 'fyrqo', 'client', '_fyrqo', 'a.js'), 'utf8')).toBe('x')
+  expect(existsSync(join(out, 'fyrqo', 'server', 'options.json'))).toBe(true)
+  expect(existsSync(join(out, 'fyrqo', 'server', 'app'))).toBe(false)
+  expect(readFileSync(join(out, 'app.rs'), 'utf8')).toBe('// routes')
+  expect(existsSync(join(out, 'frontend', 'index.html'))).toBe(true)
+  expect(logs.join('\n')).toContain('fyrqo tauri init')
+})
+
+test('init writes a valid placeholder icon (Tauri needs one to compile)', async () => {
+  const { tauriInit } = await import('../../../src/targets/tauri/init.ts')
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-tauri-init-'))
+  const written = tauriInit({ ...base, root, runtime: 'ts' })
+  expect(written).toContain(join('src-tauri', 'icons', 'icon.png'))
+  const png = readFileSync(join(root, 'src-tauri', 'icons', 'icon.png'))
+  expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  expect(png.readUInt32BE(16)).toBe(256)
+  const conf = JSON.parse(readFileSync(join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'))
+  expect(conf.bundle.icon).toEqual(['icons/icon.png'])
+})

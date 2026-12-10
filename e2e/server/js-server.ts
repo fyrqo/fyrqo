@@ -1,6 +1,6 @@
 /** The conformance app on @fyrqo/serve (run on Bun, or bundled for Node and Deno). */
-import { serveChannel } from '../../packages/realtime/src/server.ts'
-import { serve } from '../../packages/serve/src/index.ts'
+import { serveChannel } from '../../packages/fyrqo/src/realtime/server.ts'
+import { serve } from '../../packages/fyrqo/src/serve/index.ts'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
