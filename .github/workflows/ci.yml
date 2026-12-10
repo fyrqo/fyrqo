@@ -46,6 +46,11 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
       - run: bun scripts/gen-config-docs.ts --check
+      # A feature changeset needs a docs/guide change in the same PR (or a reason in the changeset).
+      - if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+          bun scripts/feature-docs.ts "${{ github.event.pull_request.base.sha }}"
       - run: bun run test:coverage
       - run: bun run size
 

@@ -43,6 +43,7 @@ Never edit these by hand; change the source and run `bun run gen` (CI runs `bun 
 - [ ] New behaviour has tests. Bug fixes include a test that failed before the fix
 - [ ] Public API changes have an accepted [RFC](docs/rfcs/README.md)
 - [ ] A changeset: `bun run changeset` (skip for docs, tests or internal refactors)
+- [ ] A feature (a minor or major changeset) changes `docs/guide` in the same PR. CI checks it (`scripts/feature-docs.ts`); when no docs change is needed, the changeset says why: `<!-- docs: none, <reason> -->`
 - [ ] No new runtime dependency in `core`, `dom` or `server`. Any dependency elsewhere is justified in the PR
 
 ## Code discipline
