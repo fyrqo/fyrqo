@@ -1,5 +1,20 @@
 # fyrqo
 
+## 0.7.1
+
+### Patch Changes
+
+- f23bd2e: Build-time fixes: the inline locale and preference scripts escape `<`, `>`, U+2028 and U+2029 in config text, so a
+  value cannot end the `<script>`; CSP hashes of `head` scripts end a script at `</script >` as browsers
+  do; reading `#[derive(Data)]` attributes and og card HTML can no longer take exponential time, and an attribute with
+  a `]` inside a string is read.
+- f23bd2e: `date()` from `fyrqo/fmt` (TS and Rust) and `buildPath`/`href` run in linear time: a pattern with many unclosed `[`,
+  or a `[...rest]` value with a long run of `/`, was quadratic. Output is unchanged.
+- f23bd2e: Request validation no longer takes quadratic time on crafted input (ReDoS): a long run of digits in a number query
+  param, path param or form field (`000…0x`), or an `s.string().email()` value full of dots, took seconds per request
+  at 100 kB. The same values pass and fail as before. `buildUrl` and the OpenAPI path of a route are linear too.
+- bd0050b: The service worker's registration script catches a failed registration. Leaving a page before it settled logged an uncaught `InvalidStateError` in Firefox (and failed tests that check for console errors); a missing worker only means no offline copy yet.
+
 ## 0.7.0
 
 ### Minor Changes
