@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync, rmSync, statSync } from 'node:fs'
+import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { writeRouteTypes } from '../src/app-types.ts'
 import { channelFiles } from '../src/build.ts'
@@ -39,4 +39,20 @@ describe('routes.d.ts', () => {
     expect(proc.stdout.toString() + proc.stderr.toString()).toBe('')
     expect(proc.exitCode).toBe(0)
   }, 120_000)
+})
+
+describe('routes.rs', () => {
+  // The Rust test `crates/fyrqo/tests/routes.rs` includes this file and compiles it, so the
+  // generator's output is checked by rustc, not only by text.
+  test('is the shared Rust fixture (FYRQO_UPDATE_FIXTURES=1 rewrites it)', async () => {
+    rmSync(join(app, '.fyrqo'), { recursive: true, force: true })
+    await writeRouteTypes(app, src, channelFiles(src), true)
+    const text = readFileSync(join(app, '.fyrqo', 'rust', 'routes.rs'), 'utf8')
+    const fixture = join(import.meta.dir, '../../../crates/fyrqo/tests/fixtures/routes.rs')
+    if (process.env.FYRQO_UPDATE_FIXTURES) writeFileSync(fixture, text)
+    expect(text).toBe(readFileSync(fixture, 'utf8'))
+    expect(text).toContain('pub fn href(lang: Option<&str>) -> String {')
+    expect(text).toContain('pub struct BlogSlugParams {\n        pub slug: String,\n    }')
+    rmSync(join(app, '.fyrqo', 'rust'), { recursive: true, force: true })
+  })
 })

@@ -246,6 +246,41 @@ fn is_array_prop(p: &Json) -> bool {
     }
 }
 
+/// The query values a schema declares: arrays where it wants one, else the first value.
+fn raw_query(schema: &Json, ctx: &crate::Ctx) -> Object {
+    let pairs = crate::url::query_pairs(ctx.url.search.trim_start_matches('?'));
+    let mut raw = Object::new();
+    if let Some(props) = schema.get("properties").and_then(Json::as_object) {
+        for (k, p) in props {
+            let all: Vec<Value> = pairs.iter().filter(|(n, _)| n == k).map(|(_, v)| Value::str(v.as_str())).collect();
+            if all.is_empty() {
+                continue;
+            }
+            let v = if is_array_prop(p) { Value::array(all) } else { all[0].clone() };
+            raw.insert(k.clone(), v);
+        }
+    }
+    raw
+}
+
+/// Parses the query string with a route's `search` schema (`ctx.search`), like `parseSearch` in
+/// `@fyrqo/openapi`: with `strict`, invalid values are issues (a 400); otherwise the bad keys
+/// are dropped and their defaults applied.
+pub fn parse_search(op: &Operation, ctx: &crate::Ctx, strict: bool) -> std::result::Result<Value, Vec<Issue>> {
+    let Some(schema) = &op.query else { return Ok(Value::object(Vec::<(String, Value)>::new())) };
+    let mut raw = raw_query(schema, ctx);
+    let (mut value, mut issues) = validate(schema, &Value::Object(std::sync::Arc::new(raw.clone())), "/search", true);
+    if !issues.is_empty() && !strict {
+        for i in &issues {
+            if let Some(key) = i.path.split('/').nth(2) {
+                raw.shift_remove(&key.replace("~1", "/").replace("~0", "~"));
+            }
+        }
+        (value, issues) = validate(schema, &Value::Object(std::sync::Arc::new(raw)), "/search", true);
+    }
+    if issues.is_empty() { Ok(value) } else { Err(issues) }
+}
+
 /// Reads and validates params, query and body like `readInput` in `@fyrqo/openapi`.
 pub async fn read_input(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>) {
     let mut issues = Vec::new();
@@ -260,19 +295,7 @@ pub async fn read_input(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>)
     };
     let mut query = Value::object(Vec::<(String, Value)>::new());
     if let Some(s) = &op.query {
-        let pairs = crate::url::query_pairs(ctx.url.search.trim_start_matches('?'));
-        let mut raw = Object::new();
-        if let Some(props) = s.get("properties").and_then(Json::as_object) {
-            for (k, p) in props {
-                let all: Vec<Value> =
-                    pairs.iter().filter(|(n, _)| n == k).map(|(_, v)| Value::str(v.as_str())).collect();
-                if all.is_empty() {
-                    continue;
-                }
-                let v = if is_array_prop(p) { Value::array(all) } else { all[0].clone() };
-                raw.insert(k.clone(), v);
-            }
-        }
+        let raw = raw_query(s, ctx);
         let (v, i) = validate(s, &Value::Object(std::sync::Arc::new(raw)), "/query", true);
         issues.extend(i);
         query = v;

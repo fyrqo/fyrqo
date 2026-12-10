@@ -141,5 +141,7 @@ export {
   type PatternParam,
   patternParams,
   type RouteTypesOptions,
+  routesRs,
   routeTypes,
+  rustRouteName,
 } from './typegen.ts'

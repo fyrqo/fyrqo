@@ -56,6 +56,8 @@ pub struct PageModule {
     pub prerender: bool,
     /// Island id/name for a client-only page.
     pub client: Option<(String, String)>,
+    /// `export const search = …`: the page's props get `search` (`ctx.search`).
+    pub search: bool,
 }
 
 impl PageModule {
@@ -70,6 +72,7 @@ impl PageModule {
             cache: None,
             prerender: false,
             client: None,
+            search: false,
         }
     }
 }
@@ -343,6 +346,60 @@ impl AppBuilder {
             page.action = Some(action);
         }
         self
+    }
+
+    /// A typed page loader: `.page_loader::<routes::BlogSlug, _, _, _>(|ctx, params| …)`. The
+    /// route is a type from `fyrqo::routes!()`, its params a struct, and the data `fyrqo::Data`.
+    pub fn page_loader<R, F, Fut, T>(self, f: F) -> Self
+    where
+        R: crate::router::Route,
+        F: Fn(Arc<Ctx>, R::Params) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+        Fut: Future<Output = Result<T>> + MaybeSend + 'static,
+        T: serde::Serialize + crate::Data + 'static,
+    {
+        let f = Arc::new(f);
+        self.loader(R::ID, move |ctx: Arc<Ctx>| {
+            let f = f.clone();
+            async move {
+                let params = R::params(&ctx)?;
+                f(ctx, params).await
+            }
+        })
+    }
+
+    /// A typed page action (form posts), like [`AppBuilder::page_loader`].
+    pub fn page_action<R, F, Fut, T>(self, f: F) -> Self
+    where
+        R: crate::router::Route,
+        F: Fn(Arc<Ctx>, R::Params) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+        Fut: Future<Output = Result<T>> + MaybeSend + 'static,
+        T: serde::Serialize + crate::Data + 'static,
+    {
+        let f = Arc::new(f);
+        self.action(R::ID, move |ctx: Arc<Ctx>| {
+            let f = f.clone();
+            async move {
+                let params = R::params(&ctx)?;
+                f(ctx, params).await
+            }
+        })
+    }
+
+    /// A typed API handler: `.endpoint::<routes::ApiUsersId, _, _>(Method::GET, |ctx, params| …)`.
+    pub fn endpoint<R, F, Fut>(self, method: Method, f: F) -> Self
+    where
+        R: crate::router::Route,
+        F: Fn(Arc<Ctx>, R::Params) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+        Fut: Future<Output = Result<Response>> + MaybeSend + 'static,
+    {
+        let f = Arc::new(f);
+        self.api(method, R::ID, move |ctx: Arc<Ctx>| {
+            let f = f.clone();
+            async move {
+                let params = R::params(&ctx)?;
+                f(ctx, params).await
+            }
+        })
     }
 
     /// `handle` (hooks): runs for every request.
@@ -804,6 +861,16 @@ impl Inner {
     }
 
     async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, api: bool) -> Result<Response> {
+        // The route's `search` schema (the page's, else the endpoint's), from operations.json.
+        if let Some(op) = self.operations.get(&format!("SEARCH {}", route.pattern)) {
+            let strict = matches!(self.options.invalid_search, Some(crate::spec::AppOptionsInvalidSearch::Status400));
+            match crate::schema::parse_search(op, ctx, strict) {
+                Ok(v) => {
+                    let _ = ctx.search.set(v);
+                }
+                Err(issues) => return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx))),
+            }
+        }
         let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
         let wants_page = !api && route.page.is_some() && get && wants_html(&ctx.headers);
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
@@ -860,13 +927,19 @@ impl Inner {
         let p = page.clone();
         let base = Value::object([("params", ctx.to_value().get("params")), ("url", ctx.to_value().get("url"))]);
         let base2 = base.clone();
+        // `search` only for pages with a schema: page islands serialize their props.
+        let search = page.search.then(|| ctx.search());
         let view = move |r: Render, data: Value| -> BoxFuture<'static, Result<Value>> {
-            let props = Value::object([
-                ("params", base2.get("params")),
-                ("url", base2.get("url")),
-                ("data", data),
-                ("form", form.clone()),
-            ]);
+            let mut entries = vec![
+                ("params".to_string(), base2.get("params")),
+                ("url".to_string(), base2.get("url")),
+                ("data".to_string(), data),
+                ("form".to_string(), form.clone()),
+            ];
+            if let Some(s) = &search {
+                entries.push(("search".to_string(), s.clone()));
+            }
+            let props = Value::object(entries);
             let p = p.clone();
             let loading = loading.clone();
             Box::pin(async move {

@@ -361,3 +361,21 @@ test('bindings that are not portable are errors that say what to do', () => {
   )
   failsBound(`return json(await ctx.files.get('a'))`, 'Read a file with')
 })
+
+test('typed routes: `search` schema, `ctx.search` and `href()`', async () => {
+  const source = `import { href } from 'fyrqo'
+import { s } from 'fyrqo/openapi'
+export const search = s.object({ q: s.string().optional(), page: s.integer().default(1) })
+export function loader(ctx) { return { q: ctx.search.q } }
+export default function P(props) {
+  return <a href={href('/blog/[slug]', { slug: props.data.q }, { search: { page: 2 } })}>{props.search.page}</a>
+}`
+  const code = emit(source)
+  expect(code).toContain('.search().get("q")')
+  expect(code).toContain('fyrqo::router::href(&')
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rust-search-'))
+  mkdirSync(join(root, 'src/routes/find'), { recursive: true })
+  writeFileSync(join(root, 'src/routes/find/+page.tsx'), source)
+  const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  expect(app.code).toContain('p.search = true;')
+})

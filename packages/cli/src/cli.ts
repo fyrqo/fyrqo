@@ -77,8 +77,14 @@ export async function run(args: string[]): Promise<void> {
     const crates = findCrates(root, config.backend.crate)
     writeAppTypes(root)
     if (config.routes.types) {
-      const r = await writeRouteTypes(root, config.srcDir, channelFiles(config.srcDir))
+      const r = await writeRouteTypes(
+        root,
+        config.srcDir,
+        channelFiles(config.srcDir),
+        crates.length > 0,
+      )
       console.log(`  .fyrqo/types/routes.d.ts: ${r.routes} route${r.routes === 1 ? '' : 's'}`)
+      if (crates.length) console.log('  .fyrqo/rust/routes.rs: for fyrqo::routes!()')
     }
     writeRustTypes(root, crates)
     const n = crates.reduce((a, c) => a + c.exports.length, 0)

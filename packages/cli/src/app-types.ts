@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { TYPES_DIR } from '@fyrqo/config/defaults'
-import { routeTypes, scanRoutes } from '@fyrqo/router/scan'
+import { routesRs, routeTypes, scanRoutes } from '@fyrqo/router/scan'
 
 /**
  * `.fyrqo/types/assets.d.ts`: what a source file may import besides code. CSS is imported for its
@@ -26,12 +26,14 @@ export function writeAppTypes(root: string): void {
 
 /**
  * `.fyrqo/types/routes.d.ts`: route ids, params, and the modules `PageProps<'/x'>` reads its
- * types from. Rewritten only when route files or channels are added, removed or renamed.
+ * types from. Rewritten only when route files or channels are added, removed or renamed. With
+ * `rust` (the app has a crate), `.fyrqo/rust/routes.rs` too, for `fyrqo::routes!()`.
  */
 export async function writeRouteTypes(
   root: string,
   srcDir: string,
   channels: { name: string; file: string }[],
+  rust = false,
 ): Promise<{ routes: number; written: boolean }> {
   const routesDir = join(srcDir, 'routes')
   const outDir = join(root, TYPES_DIR)
@@ -39,5 +41,6 @@ export async function writeRouteTypes(
     ? await scanRoutes(routesDir)
     : { routes: [], fallbacks: [], loading: [] }
   const text = routeTypes(scan, { routesDir, outDir, channels })
+  if (rust) writeIfChanged(join(root, '.fyrqo', 'rust', 'routes.rs'), routesRs(scan))
   return { routes: scan.routes.length, written: writeIfChanged(join(outDir, 'routes.d.ts'), text) }
 }

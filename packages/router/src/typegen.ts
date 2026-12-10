@@ -100,3 +100,84 @@ declare module '@fyrqo/router' {
   }
   return out
 }
+
+const RUST_KEYWORDS = new Set(
+  'as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while abstract become box do final gen macro override priv try typeof unsized virtual yield'.split(
+    ' ',
+  ),
+)
+
+/** A param as a Rust field: snake_case, `r#` for keywords. */
+function rustField(name: string): string {
+  const snake = name
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^A-Za-z0-9_]/g, '_')
+    .toLowerCase()
+  const ident = /^[0-9]/.test(snake) ? `_${snake}` : snake
+  return RUST_KEYWORDS.has(ident) ? `r#${ident}` : ident
+}
+
+/** A route's Rust type name: `/blog/[slug]` → `BlogSlug`, `/` → `Index`. */
+export function rustRouteName(pattern: string): string {
+  const words = pattern.split(/[^A-Za-z0-9]+/).filter(Boolean)
+  const name = words.map((w) => w.slice(0, 1).toUpperCase() + w.slice(1)).join('')
+  if (!name) return 'Index'
+  return /^[0-9]/.test(name) ? `R${name}` : name
+}
+
+/**
+ * `.fyrqo/rust/routes.rs`, included by `fyrqo::routes!()`: a type per route id implementing
+ * `fyrqo::router::Route`, its params struct, and `href` (`fyrqo::router::build_path`).
+ */
+export function routesRs(scan: ScanResult): string {
+  const seen = new Set<string>()
+  const used = new Set<string>()
+  let out = `// Written by fyrqo from src/routes. Do not edit.
+/// The app's routes (\`src/routes\`): one type per route id.
+#[allow(dead_code, clippy::all)]
+pub mod routes {
+`
+  for (const r of [...scan.routes].sort((a, b) => a.pattern.localeCompare(b.pattern))) {
+    if (seen.has(r.pattern)) continue
+    seen.add(r.pattern)
+    let name = rustRouteName(r.pattern)
+    for (let i = 2; used.has(name) || used.has(`${name}Params`); i++)
+      name = `${rustRouteName(r.pattern)}${i}`
+    used.add(name)
+    used.add(`${name}Params`)
+    const id = JSON.stringify(r.pattern)
+    const params = patternParams(r.pattern)
+    const fields = params.map((p) => {
+      const f = rustField(p.name)
+      const rename =
+        f.replace(/^r#/, '') === p.name ? '' : `#[serde(rename = ${JSON.stringify(p.name)})] `
+      const ty = p.kind === 'optional' ? 'Option<String>' : 'String'
+      return { p, f, decl: `${rename}pub ${f}: ${ty}` }
+    })
+    const args = fields
+      .map(({ p, f }) => `${f}: ${p.kind === 'optional' ? 'Option<&str>' : '&str'}`)
+      .join(', ')
+    const pairs = fields
+      .map(({ p, f }) => `(${JSON.stringify(p.name)}, ${p.kind === 'optional' ? f : `Some(${f})`})`)
+      .join(', ')
+    out += `
+    /// \`${r.pattern}\`.
+    pub struct ${name};
+    impl ::fyrqo::router::Route for ${name} {
+        const ID: &'static str = ${id};
+        type Params = ${name}Params;
+    }
+    impl ${name} {
+        /// \`${r.pattern}\` with its params filled in.
+        pub fn href(${args}) -> String {
+            ::fyrqo::router::route_path(${id}, &[${pairs}])
+        }
+    }
+    /// The params of \`${r.pattern}\`.
+    #[derive(Debug, Clone, PartialEq, Eq, Default, ::fyrqo::serde::Serialize, ::fyrqo::serde::Deserialize)]
+    #[serde(crate = "::fyrqo::serde")]
+    pub struct ${name}Params {${fields.length ? `\n${fields.map((f) => `        ${f.decl},`).join('\n')}\n    ` : ''}}
+`
+  }
+  return `${out.replace('pub mod routes {\n\n', 'pub mod routes {\n')}}\n`
+}

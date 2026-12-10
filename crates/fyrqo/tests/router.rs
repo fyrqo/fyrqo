@@ -1,7 +1,7 @@
 //! The Rust matcher returns exactly what the TS matcher returns (fixtures from
 //! `scripts/gen-route-fixtures.ts`).
 
-use fyrqo::router::{Matcher, Params, PrefixMatcher, build_path, file_for};
+use fyrqo::router::{Matcher, Params, PrefixMatcher, build_path, file_for, href, search_string};
 use serde_json::{Value, json};
 
 fn fixtures() -> Value {
@@ -51,4 +51,24 @@ fn builds_paths_prefixes_and_files_like_the_ts_router() {
         assert_eq!(file_for(case["path"].as_str().unwrap(), true), case["file"].as_str().unwrap());
     }
     assert!(build_path("/blog/[slug]", &Params::new()).is_err());
+}
+
+#[test]
+fn builds_links_like_href() {
+    let f = fixtures();
+    for case in f["search"].as_array().unwrap() {
+        let search = fyrqo::Value::from(case["search"].clone());
+        assert_eq!(search_string(&search), case["query"].as_str().unwrap(), "{case}");
+    }
+    for case in f["hrefs"].as_array().unwrap() {
+        let got = href(
+            &fyrqo::Value::from(case["pattern"].clone()),
+            &fyrqo::Value::from(case["params"].clone()),
+            &fyrqo::Value::from(case["options"].clone()),
+        )
+        .unwrap();
+        assert_eq!(got, case["href"].as_str().unwrap(), "{case}");
+    }
+    let missing = href(&fyrqo::Value::str("/blog/[slug]"), &fyrqo::Value::Undefined, &fyrqo::Value::Undefined);
+    assert!(missing.is_err());
 }

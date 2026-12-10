@@ -395,6 +395,7 @@ export class Emitter {
     }
     if (a === 'params' && k)
       return `fyrqo::Value::from(${c}.param(${rustStr(k)}).map(str::to_string))`
+    if (a === 'search' && k && path.length === 2) return `${c}.search().get(${rustStr(k)})`
     if (a === 'locals' && k) return `${c}.local(${rustStr(k)})`
     if (a === 'request' && k === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
     if (a === 'request' && k === 'url') return `fyrqo::Value::str(${c}.url.href())`
@@ -697,6 +698,10 @@ export class Emitter {
       }
       case 'json':
         return this.fail(e, '`json()` is only portable as the return value of an endpoint.')
+      case 'href': {
+        const args = a()
+        return `fyrqo::Value::str(fyrqo::router::href(&${args[0] ?? 'fyrqo::Value::Undefined'}, &${args[1] ?? 'fyrqo::Value::Undefined'}, &${args[2] ?? 'fyrqo::Value::Undefined'})?)`
+      }
       case 'revalidatePath':
         return this.fail(e, '`revalidatePath()` must be awaited: `await revalidatePath(path)`.')
       default:

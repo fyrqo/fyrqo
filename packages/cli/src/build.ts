@@ -290,7 +290,12 @@ export async function build(
   writeAppTypes(config.root)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
-    await writeRouteTypes(config.root, config.srcDir, channelFiles(config.srcDir))
+    await writeRouteTypes(
+      config.root,
+      config.srcDir,
+      channelFiles(config.srcDir),
+      findCrates(config.root, config.backend.crate).length > 0,
+    )
   const dev = options.dev ?? false
   const outDir = options.outDir ?? config.outDir
   // Dev builds keep their generated entries next to their output, so a dev server and a

@@ -171,6 +171,86 @@ pub fn build_path(pattern: &str, params: &Params) -> Result<String, String> {
     Ok(if trimmed.is_empty() { "/".into() } else { trimmed.into() })
 }
 
+/// `application/x-www-form-urlencoded` byte serialization, as `URLSearchParams` writes it.
+fn form_encode(s: &str, out: &mut String) {
+    for &b in s.as_bytes() {
+        match b {
+            b' ' => out.push('+'),
+            b'*' | b'-' | b'.' | b'_' => out.push(char::from(b)),
+            _ if b.is_ascii_alphanumeric() => out.push(char::from(b)),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+}
+
+/// `?a=1&b=2` (the `URLSearchParams` encoding), or `""` when nothing is set. Arrays repeat the
+/// key; `undefined` and `null` are left out. The same as `searchString` in `@fyrqo/router`.
+pub fn search_string(search: &crate::Value) -> String {
+    use crate::Value;
+    let mut out = String::new();
+    let mut add = |k: &str, v: &Value| {
+        if matches!(v, Value::Undefined | Value::Null) {
+            return;
+        }
+        out.push(if out.is_empty() { '?' } else { '&' });
+        form_encode(k, &mut out);
+        out.push('=');
+        form_encode(&v.to_js_string(), &mut out);
+    };
+    for (k, v) in search.entries() {
+        match &v {
+            Value::Array(items) => items.iter().for_each(|x| add(&k, x)),
+            _ => add(&k, &v),
+        }
+    }
+    out
+}
+
+/// `href(route, params, { search, hash })`: [`build_path`] plus the query string and the
+/// fragment, the same string `href` in `@fyrqo/router` returns.
+pub fn href(route: &crate::Value, params: &crate::Value, options: &crate::Value) -> crate::Result<String> {
+    use crate::Value;
+    let mut p = Params::new();
+    for (k, v) in params.entries() {
+        if !matches!(v, Value::Undefined | Value::Null) {
+            p.insert(k, v.to_js_string());
+        }
+    }
+    let mut out = build_path(&route.to_js_string(), &p).map_err(crate::other)?;
+    out.push_str(&search_string(&options.get("search")));
+    let hash = options.get("hash");
+    if hash.truthy() {
+        let h = hash.to_js_string();
+        out.push('#');
+        out.push_str(h.strip_prefix('#').unwrap_or(&h));
+    }
+    Ok(out)
+}
+
+/// A route id as a type: `fyrqo sync` writes one per route to `.fyrqo/rust/routes.rs`
+/// (`fyrqo::routes!()`), so a misspelled route is a compile error and params are a struct.
+pub trait Route: 'static {
+    /// The route id: its pattern (`/blog/[slug]`).
+    const ID: &'static str;
+    /// The params, deserialized from the matched path.
+    type Params: serde::de::DeserializeOwned + Send + 'static;
+
+    /// This request's params as [`Route::Params`].
+    fn params(ctx: &crate::Ctx) -> crate::Result<Self::Params> {
+        let map: serde_json::Map<String, serde_json::Value> =
+            ctx.params.iter().map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
+        serde_json::from_value(serde_json::Value::Object(map))
+            .map_err(|e| crate::other(format!("params of {}: {e}", Self::ID)))
+    }
+}
+
+/// A route's path from its generated `href` (all required params given, so it cannot fail).
+#[doc(hidden)]
+pub fn route_path(pattern: &str, params: &[(&str, Option<&str>)]) -> String {
+    let p: Params = params.iter().filter_map(|(k, v)| v.map(|v| (k.to_string(), v.to_string()))).collect();
+    build_path(pattern, &p).unwrap_or_else(|e| panic!("{pattern}: {e}"))
+}
+
 /// "This pathname is inside the folder with this pattern."
 pub struct PrefixMatcher(Regex);
 

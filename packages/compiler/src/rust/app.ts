@@ -137,6 +137,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     ]
     lines.push(`p.action = ${loadOf(m, 'action')};`, `p.head = ${headOf(m)};`)
     if (m.options.prerender) lines.push('p.prerender = true;')
+    if (m.options.search) lines.push('p.search = true;')
     if (m.options.revalidate !== undefined)
       lines.push(`p.revalidate = Some(${m.options.revalidate}f64);`)
     if (m.options.cache !== undefined)
