@@ -1,5 +1,14 @@
 # @fyrqo/adapter-static
 
+## 0.4.0
+
+### Patch Changes
+
+- Updated dependencies [9b8f2b0]
+- Updated dependencies [9b8f2b0]
+  - @fyrqo/router@0.4.0
+  - @fyrqo/adapter-utils@0.4.0
+
 ## 0.3.1
 
 ### Patch Changes
