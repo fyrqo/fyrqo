@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-fyrqo = "0.7"
+fyrqo = "0.8"
 serde = { version = "1", features = ["derive"] }
 
 [workspace]

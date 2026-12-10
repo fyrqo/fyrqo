@@ -1,5 +1,11 @@
 # create-fyrqo
 
+## 0.7.1
+
+### Patch Changes
+
+- 61bda3b: New apps depend on the current `fyrqo` release (0.7.1 shipped without a create-fyrqo release, so `bun create fyrqo` wrote `^0.7.0`). From now on a release that moves `fyrqo` releases create-fyrqo with it.
+
 ## 0.7.0
 
 ### Minor Changes
