@@ -203,10 +203,10 @@ jobs:
           uploadArtifacts: true
           temporaryPublicStorage: true
 
-  # fyrqo.com copies docs/guide at build time: ask the site repo to rebuild when the docs change on
+  # www.fyrqo.com copies docs/guide at build time: ask the site repo to rebuild when the docs change on
   # main. Needs a SITE_DISPATCH_TOKEN secret (fine-grained, fyrqo/site, Contents: write); skipped without it.
   site:
-    name: Rebuild fyrqo.com docs
+    name: Rebuild www.fyrqo.com docs
     needs: changes
     if: github.event_name == 'push' && needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest

@@ -94,6 +94,6 @@ Changesets opens a "chore: version packages" PR on `main`. Merging it runs `bun 
 
 ### The packages that moved into `fyrqo` (once)
 
-The 26 packages that were published before RFC 0010 (`@fyrqo/core`, `@fyrqo/adapter-node`, …) get one last release, after the first one-package release of `fyrqo`: `bun scripts/publish-moved.ts` writes them into `.publish/moved/` (each depends on `fyrqo` alone and re-exports its new import path) with `deprecations.json`, the message for `npm deprecate`. Publishing them and deprecating them is done by hand.
+The 26 packages that were published before RFC 0010 (`@fyrqo/core`, `@fyrqo/adapter-node`, …) get one last release, after the first one-package release of `fyrqo`: `bun scripts/publish-moved.ts` writes them into `.publish/moved/` (each depends on `fyrqo` alone and re-exports its new import path) with `deprecations.json`, the message for `npm deprecate`. To publish them, run the Release workflow by hand with **moved** ticked (Actions → Release → Run workflow): it writes them at `fyrqo`'s version and publishes them through trusted publishing, once that `fyrqo` is on npm, skipping any already there. `npm deprecate` needs a maintainer's login, so it stays a manual step.
 
 Crates go to crates.io by hand, after npm, in this order: `fyrqo-macros`, `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` (`cargo publish -p <name>`).
