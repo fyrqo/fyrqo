@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { type Manifest, order, problems } from './publish'
+import { type Manifest, order, problems, tagEvent } from './publish'
 
 const pkg = (name: string, deps: string[] = []) => ({ name, version: '0.1.0', dir: name, deps })
 
@@ -39,5 +39,17 @@ describe('publish problems', () => {
         all,
       ),
     ).toEqual(['x: no license', 'x depends on private secret'])
+  })
+})
+
+describe('release output', () => {
+  test('one git-tag event per published package, as changesets/action reads CHANGESETS_OUTPUT', () => {
+    const line = tagEvent('@fyrqo/dom', '0.4.0')
+    expect(line.endsWith('\n')).toBe(true)
+    expect(JSON.parse(line)).toEqual({
+      type: 'git-tag',
+      tag: '@fyrqo/dom@0.4.0',
+      packageName: '@fyrqo/dom',
+    })
   })
 })

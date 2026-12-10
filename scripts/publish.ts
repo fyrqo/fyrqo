@@ -12,7 +12,7 @@
  *
  * npm itself: `npm` on the PATH if there is one, otherwise `bunx npm@latest` (no Node needed).
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const root = join(import.meta.dir, '..')
@@ -80,6 +80,11 @@ function run(cmd: string[], cwd = root, quiet = false): { code: number; out: str
 }
 
 /** Asks the registry itself: `npm view` output can carry warnings that break a text comparison. */
+/** The line changesets/action reads from CHANGESETS_OUTPUT to tag and release `name@version`. */
+export function tagEvent(name: string, version: string): string {
+  return `${JSON.stringify({ type: 'git-tag', tag: `${name}@${version}`, packageName: name })}\n`
+}
+
 export async function isPublished(
   name: string,
   version: string,
@@ -187,8 +192,10 @@ async function main(): Promise<number> {
       return 1
     }
     published.push(id)
-    // changesets/action reads these lines to create the GitHub releases.
-    if (ci && run(['git', 'tag', id], root, true).code === 0) console.log(`New tag: ${id}`)
+    // changesets/action creates the git tag and GitHub release of each package named in the file it passes as
+    // CHANGESETS_OUTPUT (one JSON event per line); without it the action warns and makes neither.
+    const output = process.env.CHANGESETS_OUTPUT
+    if (ci && output) appendFileSync(output, tagEvent(s.name, s.version))
   }
 
   console.log(`\nPublished ${published.length}, already on npm ${skipped.length}.`)
