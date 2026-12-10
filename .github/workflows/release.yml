@@ -7,6 +7,14 @@ name: Release
 on:
   push:
     branches: [main]
+  # Run by hand once, after the first one-package release (RFC 0010): the last release of each package that moved
+  # into fyrqo, which re-exports its new import path. Their trusted publishers name this workflow, so it is here.
+  workflow_dispatch:
+    inputs:
+      moved:
+        description: Publish the moved @fyrqo/* packages at fyrqo's version (scripts/publish-moved.ts)
+        type: boolean
+        default: false
 
 concurrency: release-${{ github.ref }}
 
@@ -16,7 +24,7 @@ permissions:
 
 jobs:
   release:
-    if: github.repository == 'fyrqo/fyrqo'
+    if: github.repository == 'fyrqo/fyrqo' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write # version commits and tags
@@ -44,3 +52,35 @@ jobs:
           commit-message: "chore: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  moved:
+    if: github.repository == 'fyrqo/fyrqo' && github.event_name == 'workflow_dispatch' && inputs.moved
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) and provenance
+    environment: npm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24 # npm 11.5+ for trusted publishing
+          registry-url: https://registry.npmjs.org
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/publish-moved.ts --out .publish/moved
+      # Each moved package depends on fyrqo at the same version: that release must be on npm first. Versions
+      # already on npm are skipped, so a rerun after a failure publishes only what is missing.
+      - name: Publish
+        run: |
+          version=$(jq -r .version packages/fyrqo/package.json)
+          npm view "fyrqo@$version" version > /dev/null || { echo "fyrqo@$version is not on npm yet: release it first"; exit 1; }
+          for dir in .publish/moved/@fyrqo/*/; do
+            name=$(jq -r .name "$dir/package.json")
+            if npm view "$name@$version" version > /dev/null 2>&1; then echo "skip $name@$version (on npm)"; continue; fi
+            (cd "$dir" && npm publish --access public --provenance)
+          done
