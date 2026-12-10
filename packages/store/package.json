@@ -33,6 +33,7 @@
     "dist"
   ],
   "dependencies": {
+    "@fyrqo/config": "workspace:*",
     "@fyrqo/core": "workspace:*"
   },
   "devDependencies": {
