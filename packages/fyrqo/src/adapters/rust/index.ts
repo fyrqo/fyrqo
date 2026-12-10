@@ -39,13 +39,13 @@ export function rustAdapter(options: RustAdapterOptions = {}): {
   build: (ctx: AdapterContextLike) => Promise<void>
 } {
   return {
-    name: '@fyrqo/adapter-rust',
+    name: 'fyrqo/adapters/rust',
     runtimes: ['rust'],
     async build(ctx) {
       const binary = ctx.rust?.binary
       if (!binary || !existsSync(binary))
         throw new Error(
-          '@fyrqo/adapter-rust needs `fyrqo build --runtime rust` (no Rust binary was built).',
+          'fyrqo/adapters/rust needs `fyrqo build --runtime rust` (no Rust binary was built).',
         )
       if (options.docker !== false) {
         const image = options.docker?.image ?? RUST_DOCKER_IMAGE

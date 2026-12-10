@@ -27,7 +27,7 @@ export async function preview(
     ? (JSON.parse(readFileSync(serveJson, 'utf8')) as ServeOptions).static?.headers
     : undefined
   const headers = built ? { headers: built } : {}
-  if (existsSync(staticDir) && config.adapter?.name === '@fyrqo/adapter-static') {
+  if (existsSync(staticDir) && config.adapter?.name === 'fyrqo/adapters/static') {
     // Like a static host: files first, then 404.html. Compressed like a CDN would, so local
     // Lighthouse runs match production.
     const missing = (): Response =>

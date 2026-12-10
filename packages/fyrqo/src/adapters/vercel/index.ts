@@ -21,7 +21,7 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
   build: (ctx: AdapterContext) => Promise<void>
 } {
   return {
-    name: '@fyrqo/adapter-vercel',
+    name: 'fyrqo/adapters/vercel',
     serverTarget: 'browser',
     async build(ctx) {
       const output = join(ctx.root, '.vercel', 'output')

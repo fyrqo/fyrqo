@@ -23,7 +23,7 @@ export function denoAdapter(options: DenoAdapterOptions = {}): {
   build: (ctx: AdapterContext) => Promise<void>
 } {
   return {
-    name: '@fyrqo/adapter-deno',
+    name: 'fyrqo/adapters/deno',
     serverTarget: 'node',
     async build(ctx) {
       const out = join(ctx.outDir, options.dir ?? 'deno')

@@ -13,7 +13,7 @@ same way everywhere:
 
 - pages, endpoints and files served by the TS runtime (Bun, Node, Deno, Cloudflare Workers, Vercel, `fyrqo preview`),
 - the same on the Rust runtime (the native server, the Cloudflare Rust Worker),
-- static hosts (`adapter-static`, Cloudflare Pages, Netlify), in the `_headers` file the build writes.
+- static hosts (the static adapter, Cloudflare Pages, Netlify), in the `_headers` file the build writes.
 
 ## `headers`
 

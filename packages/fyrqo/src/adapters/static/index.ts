@@ -66,7 +66,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
   build: (ctx: ContextLike) => Promise<void>
 } {
   return {
-    name: '@fyrqo/adapter-static',
+    name: 'fyrqo/adapters/static',
     serverTarget: 'node',
     runtimes: ['ts', 'rust'],
     async build(ctx) {

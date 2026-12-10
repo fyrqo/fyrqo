@@ -34,7 +34,7 @@ export function findConfigFile(root: string, explicit?: string): string | undefi
   if (explicit) {
     const file = isAbsolute(explicit) ? explicit : join(root, explicit)
     if (!existsSync(file))
-      throw new WranglerConfigError(`@fyrqo/adapter-cloudflare: config file ${explicit} not found`)
+      throw new WranglerConfigError(`fyrqo/adapters/cloudflare: config file ${explicit} not found`)
     return file
   }
   return CLOUDFLARE_CONFIG_FILES.map((f) => join(root, f)).find((f) => existsSync(f))
@@ -368,7 +368,7 @@ export function readAppConfig(
   if (!file) {
     if (options.env)
       throw new WranglerConfigError(
-        `@fyrqo/adapter-cloudflare: environment "${options.env}" asked for, but there is no ${CLOUDFLARE_CONFIG_FILES.join(' / ')}`,
+        `fyrqo/adapters/cloudflare: environment "${options.env}" asked for, but there is no ${CLOUDFLARE_CONFIG_FILES.join(' / ')}`,
       )
     return undefined
   }

@@ -41,7 +41,7 @@ Pages, loaders, actions, API routes and realtime channels run **inside the app**
 
 ## With the TS runtime: static pages
 
-The app is built as static files (like [adapter-static](/docs/deployment#static)). Server routes run on a server you deploy separately; point `fetch` or the typed client at it.
+The app is built as static files (like the [static adapter](/docs/deployment#static)). Server routes run on a server you deploy separately; point `fetch` or the typed client at it.
 
 ## In the browser
 

@@ -50,7 +50,7 @@ export function tauri(options: TauriOptions = {}): {
   build: (ctx: Context) => Promise<void>
 } {
   return {
-    name: '@fyrqo/target-tauri',
+    name: 'fyrqo/tauri',
     serverTarget: 'node',
     runtimes: ['ts', 'rust'],
     async build(ctx) {
@@ -64,9 +64,7 @@ export function tauri(options: TauriOptions = {}): {
         )
       } else {
         if (!ctx.rust?.appRs || !existsSync(ctx.rust.appRs))
-          throw new Error(
-            '@fyrqo/target-tauri: the embedded app needs `fyrqo build --runtime rust`.',
-          )
+          throw new Error('fyrqo/tauri: the embedded app needs `fyrqo build --runtime rust`.')
         rmSync(out, { recursive: true, force: true })
         // Bundled as a Tauri resource: fyrqo/client (static files) + fyrqo/server/*.json.
         const bundled = join(out, 'fyrqo')

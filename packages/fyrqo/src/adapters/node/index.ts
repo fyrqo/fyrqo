@@ -23,7 +23,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}): {
   build: (ctx: AdapterContext) => Promise<void>
 } {
   return {
-    name: '@fyrqo/adapter-node',
+    name: 'fyrqo/adapters/node',
     serverTarget: 'node',
     async build(ctx) {
       const out = join(ctx.outDir, options.dir ?? 'node')
