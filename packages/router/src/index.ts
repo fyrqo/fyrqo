@@ -1,3 +1,5 @@
+export type { HrefArgs, HrefOptions } from './href.ts'
+export { href, searchString } from './href.ts'
 export type { Match } from './match.ts'
 export {
   buildPath,
@@ -7,20 +9,37 @@ export {
   fileFor,
 } from './match.ts'
 export type {
+  ActionData,
   Boundary,
+  DataLayoutProps,
+  DataPageProps,
   EndpointHandler,
+  EndpointId,
   EndpointModule,
   ErrorModule,
   ErrorProps,
   Fallback,
   HeadData,
+  LayoutId,
   LayoutModule,
   LayoutProps,
+  Layouts,
+  LoaderData,
   LoadingModule,
+  PageId,
   PageModule,
   PageProps,
   Params,
   Platform,
   RequestContext,
   RouteDef,
+  RouteId,
+  RouteLayoutProps,
+  RoutePageProps,
+  RouteParams,
+  Routes,
+  SearchInput,
+  SearchParams,
+  SearchValue,
+  UnknownRoute,
 } from './types.ts'

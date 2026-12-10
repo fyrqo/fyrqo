@@ -259,5 +259,86 @@
       "path": "/blog/a",
       "file": "blog/a.html"
     }
+  ],
+  "search": [
+    {
+      "search": {},
+      "query": ""
+    },
+    {
+      "search": {
+        "page": 2,
+        "q": "a b"
+      },
+      "query": "?page=2&q=a+b"
+    },
+    {
+      "search": {
+        "tag": [
+          "x",
+          "y z"
+        ],
+        "empty": "",
+        "skip": null
+      },
+      "query": "?tag=x&tag=y+z&empty="
+    },
+    {
+      "search": {
+        "flag": true,
+        "n": 1.5,
+        "neg": 0,
+        "big": 1e+21
+      },
+      "query": "?flag=true&n=1.5&neg=0&big=1e%2B21"
+    },
+    {
+      "search": {
+        "k&=": "v?#/+%",
+        "é": "ü 😀"
+      },
+      "query": "?k%26%3D=v%3F%23%2F%2B%25&%C3%A9=%C3%BC+%F0%9F%98%80"
+    }
+  ],
+  "hrefs": [
+    {
+      "pattern": "/blog/[slug]",
+      "params": {
+        "slug": "a b"
+      },
+      "options": {
+        "search": {
+          "page": 2
+        },
+        "hash": "top"
+      },
+      "href": "/blog/a%20b?page=2#top"
+    },
+    {
+      "pattern": "/about",
+      "params": {},
+      "options": {
+        "hash": "#x"
+      },
+      "href": "/about#x"
+    },
+    {
+      "pattern": "/docs/[...path]",
+      "params": {
+        "path": "a/b"
+      },
+      "options": {
+        "search": {
+          "q": "é"
+        }
+      },
+      "href": "/docs/a/b?q=%C3%A9"
+    },
+    {
+      "pattern": "/[[lang]]/pricing",
+      "params": {},
+      "options": {},
+      "href": "/pricing"
+    }
   ]
 }

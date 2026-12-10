@@ -136,3 +136,10 @@ export function importPath(fromDir: string, file: string): string {
   const rel = relative(fromDir, file).split('\\').join('/')
   return rel.startsWith('.') ? rel : `./${rel}`
 }
+export {
+  layoutId,
+  type PatternParam,
+  patternParams,
+  type RouteTypesOptions,
+  routeTypes,
+} from './typegen.ts'
