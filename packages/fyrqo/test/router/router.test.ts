@@ -61,6 +61,12 @@ describe('matching', () => {
     expect(buildPath('/docs/[...rest]', { rest: 'x/y' })).toBe('/docs/x/y')
     expect(buildPath('/', {})).toBe('/')
     expect(() => buildPath('/[id]', {})).toThrow('Missing param')
+    expect(buildPath('/docs/[...rest]', { rest: 'a//' })).toBe('/docs/a')
+    expect(buildPath('/[...rest]', { rest: '//' })).toBe('/')
+    // Trailing slashes are trimmed in linear time (the regex was quadratic on a long run).
+    const start = performance.now()
+    expect(buildPath('/[...rest]', { rest: `${'/'.repeat(100_000)}x` })).toHaveLength(100_002)
+    expect(performance.now() - start).toBeLessThan(250)
   })
 })
 
