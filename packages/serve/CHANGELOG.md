@@ -1,5 +1,14 @@
 # @fyrqo/serve
 
+## 0.4.0
+
+### Patch Changes
+
+- Updated dependencies [9b8f2b0]
+- Updated dependencies [9b8f2b0]
+  - @fyrqo/config@0.4.0
+  - @fyrqo/spec@0.4.0
+
 ## 0.3.1
 
 ### Patch Changes

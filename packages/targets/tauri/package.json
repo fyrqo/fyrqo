@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/target-tauri",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Fyrqo apps for desktop and mobile with Tauri 2: a static build, or the Rust runtime embedded in the app (offline, no server).",
   "keywords": [
     "fyrqo",

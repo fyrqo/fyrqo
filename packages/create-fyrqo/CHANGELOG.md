@@ -1,5 +1,11 @@
 # create-fyrqo
 
+## 0.4.0
+
+### Minor Changes
+
+- 9b8f2b0: `fyrqo add cloudflare` installs the Cloudflare adapter with wrangler and the Workers types, writes a `wrangler.jsonc` (or lists the keys to remove from an existing config) and sets the adapter in `fyrqo.config.ts`. `bun create fyrqo --adapter cloudflare` starts a new Workers app. The new Cloudflare guide covers setup, bindings, dev, `src/worker.ts`, channels, storage, Rust, environments and migration.
+
 ## 0.3.1
 
 No changes in this release.

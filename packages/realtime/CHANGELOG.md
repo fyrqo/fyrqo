@@ -1,5 +1,20 @@
 # @fyrqo/realtime
 
+## 0.4.0
+
+### Minor Changes
+
+- 9b8f2b0: Channels on Cloudflare Workers run on Durable Objects, one per room, with WebSocket hibernation: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class (declared with `exports`, or a migration when the app uses `migrations`). New client option `connect(name, { room })` joins a room on connect, on every host. `cloudflareAdapter({ realtime: 'isolate' })` keeps the previous behaviour.
+- 9b8f2b0: `ctx.platform` is typed: it is the new `Platform` interface (exported by `fyrqo` and `fyrqo/server`), empty until an adapter's generated declarations fill it in. Casts written for `unknown` keep compiling. Channel handlers get it too, as `conn.platform`.
+
+### Patch Changes
+
+- Updated dependencies [9b8f2b0]
+- Updated dependencies [9b8f2b0]
+  - @fyrqo/router@0.4.0
+  - @fyrqo/spec@0.4.0
+  - @fyrqo/openapi@0.4.0
+
 ## 0.3.1
 
 ### Patch Changes

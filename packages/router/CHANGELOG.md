@@ -1,5 +1,19 @@
 # @fyrqo/router
 
+## 0.4.0
+
+### Minor Changes
+
+- 9b8f2b0: `ctx.files`: a file store next to `ctx.kv` and `ctx.db`, on R2 (`data.files: { driver: 'r2', binding }`) or a folder (`driver: 'fs'`). ISR pages can live in Workers KV, shared by every isolate: `app.isr.store: { driver: 'cloudflare-kv', binding }`. `CacheStore.set` receives an optional `{ ttl }`.
+- 9b8f2b0: `ctx.platform` is typed: it is the new `Platform` interface (exported by `fyrqo` and `fyrqo/server`), empty until an adapter's generated declarations fill it in. Casts written for `unknown` keep compiling. Channel handlers get it too, as `conn.platform`.
+
+### Patch Changes
+
+- Updated dependencies [9b8f2b0]
+- Updated dependencies [9b8f2b0]
+  - @fyrqo/data@0.4.0
+  - @fyrqo/core@0.4.0
+
 ## 0.3.1
 
 ### Patch Changes

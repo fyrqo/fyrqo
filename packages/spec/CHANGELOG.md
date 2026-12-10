@@ -1,5 +1,11 @@
 # @fyrqo/spec
 
+## 0.4.0
+
+### Minor Changes
+
+- 9b8f2b0: `ctx.files`: a file store next to `ctx.kv` and `ctx.db`, on R2 (`data.files: { driver: 'r2', binding }`) or a folder (`driver: 'fs'`). ISR pages can live in Workers KV, shared by every isolate: `app.isr.store: { driver: 'cloudflare-kv', binding }`. `CacheStore.set` receives an optional `{ ttl }`.
+
 ## 0.3.1
 
 No changes in this release.
