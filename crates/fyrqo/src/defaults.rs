@@ -116,8 +116,7 @@ pub const OPENAPI_ENABLED: bool = false;
 pub const OPENAPI_PATH: &str = "/openapi.json";
 pub const OPENAPI_SERVE: bool = true;
 pub const OUT_DIR: &str = "dist";
-pub const PERMISSIONS_POLICY: &[&str] =
-    &["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()", "browsing-topics=()"];
+pub const PERMISSIONS_POLICY: &[&str] = &["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()"];
 pub const PORT_ATTEMPTS: u64 = 20;
 pub const PORTABLE: bool = true;
 pub const PUBLIC_DIR: &str = "public";

@@ -37,6 +37,14 @@ describe('header rules', () => {
 })
 
 describe('security', () => {
+  test('the default Permissions-Policy names only features browsers know', () => {
+    // An unknown feature is a console warning in every document and frame (browsing-topics, after the Topics API).
+    const policy = securityRule({ permissionsPolicy: true }, 'production', []).set[
+      'Permissions-Policy'
+    ]
+    expect(policy).toBe('camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+  })
+
   test('by default only nosniff and the referrer policy', () => {
     expect(securityRule(undefined, 'production', []).set).toEqual({
       'X-Content-Type-Options': 'nosniff',
