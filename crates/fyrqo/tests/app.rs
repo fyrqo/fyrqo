@@ -341,3 +341,56 @@ fn isr_caches_with_hit_and_miss() {
     assert_eq!(b1, b2);
     assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+/// A host that forwards channels elsewhere (Cloudflare's Durable Object) and gets a 101 back.
+struct Forwarding;
+
+/// The host's socket, carried in the 101's extensions (`worker::WebSocket` on Workers).
+#[derive(Clone)]
+struct Socket;
+
+impl Platform for Forwarding {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: fyrqo::BoxFuture<'static, ()>) {
+        drop(task);
+    }
+    fn now_ms(&self) -> f64 {
+        0.0
+    }
+    fn sleep(&self, _ms: u64) -> fyrqo::BoxFuture<'static, ()> {
+        Box::pin(futures_util::future::pending())
+    }
+    fn forward_channel<'a>(
+        &'a self,
+        _channel: &'a str,
+        _ctx: &'a fyrqo::Ctx,
+    ) -> Option<fyrqo::BoxFuture<'a, Response>> {
+        Some(Box::pin(async {
+            let mut r = Response::new(Body::Empty);
+            *r.status_mut() = fyrqo::http::StatusCode::SWITCHING_PROTOCOLS;
+            r.extensions_mut().insert(Socket);
+            r
+        }))
+    }
+}
+
+#[test]
+fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
+    let cors = serde_json::from_str(r#"{"origins":["https://app.test"]}"#).unwrap();
+    let a = App::builder()
+        .channel(fyrqo::realtime::Channel::new("chat"))
+        .options(AppOptions { cors: Some(cors), ..AppOptions::default() })
+        .build()
+        .unwrap();
+    let r = req("GET", "/_fyrqo/ch/chat", &[("upgrade", "websocket"), ("origin", "https://app.test")], "");
+    let res = block_on(a.fetch(r, Arc::new(Forwarding)));
+    assert_eq!(res.status(), 101);
+    assert!(res.extensions().get::<Socket>().is_some());
+    assert!(matches!(res.body(), Body::Empty));
+    // Headers are added in place: the response is never rebuilt.
+    assert_eq!(res.headers()["access-control-allow-origin"], "https://app.test");
+    assert!(fyrqo::response::null_body_status(res.status()));
+    assert!(!fyrqo::response::null_body_status(fyrqo::http::StatusCode::OK));
+}

@@ -1,0 +1,180 @@
+---
+title: Cloudflare
+description: Deploy to Cloudflare Workers from your own wrangler.jsonc, with typed bindings, local bindings in dev, queues, crons, Durable Objects, channels on Durable Objects, R2 and a shared ISR cache, on both runtimes.
+section: Deploy
+order: 7
+---
+
+# Cloudflare
+
+Fyrqo deploys to Cloudflare Workers (with static assets) on either runtime. You keep a normal `wrangler.jsonc`; Fyrqo builds the Worker, types your bindings, runs them locally in dev, and puts channels, files and the ISR cache on Cloudflare's own services.
+
+## Setup
+
+```bash
+bun create fyrqo my-app --adapter cloudflare   # a new app
+fyrqo add cloudflare                           # an existing one
+```
+
+`fyrqo add cloudflare` installs `@fyrqo/adapter-cloudflare`, plus `wrangler` and `@cloudflare/workers-types` as dev dependencies, writes a `wrangler.jsonc` if the app has no Wrangler config, and sets the adapter in `fyrqo.config.ts`:
+
+```ts title="fyrqo.config.ts"
+import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+import { defineConfig } from 'fyrqo/config'
+
+export default defineConfig({ adapter: cloudflareAdapter() })
+```
+
+Then:
+
+```bash
+fyrqo build && wrangler deploy
+```
+
+## Your `wrangler.jsonc`
+
+Keep your Wrangler config (`wrangler.json`, `wrangler.jsonc` or `wrangler.toml`) at the project root, with your bindings, vars, routes and crons:
+
+```jsonc title="wrangler.jsonc"
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-app",
+  "kv_namespaces": [{ "binding": "KV", "id": "…" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "main", "database_id": "…" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "files" }],
+  "queues": { "producers": [{ "binding": "JOBS", "queue": "jobs" }], "consumers": [{ "queue": "jobs" }] },
+  "triggers": { "crons": ["0 3 * * *"] }
+}
+```
+
+`fyrqo build` writes `dist/cloudflare/wrangler.json` (your config plus what Fyrqo owns), `dist/cloudflare/worker/` and `dist/cloudflare/assets/`, and a `.wrangler/deploy/config.json` that points Wrangler at it, so `wrangler deploy` and `wrangler dev` need no flags. Wrangler isn't needed to build. Static files are served before the Worker runs, as on every other host.
+
+| Key | Who sets it |
+| --- | --- |
+| `main`, `assets.directory`, `assets.not_found_handling` (`none`: a miss renders `+404`) | Fyrqo. Setting them yourself is a build error |
+| `compatibility_date` | The newer of yours and the date Fyrqo is tested at (an older one is raised, with a note) |
+| `compatibility_flags` | Yours, plus `nodejs_compat` (streaming uses `AsyncLocalStorage`) |
+| `assets.binding`, `assets.run_worker_first`, `assets.html_handling` | You, else Fyrqo (`ASSETS`, `false`, `drop-trailing-slash`) |
+| `FYRQO_CHANNELS` and its migration | Fyrqo, when the app has channels (see [Channels](#channels-on-durable-objects)) |
+| Everything else (bindings, `vars`, `routes`, `triggers`, …) | You, passed through |
+
+## Typed bindings
+
+`fyrqo sync` (and `fyrqo dev`) run `wrangler types` on your config and write `.fyrqo/types/cloudflare.d.ts`, so `platform` is typed everywhere: loaders, actions, endpoints, hooks and channel handlers (`conn.platform`). No casts.
+
+```ts
+export const loader = async ({ platform }: RequestContext) => {
+  const posts = await platform.env.DB.prepare('select * from posts').all() // D1Database
+  platform.ctx.waitUntil(platform.env.KV.put('seen', Date.now().toString()))
+  return posts.results
+}
+```
+
+Without wrangler installed, `platform.env` is a plain record and sync prints one line saying how to fix it.
+
+## Dev
+
+`fyrqo dev` starts your KV, D1, R2, queues, vars and `.dev.vars` secrets locally with Wrangler's `getPlatformProxy()`, the same simulators `wrangler dev` uses. Data is kept in `.wrangler/state`, so `wrangler d1 migrations apply --local` and `fyrqo dev` see the same database. The bindings survive rebuilds and restart when `wrangler.jsonc` changes.
+
+To run the built Worker itself, `fyrqo build && wrangler dev`.
+
+## Queues, crons and Durable Objects: `src/worker.ts`
+
+Fyrqo owns the Worker's `fetch`; everything else goes in an optional `src/worker.ts`, as named exports. Classes (Durable Objects, Workflows, entrypoints) are exported from the Worker by name, and `queue`, `scheduled`, `email` and `tail` join its default export. `platformContext(env, ctx)` from `fyrqo/cloudflare` gives that code the same `ctx.kv` and `ctx.db` your loaders get.
+
+```ts title="src/worker.ts"
+import { DurableObject } from 'cloudflare:workers'
+import { platformContext } from 'fyrqo/cloudflare'
+
+export class Counter extends DurableObject<Env> {
+  async add(by: number): Promise<number> {
+    const n = ((await this.ctx.storage.get<number>('n')) ?? 0) + by
+    await this.ctx.storage.put('n', n)
+    return n
+  }
+}
+
+export async function queue(batch: MessageBatch<{ id: string }>, env: Env, ctx: ExecutionContext) {
+  const { kv } = platformContext(env, ctx)
+  for (const m of batch.messages) await kv.set(`job:${m.body.id}`, 'done')
+}
+```
+
+The build checks the file against your config: a Durable Object or Workflow binding without `script_name` must name a class `src/worker.ts` exports, `triggers.crons` needs `scheduled`, and `queues.consumers` needs `queue`. A `default` or `fetch` export is an error (request middleware goes in `src/hooks.ts`), and so is `export *`. With `src/worker.ts`, typegen reads it too, so `platform.env.COUNTER.get(id)` returns a stub typed with `add()`. Islands can't import it: it runs only in the Worker. It needs the Workers target (Pages Functions run only `fetch`).
+
+In `fyrqo dev`, `src/worker.ts` runs in its own local Worker under `wrangler dev`, which needs [Node.js](https://nodejs.org) on your `PATH` (Wrangler's dev server doesn't run under Bun). Your loaders reach its Durable Objects and Workflows through the usual bindings, messages your app sends reach its `queue`, and both share `.wrangler/state`. Crons don't fire on their own in dev: run one with `curl -X POST 'localhost:3000/_fyrqo/dev/scheduled?cron=0+3+*+*+*'`. Without Node, dev says so once and runs without them.
+
+## Channels on Durable Objects
+
+[Channels](/docs/realtime) run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding, the `FyrqoChannels` class and a `fyrqo-channels-v1` migration to the generated config. Sockets use the hibernation API, so a quiet room costs nothing, and `to(room)` and `broadcast` reach members in other isolates. The details, and what `presence` sees across objects, are on [Realtime](/docs/realtime). `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate that took the request instead.
+
+## Storage and the ISR cache
+
+`ctx.kv`, `ctx.db` and `ctx.files` take a binding name, and work the same on both runtimes ([Storage](/docs/storage)). Keep ISR pages in Workers KV, so every isolate shares them ([Rendering](/docs/rendering)):
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  adapter: cloudflareAdapter(),
+  data: {
+    kv: { driver: 'cloudflare-kv', binding: 'KV' },
+    db: { driver: 'd1', binding: 'DB' },
+    files: { driver: 'r2', binding: 'FILES' },
+  },
+  app: { isr: { store: { driver: 'cloudflare-kv', binding: 'KV' } } },
+})
+```
+
+On the Rust runtime the ISR entries in KV have no TTL: their age is checked when they are read.
+
+## The Rust runtime
+
+With `--runtime rust`, `dist/cloudflare/worker/` holds `index.js` (a small loader) and `index.wasm`: your pages and API compiled to Wasm, with no JavaScript rendering. Deploy it the same way. It needs `wasm-bindgen-cli` at the version the build names.
+
+**Bindings from portable TS.** The common calls on `ctx.platform.env` (vars, secrets, KV, D1, R2 text bodies, queue sends) compile to Rust; anything else is a build error that says so. The table is on [Storage](/docs/storage#bindings-on-cloudflare).
+
+**Bindings from Rust.** A `#[fyrqo::export]` function can take `ctx: &fyrqo::Ctx` first and reach every binding, typed from your config, with `fyrqo_worker::bindings!()` ([Rust backend](/docs/rust-backend)).
+
+**Queues, crons and Durable Objects** come from your server crate, marked with attributes the build finds:
+
+```rust title="server/src/lib.rs"
+#[fyrqo::scheduled] // one per app: match on event.cron() inside
+pub async fn nightly(event: worker::ScheduledEvent, env: worker::Env, ctx: worker::ScheduleContext) {}
+
+#[fyrqo::queue("emails")] // one per queue; each keeps its own message type
+pub async fn emails(batch: worker::MessageBatch<Email>, env: worker::Env, ctx: worker::Context) -> worker::Result<()> {
+    Ok(())
+}
+
+#[worker::durable_object] // exported from the Worker by name
+pub struct Counter { state: worker::State }
+```
+
+The crate needs `worker` (the version in the generated crate, with the `queue` feature for queues) as a `wasm32` dependency, plus `wasm-bindgen` when it defines Durable Objects (workers-rs's macro expects it). Anything workers-rs has no handler for (`email`, `tail`, Workflows) can still go in `src/worker.ts`: the build bundles it next to the Wasm and exports its classes and handlers too, as long as the two don't define the same one. Channels run on the Rust runtime's own `FyrqoChannels` class.
+
+## Environments
+
+`fyrqo build --cf-env staging` (or `CLOUDFLARE_ENV=staging`, or `cloudflareAdapter({ env: 'staging' })`) flattens `env.staging` the way Wrangler does: bindings and `vars` come from the environment only, keys like `compatibility_date` and `routes` are inherited, and the Worker is named `<name>-staging`. Deploy it with `wrangler deploy` as usual.
+
+## Options
+
+| Option | |
+| --- | --- |
+| `target` | `'workers'` (default) or `'pages'` |
+| `dir` | Output folder under `dist`. Default `cloudflare` |
+| `config` | Your Wrangler config. Default: `wrangler.json`, `wrangler.jsonc`, then `wrangler.toml` |
+| `env` | Wrangler environment. Default `$CLOUDFLARE_ENV` |
+| `runWorkerFirst` | `false` (default: files first), `'routes'` (every route runs the Worker first, so hooks see it), `true`, or Cloudflare patterns |
+| `realtime` | `'durable-object'` (default) or `'isolate'` |
+| `dev.persist` | Keep local data in `.wrangler/state` (default), in another folder, or `false` for memory only |
+
+**Pages.** `cloudflareAdapter({ target: 'pages' })` writes one folder with `_worker.js` (advanced mode), `_routes.json` (static files skip the worker) and the files, plus a `wrangler.json` with `pages_build_output_dir`: deploy with `wrangler pages deploy`. Pages runs only `fetch`, so it has no `src/worker.ts` and keeps channels in the isolate.
+
+## Migrating from an older Fyrqo
+
+Builds before this page wrote `dist/cloudflare/_worker.js` for a hand-written config. To move:
+
+1. Keep one `wrangler.jsonc` at the root with your bindings, and delete `main`, `assets.directory` and `pages_build_output_dir` from it: Fyrqo writes them. `fyrqo add cloudflare` lists the ones to remove.
+2. `bun add -d wrangler @cloudflare/workers-types`, run `fyrqo sync`, and replace casts such as `platform as { env: { DB: D1Database } }` with `ctx.platform.env.DB`.
+3. Deploy with `fyrqo build && wrangler deploy`, or keep `target: 'pages'` and `wrangler pages deploy`.
+4. Channels need nothing: rooms now span isolates. `realtime: 'isolate'` keeps the old behaviour.
+5. Scripts that ran `wrangler pages dev dist/cloudflare --kv KV --d1 DB` run `wrangler dev` instead: the bindings come from your config.

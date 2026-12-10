@@ -1,10 +1,12 @@
 /**
  * `fyrqo add <name>`: an npm package into package.json, or `crate:<name>` into the app's
  * Rust crate (created on first use). In a portable app, a server npm package with a known
- * Rust equivalent gets a hint for a `runtime({ ts, rust })` pair.
+ * Rust equivalent gets a hint for a `runtime({ ts, rust })` pair. `fyrqo add cloudflare`
+ * sets the app up for Cloudflare Workers.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { basename, join, relative } from 'node:path'
+import { CLOUDFLARE_CONFIG_FILES } from '@fyrqo/config/defaults'
 import depsMap from '@fyrqo/config/deps-map.json' with { type: 'json' }
 import type { ResolvedConfig } from './config.ts'
 
@@ -60,6 +62,92 @@ pub fn greet(name: &str) -> String {
   return toml
 }
 
+/** The Wrangler config a new Cloudflare app starts with (the starter writes the same one). */
+export function wranglerStarter(name: string): string {
+  return `// Yours: bindings, vars, routes, crons. Fyrqo adds main, assets and the compatibility settings
+// when it builds (dist/cloudflare/wrangler.json). See https://fyrqo.com/docs/cloudflare
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "${name}"
+  // "kv_namespaces": [{ "binding": "KV", "id": "…" }],
+  // "d1_databases": [{ "binding": "DB", "database_name": "main", "database_id": "…" }]
+}
+`
+}
+
+/** A Worker name from the app's package name or folder (as the adapter derives it). */
+function workerName(root: string): string {
+  let name = basename(root)
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name?: unknown }
+    if (typeof pkg.name === 'string' && pkg.name) name = pkg.name.replace(/^@[^/]+\//, '')
+  } catch {
+    // No package.json: the folder name.
+  }
+  const clean = name
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 63)
+  return clean || 'fyrqo-app'
+}
+
+/** Keys of a Wrangler config Fyrqo writes itself: the build refuses them in the app's config. */
+const OWNED_KEYS = ['main', 'pages_build_output_dir', 'directory'] as const
+
+/**
+ * The file side of `fyrqo add cloudflare`: writes `wrangler.jsonc` when the app has no Wrangler
+ * config and puts `cloudflareAdapter()` in `fyrqo.config.ts`. Returns what to tell the user.
+ */
+export function setupCloudflare(root: string): string[] {
+  const notes: string[] = []
+  const existing = CLOUDFLARE_CONFIG_FILES.find((f) => existsSync(join(root, f)))
+  if (!existing) {
+    writeFileSync(join(root, 'wrangler.jsonc'), wranglerStarter(workerName(root)))
+    notes.push('wrote wrangler.jsonc: put your bindings there')
+  } else {
+    const text = readFileSync(join(root, existing), 'utf8')
+    const toml = existing.endsWith('.toml')
+    const owned = OWNED_KEYS.filter((k) =>
+      toml ? new RegExp(`^\\s*${k}\\s*=`, 'm').test(text) : text.includes(`"${k}"`),
+    )
+    notes.push(
+      owned.length > 0
+        ? `${existing}: remove ${owned.map((k) => (k === 'directory' ? 'assets.directory' : k)).join(', ')}; Fyrqo writes ${owned.length > 1 ? 'them' : 'it'} when it builds (queue, cron and Durable Object code goes in src/worker.ts)`
+        : `kept ${existing}`,
+    )
+  }
+  const file = join(root, 'fyrqo.config.ts')
+  const config = existsSync(file) ? readFileSync(file, 'utf8') : undefined
+  if (config?.includes('cloudflareAdapter(')) return notes
+  if (config && !/\badapter\s*:/.test(config) && config.includes('defineConfig({')) {
+    writeFileSync(
+      file,
+      `import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'\n${config.replace(
+        'defineConfig({',
+        'defineConfig({\n  adapter: cloudflareAdapter(),',
+      )}`,
+    )
+    notes.push('fyrqo.config.ts: adapter: cloudflareAdapter()')
+  } else
+    notes.push(
+      "fyrqo.config.ts: set adapter: cloudflareAdapter() (import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare')",
+    )
+  return notes
+}
+
+async function addCloudflare(root: string, version: string): Promise<void> {
+  // The adapter is released with the CLI; wrangler and the types are its optional peers.
+  const range = version === '0.0.0' ? '' : `@^${version}`
+  await run(['bun', 'add', `@fyrqo/adapter-cloudflare${range}`], root)
+  await run(['bun', 'add', '-d', 'wrangler@^4', '@cloudflare/workers-types@^5'], root)
+  for (const note of setupCloudflare(root)) console.log(`  ${note}`)
+  console.log(`
+  Next: \`fyrqo sync\` types ctx.platform.env from wrangler.jsonc, \`fyrqo dev\` runs the bindings
+  locally, and \`fyrqo build && wrangler deploy\` ships it. https://fyrqo.com/docs/cloudflare
+`)
+}
+
 async function run(cmd: string[], cwd: string): Promise<void> {
   const proc = Bun.spawn(cmd, { cwd, stdout: 'inherit', stderr: 'inherit' })
   const code = await proc.exited
@@ -69,12 +157,13 @@ async function run(cmd: string[], cwd: string): Promise<void> {
 export async function add(
   config: ResolvedConfig,
   names: string[],
-  options: { dev: boolean; cargo: string; fyrqoDep: string },
+  options: { dev: boolean; cargo: string; fyrqoDep: string; version: string },
 ): Promise<void> {
   if (names.length === 0)
-    throw new Error('Usage: fyrqo add <npm-package | crate:name[@version]>...')
+    throw new Error('Usage: fyrqo add <npm-package | crate:name[@version] | cloudflare>...')
+  if (names.includes('cloudflare')) await addCloudflare(config.root, options.version)
   const crates = names.filter((n) => n.startsWith('crate:')).map((n) => n.slice('crate:'.length))
-  const npm = names.filter((n) => !n.startsWith('crate:'))
+  const npm = names.filter((n) => !n.startsWith('crate:') && n !== 'cloudflare')
   if (crates.length > 0) {
     const toml = ensureCrate(config, options.fyrqoDep)
     await run([options.cargo, 'add', '--manifest-path', toml, ...crates], config.root)

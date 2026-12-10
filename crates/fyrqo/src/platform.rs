@@ -1,6 +1,7 @@
 //! What the host provides: environment bindings, background work, time.
 
-use crate::{BoxFuture, MaybeSend, MaybeSync};
+use crate::{BoxFuture, MaybeSend, MaybeSync, Result, Value};
+use std::sync::Arc;
 
 /// The host a request runs on: `fyrqo-server` (tokio), a Cloudflare Worker, Tauri, a test.
 pub trait Platform: MaybeSend + MaybeSync {
@@ -20,6 +21,65 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn can_upgrade(&self) -> bool {
         false
     }
+    /// The concrete platform, for host crates' extension traits (`fyrqo_worker::CloudflarePlatform`).
+    /// `fyrqo` itself never depends on a host's types.
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+    /// The host's bindings by name (Workers KV, D1, R2, queues), for compiled `platform.env.X`
+    /// calls. `None` on hosts without them (the native server, Tauri, tests).
+    fn bindings(&self) -> Option<&dyn Bindings> {
+        None
+    }
+    /// Serves a channel connection somewhere else, after the hooks and the cross-site check
+    /// (Cloudflare: the room's Durable Object, when the Worker has the `FYRQO_CHANNELS`
+    /// binding). `None`: this process serves it.
+    fn forward_channel<'a>(&'a self, channel: &'a str, ctx: &'a crate::Ctx) -> Option<BoxFuture<'a, crate::Response>> {
+        let _ = (channel, ctx);
+        None
+    }
+}
+
+/// A Workers KV namespace, as `platform.env.KV` uses it: string values.
+pub trait RawKv: MaybeSend + MaybeSync {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>>>;
+    /// `ttl`: `expirationTtl` in seconds (KV's minimum, 60, applies).
+    fn put<'a>(&'a self, key: &'a str, value: &'a str, ttl: Option<f64>) -> BoxFuture<'a, Result<()>>;
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>>;
+}
+
+/// A D1 database, as `platform.env.DB.prepare(sql).bind(...)` uses it.
+pub trait RawD1: MaybeSend + MaybeSync {
+    /// `.all()`: `{ results, success, meta }`.
+    fn all<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>>;
+    /// `.first()`: the first row, or `null`.
+    fn first<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>>;
+    /// `.run()`: `{ success, meta: { changes, last_row_id } }`.
+    fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>>;
+}
+
+/// An R2 bucket, for text and JSON bodies.
+pub trait RawR2: MaybeSend + MaybeSync {
+    /// The object's body as text, or `None`.
+    fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>>>;
+    fn put<'a>(&'a self, key: &'a str, body: &'a str, content_type: Option<&'a str>) -> BoxFuture<'a, Result<()>>;
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>>;
+    /// `{ key, size, etag, httpEtag }`, or `None`.
+    fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Value>>>;
+}
+
+/// A queue producer: JSON bodies.
+pub trait RawQueue: MaybeSend + MaybeSync {
+    fn send<'a>(&'a self, body: &'a Value) -> BoxFuture<'a, Result<()>>;
+    fn send_batch<'a>(&'a self, bodies: &'a [Value]) -> BoxFuture<'a, Result<()>>;
+}
+
+/// Bindings by name: what a host such as Cloudflare Workers gives `platform.env`.
+pub trait Bindings {
+    fn kv(&self, name: &str) -> Result<Arc<dyn RawKv>>;
+    fn d1(&self, name: &str) -> Result<Arc<dyn RawD1>>;
+    fn r2(&self, name: &str) -> Result<Arc<dyn RawR2>>;
+    fn queue(&self, name: &str) -> Result<Arc<dyn RawQueue>>;
 }
 
 /// A platform for tests and tools: no background tasks survive, time from the system clock,

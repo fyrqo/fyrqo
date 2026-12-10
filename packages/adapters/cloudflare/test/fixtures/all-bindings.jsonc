@@ -1,0 +1,27 @@
+// Every binding kind `wrangler types` knows, for the typegen snapshot (step 4 of RFC 0003).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "all-bindings",
+  "compatibility_date": "2026-01-01",
+  "vars": { "FYRQO_MODE": "app", "RETRIES": 3, "FEATURES": { "beta": true } },
+  "secrets": { "required": ["API_KEY"] },
+  "kv_namespaces": [{ "binding": "KV", "id": "00000000000000000000000000000000" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "main", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "files" }],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "jobs" }],
+    "consumers": [{ "queue": "jobs" }],
+  },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room", "script_name": "rooms" }] },
+  "workflows": [{ "binding": "IMPORT", "name": "import", "class_name": "Import", "script_name": "jobs" }],
+  "services": [{ "binding": "AUTH", "service": "auth" }],
+  "ai": { "binding": "AI" },
+  "hyperdrive": [{ "binding": "PG", "id": "00000000000000000000000000000000", "localConnectionString": "postgres://localhost:5432/app" }],
+  "analytics_engine_datasets": [{ "binding": "EVENTS", "dataset": "events" }],
+  "images": { "binding": "IMAGES" },
+  "browser": { "binding": "BROWSER" },
+  "vectorize": [{ "binding": "VECTORS", "index_name": "docs" }],
+  "send_email": [{ "name": "MAIL" }],
+  "version_metadata": { "binding": "VERSION" },
+  "triggers": { "crons": ["0 3 * * *"] },
+}

@@ -368,13 +368,20 @@ export interface EmitOptions {
   clientOnlyIslands?: string[]
   /** `#[fyrqo::export]` functions by `crate.name` → wrapper path. */
   rustExports?: Map<string, string>
+  /** Cloudflare bindings by name → kind, for `platform.env.X`. */
+  bindings?: Record<string, string>
 }
 
 const HEADER =
   '#[allow(non_upper_case_globals, unused_variables, unused_mut, unused_labels, unused_braces, unused_parens, non_snake_case, unreachable_code, dead_code, unused_imports, clippy::all)]'
 
 export function emitModule(scan: ModuleScan, options: EmitOptions): string {
-  const ctx: EmitContext = { file: scan.file, source: scan.source, uses: new Set() }
+  const ctx: EmitContext = {
+    file: scan.file,
+    source: scan.source,
+    uses: new Set(),
+    ...(options.bindings ? { bindings: options.bindings } : {}),
+  }
   const scope = new Scope()
   // Imports.
   for (const imp of scan.imports) {

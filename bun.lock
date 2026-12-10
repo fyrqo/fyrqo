@@ -33,6 +33,13 @@
         "fyrqo": "workspace:*",
       },
     },
+    "examples/cloudflare": {
+      "name": "example-cloudflare",
+      "dependencies": {
+        "@fyrqo/adapter-cloudflare": "workspace:*",
+        "fyrqo": "workspace:*",
+      },
+    },
     "examples/rust-app": {
       "name": "example-rust-app",
       "dependencies": {
@@ -59,7 +66,19 @@
       "version": "0.3.1",
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
+        "@fyrqo/config": "workspace:*",
+        "@fyrqo/data": "workspace:*",
+        "@fyrqo/realtime": "workspace:*",
+        "oxc-parser": "^0.162.0",
       },
+      "peerDependencies": {
+        "@cloudflare/workers-types": "^5",
+        "wrangler": "^4",
+      },
+      "optionalPeers": [
+        "@cloudflare/workers-types",
+        "wrangler",
+      ],
     },
     "packages/adapters/deno": {
       "name": "@fyrqo/adapter-deno",
@@ -125,6 +144,7 @@
       },
       "dependencies": {
         "@fyrqo/adapter-bun": "workspace:*",
+        "@fyrqo/adapter-cloudflare": "workspace:*",
         "@fyrqo/adapter-rust": "workspace:*",
         "@fyrqo/api-docs": "workspace:*",
         "@fyrqo/compiler": "workspace:*",
@@ -173,6 +193,7 @@
       "name": "@fyrqo/data",
       "version": "0.3.1",
       "dependencies": {
+        "@fyrqo/config": "workspace:*",
         "@fyrqo/spec": "workspace:*",
       },
     },
@@ -204,6 +225,7 @@
       "version": "0.3.1",
       "dependencies": {
         "@fyrqo/openapi": "workspace:*",
+        "@fyrqo/router": "workspace:*",
         "@fyrqo/spec": "workspace:*",
       },
       "devDependencies": {
@@ -507,6 +529,8 @@
     "example-basic": ["example-basic@workspace:examples/basic"],
 
     "example-blog": ["example-blog@workspace:examples/blog"],
+
+    "example-cloudflare": ["example-cloudflare@workspace:examples/cloudflare"],
 
     "example-rust-app": ["example-rust-app@workspace:examples/rust-app"],
 

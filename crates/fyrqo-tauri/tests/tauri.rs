@@ -14,7 +14,8 @@ fn app() -> App {
                 Ok(Value::Undefined)
             }),
         )
-        .handler("echo", fyrqo::realtime::handler_fn(|_conn, data| async move { Ok(data) }));
+        .handler("echo", fyrqo::realtime::handler_fn(|_conn, data| async move { Ok(data) }))
+        .handler("who", fyrqo::realtime::handler_fn(|conn, room| async move { Ok(conn.presence(&room)) }));
     App::builder()
         .api(
             Method::GET,
@@ -74,4 +75,25 @@ async fn bridges_channels_in_process() {
     assert_eq!(refused.as_ref().map_err(|r| r.status), Err(403));
     assert!(refused.unwrap_err().problem.contains("Not allowed"));
     assert_eq!(bridge.open(&h, "nope", "fyrqo://localhost/", |_| {}).await.map_err(|r| r.status), Err(404));
+}
+
+#[tokio::test]
+async fn a_room_in_the_url_is_joined_on_connect() {
+    let h = handler(&std::env::temp_dir());
+    let bridge = Bridge::new();
+    let frames = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = frames.clone();
+    let id = bridge
+        .open(&h, "chat", "fyrqo://localhost/_fyrqo/ch/chat?room=red", move |f| sink.lock().unwrap().push(f))
+        .await
+        .expect("open");
+    bridge.message(&h, id, r#"{"t":"rpc","id":1,"m":"who","d":"red"}"#).await;
+    for _ in 0..50 {
+        if frames.lock().unwrap().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(frames.lock().unwrap()[1], r#"{"t":"rpc","id":1,"d":[null]}"#);
+    bridge.close(id).await;
 }

@@ -7,32 +7,47 @@
  *   bun run e2e:runtimes            # all
  *   bun run e2e:runtimes deno node  # some
  */
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Subprocess } from 'bun'
 import { build } from '../../packages/cli/src/build.ts'
 import { loadConfig } from '../../packages/cli/src/config.ts'
 import { prerenderPages } from '../../packages/cli/src/prerender.ts'
+import type { RustWorkerOptions } from '../../packages/cli/src/rust.ts'
 
 const root = join(import.meta.dir, '..', '..')
 const example = join(root, 'examples', 'basic')
+/** The Cloudflare fixture: every binding Wrangler simulates, from portable code (RFC 0003). */
+const fixture = join(root, 'examples', 'cloudflare')
 const tools = join(root, '.fyrqo', 'runtimes')
 const here = import.meta.dir
 
-/** Cloudflare targets use Workers KV and D1 (local bindings from `wrangler pages dev`). */
+/** Cloudflare targets use Workers KV and D1 (local bindings from `wrangler dev`, declared in wrangler.jsonc here). */
 const WORKERS_DATA = {
   kv: { driver: 'cloudflare-kv', binding: 'KV' },
   db: { driver: 'd1', binding: 'DB' },
 } as const
 const workersData = <T extends { app: object }>(config: T, name: string): T =>
   name === 'cloudflare' ? { ...config, app: { ...config.app, data: WORKERS_DATA } } : config
+/** Adapter options per target: Cloudflare reads this folder's wrangler.jsonc. */
+const adapterOptions = (name: string): Record<string, unknown> | undefined =>
+  name === 'cloudflare' ? { config: join(here, 'wrangler.jsonc') } : undefined
+
+/** `wrangler dev` for a build: its generated config, under Node when installed (else Bun). */
+function wranglerDev(out: string, port: number): string[] {
+  const config = join(out, 'cloudflare', 'wrangler.json')
+  const args = ['dev', '-c', config, '--port', String(port)]
+  return Bun.which('node')
+    ? [join(tools, 'node_modules', '.bin', 'wrangler'), ...args]
+    : [process.execPath, join(tools, 'node_modules', 'wrangler', 'bin', 'wrangler.js'), ...args]
+}
 
 async function buildWith(name: string): Promise<string> {
   const mod = await import(`../../packages/adapters/${name}/src/index.ts`)
   const factory = Object.values(mod).find(
     (v) => typeof v === 'function' && /Adapter$/.test((v as { name: string }).name),
-  ) as () => { build: (ctx: unknown) => Promise<void> }
-  const adapter = factory()
+  ) as (options?: Record<string, unknown>) => { build: (ctx: unknown) => Promise<void> }
+  const adapter = factory(adapterOptions(name))
   const outDir = join(example, '.fyrqo', `runtime-${name}`)
   const config = workersData(
     { ...(await loadConfig(example)), adapter: adapter as never, outDir },
@@ -57,8 +72,8 @@ async function buildRustWith(name: string): Promise<string> {
   const mod = await import(`../../packages/adapters/${name}/src/index.ts`)
   const factory = Object.values(mod).find(
     (v) => typeof v === 'function' && /Adapter$/.test((v as { name: string }).name),
-  ) as () => { build: (ctx: unknown) => Promise<void> }
-  const adapter = factory()
+  ) as (options?: Record<string, unknown>) => { build: (ctx: unknown) => Promise<void> }
+  const adapter = factory(adapterOptions(name))
   const outDir = join(example, '.fyrqo', `runtime-rust-${name}`)
   const loaded = await loadConfig(example, 'production', { runtime: 'rust' })
   const config = workersData({ ...loaded, adapter: adapter as never, outDir }, name)
@@ -72,7 +87,10 @@ async function buildRustWith(name: string): Promise<string> {
     serverEntry: result.serverEntry,
     prerendered: native.prerendered,
     backend: { runtime: 'rust', mode: config.backend.mode },
-    rust: { binary: native.binary, worker: (out: string) => buildWorker(config, out, log) },
+    rust: {
+      binary: native.binary,
+      worker: (out: string, options?: RustWorkerOptions) => buildWorker(config, out, log, options),
+    },
     log,
   })
   return outDir
@@ -109,7 +127,134 @@ async function waitFor(url: string, proc: Subprocess): Promise<void> {
   throw new Error(`${url} never answered`)
 }
 
-type Target = { port: number; start: () => Promise<Subprocess>; data?: true }
+type Target = {
+  port: number
+  start: () => Promise<Subprocess>
+  data?: true
+  channels?: true
+  /** examples/cloudflare: the binding checks instead of the basic smoke test. */
+  bindings?: true
+}
+
+/**
+ * examples/cloudflare built with its own config (adapter and data options) on one runtime:
+ * `fyrqo sync`'s bindings first, so compiled `platform.env` calls know their bindings.
+ */
+async function buildFixture(runtime: 'ts' | 'rust'): Promise<string> {
+  const outDir = join(fixture, '.fyrqo', `runtime-${runtime}`)
+  const loaded = await loadConfig(
+    fixture,
+    'production',
+    runtime === 'rust' ? { runtime: 'rust' } : {},
+  )
+  const config = { ...loaded, outDir }
+  const log = (m: string): void => console.log(`  ${m}`)
+  await config.adapter?.types?.({ root: fixture, srcDir: config.srcDir, log })
+  const result = await build(config)
+  const base = {
+    root: fixture,
+    srcDir: config.srcDir,
+    outDir,
+    clientDir: result.clientDir,
+    serverEntry: result.serverEntry,
+    log,
+  }
+  if (runtime === 'ts') {
+    const prerendered = await prerenderPages(result.serverEntry, result.clientDir, () => {})
+    await config.adapter?.build({ ...base, prerendered } as never)
+    return outDir
+  }
+  const { buildRust, buildWorker } = await import('../../packages/cli/src/rust.ts')
+  const native = await buildRust(config, log)
+  await config.adapter?.build({
+    ...base,
+    prerendered: native.prerendered,
+    backend: { runtime: 'rust', mode: config.backend.mode },
+    rust: {
+      binary: native.binary,
+      worker: (out: string, options?: RustWorkerOptions) => buildWorker(config, out, log, options),
+    },
+  } as never)
+  return outDir
+}
+
+/** `wrangler dev` for the fixture: a fresh state folder, its `.dev.vars`, and `/__scheduled`. */
+function wranglerFixture(out: string, port: number): string[] {
+  const state = join(out, 'wrangler-state')
+  rmSync(state, { recursive: true, force: true })
+  return [
+    ...wranglerDev(out, port),
+    '--persist-to',
+    state,
+    '--env-file',
+    join(fixture, '.dev.vars'),
+    '--test-scheduled',
+  ]
+}
+
+/** Polls `GET path` until `test` passes (queues and crons deliver in the background). */
+async function until<T>(get: () => Promise<T>, test: (v: T) => boolean): Promise<T | undefined> {
+  for (let i = 0; i < 40; i++) {
+    const v = await get().catch(() => undefined)
+    if (v !== undefined && test(v)) return v
+    await Bun.sleep(250)
+  }
+  return undefined
+}
+
+/**
+ * examples/cloudflare: each binding from a portable endpoint, `ctx.files` on R2, ISR in Workers
+ * KV, a queue round trip and a cron through src/worker.ts.
+ */
+async function checkBindings(origin: string): Promise<boolean> {
+  const results: [string, boolean][] = []
+  const r = (await (await fetch(`${origin}/api/bindings`)).json()) as Record<string, unknown>
+  const count = (r.count as { n?: number } | null)?.n ?? 0
+  const head = r.head as { size?: number } | null
+  results.push([
+    'vars and .dev.vars secrets',
+    r.greeting === 'hello from vars' && r.secret === 'local-secret',
+  ])
+  results.push([
+    'Workers KV (text and json)',
+    r.kv === 'hello' && (r.doc as { n?: number })?.n === 1,
+  ])
+  results.push(['D1', count >= 1])
+  results.push(['R2 (put, get, head)', r.r2 === 'from r2' && head?.size === 7])
+  results.push([
+    'ctx.files on R2',
+    r.file === 'from ctx.files' && JSON.stringify(r.files) === '["notes/a.txt"]',
+  ])
+  const page = () => fetch(`${origin}/edition`, { headers: { accept: 'text/html' } })
+  const first = (await page()).headers.get('x-fyrqo-cache')
+  const second = (await page()).headers.get('x-fyrqo-cache')
+  await Bun.sleep(2500)
+  const third = (await page()).headers.get('x-fyrqo-cache')
+  results.push([
+    `ISR in Workers KV (${first} ${second} ${third})`,
+    first === 'MISS' && second === 'HIT' && third === 'STALE',
+  ])
+  const id = Date.now()
+  const sent = await fetch(`${origin}/api/jobs`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin },
+    body: JSON.stringify({ id }),
+  })
+  const jobs = () =>
+    fetch(`${origin}/api/jobs`).then(
+      (x) => x.json() as Promise<{ job: string | null; cron: string | null }>,
+    )
+  const job = await until(jobs, (j) => j.job === JSON.stringify({ id }))
+  results.push(['queue round trip (src/worker.ts consumer)', sent.status === 202 && !!job])
+  await fetch(`${origin}/__scheduled?cron=${encodeURIComponent('0 3 * * *')}`)
+  const cron = await until(jobs, (j) => j.cron === '0 3 * * *')
+  results.push(['cron through /__scheduled (src/worker.ts)', !!cron])
+  for (const [name, ok] of results) console.log(`${ok ? '✓' : '✗'} ${name}`)
+  return results.every(([, ok]) => ok)
+}
+
+/** The fixture's home page from each runtime, compared at the end (byte-identical HTML). */
+const homes = new Map<string, string>()
 
 /** `ctx.db` and `ctx.kv` through /api/notes: a row goes in, the view counter goes up. */
 async function checkData(origin: string): Promise<boolean> {
@@ -130,6 +275,48 @@ async function checkData(origin: string): Promise<boolean> {
   console.log(`${ok ? '✓' : '✗'} ctx.db (D1) and ctx.kv (Workers KV)`)
   return ok
 }
+/** A frame from a channel socket, or a timeout. */
+function nextFrame(ws: WebSocket, test: (f: { t: string; e?: string; d?: unknown }) => boolean) {
+  return new Promise<{ t: string; e?: string; d?: unknown; id?: string }>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('no frame in 10 s')), 10_000)
+    ws.addEventListener('message', (e) => {
+      const f = JSON.parse(String(e.data))
+      if (test(f)) {
+        clearTimeout(timer)
+        resolve(f)
+      }
+    })
+  })
+}
+
+/**
+ * Channels on the channels Durable Object (Cloudflare): two connections in one room's object
+ * see each other's messages over WebSocket (hibernation API).
+ */
+async function checkChannels(origin: string): Promise<boolean> {
+  const url = `${origin.replace('http', 'ws')}/_fyrqo/ch/chat?room=lobby`
+  const open = async () => {
+    const ws = new WebSocket(url)
+    const hello = nextFrame(ws, (f) => f.t === 'hello')
+    return { ws, id: (await hello).id as string }
+  }
+  let ok = false
+  try {
+    const a = await open()
+    const b = await open()
+    const got = nextFrame(b.ws, (f) => f.t === 'emit' && f.e === 'message')
+    a.ws.send(JSON.stringify({ t: 'emit', e: 'send', d: { room: 'lobby', text: 'via the DO' } }))
+    const message = (await got).d as { from: string; text: string }
+    ok = message.from === a.id && message.text === 'via the DO'
+    a.ws.close()
+    b.ws.close()
+  } catch (e) {
+    console.error(e)
+  }
+  console.log(`${ok ? '✓' : '✗'} channels on the FyrqoChannels Durable Object (WebSocket)`)
+  return ok
+}
+
 const targets: Record<string, Target> = {
   node: {
     port: 5101,
@@ -184,29 +371,16 @@ const targets: Record<string, Target> = {
   cloudflare: {
     port: 5105,
     data: true,
+    channels: true,
     start: async () => {
       ensureTools()
       const out = await buildWith('cloudflare')
-      return Bun.spawn(
-        [
-          join(tools, 'node_modules', '.bin', 'wrangler'),
-          'pages',
-          'dev',
-          join(out, 'cloudflare'),
-          '--port',
-          '5105',
-          '--kv',
-          'KV',
-          '--d1',
-          'DB',
-        ],
-        {
-          cwd: out,
-          env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
-          stdout: 'ignore',
-          stderr: 'ignore',
-        },
-      )
+      return Bun.spawn(wranglerDev(out, 5105), {
+        cwd: out,
+        env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
+        stdout: 'ignore',
+        stderr: 'ignore',
+      })
     },
   },
   vercel: {
@@ -258,32 +432,49 @@ const targets: Record<string, Target> = {
       })
     },
   },
+  'cloudflare-app': {
+    port: 5109,
+    bindings: true,
+    channels: true,
+    start: async () => {
+      ensureTools()
+      const out = await buildFixture('ts')
+      return Bun.spawn(wranglerFixture(out, 5109), {
+        cwd: out,
+        env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
+        stdout: 'ignore',
+        stderr: 'inherit',
+      })
+    },
+  },
+  'rust-cloudflare-app': {
+    port: 5110,
+    bindings: true,
+    channels: true,
+    start: async () => {
+      ensureTools()
+      const out = await buildFixture('rust')
+      return Bun.spawn(wranglerFixture(out, 5110), {
+        cwd: out,
+        env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
+        stdout: 'ignore',
+        stderr: 'inherit',
+      })
+    },
+  },
   'rust-cloudflare': {
     port: 5108,
     data: true,
+    channels: true,
     start: async () => {
       ensureTools()
       const out = await buildRustWith('cloudflare')
-      return Bun.spawn(
-        [
-          join(tools, 'node_modules', '.bin', 'wrangler'),
-          'pages',
-          'dev',
-          join(out, 'cloudflare'),
-          '--port',
-          '5108',
-          '--kv',
-          'KV',
-          '--d1',
-          'DB',
-        ],
-        {
-          cwd: out,
-          env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
-          stdout: 'ignore',
-          stderr: 'inherit',
-        },
-      )
+      return Bun.spawn(wranglerDev(out, 5108), {
+        cwd: out,
+        env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' },
+        stdout: 'ignore',
+        stderr: 'inherit',
+      })
     },
   },
 }
@@ -299,11 +490,22 @@ for (const name of wanted) {
     proc = await target.start()
     const origin = `http://localhost:${target.port}`
     await waitFor(origin, proc)
+    if (target.bindings) {
+      homes.set(name, await (await fetch(origin, { headers: { accept: 'text/html' } })).text())
+      if (!(await checkBindings(origin)) || (target.channels && !(await checkChannels(origin))))
+        failed.push(name)
+      continue
+    }
     const smoke = Bun.spawnSync(['bun', join(here, 'smoke.ts'), origin], {
       stdout: 'inherit',
       stderr: 'inherit',
     })
-    if (smoke.exitCode !== 0 || (target.data && !(await checkData(origin)))) failed.push(name)
+    if (
+      smoke.exitCode !== 0 ||
+      (target.data && !(await checkData(origin))) ||
+      (target.channels && !(await checkChannels(origin)))
+    )
+      failed.push(name)
   } catch (e) {
     console.error(e instanceof Error ? e.message : e)
     failed.push(name)
@@ -311,6 +513,13 @@ for (const name of wanted) {
     proc?.kill()
     await proc?.exited
   }
+}
+const ts = homes.get('cloudflare-app')
+const rust = homes.get('rust-cloudflare-app')
+if (ts !== undefined && rust !== undefined) {
+  const same = ts === rust
+  console.log(`${same ? '✓' : '✗'} examples/cloudflare: the same HTML from both runtimes`)
+  if (!same) failed.push('cloudflare-app parity')
 }
 console.log(failed.length ? `\nFAILED: ${failed.join(', ')}` : '\nAll runtimes pass.')
 process.exit(failed.length ? 1 : 0)

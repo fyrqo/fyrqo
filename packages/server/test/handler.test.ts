@@ -212,3 +212,135 @@ describe('handler', () => {
     expect(await res.text()).toContain('custom missing')
   })
 })
+
+test('loaders, hooks and channels all see the platform the host passed', async () => {
+  const seen: Record<string, unknown> = {}
+  const platform = { env: { KV: 'binding' } }
+  const handler = createHandler({
+    routes: [
+      {
+        id: '/api',
+        pattern: '/api',
+        layouts: [],
+        endpoint: {
+          GET: (ctx) => {
+            seen.endpoint = ctx.platform
+            return json({})
+          },
+        },
+      },
+    ],
+    manifest: { islands: {}, loader: '' },
+    hooks: {
+      handle: ({ ctx, resolve }) => {
+        seen.hook = ctx.platform
+        return resolve(ctx)
+      },
+    },
+    channels: {
+      room: {
+        join(conn: { platform: unknown }) {
+          seen.channel = conn.platform
+        },
+      },
+    },
+  })
+  await handler(new Request('http://localhost/api'), platform)
+  const sse = await handler(new Request('http://localhost/_fyrqo/ch/room'), platform)
+  await sse.body?.cancel()
+  expect(seen).toEqual({ hook: platform, endpoint: platform, channel: platform })
+})
+
+test('Cloudflare: with the FYRQO_CHANNELS binding, a channel request goes to its room object', async () => {
+  const forwarded: { name: unknown; url: string; locals: string | null }[] = []
+  const FYRQO_CHANNELS = {
+    idFromName: (name: string) => name,
+    get: (id: unknown) => ({
+      fetch: async (request: Request) => {
+        forwarded.push({
+          name: id,
+          url: request.url,
+          locals: request.headers.get('x-fyrqo-channel-locals'),
+        })
+        return new Response('from the object')
+      },
+    }),
+  }
+  const handler = createHandler({
+    routes: [],
+    manifest: { islands: {}, loader: '' },
+    hooks: {
+      handle: ({ ctx, resolve }) => {
+        ctx.locals.user = 'ann'
+        return resolve(ctx)
+      },
+    },
+    channels: { chat: {} },
+  })
+  const res = await handler(
+    new Request('http://localhost/_fyrqo/ch/chat?room=red', {
+      // A client can't pass its own locals: the header is replaced.
+      headers: { 'x-fyrqo-channel-locals': '{"user":"mallory"}' },
+    }),
+    { env: { FYRQO_CHANNELS } },
+  )
+  expect(await res.text()).toBe('from the object')
+  expect(forwarded).toEqual([
+    {
+      name: '["chat","red"]',
+      url: 'http://localhost/_fyrqo/ch/chat?room=red',
+      locals: '{"user":"ann"}',
+    },
+  ])
+  // Cross-site connections are refused before forwarding.
+  const cross = await handler(
+    new Request('http://localhost/_fyrqo/ch/chat', { headers: { 'sec-fetch-site': 'cross-site' } }),
+    { env: { FYRQO_CHANNELS } },
+  )
+  expect(cross.status).toBe(403)
+  expect(forwarded).toHaveLength(1)
+})
+
+test('a WebSocket upgrade (101) passes through untouched: header rules, CORS, hook headers', async () => {
+  // workerd's 101 carries the client socket, and a copy of it would lose it (or throw).
+  const upgrade = (): Response =>
+    Object.assign(new Response(null, { status: 101 }), { webSocket: {} })
+  // A Durable Object stub's response on Workers: its headers cannot change.
+  const frozen = new Headers({ upgrade: 'websocket' })
+  for (const m of ['set', 'append', 'delete'] as const)
+    frozen[m] = () => {
+      throw new TypeError('immutable headers')
+    }
+  const frozenUpgrade = (): Response => {
+    const r = upgrade()
+    Object.defineProperty(r, 'headers', { value: frozen })
+    return r
+  }
+  let next = upgrade()
+  const handler = createHandler({
+    routes: [],
+    manifest: { islands: {}, loader: '' },
+    options: { cors: { origins: ['https://app.example'] } },
+    hooks: {
+      handle: ({ ctx }) => {
+        // A header set during the request is copied onto a thrown response, never by rebuilding a 101.
+        ctx.setHeader('x-hook', '1')
+        throw next
+      },
+    },
+  })
+  const request = (): Request =>
+    new Request('http://localhost/_fyrqo/ch/chat', {
+      headers: { upgrade: 'websocket', origin: 'https://app.example' },
+    })
+  const mutable = next
+  const res = await handler(request())
+  expect(res).toBe(mutable)
+  expect(res.headers.get('x-hook')).toBe('1')
+  expect(res.headers.get('access-control-allow-origin')).toBe('https://app.example')
+  expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  next = frozenUpgrade()
+  const frozenRes = await handler(request())
+  expect(frozenRes).toBe(next)
+  expect([...frozenRes.headers]).toEqual([['upgrade', 'websocket']])
+})

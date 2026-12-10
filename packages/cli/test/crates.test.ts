@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dispatchRs, findCrates, rustDts, rustToTs } from '../src/crates.ts'
+import { dispatchRs, findCrates, rustDts, rustToTs, workerClientGuard } from '../src/crates.ts'
 
 function crate(): string {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-'))
@@ -86,12 +86,22 @@ test('the Cloudflare Worker crate embeds the build data and links the app crates
   const { lockedVersion, workerCrate } = await import('../src/rust.ts')
   const files = workerCrate(
     '/repo/crates',
-    [{ package: 'my-server', dir: '/app/server' } as never],
+    [
+      {
+        package: 'my-server',
+        dir: '/app/server',
+        worker: { scheduled: [], queues: [], objects: [] },
+      } as never,
+    ],
     { manifest: '/d/manifest.json', options: '/d/options.json', channels: '/d/channels.json' },
   )
   expect(files['Cargo.toml']).toContain('crate-type = ["cdylib"]')
   expect(files['Cargo.toml']).toContain('fyrqo-worker = { path = "/repo/crates/fyrqo-worker" }')
   expect(files['Cargo.toml']).toContain('"my-server" = { path = "/app/server" }')
+  // The workers-rs version and features come from the defaults, not the generator.
+  expect(files['Cargo.toml']).toContain(
+    'worker = { version = "0.9", features = ["http", "d1", "queue"] }',
+  )
   expect(files['src/lib.rs']).toContain('include_str!("/d/manifest.json")')
   expect(files['src/lib.rs']).toContain('operations: None')
   expect(files['src/lib.rs']).toContain('channels: Some(include_str!("/d/channels.json"))')
@@ -120,4 +130,53 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
     { package: 'my-server', dir: '/a/server', exports: [] } as never,
   ])
   expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
+})
+
+test('workerClientGuard: an island importing src/worker.ts fails the client build', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-worker-guard-'))
+  mkdirSync(join(dir, 'src', 'islands'), { recursive: true })
+  writeFileSync(join(dir, 'src', 'worker.ts'), 'export const SECRET = 1\n')
+  writeFileSync(
+    join(dir, 'src', 'islands', 'a.ts'),
+    "import { SECRET } from '../worker'\nconsole.log(SECRET)\n",
+  )
+  writeFileSync(
+    join(dir, 'src', 'islands', 'b.ts'),
+    "import { x } from './workers'\nconsole.log(x)\n",
+  )
+  writeFileSync(join(dir, 'src', 'islands', 'workers.ts'), 'export const x = 1\n')
+  const build = (file: string) =>
+    Bun.build({
+      entrypoints: [join(dir, 'src', 'islands', file)],
+      plugins: [workerClientGuard(join(dir, 'src', 'worker.ts'))],
+      throw: false,
+    })
+  const bad = await build('a.ts')
+  expect(bad.success).toBe(false)
+  expect(String(bad.logs[0]?.message ?? bad.logs[0])).toContain('runs in the Cloudflare Worker')
+  expect((await build('b.ts')).success).toBe(true)
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('a leading `ctx: &fyrqo::Ctx` is not part of the TypeScript signature', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-ctx-'))
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, 'Cargo.toml'), '[package]\nname = "edge"\nversion = "0.0.0"\n')
+  writeFileSync(
+    join(root, 'src', 'lib.rs'),
+    `#[fyrqo::export]
+pub async fn count(ctx: &fyrqo::Ctx, key: String) -> Result<u32, String> { Ok(0) }
+#[fyrqo::export]
+pub fn plain(ctx: &Ctx) -> bool { true }
+`,
+  )
+  const [info] = findCrates(root, '.')
+  expect(info?.exports.map((e) => [e.name, e.params.map((p) => p.name)])).toEqual([
+    ['count', ['key']],
+    ['plain', []],
+  ])
+  expect(rustDts(info ? [info] : [])).toContain(
+    'export function count(key: string): Promise<number>',
+  )
+  rmSync(root, { recursive: true, force: true })
 })

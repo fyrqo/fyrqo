@@ -12,7 +12,7 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
-import { HINT, PortableError } from './errors.ts'
+import { HINT, KIND_NAMES, notPortableBinding, PortableError } from './errors.ts'
 
 /** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
 // biome-ignore lint/suspicious/noExplicitAny: the translator reads many node shapes by `type`
@@ -98,6 +98,13 @@ function rustNum(n: number): string {
 }
 
 export const ident = (name: string): string => `v_${name.replace(/\$/g, '_d')}`
+
+/** Optional chains and parentheses, unwrapped. */
+function unwrapChain(node: Node): Node {
+  let e = unwrapTs(node)
+  while (e.type === 'ChainExpression') e = unwrapTs(e.expression)
+  return e
+}
 
 export function unwrapTs(node: Node): Node {
   let e = node
@@ -232,6 +239,8 @@ export interface EmitContext {
   source: string
   /** Notes Rust paths this module depends on (other modules, `rust:` crates). */
   uses: Set<string>
+  /** Cloudflare bindings by name → kind (`kv`, `d1`, `r2`, `queue`, `var`…), for `platform.env.X`. */
+  bindings?: Record<string, string>
 }
 
 /** Compiles expressions and statements of one function. */
@@ -376,6 +385,14 @@ export class Emitter {
     if (b?.kind !== 'ctx') return undefined
     const c = b.rust
     const [a, k] = path
+    if (a === 'platform' && k === 'env' && path.length === 3) {
+      const name = path[2] as string
+      const kind = this.ctx.bindings?.[name]
+      // Vars, secrets and names that are no binding: environment values (a string, or undefined).
+      if (!kind || kind === 'var' || kind === 'secret')
+        return `fyrqo::Value::from(${c}.env(${rustStr(name)}))`
+      return this.fail(e, notPortableBinding(name, kind))
+    }
     if (a === 'params' && k)
       return `fyrqo::Value::from(${c}.param(${rustStr(k)}).map(str::to_string))`
     if (a === 'locals' && k) return `${c}.local(${rustStr(k)})`
@@ -802,6 +819,8 @@ export class Emitter {
   private awaitExpr(e: Node, scope: Scope): string {
     if (!this.fn.async) this.fail(e, '`await` is only portable inside async functions.')
     const arg = unwrapTs(e.argument)
+    const binding = this.bindingCall(arg, scope)
+    if (binding) return binding
     if (arg.type === 'CallExpression') {
       const callee = unwrapTs(arg.callee)
       if (callee.type === 'Identifier') {
@@ -821,7 +840,9 @@ export class Emitter {
         if (
           store.type === 'MemberExpression' &&
           !store.computed &&
-          (store.property.name === 'kv' || store.property.name === 'db')
+          (store.property.name === 'kv' ||
+            store.property.name === 'db' ||
+            store.property.name === 'files')
         ) {
           const root = unwrapTs(store.object)
           const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
@@ -835,7 +856,15 @@ export class Emitter {
               'kv.delete': `${b.rust}.kv_delete(&${a[0] ?? u})`,
               'db.query': `${b.rust}.db_query(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::array(Vec::new())'})`,
               'db.run': `${b.rust}.db_run(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::array(Vec::new())'})`,
+              'files.put': `${b.rust}.files_put(&${a[0] ?? u}, &${a[1] ?? u}, &${a[2] ?? u})`,
+              'files.delete': `${b.rust}.files_delete(&${a[0] ?? u})`,
+              'files.list': `${b.rust}.files_list(&${a[0] ?? u})`,
             }
+            if (m === 'files.get')
+              this.fail(
+                callee.property,
+                'Read a file with `(await ctx.files.get(key))?.text()` or `.json()`: file bodies are text in Rust.',
+              )
             const call = Object.hasOwn(calls, m) ? calls[m] : undefined
             if (!call)
               this.fail(callee.property, `\`ctx.${m}()\` is not part of the portable storage API.`)
@@ -860,6 +889,170 @@ export class Emitter {
     }
     // A deferred value (or any value): wait for it.
     return `fyrqo::js::settle(${this.expr(arg, scope)}).await?`
+  }
+
+  /** `ctx.platform.env.NAME` → the ctx's Rust name and the binding name. */
+  private envBinding(node: Node, scope: Scope): { c: string; name: string; at: Node } | undefined {
+    const e = unwrapChain(node)
+    if (e.type !== 'MemberExpression' || e.computed) return undefined
+    const env = unwrapTs(e.object)
+    if (env.type !== 'MemberExpression' || env.computed || env.property.name !== 'env')
+      return undefined
+    const platform = unwrapTs(env.object)
+    if (platform.type !== 'MemberExpression' || platform.computed) return undefined
+    if (platform.property.name !== 'platform') return undefined
+    const root = unwrapTs(platform.object)
+    const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+    if (b?.kind !== 'ctx') return undefined
+    return { c: b.rust, name: e.property.name as string, at: e }
+  }
+
+  /**
+   * `await` of a binding call (RFC 0003 §7): KV, D1, R2 and queue calls on
+   * `ctx.platform.env.NAME`, and `(await ctx.files.get(k))?.text()`. Other bindings are errors.
+   */
+  private bindingCall(node: Node, scope: Scope): string | undefined {
+    const call = unwrapChain(node)
+    if (call.type !== 'CallExpression') return undefined
+    const callee = unwrapChain(call.callee)
+    if (callee.type !== 'MemberExpression' || callee.computed) return undefined
+    const m = callee.property.name as string
+    const u = 'fyrqo::Value::Undefined'
+    const str = (v: string | undefined): string => `&${v ?? u}.to_js_string()`
+    // (await X.get(k))?.text() / .json(): X is ctx.files or an R2 binding.
+    if (m === 'text' || m === 'json') {
+      const inner = unwrapChain(callee.object)
+      if (inner.type === 'AwaitExpression') {
+        const get = unwrapChain(inner.argument)
+        const g = get.type === 'CallExpression' ? unwrapChain(get.callee) : undefined
+        if (g?.type === 'MemberExpression' && !g.computed && g.property.name === 'get') {
+          const key = this.args(get, scope)[0]
+          let read: string | undefined
+          const store = unwrapTs(g.object)
+          const root = store.type === 'MemberExpression' ? unwrapTs(store.object) : undefined
+          const b = root?.type === 'Identifier' ? scope.get(root.name) : undefined
+          if (
+            store.type === 'MemberExpression' &&
+            store.property.name === 'files' &&
+            b?.kind === 'ctx'
+          )
+            read = `${b.rust}.files_text(&${key ?? u}).await?`
+          const env = this.envBinding(g.object, scope)
+          if (env) {
+            const kind = this.bindingKind(env)
+            if (kind !== 'r2') this.fail(env.at, notPortableBinding(env.name, kind))
+            read = `${env.c}.binding_r2(${rustStr(env.name)})?.get_text(${str(key)}).await?`
+          }
+          if (read) {
+            const found = m === 'text' ? 'fyrqo::Value::str(t)' : 'fyrqo::js::parse(&t)?'
+            const missing = callee.optional
+              ? u
+              : `Err::<fyrqo::Value, fyrqo::Error>(fyrqo::other("Cannot read properties of null (reading '${m}')"))?`
+            return `match ${read} { Some(t) => ${found}, None => ${missing} }`
+          }
+        }
+      }
+    }
+    // D1: X.prepare(sql).bind(...).all() / first() / run().
+    if (m === 'all' || m === 'first' || m === 'run') {
+      let o = unwrapChain(callee.object)
+      let params: string[] = []
+      if (o.type === 'CallExpression') {
+        const bind = unwrapTs(o.callee)
+        if (bind.type === 'MemberExpression' && !bind.computed && bind.property.name === 'bind') {
+          params = this.args(o, scope)
+          o = unwrapTs(bind.object)
+        }
+      }
+      if (o.type === 'CallExpression') {
+        const prepare = unwrapTs(o.callee)
+        if (
+          prepare.type === 'MemberExpression' &&
+          !prepare.computed &&
+          prepare.property.name === 'prepare'
+        ) {
+          const env = this.envBinding(prepare.object, scope)
+          if (env) {
+            const kind = this.bindingKind(env)
+            if (kind !== 'd1') this.fail(env.at, notPortableBinding(env.name, kind))
+            if (m === 'first' && call.arguments.length)
+              this.fail(
+                call,
+                '`.first(column)` is not portable: use `.first()` and read the column.',
+              )
+            const sql = this.args(o, scope)[0]
+            return `${env.c}.binding_d1(${rustStr(env.name)})?.${m}(${str(sql)}, &vec![${params.join(', ')}]).await?`
+          }
+        }
+      }
+    }
+    const env = this.envBinding(callee.object, scope)
+    if (!env) return undefined
+    const kind = this.bindingKind(env)
+    const a = this.args(call, scope)
+    const b = (rust: string): string => `${env.c}.${rust}(${rustStr(env.name)})?`
+    const unit = (rust: string): string => `{ ${rust}.await?; ${u} }`
+    if (kind === 'kv') {
+      if (m === 'get') {
+        const type = call.arguments[1] ? unwrapTs(call.arguments[1]) : undefined
+        const t =
+          type?.type === 'Literal'
+            ? type.value
+            : type?.type === 'ObjectExpression'
+              ? type.properties.find((p: Node) => p.key?.name === 'type')?.value?.value
+              : undefined
+        if (type && t !== 'json' && t !== 'text')
+          this.fail(type, "Only the `'text'` and `'json'` types of `KV.get` are portable.")
+        const found = t === 'json' ? 'fyrqo::js::parse(&t)?' : 'fyrqo::Value::str(t)'
+        return `match ${b('binding_kv')}.get(${str(a[0])}).await? { Some(t) => ${found}, None => fyrqo::Value::Null }`
+      }
+      if (m === 'put') {
+        const ttl = a[2]
+          ? `match ${a[2]}.get("expirationTtl") { fyrqo::Value::Number(n) => Some(n), _ => None }`
+          : 'None'
+        return unit(`${b('binding_kv')}.put(${str(a[0])}, ${str(a[1])}, ${ttl})`)
+      }
+      if (m === 'delete') return unit(`${b('binding_kv')}.delete(${str(a[0])})`)
+    }
+    if (kind === 'r2') {
+      if (m === 'put') {
+        const type = a[2]
+          ? `match ${a[2]}.get("httpMetadata").get("contentType") { fyrqo::Value::Undefined | fyrqo::Value::Null => None, t => Some(t.to_js_string()) }.as_deref()`
+          : 'None'
+        return unit(`${b('binding_r2')}.put(${str(a[0])}, ${str(a[1])}, ${type})`)
+      }
+      if (m === 'delete') return unit(`${b('binding_r2')}.delete(${str(a[0])})`)
+      if (m === 'head')
+        return `${b('binding_r2')}.head(${str(a[0])}).await?.unwrap_or(fyrqo::Value::Null)`
+      if (m === 'get')
+        this.fail(
+          callee.property,
+          `Read an R2 object with \`(await platform.env.${env.name}.get(key))?.text()\` or \`.json()\`: bodies are text in Rust.`,
+        )
+    }
+    if (kind === 'queue') {
+      if (m === 'send') return unit(`${b('binding_queue')}.send(&${a[0] ?? u})`)
+      if (m === 'sendBatch')
+        return unit(
+          `${b('binding_queue')}.send_batch(&${a[0] ?? u}.items().iter().map(|m| m.get("body")).collect::<Vec<_>>())`,
+        )
+    }
+    if (kind === 'kv' || kind === 'r2' || kind === 'queue' || kind === 'd1')
+      this.fail(
+        callee.property,
+        `\`platform.env.${env.name}.${m}()\` (${KIND_NAMES[kind]}) is not portable: call it from a \`rust:\` function with \`Bindings\`, or keep this route on the TS runtime.`,
+      )
+    return this.fail(env.at, notPortableBinding(env.name, kind))
+  }
+
+  private bindingKind(env: { name: string; at: Node }): string {
+    const kind = this.ctx.bindings?.[env.name]
+    if (!kind)
+      this.fail(
+        env.at,
+        `\`platform.env.${env.name}\` is not a binding in \`.fyrqo/cloudflare/bindings.json\`: add it to wrangler.jsonc and run \`fyrqo sync\`.`,
+      )
+    return kind
   }
 
   private ctxName(scope: Scope, at: Node): string {

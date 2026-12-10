@@ -2,6 +2,7 @@ import { readEnv } from '@fyrqo/config'
 import {
   CACHE_PAGE,
   CHANNEL_PREFIX,
+  CLOUDFLARE_CHANNELS_BINDING,
   ENV_MODE,
   ISR_MAX_ENTRIES,
   ISR_STALE_WHILE_REVALIDATE,
@@ -17,6 +18,7 @@ import {
 import { applyHeaderRules, inlineScripts, securityRule } from '@fyrqo/config/headers'
 import { type JSX, Suspense } from '@fyrqo/core'
 import { createData } from '@fyrqo/data'
+import { channelsNamespace, forwardChannel } from '@fyrqo/realtime/cloudflare'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '@fyrqo/realtime/server'
 import type {
   Boundary,
@@ -28,6 +30,7 @@ import type {
   LoadingModule,
   PageModule,
   Params,
+  Platform,
   RequestContext,
   RouteDef,
 } from '@fyrqo/router'
@@ -38,7 +41,7 @@ import {
   type CacheEntry,
   type CacheStore,
   cacheKey,
-  memoryCache,
+  isrStore,
   registerStore,
   waitUntil,
 } from './cache.ts'
@@ -55,6 +58,7 @@ import {
   SSRNode,
   SWAP_SCRIPT,
 } from './runtime.ts'
+import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
 // the Rust types). Only what can't be JSON (the ISR cache store) is added here.
@@ -333,7 +337,8 @@ function withHeaderRules(
     applyHeaderRules(response.headers, path, rules, own)
     return response
   } catch {
-    // Headers of a `fetch` response or `Response.redirect` cannot change: copy them.
+    // Headers of a `fetch` response or `Response.redirect` cannot change: copy them (not an upgrade's).
+    if (isUpgrade(response)) return response
     const copy = new Response(response.body, response)
     applyHeaderRules(copy.headers, path, rules, own)
     return copy
@@ -381,6 +386,15 @@ function plainError(status: number, message: string, headers = new Headers()): R
 /** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
 function withHeaders(response: Response, headers: Headers): Response {
   if ([...headers].length === 0) return response
+  if (isUpgrade(response)) {
+    try {
+      for (const [k, v] of headers)
+        if (!response.headers.has(k) || k === 'set-cookie') response.headers.append(k, v)
+    } catch {
+      // immutable headers: the upgrade goes as is
+    }
+    return response
+  }
   const merged = new Headers(response.headers)
   for (const [k, v] of headers) if (!merged.has(k) || k === 'set-cookie') merged.append(k, v)
   return new Response(response.body, {
@@ -475,7 +489,7 @@ export function createHandler(app: App): Handler {
   if (cors) checkCors(cors)
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
-  const { kv, db } = createData(app.options?.data, () => bindings)
+  const { kv, db, files } = createData(app.options?.data, () => bindings)
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
   const trusted = [
@@ -497,7 +511,13 @@ export function createHandler(app: App): Handler {
     test: createPrefixMatcher(f.pattern),
   }))
 
-  const store = app.options?.cache ?? memoryCache(app.options?.isr?.maxEntries ?? ISR_MAX_ENTRIES)
+  const store =
+    app.options?.cache ??
+    isrStore(
+      app.options?.isr?.store,
+      () => bindings,
+      app.options?.isr?.maxEntries ?? ISR_MAX_ENTRIES,
+    )
   const swr = app.options?.isr?.staleWhileRevalidate ?? ISR_STALE_WHILE_REVALIDATE
   registerStore(store)
   /** Pages regenerating right now: one render per page, however many requests arrive. */
@@ -508,6 +528,7 @@ export function createHandler(app: App): Handler {
     key: string,
     route: RouteDef,
     ctx: RequestContext,
+    seconds: number,
   ): Promise<CacheEntry | null> {
     let running = regenerating.get(key)
     if (!running) {
@@ -532,7 +553,8 @@ export function createHandler(app: App): Handler {
           headers: [...res.headers].filter(([k]) => k !== 'cache-control'),
           time: Date.now(),
         }
-        await store.set(key, entry)
+        // Kept while it can still be served: fresh, then stale while it regenerates.
+        await store.set(key, entry, { ttl: seconds + swr })
         return entry
       })().finally(() => regenerating.delete(key))
       regenerating.set(key, running)
@@ -565,13 +587,13 @@ export function createHandler(app: App): Handler {
     const entry = await store.get(key)
     if (entry && Date.now() - entry.time < seconds * 1000) return send(entry, 'HIT')
     if (entry) {
-      const task = regenerate(key, route, ctx).catch((e) =>
+      const task = regenerate(key, route, ctx, seconds).catch((e) =>
         console.error(`[fyrqo] regenerating ${key} failed:`, e),
       )
       waitUntil(ctx.platform, task)
       return send(entry, 'STALE')
     }
-    const fresh = await regenerate(key, route, ctx)
+    const fresh = await regenerate(key, route, ctx, seconds)
     if (fresh) return send(fresh, 'MISS')
     // Not cacheable (an error, or a cookie was set): render it normally for this visitor.
     return renderPage(page, route.layouts, ctx, requestHeaders, route.loading)
@@ -769,11 +791,13 @@ export function createHandler(app: App): Handler {
     const base: HookContext = {
       request,
       url,
-      platform,
+      // Whatever the host passed (or nothing); its shape is the generated `Platform`.
+      platform: platform as Platform,
       locals: {},
       setHeader: (name, value) => headers.set(name, value),
       kv,
       db,
+      files,
     }
     const hook = app.hooks?.handle
     if (!hook) return dispatch(base, headers)
@@ -794,6 +818,12 @@ export function createHandler(app: App): Handler {
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
         if (crossSite({ ...base, params: {} }, trusted))
           return new Response('Cross-site channel connection', { status: 403 })
+        // Cloudflare Workers with the channels Durable Object: the room's object serves it.
+        const ns = channelsNamespace(
+          (base.platform as { env?: unknown } | undefined)?.env,
+          CLOUDFLARE_CHANNELS_BINDING,
+        )
+        if (ns) return forwardChannel(ns, name, request, url, base.locals)
         const upgrade = (base.platform as { upgradeWebSocket?: UpgradeWebSocket } | undefined)
           ?.upgradeWebSocket
         return serveChannel({
@@ -802,6 +832,7 @@ export function createHandler(app: App): Handler {
           request,
           url,
           locals: base.locals,
+          platform: base.platform,
           upgrade,
           ...(app.options?.realtime ? { options: app.options.realtime } : {}),
           defaults: {

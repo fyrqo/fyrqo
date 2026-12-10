@@ -25,6 +25,8 @@ export interface AdapterContext {
   outDir: string
   /** Static assets to serve as-is: `public/` plus `/_fyrqo/*` hashed bundles. */
   clientDir: string
+  /** The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). */
+  srcDir?: string
   /** ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. */
   serverEntry: string
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
@@ -45,7 +47,25 @@ export interface AdapterContext {
     binary: string
     /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */
     appRs?: string
-    worker?: (out: string) => Promise<{ worker: string; wasm: string; bytes: number }>
+    /**
+     * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts`
+     * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports.
+     */
+    worker?: (
+      out: string,
+      options?: {
+        user?: { file: string; module: string; classes: string[]; handlers: string[] }
+        channels?: boolean
+      },
+    ) => Promise<{
+      worker: string
+      wasm: string
+      bytes: number
+      /** Durable Object classes the Worker exports. */
+      classes: string[]
+      /** `scheduled` / `queue`, when the Rust crate defines them. */
+      handlers: string[]
+    }>
   }
   log: (message: string) => void
 }
@@ -57,6 +77,33 @@ export interface Adapter {
   /** Runtimes this adapter can deploy. Default `['ts']`. */
   runtimes?: Runtime[]
   build: (ctx: AdapterContext) => Promise<void>
+  /** `fyrqo sync` and `fyrqo dev`: write the host's declarations into `.fyrqo/types` (Cloudflare: `Platform` from the bindings). */
+  types?: (ctx: AdapterToolContext) => Promise<void>
+  /** `fyrqo dev`: what the host would pass as `platform` (Cloudflare: local bindings). Kept across rebuilds. */
+  devPlatform?: (ctx: AdapterToolContext) => Promise<DevPlatform | undefined>
+}
+
+/** What `types` and `devPlatform` receive. */
+export interface AdapterToolContext {
+  root: string
+  srcDir: string
+  /** The app's `data` options (`ctx.kv`, `ctx.db`). */
+  data?: DataOptions
+  /** A folder of this dev session for generated files (dev only). */
+  workDir?: string
+  log: (message: string) => void
+}
+
+/** A running dev platform (see `Adapter.devPlatform`). */
+export interface DevPlatform {
+  /** Merged into every dev request's `platform`. */
+  platform: Record<string, unknown>
+  /** Files whose change replaces it (and runs `types` again). */
+  files: string[]
+  /** Stops it; awaited on exit and when it is replaced. */
+  dispose: () => Promise<void>
+  /** Dev-only endpoints, answered before static files and the app (`/_fyrqo/dev/scheduled`). */
+  routes?: Record<string, (request: Request) => Promise<Response>>
 }
 
 export interface Budgets {
@@ -340,7 +387,12 @@ function resolveDataPaths(root: string, data: DataOptions): DataOptions {
     d?.path && d.path !== ':memory:' && !isAbsolute(d.path) ? { ...d, path: join(root, d.path) } : d
   const kv = fix(data.kv)
   const db = fix(data.db)
-  return { ...(kv ? { kv } : {}), ...(db ? { db } : {}) }
+  // The `fs` file store always gets an absolute folder (`.data/files` by default).
+  const files =
+    data.files?.driver === 'fs'
+      ? fix({ ...data.files, path: data.files.path ?? d.DATA_FILES_DIR })
+      : data.files
+  return { ...(kv ? { kv } : {}), ...(db ? { db } : {}), ...(files ? { files } : {}) }
 }
 
 const expandHome = (p: string): string =>

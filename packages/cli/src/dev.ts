@@ -1,11 +1,16 @@
-import { rmSync, watch } from 'node:fs'
-import { join } from 'node:path'
+import { type FSWatcher, rmSync, watch } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import type { HeaderRule } from '@fyrqo/config/headers'
 import { isUpgraded, serveStatic } from '@fyrqo/serve'
 import { bunFiles, bunUpgrader, bunWebSocket } from '@fyrqo/serve/bun'
 import type { ClientManifest } from '@fyrqo/server'
 import { build } from './build.ts'
-import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
+import {
+  type ConfigOverrides,
+  type DevPlatform,
+  loadConfig,
+  type ResolvedConfig,
+} from './config.ts'
 import { findCrates } from './crates.ts'
 import { devClient, RELOAD_PATH } from './dev-client.ts'
 import { resolveHeaderRules } from './headers.ts'
@@ -36,10 +41,71 @@ export async function dev(
   const cleanup = (): void => rmSync(session, { recursive: true, force: true })
   process.once('exit', cleanup)
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, () => {
+    process.once(signal, async () => {
+      // Local bindings run in workerd: stop it (and let `waitUntil` work finish) before leaving.
+      await Promise.race([platform?.dispose().catch(() => {}), Bun.sleep(5000)])
       cleanup()
       process.exit(0)
     })
+  }
+
+  // The adapter's platform (Cloudflare: local KV, D1, R2… through wrangler). One per dev server,
+  // kept across rebuilds; replaced when its config file changes, the old one disposed after the swap.
+  let platform: DevPlatform | undefined
+  const platformFiles = new Set<string>()
+  const watchedDirs = new Map<string, FSWatcher>()
+  const startPlatform = async (): Promise<void> => {
+    const adapter = config.adapter
+    const log = (m: string): void => console.log(`  ${m}`)
+    try {
+      await adapter?.types?.({ root, srcDir: config.srcDir, log })
+    } catch (e) {
+      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+    }
+    let next: DevPlatform | undefined
+    try {
+      next = await adapter?.devPlatform?.({
+        root,
+        srcDir: config.srcDir,
+        ...(config.app.data ? { data: config.app.data } : {}),
+        workDir: join(session, 'platform'),
+        log,
+      })
+    } catch (e) {
+      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+    }
+    const old = platform
+    platform = next
+    platformFiles.clear()
+    for (const f of next?.files ?? []) {
+      platformFiles.add(f)
+      const dir = dirname(f)
+      if (watchedDirs.has(dir)) continue
+      try {
+        watchedDirs.set(
+          dir,
+          watch(dir, (_event, file) => {
+            if (file && platformFiles.has(join(dir, basename(file)))) restartPlatform()
+          }),
+        )
+      } catch {
+        // Not watchable: changes need a restart.
+      }
+    }
+    await old?.dispose().catch((e: unknown) => console.error('[fyrqo] dev platform:', e))
+  }
+  let reloadPages: (() => void) | undefined
+  let platformChain = startPlatform()
+  const firstPlatform = platformChain
+  let platformTimer: ReturnType<typeof setTimeout> | undefined
+  const restartPlatform = (): void => {
+    clearTimeout(platformTimer)
+    platformTimer = setTimeout(() => {
+      platformChain = platformChain.then(startPlatform).then(() => {
+        // Open pages show what the new bindings give.
+        reloadPages?.()
+      })
+    }, 100)
   }
 
   // `rust:` imports: the addon is rebuilt only when Rust sources change (cargo is incremental).
@@ -105,6 +171,12 @@ export async function dev(
         port: p,
         async fetch(request, srv) {
           const url = new URL(request.url)
+          // The platform's dev endpoints (Cloudflare: `/_fyrqo/dev/scheduled` runs a cron).
+          if (url.pathname.startsWith('/_fyrqo/dev/')) {
+            await platformChain
+            const route = platform?.routes?.[url.pathname]
+            if (route) return route(request)
+          }
           if (url.pathname === RELOAD_PATH) {
             return srv.upgrade(request, { data: undefined })
               ? undefined
@@ -136,8 +208,12 @@ export async function dev(
               : new Response(`Build error: ${buildError}`, { status: 500 })
           }
           if (!handler) return new Response('Starting…', { status: 503 })
+          await firstPlatform
           // Channels can upgrade to WebSocket in dev too.
-          const response = await handler(request, { upgradeWebSocket: bunUpgrader(srv) })
+          const response = await handler(request, {
+            ...platform?.platform,
+            upgradeWebSocket: bunUpgrader(srv),
+          })
           return isUpgraded(response) ? undefined : response
         },
         websocket: {
@@ -158,13 +234,17 @@ export async function dev(
   )
   const server = listening.server
   if (listening.moved) console.log(movedNote(wanted, listening.port))
+  reloadPages = () => server.publish('reload', JSON.stringify({ type: 'reload' }))
 
   let timer: ReturnType<typeof setTimeout> | undefined
   const schedule = (file: string | null): void => {
     clearTimeout(timer)
     timer = setTimeout(async () => {
-      if (file && /fyrqo\.config\.[jt]s$/.test(file))
+      if (file && /fyrqo\.config\.[jt]s$/.test(file)) {
         config = await loadConfig(root, 'dev', overrides)
+        // The adapter (or its options) may have changed.
+        restartPlatform()
+      }
       await rebuild()
       server.publish(
         'reload',

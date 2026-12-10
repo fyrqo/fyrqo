@@ -17,6 +17,12 @@ fn build(status: u16, content_type: &str, body: String) -> Response {
     r
 }
 
+/// Statuses whose response has no body (101, 204, 205, 304): hosts like Workers refuse one with a body.
+#[doc(hidden)]
+pub fn null_body_status(status: StatusCode) -> bool {
+    matches!(status.as_u16(), 101 | 204 | 205 | 304)
+}
+
 /// A JSON response (`application/json; charset=utf-8`), serialized like `JSON.stringify`.
 pub fn json<T: serde::Serialize + ?Sized>(data: &T) -> Response {
     json_status(data, 200)

@@ -239,3 +239,24 @@ test('an IPC transport carries frames in-process', async () => {
     setIpcTransport(null)
   }
 })
+
+test('conn.platform is the platform of the request that opened the connection', async () => {
+  const seen: unknown[] = []
+  const platform = { env: { GREETING: 'hello' } }
+  const res = await serveChannel({
+    name: 'platform',
+    mod: {
+      join(conn: Conn) {
+        seen.push(conn.platform)
+      },
+    },
+    request: new Request('http://x/_fyrqo/ch/platform'),
+    url: new URL('http://x/_fyrqo/ch/platform'),
+    locals: {},
+    platform,
+    defaults,
+  })
+  await res.body?.cancel()
+  expect(seen).toEqual([platform])
+  expect(seen[0]).toBe(platform)
+})

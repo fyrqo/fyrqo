@@ -403,6 +403,7 @@ dependencies = [
  "futures-util",
  "fyrqo",
  "http",
+ "serde",
  "serde_json",
  "worker",
 ]

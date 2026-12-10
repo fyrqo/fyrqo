@@ -5,5 +5,6 @@ export type {
   LayoutProps,
   PageProps,
   Params,
+  Platform,
   RequestContext,
 } from '@fyrqo/router'

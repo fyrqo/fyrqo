@@ -4,7 +4,7 @@
  * that doesn't allow `.ts` import paths (so only the published declarations can satisfy it).
  */
 import { afterAll, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -92,4 +92,30 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
   const tsc = run(['bunx', 'tsc', '--noEmit'], app)
   expect(tsc.out).toBe('')
   expect(tsc.code).toBe(0)
+})
+
+test('the packed Cloudflare adapter builds the app without wrangler installed', () => {
+  const app = join(work, 'app')
+  const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'))
+  pkg.dependencies['@fyrqo/adapter-cloudflare'] = pkg.overrides['@fyrqo/adapter-cloudflare']
+  writeFileSync(join(app, 'package.json'), JSON.stringify(pkg))
+  expect(run(['bun', 'install'], app).code).toBe(0)
+  expect(existsSync(join(app, 'node_modules', 'wrangler'))).toBe(false)
+  const config = join(app, 'fyrqo.config.ts')
+  writeFileSync(
+    config,
+    readFileSync(config, 'utf8')
+      .replace(
+        "import { defineConfig } from 'fyrqo/config'",
+        "import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'\nimport { defineConfig } from 'fyrqo/config'",
+      )
+      .replace('defineConfig({', 'defineConfig({\n  adapter: cloudflareAdapter(),'),
+  )
+  const build = run(['bun', 'run', 'build'], app)
+  expect(build.code).toBe(0)
+  const out = join(app, 'dist', 'cloudflare')
+  expect(existsSync(join(out, 'worker', 'index.js'))).toBe(true)
+  const wrangler = JSON.parse(readFileSync(join(out, 'wrangler.json'), 'utf8'))
+  expect(wrangler.main).toBe('worker/index.js')
+  expect(existsSync(join(app, '.wrangler', 'deploy', 'config.json'))).toBe(true)
 })

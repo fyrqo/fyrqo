@@ -67,6 +67,9 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.isr` | `object` | — | Incremental static regeneration. |
 | `app.isr.maxEntries` | `number` | `500` | Pages kept by the default in-memory cache. |
 | `app.isr.staleWhileRevalidate` | `number` | `86400` | Seconds a stale page may be served while it regenerates. |
+| `app.isr.store` | `object` | — | Where cached pages live. Default: in memory, per instance. |
+| `app.isr.store.driver` | `"memory" \| "cloudflare-kv"` | `"memory"` | `cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent). |
+| `app.isr.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
 | `server` | `object` | — | The production server. Flags (`--port`, `--host`, `--mode`) and `PORT` / `HOST` override it. |
 | `server.port` | `number` | `3000` | Port. |
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
@@ -108,7 +111,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
 | `realtime.transports` | `"websocket" \| "sse"[]` | `["websocket","sse"]` | Transports offered (clients fall back from WebSocket to SSE). |
-| `data` | `object` | — | `ctx.kv` and `ctx.db` drivers, the same on the TS and Rust runtimes. |
+| `data` | `object` | — | `ctx.kv`, `ctx.db` and `ctx.files` drivers, the same on the TS and Rust runtimes. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
 | `data.kv.driver` | `"memory" \| "sqlite" \| "cloudflare-kv"` | `"memory"` | Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare). |
 | `data.kv.path` | `string` | `":memory:"` | SQLite file. |
@@ -117,6 +120,10 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `data.db.driver` | `"sqlite" \| "d1"` | — | The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare). |
 | `data.db.path` | `string` | `":memory:"` | SQLite file. |
 | `data.db.binding` | `string` | — | D1 binding name (`d1`). |
+| `data.files` | `object` | — | File store (`ctx.files`). Off unless set. |
+| `data.files.driver` | `"r2" \| "fs"` | — | Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers). |
+| `data.files.path` | `string` | `".data/files"` | Folder of the `fs` store, relative to the root. |
+| `data.files.binding` | `string` | — | R2 binding name (`r2`). |
 | `rust` | `object` | — | Building the Rust runtime (`--runtime rust`). |
 | `rust.targetDir` | `string` | `"~/.cache/fyrqo/cargo-target"` | Cargo target dir, shared by projects so crates compile once. |
 | `rust.jobs` | `number` | — | Parallel compile jobs. Default: half the CPU cores (keeps memory use low). |

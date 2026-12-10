@@ -181,6 +181,7 @@ struct Inner {
     store: Arc<dyn CacheStore>,
     kv: Arc<dyn crate::data::KvStore>,
     db: Option<Arc<dyn crate::data::Database>>,
+    files: Option<Arc<dyn crate::data::FileStore>>,
     /// `route()` input schemas by `"METHOD /pattern"`.
     operations: HashMap<String, crate::schema::Operation>,
     /// `src/channels/<name>.ts`, by name.
@@ -206,6 +207,7 @@ pub struct AppBuilder {
     store: Option<Arc<dyn CacheStore>>,
     kv: Option<Arc<dyn crate::data::KvStore>>,
     db: Option<Arc<dyn crate::data::Database>>,
+    files: Option<Arc<dyn crate::data::FileStore>>,
     operations: HashMap<String, crate::schema::Operation>,
     channels: Vec<crate::realtime::Channel>,
     channel_schemas: HashMap<String, crate::realtime::ContractSchemas>,
@@ -382,6 +384,12 @@ impl AppBuilder {
         self
     }
 
+    /// The store behind `ctx.files`.
+    pub fn files(mut self, files: Arc<dyn crate::data::FileStore>) -> Self {
+        self.files = Some(files);
+        self
+    }
+
     /// A realtime channel (`src/channels/<name>.ts`), served at `/_fyrqo/ch/<name>`.
     pub fn channel(mut self, channel: crate::realtime::Channel) -> Self {
         self.channels.push(channel);
@@ -429,6 +437,7 @@ impl AppBuilder {
                 store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
                 kv: self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new())),
                 db: self.db,
+                files: self.files,
                 operations: self.operations,
                 channels: {
                     let mut schemas = self.channel_schemas;
@@ -666,6 +675,7 @@ impl App {
         ctx.store = Some(inner.store.clone());
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
+        ctx.files = inner.files.clone();
         let ctx = Arc::new(ctx);
         let path = target.split('?').next().unwrap_or("/").to_string();
         let mut response = inner.finish(&method, &req_headers, inner.handle(ctx).await);
@@ -761,6 +771,9 @@ impl Inner {
                 // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
                 if cross_site(&base, &self.trusted) {
                     return text("Cross-site channel connection", 403);
+                }
+                if let Some(forwarded) = base.platform.forward_channel(&name, &base) {
+                    return forwarded.await;
                 }
                 let can_upgrade = base.platform.can_upgrade();
                 return crate::realtime::serve(&channel, &base, self.options.realtime.as_ref(), can_upgrade).await;
@@ -1230,6 +1243,7 @@ impl Inner {
             fresh.store = ctx.store.clone();
             fresh.kv = ctx.kv.clone();
             fresh.db = ctx.db.clone();
+            fresh.files = ctx.files.clone();
             let fresh = Arc::new(fresh).with_params(ctx.params.clone());
             let res = this.render_page(&route, &fresh, HeaderMap::new()).await;
             let out = match res {

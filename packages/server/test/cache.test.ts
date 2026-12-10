@@ -166,3 +166,51 @@ test('memoryCache drops the least recently used page past its limit', () => {
   const keys = store.keys?.() as Iterable<string>
   expect([...keys]).toEqual(['/a', '/c'])
 })
+
+test('isr.store cloudflare-kv: pages in Workers KV, shared between handlers, with a TTL', async () => {
+  const map = new Map<string, string>()
+  const ttls: Record<string, number | undefined> = {}
+  const ISR = {
+    get: async (k: string) => map.get(k) ?? null,
+    put: async (k: string, v: string, o?: { expirationTtl?: number }) => {
+      map.set(k, v)
+      ttls[k] = o?.expirationTtl
+    },
+    delete: async (k: string) => void map.delete(k),
+    list: async ({ prefix = '' }: { prefix?: string }) => ({
+      keys: [...map.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })),
+      list_complete: true,
+    }),
+  }
+  let renders = 0
+  const routes: RouteDef[] = [
+    {
+      id: '/kv',
+      pattern: '/kv',
+      layouts: [],
+      page: {
+        revalidate: 120,
+        loader: () => ++renders,
+        default: (p) => new SSRNode(`<p>${p.data as number}</p>`) as never,
+      },
+    },
+  ]
+  const options = { isr: { store: { driver: 'cloudflare-kv' as const, binding: 'ISR' } } }
+  // Two handlers: two isolates of the same Worker.
+  const a = createHandler({ routes, manifest, options })
+  const b = createHandler({ routes, manifest, options })
+  const platform = { env: { ISR } }
+  const first = await a(get('/kv'), platform)
+  expect(first.headers.get('x-fyrqo-cache')).toBe('MISS')
+  expect(ttls).toEqual({ 'isr:localhost/kv': 120 + 86_400 })
+  const other = await b(get('/kv'), platform)
+  expect(other.headers.get('x-fyrqo-cache')).toBe('HIT')
+  expect(await body(other)).toBe('1')
+  // revalidatePath reaches the KV keys (query variants too, through keys()).
+  await b(get('/kv?page=2'), platform)
+  await revalidatePath('/kv')
+  expect([...map.keys()]).toEqual([])
+  expect(() =>
+    createHandler({ routes, manifest, options: { isr: { store: { driver: 'd1' } } } }),
+  ).toThrow('isr.store: unsupported driver "d1"')
+})

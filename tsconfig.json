@@ -17,6 +17,9 @@
     "**/.fyrqo/rust",
     "**/.fyrqo/addon",
     "**/.fyrqo/wasm",
+    "**/.fyrqo/cloudflare",
+    "**/.fyrqo/runtime-*",
+    "examples/cloudflare/.fyrqo",
     "**/test/fixtures"
   ],
   "compilerOptions": {
@@ -46,6 +49,7 @@
       "@fyrqo/realtime": ["./packages/realtime/src/index.ts"],
       "@fyrqo/realtime/client": ["./packages/realtime/src/client.ts"],
       "@fyrqo/realtime/server": ["./packages/realtime/src/server.ts"],
+      "@fyrqo/realtime/cloudflare": ["./packages/realtime/src/cloudflare.ts"],
       "@fyrqo/fmt": ["./packages/fmt/src/index.ts"],
       "@fyrqo/adapter-rust": ["./packages/adapters/rust/src/index.ts"],
       "@fyrqo/adapter-bun": ["./packages/adapters/bun/src/index.ts"],
@@ -53,6 +57,7 @@
       "@fyrqo/adapter-node": ["./packages/adapters/node/src/index.ts"],
       "@fyrqo/adapter-deno": ["./packages/adapters/deno/src/index.ts"],
       "@fyrqo/adapter-cloudflare": ["./packages/adapters/cloudflare/src/index.ts"],
+      "@fyrqo/adapter-cloudflare/runtime": ["./packages/adapters/cloudflare/src/runtime.ts"],
       "@fyrqo/adapter-vercel": ["./packages/adapters/vercel/src/index.ts"],
       "@fyrqo/adapter-netlify": ["./packages/adapters/netlify/src/index.ts"],
       "@fyrqo/adapter-utils": ["./packages/adapters/utils/src/index.ts"],

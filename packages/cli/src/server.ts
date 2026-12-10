@@ -1,4 +1,4 @@
-export type { EndpointHandler, RequestContext } from '@fyrqo/router'
+export type { EndpointHandler, Platform, RequestContext } from '@fyrqo/router'
 export type { CacheEntry, CacheStore, Handle, HookContext } from '@fyrqo/server'
 export {
   defer,

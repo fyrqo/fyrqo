@@ -75,6 +75,18 @@ pub fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions) -> std
             other => return Err(invalid("data.db", format!("the {} driver is not available for db", other.as_str()))),
         }
     }
+    if let Some(files) = &data.files {
+        match files.driver {
+            Driver::Fs => {
+                let dir = files.path.clone().unwrap_or_else(|| fyrqo::defaults::DATA_FILES_DIR.into());
+                builder = builder.files(Arc::new(crate::file_store::FsFiles::new(dir)));
+            }
+            Driver::R2 => eprintln!("[fyrqo] data.files: r2 runs on Workers only; ctx.files is off here"),
+            other => {
+                return Err(invalid("data.files", format!("the {} driver is not available for files", other.as_str())));
+            }
+        }
+    }
     let _ = path;
     Ok(builder)
 }

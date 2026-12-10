@@ -22,7 +22,7 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 | Node | `@fyrqo/adapter-node` | `dist/node/` | `node dist/node/index.js` |
 | Deno | `@fyrqo/adapter-deno` | `dist/deno/` | `deno run -A dist/deno/server.js` |
 | Static | `@fyrqo/adapter-static` | `dist/static/` | any static host, GitHub Pages, S3 |
-| Cloudflare | `@fyrqo/adapter-cloudflare` | `dist/cloudflare/` | `wrangler pages deploy dist/cloudflare` |
+| Cloudflare | `@fyrqo/adapter-cloudflare` | `dist/cloudflare/` | `wrangler deploy` ([Cloudflare](/docs/cloudflare)) |
 | Vercel | `@fyrqo/adapter-vercel` | `.vercel/output/` | `vercel deploy --prebuilt` |
 | Netlify | `@fyrqo/adapter-netlify` | `.netlify/functions-internal/` | `netlify deploy` |
 | AWS Lambda | `@fyrqo/adapter-aws-lambda` | `dist/lambda/` | zip, then deploy behind a Function URL or API Gateway |
@@ -50,20 +50,14 @@ The `_headers` file holds long-lived caching for the hashed build files, then th
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.
 
-## Cloudflare Pages / Workers
+## Cloudflare
 
-`dist/cloudflare` contains `_worker.js` (advanced mode), `_routes.json` (static assets skip the worker) and the static files. Bindings arrive as `platform`:
-
-```ts
-export const loader = async ({ platform }: RequestContext) => {
-  const { env } = platform as { env: { DB: D1Database } }
-  return env.DB.prepare('select * from posts').all()
-}
+```bash
+fyrqo add cloudflare            # the adapter, wrangler and a wrangler.jsonc
+fyrqo build && wrangler deploy
 ```
 
-### The Rust runtime on Cloudflare
-
-With `--runtime rust`, `dist/cloudflare/_worker.js/` holds `index.js` (a small loader) and `index.wasm`: your pages and API compiled to Wasm, with no JavaScript rendering. Deploy it the same way (for Workers, `main = "dist/cloudflare/_worker.js/index.js"`). It needs `wasm-bindgen-cli` at the version the build names. `ctx.kv` and `ctx.db` can use Workers KV and D1 on either runtime ([Storage](/docs/storage)).
+Workers with static assets is the default target, on either runtime. You keep your own `wrangler.jsonc` with your bindings; Fyrqo writes the deploy config from it, types `ctx.platform.env`, runs the bindings locally in `fyrqo dev`, and puts channels on Durable Objects, `ctx.files` on R2 and the ISR cache in KV. Queues, crons and Durable Objects go in `src/worker.ts` (or the Rust crate). Everything is on [Cloudflare](/docs/cloudflare), including Pages and migrating from older builds.
 
 ## Vercel
 

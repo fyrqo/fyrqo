@@ -31,16 +31,24 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - **Realtime channels** over WebSocket and SSE, with RPC, rooms, presence and WebRTC signalling
 - **`ctx.kv` / `ctx.db`** on SQLite, Workers KV and D1
 
+## 0.1: Cloudflare ✅
+
+- **Your `wrangler.jsonc`**, with typed `ctx.platform.env`, every binding running locally in `fyrqo dev`, and `wrangler deploy` with no flags ([Cloudflare](/docs/cloudflare))
+- **Channels on Durable Objects**, one per room, with hibernation, on both runtimes
+- **`ctx.files` on R2** and the **ISR cache in Workers KV**, shared by every isolate
+- **Queues, crons and Durable Objects** from `src/worker.ts`, or from attributes in the Rust crate
+- **Portable bindings**: `ctx.platform.env.KV`, `DB`, `FILES` and `JOBS` calls compile to Rust
+
 ## Next for runtimes
 
-- WebSockets on Cloudflare (Durable Objects) and pub/sub adapters (Redis/Valkey) for rooms across instances
+- Pub/sub adapters (Redis/Valkey) for rooms across server instances
 - WebTransport, and a server-side WebRTC peer on the Rust runtime
 - `#[derive(fyrqo::Schema)]` and `#[fyrqo::api]` for Rust-first endpoints; AsyncAPI for channels
 
 ## 0.2–0.4: Hosting and DX
 
 - Stable status for every adapter after real deployments
-- Shared ISR caches out of the box (Cloudflare KV, Vercel's native ISR)
+- Vercel's native ISR cache out of the box
 - Island children (static slots)
 - `@fyrqo/image` (responsive srcset, AVIF/WebP) and font fallbacks
 - Typed routes and typed loader data

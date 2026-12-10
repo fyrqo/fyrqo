@@ -7,7 +7,7 @@
  * Arguments and results are JSON (serde), so the calls behave the same everywhere.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BunPlugin } from 'bun'
 
 export interface RustParam {
@@ -33,6 +33,16 @@ export interface RustStruct {
   fields: { name: string; rust: string; optional: boolean }[]
 }
 
+/** Cloudflare Worker entries a crate defines (RFC 0003 §7), as paths from the crate root. */
+export interface WorkerEntries {
+  /** `#[fyrqo::scheduled]`: the Cron Trigger handler (one per app). */
+  scheduled: string[]
+  /** `#[fyrqo::queue("name")]`: a queue's consumer. */
+  queues: { queue: string; path: string }[]
+  /** `#[durable_object]` / `#[worker::durable_object]` structs: classes the Worker exports. */
+  objects: { name: string; path: string }[]
+}
+
 export interface CrateInfo {
   /** Package name from Cargo.toml. */
   package: string
@@ -41,6 +51,7 @@ export interface CrateInfo {
   dir: string
   exports: RustExport[]
   structs: RustStruct[]
+  worker: WorkerEntries
 }
 
 const packageName = (toml: string): string | undefined =>
@@ -98,6 +109,9 @@ function splitTop(s: string): string[] {
   return out
 }
 
+/** `&Ctx` / `&fyrqo::Ctx`: the platform context an export may take first. */
+const CTX_PARAM = /^&\s*(?:'\w+\s+)?(?:(?:::)?fyrqo\s*::\s*)?Ctx$/
+
 const stripComments = (src: string): string =>
   src
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
@@ -113,9 +127,22 @@ export function scanCrate(dir: string): CrateInfo | undefined {
   const src = join(dir, 'src')
   const exports: RustExport[] = []
   const structs: RustStruct[] = []
+  const worker: WorkerEntries = { scheduled: [], queues: [], objects: [] }
   for (const file of rsFiles(src)) {
     const code = stripComments(readFileSync(file, 'utf8'))
     const mod = modulePath(src, file)
+    const path = (name: string): string => [ident, mod, name].filter(Boolean).join('::')
+    const entry =
+      /#\[\s*fyrqo\s*::\s*(scheduled|queue)\s*(?:\(\s*"([^"]*)"\s*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+async\s+fn\s+([A-Za-z_]\w*)/g
+    for (let m = entry.exec(code); m; m = entry.exec(code)) {
+      const fn = path(m[3] as string)
+      if (m[1] === 'scheduled') worker.scheduled.push(fn)
+      else worker.queues.push({ queue: m[2] ?? '', path: fn })
+    }
+    const object =
+      /#\[\s*(?:worker\s*::\s*)?durable_object(?:\s*\([^)]*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+([A-Za-z_]\w*)/g
+    for (let m = object.exec(code); m; m = object.exec(code))
+      worker.objects.push({ name: m[1] as string, path: path(m[1] as string) })
     const attr = /#\[\s*(?:fyrqo\s*::\s*)?export\s*\]/g
     for (let m = attr.exec(code); m; m = attr.exec(code)) {
       const rest = code.slice(m.index + m[0].length)
@@ -130,7 +157,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
         if (rest[i] === ')') depth--
         i++
       }
-      const params = splitTop(rest.slice(start, i - 1)).map((p) => {
+      const all = splitTop(rest.slice(start, i - 1)).map((p) => {
         const at = p.indexOf(':')
         return {
           name: p
@@ -140,6 +167,8 @@ export function scanCrate(dir: string): CrateInfo | undefined {
           rust: p.slice(at + 1).trim(),
         }
       })
+      // A leading `ctx: &Ctx` is filled in by the macro, not passed from TypeScript.
+      const params = all[0] && CTX_PARAM.test(all[0].rust) ? all.slice(1) : all
       const tail = /^\s*(?:->\s*([^{]+?))?\s*(?:where\b[^{]*)?\{/.exec(rest.slice(i))
       const name = sig[2] as string
       exports.push({
@@ -169,7 +198,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
       structs.push({ name: m[2] as string, fields })
     }
   }
-  return { package: pkg, ident, dir, exports, structs }
+  return { package: pkg, ident, dir, exports, structs, worker }
 }
 
 /** The app's crates: `backend.crate` (a crate or a workspace) and the root workspace members. */
@@ -516,6 +545,28 @@ export function rustClientGuard(): BunPlugin {
         throw new Error(
           `${args.importer}: \`${args.path}\` runs on the server; islands can't import it. Call it in a loader and pass the result as props.`,
         )
+      })
+    },
+  }
+}
+
+/**
+ * Browser bundles can't import `src/worker.ts` (Cloudflare queue, cron and Durable Object code):
+ * it runs in the Worker, with its bindings and secrets.
+ */
+export function workerClientGuard(workerFile: string): BunPlugin {
+  const target = workerFile.replace(/\.ts$/, '')
+  return {
+    name: 'fyrqo:worker-client',
+    setup(build) {
+      build.onResolve({ filter: /worker(\.ts)?$/ }, (args) => {
+        if (!args.path.startsWith('.') && !isAbsolute(args.path)) return undefined
+        const resolved = resolve(dirname(args.importer), args.path).replace(/\.ts$/, '')
+        if (resolved === target)
+          throw new Error(
+            `${args.importer}: src/worker.ts runs in the Cloudflare Worker; islands can't import it. Use it from a loader or endpoint and pass the result as props.`,
+          )
+        return undefined
       })
     },
   }

@@ -89,6 +89,19 @@ export const appSpec: Spec = {
           'Seconds a stale page may be served while it regenerates.',
           d.ISR_STALE_WHILE_REVALIDATE,
         ),
+        store: {
+          type: 'object',
+          doc: 'Where cached pages live. Default: in memory, per instance.',
+          keys: {
+            driver: {
+              type: 'enum',
+              values: ['memory', 'cloudflare-kv'],
+              doc: '`cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent).',
+              default: 'memory',
+            },
+            binding: str('Workers KV binding name (`cloudflare-kv`).'),
+          },
+        },
       },
     },
   },
@@ -440,7 +453,7 @@ export const configSpec: Spec = {
     },
     data: {
       type: 'object',
-      doc: '`ctx.kv` and `ctx.db` drivers, the same on the TS and Rust runtimes.',
+      doc: '`ctx.kv`, `ctx.db` and `ctx.files` drivers, the same on the TS and Rust runtimes.',
       keys: {
         kv: {
           type: 'object',
@@ -467,6 +480,19 @@ export const configSpec: Spec = {
             },
             path: str('SQLite file.', ':memory:'),
             binding: str('D1 binding name (`d1`).'),
+          },
+        },
+        files: {
+          type: 'object',
+          doc: 'File store (`ctx.files`). Off unless set.',
+          keys: {
+            driver: {
+              type: 'enum',
+              values: ['r2', 'fs'],
+              doc: 'Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers).',
+            },
+            path: str('Folder of the `fs` store, relative to the root.', d.DATA_FILES_DIR),
+            binding: str('R2 binding name (`r2`).'),
           },
         },
       },

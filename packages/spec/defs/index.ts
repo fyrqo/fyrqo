@@ -53,17 +53,20 @@ const CorsOptions = s
   .describe('Cross-origin access (CORS) for browsers on other origins. Off unless configured.')
 
 const Driver = s
-  .enum(['memory', 'sqlite', 'cloudflare-kv', 'd1'])
+  .enum(['memory', 'sqlite', 'cloudflare-kv', 'd1', 'r2', 'fs'])
   .named('Driver')
   .describe(
-    '`memory` (KV only), `sqlite`, or on Workers `cloudflare-kv` (KV only) / `d1` (database only).',
+    '`memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the ISR cache) / `d1` (database only) / `r2` (files only).',
   )
 
 const DriverOptions = s
   .object({
     driver: Driver,
-    path: s.string().optional().describe('SQLite file. Default `:memory:`.'),
-    binding: s.string().optional().describe('Workers binding name (`cloudflare-kv`, `d1`).'),
+    path: s
+      .string()
+      .optional()
+      .describe('SQLite file (default `:memory:`), or the folder of the `fs` file store.'),
+    binding: s.string().optional().describe('Workers binding name (`cloudflare-kv`, `d1`, `r2`).'),
   })
   .named('DriverOptions')
 
@@ -71,9 +74,10 @@ const DataOptions = s
   .object({
     kv: DriverOptions.optional().describe('Key-value store. Default: in memory.'),
     db: DriverOptions.optional().describe('SQL database. Off unless set.'),
+    files: DriverOptions.optional().describe('File store (`ctx.files`). Off unless set.'),
   })
   .named('DataOptions')
-  .describe('`ctx.kv` and `ctx.db` drivers.')
+  .describe('`ctx.kv`, `ctx.db` and `ctx.files` drivers.')
 
 const Transport = s.enum(['websocket', 'sse']).named('Transport')
 
@@ -96,6 +100,9 @@ const IsrOptions = s
       .describe(
         'Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400.',
       ),
+    store: DriverOptions.optional().describe(
+      'Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers).',
+    ),
   })
   .named('IsrOptions')
   .describe('Incremental static regeneration settings.')

@@ -42,6 +42,11 @@ export interface ConnectOptions {
   heartbeat?: number
   /** Milliseconds an RPC may take. */
   timeout?: number
+  /**
+   * A room to join on connect, before the channel's `join` runs. On Cloudflare each room is its
+   * own Durable Object, and a connection lives in the one of the room it connected with.
+   */
+  room?: string
 }
 
 /** A failed RPC or a refused message: `problem` is the RFC 9457 body. */
@@ -79,7 +84,8 @@ const DEFAULTS = { min: 250, max: 10_000, heartbeat: 25_000, timeout: 15_000 }
 
 export function connect<T>(name: string, options: ConnectOptions = {}): Connection<T> {
   const origin = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
-  const path = `${origin}${CHANNEL_PREFIX}${encodeURIComponent(name)}`
+  const room = options.room ? `?room=${encodeURIComponent(options.room)}` : ''
+  const path = `${origin}${CHANNEL_PREFIX}${encodeURIComponent(name)}${room}`
   const listeners = new Map<string, Set<(d: unknown) => void>>()
   const errorFns = new Set<(p: Problem) => void>()
   const stateFns = new Set<(s: State) => void>()
@@ -185,7 +191,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     transport = 'sse'
     let sid: string | null = null
     const post = (text: string): void => {
-      void fetch(`${path}?sid=${encodeURIComponent(sid ?? '')}`, {
+      void fetch(`${path}${room ? '&' : '?'}sid=${encodeURIComponent(sid ?? '')}`, {
         method: 'POST',
         body: text,
       }).catch(() => {})
@@ -235,7 +241,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       lost()
     }
     ipc
-      .open(name, path || `${CHANNEL_PREFIX}${encodeURIComponent(name)}`, onFrame, end)
+      .open(name, path || `${CHANNEL_PREFIX}${encodeURIComponent(name)}${room}`, onFrame, end)
       .then((l) => {
         if (ended || closedByUser) return l.close()
         link = {

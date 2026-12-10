@@ -11,6 +11,7 @@ import { denoAdapter } from '@fyrqo/adapter-deno'
 import { netlifyAdapter } from '@fyrqo/adapter-netlify'
 import { nodeAdapter } from '@fyrqo/adapter-node'
 import { vercelAdapter } from '@fyrqo/adapter-vercel'
+import { CLOUDFLARE_COMPATIBILITY_DATE } from '@fyrqo/config/defaults'
 import { build } from '../packages/cli/src/build.ts'
 import { loadConfig } from '../packages/cli/src/config.ts'
 import { prerenderPages } from '../packages/cli/src/prerender.ts'
@@ -21,6 +22,7 @@ afterAll(() => {
   rmSync(outDir, { recursive: true, force: true })
   rmSync(join(root, '.vercel'), { recursive: true, force: true })
   rmSync(join(root, '.netlify'), { recursive: true, force: true })
+  rmSync(join(root, '.wrangler'), { recursive: true, force: true })
 })
 
 async function run(
@@ -95,8 +97,46 @@ test('node adapter serves pages and assets', async () => {
   }
 })
 
-test('cloudflare adapter emits a worker usable by Workers and Pages', async () => {
+test('cloudflare adapter: a Worker with static assets and the wrangler.json to deploy it', async () => {
   await run(cloudflareAdapter())
+  const dir = join(outDir, 'cloudflare')
+  for (const f of ['worker/index.js', 'assets/_headers', 'assets/favicon.svg', 'assets/about.html'])
+    expect(existsSync(join(dir, f))).toBe(true)
+  const config = JSON.parse(readFileSync(join(dir, 'wrangler.json'), 'utf8'))
+  expect(config).toEqual({
+    name: 'example-basic',
+    main: 'worker/index.js',
+    compatibility_date: CLOUDFLARE_COMPATIBILITY_DATE,
+    compatibility_flags: ['nodejs_compat'],
+    assets: {
+      directory: 'assets',
+      binding: 'ASSETS',
+      run_worker_first: false,
+      html_handling: 'drop-trailing-slash',
+      not_found_handling: 'none',
+    },
+    // examples/basic has a channel: one Durable Object per room.
+    durable_objects: { bindings: [{ name: 'FYRQO_CHANNELS', class_name: 'FyrqoChannels' }] },
+    exports: { FyrqoChannels: { type: 'durable-object', storage: 'sqlite' } },
+  })
+  // `wrangler deploy` from the project root finds the build through the redirect file.
+  const redirect = JSON.parse(
+    readFileSync(join(root, '.wrangler', 'deploy', 'config.json'), 'utf8'),
+  )
+  expect(join(root, '.wrangler', 'deploy', redirect.configPath)).toBe(join(dir, 'wrangler.json'))
+  const worker = (await import(join(dir, 'worker', 'index.js'))) as {
+    default: { fetch: (r: Request, env: unknown, ctx: unknown) => Promise<Response> }
+  }
+  const res = await worker.default.fetch(
+    new Request('https://x.dev/', { headers: { accept: 'text/html' } }),
+    {},
+    {},
+  )
+  expect(await res.text()).toContain('Hello from Fyrqo')
+})
+
+test("cloudflare adapter, target 'pages': _worker.js and _routes.json in one directory", async () => {
+  await run(cloudflareAdapter({ target: 'pages' }))
   const dir = join(outDir, 'cloudflare')
   for (const f of ['_worker.js', '_headers', '_routes.json', '.assetsignore', 'favicon.svg'])
     expect(existsSync(join(dir, f))).toBe(true)
@@ -104,6 +144,9 @@ test('cloudflare adapter emits a worker usable by Workers and Pages', async () =
   expect(routes.exclude).toContain('/_fyrqo/*')
   expect(routes.exclude).toContain('/favicon.svg')
   expect(routes.exclude).toContain('/about')
+  expect(JSON.parse(readFileSync(join(dir, 'wrangler.json'), 'utf8')).pages_build_output_dir).toBe(
+    '.',
+  )
   const worker = (await import(join(dir, '_worker.js'))) as {
     default: { fetch: (r: Request, env: unknown, ctx: unknown) => Promise<Response> }
   }
@@ -121,14 +164,14 @@ test('cloudflare adapter: security and headers from the config, in _headers and 
     headers: { '/*': { 'X-Robots-Tag': 'noindex' }, '/_fyrqo/*': { 'X-Robots-Tag': null } },
   })
   const dir = join(outDir, 'cloudflare')
-  const file = readFileSync(join(dir, '_headers'), 'utf8')
+  const file = readFileSync(join(dir, 'assets', '_headers'), 'utf8')
   expect(
     file.startsWith('/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n/*\n'),
   ).toBe(true)
   expect(file).toMatch(/Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-/)
   expect(file).toContain('  X-Frame-Options: DENY\n')
   expect(file).toContain('/_fyrqo/*\n  ! X-Robots-Tag\n')
-  const worker = (await import(`${join(dir, '_worker.js')}?headers`)) as {
+  const worker = (await import(`${join(dir, 'worker', 'index.js')}?headers`)) as {
     default: { fetch: (r: Request, env: unknown, ctx: unknown) => Promise<Response> }
   }
   const res = await worker.default.fetch(

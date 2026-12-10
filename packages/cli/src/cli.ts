@@ -16,6 +16,7 @@ import {
   checkPortable,
   fyrqoDep,
   localCrates,
+  type RustWorkerOptions,
   writeRustTypes,
 } from './rust.ts'
 
@@ -29,8 +30,8 @@ Commands:
   dev       Start the dev server with live reload
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
-  add       Add npm packages, or crates with crate:<name> (fyrqo add zod crate:argon2)
-  sync      Write generated types (.fyrqo/types: CSS imports, rust: imports)
+  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or cloudflare
+  sync      Write generated types (.fyrqo/types: CSS imports, rust: imports, adapter bindings)
   tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
 
 Options:
@@ -39,6 +40,7 @@ Options:
   --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
   --strict-port        Fail instead of moving to the next free port
   --root <dir>         Project root (default: current directory)
+  --cf-env <name>      Cloudflare: the wrangler environment to build, sync or dev for (env CLOUDFLARE_ENV)
   -v, --version
   -h, --help
 `
@@ -55,6 +57,9 @@ export async function run(args: string[]): Promise<void> {
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')
   const overrides = { runtime: flag(args, '--runtime'), mode: flag(args, '--mode') }
+  // Read by @fyrqo/adapter-cloudflare, under the name Cloudflare's own tools use.
+  const cfEnv = flag(args, '--cf-env')
+  if (cfEnv) process.env.CLOUDFLARE_ENV = cfEnv
 
   if (!command || command === '-h' || command === '--help') {
     console.log(HELP)
@@ -74,6 +79,11 @@ export async function run(args: string[]): Promise<void> {
     console.log(
       `  .fyrqo/types/rust.d.ts: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
     )
+    await config.adapter?.types?.({
+      root,
+      srcDir: config.srcDir,
+      log: (m) => console.log(`  ${m}`),
+    })
     return
   }
   if (command === 'add') {
@@ -83,12 +93,13 @@ export async function run(args: string[]): Promise<void> {
       .filter(
         (a, i, all) =>
           !a.startsWith('-') &&
-          !['--root', '--port', '--runtime', '--mode'].includes(all[i - 1] ?? ''),
+          !['--root', '--port', '--runtime', '--mode', '--cf-env'].includes(all[i - 1] ?? ''),
       )
     await add(config, names, {
       dev: args.includes('-d') || args.includes('--dev'),
       cargo: cargoBin(),
       fyrqoDep: fyrqoDep('fyrqo', localCrates(config.rust.fyrqo)),
+      version: VERSION,
     })
     return
   }
@@ -165,13 +176,15 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
             rust: {
               binary: native.binary,
               appRs: join(config.rust.genDir, 'src', 'app.rs'),
-              worker: (out: string) => buildWorker(config, out, log),
+              worker: (out: string, options?: RustWorkerOptions) =>
+                buildWorker(config, out, log, options),
             },
           }
         : {}),
       root,
       outDir: config.outDir,
       clientDir: result.clientDir,
+      srcDir: config.srcDir,
       serverEntry: result.serverEntry,
       prerendered,
       headers: result.headers,

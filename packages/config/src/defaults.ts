@@ -18,14 +18,50 @@ export const RUST_CRATE = 'server'
 export const RUST_TARGET_DIR = '~/.cache/fyrqo/cargo-target'
 /** Name of the native server binary in `dist/server`. */
 export const RUST_BINARY = 'app'
-/** Cloudflare's Worker size limit on the free plan (gzip); the Rust Worker build warns past it. */
-export const CLOUDFLARE_WORKER_MAX_GZIP = 3 * 1024 * 1024
 /** Build the Rust runtime with optimizations (`cargo build --release`). */
 export const RUST_RELEASE = true
 /** Directory (under the project root) where the generated Rust crate is written. */
 export const RUST_GEN_DIR = '.fyrqo/rust'
 /** Base image of the Dockerfile adapter-rust writes (glibc, no shell). */
 export const RUST_DOCKER_IMAGE = 'gcr.io/distroless/cc-debian12'
+/** The `worker` crate (workers-rs) the Cloudflare Rust Worker is built with, and its features. */
+export const RUST_WORKER_CRATE = '0.9'
+export const RUST_WORKER_FEATURES = ['http', 'd1', 'queue']
+
+// Cloudflare (@fyrqo/adapter-cloudflare; RFC 0003)
+/** `workers` (Workers with static assets) or `pages`. */
+export const CLOUDFLARE_TARGET = 'workers' as const
+/** Output directory under `outDir`. */
+export const CLOUDFLARE_DIR = 'cloudflare'
+/** The app's Wrangler config, looked up in Wrangler's own order. */
+export const CLOUDFLARE_CONFIG_FILES = ['wrangler.json', 'wrangler.jsonc', 'wrangler.toml']
+/** The Workers compatibility date Fyrqo's output is tested at; an older app date is raised to it. */
+export const CLOUDFLARE_COMPATIBILITY_DATE = '2026-12-01'
+/** Flags the output needs: `nodejs_compat` for `AsyncLocalStorage` (streaming islands). */
+export const CLOUDFLARE_COMPATIBILITY_FLAGS = ['nodejs_compat']
+/** Binding name of the Worker's static assets. */
+export const CLOUDFLARE_ASSETS_BINDING = 'ASSETS'
+/** Static files first, as on every other Fyrqo host (`'routes'` lists the routes, `true` runs the Worker for everything). */
+export const CLOUDFLARE_RUN_WORKER_FIRST = false
+/** `/about/` redirects to `/about`, the router's own trailing-slash policy. */
+export const CLOUDFLARE_HTML_HANDLING = 'drop-trailing-slash'
+/** A missing file reaches the Worker, which renders `+404`. */
+export const CLOUDFLARE_NOT_FOUND_HANDLING = 'none'
+/** Cloudflare's limit on `run_worker_first` patterns and `_routes.json` rules. */
+export const CLOUDFLARE_ROUTE_RULES_MAX = 100
+/** Realtime channels on Workers: in a Durable Object (rooms span isolates) or per isolate. */
+export const CLOUDFLARE_REALTIME = 'durable-object' as const
+/** The Durable Object class and binding that host channels (a stable name: renaming a class needs a migration). */
+export const CLOUDFLARE_CHANNELS_CLASS = 'FyrqoChannels'
+export const CLOUDFLARE_CHANNELS_BINDING = 'FYRQO_CHANNELS'
+/** Keep local binding data (KV, D1, R2…) in `.wrangler/state` across dev restarts, shared with `wrangler dev`. */
+export const CLOUDFLARE_DEV_PERSIST = true
+/** Cloudflare's Worker size limit on the free plan (gzip); the Rust Worker build warns past it. */
+export const CLOUDFLARE_WORKER_MAX_GZIP = 3 * 1024 * 1024
+/** Queue, cron, email and tail handlers and Durable Object classes, under `srcDir`. */
+export const WORKER_ENTRY = 'worker.ts'
+/** Key prefix of ISR pages in a shared KV cache. */
+export const ISR_KV_PREFIX = 'isr:'
 
 // Environment variables that override options at deploy time
 export const ENV_MODE = 'FYRQO_MODE'
@@ -168,6 +204,10 @@ export const CORS_MAX_AGE = 600
 // Stores
 export const STORE_VERSION = 1
 export const STORE_DEBOUNCE = 0
+
+// Data (`ctx.kv`, `ctx.db`, `ctx.files`)
+/** The `fs` file store's folder, relative to the project root. */
+export const DATA_FILES_DIR = '.data/files'
 
 // Languages: TypeScript and Rust only
 /** The app's tsconfig, relative to the project root. */

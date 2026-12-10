@@ -1,4 +1,6 @@
-import { ISR_MAX_ENTRIES } from '@fyrqo/config/defaults'
+import { ISR_KV_PREFIX, ISR_MAX_ENTRIES } from '@fyrqo/config/defaults'
+import { type Bindings, kvCache } from '@fyrqo/data'
+import type { DriverOptions } from '@fyrqo/spec'
 /**
  * Incremental regeneration (ISR): pages with `revalidate` are rendered once, cached, and served
  * from the cache. Older than `revalidate` seconds, the stale copy is still served (fast) while a
@@ -20,7 +22,8 @@ export interface CacheEntry {
  */
 export interface CacheStore {
   get(key: string): CacheEntry | undefined | Promise<CacheEntry | undefined>
-  set(key: string, entry: CacheEntry): void | Promise<void>
+  /** `ttl`: seconds the entry can still be served (fresh, then stale), for stores that expire. */
+  set(key: string, entry: CacheEntry, options?: { ttl?: number }): void | Promise<void>
   delete(key: string): void | Promise<void>
   /** Optional: lets `revalidatePath('/blog')` also drop `/blog?page=2` and friends. */
   keys?(): Iterable<string> | Promise<Iterable<string>>
@@ -48,6 +51,23 @@ export function memoryCache(max: number = ISR_MAX_ENTRIES): CacheStore {
     },
     keys: () => map.keys(),
   }
+}
+
+/**
+ * The store `isr.store` names: `memory` (default) or `cloudflare-kv` (Workers KV, shared by
+ * every isolate; keys under `isr:`).
+ */
+export function isrStore(
+  options: DriverOptions | undefined,
+  bindings: Bindings,
+  max?: number,
+): CacheStore {
+  const driver = options?.driver ?? 'memory'
+  if (driver === 'cloudflare-kv')
+    // The entries are the server's own `CacheEntry`s, stored as JSON.
+    return kvCache(bindings, options?.binding, { prefix: ISR_KV_PREFIX }) as unknown as CacheStore
+  if (driver !== 'memory') throw new Error(`isr.store: unsupported driver "${driver}"`)
+  return memoryCache(max)
 }
 
 /** Every app's store, so `revalidatePath` reaches them all. */

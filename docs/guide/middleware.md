@@ -46,7 +46,7 @@ export const loader = ({ locals }: RequestContext) => ({ name: (locals.user as U
 | Show an error page | `throw error(403, 'Admins only')`: renders the nearest `+error` page |
 | Change the response | `const res = await resolve(ctx)`, then `res.headers.set(…)` |
 
-`ctx` has `request`, `url`, `locals`, `platform` (Cloudflare bindings and the like) and `setHeader`. Route `params` don't exist yet: routing happens inside `resolve`.
+`ctx` has `request`, `url`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: routing happens inside `resolve`.
 
 ## Notes
 

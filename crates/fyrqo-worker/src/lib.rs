@@ -19,12 +19,17 @@
 //!
 //! `ctx.kv` and `ctx.db` use Workers KV and D1 bindings (`data: { kv: { driver: 'cloudflare-kv',
 //! binding: 'KV' }, db: { driver: 'd1', binding: 'DB' } }`). `FYRQO_MODE` can be a var.
+//!
+//! Raw access from Rust code: `ctx.platform.cloudflare()` ([`CloudflarePlatform`]) gives the
+//! `worker::Env`, and `fyrqo_worker::bindings!();` includes typed accessors generated from the
+//! app's `wrangler.jsonc` (`Bindings(env).kv()`…).
 
 #![cfg(target_arch = "wasm32")] // Workers only: an empty crate elsewhere.
 #![allow(clippy::arc_with_non_send_sync)] // Wasm is single-threaded: Arc is only for the API.
 
 use futures_util::StreamExt;
 use fyrqo::data::{Database, DriverOptions, KvStore};
+use fyrqo::platform::{RawD1, RawKv, RawQueue, RawR2};
 use fyrqo::{App, AppBuilder, BoxFuture, Platform, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,6 +37,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use worker;
+
+mod channels;
+pub use channels::{ChannelsObject, room_object_name};
+/// Includes `.fyrqo/rust/bindings.rs`, the typed bindings `fyrqo sync` writes from `wrangler.jsonc`.
+pub use fyrqo::__bindings as bindings;
 
 /// The build's JSON files, embedded with `include_str!` (Workers have no file system).
 pub struct Build {
@@ -41,11 +51,37 @@ pub struct Build {
     pub channels: Option<&'static str>,
 }
 
-/// The Workers platform: vars and secrets, `waitUntil`, `Date.now`, timers.
+/// The Workers platform: vars and secrets, `waitUntil`, `Date.now`, timers, and the raw
+/// `Env`, `Context` and `cf` for [`CloudflarePlatform`].
 pub struct WorkerPlatform {
     env: worker::Env,
     ctx: Rc<worker::Context>,
+    cf: Option<worker::Cf>,
     client: Option<String>,
+}
+
+/// Cloudflare's own objects behind `ctx.platform`, on Workers (`None` on every other host):
+///
+/// ```ignore
+/// use fyrqo_worker::CloudflarePlatform;
+/// let env = ctx.platform.cloudflare().ok_or_else(|| fyrqo::other("not on Workers"))?;
+/// ```
+pub trait CloudflarePlatform {
+    fn cloudflare(&self) -> Option<&worker::Env>;
+    fn cloudflare_ctx(&self) -> Option<&worker::Context>;
+    fn cloudflare_cf(&self) -> Option<&worker::Cf>;
+}
+
+impl CloudflarePlatform for dyn Platform + '_ {
+    fn cloudflare(&self) -> Option<&worker::Env> {
+        self.as_any()?.downcast_ref::<WorkerPlatform>().map(|p| &p.env)
+    }
+    fn cloudflare_ctx(&self) -> Option<&worker::Context> {
+        self.as_any()?.downcast_ref::<WorkerPlatform>().map(|p| p.ctx.as_ref())
+    }
+    fn cloudflare_cf(&self) -> Option<&worker::Cf> {
+        self.as_any()?.downcast_ref::<WorkerPlatform>().and_then(|p| p.cf.as_ref())
+    }
 }
 
 impl Platform for WorkerPlatform {
@@ -64,6 +100,36 @@ impl Platform for WorkerPlatform {
     fn client_address(&self) -> Option<String> {
         self.client.clone()
     }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+    fn bindings(&self) -> Option<&dyn fyrqo::platform::Bindings> {
+        Some(self)
+    }
+    fn forward_channel<'a>(&'a self, channel: &'a str, ctx: &'a fyrqo::Ctx) -> Option<BoxFuture<'a, fyrqo::Response>> {
+        // Without the binding (`realtime: 'isolate'`), the isolate serves channels (SSE only).
+        self.env.durable_object(fyrqo::defaults::CLOUDFLARE_CHANNELS_BINDING).ok()?;
+        Some(Box::pin(channels::forward(self, channel, ctx)))
+    }
+}
+
+fn binding_error(name: &str, kind: &str, e: impl std::fmt::Display) -> fyrqo::Error {
+    fyrqo::other(format!("binding {name} ({kind}): {e}"))
+}
+
+impl fyrqo::platform::Bindings for WorkerPlatform {
+    fn kv(&self, name: &str) -> fyrqo::Result<Arc<dyn RawKv>> {
+        Ok(Arc::new(RawWorkersKv(self.env.kv(name).map_err(|e| binding_error(name, "KV", e))?)))
+    }
+    fn d1(&self, name: &str) -> fyrqo::Result<Arc<dyn RawD1>> {
+        Ok(Arc::new(D1(self.env.d1(name).map_err(|e| binding_error(name, "D1", e))?)))
+    }
+    fn r2(&self, name: &str) -> fyrqo::Result<Arc<dyn RawR2>> {
+        Ok(Arc::new(R2(self.env.bucket(name).map_err(|e| binding_error(name, "R2", e))?)))
+    }
+    fn queue(&self, name: &str) -> fyrqo::Result<Arc<dyn RawQueue>> {
+        Ok(Arc::new(Queue(self.env.queue(name).map_err(|e| binding_error(name, "queue", e))?)))
+    }
 }
 
 thread_local! {
@@ -75,6 +141,14 @@ pub fn build(builder: AppBuilder, build: &Build, env: &worker::Env) -> Result<Ap
     let manifest = fyrqo::ClientManifest::from_json(build.manifest).map_err(|e| format!("manifest.json: {e}"))?;
     let options = fyrqo::AppOptions::from_json(build.options).map_err(|e| format!("options.json: {e}"))?;
     let mut builder = with_data(builder, options.data.clone().unwrap_or_default(), env)?;
+    // `isr.store`: Workers KV shares cached pages across isolates.
+    if let Some(store) = options.isr.as_ref().and_then(|i| i.store.as_ref())
+        && store.driver == fyrqo::data::Driver::CloudflareKv
+    {
+        let name = store.binding.clone().ok_or("isr.store: the cloudflare-kv driver needs `binding`")?;
+        let kv = env.kv(&name).map_err(|e| format!("isr.store: binding {name}: {e}"))?;
+        builder = builder.cache(Arc::new(WorkersKvCache(kv)));
+    }
     if let Some(ch) = build.channels {
         builder = builder.channel_schemas(serde_json::from_str(ch).map_err(|e| format!("channels.json: {e}"))?);
     }
@@ -104,6 +178,18 @@ fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions, env: &work
             }
         }
     }
+    if let Some(files) = &data.files {
+        match files.driver {
+            Driver::R2 => {
+                let name = binding(files, "files")?;
+                let bucket = env.bucket(&name).map_err(|e| format!("data.files: binding {name}: {e}"))?;
+                builder = builder.files(Arc::new(R2(bucket)));
+            }
+            other => {
+                worker::console_warn!("[fyrqo] data.files: the \"{}\" driver does not run on Workers", other.as_str())
+            }
+        }
+    }
     if let Some(db) = &data.db {
         match db.driver {
             Driver::D1 => {
@@ -123,6 +209,16 @@ fn text(body: &str, status: u16) -> fyrqo::Response {
     fyrqo::text(body.to_string(), status)
 }
 
+/// The app, built on first use (per isolate) and shared by the fetch handler and the channels object.
+pub(crate) fn app_for(app: fn() -> AppBuilder, build_data: &Build, env: &worker::Env) -> Result<Rc<App>, String> {
+    if let Some(a) = APP.with(|a| a.borrow().clone()) {
+        return Ok(a);
+    }
+    let a = Rc::new(build(app(), build_data, env)?);
+    APP.with(|slot| *slot.borrow_mut() = Some(a.clone()));
+    Ok(a)
+}
+
 /// Serves one request: builds the app on the first one (per isolate), then dispatches.
 pub async fn fetch(
     app: fn() -> AppBuilder,
@@ -131,26 +227,24 @@ pub async fn fetch(
     env: worker::Env,
     ctx: worker::Context,
 ) -> fyrqo::Response {
-    let existing = APP.with(|a| a.borrow().clone());
-    let app = match existing {
-        Some(a) => a,
-        None => match build(app(), build_data, &env) {
-            Ok(a) => {
-                let a = Rc::new(a);
-                APP.with(|slot| *slot.borrow_mut() = Some(a.clone()));
-                a
-            }
-            Err(e) => {
-                worker::console_error!("[fyrqo] {e}");
-                return text("Internal Server Error", 500);
-            }
-        },
+    let app = match app_for(app, build_data, &env) {
+        Ok(a) => a,
+        Err(e) => {
+            worker::console_error!("[fyrqo] {e}");
+            return text("Internal Server Error", 500);
+        }
     };
     let client = request.headers().get("cf-connecting-ip").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let cf = request.extensions().get::<worker::Cf>().cloned();
     let (parts, body) = request.into_parts();
     let body = fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })));
-    let platform = Arc::new(WorkerPlatform { env, ctx: Rc::new(ctx), client });
-    app.fetch(http::Request::from_parts(parts, body), platform).await
+    let platform = Arc::new(WorkerPlatform { env, ctx: Rc::new(ctx), cf, client });
+    let mut response = app.fetch(http::Request::from_parts(parts, body), platform).await;
+    // Workers throw converting a 101, 204, 205 or 304 with a body (a stream counts, even empty).
+    if fyrqo::response::null_body_status(response.status()) {
+        *response.body_mut() = fyrqo::Body::Empty;
+    }
+    response
 }
 
 /// Workers KV for `ctx.kv`: JSON values; `ttl` in seconds (KV's minimum is 60).
@@ -218,6 +312,235 @@ impl Database for D1 {
             let (changes, last) =
                 meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
             Ok(Value::object([("changes", Value::Number(changes)), ("lastInsertRowid", Value::Number(last))]))
+        })
+    }
+}
+
+/// `platform.env.KV`: string values, as Workers KV stores them.
+pub struct RawWorkersKv(pub worker::KvStore);
+
+impl RawKv for RawWorkersKv {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<String>>> {
+        Box::pin(async move { self.0.get(key).text().await.map_err(other) })
+    }
+    fn put<'a>(&'a self, key: &'a str, value: &'a str, ttl: Option<f64>) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move {
+            let mut put = self.0.put(key, value).map_err(other)?;
+            if let Some(t) = ttl {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let secs = (t.ceil() as u64).max(60);
+                put = put.expiration_ttl(secs);
+            }
+            put.execute().await.map_err(other)
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move { self.0.delete(key).await.map_err(other) })
+    }
+}
+
+fn d1_meta(meta: Option<worker::D1ResultMeta>) -> Value {
+    #[allow(clippy::cast_precision_loss)]
+    let (changes, last) =
+        meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
+    Value::object([("changes", Value::Number(changes)), ("last_row_id", Value::Number(last))])
+}
+
+impl RawD1 for D1 {
+    fn all<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
+        Box::pin(async move {
+            let result = self.0.prepare(sql).bind(&bind(params)).map_err(other)?.all().await.map_err(other)?;
+            let rows: Vec<serde_json::Value> = result.results().map_err(other)?;
+            Ok(Value::object([
+                ("results", Value::array(rows.into_iter().map(Value::from).collect())),
+                ("success", Value::Bool(result.success())),
+                ("meta", d1_meta(result.meta().map_err(other)?)),
+            ]))
+        })
+    }
+    fn first<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
+        Box::pin(async move {
+            let stmt = self.0.prepare(sql).bind(&bind(params)).map_err(other)?;
+            let row: Option<serde_json::Value> = stmt.first(None).await.map_err(other)?;
+            Ok(row.map_or(Value::Null, Value::from))
+        })
+    }
+    fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
+        Box::pin(async move {
+            let result = self.0.prepare(sql).bind(&bind(params)).map_err(other)?.run().await.map_err(other)?;
+            Ok(Value::object([
+                ("success", Value::Bool(result.success())),
+                ("meta", d1_meta(result.meta().map_err(other)?)),
+            ]))
+        })
+    }
+}
+
+/// `platform.env.FILES`: an R2 bucket, text bodies.
+pub struct R2(pub worker::Bucket);
+
+impl RawR2 for R2 {
+    fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<String>>> {
+        Box::pin(async move {
+            let Some(object) = self.0.get(key).execute().await.map_err(other)? else { return Ok(None) };
+            match object.body() {
+                Some(body) => body.text().await.map(Some).map_err(other),
+                None => Ok(Some(String::new())),
+            }
+        })
+    }
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        body: &'a str,
+        content_type: Option<&'a str>,
+    ) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move {
+            let mut put = self.0.put(key, body.to_string());
+            if let Some(t) = content_type {
+                put =
+                    put.http_metadata(worker::HttpMetadata { content_type: Some(t.to_string()), ..Default::default() });
+            }
+            put.execute().await.map(|_| ()).map_err(other)
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move { self.0.delete(key).await.map_err(other) })
+    }
+    fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<Value>>> {
+        Box::pin(async move {
+            #[allow(clippy::cast_precision_loss)]
+            Ok(self.0.head(key).await.map_err(other)?.map(|o| {
+                Value::object([
+                    ("key", Value::str(o.key().as_str())),
+                    ("size", Value::Number(o.size() as f64)),
+                    ("etag", Value::str(o.etag().as_str())),
+                    ("httpEtag", Value::str(o.http_etag().as_str())),
+                ])
+            }))
+        })
+    }
+}
+
+/// `platform.env.JOBS`: a queue producer, JSON bodies.
+pub struct Queue(pub worker::Queue);
+
+impl RawQueue for Queue {
+    fn send<'a>(&'a self, body: &'a Value) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move { self.0.send(body.to_json_value()).await.map_err(other) })
+    }
+    fn send_batch<'a>(&'a self, bodies: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<()>> {
+        Box::pin(async move {
+            let messages: Vec<serde_json::Value> = bodies.iter().map(Value::to_json_value).collect();
+            self.0.send_batch(messages).await.map(|_| ()).map_err(other)
+        })
+    }
+}
+
+/// `ctx.files` on R2: text bodies (`R2` also serves `platform.env.FILES`).
+impl fyrqo::data::FileStore for R2 {
+    fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<Option<String>>> {
+        RawR2::get_text(self, key)
+    }
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        body: &'a str,
+        content_type: Option<&'a str>,
+    ) -> BoxFuture<'a, fyrqo::Result<()>> {
+        RawR2::put(self, key, body, content_type)
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, fyrqo::Result<()>> {
+        RawR2::delete(self, key)
+    }
+    fn list<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, fyrqo::Result<Vec<String>>> {
+        Box::pin(async move {
+            let mut keys = Vec::new();
+            let mut cursor: Option<String> = None;
+            loop {
+                let mut list = self.0.list().prefix(prefix);
+                if let Some(c) = cursor.take() {
+                    list = list.cursor(c);
+                }
+                let page = list.execute().await.map_err(other)?;
+                keys.extend(page.objects().iter().map(worker::Object::key));
+                match page.cursor().filter(|_| page.truncated()) {
+                    Some(c) => cursor = Some(c),
+                    None => break,
+                }
+            }
+            keys.sort();
+            Ok(keys)
+        })
+    }
+}
+
+/// ISR pages in Workers KV (`isr: { store: { driver: 'cloudflare-kv', binding } }`), under the
+/// same `isr:` prefix as the TS runtime.
+pub struct WorkersKvCache(pub worker::KvStore);
+
+fn isr_key(key: &str) -> String {
+    format!("{}{key}", fyrqo::defaults::ISR_KV_PREFIX)
+}
+
+impl fyrqo::cache::CacheStore for WorkersKvCache {
+    fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Option<fyrqo::cache::CacheEntry>> {
+        Box::pin(async move {
+            let text = self.0.get(&isr_key(key)).text().await.ok().flatten()?;
+            let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+            Some(fyrqo::cache::CacheEntry {
+                body: v.get("body")?.as_str()?.to_string(),
+                status: u16::try_from(v.get("status")?.as_u64()?).ok()?,
+                headers: v
+                    .get("headers")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(|h| Some((h.get(0)?.as_str()?.to_string(), h.get(1)?.as_str()?.to_string())))
+                    .collect(),
+                time: v.get("time")?.as_f64()?,
+            })
+        })
+    }
+    fn set<'a>(&'a self, key: &'a str, entry: fyrqo::cache::CacheEntry) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let text = serde_json::json!({
+                "body": entry.body,
+                "status": entry.status,
+                "headers": entry.headers,
+                "time": entry.time,
+            })
+            .to_string();
+            let put = self.0.put(&isr_key(key), text).map_err(other);
+            if let Err(e) = async { put?.execute().await.map_err(other) }.await {
+                worker::console_error!("[fyrqo] isr.store: {e}");
+            }
+        })
+    }
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Err(e) = self.0.delete(&isr_key(key)).await {
+                worker::console_error!("[fyrqo] isr.store: {e}");
+            }
+        })
+    }
+    fn keys(&self) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            let prefix = fyrqo::defaults::ISR_KV_PREFIX;
+            let mut keys = Vec::new();
+            let mut cursor: Option<String> = None;
+            loop {
+                let mut list = self.0.list().prefix(prefix.to_string());
+                if let Some(c) = cursor.take() {
+                    list = list.cursor(c);
+                }
+                let Ok(page) = list.execute().await else { break };
+                keys.extend(page.keys.iter().map(|k| k.name[prefix.len()..].to_string()));
+                match page.cursor.filter(|_| !page.list_complete) {
+                    Some(c) => cursor = Some(c),
+                    None => break,
+                }
+            }
+            keys
         })
     }
 }

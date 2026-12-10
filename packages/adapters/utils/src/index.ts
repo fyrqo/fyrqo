@@ -10,6 +10,8 @@ export interface AdapterContext extends HeadersContext {
   serverEntry: string
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
   prerendered?: string[]
+  /** The app's sources (`src` by default). */
+  srcDir?: string
   log: (message: string) => void
 }
 
@@ -23,6 +25,8 @@ export async function bundle(
   outdir: string,
   naming: string,
   target: 'node' | 'browser' | 'bun',
+  /** More imports to leave to the platform (`cloudflare:*` on Workers). */
+  external: string[] = [],
 ): Promise<void> {
   const entry = join(ctx.outDir, `.adapter-entry-${naming.replace(/\W/g, '_')}.js`)
   await Bun.write(entry, code.replaceAll('__SERVER_ENTRY__', JSON.stringify(ctx.serverEntry)))
@@ -36,7 +40,7 @@ export async function bundle(
       format: 'esm',
       minify: true,
       // `rust:` imports: the Wasm module / Node-API addon stays a file next to the bundle.
-      external: ['*.wasm', '*.node'],
+      external: ['*.wasm', '*.node', ...external],
     })
     for (const f of RUST_FILES) {
       const from = join(dirname(ctx.serverEntry), f)

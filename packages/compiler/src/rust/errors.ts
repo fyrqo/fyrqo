@@ -33,3 +33,31 @@ export const HINT = {
     'Module-level mutable state is not portable (each Rust worker has its own). Use `ctx.kv` or a `rust:` function.',
   class: 'Classes are not portable: use plain objects and functions.',
 }
+
+/** What each binding kind is called in messages. */
+export const KIND_NAMES: Record<string, string> = {
+  kv: 'Workers KV',
+  d1: 'D1',
+  r2: 'R2',
+  queue: 'Queues',
+  durable_object: 'a Durable Object namespace',
+  service: 'a service binding',
+  ai: 'Workers AI',
+  hyperdrive: 'Hyperdrive',
+  analytics_engine: 'Analytics Engine',
+  send_email: 'Email',
+  rate_limiter: 'a rate limiter',
+  secret_store: 'Secrets Store',
+  assets: 'static assets',
+  var: 'a var',
+  secret: 'a secret',
+  other: 'a binding',
+}
+
+/** Why `platform.env.NAME` can't be compiled to Rust as used. */
+export function notPortableBinding(name: string, kind: string): string {
+  const what = KIND_NAMES[kind] ?? 'a binding'
+  if (kind === 'kv' || kind === 'd1' || kind === 'r2' || kind === 'queue')
+    return `\`platform.env.${name}\` (${what}) is only portable in an awaited call (\`await platform.env.${name}.get(…)\`…).`
+  return `\`platform.env.${name}\` (${what}) is not portable: call it from a \`rust:\` function with \`Bindings\`, or keep this route on the TS runtime.`
+}

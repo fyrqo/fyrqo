@@ -14,7 +14,7 @@ Everything on the server takes a `RequestContext`:
 | `request` | The web `Request` |
 | `url` | Parsed `URL` |
 | `params` | Route params: `{ slug: 'hello' }` |
-| `platform` | Host bindings from the adapter (Cloudflare `env`, Vercel context, …) |
+| `platform` | Host bindings from the adapter (Cloudflare `env`, Vercel context, …). Typed by `fyrqo sync` on Cloudflare: `platform.env.DB` |
 | `locals` | Per-request storage shared by loaders, actions and endpoints |
 | `setHeader(name, value)` | Adds a response header |
 
