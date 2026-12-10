@@ -181,7 +181,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
 } {
   const env = (): string | undefined => options.env ?? (process.env.CLOUDFLARE_ENV || undefined)
   return {
-    name: '@fyrqo/adapter-cloudflare',
+    name: 'fyrqo/adapters/cloudflare',
     serverTarget: 'browser',
     runtimes: ['ts', 'rust'],
     async build(ctx) {
@@ -192,7 +192,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       const rust = ctx.backend?.runtime === 'rust'
       if (rust && !ctx.rust?.worker)
         throw new Error(
-          '@fyrqo/adapter-cloudflare: the Rust Worker needs `fyrqo build --runtime rust`.',
+          'fyrqo/adapters/cloudflare: the Rust Worker needs `fyrqo build --runtime rust`.',
         )
       // src/worker.ts: queue, cron, email and tail handlers and Durable Object classes.
       const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), WORKER_ENTRY)
@@ -202,7 +202,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         : { classes: [], handlers: [] }
       if (user && target === 'pages')
         throw new Error(
-          `@fyrqo/adapter-cloudflare: ${relative(ctx.root, user)} needs target 'workers' (Pages Functions run only fetch)`,
+          `fyrqo/adapters/cloudflare: ${relative(ctx.root, user)} needs target 'workers' (Pages Functions run only fetch)`,
         )
       // Channels on Durable Objects (Workers; either runtime).
       const channelsDo =
@@ -211,7 +211,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         (await channelNames(ctx.serverEntry)).length > 0
       if (channelsDo && exports.classes.includes(CLOUDFLARE_CHANNELS_CLASS))
         throw new Error(
-          `@fyrqo/adapter-cloudflare: src/worker.ts exports ${CLOUDFLARE_CHANNELS_CLASS}, which is Fyrqo's channels class`,
+          `fyrqo/adapters/cloudflare: src/worker.ts exports ${CLOUDFLARE_CHANNELS_CLASS}, which is Fyrqo's channels class`,
         )
       const entry = workerEntry(user, exports, channelsDo ? channelsClass() : '')
       rmSync(out, { recursive: true, force: true })

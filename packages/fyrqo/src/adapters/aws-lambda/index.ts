@@ -42,7 +42,7 @@ export function awsLambdaAdapter(): {
   build: (ctx: AdapterContext) => Promise<void>
 } {
   return {
-    name: '@fyrqo/adapter-aws-lambda',
+    name: 'fyrqo/adapters/aws-lambda',
     serverTarget: 'node',
     async build(ctx) {
       const out = join(ctx.outDir, 'lambda')

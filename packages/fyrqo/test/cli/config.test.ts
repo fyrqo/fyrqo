@@ -34,13 +34,13 @@ describe('runtime and mode', () => {
     expect(() => resolveBackend(undefined, 'dev')).toThrow('Invalid FYRQO_RUNTIME "go"')
   })
   test('adapters declare the runtimes they deploy', () => {
-    const tsOnly = { name: '@fyrqo/adapter-node', build: async () => {} }
+    const tsOnly = { name: 'fyrqo/adapters/node', build: async () => {} }
     expect(() => checkAdapter(tsOnly, 'ts')).not.toThrow()
     expect(() => checkAdapter(tsOnly, 'rust')).toThrow('cannot deploy the rust runtime')
     expect(() => checkAdapter({ ...tsOnly, runtimes: ['ts', 'rust'] }, 'rust')).not.toThrow()
     expect(() => checkAdapter(undefined, 'rust')).not.toThrow()
     const rustOnly = {
-      name: '@fyrqo/adapter-rust',
+      name: 'fyrqo/adapters/rust',
       runtimes: ['rust' as const],
       build: async () => {},
     }

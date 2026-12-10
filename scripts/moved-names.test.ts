@@ -20,7 +20,7 @@ test('every old @fyrqo/* name the source recognises sits next to its new name', 
   for (const f of files) {
     const text = readFileSync(join(SRC, f), 'utf8')
     // A list of module names (`new Set([...])`, `[...]`) or a comparison (`src === 'x' || src === '@fyrqo/x'`).
-    // Adapter names (`adapter.name === '@fyrqo/adapter-static'`) are identifiers, not import paths: skipped.
+    // Adapter names (`adapter.name === 'fyrqo/adapters/static'`) are checked by the next test.
     const groups = [
       ...text.matchAll(/\[([^[\]]*'@fyrqo\/[^[\]]*)\]/g),
       ...text.matchAll(/([^\n]*=== '@fyrqo\/[^\n]*)/g),
@@ -34,4 +34,30 @@ test('every old @fyrqo/* name the source recognises sits next to its new name', 
     }
   }
   expect(missing).toEqual([])
+})
+
+test('an adapter is named by the path an app imports it from, in messages and comparisons', () => {
+  const wrong: string[] = []
+  const targets = [
+    ...readdirSync(join(SRC, 'adapters'))
+      .filter((d) => d !== 'utils')
+      .map((d) => ({ file: join('adapters', d, 'index.ts'), name: `fyrqo/adapters/${d}` })),
+    { file: join('targets', 'tauri', 'index.ts'), name: 'fyrqo/tauri' },
+  ]
+  for (const { file, name } of targets) {
+    if (!readFileSync(join(SRC, file), 'utf8').includes(`name: '${name}',`))
+      wrong.push(`${file}: ${name}`)
+  }
+  // Only the migration (one-package.ts) and the resolver's note about it still speak of the old packages.
+  const files = readdirSync(SRC, { recursive: true })
+    .map(String)
+    .filter((f) => f.endsWith('.ts') && !f.endsWith('one-package.ts') && !f.endsWith('resolve.ts'))
+  for (const f of files) {
+    for (const [old] of readFileSync(join(SRC, f), 'utf8').matchAll(
+      /@fyrqo\/(?:adapter|target)-[a-z-]+/g,
+    )) {
+      wrong.push(`${f}: ${old}`)
+    }
+  }
+  expect(wrong).toEqual([])
 })

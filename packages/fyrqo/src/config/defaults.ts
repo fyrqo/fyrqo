@@ -38,7 +38,7 @@ export const RUST_DOCKER_IMAGE = 'gcr.io/distroless/cc-debian12'
 export const RUST_WORKER_CRATE = '0.9'
 export const RUST_WORKER_FEATURES = ['http', 'd1', 'queue']
 
-// Cloudflare (@fyrqo/adapter-cloudflare; RFC 0003)
+// Cloudflare (fyrqo/adapters/cloudflare; RFC 0003)
 /** `workers` (Workers with static assets) or `pages`. */
 export const CLOUDFLARE_TARGET = 'workers' as const
 /** Output directory under `outDir`. */

@@ -20,7 +20,7 @@ export function bunAdapter(options: BunAdapterOptions = {}): {
   build: (ctx: AdapterContextLike) => Promise<void>
 } {
   return {
-    name: '@fyrqo/adapter-bun',
+    name: 'fyrqo/adapters/bun',
     serverTarget: 'bun',
     async build(ctx) {
       const entry = join(ctx.outDir, '.bun-entry.js')

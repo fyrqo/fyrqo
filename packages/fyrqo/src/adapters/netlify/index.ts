@@ -19,7 +19,7 @@ export function netlifyAdapter(): {
   build: (ctx: AdapterContext) => Promise<void>
 } {
   return {
-    name: '@fyrqo/adapter-netlify',
+    name: 'fyrqo/adapters/netlify',
     serverTarget: 'node',
     async build(ctx) {
       const fnDir = join(ctx.root, '.netlify', 'functions-internal')

@@ -201,7 +201,7 @@ export async function run(args: string[]): Promise<void> {
     })
     if (config.icon) written.push(...(await tauriIcons(config.icon, join(root, 'src-tauri'), root)))
     for (const f of [...new Set(written)]) console.log(`  + ${f}`)
-    const configured = config.adapter?.name === '@fyrqo/target-tauri'
+    const configured = config.adapter?.name === 'fyrqo/tauri'
     console.log(`
 ${configured ? '' : "  Add the target to fyrqo.config.ts:  adapter: tauri()  (from 'fyrqo/tauri')\n"}  Then: bun run build, and bunx @tauri-apps/cli dev (or build; android init / ios init for mobile).
 ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a placeholder was written); every build updates them.\n"}`)
@@ -228,7 +228,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     const native = rust ? await buildRust(config, log) : undefined
     const prerendered = native
       ? native.prerendered
-      : adapter.name === '@fyrqo/adapter-static'
+      : adapter.name === 'fyrqo/adapters/static'
         ? []
         : await prerenderPages(result.serverEntry, result.clientDir, log)
     const og = config.og
