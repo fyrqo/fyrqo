@@ -89,8 +89,9 @@ describe('in the browser', () => {
     }) as typeof fetch
     // Nodes marked data-fyrqo-keep (the router's announcer) survive the swap. One is added here so the
     // test does not depend on whether an earlier test in the same process left the announcer behind.
-    document.body.append(Object.assign(document.createElement('div'), { textContent: 'kept' }))
-    document.body.lastElementChild?.setAttribute('data-fyrqo-keep', '')
+    const kept = Object.assign(document.createElement('div'), { textContent: 'kept' })
+    kept.setAttribute('data-fyrqo-keep', '')
+    document.body.append(kept)
     try {
       await i18n.setLocale('en')
     } finally {
@@ -98,7 +99,7 @@ describe('in the browser', () => {
     }
     expect(asked).toEqual(['/page?x=1#top'])
     expect(document.documentElement.getAttribute('dir')).toBe('ltr')
-    expect(document.querySelector('[data-fyrqo-keep]')?.textContent).toBe('kept')
+    expect(kept.isConnected).toBe(true)
     const page = [...document.body.children].filter((el) => !el.hasAttribute('data-fyrqo-keep'))
     expect(page.map((el) => el.outerHTML)).toEqual(['<p>Hello</p>'])
     expect(location.pathname).toBe('/page')
