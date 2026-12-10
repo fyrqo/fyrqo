@@ -367,6 +367,16 @@ test('bindings that are not portable are errors that say what to do', () => {
   failsBound(`return json(await ctx.files.get('a'))`, 'Read a file with')
 })
 
+test('href from fyrqo/router is portable, as from @fyrqo/router before 0.7', () => {
+  for (const from of ['fyrqo/router', '@fyrqo/router']) {
+    const code = emit(`import { href } from '${from}'
+export default function P(props) {
+  return <a href={href('/blog/[slug]', { slug: props.data.q })}>x</a>
+}`)
+    expect(code).toContain('fyrqo::router::href(&')
+  }
+})
+
 test('typed routes: `search` schema, `ctx.search` and `href()`', async () => {
   const source = `import { href } from 'fyrqo'
 import { s } from 'fyrqo/openapi'

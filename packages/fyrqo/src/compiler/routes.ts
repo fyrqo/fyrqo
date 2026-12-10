@@ -96,7 +96,7 @@ export function routeIdIssues(
 }
 
 /** Modules `href` is imported from. */
-const HREF_SOURCES = new Set(['fyrqo', 'fyrqo/navigation', '@fyrqo/router'])
+const HREF_SOURCES = new Set(['fyrqo', 'fyrqo/navigation', 'fyrqo/router', '@fyrqo/router'])
 
 /** A literal (string, number, boolean, object or array of them), or `undefined` if not static. */
 function staticValue(n: AnyNode): { value: unknown } | undefined {
