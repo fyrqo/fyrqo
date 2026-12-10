@@ -10,9 +10,17 @@ import { join } from 'node:path'
 
 export const BAR = { lines: 0.83, functions: 0.85 }
 
+/**
+ * Lines and functions covered, over the packages' own sources only: tests also import what they
+ * build (bundled Workers and servers in a temp dir), which is not code we ship as written.
+ */
 export function totals(lcov: string): { lines: number; functions: number } {
+  const shipped = lcov
+    .split(/^end_of_record$/m)
+    .filter((r) => /^SF:packages\//m.test(r))
+    .join('\n')
   const sum = (key: string): number =>
-    [...lcov.matchAll(new RegExp(`^${key}:(\\d+)$`, 'gm'))].reduce((n, m) => n + Number(m[1]), 0)
+    [...shipped.matchAll(new RegExp(`^${key}:(\\d+)$`, 'gm'))].reduce((n, m) => n + Number(m[1]), 0)
   return { lines: sum('LH') / sum('LF'), functions: sum('FNH') / sum('FNF') }
 }
 
