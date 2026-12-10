@@ -1,8 +1,18 @@
 /**
- * A typed client for the app's API: `createClient().get('/api/users/{id}', { params: { id } })`.
- * Types come from `.fyrqo/types/api.d.ts` (written by `fyrqo build` / `fyrqo sync`), which
- * fills in `ApiPaths`. Works in islands, separate frontends (api mode) and Tauri apps.
+ * A typed client for the app's API: `createClient().get('/api/users/[id]', { params: { id } })`.
+ * Endpoints are named by route id, typed from their `+server.ts` modules
+ * (`.fyrqo/types/routes.d.ts`), or by OpenAPI path (`/api/users/{id}`, from
+ * `.fyrqo/types/api.d.ts` when the OpenAPI document is on). Works in islands, separate
+ * frontends (api mode) and Tauri apps.
  */
+import {
+  buildPath,
+  type EndpointId,
+  type RouteParams,
+  type Routes,
+  type SearchInput,
+  searchString,
+} from '@fyrqo/router'
 
 /** Filled in by the generated `.fyrqo/types/api.d.ts`. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
@@ -20,6 +30,53 @@ export interface Operation {
 }
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete'
+
+type Get<T, K> = K extends keyof T ? T[K] : never
+/** `/api/users/[id]` → `/api/users/{id}` (as `openapiPath` does). */
+type OpenApiPath<S extends string> = S extends `${infer A}[${infer K}]${infer B}`
+  ? `${A}{${K extends `[${infer O}` ? O : K extends `...${infer R}` ? R : K}}${OpenApiPath<B extends `]${infer C}` ? C : B>}`
+  : S
+type HasKeys<T> = [keyof T] extends [never] ? false : string extends keyof T ? false : true
+
+/** An endpoint function's operation: from `route()`'s types, else from the route and `json()`. */
+type HandlerOp<R extends string, Fn> = Fn extends {
+  readonly '~types'?: infer T
+}
+  ? [NonNullable<T>] extends [never]
+    ? PlainOp<R, Fn>
+    : NonNullable<T> extends { params: infer P; query: infer Q; body: infer B; response: infer Res }
+      ? (HasKeys<P> extends true ? { params: P } : unknown) &
+          (HasKeys<Q> extends true ? { query: Q } : unknown) &
+          ([B] extends [undefined] ? unknown : { body: B }) & { response: Res }
+      : PlainOp<R, Fn>
+  : PlainOp<R, Fn>
+type PlainOp<R extends string, Fn> = (HasKeys<RouteParams<R>> extends true
+  ? { params: RouteParams<R> }
+  : unknown) & {
+  query: SearchInput<R>
+  response: Fn extends (...a: never[]) => infer Ret
+    ? Awaited<Ret> extends { readonly '~data'?: () => infer D }
+      ? D
+      : unknown
+    : unknown
+}
+
+/** The operations of an endpoint route, keyed by client method. */
+type EndpointOps<R extends string> = {
+  [M in Method as Uppercase<M> extends keyof Get<Get<Routes, R>, 'endpoint'>
+    ? M
+    : never]: HandlerOp<R, Get<Get<Get<Routes, R>, 'endpoint'>, Uppercase<M>>>
+}
+
+/**
+ * The app's endpoints by route id, typed from their modules; when the OpenAPI document
+ * describes the same path, its schema-derived types win.
+ */
+export type RoutePaths = {
+  [R in EndpointId]: OpenApiPath<R> extends keyof ApiPaths
+    ? ApiPaths[OpenApiPath<R>]
+    : EndpointOps<R>
+}
 type PathsWith<P, M extends Method> = {
   [K in keyof P]: P[K] extends Record<M, Operation> ? K : never
 }[keyof P] &
@@ -71,30 +128,37 @@ export type Client<P> = 0 extends 1 & P
   : {
       [M in Method]: <K extends PathsWith<P, M>>(
         path: K,
-        ...args: keyof Args<OpOf<P, K, M>> extends never ? [] : [Args<OpOf<P, K, M>>?]
+        ...args: OpOf<P, K, M> extends { params: unknown } | { body: unknown }
+          ? [args: Args<OpOf<P, K, M>>]
+          : [args?: Args<OpOf<P, K, M>>]
       ) => Promise<Res<OpOf<P, K, M>>>
     }
 
-/** Fills `{name}` segments and appends the query (arrays repeat the key). */
+/**
+ * Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the
+ * query (arrays repeat the key).
+ */
 export function buildUrl(
   base: string,
   path: string,
   params: Record<string, unknown> = {},
   query: Record<string, unknown> = {},
 ): string {
-  const filled = path.replace(/\{([^}]+)\}/g, (_m, k: string) =>
-    encodeURIComponent(String(params[k] ?? '')),
-  )
-  const qs = new URLSearchParams()
-  for (const [k, v] of Object.entries(query)) {
-    if (v === undefined || v === null) continue
-    for (const x of Array.isArray(v) ? v : [v]) qs.append(k, String(x))
-  }
-  const q = qs.toString()
-  return `${base.replace(/\/$/, '')}${filled}${q ? `?${q}` : ''}`
+  const filled = path.includes('[')
+    ? buildPath(
+        path,
+        Object.fromEntries(
+          Object.entries(params)
+            .filter(([, v]) => v !== undefined && v !== null)
+            .map(([k, v]) => [k, String(v)]),
+        ),
+      )
+    : path.replace(/\{([^}]+)\}/g, (_m, k: string) => encodeURIComponent(String(params[k] ?? '')))
+  return `${base.replace(/\/$/, '')}${filled}${searchString(query)}`
 }
 
-export function createClient<P = ApiPaths>(options: ClientOptions = {}): Client<P> {
+/** Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths. */
+export function createClient<P = ApiPaths & RoutePaths>(options: ClientOptions = {}): Client<P> {
   const f = options.fetch ?? globalThis.fetch.bind(globalThis)
   const base = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
   const call =
