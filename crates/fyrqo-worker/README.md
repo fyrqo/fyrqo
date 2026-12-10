@@ -1,6 +1,6 @@
 # fyrqo-worker
 
-Runs a [Fyrqo](https://fyrqo.com) app as a Cloudflare Rust Worker: the same Rust that
+Runs a [Fyrqo](https://www.fyrqo.com) app as a Cloudflare Rust Worker: the same Rust that
 `fyrqo build --runtime rust` generates for the native server, compiled to Wasm. Pages render in
 Rust; no JavaScript renders anything.
 

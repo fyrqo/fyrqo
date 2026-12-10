@@ -1,10 +1,10 @@
 # AGENTS.md
 
-This is a [Fyrqo](https://fyrqo.com) app: TypeScript, file-based routes, server-rendered HTML,
+This is a [Fyrqo](https://www.fyrqo.com) app: TypeScript, file-based routes, server-rendered HTML,
 and islands (only interactive components ship JavaScript). Fyrqo is not React; read
-"Common mistakes" below and https://fyrqo.com/docs/from-react before writing code.
-Full docs: https://fyrqo.com/docs, for LLMs:
-https://fyrqo.com/llms.txt (index) and https://fyrqo.com/llms-full.txt (every page).
+"Common mistakes" below and https://www.fyrqo.com/docs/from-react before writing code.
+Full docs: https://www.fyrqo.com/docs, for LLMs:
+https://www.fyrqo.com/llms.txt (index) and https://www.fyrqo.com/llms-full.txt (every page).
 
 <!-- this app -->
 
@@ -101,7 +101,7 @@ export function Ticker() {
 components) must stay translatable to the Rust runtime. `fyrqo dev` flags anything else and
 `fyrqo build` fails, naming the line (e.g. `Date.now()` arithmetic: use `fyrqo/fmt` or a `rust:`
 function). Islands are never restricted. For a TS-only app that uses any npm package or Node/Bun
-API on the server, set `portable: false` in `fyrqo.config.ts`. See https://fyrqo.com/docs/rust-backend.
+API on the server, set `portable: false` in `fyrqo.config.ts`. See https://www.fyrqo.com/docs/rust-backend.
 
 ## Common mistakes
 

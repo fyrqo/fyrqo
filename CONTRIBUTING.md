@@ -22,7 +22,7 @@ the CPU cores by default (`rust.jobs`), so they fit in little memory.
 | Repo | What |
 | --- | --- |
 | [fyrqo/fyrqo](https://github.com/fyrqo/fyrqo) (this one) | the `fyrqo` and `create-fyrqo` packages, crates, the shared spec, examples, the user docs (`docs/guide`), all cross-runtime tests |
-| [fyrqo/site](https://github.com/fyrqo/site) | fyrqo.com; it copies `docs/guide` from here at build time |
+| [fyrqo/site](https://github.com/fyrqo/site) | www.fyrqo.com; it copies `docs/guide` from here at build time |
 | [fyrqo/templates](https://github.com/fyrqo/templates) | the `create-fyrqo` starters, written by `bun scripts/export-templates.ts ../templates` |
 
 A change to both runtimes is one PR here: TS, Rust, docs and parity tests land together.

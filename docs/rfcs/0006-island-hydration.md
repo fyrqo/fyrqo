@@ -16,7 +16,7 @@ to the old behaviour (render from scratch). The island loader also bounds every 
 
 [ADR 0003](../adr/0003-islands-by-inference-and-client-render-hydration.md) chose to "hydrate" by rendering the
 island on the client and replacing its server HTML, on the grounds that the swap is invisible. On a real site
-(prismora.design, where the route page and the header are islands) it is not: about 0.9 s after load a
+(www.prismora.design, where the route page and the header are islands) it is not: about 0.9 s after load a
 MutationObserver sees every server-rendered child of each island removed and new copies inserted. As a result:
 
 - every CSS entrance (`@starting-style` transitions, CSS animations) plays twice;

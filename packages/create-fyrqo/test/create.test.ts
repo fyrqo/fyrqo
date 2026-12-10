@@ -72,7 +72,7 @@ test('every app gets an AGENTS.md for its adapter and backend, and a CLAUDE.md t
   const agents = readFileSync(join(dir, 'AGENTS.md'), 'utf8')
   expect(agents).not.toContain('<!-- this app -->')
   expect(agents).toContain("'rust:shop_server'")
-  expect(agents).toContain('https://fyrqo.com/llms.txt')
+  expect(agents).toContain('https://www.fyrqo.com/llms.txt')
   expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8').trim()).toBe('@AGENTS.md')
 
   const site = join(mkdtempSync(join(tmpdir(), 'create-fyrqo-')), 'site')

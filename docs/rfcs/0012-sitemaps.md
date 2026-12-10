@@ -24,7 +24,7 @@ The translated sitemap from RFC 0007 becomes part of this one.
 
 ## Motivation
 
-- **fyrqo.com had no sitemap.** Fyrqo writes one only for translated sites.
+- **www.fyrqo.com had no sitemap.** Fyrqo writes one only for translated sites.
 - **The translated one doesn't scale.** It is a single file with no limit, and the protocol allows 50,000 URLs or
   50 MB per file. Every locale is its own `<url>`: 10,000 pages in 5 languages is already over.
 - **Dynamic pages are invisible.** Blogs with years of posts, stores with a catalogue in a database, and versioned
@@ -322,7 +322,7 @@ reason to group by content type.
 ## Adoption
 
 Additive. Apps opt in with `site` and `sitemap: true`. Translated apps that rely on today's automatic sitemap get
-it through `sitemap: true`, and `fyrqo build` says so until they add it. fyrqo.com replaces its own sitemap script
+it through `sitemap: true`, and `fyrqo build` says so until they add it. www.fyrqo.com replaces its own sitemap script
 with the option.
 
 The work ships in this order:

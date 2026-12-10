@@ -18,7 +18,7 @@ Fyrqo is a long-term project. Versions follow semver; until 1.0, minor versions 
 - [x] Publishable packages: TypeScript source for Bun's bundler plus `.d.ts` declarations for any tsconfig, checked by a clean-install e2e test
 - [x] Lighthouse 100/100/100/100 (mobile) on `examples/basic`, with a CI gate
 - [x] Brotli/gzip compression in the Bun and Node servers
-- [x] `apps/site`: fyrqo.com marketing site and 23-page docs, built with Fyrqo + Prismora (static adapter), Lighthouse 100×4 (mobile)
+- [x] `apps/site`: www.fyrqo.com marketing site and 23-page docs, built with Fyrqo + Prismora (static adapter), Lighthouse 100×4 (mobile)
 
 ## Phase 1.5: State (0.1) ✅
 

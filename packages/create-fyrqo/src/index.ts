@@ -114,7 +114,7 @@ export async function GET(ctx: RequestContext) {
 /** The app's `wrangler.jsonc` (the same file `fyrqo add cloudflare` writes). */
 export function wranglerStarter(name: string): string {
   return `// Yours: bindings, vars, routes, crons. Fyrqo adds main, assets and the compatibility settings
-// when it builds (dist/cloudflare/wrangler.json). See https://fyrqo.com/docs/cloudflare
+// when it builds (dist/cloudflare/wrangler.json). See https://www.fyrqo.com/docs/cloudflare
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "${name}"
@@ -171,7 +171,7 @@ export function agentsSetup(o: Options, app: string): string {
     )
   if (o.adapter === 'cloudflare')
     lines.push(
-      '- Adapter: Cloudflare Workers (`fyrqo/adapters/cloudflare`). Bindings, vars and crons go in `wrangler.jsonc`; `fyrqo sync` types them as `ctx.platform.env`, and `bun run dev` runs them locally. `bun run build` writes `dist/cloudflare/`; deploy with `bunx wrangler deploy`. Queue, cron and Durable Object code goes in `src/worker.ts`. See https://fyrqo.com/docs/cloudflare.',
+      '- Adapter: Cloudflare Workers (`fyrqo/adapters/cloudflare`). Bindings, vars and crons go in `wrangler.jsonc`; `fyrqo sync` types them as `ctx.platform.env`, and `bun run dev` runs them locally. `bun run build` writes `dist/cloudflare/`; deploy with `bunx wrangler deploy`. Queue, cron and Durable Object code goes in `src/worker.ts`. See https://www.fyrqo.com/docs/cloudflare.',
     )
   if (o.adapter === 'rust')
     lines.push(

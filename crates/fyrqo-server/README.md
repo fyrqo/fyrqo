@@ -1,6 +1,6 @@
 # fyrqo-server
 
-Runs a [Fyrqo](https://fyrqo.com) app, or any fetch-style handler, as a native server on
+Runs a [Fyrqo](https://www.fyrqo.com) app, or any fetch-style handler, as a native server on
 hyper and tokio: static files with ranges and ETags, brotli/gzip, body and time limits,
 `Forwarded`/`X-Forwarded-*`, request ids, access logs, a health endpoint, WebSockets and
 graceful shutdown. It has the same options, defaults and flags (`--port`, `--host`, `--mode`)
