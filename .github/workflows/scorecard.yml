@@ -9,7 +9,7 @@ on:
     branches: [main]
   # Weekly as well: some checks (maintenance, branch protection) change without a push.
   schedule:
-    - cron: '23 4 * * 1'
+    - cron: "23 4 * * 1"
   # The "Branch-Protection" check re-runs when its rules change.
   branch_protection_rule:
 
