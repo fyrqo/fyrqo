@@ -22,6 +22,7 @@ import {
   CLOUDFLARE_WORKER_MAX_GZIP,
   RUST_WORKER_CRATE,
   RUST_WORKER_FEATURES,
+  TYPES_DIR,
 } from '@fyrqo/config/defaults'
 import pkg from '../package.json' with { type: 'json' }
 import type { ResolvedConfig } from './config.ts'
@@ -220,7 +221,7 @@ function writeFiles(dir: string, files: Record<string, string>): void {
 
 /** Writes `.fyrqo/types/rust.d.ts`: types for `rust:` imports. */
 export function writeRustTypes(root: string, crates: CrateInfo[]): void {
-  writeFiles(join(root, '.fyrqo', 'types'), { 'rust.d.ts': rustDts(crates) })
+  writeFiles(join(root, TYPES_DIR), { 'rust.d.ts': rustDts(crates) })
 }
 
 /**

@@ -1,12 +1,13 @@
 import { basename, join, relative, resolve } from 'node:path'
 import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT } from '@fyrqo/config/defaults'
 import { add } from './add.ts'
-import { writeAppTypes } from './app-types.ts'
-import { build, checkBudgets } from './build.ts'
+import { writeAppTypes, writeRouteTypes } from './app-types.ts'
+import { build, channelFiles, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
 import { tauriIcons } from './icons.ts'
+import { migrateTypedRoutes } from './migrate.ts'
 import { prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
 import {
@@ -31,7 +32,8 @@ Commands:
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
   add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or cloudflare
-  sync      Write generated types (.fyrqo/types: CSS imports, rust: imports, adapter bindings)
+  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, adapter bindings)
+  migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
   tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
 
 Options:
@@ -74,6 +76,10 @@ export async function run(args: string[]): Promise<void> {
     const config = await loadConfig(root, 'dev', overrides)
     const crates = findCrates(root, config.backend.crate)
     writeAppTypes(root)
+    if (config.routes.types) {
+      const r = await writeRouteTypes(root, config.srcDir, channelFiles(config.srcDir))
+      console.log(`  .fyrqo/types/routes.d.ts: ${r.routes} route${r.routes === 1 ? '' : 's'}`)
+    }
     writeRustTypes(root, crates)
     const n = crates.reduce((a, c) => a + c.exports.length, 0)
     console.log(
@@ -84,6 +90,18 @@ export async function run(args: string[]): Promise<void> {
       srcDir: config.srcDir,
       log: (m) => console.log(`  ${m}`),
     })
+    return
+  }
+  if (command === 'migrate') {
+    if (args[1] !== 'typed-routes') {
+      console.error('Usage: fyrqo migrate typed-routes')
+      process.exitCode = 1
+      return
+    }
+    const config = await loadConfig(root, 'dev', overrides)
+    const changed = await migrateTypedRoutes(root, config.srcDir)
+    for (const f of changed) console.log(`  ${f}`)
+    console.log(`  ${changed.length} route file${changed.length === 1 ? '' : 's'} migrated`)
     return
   }
   if (command === 'add') {

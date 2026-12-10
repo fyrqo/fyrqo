@@ -11,7 +11,7 @@
   "scripts": {
     "lint": "biome check .",
     "format": "biome check --write .",
-    "typecheck": "bun run sync && tsc -p tsconfig.json --noEmit",
+    "typecheck": "bun run sync && tsc -p tsconfig.json --noEmit && tsc -p examples/basic --noEmit && tsc -p examples/rust-app --noEmit",
     "test": "bun test packages scripts",
     "test:coverage": "bun test packages scripts --coverage --coverage-reporter=text --coverage-reporter=lcov && bun scripts/coverage-check.ts",
     "size": "bun scripts/size-check.ts",

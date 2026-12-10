@@ -1,9 +1,17 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import { renderApiDocs } from '@fyrqo/api-docs'
 import { fyrqoPlugin } from '@fyrqo/compiler'
-import { ASSETS_PREFIX, WORKER_ENTRY } from '@fyrqo/config/defaults'
+import { ASSETS_PREFIX, TYPES_DIR, WORKER_ENTRY } from '@fyrqo/config/defaults'
 import type { HeaderRule } from '@fyrqo/config/headers'
 import { apiDts, openapiDocument, operationSchemas } from '@fyrqo/openapi'
 import { type Contract, type ContractSchemas, contractSchemas } from '@fyrqo/realtime'
@@ -11,7 +19,7 @@ import type { RouteDef } from '@fyrqo/router'
 import { type BoundaryFile, importPath, scanRoutes } from '@fyrqo/router/scan'
 import type { Builtin, ClientManifest } from '@fyrqo/server'
 import type { BunPlugin } from 'bun'
-import { writeAppTypes } from './app-types.ts'
+import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import type { ResolvedConfig } from './config.ts'
 import {
   ADDON_FILE,
@@ -121,6 +129,15 @@ function fail(label: string, logs: readonly { message: string }[]): never {
   throw new Error(`${label} failed:\n${logs.map((l) => `  ${l.message}`).join('\n')}`)
 }
 
+/** `export const search = …` (or `export { search }`): the module parses its query string. */
+const SEARCH_EXPORT =
+  /export\s+(?:const|let|var|function)\s+search\b|export\s*\{[^}]*\bsearch\b[^}]*\}/
+
+/** Whether a route file exports a `search` schema (cheap: the file text, no import). */
+export function exportsSearch(file: string): boolean {
+  return SEARCH_EXPORT.test(readFileSync(file, 'utf8'))
+}
+
 /** Writes the generated server entry that statically imports every route module. */
 async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise<string> {
   const scan = await scanRoutes(join(config.srcDir, 'routes'))
@@ -158,6 +175,12 @@ async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise
     .map((f) => join(config.srcDir, f))
     .find((f) => existsSync(f))
   if (hooks) imports.push(`import * as hooks from ${JSON.stringify(importPath(genDir, hooks))}`)
+  // `search` schemas are parsed with @fyrqo/openapi's validator, passed in so the server has no
+  // schema dependency (and apps without `search` don't bundle it).
+  const search = scan.routes.some((r) =>
+    [r.page, r.endpoint].some((f) => f !== undefined && exportsSearch(f)),
+  )
+  if (search) imports.push("import { parseSearch } from '@fyrqo/openapi'")
   // Realtime: src/channels/<name>.ts.
   const channels = channelFiles(config.srcDir)
   for (const [i, c] of channels.entries())
@@ -189,7 +212,7 @@ export function renderLoading() {
 }
 
 export function createApp(manifest, options) {
-  return createHandler({ routes, fallbacks, manifest, options${hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''} })
+  return createHandler({ routes, fallbacks, manifest, options${hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''} })
 }
 `
   const file = join(genDir, 'server-entry.js')
@@ -229,8 +252,8 @@ async function apiArtifacts(
   const builtins: Builtin[] = []
   if (api.openapiPath)
     builtins.push({ path: api.openapiPath, type: 'application/json', body: json })
-  mkdirSync(join(config.root, '.fyrqo', 'types'), { recursive: true })
-  writeFileSync(join(config.root, '.fyrqo', 'types', 'api.d.ts'), apiDts(doc))
+  mkdirSync(join(config.root, TYPES_DIR), { recursive: true })
+  writeFileSync(join(config.root, TYPES_DIR, 'api.d.ts'), apiDts(doc))
   if (api.output) {
     mkdirSync(dirname(api.output), { recursive: true })
     writeFileSync(api.output, `${JSON.stringify(doc, null, 2)}\n`)
@@ -265,6 +288,9 @@ export async function build(
 ): Promise<BuildResult> {
   assertSources(config.root, config.srcDir, config.typescript)
   writeAppTypes(config.root)
+  // Before bundling: a build that fails later still updates the route types.
+  if (config.routes.types)
+    await writeRouteTypes(config.root, config.srcDir, channelFiles(config.srcDir))
   const dev = options.dev ?? false
   const outDir = options.outDir ?? config.outDir
   // Dev builds keep their generated entries next to their output, so a dev server and a
@@ -301,6 +327,7 @@ export async function build(
       fyrqoPlugin({
         mode: 'ssr',
         root: config.root,
+        routes: { dir: join(config.srcDir, 'routes'), checkIds: config.routes.checkIds },
         onIslands: (file, id) => islands.set(id, file),
         onCss: (file) => {
           if (!cssFiles.includes(file)) cssFiles.push(file)

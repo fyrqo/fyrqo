@@ -3,12 +3,12 @@ import type { HeadData, PageProps } from 'fyrqo'
 import type { RequestContext } from 'fyrqo/server'
 
 /** The loader calls the crate: an addon in dev, a direct call in the Rust binary. */
-export async function loader(ctx: RequestContext) {
-  const name = ctx.params.name ?? ''
+export async function loader(ctx: RequestContext<'/greet/[name]'>) {
+  const name = ctx.params.name
   return { message: await greet(name), stats: await stats(name) }
 }
 
-type Props = PageProps<Awaited<ReturnType<typeof loader>>>
+type Props = PageProps<'/greet/[name]'>
 
 export const head = ({ data }: Props): HeadData => ({ title: data.message })
 

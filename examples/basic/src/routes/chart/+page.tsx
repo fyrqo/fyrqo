@@ -11,7 +11,7 @@ export function loader() {
   return { points: [3, 7, 4, 9, 6, 11, 8], visits: visits() }
 }
 
-export default function Chart(props: PageProps<ReturnType<typeof loader>>) {
+export default function Chart(props: PageProps<'/chart'>) {
   const width = signal(window.innerWidth)
   let canvas: HTMLCanvasElement | undefined
   onMount(() => {

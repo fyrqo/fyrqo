@@ -4,7 +4,7 @@ import { error } from 'fyrqo/server'
 
 const Message = s.object({ room: s.string(), from: s.string(), text: s.string() })
 
-/** The typed contract: islands use `connect<typeof contract>('chat')`. */
+/** The typed contract: islands use `connect('chat')` (typed from `.fyrqo/types/routes.d.ts`). */
 export const contract = channel({
   client: {
     send: s.object({ room: s.string().min(1).max(40), text: s.string().min(1).max(500) }),
