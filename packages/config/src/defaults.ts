@@ -183,14 +183,16 @@ export const CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
 export const HSTS_MAX_AGE = 63_072_000
 export const HSTS_INCLUDE_SUBDOMAINS = true
 export const HSTS_PRELOAD = false
-/** `Permissions-Policy`: the powerful features a page does not get unless it asks. */
+/**
+ * `Permissions-Policy`: the powerful features a page does not get unless it asks. Only features browsers know: an
+ * unknown one (`browsing-topics`, removed with the Topics API) logs a console warning in every document and frame.
+ */
 export const PERMISSIONS_POLICY = [
   'camera=()',
   'microphone=()',
   'geolocation=()',
   'payment=()',
   'usb=()',
-  'browsing-topics=()',
 ]
 /** `csp: true`: a strict policy. The build adds the hashes of the inline scripts Fyrqo writes to `script-src`. */
 export const CSP_DIRECTIVES = [
