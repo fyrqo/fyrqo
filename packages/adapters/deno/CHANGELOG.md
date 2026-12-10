@@ -1,5 +1,12 @@
 # @fyrqo/adapter-deno
 
+## 0.5.0
+
+### Patch Changes
+
+- @fyrqo/adapter-utils@0.5.0
+  - @fyrqo/serve@0.5.0
+
 ## 0.4.0
 
 ### Patch Changes
