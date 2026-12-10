@@ -2,13 +2,14 @@
  * `fyrqo add <name>`: an npm package into package.json, or `crate:<name>` into the app's
  * Rust crate (created on first use). In a portable app, a server npm package with a known
  * Rust equivalent gets a hint for a `runtime({ ts, rust })` pair. `fyrqo add cloudflare`
- * sets the app up for Cloudflare Workers.
+ * sets the app up for Cloudflare Workers; `fyrqo add og` installs the packages link preview images need.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults'
 import depsMap from '#config/deps-map.json' with { type: 'json' }
 import type { ResolvedConfig } from './config.ts'
+import { OG_PACKAGES, ogPeerRanges } from './og.ts'
 
 export interface DepEquivalent {
   crate?: string
@@ -146,6 +147,19 @@ async function addCloudflare(root: string): Promise<void> {
 `)
 }
 
+async function addOg(root: string): Promise<void> {
+  // Link preview images are part of fyrqo; satori (layout) and Inter (the default font) are its optional peers.
+  const ranges = await ogPeerRanges()
+  await run(
+    ['bun', 'add', '-d', ...OG_PACKAGES.map((n) => (ranges[n] ? `${n}@${ranges[n]}` : n))],
+    root,
+  )
+  console.log(`
+  Next: set \`og: { site: 'https://…', name: '…' }\` in fyrqo.config.ts; \`fyrqo build\` draws a preview image
+  for every prerendered page. https://www.fyrqo.com/docs/head-seo#link-preview-images
+`)
+}
+
 async function run(cmd: string[], cwd: string): Promise<void> {
   const proc = Bun.spawn(cmd, { cwd, stdout: 'inherit', stderr: 'inherit' })
   const code = await proc.exited
@@ -158,10 +172,11 @@ export async function add(
   options: { dev: boolean; cargo: string; fyrqoDep: string },
 ): Promise<void> {
   if (names.length === 0)
-    throw new Error('Usage: fyrqo add <npm-package | crate:name[@version] | cloudflare>...')
+    throw new Error('Usage: fyrqo add <npm-package | crate:name[@version] | cloudflare | og>...')
   if (names.includes('cloudflare')) await addCloudflare(config.root)
+  if (names.includes('og')) await addOg(config.root)
   const crates = names.filter((n) => n.startsWith('crate:')).map((n) => n.slice('crate:'.length))
-  const npm = names.filter((n) => !n.startsWith('crate:') && n !== 'cloudflare')
+  const npm = names.filter((n) => !n.startsWith('crate:') && n !== 'cloudflare' && n !== 'og')
   if (crates.length > 0) {
     const toml = ensureCrate(config, options.fyrqoDep)
     await run([options.cargo, 'add', '--manifest-path', toml, ...crates], config.root)

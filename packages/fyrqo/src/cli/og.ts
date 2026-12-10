@@ -283,11 +283,60 @@ const DEFAULT_FONTS: OgFont[] = [
   { path: '@fontsource/inter/files/inter-latin-700-normal.woff', name: 'Inter', weight: 700 },
 ]
 
+/** og's packages: optional peers of fyrqo, installed by `fyrqo add og` (RFC 0013). */
+export const OG_PACKAGES = ['satori', '@fontsource/inter'] as const
+
+/** fyrqo's own ranges for og's packages (its `peerDependencies`), so installs match what this fyrqo supports. */
+export async function ogPeerRanges(): Promise<Record<string, string>> {
+  const pkg: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
+  const peers: unknown =
+    typeof pkg === 'object' && pkg !== null ? Reflect.get(pkg, 'peerDependencies') : undefined
+  const ranges: Record<string, string> = {}
+  for (const name of OG_PACKAGES) {
+    const range: unknown =
+      typeof peers === 'object' && peers !== null ? Reflect.get(peers, name) : undefined
+    if (typeof range === 'string') ranges[name] = range
+  }
+  return ranges
+}
+
+/** Resolves a package path from the app, then from fyrqo (where a package manager may link peers). */
+function resolveFrom(root: string, specifier: string): string | undefined {
+  for (const from of [join(root, 'package.json'), import.meta.url]) {
+    try {
+      return createRequire(from).resolve(specifier)
+    } catch {
+      // Not installed there: try the next place.
+    }
+  }
+  return undefined
+}
+
+/** Throws the install command when one of og's packages is missing, instead of a bare module error later. */
+export function checkOgPackages(root: string, fonts: readonly OgFont[]): void {
+  const needed = [
+    'satori',
+    ...fonts.filter((f) => f.path.startsWith('@fontsource/inter/')).map((f) => f.path),
+  ]
+  const missing = OG_PACKAGES.filter((name) =>
+    needed.some(
+      (spec) => (spec === name || spec.startsWith(`${name}/`)) && !resolveFrom(root, spec),
+    ),
+  )
+  if (missing.length)
+    throw new Error(
+      `og: link preview images need ${missing.join(' and ')}, which fyrqo does not install by default (RFC 0013). Run \`fyrqo add og\`.`,
+    )
+}
+
 function loadFonts(root: string, fonts: OgFont[]) {
-  const require = createRequire(import.meta.url)
   return fonts.map((f) => {
     const local = resolve(root, f.path)
-    const file = existsSync(local) ? local : require.resolve(f.path)
+    const file = existsSync(local) ? local : resolveFrom(root, f.path)
+    if (!file)
+      throw new Error(
+        `og.fonts: ${f.path} is neither a file in the project nor an installed package`,
+      )
     return {
       name: f.name,
       data: readFileSync(file),
@@ -342,6 +391,7 @@ export async function generatePreviews(opts: {
   const logo = o.logo ? dataUrl(resolve(root, o.logo)) : undefined
   const custom = await appTemplate(root, resolve(root, o.template ?? OG_TEMPLATE), cacheDir)
   const render = custom?.render ?? builtInCard(o, logo)
+  checkOgPackages(root, o.fonts ?? DEFAULT_FONTS)
   const fonts = loadFonts(root, o.fonts ?? DEFAULT_FONTS)
   const version = createHash('sha256')
     .update(custom?.source ?? builtInCard.toString())

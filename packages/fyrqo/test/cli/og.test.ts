@@ -2,7 +2,15 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { generatePreviews, imageFile, previewTags, readHead, splitTitle } from '../../src/cli/og.ts'
+import {
+  checkOgPackages,
+  generatePreviews,
+  imageFile,
+  ogPeerRanges,
+  previewTags,
+  readHead,
+  splitTitle,
+} from '../../src/cli/og.ts'
 
 const page = (head: string) =>
   `<!doctype html><html lang="es"><head><meta charset="utf-8">${head}</head><body><h1>x</h1></body></html>`
@@ -110,4 +118,20 @@ describe('og', () => {
     expect(drawn).toBe(1)
     expect(readFileSync(join(client, 'og', 'index.png')).length).toBeGreaterThan(1000)
   }, 60_000)
+})
+
+test("og's packages are optional peers, and a missing one names the install command", async () => {
+  expect(Object.keys(await ogPeerRanges()).sort()).toEqual(['@fontsource/inter', 'satori'])
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-og-peers-'))
+  // Installed here (fyrqo's dev dependencies): nothing to say.
+  expect(() =>
+    checkOgPackages(root, [
+      { path: '@fontsource/inter/files/inter-latin-400-normal.woff', name: 'Inter' },
+    ]),
+  ).not.toThrow()
+  expect(() =>
+    checkOgPackages(root, [{ path: '@fontsource/inter/files/missing.woff', name: 'Inter' }]),
+  ).toThrow('Run `fyrqo add og`')
+  // A font of the app's own is not one of og's packages.
+  expect(() => checkOgPackages(root, [{ path: 'static/brand.woff', name: 'Brand' }])).not.toThrow()
 })
