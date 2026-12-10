@@ -573,6 +573,7 @@ export function resolveImages(root: string, i: ImagesConfig = {}): ResolvedImage
     jobs: i.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
     maxAgeDays: i.cache?.maxAgeDays ?? d.IMAGE_CACHE_MAX_AGE_DAYS,
     cacheDir: join(root, d.IMAGE_CACHE_DIR),
+    root,
   }
 }
 

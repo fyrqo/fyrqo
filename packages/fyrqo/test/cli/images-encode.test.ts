@@ -48,7 +48,7 @@ describe('image pipeline', () => {
         expect(new TextDecoder('latin1').decode(out)).not.toContain('Exif')
       }
     // Decodes back to the right pixels: the red half of the source is now on top.
-    const top = await jsquash.decode(
+    const top = await jsquash(root).decode(
       'jpeg',
       readFileSync(join(client, source.files?.jpeg?.['30'] ?? '')),
     )
@@ -90,7 +90,7 @@ describe('image pipeline', () => {
     await pipeline.write(client)
     pipeline.close()
     const png = readFileSync(join(client, table['/photos/alpha.png']?.files?.png?.['24'] ?? ''))
-    const decoded = await jsquash.decode('png', png)
+    const decoded = await jsquash(root).decode('png', png)
     expect(decoded.data[3]).toBe(128)
     expect(readFileSync(join(client, table['/photos/logo.svg']?.src ?? ''), 'utf8')).toContain(
       '<svg',

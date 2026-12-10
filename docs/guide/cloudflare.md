@@ -11,12 +11,20 @@ Fyrqo deploys to Cloudflare Workers (with static assets) on either runtime. You 
 
 ## Setup
 
+The adapter is part of `fyrqo` (`fyrqo/adapters/cloudflare`). Wrangler and the Workers types are Cloudflare's tools, so they are your app's dev dependencies, not Fyrqo's:
+
+```bash
+bun add -d wrangler @cloudflare/workers-types
+```
+
+The build works without them; `fyrqo sync` needs them to type your bindings and `fyrqo dev` to run them locally, and both print this command when they are missing. A new app gets them from the starter, and `fyrqo add cloudflare` runs the same command for an existing one:
+
 ```bash
 bun create fyrqo my-app --adapter cloudflare   # a new app
 fyrqo add cloudflare                           # an existing one
 ```
 
-`fyrqo add cloudflare` installs `wrangler` and `@cloudflare/workers-types` as dev dependencies (the adapter itself, `fyrqo/adapters/cloudflare`, is part of `fyrqo`), writes a `wrangler.jsonc` if the app has no Wrangler config, and sets the adapter in `fyrqo.config.ts`:
+Besides installing the two packages, `fyrqo add cloudflare` writes a `wrangler.jsonc` if the app has no Wrangler config, and sets the adapter in `fyrqo.config.ts`:
 
 ```ts title="fyrqo.config.ts"
 import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'

@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { CLOUDFLARE_CONFIG_FILES, SRC_DIR, WORKER_ENTRY } from '#config/defaults'
+import { installCommand, installDocs } from '#config/packages'
 import { findConfigFile, readAppConfig, rebasePaths } from './config.ts'
 import {
   DEV_SCHEDULED_PATH,
@@ -94,7 +95,7 @@ export async function startDevPlatform(
   if (!wrangler) {
     if (!warned)
       ctx.log(
-        'cloudflare: wrangler is not installed, so dev has no bindings (platform.env): bun add -d wrangler @cloudflare/workers-types',
+        `cloudflare: wrangler is not installed, so dev has no bindings (platform.env): \`${installCommand('cloudflare')}\` (${installDocs('cloudflare')})`,
       )
     warned = true
     return none([file, workerFile])

@@ -10,7 +10,12 @@ export const AREAS = {
   'api-docs': {},
   cli: {},
   compiler: { rust: 'rust/index.ts' },
-  config: { defaults: 'defaults.ts', 'deps-map.json': 'deps-map.json', headers: 'headers.ts' },
+  config: {
+    defaults: 'defaults.ts',
+    'deps-map.json': 'deps-map.json',
+    headers: 'headers.ts',
+    packages: 'packages.ts',
+  },
   core: { 'jsx-runtime': 'jsx-runtime.ts', 'jsx-dev-runtime': 'jsx-runtime.ts' },
   data: {},
   dom: { loader: 'loader.ts', router: 'router.ts', navigation: 'navigation.ts', morph: 'morph.ts' },

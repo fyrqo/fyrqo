@@ -10,6 +10,19 @@ order: 6
 Two options in `fyrqo.config.ts`: `icon` makes every icon an app needs from one image, and `pwa` makes the app
 installable and able to open offline.
 
+## Install
+
+An SVG icon is drawn with resvg (WebAssembly), a dev dependency of your app, not of Fyrqo. Install it once (or run
+`fyrqo add icons`, which runs the same command):
+
+```bash
+bun add -d @resvg/resvg-wasm
+```
+
+Without it, a build with an SVG `icon` stops with this command. A PNG icon and `pwa` need nothing installed.
+
+## Usage
+
 ```ts
 // fyrqo.config.ts
 import { defineConfig } from 'fyrqo/config'

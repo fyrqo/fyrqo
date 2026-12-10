@@ -19,7 +19,7 @@ fyrqo <command> [options]
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
 | `fyrqo migrate typed-routes` | Rewrites `PageProps<T>`, `LayoutProps` and `RequestContext` in route files to their route ids (`PageProps<'/blog/[slug]'>`). Review the diff; the generic forms keep working |
 | `fyrqo migrate one-package` | Moves an app from the `@fyrqo/*` packages to `fyrqo` alone (0.7): rewrites imports such as `@fyrqo/adapter-node` to `fyrqo/adapters/node` in code and tsconfig, removes `@fyrqo/*` from package.json and depends on `fyrqo`. Then run your install. An import with no public path now is reported, not changed |
-| `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add cloudflare` sets the app up for [Cloudflare](/docs/cloudflare); `fyrqo add og` installs what [link preview images](/docs/head-seo#link-preview-images) are drawn with |
+| `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
 | `fyrqo tauri init` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
 | Option | |
@@ -32,6 +32,24 @@ fyrqo <command> [options]
 | `--cf-env <name>` | Cloudflare: the Wrangler environment to build, sync or dev for (env `CLOUDFLARE_ENV`) |
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |
+
+## Feature packages
+
+Some features use another project's tool: image codecs, an SVG renderer, a layout engine, Wrangler, Tauri. Those
+packages are your app's dev dependencies, never Fyrqo's (not even optional ones), so an app installs only what it
+uses. A build that needs one that is missing stops with the command to run. `fyrqo add <feature>` runs the same
+command, with no versions: your package manager picks the latest and your lockfile keeps it.
+
+| Feature | Install | `fyrqo add` |
+| --- | --- | --- |
+| [`<Image>`](/docs/images#install) | `bun add -d @jsquash/avif @jsquash/jpeg @jsquash/oxipng @jsquash/png @jsquash/resize @jsquash/webp` | `fyrqo add images` |
+| [App icons from an SVG](/docs/pwa#install) | `bun add -d @resvg/resvg-wasm` | `fyrqo add icons` |
+| [Link preview images](/docs/head-seo#link-preview-images) | `bun add -d satori @resvg/resvg-wasm @fontsource/inter` | `fyrqo add og` |
+| [Cloudflare](/docs/cloudflare#setup) | `bun add -d wrangler @cloudflare/workers-types` | `fyrqo add cloudflare` |
+| [`fyrqo/tauri/client`](/docs/apps#install) | `bun add -d @tauri-apps/api` | `fyrqo add tauri` |
+
+Upgrading from 0.7: `fyrqo` 0.8 no longer installs the image codecs and resvg, and lists no optional peers. An app
+that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or Tauri runs the matching command once.
 
 ## Ports
 

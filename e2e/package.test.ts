@@ -4,9 +4,23 @@
  * that doesn't allow `.ts` import paths (so only the published declarations can satisfy it).
  */
 import { afterAll, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import {
+  FEATURE_PACKAGES,
+  type Feature,
+  installCommand,
+  installDocs,
+} from '../packages/fyrqo/src/config/packages.ts'
 
 const root = join(import.meta.dir, '..')
 const work = mkdtempSync(join(tmpdir(), 'fyrqo-pack-'))
@@ -115,4 +129,76 @@ test('the packed Cloudflare adapter builds the app without wrangler installed', 
   const wrangler = JSON.parse(readFileSync(join(out, 'wrangler.json'), 'utf8'))
   expect(wrangler.main).toBe('worker/index.js')
   expect(existsSync(join(app, '.wrangler', 'deploy', 'config.json'))).toBe(true)
+})
+
+test("a feature whose packages the app hasn't installed fails with their install command; installed, it builds", () => {
+  // fyrqo lists none of them, not even as optional peers (RFC 0013): this app has none.
+  const app = join(work, 'app')
+  const src = join(app, 'src')
+  const fixtures = join(root, 'packages', 'fyrqo', 'test', 'cli', 'fixtures', 'images')
+  const setConfig = (options: string) =>
+    writeFileSync(
+      join(app, 'fyrqo.config.ts'),
+      `import { defineConfig } from 'fyrqo/config'\n\nexport default defineConfig({ ${options} })\n`,
+    )
+  const page = (route: string, code: string) => {
+    mkdirSync(join(src, 'routes', route), { recursive: true })
+    writeFileSync(join(src, 'routes', route, '+page.tsx'), code)
+  }
+  const failsWith = (feature: Feature) => {
+    const build = run(['bun', 'run', 'build'], app)
+    expect(build.code).not.toBe(0)
+    expect(build.out).toContain(FEATURE_PACKAGES[feature].feature)
+    expect(build.out).toContain(`\`${installCommand(feature)}\` (${installDocs(feature)})`)
+  }
+  const photo = `import { Image } from 'fyrqo/image'
+import photo from '../../photo.jpg'
+
+export const prerender = true
+
+export default function Photo() {
+  return <Image src={photo} alt="A photo" />
+}
+`
+  const counter = join(src, 'components', 'Counter.tsx')
+  const island = readFileSync(counter, 'utf8')
+  const tauri = `import { installTauri } from 'fyrqo/tauri/client'\n${island.replace(
+    'const count = signal(0)',
+    'installTauri()\n  const count = signal(0)',
+  )}`
+
+  // <Image> with a JPEG.
+  copyFileSync(join(fixtures, 'photo.jpg'), join(src, 'photo.jpg'))
+  page('photo', photo)
+  setConfig('')
+  failsWith('images')
+  rmSync(join(src, 'routes', 'photo'), { recursive: true })
+  // An SVG icon.
+  setConfig("icon: 'public/favicon.svg'")
+  failsWith('icons')
+  // Link preview images, on a prerendered page.
+  page('card', 'export const prerender = true\n\nexport default () => <h1>Card</h1>\n')
+  setConfig("og: { site: 'https://example.com', name: 'Example' }")
+  failsWith('og')
+  // The Tauri client in an island.
+  setConfig('')
+  writeFileSync(counter, tauri)
+  failsWith('tauri')
+
+  // The commands the errors give.
+  for (const feature of ['images', 'icons', 'og', 'tauri'] as const) {
+    const install = run(installCommand(feature).split(' '), app)
+    expect(install.code, install.out).toBe(0)
+  }
+  page('photo', photo)
+  setConfig("icon: 'public/favicon.svg', og: { site: 'https://example.com', name: 'Example' }")
+  const build = run(['bun', 'run', 'build'], app)
+  expect(build.code, build.out).toBe(0)
+  const built = [...new Bun.Glob('dist/**/*').scanSync({ cwd: app, dot: true })]
+  for (const file of [
+    /_fyrqo\/img\/photo\.\w+\.\d+\.avif$/,
+    /icons\/apple-touch-icon\.png$/,
+    /og\/card\.png$/,
+  ])
+    expect(built.some((f) => file.test(f))).toBe(true)
 })

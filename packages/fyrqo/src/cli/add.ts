@@ -1,15 +1,22 @@
 /**
  * `fyrqo add <name>`: an npm package into package.json, or `crate:<name>` into the app's
  * Rust crate (created on first use). In a portable app, a server npm package with a known
- * Rust equivalent gets a hint for a `runtime({ ts, rust })` pair. `fyrqo add cloudflare`
- * sets the app up for Cloudflare Workers; `fyrqo add og` installs the packages link preview images need.
+ * Rust equivalent gets a hint for a `runtime({ ts, rust })` pair. `fyrqo add <feature>` (images, icons, og,
+ * cloudflare, tauri) runs the install command the docs give for that feature's packages, which fyrqo never
+ * installs itself (RFC 0013); `fyrqo add cloudflare` also sets the app up for Cloudflare Workers.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
 import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults'
 import depsMap from '#config/deps-map.json' with { type: 'json' }
+import {
+  FEATURE_PACKAGES,
+  type Feature,
+  installCommand,
+  installDocs,
+  isFeature,
+} from '#config/packages'
 import type { ResolvedConfig } from './config.ts'
-import { OG_PACKAGES, ogPeerRanges } from './og.ts'
 
 export interface DepEquivalent {
   crate?: string
@@ -137,27 +144,24 @@ export function setupCloudflare(root: string): string[] {
   return notes
 }
 
-async function addCloudflare(root: string): Promise<void> {
-  // The adapter is part of fyrqo (`fyrqo/adapters/cloudflare`); wrangler and the types are its optional peers.
-  await run(['bun', 'add', '-d', 'wrangler@^4', '@cloudflare/workers-types@^5'], root)
-  for (const note of setupCloudflare(root)) console.log(`  ${note}`)
-  console.log(`
-  Next: \`fyrqo sync\` types ctx.platform.env from wrangler.jsonc, \`fyrqo dev\` runs the bindings
-  locally, and \`fyrqo build && wrangler deploy\` ships it. https://www.fyrqo.com/docs/cloudflare
-`)
+/** What to do after installing a feature's packages. */
+const NEXT: Record<Feature, string> = {
+  images:
+    'import an image (`import hero from \'./hero.jpg\'`) and render it with `<Image src={hero} alt="…" />`.',
+  icons: "set `icon: 'src/icon.svg'` in fyrqo.config.ts; `fyrqo build` draws every icon from it.",
+  og: "set `og: { site: 'https://…', name: '…' }` in fyrqo.config.ts; `fyrqo build` draws a preview image for every prerendered page.",
+  cloudflare:
+    '`fyrqo sync` types ctx.platform.env from wrangler.jsonc, `fyrqo dev` runs the bindings locally, and `fyrqo build && wrangler deploy` ships it.',
+  tauri:
+    "call `installTauri()` from 'fyrqo/tauri/client' in client code; `fyrqo tauri init` scaffolds src-tauri.",
 }
 
-async function addOg(root: string): Promise<void> {
-  // Link preview images are part of fyrqo; satori (layout) and Inter (the default font) are its optional peers.
-  const ranges = await ogPeerRanges()
-  await run(
-    ['bun', 'add', '-d', ...OG_PACKAGES.map((n) => (ranges[n] ? `${n}@${ranges[n]}` : n))],
-    root,
-  )
-  console.log(`
-  Next: set \`og: { site: 'https://…', name: '…' }\` in fyrqo.config.ts; \`fyrqo build\` draws a preview image
-  for every prerendered page. https://www.fyrqo.com/docs/head-seo#link-preview-images
-`)
+/** Installs a feature's packages with the command its docs give (no versions: the app's package manager picks). */
+async function addFeature(feature: Feature, root: string): Promise<void> {
+  console.log(`  ${installCommand(feature)}`)
+  await run(['bun', 'add', '-d', ...FEATURE_PACKAGES[feature].packages], root)
+  if (feature === 'cloudflare') for (const note of setupCloudflare(root)) console.log(`  ${note}`)
+  console.log(`\n  Next: ${NEXT[feature]} ${installDocs(feature)}\n`)
 }
 
 async function run(cmd: string[], cwd: string): Promise<void> {
@@ -172,11 +176,12 @@ export async function add(
   options: { dev: boolean; cargo: string; fyrqoDep: string },
 ): Promise<void> {
   if (names.length === 0)
-    throw new Error('Usage: fyrqo add <npm-package | crate:name[@version] | cloudflare | og>...')
-  if (names.includes('cloudflare')) await addCloudflare(config.root)
-  if (names.includes('og')) await addOg(config.root)
+    throw new Error(
+      `Usage: fyrqo add <npm-package | crate:name[@version] | ${Object.keys(FEATURE_PACKAGES).join(' | ')}>...`,
+    )
+  for (const name of names) if (isFeature(name)) await addFeature(name, config.root)
   const crates = names.filter((n) => n.startsWith('crate:')).map((n) => n.slice('crate:'.length))
-  const npm = names.filter((n) => !n.startsWith('crate:') && n !== 'cloudflare' && n !== 'og')
+  const npm = names.filter((n) => !n.startsWith('crate:') && !isFeature(n))
   if (crates.length > 0) {
     const toml = ensureCrate(config, options.fyrqoDep)
     await run([options.cargo, 'add', '--manifest-path', toml, ...crates], config.root)

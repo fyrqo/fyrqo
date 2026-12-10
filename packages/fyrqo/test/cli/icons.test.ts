@@ -36,7 +36,7 @@ test('web icons from an SVG: favicon, Apple touch, manifest (any and maskable), 
   const { root, client, cache } = project()
   const icon = resolveIcon({ src: 'icon.svg', background: '#000000' }, root)
   if (!icon) throw new Error('no icon')
-  const out = await webIcons(icon, client, cache)
+  const out = await webIcons(icon, client, cache, root)
   expect(out.head).toBe(
     '<link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="icon" href="/icons/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">',
   )
@@ -60,10 +60,10 @@ test('web icons from an SVG: favicon, Apple touch, manifest (any and maskable), 
   // A second build reuses the cached set; a new source replaces it.
   expect(readdirSync(cache)).toHaveLength(1)
   const first = readdirSync(cache)[0]
-  await webIcons(icon, client, cache)
+  await webIcons(icon, client, cache, root)
   expect(readdirSync(cache)).toEqual([first ?? ''])
   writeFileSync(join(root, 'icon.svg'), SVG.replace('#ff5a1f', '#00ff00'))
-  await webIcons(icon, client, cache)
+  await webIcons(icon, client, cache, root)
   expect(readdirSync(cache)).toHaveLength(1)
   expect(readdirSync(cache)[0]).not.toBe(first)
   expect(pixel(join(client, 'icons/icon-192.png'), 96, 96)).toEqual([0, 255, 0, 255])
@@ -80,8 +80,8 @@ test('a PNG source must be large enough; other files are refused', async () => {
   const small = resolveIcon('small.png', root)
   const gif = resolveIcon('icon.gif', root)
   if (!small || !gif) throw new Error('no icon')
-  expect(webIcons(small, client, cache)).rejects.toThrow('at least 512×512')
-  expect(webIcons(gif, client, cache)).rejects.toThrow('.svg or a .png')
+  expect(webIcons(small, client, cache, root)).rejects.toThrow('at least 512×512')
+  expect(webIcons(gif, client, cache, root)).rejects.toThrow('.svg or a .png')
   rmSync(root, { recursive: true })
 })
 

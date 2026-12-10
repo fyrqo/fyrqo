@@ -21,11 +21,22 @@
       "dependencies": {
         "fyrqo": "workspace:*",
       },
+      "devDependencies": {
+        "@resvg/resvg-wasm": "^2.6.2",
+      },
     },
     "examples/blog": {
       "name": "example-blog",
       "dependencies": {
         "fyrqo": "workspace:*",
+      },
+      "devDependencies": {
+        "@jsquash/avif": "^2.1.1",
+        "@jsquash/jpeg": "^1.6.0",
+        "@jsquash/oxipng": "^2.3.0",
+        "@jsquash/png": "^3.1.1",
+        "@jsquash/resize": "^2.1.1",
+        "@jsquash/webp": "^1.5.0",
       },
     },
     "examples/cloudflare": {
@@ -60,6 +71,11 @@
         "fyrqo": "./bin/fyrqo.ts",
       },
       "dependencies": {
+        "oxc-parser": "^0.162.0",
+      },
+      "devDependencies": {
+        "@fontsource/inter": "^5.3.1",
+        "@happy-dom/global-registrator": "^21.0.4",
         "@jsquash/avif": "^2.1.1",
         "@jsquash/jpeg": "^1.6.0",
         "@jsquash/oxipng": "^2.3.0",
@@ -67,29 +83,10 @@
         "@jsquash/resize": "^2.1.1",
         "@jsquash/webp": "^1.5.0",
         "@resvg/resvg-wasm": "^2.6.2",
-        "oxc-parser": "^0.162.0",
-      },
-      "devDependencies": {
-        "@fontsource/inter": "^5.3.1",
-        "@happy-dom/global-registrator": "^21.0.4",
         "@tauri-apps/api": "^2.13.0",
         "fake-indexeddb": "^6.0.0",
         "satori": "^0.64.3",
       },
-      "peerDependencies": {
-        "@cloudflare/workers-types": "^5",
-        "@fontsource/inter": "^5.3.1",
-        "@tauri-apps/api": "^2.12.0",
-        "satori": "^0.64.3",
-        "wrangler": "^4",
-      },
-      "optionalPeers": [
-        "@cloudflare/workers-types",
-        "@fontsource/inter",
-        "@tauri-apps/api",
-        "satori",
-        "wrangler",
-      ],
     },
     "packages/targets/extension": {
       "name": "@fyrqo/target-extension",

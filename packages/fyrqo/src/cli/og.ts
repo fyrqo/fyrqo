@@ -8,11 +8,12 @@
  */
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH } from '#config/defaults'
+import { missingPackages } from '#config/packages'
 import { fileFor } from '#router'
 import { loadResvg } from './icons.ts'
+import { requirePackages, resolveFrom } from './packages.ts'
 import { areaSpecifier } from './resolve.ts'
 
 /** What a card is drawn from: the page's own head, plus the site. */
@@ -285,50 +286,35 @@ const DEFAULT_FONTS: OgFont[] = [
   { path: '@fontsource/inter/files/inter-latin-700-normal.woff', name: 'Inter', weight: 700 },
 ]
 
-/** og's packages: optional peers of fyrqo, installed by `fyrqo add og` (RFC 0013). */
-export const OG_PACKAGES = ['satori', '@fontsource/inter'] as const
+/** satori's `satori(element, options)`: the part of it Fyrqo uses (the app installs satori). */
+type Satori = (
+  element: Node,
+  options: { width: number; height: number; fonts: ReturnType<typeof loadFonts> },
+) => Promise<string>
 
-/** fyrqo's own ranges for og's packages (its `peerDependencies`), so installs match what this fyrqo supports. */
-export async function ogPeerRanges(): Promise<Record<string, string>> {
-  const pkg: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
-  const peers: unknown =
-    typeof pkg === 'object' && pkg !== null ? Reflect.get(pkg, 'peerDependencies') : undefined
-  const ranges: Record<string, string> = {}
-  for (const name of OG_PACKAGES) {
-    const range: unknown =
-      typeof peers === 'object' && peers !== null ? Reflect.get(peers, name) : undefined
-    if (typeof range === 'string') ranges[name] = range
-  }
-  return ranges
+const isSatori = (fn: unknown): fn is Satori => typeof fn === 'function'
+
+/** satori, from the app at `root`. */
+async function loadSatori(root: string): Promise<Satori> {
+  const entry = resolveFrom(root, 'satori')
+  if (!entry) throw new Error(missingPackages('og', ['satori']))
+  const mod: unknown = await import(entry)
+  const satori: unknown =
+    typeof mod === 'object' && mod !== null ? Reflect.get(mod, 'default') : mod
+  if (!isSatori(satori)) throw new Error(`${entry} does not export satori()`)
+  return satori
 }
 
-/** Resolves a package path from the app, then from fyrqo (where a package manager may link peers). */
-function resolveFrom(root: string, specifier: string): string | undefined {
-  for (const from of [join(root, 'package.json'), import.meta.url]) {
-    try {
-      return createRequire(from).resolve(specifier)
-    } catch {
-      // Not installed there: try the next place.
-    }
-  }
-  return undefined
-}
-
-/** Throws the install command when one of og's packages is missing, instead of a bare module error later. */
+/**
+ * Throws the install command when one of og's packages is missing, instead of a bare module error later. The
+ * default fonts come from `@fontsource/inter`; fonts of the app's own need no package.
+ */
 export function checkOgPackages(root: string, fonts: readonly OgFont[]): void {
-  const needed = [
+  requirePackages(root, 'og', [
     'satori',
+    '@resvg/resvg-wasm',
     ...fonts.filter((f) => f.path.startsWith('@fontsource/inter/')).map((f) => f.path),
-  ]
-  const missing = OG_PACKAGES.filter((name) =>
-    needed.some(
-      (spec) => (spec === name || spec.startsWith(`${name}/`)) && !resolveFrom(root, spec),
-    ),
-  )
-  if (missing.length)
-    throw new Error(
-      `og: link preview images need ${missing.join(' and ')}, which fyrqo does not install by default (RFC 0013). Run \`fyrqo add og\`.`,
-    )
+  ])
 }
 
 function loadFonts(root: string, fonts: OgFont[]) {
@@ -400,7 +386,7 @@ export async function generatePreviews(opts: {
     .update(JSON.stringify({ o, width, height }))
     .update(Buffer.concat(fonts.map((f) => f.data)))
     .digest('hex')
-  const [{ default: satori }, resvg] = await Promise.all([import('satori'), loadResvg()])
+  const [satori, resvg] = await Promise.all([loadSatori(root), loadResvg(root, 'og')])
   let drawn = 0
   let pages = 0
   let warned = false
@@ -429,11 +415,7 @@ export async function generatePreviews(opts: {
     const cached = join(cacheDir, `${key}.png`)
     if (!existsSync(cached)) {
       const markup = String(render(card))
-      const svg = await satori(toNodes(markup) as Parameters<typeof satori>[0], {
-        width,
-        height,
-        fonts,
-      })
+      const svg = await satori(toNodes(markup), { width, height, fonts })
       const png = new resvg.Resvg(svg, { fitTo: { mode: 'original' } }).render().asPng()
       writeFileSync(cached, png)
       drawn++

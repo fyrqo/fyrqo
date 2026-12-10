@@ -3,6 +3,8 @@ import type { DecodeFormat, EncodeFormat, EncodeSettings } from './codecs.ts'
 
 /** One source, decoded once, written at several widths and formats. */
 export interface EncodeTask {
+  /** The app's root: the worker loads the codecs from there. */
+  root: string
   file: string
   decode: DecodeFormat
   orientation: number

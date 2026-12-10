@@ -51,7 +51,8 @@ split into areas, `packages/fyrqo/src/<area>/`, with their tests in `packages/fy
 another only through `#<area>` or one of that area's entries (`#dom/loader`, `#serve/bun`): the package's `imports`
 map, generated from `scripts/areas.ts` by `bun run gen`. It never imports another area's files or leaves its folder
 with `../`; `scripts/areas.test.ts` checks this, and `scripts/deps.test.ts` that every third-party import is a
-dependency (or an optional peer) of `fyrqo`. The compiler and the build emit imports of `@fyrqo/<area>`
+dependency of `fyrqo` (only `oxc-parser`) or a package of a feature that the app installs and the build resolves from
+the app (`src/config/packages.ts`, RFC 0013). The compiler and the build emit imports of `@fyrqo/<area>`
 (`@fyrqo/dom`, `@fyrqo/server/runtime`), the names the areas had as packages; the build resolves them to the areas.
 
 | Area | Knows about | Must not depend on |

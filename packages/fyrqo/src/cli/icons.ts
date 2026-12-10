@@ -13,7 +13,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import {
   APPLE_TOUCH_ICON_SIZE,
@@ -28,6 +27,8 @@ import {
   TAURI_ICO_SIZES,
   TAURI_ICON_SIZES,
 } from '#config/defaults'
+import { missingPackages } from '#config/packages'
+import { resolveFrom } from './packages.ts'
 import {
   compose,
   decodePng,
@@ -79,27 +80,51 @@ export function resolveIcon(
 
 type Draw = (box: number) => Promise<Image>
 
-let resvg: Promise<typeof import('@resvg/resvg-wasm')> | undefined
+/** The part of resvg (`@resvg/resvg-wasm`, installed by the app) that Fyrqo uses. */
+export interface Resvg {
+  initWasm(wasm: Uint8Array): Promise<void>
+  Resvg: new (
+    svg: string,
+    options?: { fitTo: { mode: 'original' } | { mode: 'width' | 'height'; value: number } },
+  ) => {
+    readonly width: number
+    readonly height: number
+    render(): { asPng(): Uint8Array }
+    free(): void
+  }
+}
 
-/** resvg, compiled once per process (also used by the preview images, `og.ts`). */
-export function loadResvg(): Promise<typeof import('@resvg/resvg-wasm')> {
+const isResvg = (mod: unknown): mod is Resvg =>
+  typeof mod === 'object' &&
+  mod !== null &&
+  typeof Reflect.get(mod, 'initWasm') === 'function' &&
+  typeof Reflect.get(mod, 'Resvg') === 'function'
+
+let resvg: Promise<Resvg> | undefined
+
+/**
+ * resvg from the app at `root`, compiled once per process (also used by the preview images, `og.ts`). Throws the
+ * install command of `feature` when it is not installed.
+ */
+export async function loadResvg(root: string, feature: 'icons' | 'og'): Promise<Resvg> {
+  const entry = resolveFrom(root, '@resvg/resvg-wasm')
+  const wasm = resolveFrom(root, '@resvg/resvg-wasm/index_bg.wasm')
+  if (!entry || !wasm) throw new Error(missingPackages(feature, ['@resvg/resvg-wasm']))
   resvg ??= (async () => {
-    const mod = await import('@resvg/resvg-wasm')
-    const wasm = readFileSync(
-      createRequire(import.meta.url).resolve('@resvg/resvg-wasm/index_bg.wasm'),
-    )
-    await mod.initWasm(wasm)
+    const mod: unknown = await import(entry)
+    if (!isResvg(mod)) throw new Error(`${entry} is not resvg's module`)
+    await mod.initWasm(readFileSync(wasm))
     return mod
   })()
   return resvg
 }
 
 /** A function that draws the source to fit inside a `box × box` square, keeping its proportions. */
-async function source(icon: ResolvedIcon): Promise<Draw> {
+async function source(icon: ResolvedIcon, root: string): Promise<Draw> {
   if (!existsSync(icon.src)) throw new Error(`icon: ${icon.src} not found`)
   const ext = extname(icon.src).toLowerCase()
   if (ext === '.svg') {
-    const { Resvg } = await loadResvg()
+    const { Resvg } = await loadResvg(root, 'icons')
     const svg = readFileSync(icon.src, 'utf8')
     const natural = new Resvg(svg)
     const { width, height } = natural
@@ -142,8 +167,8 @@ async function square(
 const prefix = ICONS_PREFIX.replace(/^\/|\/$/g, '')
 
 /** The web icons by their path under the client dir. */
-async function webFiles(icon: ResolvedIcon): Promise<Record<string, Uint8Array>> {
-  const draw = await source(icon)
+async function webFiles(icon: ResolvedIcon, root: string): Promise<Record<string, Uint8Array>> {
+  const draw = await source(icon, root)
   const files: Record<string, Uint8Array> = {}
   const favicons = await Promise.all(
     FAVICON_SIZES.map(async (size) => ({ size, png: await square(draw, size, 0, 'transparent') })),
@@ -179,12 +204,13 @@ export interface WebIcons {
 
 /**
  * Writes the web icons into `clientDir` (made once per source and settings, kept in `cacheDir`),
- * and returns the tags and manifest entries for them.
+ * and returns the tags and manifest entries for them. An SVG is drawn with resvg, from the app at `root`.
  */
 export async function webIcons(
   icon: ResolvedIcon,
   clientDir: string,
   cacheDir: string,
+  root: string,
 ): Promise<WebIcons> {
   const key = Bun.hash(
     JSON.stringify([icon, FAVICON_SIZES, APPLE_TOUCH_ICON_SIZE, PWA_ICON_SIZES, ICONS_PREFIX]) +
@@ -193,7 +219,7 @@ export async function webIcons(
   const cached = join(cacheDir, key)
   if (!existsSync(cached)) {
     const temp = `${cached}.${process.pid}.tmp`
-    for (const [path, bytes] of Object.entries(await webFiles(icon))) {
+    for (const [path, bytes] of Object.entries(await webFiles(icon, root))) {
       mkdirSync(dirname(join(temp, path)), { recursive: true })
       writeFileSync(join(temp, path), bytes)
     }
@@ -253,7 +279,7 @@ export async function tauriIcons(
   tauriDir: string,
   root: string,
 ): Promise<string[]> {
-  const draw = await source(icon)
+  const draw = await source(icon, root)
   const written: string[] = []
   const write = (file: string, bytes: Uint8Array): void => {
     mkdirSync(dirname(file), { recursive: true })

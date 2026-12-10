@@ -6,7 +6,6 @@ import {
   checkOgPackages,
   generatePreviews,
   imageFile,
-  ogPeerRanges,
   previewTags,
   readHead,
   splitTitle,
@@ -133,9 +132,8 @@ describe('og', () => {
   }, 60_000)
 })
 
-test("og's packages are optional peers, and a missing one names the install command", async () => {
-  expect(Object.keys(await ogPeerRanges()).sort()).toEqual(['@fontsource/inter', 'satori'])
-  const root = mkdtempSync(join(tmpdir(), 'fyrqo-og-peers-'))
+test("a missing og package fails with the command that installs og's packages", () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-og-packages-'))
   // Installed here (fyrqo's dev dependencies): nothing to say.
   expect(() =>
     checkOgPackages(root, [
@@ -144,7 +142,9 @@ test("og's packages are optional peers, and a missing one names the install comm
   ).not.toThrow()
   expect(() =>
     checkOgPackages(root, [{ path: '@fontsource/inter/files/missing.woff', name: 'Inter' }]),
-  ).toThrow('Run `fyrqo add og`')
+  ).toThrow(
+    'Drawing link preview images (`og`) needs satori, resvg and the Inter font, which the app installs itself: `bun add -d satori @resvg/resvg-wasm @fontsource/inter` (https://www.fyrqo.com/docs/head-seo#link-preview-images). Not installed: @fontsource/inter.',
+  )
   // A font of the app's own is not one of og's packages.
   expect(() => checkOgPackages(root, [{ path: 'static/brand.woff', name: 'Brand' }])).not.toThrow()
 })

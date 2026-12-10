@@ -45,7 +45,7 @@ test('a config but no wrangler installed: one line saying so, and no bindings', 
   expect(handle?.platform).toEqual({})
   expect(handle?.files).toEqual([join(root, 'wrangler.jsonc'), join(root, 'src', 'worker.ts')])
   expect(logs).toEqual([
-    'cloudflare: wrangler is not installed, so dev has no bindings (platform.env): bun add -d wrangler @cloudflare/workers-types',
+    'cloudflare: wrangler is not installed, so dev has no bindings (platform.env): `bun add -d wrangler @cloudflare/workers-types` (https://www.fyrqo.com/docs/cloudflare#setup)',
   ])
 })
 
