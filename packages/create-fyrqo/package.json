@@ -1,6 +1,6 @@
 {
   "name": "create-fyrqo",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Scaffold a new Fyrqo app: bun create fyrqo / npm create fyrqo",
   "keywords": [
     "fyrqo",
