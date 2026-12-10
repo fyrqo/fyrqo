@@ -21,6 +21,19 @@ test('dates are UTC and deterministic', () => {
   expect(date('garbage')).toBe('Invalid Date')
 })
 
+test('date: brackets keep text up to the first `]`; an unclosed `[` is kept, in linear time', () => {
+  const t = '2026-12-08'
+  expect(date(t, '[a[b] D')).toBe('a[b 8')
+  expect(date(t, '[[] [] [D]D')).toBe('[  D8')
+  expect(date(t, '[D] [unclosed D')).toBe('D [unclosed 8')
+  expect(date(t, 'D] [YYYY')).toBe('8] [2026')
+  expect(date(t, 'MMMMMMDDDddd')).toBe('December12088Tue')
+  // Was quadratic: the bracket regex rescanned to the end from every `[` (seconds on this).
+  const start = performance.now()
+  expect(date(t, '['.repeat(100_000))).toBe('['.repeat(100_000))
+  expect(performance.now() - start).toBeLessThan(250)
+})
+
 test('bytes', () => {
   expect(bytes(1536)).toBe('1.5 KB')
   expect(bytes(10 * 1024 * 1024)).toBe('10 MB')

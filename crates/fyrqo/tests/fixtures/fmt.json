@@ -256,6 +256,22 @@
   {
     "call": "date",
     "args": [
+      "2026-12-08",
+      "[a[b] D [[] [D]D"
+    ],
+    "out": "a[b 8 [ D8"
+  },
+  {
+    "call": "date",
+    "args": [
+      "2026-12-08",
+      "D] [unclosed YYYY [x"
+    ],
+    "out": "8] [unclosed 2026 [x"
+  },
+  {
+    "call": "date",
+    "args": [
       "nope"
     ],
     "out": "Invalid Date"

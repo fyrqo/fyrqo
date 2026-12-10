@@ -85,24 +85,38 @@ export function date(value: number | string, pattern = 'YYYY-MM-DD'): string {
   if (!Number.isFinite(t)) return 'Invalid Date'
   const d = new Date(t)
   const two = (n: number): string => String(n).padStart(2, '0')
-  const tokens: Record<string, () => string> = {
-    YYYY: () => String(d.getUTCFullYear()).padStart(4, '0'),
-    MMMM: () => MONTHS_LONG[d.getUTCMonth()] as string,
-    MMM: () => MONTHS[d.getUTCMonth()] as string,
-    MM: () => two(d.getUTCMonth() + 1),
-    M: () => String(d.getUTCMonth() + 1),
-    DD: () => two(d.getUTCDate()),
-    D: () => String(d.getUTCDate()),
-    ddd: () => DAYS[d.getUTCDay()] as string,
-    HH: () => two(d.getUTCHours()),
-    mm: () => two(d.getUTCMinutes()),
-    ss: () => two(d.getUTCSeconds()),
+  // Tried in this order at each position, as Rust's `fmt::date` does.
+  const tokens: [string, () => string][] = [
+    ['YYYY', () => String(d.getUTCFullYear()).padStart(4, '0')],
+    ['MMMM', () => MONTHS_LONG[d.getUTCMonth()] as string],
+    ['MMM', () => MONTHS[d.getUTCMonth()] as string],
+    ['MM', () => two(d.getUTCMonth() + 1)],
+    ['M', () => String(d.getUTCMonth() + 1)],
+    ['DD', () => two(d.getUTCDate())],
+    ['D', () => String(d.getUTCDate())],
+    ['ddd', () => DAYS[d.getUTCDay()] as string],
+    ['HH', () => two(d.getUTCHours())],
+    ['mm', () => two(d.getUTCMinutes())],
+    ['ss', () => two(d.getUTCSeconds())],
+  ]
+  // A scan, not `/\[([^\]]*)]|YYYY|…/g`: that regex rescans to the end from every `[` of an unclosed run (quadratic).
+  // A `[` opens literal text only before the last `]`, so each `]` search succeeds and the scan stays linear.
+  const lastClose = pattern.lastIndexOf(']')
+  let out = ''
+  for (let i = 0; i < pattern.length; ) {
+    if (pattern[i] === '[' && i < lastClose) {
+      const end = pattern.indexOf(']', i + 1)
+      out += pattern.slice(i + 1, end)
+      i = end + 1
+      continue
+    }
+    const token = tokens.find(([name]) => pattern.startsWith(name, i))
+    if (token) {
+      out += token[1]()
+      i += token[0].length
+    } else out += pattern.charAt(i++)
   }
-  return pattern.replace(
-    /\[([^\]]*)]|YYYY|MMMM|MMM|MM|M|DD|D|ddd|HH|mm|ss/g,
-    (match, text: string | undefined) =>
-      text !== undefined ? text : (tokens[match] as () => string)(),
-  )
+  return out
 }
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB']
