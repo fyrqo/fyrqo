@@ -387,6 +387,7 @@ const FYRQO_SOURCES = new Set([
   '@fyrqo/store',
   // `href` (and the client navigation functions, which fail as not portable).
   'fyrqo/navigation',
+  'fyrqo/router',
   '@fyrqo/router',
 ])
 

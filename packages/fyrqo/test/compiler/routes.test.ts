@@ -18,6 +18,13 @@ export const about = href('/about')`
     }
   })
 
+  test('href from fyrqo/router, the path `fyrqo migrate one-package` writes for @fyrqo/router', () => {
+    for (const from of ['fyrqo/router', '@fyrqo/router']) {
+      const src = `import { href } from '${from}'\nexport const about = href('/about')`
+      expect(ssr(src).code).toContain(`export const about = "/about"`)
+    }
+  })
+
   test('dynamic arguments, missing params and other functions are left alone', () => {
     const src = `import { href as link } from 'fyrqo/navigation'
 import { href } from './mine.ts'
