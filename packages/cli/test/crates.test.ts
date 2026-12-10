@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dispatchRs, findCrates, rustDts, rustToTs, workerClientGuard } from '../src/crates.ts'
+import { scanDataTypes } from '../src/data-types.ts'
 
 function crate(): string {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-'))
@@ -179,4 +180,36 @@ pub fn plain(ctx: &Ctx) -> bool { true }
     'export function count(key: string): Promise<number>',
   )
   rmSync(root, { recursive: true, force: true })
+})
+
+test('#[derive(fyrqo::Data)] types read from source equal the derive (shared fixture)', () => {
+  const fixtures = join(import.meta.dir, '../../../crates/fyrqo/tests/fixtures')
+  const code = readFileSync(join(fixtures, 'data.rs'), 'utf8').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
+  const expected = JSON.parse(readFileSync(join(fixtures, 'data.json'), 'utf8')) as Record<
+    string,
+    { ts: string }
+  >
+  const got = Object.fromEntries(scanDataTypes(code).map((d) => [d.name, d.ts]))
+  expect(got).toEqual(Object.fromEntries(Object.entries(expected).map(([k, v]) => [k, v.ts])))
+})
+
+test('rust.d.ts declares Data types exactly and other crates’ names as unknown', () => {
+  const root = crate()
+  writeFileSync(
+    join(root, 'server', 'src', 'post.rs'),
+    `#[derive(serde::Serialize, fyrqo::Data)]
+#[serde(rename_all = "camelCase")]
+pub struct Post { pub slug: String, pub word_count: u32, pub author: other::Author }
+
+#[fyrqo::export]
+pub fn post() -> Post { todo!() }
+`,
+  )
+  const dts = rustDts(findCrates(root, 'server'))
+  expect(dts).toContain(
+    '  export type Post = { slug: string; wordCount: number; author: Author }\n',
+  )
+  expect(dts).toContain('  type Author = unknown\n')
+  expect(dts).not.toContain('export interface Post')
+  expect(dts).toContain('export function post(): Promise<Post>')
 })

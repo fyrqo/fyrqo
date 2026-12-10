@@ -30,6 +30,7 @@ pub mod response;
 pub mod router;
 pub mod schema;
 pub mod spec;
+pub mod types;
 pub mod url;
 
 pub use app::{App, AppBuilder, Boundary, EndpointModule, Fallback, LayoutModule, Next, PageModule, Route};
@@ -39,7 +40,8 @@ pub use error::{Error, Result, error, not_found, other, redirect};
 #[doc(hidden)]
 pub use fyrqo_macros::bindings as __bindings;
 /// `#[fyrqo::export]`: call this function from TypeScript (see `fyrqo-macros`).
-pub use fyrqo_macros::{export, queue, scheduled};
+/// `#[derive(fyrqo::Data)]`: the exact TypeScript type and JSON Schema of a type.
+pub use fyrqo_macros::{Data, export, queue, routes, scheduled};
 pub use http::{self, Method, StatusCode};
 pub use js::Value;
 pub use options::{AppOptions, ClientManifest};
@@ -47,7 +49,9 @@ pub use platform::{Platform, TestPlatform};
 pub use render::Render;
 pub use response::{html, json, json_status, text};
 #[doc(hidden)]
+pub use serde;
 pub use serde_json;
+pub use types::Data;
 pub use url::Url;
 
 pub type Request = http::Request<Body>;

@@ -1,0 +1,618 @@
+{
+  "Post": {
+    "ts": "{ slug: string; title: string; publishedAt?: string | null; tags: Tag[]; n: number; views?: number }",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "publishedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "number"
+              },
+              "meta": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "pair": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "any": {}
+            },
+            "required": [
+              "name",
+              "weight",
+              "meta",
+              "pair",
+              "any"
+            ]
+          }
+        },
+        "n": {
+          "type": "integer"
+        },
+        "views": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slug",
+        "title",
+        "tags",
+        "n"
+      ]
+    }
+  },
+  "Tag": {
+    "ts": "{ name: string; weight: number; meta: Record<string, number | null>; pair: [string, boolean]; any: unknown }",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "weight": {
+          "type": "number"
+        },
+        "meta": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "pair": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "any": {}
+      },
+      "required": [
+        "name",
+        "weight",
+        "meta",
+        "pair",
+        "any"
+      ]
+    }
+  },
+  "Block": {
+    "ts": "{ kind: \"Text\"; body: string } | { kind: \"Image\"; src: string; alt?: string | null } | { kind: \"Rule\" } | { kind: \"Embed\" } & Tag",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "Text"
+            },
+            "body": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "body"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "Image"
+            },
+            "src": {
+              "type": "string"
+            },
+            "alt": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "src"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "Rule"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "allOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "Embed"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "weight": {
+                  "type": "number"
+                },
+                "meta": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "pair": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ],
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "any": {}
+              },
+              "required": [
+                "name",
+                "weight",
+                "meta",
+                "pair",
+                "any"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "Event": {
+    "ts": "\"started\" | { moved: [number, number] } | { named: string } | { done: { tookMs: number; ok: boolean } }",
+    "schema": {
+      "anyOf": [
+        {
+          "const": "started"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "moved": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "moved"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "named": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "named"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "object",
+              "properties": {
+                "tookMs": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "tookMs",
+                "ok"
+              ]
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "Msg": {
+    "ts": "{ t: \"Ping\" } | { t: \"Text\"; c: string } | { t: \"Move\"; c: { x: number } }",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "Ping"
+            }
+          },
+          "required": [
+            "t"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "Text"
+            },
+            "c": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "c"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "const": "Move"
+            },
+            "c": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "x"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "c"
+          ]
+        }
+      ]
+    }
+  },
+  "Id": {
+    "ts": "number | string | null",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "Slug": {
+    "ts": "string",
+    "schema": {
+      "type": "string"
+    }
+  },
+  "Point": {
+    "ts": "[number, number]",
+    "schema": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "minItems": 2,
+      "maxItems": 2
+    }
+  },
+  "Page": {
+    "ts": "{ items: (Block | null)[]; next?: Slug | null; \"my-key\": number[] } & Tag",
+    "schema": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "Text"
+                          },
+                          "body": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "body"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "Image"
+                          },
+                          "src": {
+                            "type": "string"
+                          },
+                          "alt": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "src"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "const": "Rule"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      },
+                      {
+                        "allOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "const": "Embed"
+                              }
+                            },
+                            "required": [
+                              "kind"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "weight": {
+                                "type": "number"
+                              },
+                              "meta": {
+                                "type": "object",
+                                "additionalProperties": {
+                                  "anyOf": [
+                                    {
+                                      "type": "integer"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "pair": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  }
+                                ],
+                                "minItems": 2,
+                                "maxItems": 2
+                              },
+                              "any": {}
+                            },
+                            "required": [
+                              "name",
+                              "weight",
+                              "meta",
+                              "pair",
+                              "any"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "next": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "my-key": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          },
+          "required": [
+            "items",
+            "my-key"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "weight": {
+              "type": "number"
+            },
+            "meta": {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "pair": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "any": {}
+          },
+          "required": [
+            "name",
+            "weight",
+            "meta",
+            "pair",
+            "any"
+          ]
+        }
+      ]
+    }
+  }
+}
