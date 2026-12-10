@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { serviceWorker, swLoads } from '../../src/cli/pwa.ts'
+import { registerScript, scriptString, serviceWorker, swLoads } from '../../src/cli/pwa.ts'
 
 test('the worker precaches what a page loads: build files named in its HTML', () => {
   const html =
@@ -64,4 +64,35 @@ test('the worker embeds the same rules, falls back to the network, and survives 
   expect(sw).toContain(
     "['image', 'font', 'style', 'script', 'manifest'].includes(request.destination)",
   )
+})
+
+test('a registration that fails (the page left before it settled) is not an uncaught error', async () => {
+  const tag = registerScript('/sw.js', '/')
+  expect(tag.startsWith('<script>') && tag.endsWith('</script>')).toBe(true)
+  const code = tag.slice('<script>'.length, -'</script>'.length)
+  let onLoad: (() => void) | undefined
+  const navigator = {
+    serviceWorker: {
+      register: () => Promise.reject(new DOMException('not usable', 'InvalidStateError')),
+    },
+  }
+  const unhandled: unknown[] = []
+  const track = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', track)
+  new Function('navigator', 'addEventListener', code)(navigator, (_: string, f: () => void) => {
+    onLoad = f
+  })
+  onLoad?.()
+  await new Promise((r) => setTimeout(r, 10))
+  process.off('unhandledRejection', track)
+  expect(onLoad).toBeDefined()
+  expect(unhandled).toEqual([])
+})
+
+test('a path in the registration script cannot end the script tag', () => {
+  const tag = registerScript('/x</script><script>alert(1)</script>.js', '/')
+  expect(tag.indexOf('</script>')).toBe(tag.length - '</script>'.length)
+  // JavaScript reads the escapes back as the same string.
+  for (const value of ['/sw.js', '/a</script>b', '<!--', 'line\u2028sep'])
+    expect(new Function(`return ${scriptString(value)}`)()).toBe(value)
 })
