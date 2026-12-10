@@ -2,8 +2,11 @@
  * Every published package declares what its source imports. An undeclared import works in this workspace and in
  * most installs (another package pulls it in), then fails in an app whose install happens not to have it: `fyrqo`
  * imported `@fyrqo/spec` without declaring it (0.6.1). With one package (RFC 0010) the areas of `fyrqo` share its
- * `dependencies`; platform tools (`wrangler`, the Workers types, `@tauri-apps/api`) are optional peers, installed
- * only by the apps that use that platform. Dynamic imports are left out: they are the optional ones.
+ * `dependencies`. Dynamic imports are left out: they are the optional ones.
+ *
+ * The packages of external tools and optional features (`FEATURE_PACKAGES`: the image codecs, resvg, satori,
+ * Wrangler, Tauri's API) are the app's own, never fyrqo's, not even as optional peers (RFC 0013): fyrqo finds them
+ * in the app and, when one is missing, fails with the command that installs it.
  *
  * And `fyrqo` depends only on reviewed packages, within a budget for what they pull in (RFC 0013).
  */
@@ -12,10 +15,13 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
+import { FEATURE_PACKAGES } from '../packages/fyrqo/src/config/packages.ts'
 
 const ROOT = join(import.meta.dir, '..')
 const PACKAGES = ['packages/fyrqo', 'packages/create-fyrqo']
 const BUILTIN = new Set(builtinModules)
+/** Packages an app installs for a feature (RFC 0013). fyrqo's build resolves them from the app. */
+const APP_INSTALLED = new Set<string>(Object.values(FEATURE_PACKAGES).flatMap((f) => f.packages))
 
 interface Manifest {
   name: string
@@ -70,6 +76,7 @@ test('every published package declares the packages its source imports', () => {
         if (spec === 'bun' || spec.startsWith('bun:')) continue
         const dep = packageOf(spec)
         if (BUILTIN.has(dep) || declared.has(dep)) continue
+        if (pkg.name === 'fyrqo' && APP_INSTALLED.has(dep)) continue
         missing.push(`${pkg.name}: ${dep} (${file.slice(ROOT.length + 1)})`)
       }
     }
@@ -77,20 +84,17 @@ test('every published package declares the packages its source imports', () => {
   expect([...new Set(missing)]).toEqual([])
 })
 
-test('fyrqo: platform tools and og are optional peers, and nothing else is a peer', () => {
+/**
+ * RFC 0013: no peers at all. Scanners (Socket, among others) count optional peers as dependencies, and Fyrqo does
+ * not proxy other tools: an app installs the packages of the features it uses itself.
+ */
+test('fyrqo has no peerDependencies, and lists no package of a feature', () => {
   const pkg = manifest('packages/fyrqo')
-  const peers = Object.keys(pkg.peerDependencies ?? {}).sort()
-  expect(peers).toEqual([
-    '@cloudflare/workers-types',
-    '@fontsource/inter',
-    '@tauri-apps/api',
-    'satori',
-    'wrangler',
-  ])
-  for (const p of peers) {
-    expect(pkg.peerDependenciesMeta?.[p]?.optional).toBe(true)
-    expect(pkg.dependencies?.[p]).toBeUndefined()
-  }
+  expect(pkg.peerDependencies).toBeUndefined()
+  expect(pkg.peerDependenciesMeta).toBeUndefined()
+  expect(pkg.optionalDependencies).toBeUndefined()
+  const listed = Object.keys(pkg.dependencies ?? {})
+  expect(listed.filter((d) => APP_INSTALLED.has(d))).toEqual([])
 })
 
 test('fyrqo depends on no @fyrqo/* package: they are its own areas now', () => {
@@ -100,23 +104,15 @@ test('fyrqo depends on no @fyrqo/* package: they are its own areas now', () => {
 })
 
 /**
- * `fyrqo`'s required dependencies and why each is there (RFC 0013). Adding one means adding it here, where a review
- * sees the reason. A feature with a large tree makes its packages optional peers instead (`fyrqo add <feature>`).
+ * `fyrqo`'s dependencies and why each is there (RFC 0013). Adding one means adding it here, where a review sees the
+ * reason. A package of a feature is the app's to install (`FEATURE_PACKAGES`); a small library is ported instead.
  */
 const REVIEWED: Record<string, string> = {
   'oxc-parser': "the compiler's parser for TS and TSX (native, from the Oxc project)",
-  'magic-string': 'source edits with source maps in the compiler',
-  '@jsquash/avif': '<Image>: AVIF encoding (Squoosh codecs, wasm)',
-  '@jsquash/jpeg': '<Image>: JPEG decoding and encoding',
-  '@jsquash/oxipng': '<Image>: lossless PNG optimisation',
-  '@jsquash/png': '<Image>: PNG decoding and encoding',
-  '@jsquash/resize': '<Image>: resizing to each width',
-  '@jsquash/webp': '<Image>: WebP encoding',
-  '@resvg/resvg-wasm': 'app icons and og images: SVG to PNG (wasm)',
 }
 
-/** How many packages `fyrqo`'s required dependencies may install, themselves included (RFC 0013). */
-const TRANSITIVE_BUDGET = 16
+/** How many packages `fyrqo`'s dependencies may install, themselves included (RFC 0013). */
+const TRANSITIVE_BUDGET = 3
 
 type LockEntry = [
   string,

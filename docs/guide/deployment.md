@@ -52,8 +52,11 @@ them.
 
 ## Cloudflare
 
+Wrangler and the Workers types are your app's dev dependencies, not Fyrqo's:
+
 ```bash
-fyrqo add cloudflare            # wrangler, the Workers types and a wrangler.jsonc
+bun add -d wrangler @cloudflare/workers-types
+fyrqo add cloudflare            # the same install, plus a wrangler.jsonc and the adapter in fyrqo.config.ts
 fyrqo build && wrangler deploy
 ```
 

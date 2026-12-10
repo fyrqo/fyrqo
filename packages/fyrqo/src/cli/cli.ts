@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT, TYPES_DIR } from '#config/defaults'
+import { FEATURE_PACKAGES } from '#config/packages'
 import { add } from './add.ts'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { build, channelFiles, checkBudgets } from './build.ts'
@@ -11,7 +12,7 @@ import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
 import { tauriIcons } from './icons.ts'
 import { migrateTypedRoutes } from './migrate.ts'
-import { generatePreviews, ogPeerRanges } from './og.ts'
+import { generatePreviews } from './og.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { finishStatic, prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
@@ -44,7 +45,8 @@ Commands:
   dev       Start the dev server with live reload
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
-  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), cloudflare or og
+  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
+            images, icons, og, cloudflare, tauri (each runs the install command its docs give)
   sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings)
   i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,
             CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries
@@ -128,7 +130,9 @@ export async function run(args: string[]): Promise<void> {
   if (command === 'migrate') {
     if (args[1] === 'one-package') {
       // No loadConfig: the app's config may import an @fyrqo/* package that is already uninstalled.
-      const r = migrateOnePackage(root, VERSION, await ogPeerRanges())
+      // og's packages are the app's own (RFC 0013): added at their latest release, which the install then pins.
+      const og = Object.fromEntries(FEATURE_PACKAGES.og.packages.map((name) => [name, 'latest']))
+      const r = migrateOnePackage(root, VERSION, og)
       for (const f of r.changed) console.log(`  ${f}`)
       for (const { file, specifiers } of r.internal)
         console.warn(

@@ -169,7 +169,7 @@ export function migrateOnePackage(
   ogPackages: Readonly<Deps> = {},
 ): OnePackageResult {
   const result: OnePackageResult = { changed: [], removed: [], internal: [] }
-  // og's packages are optional since 0.7 (RFC 0013): the app's own package.json gets them when its config uses og.
+  // og's packages are the app's own since 0.7 (RFC 0013): its package.json gets them when its config uses og.
   const devExtra = usesOg(root) ? ogPackages : {}
   const walk = (dir: string, rel: string): void => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {

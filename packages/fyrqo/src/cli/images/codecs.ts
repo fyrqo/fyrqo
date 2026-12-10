@@ -1,14 +1,13 @@
 /**
  * The codecs behind the image pipeline, behind one small interface so another implementation
  * (`@img/sharp-wasm32`, say) replaces this file only. jSquash: the Squoosh codecs as WebAssembly,
- * loaded on first use (a build without PNGs never loads the PNG encoder). Build-time only.
+ * installed by the app (RFC 0013) and loaded from it on first use (a build without PNGs never loads
+ * the PNG encoder). Build-time only.
  */
-import avifPkg from '@jsquash/avif/package.json' with { type: 'json' }
-import jpegPkg from '@jsquash/jpeg/package.json' with { type: 'json' }
-import oxipngPkg from '@jsquash/oxipng/package.json' with { type: 'json' }
-import pngPkg from '@jsquash/png/package.json' with { type: 'json' }
-import resizePkg from '@jsquash/resize/package.json' with { type: 'json' }
-import webpPkg from '@jsquash/webp/package.json' with { type: 'json' }
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { type FEATURE_PACKAGES, missingPackages } from '#config/packages'
+import { resolveFrom } from '../packages.ts'
 
 /** RGBA pixels, 8 bits per channel. */
 export interface Pixels {
@@ -44,52 +43,96 @@ g.ImageData ??= class ImageData {
 }
 
 type Fn<A extends unknown[], R> = (...args: A) => Promise<R>
-const load = <T>(spec: string): Promise<{ default: T }> => import(spec)
 
-/** jSquash: MozJPEG, libwebp, libavif (aom), the png crate with oxipng, and Lanczos3 resizing. */
-export const jsquash: Codec = {
-  version: [avifPkg, webpPkg, jpegPkg, pngPkg, oxipngPkg, resizePkg]
-    .map((p) => `${p.name}@${p.version}`)
-    .join(','),
-  async decode(format, bytes) {
-    const buffer = bytes.slice().buffer
-    const decode = (await load<Fn<[ArrayBuffer], Pixels>>(`@jsquash/${format}/decode.js`)).default
-    return decode(buffer)
-  },
-  async resize(image, width, height) {
-    const resize = (await load<Fn<[Pixels, Record<string, unknown>], Pixels>>('@jsquash/resize'))
-      .default
-    // Lanczos3 in linear light, premultiplied: no dark fringes on edges or transparency.
-    return resize(image, {
-      width,
-      height,
-      method: 'lanczos3',
-      fitMethod: 'stretch',
-      premultiply: true,
-      linearRGB: true,
-    })
-  },
-  async encode(format, image, s) {
-    if (format === 'png') {
-      const encode = (await load<Fn<[Pixels], ArrayBuffer>>('@jsquash/png/encode.js')).default
-      const optimise = (
-        await load<Fn<[ArrayBuffer, Record<string, unknown>], ArrayBuffer>>(
-          '@jsquash/oxipng/optimise.js',
+/** The codec packages in the order their versions make `Codec.version` (part of every cache key). */
+const VERSIONED = [
+  '@jsquash/avif',
+  '@jsquash/webp',
+  '@jsquash/jpeg',
+  '@jsquash/png',
+  '@jsquash/oxipng',
+  '@jsquash/resize',
+] as const satisfies readonly (typeof FEATURE_PACKAGES.images.packages)[number][]
+
+/** A package's version from its package.json. */
+function versionOf(file: string): string {
+  const pkg: unknown = JSON.parse(readFileSync(file, 'utf8'))
+  const version = typeof pkg === 'object' && pkg !== null ? Reflect.get(pkg, 'version') : undefined
+  return typeof version === 'string' ? version : '?'
+}
+
+/** A module's default export, from a file of an installed codec package. */
+async function load<T>(file: string): Promise<T> {
+  const mod: { default: T } = await import(file)
+  return mod.default
+}
+
+const codecs = new Map<string, Codec>()
+
+/**
+ * jSquash, from the app at `root`: MozJPEG, libwebp, libavif (aom), the png crate with oxipng, and Lanczos3
+ * resizing. Throws the install command when a codec package is missing.
+ */
+export function jsquash(root: string, packages: readonly string[] = VERSIONED): Codec {
+  const known = codecs.get(root)
+  if (known) return known
+  const found = new Map<string, string>()
+  const missing: string[] = []
+  for (const name of packages) {
+    const file = resolveFrom(root, `${name}/package.json`)
+    if (file) found.set(name, file)
+    else missing.push(name)
+  }
+  if (missing.length > 0) throw new Error(missingPackages('images', missing))
+  /** A file of a codec package, such as `@jsquash/png` `encode.js`. */
+  const file = (name: string, path: string): string => {
+    const manifest = found.get(name)
+    if (!manifest) throw new Error(`[fyrqo] images: no codec package ${name}`)
+    return join(dirname(manifest), path)
+  }
+  const codec: Codec = {
+    version: [...found].map(([name, manifest]) => `${name}@${versionOf(manifest)}`).join(','),
+    async decode(format, bytes) {
+      const buffer = bytes.slice().buffer
+      const decode = await load<Fn<[ArrayBuffer], Pixels>>(file(`@jsquash/${format}`, 'decode.js'))
+      return decode(buffer)
+    },
+    async resize(image, width, height) {
+      const resize = await load<Fn<[Pixels, Record<string, unknown>], Pixels>>(
+        file('@jsquash/resize', 'index.js'),
+      )
+      // Lanczos3 in linear light, premultiplied: no dark fringes on edges or transparency.
+      return resize(image, {
+        width,
+        height,
+        method: 'lanczos3',
+        fitMethod: 'stretch',
+        premultiply: true,
+        linearRGB: true,
+      })
+    },
+    async encode(format, image, s) {
+      if (format === 'png') {
+        const encode = await load<Fn<[Pixels], ArrayBuffer>>(file('@jsquash/png', 'encode.js'))
+        const optimise = await load<Fn<[ArrayBuffer, Record<string, unknown>], ArrayBuffer>>(
+          file('@jsquash/oxipng', 'optimise.js'),
         )
-      ).default
-      return new Uint8Array(await optimise(await encode(image), { level: 2 }))
-    }
-    const encode = (
-      await load<Fn<[Pixels, Record<string, unknown>], ArrayBuffer>>(`@jsquash/${format}/encode.js`)
-    ).default
-    const options =
-      format === 'avif'
-        ? { quality: s.quality.avif, speed: s.avifSpeed }
-        : format === 'webp'
-          ? { quality: s.quality.webp }
-          : { quality: s.quality.jpeg, progressive: true }
-    return new Uint8Array(await encode(image, options))
-  },
+        return new Uint8Array(await optimise(await encode(image), { level: 2 }))
+      }
+      const encode = await load<Fn<[Pixels, Record<string, unknown>], ArrayBuffer>>(
+        file(`@jsquash/${format}`, 'encode.js'),
+      )
+      const options =
+        format === 'avif'
+          ? { quality: s.quality.avif, speed: s.avifSpeed }
+          : format === 'webp'
+            ? { quality: s.quality.webp }
+            : { quality: s.quality.jpeg, progressive: true }
+      return new Uint8Array(await encode(image, options))
+    },
+  }
+  codecs.set(root, codec)
+  return codec
 }
 
 /** Turns decoded pixels upright, per their EXIF orientation (2–8). */

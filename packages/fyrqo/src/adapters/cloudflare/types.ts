@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { SRC_DIR, WORKER_ENTRY } from '#config/defaults'
+import { installCommand, installDocs } from '#config/packages'
 import { findConfigFile, parseConfig, rebasePaths } from './config.ts'
 import { scanWorker } from './worker.ts'
 import { findPackage } from './wrangler.ts'
@@ -24,8 +25,7 @@ export interface TypesContext {
 export const WORKERS_TYPES = '@cloudflare/workers-types/index.ts'
 
 /** Shown once per process when typegen can't run. */
-export const MISSING_TOOLS =
-  'cloudflare: wrangler is not installed, so platform.env is untyped: bun add -d wrangler @cloudflare/workers-types'
+export const MISSING_TOOLS = `cloudflare: wrangler is not installed, so platform.env is untyped: \`${installCommand('cloudflare')}\` (${installDocs('cloudflare')})`
 
 /** Names of the types `@cloudflare/workers-types/index.ts` exports. */
 export function workersTypesExports(source: string): Set<string> {

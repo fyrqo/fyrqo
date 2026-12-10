@@ -7,6 +7,20 @@ order: 13
 
 # Images
 
+## Install
+
+The build encodes images with the Squoosh codecs (WebAssembly). They are your app's dev dependencies, not
+Fyrqo's: install them once (or run `fyrqo add images`, which runs the same command):
+
+```bash
+bun add -d @jsquash/avif @jsquash/jpeg @jsquash/oxipng @jsquash/png @jsquash/resize @jsquash/webp
+```
+
+Without them, a build that imports a JPEG, PNG, WebP or AVIF stops with this command. SVG and GIF files are copied
+as they are and need no codec.
+
+## Usage
+
 Import an image and render it with `<Image>`:
 
 ```tsx title="src/routes/+page.tsx"

@@ -10,17 +10,18 @@ import type { EncodeTask } from './pool.ts'
 declare const self: Worker
 
 async function run(task: EncodeTask): Promise<void> {
+  const codec = jsquash(task.root)
   const bytes = await Bun.file(task.file).bytes()
-  const decoded = orient(await jsquash.decode(task.decode, bytes), task.orientation)
+  const decoded = orient(await codec.decode(task.decode, bytes), task.orientation)
   const sized = new Map<number, Pixels>()
   for (const out of task.outputs) {
     let image = sized.get(out.width)
     if (!image) {
       image =
-        out.width === decoded.width ? decoded : await jsquash.resize(decoded, out.width, out.height)
+        out.width === decoded.width ? decoded : await codec.resize(decoded, out.width, out.height)
       sized.set(out.width, image)
     }
-    const encoded = await jsquash.encode(out.format, image, task.settings)
+    const encoded = await codec.encode(out.format, image, task.settings)
     // Written next to its place and renamed, so a cache file is never half written.
     mkdirSync(dirname(out.file), { recursive: true })
     const temp = `${out.file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`

@@ -192,7 +192,7 @@ export function agentsSetup(o: Options, app: string): string {
   return lines.join('\n')
 }
 
-/** Wrangler and the Workers types: the adapter's optional peers, for typed bindings and deploys. */
+/** Wrangler and the Workers types: the app's own tools (never fyrqo's, RFC 0013), for typed bindings and deploys. */
 export const CLOUDFLARE_DEV = { wrangler: '^4', '@cloudflare/workers-types': '^5' }
 
 /** The toolchain new apps get: the same versions the Fyrqo repo itself is checked with (tested). */

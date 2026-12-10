@@ -1,6 +1,6 @@
 /**
- * Wrangler and `@cloudflare/workers-types` are optional peer dependencies: found from the app's
- * root, never bundled, and everything works (untyped, without dev bindings) when they are missing.
+ * Wrangler and `@cloudflare/workers-types` are the app's own dev dependencies, never fyrqo's (RFC 0013): found from
+ * the app's root, never bundled, and the build works (untyped, without dev bindings) when they are missing.
  */
 import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'

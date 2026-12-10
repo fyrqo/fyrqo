@@ -9,5 +9,8 @@
   },
   "dependencies": {
     "fyrqo": "workspace:*"
+  },
+  "devDependencies": {
+    "@resvg/resvg-wasm": "^2.6.2"
   }
 }

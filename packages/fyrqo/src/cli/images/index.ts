@@ -69,6 +69,8 @@ export interface ResolvedImages {
   maxAgeDays: number
   /** Absolute. */
   cacheDir: string
+  /** The app's root, where the codecs are installed (RFC 0013). */
+  root: string
 }
 
 /** Image files that become an `ImageSource` when imported. */
@@ -116,12 +118,15 @@ export function sourceWidths(width: number, widths: number[]): number[] {
   return [...new Set(out)].sort((a, b) => a - b)
 }
 
-/** What an image file becomes: its `ImageSource` and the files to write (by URL file name). */
+/**
+ * What an image file becomes: its `ImageSource` and the files to write (by URL file name). `codec` is asked for
+ * only when the image is encoded (SVG and GIF are copied, and need no codec installed).
+ */
 export function describeImage(
   file: string,
   bytes: Uint8Array,
-  images: Pick<ResolvedImages, 'widths' | 'formats' | 'quality' | 'avifSpeed'>,
-  codec: Pick<Codec, 'version'> = jsquash,
+  images: Pick<ResolvedImages, 'widths' | 'formats' | 'quality' | 'avifSpeed' | 'root'>,
+  codec: () => Pick<Codec, 'version'> = () => jsquash(images.root),
 ): { source: ImageSource; outputs: Map<string, Output> } {
   const p = probe(bytes, file)
   if (p.width * p.height > IMAGE_MAX_PIXELS)
@@ -133,15 +138,10 @@ export function describeImage(
       .replace(/[^\w-]+/g, '-')
       .slice(0, 48) || 'image'
   const bytesHash = sha(bytes)
-  const settings = [images.quality, images.avifSpeed, codec.version]
-  const hash = sha(bytesHash + JSON.stringify([settings, images.widths, images.formats])).slice(
-    0,
-    8,
-  )
   const outputs = new Map<string, Output>()
-  // SVG is served as it is; GIF too (jSquash has no GIF codec, and animation would be lost).
+  // SVG is served as it is; GIF too (jSquash has no GIF codec, and animation would be lost). The bytes are the file.
   if (p.format === 'svg' || p.format === 'gif') {
-    const out = `${name}.${hash}.${EXT[p.format]}`
+    const out = `${name}.${bytesHash.slice(0, 8)}.${EXT[p.format]}`
     outputs.set(out, { kind: 'copy', source: file })
     return {
       source: {
@@ -154,6 +154,12 @@ export function describeImage(
       outputs,
     }
   }
+  const { version } = codec()
+  const settings = [images.quality, images.avifSpeed, version]
+  const hash = sha(bytesHash + JSON.stringify([settings, images.widths, images.formats])).slice(
+    0,
+    8,
+  )
   const fallback: EncodeFormat = p.format
   const formats: EncodeFormat[] = [...images.formats.filter((f) => f !== fallback), fallback]
   const files: Record<string, Record<string, string>> = {}
@@ -180,7 +186,7 @@ export function describeImage(
         format,
         width,
         height,
-        key: `${sha(JSON.stringify([bytesHash, format, width, quality, codec.version])).slice(0, 32)}.${EXT[format]}`,
+        key: `${sha(JSON.stringify([bytesHash, format, width, quality, version])).slice(0, 32)}.${EXT[format]}`,
       })
     }
     files[format] = urls
@@ -288,6 +294,7 @@ export class ImagePipeline {
       let task = tasks.get(o.source)
       if (!task) {
         task = {
+          root: this.images.root,
           file: o.source,
           decode: o.decode,
           orientation: o.orientation,

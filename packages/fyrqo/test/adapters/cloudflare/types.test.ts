@@ -99,7 +99,7 @@ test('without wrangler: a fallback that still compiles, and one warning per proc
   await writeCloudflareTypes({ root, log: (m) => logs.push(m) }, {})
   expect(logs).toEqual([MISSING_TOOLS])
   expect(MISSING_TOOLS).toBe(
-    'cloudflare: wrangler is not installed, so platform.env is untyped: bun add -d wrangler @cloudflare/workers-types',
+    'cloudflare: wrangler is not installed, so platform.env is untyped: `bun add -d wrangler @cloudflare/workers-types` (https://www.fyrqo.com/docs/cloudflare#setup)',
   )
   expect(readFileSync(join(root, '.fyrqo', 'types', 'cloudflare.d.ts'), 'utf8')).toBe(
     fallbackDts(false),

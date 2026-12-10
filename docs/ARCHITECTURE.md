@@ -51,7 +51,8 @@ split into areas, `packages/fyrqo/src/<area>/`, with their tests in `packages/fy
 another only through `#<area>` or one of that area's entries (`#dom/loader`, `#serve/bun`): the package's `imports`
 map, generated from `scripts/areas.ts` by `bun run gen`. It never imports another area's files or leaves its folder
 with `../`; `scripts/areas.test.ts` checks this, and `scripts/deps.test.ts` that every third-party import is a
-dependency (or an optional peer) of `fyrqo`. The compiler and the build emit imports of `@fyrqo/<area>`
+dependency of `fyrqo` (only `oxc-parser`) or a package of a feature that the app installs and the build resolves from
+the app (`src/config/packages.ts`, RFC 0013). The compiler and the build emit imports of `@fyrqo/<area>`
 (`@fyrqo/dom`, `@fyrqo/server/runtime`), the names the areas had as packages; the build resolves them to the areas.
 
 | Area | Knows about | Must not depend on |
@@ -84,7 +85,7 @@ Push-pull with three node states (`CLEAN`, `CHECK`, `DIRTY`):
 
 ## Compiler (`#compiler`)
 
-Parses with oxc (a native Rust parser), rewrites only JSX ranges with `magic-string`, and leaves TypeScript for Bun to strip.
+Parses with oxc (a native Rust parser), rewrites only JSX ranges in place (`compiler/edits.ts`), and leaves TypeScript for Bun to strip.
 
 **dom mode.** Each host-element tree becomes one hoisted `template("<div>…<!>…</div>")`. A use is `tmpl((el) => { …bindings })`: the template copies itself (or, while hydrating, claims the server's nodes) and runs the bindings on the result. Nodes inside are found with `n(el, 1, 0)` (child indexes, which in server HTML step over dynamic regions). Dynamic parts compile to:
 

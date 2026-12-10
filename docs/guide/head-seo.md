@@ -46,8 +46,16 @@ export default defineConfig({
 ## Link preview images
 
 Shared links show a large image only when the page has `og:image`. Turn on `og` and every prerendered page gets one,
-drawn at build time from its own title and description. First run `fyrqo add og`: it installs the two packages the
-images are drawn with (satori and the Inter font), which apps without `og` don't need:
+drawn at build time from its own title and description.
+
+First install what the images are drawn with: satori (layout), resvg (SVG to PNG) and the Inter font. They are
+your app's dev dependencies, not Fyrqo's, and apps without `og` don't need them (`fyrqo add og` runs the same command):
+
+```bash
+bun add -d satori @resvg/resvg-wasm @fontsource/inter
+```
+
+Without them, a build with `og` stops with this command. Then turn it on:
 
 ```ts
 // fyrqo.config.ts

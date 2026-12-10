@@ -9,8 +9,17 @@ order: 4
 
 The Tauri target (`fyrqo/tauri`, part of `fyrqo`) builds your app for [Tauri 2](https://tauri.app): small native apps that use the system WebView.
 
+## Install
+
+Tauri's JavaScript API is your app's dev dependency, not Fyrqo's (`fyrqo add tauri` runs the same command). The browser side, `fyrqo/tauri/client`, is bundled with it, and a build that imports it without the API stops with this command:
+
 ```bash
 bun add -d @tauri-apps/api
+```
+
+## Usage
+
+```bash
 fyrqo tauri init --identifier com.example.notes
 ```
 
@@ -49,7 +58,7 @@ Linux builds need WebKitGTK (`libwebkit2gtk-4.1-dev`), Android builds the Androi
 
 ## Icons
 
-Set `icon` in `fyrqo.config.ts` (an SVG, or a PNG of at least 512×512): `fyrqo tauri init` and every build
+Set `icon` in `fyrqo.config.ts` (an SVG, which needs `bun add -d @resvg/resvg-wasm` as on [PWA & icons](/docs/pwa#install), or a PNG of at least 512×512): `fyrqo tauri init` and every build
 write Tauri's icons from it, the desktop set in `src-tauri/icons` (PNGs, `icon.ico`, `icon.icns`) and, once
 `tauri android init` or `tauri ios init` has made the mobile projects, their launcher and App Store icons at the
 sizes those projects list. The same `icon` gives the web app its favicon and manifest icons: see

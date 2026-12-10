@@ -20,6 +20,7 @@ import {
   WORKER_ENTRY,
 } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
+import { missingPackages } from '#config/packages'
 import { apiDts, openapiDocument, operationSchemas } from '#openapi'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
@@ -56,6 +57,7 @@ import {
 } from './i18n/index.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
+import { resolveFrom } from './packages.ts'
 import { mergeHead, writePwa } from './pwa.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
@@ -112,14 +114,23 @@ const ASSET_DIR = ASSETS_PREFIX.slice(1, -1)
 
 const here = import.meta.dir
 
-/** Resolves `fyrqo/*` and `@fyrqo/*` imports (including compiler-emitted ones) from this package. */
-export function frameworkResolver(): BunPlugin {
+/**
+ * Resolves `fyrqo/*` and `@fyrqo/*` imports (including compiler-emitted ones) from this package, and the packages
+ * of a feature that fyrqo's own modules import (`@tauri-apps/api` in `fyrqo/tauri/client`) from the app at `root`,
+ * which installs them (RFC 0013); when it has not, the build fails with the command that does.
+ */
+export function frameworkResolver(root: string): BunPlugin {
   return {
     name: 'fyrqo:resolve',
     setup(build) {
       build.onResolve({ filter: /^(@fyrqo\/[\w-]+|fyrqo)(\/.*)?$/ }, (args) => ({
         path: Bun.resolveSync(areaSpecifier(args.path), here),
       }))
+      build.onResolve({ filter: /^@tauri-apps\/api(\/.*)?$/ }, (args) => {
+        const path = resolveFrom(root, args.path)
+        if (!path) throw new Error(missingPackages('tauri', ['@tauri-apps/api']))
+        return { path }
+      })
     },
   }
 }
@@ -151,7 +162,9 @@ export interface BuildResult {
 const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
 
 function fail(label: string, logs: readonly { message: string }[]): never {
-  throw new Error(`${label} failed:\n${logs.map((l) => `  ${l.message}`).join('\n')}`)
+  // One message per problem: a missing package fails each import of it the same way.
+  const messages = [...new Set(logs.map((l) => `  ${l.message}`))]
+  throw new Error(`${label} failed:\n${messages.join('\n')}`)
 }
 
 /** `export const search = …` (or `export { search }`): the module parses its query string. */
@@ -421,7 +434,7 @@ export async function build(
       ...i18nDefine,
     },
     plugins: [
-      frameworkResolver(),
+      frameworkResolver(config.root),
       images.plugin(),
       rustImportPlugin(rustLoader.crates, rustLoader.loader),
       fyrqoPlugin({
@@ -473,7 +486,7 @@ export async function build(
         ...i18nDefine,
       },
       plugins: [
-        frameworkResolver(),
+        frameworkResolver(config.root),
         images.plugin(),
         rustClientGuard(),
         workerClientGuard(join(config.srcDir, WORKER_ENTRY)),
@@ -633,6 +646,7 @@ export async function build(
       config.icon,
       clientDir,
       join(config.root, '.fyrqo', 'cache', 'icons'),
+      config.root,
     )
     generated += icons.head
     manifestIcons = icons.manifest
