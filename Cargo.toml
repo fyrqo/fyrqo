@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["examples", "packages"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/fyrqo/fyrqo"
@@ -12,8 +12,8 @@ homepage = "https://fyrqo.com"
 rust-version = "1.89"
 
 [workspace.dependencies]
-fyrqo = { path = "crates/fyrqo", version = "=0.5.0" }
-fyrqo-macros = { path = "crates/fyrqo-macros", version = "=0.5.0" }
+fyrqo = { path = "crates/fyrqo", version = "=0.6.0" }
+fyrqo-macros = { path = "crates/fyrqo-macros", version = "=0.6.0" }
 bytes = "1"
 http = "1"
 http-body = "1"

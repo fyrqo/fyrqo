@@ -1,5 +1,14 @@
 # @fyrqo/realtime
 
+## 0.6.0
+
+### Patch Changes
+
+- Updated dependencies [5787166]
+  - @fyrqo/spec@0.6.0
+  - @fyrqo/router@0.6.0
+  - @fyrqo/openapi@0.6.0
+
 ## 0.5.0
 
 ### Minor Changes

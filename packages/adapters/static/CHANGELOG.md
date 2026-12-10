@@ -1,5 +1,17 @@
 # @fyrqo/adapter-static
 
+## 0.6.0
+
+### Minor Changes
+
+- 288d6b7: Link preview images: `og: true` draws a 1200 × 630 PNG for every prerendered page from its title and description (the built-in card or your `src/og.tsx`), and adds the `og:` and `twitter:` tags (RFC 0008).
+
+### Patch Changes
+
+- Updated dependencies [5787166]
+  - @fyrqo/adapter-utils@0.6.0
+  - @fyrqo/router@0.6.0
+
 ## 0.5.0
 
 ### Patch Changes

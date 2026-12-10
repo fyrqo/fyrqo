@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/core",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Fyrqo fine-grained reactivity: signals, computed, effects, context and control flow.",
   "keywords": [
     "fyrqo",
