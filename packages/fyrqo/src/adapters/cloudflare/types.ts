@@ -39,13 +39,15 @@ export function workersTypesExports(source: string): Set<string> {
 /** The body of the `Env` interface `wrangler types` wrote (`__BaseEnv_Env` in Wrangler 4, else `Env`). */
 export function envBody(dts: string, name = 'Env'): string | undefined {
   for (const iface of [`__BaseEnv_${name}`, name]) {
-    const start = new RegExp(`interface ${iface.replace(/\$/g, '\\$')} \\{`).exec(dts)
-    if (!start) continue
+    // A plain search: the name is text, not a pattern (escaping only `$` left the other metacharacters live).
+    const head = `interface ${iface} {`
+    const at = dts.indexOf(head)
+    if (at === -1) continue
+    const open = at + head.length
     let depth = 0
-    for (let i = start.index + start[0].length - 1; i < dts.length; i++) {
+    for (let i = open - 1; i < dts.length; i++) {
       if (dts[i] === '{') depth++
-      else if (dts[i] === '}' && --depth === 0)
-        return dts.slice(start.index + start[0].length, i).replace(/^\n|\n\s*$/g, '')
+      else if (dts[i] === '}' && --depth === 0) return dts.slice(open, i).replace(/^\n|\n\s*$/g, '')
     }
   }
   return undefined

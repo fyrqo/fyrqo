@@ -245,6 +245,13 @@ describe('reading the app config', () => {
   test('workerName: the package name, without scope, as a Worker name', () => {
     writeFileSync(join(root, 'package.json'), '{ "name": "@acme/My_App" }')
     expect(workerName(root)).toBe('my-app')
+    writeFileSync(join(root, 'package.json'), '{ "name": "--a--b__--" }')
+    expect(workerName(root)).toBe('a--b')
+    // Was quadratic in a run of dashes (seconds on this).
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: `a${'-'.repeat(100_000)}b` }))
+    const start = performance.now()
+    expect(workerName(root)).toBe(`a${'-'.repeat(62)}`)
+    expect(performance.now() - start).toBeLessThan(250)
   })
 })
 
