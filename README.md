@@ -14,9 +14,17 @@
   <a href="https://github.com/fyrqo/fyrqo/actions/workflows/ci.yml"><img src="https://github.com/fyrqo/fyrqo/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/fyrqo"><img src="https://img.shields.io/npm/v/fyrqo?color=FF6A00" alt="npm"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-FF2D75" alt="MIT"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/fyrqo/fyrqo"><img src="https://api.scorecard.dev/projects/github.com/fyrqo/fyrqo/badge" alt="OpenSSF Scorecard"></a>
 </p>
 
-> **Status: 0.1, early.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. See the [roadmap](docs/ROADMAP.md).
+<p align="center">
+  <a href="https://www.fyrqo.com"><b>www.fyrqo.com</b></a> ·
+  <a href="https://www.fyrqo.com/docs">Docs</a> ·
+  <a href="https://www.fyrqo.com/docs/quick-start">Quick start</a> ·
+  <a href="https://www.fyrqo.com/llms.txt">llms.txt</a>
+</p>
+
+> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. See the [roadmap](docs/ROADMAP.md).
 
 ## Why Fyrqo
 
