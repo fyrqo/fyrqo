@@ -21,6 +21,7 @@ pub mod error;
 pub mod fmt;
 pub mod headers;
 pub mod html;
+pub mod image;
 pub mod js;
 pub mod options;
 pub mod platform;

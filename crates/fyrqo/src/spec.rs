@@ -92,6 +92,9 @@ pub struct AppOptions {
     /// Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<Vec<HeaderRule>>,
+    /// `images`: what `<Image>` needs at render time, in both runtimes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<ImageOptions>,
     /// Set by `fyrqo dev`.
     #[serde(default)]
     pub dev: bool,
@@ -266,6 +269,85 @@ pub struct HeaderRule {
     /// Headers to remove, by name.
     #[serde(default)]
     pub remove: Vec<String>,
+}
+
+/// `images`: what `<Image>` needs at render time, in both runtimes.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct ImageOptions {
+    /// Widths the build encodes, and the widths a runtime loader may ask for.
+    #[serde(default)]
+    pub widths: Vec<u32>,
+    /// Pixel densities offered for an image with a display `width` and no `sizes`.
+    #[serde(default)]
+    pub densities: Vec<f64>,
+    /// `sizes` when an image has neither `sizes` nor `width`.
+    #[serde(default)]
+    pub sizes: String,
+    /// Lazy images get `sizes="auto, …"`.
+    #[serde(rename = "sizesAuto", default)]
+    pub sizes_auto: bool,
+    /// The first large image of a document (outside islands and Suspense regions) gets `fetchpriority="high"`.
+    #[serde(rename = "autoPriority", default)]
+    pub auto_priority: bool,
+    /// Display width (CSS px) an image needs to be chosen as the priority image.
+    #[serde(rename = "priorityMinWidth")]
+    pub priority_min_width: u32,
+    /// How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`.
+    #[serde(default)]
+    pub loader: String,
+    /// The quality a runtime loader asks for.
+    pub quality: u32,
+    /// Files under `public/` processed at build (`images.public`), by URL path.
+    #[serde(default)]
+    pub public: IndexMap<String, ImageSource>,
+}
+
+/// An image the build measured and encoded: what importing an image gives.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct ImageSource {
+    /// The fallback file at the largest width (the file itself for SVG and GIF).
+    #[serde(default)]
+    pub src: String,
+    /// Intrinsic width in pixels, after EXIF orientation.
+    pub width: u32,
+    /// Intrinsic height in pixels, after EXIF orientation.
+    pub height: u32,
+    /// The source format.
+    pub format: ImageSourceFormat,
+    /// Encoded files: format → width → URL, modern formats first and the source format last. Empty for SVG and GIF (served as they are).
+    #[serde(default)]
+    pub files: IndexMap<String, IndexMap<String, String>>,
+}
+
+/// The source format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum ImageSourceFormat {
+    #[serde(rename = "jpeg")]
+    Jpeg,
+    #[serde(rename = "png")]
+    Png,
+    #[serde(rename = "webp")]
+    Webp,
+    #[serde(rename = "avif")]
+    Avif,
+    #[serde(rename = "gif")]
+    Gif,
+    #[serde(rename = "svg")]
+    Svg,
+}
+
+impl ImageSourceFormat {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImageSourceFormat::Jpeg => "jpeg",
+            ImageSourceFormat::Png => "png",
+            ImageSourceFormat::Webp => "webp",
+            ImageSourceFormat::Avif => "avif",
+            ImageSourceFormat::Gif => "gif",
+            ImageSourceFormat::Svg => "svg",
+        }
+    }
 }
 
 /// Incremental static regeneration settings.

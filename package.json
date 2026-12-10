@@ -30,7 +30,7 @@
     "standards": "bun scripts/standards.ts --latest",
     "bench": "bun scripts/bench.ts",
     "crates:check": "cargo publish --workspace --dry-run --allow-dirty",
-    "sync": "bun packages/cli/bin/fyrqo.ts sync --root examples/basic && bun packages/cli/bin/fyrqo.ts sync --root examples/rust-app"
+    "sync": "bun packages/cli/bin/fyrqo.ts sync --root examples/basic && bun packages/cli/bin/fyrqo.ts sync --root examples/rust-app && bun packages/cli/bin/fyrqo.ts sync --root examples/blog"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

@@ -159,6 +159,56 @@ const HeaderRule = s
     'Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself.',
   )
 
+const ImageSource = s
+  .object({
+    src: s
+      .string()
+      .describe('The fallback file at the largest width (the file itself for SVG and GIF).'),
+    width: u32().describe('Intrinsic width in pixels, after EXIF orientation.'),
+    height: u32().describe('Intrinsic height in pixels, after EXIF orientation.'),
+    format: s.enum(['jpeg', 'png', 'webp', 'avif', 'gif', 'svg']).describe('The source format.'),
+    files: s
+      .record(s.record(s.string()))
+      .default({})
+      .describe(
+        'Encoded files: format → width → URL, modern formats first and the source format last. Empty for SVG and GIF (served as they are).',
+      ),
+  })
+  .named('ImageSource')
+  .describe('An image the build measured and encoded: what importing an image gives.')
+
+const ImageOptions = s
+  .object({
+    widths: s
+      .array(u32())
+      .describe('Widths the build encodes, and the widths a runtime loader may ask for.'),
+    densities: s
+      .array(s.number())
+      .describe('Pixel densities offered for an image with a display `width` and no `sizes`.'),
+    sizes: s.string().describe('`sizes` when an image has neither `sizes` nor `width`.'),
+    sizesAuto: s.boolean().describe('Lazy images get `sizes="auto, …"`.'),
+    autoPriority: s
+      .boolean()
+      .describe(
+        'The first large image of a document (outside islands and Suspense regions) gets `fetchpriority="high"`.',
+      ),
+    priorityMinWidth: u32().describe(
+      'Display width (CSS px) an image needs to be chosen as the priority image.',
+    ),
+    loader: s
+      .string()
+      .describe(
+        'How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`.',
+      ),
+    quality: u32().describe('The quality a runtime loader asks for.'),
+    public: s
+      .record(ImageSource)
+      .default({})
+      .describe('Files under `public/` processed at build (`images.public`), by URL path.'),
+  })
+  .named('ImageOptions')
+  .describe('`images`: what `<Image>` needs at render time, in both runtimes.')
+
 const AppOptions = s
   .object({
     lang: s.string().optional().describe('`<html lang>`. Default `en`.'),
@@ -221,6 +271,7 @@ const AppOptions = s
       .describe(
         'Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`).',
       ),
+    images: ImageOptions.optional(),
     dev: s.boolean().default(false).describe('Set by `fyrqo dev`.'),
   })
   .named('AppOptions')
@@ -532,6 +583,8 @@ export const NAMED = [
   DriverOptions,
   Encoding,
   HeaderRule,
+  ImageOptions,
+  ImageSource,
   Issue,
   IsrOptions,
   JsonSchema,

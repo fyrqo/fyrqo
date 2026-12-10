@@ -1,0 +1,45 @@
+{
+  "name": "@fyrqo/image",
+  "version": "0.5.0",
+  "description": "Responsive images for Fyrqo: <Image> with srcset, sizes, AVIF/WebP and fetch priority, encoded at build time, with identical markup on the TS and Rust runtimes.",
+  "keywords": [
+    "fyrqo",
+    "image",
+    "responsive",
+    "srcset",
+    "avif",
+    "webp"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/image"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "src",
+    "dist"
+  ],
+  "dependencies": {
+    "@fyrqo/config": "workspace:*",
+    "@fyrqo/core": "workspace:*",
+    "@fyrqo/spec": "workspace:*"
+  },
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

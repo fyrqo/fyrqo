@@ -9,7 +9,7 @@ order: 3
 
 ## Assets
 
-Everything under `/_fyrqo/` (island chunks, CSS, fonts, images referenced from CSS) has a content hash in its name and is served with:
+Everything under `/_fyrqo/` (island chunks, CSS, fonts, images referenced from CSS, and the images [`<Image>`](/docs/images) encodes under `/_fyrqo/img/`) has a content hash in its name and is served with:
 
 ```bash
 Cache-Control: public, max-age=31536000, immutable

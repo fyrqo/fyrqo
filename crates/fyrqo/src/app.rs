@@ -190,6 +190,8 @@ struct Inner {
     /// `src/channels/<name>.ts`, by name.
     channels: HashMap<String, Arc<crate::realtime::Channel>>,
     regenerating: Mutex<HashMap<String, Shared<BoxFuture<'static, Option<CacheEntry>>>>>,
+    /// `images` as a JS value, for `<Image>` (`fyrqo::image`).
+    image_options: Arc<Value>,
 }
 
 /// A Fyrqo app: a WinterTC-style fetch handler (`app.fetch(request, platform)`).
@@ -489,6 +491,9 @@ impl AppBuilder {
                 fallbacks: fallbacks.into_iter().map(|f| (PrefixMatcher::new(&f.pattern), f)).collect(),
                 not_found: self.not_found,
                 manifest: Arc::new(self.manifest),
+                image_options: Arc::new(
+                    self.options.images.as_ref().map(Value::from_serde).unwrap_or_else(crate::image::default_options),
+                ),
                 options: self.options,
                 trusted,
                 store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
@@ -1028,7 +1033,8 @@ impl Inner {
             head.merge(&h(&with_data(&cv, &leaf_data)));
         }
         let prerender = ctx.header("x-fyrqo-prerender") == Some("1");
-        let render = Render::new(self.manifest.clone(), self.dev(), !prerender);
+        let render =
+            Render::new(self.manifest.clone(), self.dev(), !prerender).with_image_options(self.image_options.clone());
         let outlet = self.options.client_navigation().is_some();
         let params = cv.get("params");
         let url = cv.get("url");

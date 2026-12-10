@@ -1,4 +1,6 @@
 import { For } from 'fyrqo'
+import { Image } from 'fyrqo/image'
+import fjord from '../images/fjord.jpg'
 import { posts } from '../lib/posts.ts'
 
 export const head = {
@@ -12,6 +14,7 @@ export default function Index(props: { data: ReturnType<typeof loader> }) {
   return (
     <>
       <h1>Blog</h1>
+      <Image src={fjord} alt="A fjord at dawn" sizes="(min-width: 40rem) 40rem, 100vw" />
       <ul>
         <For each={props.data.posts}>
           {(post) => (

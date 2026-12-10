@@ -263,11 +263,15 @@ function boundary(render: () => unknown, fallback: () => unknown): SSRNode {
   const own: Region = { pending: new Set() }
   const start = { path, counter, depth: islandDepth }
   region = own
+  // Images in a region never take the automatic priority: it may stream after the shell.
+  const image = SSR_HOOKS.image
+  SSR_HOOKS.image = undefined
   let html: string
   try {
     html = esc(render())
   } finally {
     region = outer
+    SSR_HOOKS.image = image
   }
   if (own.pending.size === 0) return new SSRNode(html)
   if (!r.stream) {
@@ -287,23 +291,28 @@ interface Position {
   depth: number
 }
 
-/** One synchronous render pass with `ctx` active; returns the HTML and what it waited for. */
+/**
+ * One synchronous render pass with `ctx` active; returns the HTML and what it waited for. `at`:
+ * where a streamed region starts (the document itself when omitted).
+ */
 function pass(
   ctx: RenderContext,
   r: RenderState | null,
   fn: () => unknown,
-  at: Position = { path: '', counter: 0, depth: 0 },
+  at?: Position,
 ): { html: string; pending: Set<PromiseLike<unknown>> } {
   const saved = { context, state, region, path, counter, hooks: { ...SSR_HOOKS } }
   const own: Region = { pending: new Set() }
   context = ctx
   state = r
   region = own
-  path = at.path
-  counter = at.counter
-  islandDepth = at.depth
+  path = at?.path ?? ''
+  counter = at?.counter ?? 0
+  islandDepth = at?.depth ?? 0
   SSR_HOOKS.suspend = suspend
   SSR_HOOKS.boundary = r ? boundary : undefined
+  // Each pass of the document starts the automatic image priority afresh.
+  SSR_HOOKS.image = at ? undefined : { auto: true }
   ctx.scope ??= { data: new Map() }
   try {
     const scope = ctx.scope
@@ -314,6 +323,7 @@ function pass(
     ;({ context, state, region, path, counter } = saved)
     SSR_HOOKS.suspend = saved.hooks.suspend
     SSR_HOOKS.boundary = saved.hooks.boundary
+    SSR_HOOKS.image = saved.hooks.image
   }
 }
 
@@ -529,11 +539,15 @@ export function island<P extends object>(
     // A client-only page's fallback is replaced, not hydrated: it renders as outside the island.
     if (only) html = typeof only === 'function' ? esc(only()) : ''
     else {
+      // The browser renders the island again without the document's state: no automatic priority.
+      const image = SSR_HOOKS.image
+      SSR_HOOKS.image = undefined
       islandDepth++
       try {
         html = esc(component(props))
       } finally {
         islandDepth--
+        SSR_HOOKS.image = image
       }
     }
     ctx.islands.push({ id, url, strategy })

@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-09
 - Author(s): axxra
-- Status: draft
+- Status: accepted
 - Tracking issue: —
 
 ## Summary
@@ -292,33 +292,33 @@ needed (the codecs ship with the CLI). The starter gets one example image on its
 
 ## Implementation plan
 
-- [ ] **1. Package and markup rules (TS).** New `packages/image` (`src/index.ts`: `Image`, `ImageSource`,
+- [x] **1. Package and markup rules (TS).** New `packages/image` (`src/index.ts`: `Image`, `ImageSource`,
   `ImageProps`, `srcset`, loader URL builders; `package.json` with no dependencies, `sideEffects: false`), the
   `fyrqo/image` entry (`packages/cli/src/image-entry.ts`, `packages/cli/package.json` exports), defaults in
   `packages/config/src/defaults.ts` (+ `bun run gen`). Tests: `packages/image/test/markup.test.ts` (widths never
   upscale, densities, sizes/`auto`, SVG passthrough, formats order, attribute order, escaping), size budget entry in
   `scripts/size-check.ts`.
-- [ ] **2. Import plugin and types.** `packages/cli/src/images.ts` (header parsing for JPEG/PNG/WebP/AVIF/GIF/SVG,
+- [x] **2. Import plugin and types.** `packages/cli/src/images.ts` (header parsing for JPEG/PNG/WebP/AVIF/GIF/SVG,
   EXIF orientation, job table, module source), registration in `packages/cli/src/build.ts` (server and client
   builds), `assets.d.ts` image modules in `packages/cli/src/app-types.ts`. Tests: `packages/cli/test/images.test.ts`
   (dimensions for each format from tiny fixtures in `packages/cli/test/fixtures/images/`, rotated EXIF, hash
   stability), `packages/cli/test/app-types.test.ts`.
-- [ ] **3. Codecs and the encoder pool.** `packages/cli/src/images/codecs.ts` (`Codec` interface over jSquash),
+- [x] **3. Codecs and the encoder pool.** `packages/cli/src/images/codecs.ts` (`Codec` interface over jSquash),
   `packages/cli/src/images/pool.ts` (Bun workers, `images.jobs`), cache read/write and pruning; dependencies in
   `packages/cli/package.json`. First task of the PR: confirm each jSquash codec initialises under Bun from a file
   path (as `icons.ts:85-94` does for resvg). Tests: `packages/cli/test/images-encode.test.ts` (one small JPEG →
   every format and width; output decodes back at the right size; second run hits the cache; settings change misses;
   metadata stripped; `IMAGE_MAX_PIXELS` error).
-- [ ] **4. Priority in SSR.** Render-state flag in `packages/server/src/runtime.ts` and its use in `Image`. Tests:
+- [x] **4. Priority in SSR.** Render-state flag in `packages/server/src/runtime.ts` and its use in `Image`. Tests:
   `packages/server/test/handler.test.ts` (first large image high, logo skipped, explicit `priority` disables auto,
   streamed region never first).
-- [ ] **5. Manifest and config.** `ImageManifest` and `AppOptions.images` in `packages/spec/defs/index.ts` (regenerate
+- [x] **5. Manifest and config.** `ImageManifest` and `AppOptions.images` in `packages/spec/defs/index.ts` (regenerate
   spec), `images` in `packages/cli/src/schema.ts` (regenerates `docs/guide/config.md`), `images.public` processing
   and `dist/server/images.json` in `packages/cli/src/build.ts`. Tests: `packages/cli/test/config.test.ts`,
   `scripts` gen check.
-- [ ] **6. Dev on-demand encoding.** `packages/cli/src/dev.ts` (serve `/_fyrqo/img/` misses through the pool). Tests:
+- [x] **6. Dev on-demand encoding.** `packages/cli/src/dev.ts` (serve `/_fyrqo/img/` misses through the pool). Tests:
   `e2e/dev.test.ts` (page markup equals the production build's; first image request encodes, second is a cache hit).
-- [ ] **7. Rust markup.** `crates/fyrqo/src/image.rs`, `images.json` loading in `crates/fyrqo-server` and
+- [x] **7. Rust markup.** `crates/fyrqo/src/image.rs`, `images.json` loading in `crates/fyrqo-server` and
   `crates/fyrqo-worker` (`Build.images`), compiler mapping in `packages/compiler/src/rust/module.ts` and `emit.ts`
   (builtin `image.Image`, image imports as constants). Tests: `scripts/gen-image-fixtures.ts` +
   `scripts/image-fixtures.test.ts` + `crates/fyrqo/tests/image.rs`; `packages/compiler/test/rust.test.ts` (emitted
@@ -331,24 +331,63 @@ needed (the codecs ship with the CLI). The starter gets one example image on its
   endpoint's validation (width not allowed → 400, foreign URL → 403); `e2e/runtimes/run.ts` Cloudflare targets fetch
   a resized image through the local Images simulator; Vercel config snapshot in a new
   `packages/adapters/vercel/test/images.test.ts`.
-- [ ] **9. Docs and starter.** New `docs/guide/images.md` (frontmatter `section: Data & server`, next to
+- [x] **9. Docs and starter.** New `docs/guide/images.md` (frontmatter `section: Data & server`, next to
   `styling.md`): usage, how widths and `sizes` work, priority, loaders per host, config, cache in CI; updates to
   `docs/guide/caching.md` (`/_fyrqo/img/` is immutable), `deployment.md` (loaders per adapter), `cloudflare.md` (RFC
   0003, Images binding), `budgets.md` (images are not counted in JS budgets), `project-structure.md`
   (`.fyrqo/cache/images`); starter image in `packages/create-fyrqo/template` then
   `bun scripts/export-templates.ts ../templates`; changeset.
 
-## Unresolved questions
+As built, where it differs from the plan above:
 
-1. **Default widths.** `[640, 960, 1280, 1920, 2560]` is five encodes per format. Fewer widths build faster; more fit
-   layouts more tightly. Should `widths` instead be derived per image from `sizes` and common viewports?
-2. **WebP in the defaults.** Keep `['avif', 'webp']`, or ship `['avif']` (half the encode time, a JPEG/PNG fallback
-   still covers every browser)?
-3. **Automatic priority.** Is "first image at least 200 px wide" the right heuristic, or should automatic priority
-   be off by default and `priority` explicit (simpler to explain, but the common mistake stays common)?
-4. **Colour management.** jSquash decoders return pixels without applying ICC profiles; Display P3 photos would
-   shift colours. Convert with a small ICC step in TS, keep P3 by passing the profile through, or document it?
-5. **Codec maintenance.** jSquash's codec packages last released in 2025. Accept that with the `Codec` seam, or start
-   on `@img/sharp-wasm32` (active, faster, LGPL, Node-API under Bun unverified)?
-6. **Install size.** About 10 MB of Wasm codecs in every `fyrqo` install, used or not. Keep them as CLI
-   dependencies (like resvg), or make them optional and install on first use (`fyrqo add image`)?
+- `fyrqo/image` re-exports `@fyrqo/image` from `packages/cli/src/image.ts`; the PNG decoder that lived there (RFC
+  0002) moved to `packages/cli/src/raster.ts`. The import plugin, probe and pipeline live in
+  `packages/cli/src/images/` (`index.ts`, `probe.ts`, `codecs.ts`, `pool.ts`, `worker.ts`). `@fyrqo/image` depends
+  only on `@fyrqo/core` (the render-state flag), `@fyrqo/config` (defaults) and `@fyrqo/spec` (types).
+- No `images.json`: the `images.public` table is `AppOptions.images.public` (`options.json`), which both runtimes
+  already load, so no new build file, loader or embed was needed. TS bundles get the same options through a build
+  `define`.
+- Priority tests are in `packages/server/test/images.test.ts`; dev on-demand encoding is tested in
+  `packages/cli/test/images-encode.test.ts` rather than `e2e/dev.test.ts`.
+- Step 8 shipped in part: the `'vercel'`, `'netlify'` and template URL builders (TS and Rust, in the fixtures),
+  `images` in `.vercel/output/config.json`, and the Netlify `remote_images` hint. The Cloudflare `/_fyrqo/image`
+  endpoint is a follow-up (below).
+- Step 9 without the starter image (follow-up below); `examples/blog` has an imported hero, an SVG logo and an
+  `images.public` file, checked by `scripts/rust-static-parity.ts`.
+
+### Follow-ups
+
+- The `'cloudflare'` loader: the `/_fyrqo/image` endpoint in `packages/server` and `crates/fyrqo-worker` (width and
+  quality allowlists, `images.remote`, Cache API), with `IMAGE_ENDPOINT` and `IMAGE_RUNTIME_CACHE`, and its
+  Images-simulator test in `e2e/runtimes`.
+- A starter image (`packages/create-fyrqo/template`, then `bun scripts/export-templates.ts ../templates`).
+- A dev warning for string sources rendered as a plain `<img>` without `width`/`height`.
+- Blur or dominant-colour placeholders (non-goal here).
+
+## Resolved questions
+
+Decided when the RFC was accepted, choosing the simplest option that fits the repo:
+
+1. **Default widths**: keep the fixed `[640, 960, 1280, 1920, 2560]`. Deriving widths from `sizes` would need the
+   props at build time, and imports are processed before any page renders. Apps set `images.widths`.
+2. **WebP in the defaults**: keep `['avif', 'webp']`. WebP is the cheaper encode and the smaller fallback for
+   browsers without AVIF; `formats: ['avif']` is one line.
+3. **Automatic priority**: keep `'first'` with `priorityMinWidth`, narrowed to what both runtimes can decide in one
+   pass: an explicit `priority` turns the automatic choice off for the images *after* it (not anywhere in the
+   document), and images in islands and in `<Suspense>`/`<Await fallback>` regions neither take nor turn off the
+   automatic choice. `fetchpriority="high"` counts as `priority`.
+4. **Colour management**: documented. Pixels are not converted and the ICC profile is not copied (export sRGB). A
+   conversion step can sit behind the `Codec` interface later.
+5. **Codecs**: jSquash, behind the `Codec` seam (`packages/cli/src/images/codecs.ts`); verified under Bun with an
+   `ImageData` polyfill. The codec package versions are part of the cache key.
+6. **Install size**: the codecs stay CLI dependencies, like resvg, and load only when an image is encoded.
+
+Smaller choices made while building:
+
+- Density descriptors pick from the already encoded widths (the smallest file at least `width × d` wide, else the
+  largest), so the build never needs the display width; duplicate files are listed once.
+- `loading: 'eager'` gives `loading="eager"` without `decoding`.
+- Runtime loaders take their quality from a new `images.quality.loader` (`IMAGE_QUALITY_LOADER`, 75); a template
+  loader gets `{src}` as given, `{w}` and `{q}`.
+- GIFs always pass through unresized (jSquash has no GIF codec), like SVG; an SVG without a usable size
+  (`width`/`height` in px, or a `viewBox`) is a build error.

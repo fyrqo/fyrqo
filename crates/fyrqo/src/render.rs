@@ -20,11 +20,18 @@ pub struct IslandUse {
 
 type Region = (u32, BoxFuture<'static, Result<Value>>);
 
-#[derive(Default)]
 pub(crate) struct State {
     pub islands: Vec<IslandUse>,
     pub ids: u32,
     pub deferred: Vec<Region>,
+    /// `fyrqo/image`: the document's automatic priority image is still to be chosen.
+    pub image_auto: bool,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State { islands: Vec::new(), ids: 0, deferred: Vec::new(), image_auto: true }
+    }
 }
 
 /// The render context of one page: cheap to clone, shared by everything rendered for it.
@@ -37,11 +44,39 @@ pub struct Render {
     pub dev: bool,
     /// Stream Suspense regions (true) or wait for everything (prerendering, ISR).
     pub stream: bool,
+    /// `images` from the app options (`fyrqo/image`).
+    image_options: Arc<Value>,
+    /// Outside islands and Suspense regions: images take part in the automatic priority.
+    image_scope: bool,
 }
 
 impl Render {
     pub fn new(manifest: Arc<ClientManifest>, dev: bool, stream: bool) -> Render {
-        Render { state: Arc::default(), manifest, island_depth: 0, dev, stream }
+        Render {
+            state: Arc::default(),
+            manifest,
+            island_depth: 0,
+            dev,
+            stream,
+            image_options: Arc::new(crate::image::default_options()),
+            image_scope: true,
+        }
+    }
+
+    /// Sets the `images` options `<Image>` renders with.
+    pub fn with_image_options(mut self, options: Arc<Value>) -> Render {
+        self.image_options = options;
+        self
+    }
+
+    /// The `images` options.
+    pub fn image_options(&self) -> Arc<Value> {
+        self.image_options.clone()
+    }
+
+    /// Whether an image rendered here may take the document's automatic priority.
+    pub fn image_scope(&self) -> bool {
+        self.image_scope
     }
 
     pub fn islands(&self) -> Vec<IslandUse> {
@@ -60,7 +95,8 @@ impl Render {
         F: FnOnce(Render) -> FF,
         FF: Future<Output = Result<Value>>,
     {
-        let mut fut = children(self.clone());
+        // Images in a region never take the automatic priority: it may stream after the shell.
+        let mut fut = children(Render { image_scope: false, ..self.clone() });
         if !self.stream {
             return fut.await;
         }
@@ -132,7 +168,8 @@ impl Render {
         if only {
             strategy = "load".into();
         }
-        let inner = Render { island_depth: self.island_depth + 1, ..self.clone() };
+        // The browser renders the island again without the document's state: no automatic priority.
+        let inner = Render { island_depth: self.island_depth + 1, image_scope: false, ..self.clone() };
         let html = if only {
             match fallback {
                 Some(f) => esc(&f.await?),

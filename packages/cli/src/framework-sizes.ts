@@ -9,11 +9,13 @@
  *   store-full:  every @fyrqo/store export (drivers, persisted, searchParam, resource)
  *   router:      the opt-in client router (navigation: 'client'); core excluded
  *   stream-swap: the inline script streamed pages start with
+ *   image:       `<Image>` in an island (fyrqo/image), compiled for the browser; core and dom excluded
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
+import { fyrqoPlugin } from '@fyrqo/compiler'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
@@ -25,6 +27,8 @@ export const BUDGETS = {
   'store-full': 2 * 1024,
   router: 4.25 * 1024,
   'stream-swap': 0.25 * 1024,
+  // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
+  image: 1.5 * 1024,
 }
 
 export interface Size {
@@ -65,6 +69,8 @@ export async function measureSizes(): Promise<Size[]> {
       minify: true,
       format: 'esm',
       external,
+      // `<Image>` is TSX: compiled as the build compiles islands.
+      plugins: [fyrqoPlugin({ mode: 'dom', root: tmp })],
     })
     if (!result.success) throw new Error(result.logs.map((l) => l.message).join('\n'))
     return size(name, new Uint8Array(await (result.outputs[0] as Blob).arrayBuffer()))
@@ -84,6 +90,10 @@ export async function measureSizes(): Promise<Size[]> {
       await measure('store-full', `export * from ${q('@fyrqo/store')}`, ['@fyrqo/core']),
       await measure('router', '', ['@fyrqo/core'], at('@fyrqo/dom/router')),
       size('stream-swap', new TextEncoder().encode(SWAP_SCRIPT)),
+      await measure('image', `export { Image } from ${q('@fyrqo/image')}`, [
+        '@fyrqo/core',
+        '@fyrqo/dom',
+      ]),
     ]
   } finally {
     rmSync(tmp, { recursive: true, force: true })

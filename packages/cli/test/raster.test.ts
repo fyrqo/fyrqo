@@ -10,7 +10,7 @@ import {
   ico,
   parseColor,
   resize,
-} from '../src/image.ts'
+} from '../src/raster.ts'
 import fixtures from './fixtures/png.json' with { type: 'json' }
 
 const bytes = (b64: string): Uint8Array => new Uint8Array(Buffer.from(b64, 'base64'))

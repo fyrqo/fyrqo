@@ -11,6 +11,7 @@ import type { ServeOptions } from '@fyrqo/serve'
 import type { AppOptions, CorsOptions } from '@fyrqo/server'
 import type { DepEquivalent } from './add.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
+import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import { configSpec } from './schema.ts'
 import type { TypeScriptOptions } from './sources.ts'
@@ -37,6 +38,8 @@ export interface AdapterContext {
   immutable: { prefix: string; cacheControl: string }
   /** With `icon` in the config: writes Tauri's icons into a Tauri project; returns the files. */
   icons?: { tauri: (tauriDir: string) => Promise<string[]> }
+  /** `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). */
+  images?: AdapterImages
   /** The resolved backend: which runtime and default mode this build targets. */
   backend?: { runtime: Runtime; mode: Mode }
   /**
@@ -68,6 +71,17 @@ export interface AdapterContext {
     }>
   }
   log: (message: string) => void
+}
+
+/** What an adapter needs to know about `images`. */
+export interface AdapterImages {
+  /** `none`, `vercel`, `netlify` or a URL template. */
+  loader: string
+  /** Every width `<Image>` may ask a runtime loader for. */
+  widths: number[]
+  quality: number
+  /** Remote URL patterns the loader may fetch (`https://cms.example.com/**`). */
+  remote: string[]
 }
 
 export interface Adapter {
@@ -194,6 +208,8 @@ export interface FyrqoConfig {
   icon?: string | IconConfig
   /** Installable and offline: a web app manifest and a service worker. `true` for the defaults. */
   pwa?: boolean | PwaConfig
+  /** `fyrqo/image`: the widths, formats and quality images are encoded at, priority, loaders. */
+  images?: ImagesConfig
   /** Security headers, including a Content Security Policy with the hashes of Fyrqo's inline scripts. */
   security?: SecurityConfig
   /** Typed routes: `.fyrqo/types/routes.d.ts`, route id checks and `search` params. */
@@ -246,6 +262,7 @@ export interface ResolvedConfig {
   security: SecurityConfig
   icon?: ResolvedIcon
   pwa?: ResolvedPwa
+  images: ResolvedImages
   routes: Required<Omit<RoutesConfig, 'invalidSearch'>>
   srcDir: string
   outDir: string
@@ -407,6 +424,32 @@ function resolveDataPaths(root: string, data: DataOptions): DataOptions {
   return { ...(kv ? { kv } : {}), ...(db ? { db } : {}), ...(files ? { files } : {}) }
 }
 
+/** `images`: every option resolved, defaults from `defaults.ts`. */
+export function resolveImages(root: string, i: ImagesConfig = {}): ResolvedImages {
+  return {
+    widths: i.widths ?? d.IMAGE_WIDTHS,
+    densities: i.densities ?? d.IMAGE_DENSITIES,
+    formats: i.formats ?? (d.IMAGE_FORMATS as ('avif' | 'webp')[]),
+    quality: {
+      avif: i.quality?.avif ?? d.IMAGE_QUALITY_AVIF,
+      webp: i.quality?.webp ?? d.IMAGE_QUALITY_WEBP,
+      jpeg: i.quality?.jpeg ?? d.IMAGE_QUALITY_JPEG,
+      loader: i.quality?.loader ?? d.IMAGE_QUALITY_LOADER,
+    },
+    avifSpeed: i.avifSpeed ?? d.IMAGE_AVIF_SPEED,
+    sizes: i.sizes ?? d.IMAGE_DEFAULT_SIZES,
+    sizesAuto: i.sizesAuto ?? d.IMAGE_SIZES_AUTO,
+    priority: i.priority ?? d.IMAGE_AUTO_PRIORITY,
+    priorityMinWidth: i.priorityMinWidth ?? d.IMAGE_PRIORITY_MIN_WIDTH,
+    loader: i.loader ?? d.IMAGE_LOADER,
+    remote: i.remote ?? [],
+    public: i.public ?? [],
+    jobs: i.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
+    maxAgeDays: i.cache?.maxAgeDays ?? d.IMAGE_CACHE_MAX_AGE_DAYS,
+    cacheDir: join(root, d.IMAGE_CACHE_DIR),
+  }
+}
+
 const expandHome = (p: string): string =>
   p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p
 
@@ -480,6 +523,7 @@ export async function loadConfig(
     security: config.security ?? {},
     ...(icon ? { icon } : {}),
     ...(pwa ? { pwa } : {}),
+    images: resolveImages(root, config.images),
     routes: {
       types: config.routes?.types ?? d.ROUTE_TYPES,
       checkIds: config.routes?.checkIds ?? d.ROUTE_ID_CHECK,

@@ -3,13 +3,22 @@ import { join } from 'node:path'
 import { TYPES_DIR } from '@fyrqo/config/defaults'
 import { routesRs, routeTypes, scanRoutes } from '@fyrqo/router/scan'
 
+const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'svg']
+
 /**
  * `.fyrqo/types/assets.d.ts`: what a source file may import besides code. CSS is imported for its
  * side effect (`import './app.css'`); TypeScript 6 checks such imports, so it needs a declaration.
+ * An image import is the `ImageSource` the build measured (`fyrqo/image`).
  */
 export const ASSETS_DTS = `// Written by fyrqo build/dev/sync. Do not edit.
 declare module '*.css' {}
-`
+${IMAGE_EXTENSIONS.map(
+  (ext) => `declare module '*.${ext}' {
+  const image: import('fyrqo/image').ImageSource
+  export default image
+}
+`,
+).join('')}`
 
 /** Writes a file unless it already has this content, so the TS server only re-checks on change. */
 export function writeIfChanged(file: string, text: string): boolean {

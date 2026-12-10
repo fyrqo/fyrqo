@@ -218,6 +218,12 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       },
       ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
       backend: { runtime: config.backend.runtime, mode: config.backend.mode },
+      images: {
+        loader: config.images.loader,
+        widths: config.images.widths,
+        quality: config.images.quality.loader,
+        remote: config.images.remote,
+      },
       log,
     })
     console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)

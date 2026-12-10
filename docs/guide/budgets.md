@@ -42,6 +42,7 @@ export default defineConfig({
 | A counter island | ≈0.2 KB | when it's needed |
 | `defineStore` + persistence | {{size:store}} | pages whose islands use stores |
 | Client router (opt-in) | {{size:router}} | apps with `navigation: 'client'` |
+| [`<Image>`](/docs/images) in an island | {{size:image}} | islands that render images (server-rendered images ship no JS) |
 | Static page | **0 KB** | — |
 
 Shared code is split into chunks, and the browser caches them across pages, because every file under `/_fyrqo/` has a content hash and `Cache-Control: immutable`.

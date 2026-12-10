@@ -25,11 +25,15 @@ into `dist/server`, which whichever runtime serves the app reads:
 
 | File | Spec type |
 | --- | --- |
-| `options.json` | `AppOptions` |
+| `options.json` | `AppOptions` (with `images`: what `<Image>` renders with) |
 | `manifest.json` | `ClientManifest` |
 | `serve.json` | `ServeOptions` |
 | `operations.json` | `Operation` per route |
 | `channels.json` | `ContractSchemas` per channel |
+
+Image imports are compiled into both: an `ImageSource` (the build's measured, hashed files) in the
+TS bundle and as a constant in the Rust crate, and `<Image>` renders the same markup in both
+(`@fyrqo/image`, `fyrqo::image`).
 
 Their shapes, and the realtime wire frames, are defined once in `@fyrqo/spec` (`packages/spec/defs`)
 and generated as TS types, JSON Schema and serde types, so the runtimes can't disagree on a shape.
@@ -51,6 +55,7 @@ conformance suite for Bun, Node, Deno and Rust (`bun run e2e:server`), and share
 | `@fyrqo/spec` | the JSON shapes both runtimes share (generated types only) | any runtime code |
 | `@fyrqo/serve` | WinterTC fetch handlers on Bun, Node, Deno | the framework (serves any handler) |
 | `@fyrqo/openapi`, `@fyrqo/realtime`, `@fyrqo/data` | their feature, `@fyrqo/spec` types | DOM (`realtime` client aside) |
+| `@fyrqo/image` | `<Image>` markup from build-time data, core, `@fyrqo/spec` types | codecs (they are a CLI build dependency only) |
 | crates `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` | the same behaviour in Rust, `spec.rs` types | a JS engine |
 
 The server bundle must stay web-standard so the same output runs on edge runtimes. CI builds it with `target: 'browser'` through the Cloudflare, Vercel and Deno adapters to enforce this.

@@ -11,3 +11,10 @@ main {
 time {
   color: #6b6375;
 }
+img {
+  max-width: 100%;
+  height: auto;
+}
+a img {
+  vertical-align: middle;
+}

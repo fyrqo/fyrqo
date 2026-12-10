@@ -50,7 +50,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - Stable status for every adapter after real deployments
 - Vercel's native ISR cache out of the box
 - Island children (static slots)
-- `@fyrqo/image` (responsive srcset, AVIF/WebP) and font fallbacks
+- Font fallbacks, and the Cloudflare Images loader for `<Image>` ([Images](/docs/images) are in: AVIF/WebP srcsets from the build, on both runtimes)
 - Typed routes and typed loader data
 - State-preserving HMR and source-mapped stacks in dev
 - A Vite plugin for Node-only toolchains

@@ -443,3 +443,46 @@ test('non-portable calls name the way out', () => {
     /only belongs in islands/,
   )
 })
+
+test('fyrqo/image: an image import is the build’s ImageSource, <Image> the Rust builtin', () => {
+  const source = `import { Image } from 'fyrqo/image'
+import hero from './hero.jpg'
+export default function P() { return <main><Image src={hero} alt="Hero" sizes="50vw" /></main> }`
+  const scan = scanModule('/app/src/routes/+page.tsx', 'src/routes/+page.tsx', source)
+  const image = {
+    src: '/_fyrqo/img/hero.1.640.jpg',
+    width: 640,
+    height: 320,
+    format: 'jpeg',
+    files: {},
+  }
+  const seen: string[] = []
+  const code = emitModule(scan, {
+    resolve: () => undefined,
+    image: (_scan, spec) => {
+      seen.push(spec)
+      return image
+    },
+  })
+  expect(seen).toEqual(['./hero.jpg'])
+  expect(code).toContain(
+    `pub fn img_hero() -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::image::source(${JSON.stringify(JSON.stringify(image))})) }`,
+  )
+  expect(code).toContain(
+    'fyrqo::image::render(&r, &fyrqo::Value::object(vec![("src".to_string(), super::m_',
+  )
+  expect(code).toContain('::img_hero()?.clone())')
+  expect(code).toContain('("sizes".to_string(), fyrqo::Value::str("50vw"))')
+  // Without the build (portability checks), an image import is `undefined`.
+  expect(emit(source)).toContain(
+    'pub fn img_hero() -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::Value::Undefined) }',
+  )
+})
+
+test('fyrqo/image: only <Image> is portable', () => {
+  fails(
+    `import { renderImage } from 'fyrqo/image'
+export default function P() { return <p>{renderImage({ src: '/a.jpg', alt: '' })}</p> }`,
+    /renderImage/,
+  )
+})

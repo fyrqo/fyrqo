@@ -1701,7 +1701,8 @@ export class Emitter {
     let out = ''
     for (const name of names) {
       const b = scope.get(name)
-      if (b && (b.kind === 'value' || b.kind === 'signal'))
+      // Module constants and image imports are calls, not locals: nothing to capture.
+      if (b && (b.kind === 'value' || b.kind === 'signal') && /^[A-Za-z_]\w*$/.test(b.rust))
         out += `let ${b.rust} = ${b.rust}.clone();`
       if (b?.kind === 'ctx' && !out.includes(`let ${b.rust} =`))
         out += `let ${b.rust} = ${b.rust}.clone();`
@@ -1718,6 +1719,9 @@ export class Emitter {
     const name = tagName(node.openingElement.name)
     const b = scope.get(name)
     if (b?.kind === 'builtin' && BUILTIN_FLOW.has(b.name)) return this.flow(b.name, node, scope)
+    // `<Image>` from fyrqo/image: the same markup rules in Rust (`fyrqo::image`).
+    if (b?.kind === 'builtin' && b.name === 'image.Image')
+      return `fyrqo::image::render(&r, &${this.props(node, scope)})`
     if (b?.kind === 'component') {
       this.ctx.uses.add(b.path)
       return `${b.path}(r.clone(), ${this.props(node, scope)}).await?`

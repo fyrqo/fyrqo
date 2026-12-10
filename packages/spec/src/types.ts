@@ -32,6 +32,8 @@ export interface AppOptions {
   invalidSearch?: 'defaults' | '400'
   /** Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`). */
   headers?: HeaderRule[]
+  /** `images`: what `<Image>` needs at render time, in both runtimes. */
+  images?: ImageOptions
   /** Set by `fyrqo dev`. */
   dev?: boolean
 }
@@ -171,6 +173,42 @@ export interface HeaderRule {
   set?: Record<string, string>
   /** Headers to remove, by name. */
   remove?: string[]
+}
+
+/** `images`: what `<Image>` needs at render time, in both runtimes. */
+export interface ImageOptions {
+  /** Widths the build encodes, and the widths a runtime loader may ask for. */
+  widths: number[]
+  /** Pixel densities offered for an image with a display `width` and no `sizes`. */
+  densities: number[]
+  /** `sizes` when an image has neither `sizes` nor `width`. */
+  sizes: string
+  /** Lazy images get `sizes="auto, …"`. */
+  sizesAuto: boolean
+  /** The first large image of a document (outside islands and Suspense regions) gets `fetchpriority="high"`. */
+  autoPriority: boolean
+  /** Display width (CSS px) an image needs to be chosen as the priority image. */
+  priorityMinWidth: number
+  /** How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`. */
+  loader: string
+  /** The quality a runtime loader asks for. */
+  quality: number
+  /** Files under `public/` processed at build (`images.public`), by URL path. */
+  public?: Record<string, ImageSource>
+}
+
+/** An image the build measured and encoded: what importing an image gives. */
+export interface ImageSource {
+  /** The fallback file at the largest width (the file itself for SVG and GIF). */
+  src: string
+  /** Intrinsic width in pixels, after EXIF orientation. */
+  width: number
+  /** Intrinsic height in pixels, after EXIF orientation. */
+  height: number
+  /** The source format. */
+  format: 'jpeg' | 'png' | 'webp' | 'avif' | 'gif' | 'svg'
+  /** Encoded files: format → width → URL, modern formats first and the source format last. Empty for SVG and GIF (served as they are). */
+  files?: Record<string, Record<string, string>>
 }
 
 /** Incremental static regeneration settings. */

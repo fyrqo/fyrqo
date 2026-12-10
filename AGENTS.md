@@ -18,7 +18,7 @@ optional Rust runtime that serves the same HTML byte for byte. Tooling runs on B
 | `packages/server` | Web-standard request handler and SSR runtime |
 | `packages/router` | Route scanning, matching, route module types |
 | `packages/config` | Option defaults (`src/defaults.ts`), validation |
-| `packages/store`, `data`, `fmt`, `openapi`, `realtime`, `serve`, `api-docs` | Stores, `ctx.kv`/`ctx.db`, formatting, OpenAPI, realtime, the production server, the API reference page |
+| `packages/store`, `data`, `fmt`, `image`, `openapi`, `realtime`, `serve`, `api-docs` | Stores, `ctx.kv`/`ctx.db`, formatting, responsive images (`<Image>`), OpenAPI, realtime, the production server, the API reference page |
 | `packages/spec` | JSON shapes shared by both runtimes (`defs/` → generated TS, JSON Schema, Rust) |
 | `packages/adapters/*`, `packages/targets/*` | Deployment adapters (bun, node, deno, static, cloudflare, vercel, netlify, aws-lambda, rust) and targets (tauri; extension is planned). PWA and app icons are built into the CLI (`pwa`, `icon`) |
 | `packages/create-fyrqo` | `bun create fyrqo`; its `template/` is the starter (also exported to fyrqo/templates) |

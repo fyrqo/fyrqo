@@ -3,6 +3,8 @@ export interface Post {
   title: string
   date: string
   body: string[]
+  /** A picture under `public/`, by path. */
+  image: string
 }
 
 export const posts: Post[] = [
@@ -14,6 +16,7 @@ export const posts: Post[] = [
       'Pages are HTML first.',
       'Interactivity is added per component, only where it is needed.',
     ],
+    image: '/photos/harbour.png',
   },
   {
     slug: 'instant-navigation',
@@ -23,6 +26,7 @@ export const posts: Post[] = [
       'Speculation Rules prerender the next page on hover.',
       'View Transitions animate between documents.',
     ],
+    image: '/photos/harbour.png',
   },
 ]
 

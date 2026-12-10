@@ -105,6 +105,10 @@
           },
           "description": "Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`)."
         },
+        "images": {
+          "$ref": "#/$defs/ImageOptions",
+          "description": "`images`: what `<Image>` needs at render time, in both runtimes."
+        },
         "dev": {
           "type": "boolean",
           "default": false,
@@ -450,6 +454,114 @@
       },
       "required": ["path"],
       "description": "Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself."
+    },
+    "ImageOptions": {
+      "type": "object",
+      "properties": {
+        "widths": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4294967295
+          },
+          "description": "Widths the build encodes, and the widths a runtime loader may ask for."
+        },
+        "densities": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Pixel densities offered for an image with a display `width` and no `sizes`."
+        },
+        "sizes": {
+          "type": "string",
+          "description": "`sizes` when an image has neither `sizes` nor `width`."
+        },
+        "sizesAuto": {
+          "type": "boolean",
+          "description": "Lazy images get `sizes=\"auto, …\"`."
+        },
+        "autoPriority": {
+          "type": "boolean",
+          "description": "The first large image of a document (outside islands and Suspense regions) gets `fetchpriority=\"high\"`."
+        },
+        "priorityMinWidth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Display width (CSS px) an image needs to be chosen as the priority image."
+        },
+        "loader": {
+          "type": "string",
+          "description": "How a string `src` gets a srcset: `none`, `vercel`, `netlify`, or a URL template with `{src}`, `{w}` and `{q}`."
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "The quality a runtime loader asks for."
+        },
+        "public": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ImageSource",
+            "description": "An image the build measured and encoded: what importing an image gives."
+          },
+          "default": {},
+          "description": "Files under `public/` processed at build (`images.public`), by URL path."
+        }
+      },
+      "required": [
+        "widths",
+        "densities",
+        "sizes",
+        "sizesAuto",
+        "autoPriority",
+        "priorityMinWidth",
+        "loader",
+        "quality"
+      ],
+      "description": "`images`: what `<Image>` needs at render time, in both runtimes."
+    },
+    "ImageSource": {
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": "string",
+          "description": "The fallback file at the largest width (the file itself for SVG and GIF)."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Intrinsic width in pixels, after EXIF orientation."
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Intrinsic height in pixels, after EXIF orientation."
+        },
+        "format": {
+          "type": "string",
+          "enum": ["jpeg", "png", "webp", "avif", "gif", "svg"],
+          "description": "The source format."
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "default": {},
+          "description": "Encoded files: format → width → URL, modern formats first and the source format last. Empty for SVG and GIF (served as they are)."
+        }
+      },
+      "required": ["src", "width", "height", "format"],
+      "description": "An image the build measured and encoded: what importing an image gives."
     },
     "IsrOptions": {
       "type": "object",
