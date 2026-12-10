@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dispatchRs, findCrates, rustDts, rustToTs, workerClientGuard } from '../src/crates.ts'
-import { scanDataTypes } from '../src/data-types.ts'
+import { dataRef, renameField, renameVariant, scanDataTypes } from '../src/data-types.ts'
 
 function crate(): string {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-'))
@@ -212,4 +212,68 @@ pub fn post() -> Post { todo!() }
   expect(dts).toContain('  type Author = unknown\n')
   expect(dts).not.toContain('export interface Post')
   expect(dts).toContain('export function post(): Promise<Post>')
+})
+
+test('serde rename rules, transparent, generics and visibility in the Data fast path', () => {
+  for (const [rule, variant, field] of [
+    ['lowercase', 'httpget', 'http_get'],
+    ['UPPERCASE', 'HTTPGET', 'HTTP_GET'],
+    ['camelCase', 'httpGet', 'httpGet'],
+    ['snake_case', 'http_get', 'http_get'],
+    ['SCREAMING_SNAKE_CASE', 'HTTP_GET', 'HTTP_GET'],
+    ['kebab-case', 'http-get', 'http-get'],
+    ['SCREAMING-KEBAB-CASE', 'HTTP-GET', 'HTTP-GET'],
+    ['PascalCase', 'HttpGet', 'HttpGet'],
+  ] as const) {
+    expect(renameVariant('HttpGet', rule)).toBe(rule === 'lowercase' ? 'httpget' : variant)
+    expect(renameField('http_get', rule)).toBe(rule === 'lowercase' ? 'http_get' : field)
+  }
+  const code = `
+#[derive(Serialize, Data)]
+#[serde(transparent)]
+pub struct Wrapper { #[serde(skip)] cache: u8, inner: Vec<u8> }
+
+#[derive(fyrqo::Data)]
+pub struct Generic<T> { pub t: T }
+
+#[derive(Serialize)]
+pub struct NotData { pub a: u8 }
+
+#[derive(Data)]
+#[serde(default)]
+pub(crate) struct Settings { pub(crate) r#type: String, #[serde(rename(serialize = "on", deserialize = "x"))] enabled: bool }
+
+#[derive(Data)]
+#[serde(tag = "t", rename_all_fields = "camelCase")]
+enum Shape { Circle { radius_px: f64 }, #[serde(skip)] Hidden, #[serde(rename = "sq")] Square { side: Cow<'static, str> } }
+
+#[derive(Data)]
+pub enum Empty {}
+
+#[derive(Data)]
+#[serde(untagged)]
+pub enum Loose { A { x: () }, B(std::collections::BTreeMap<String, Box<Wrapper>>, [u8; 2]) }
+
+#[derive(Data)]
+pub struct Unit;
+
+#[derive(Data)]
+pub struct Nothing {}
+`
+  const got = Object.fromEntries(scanDataTypes(code).map((d) => [d.name, d.ts]))
+  expect(got).toEqual({
+    Wrapper: 'number[]',
+    Settings: '{ type?: string; on?: boolean }',
+    Shape: '{ t: "Circle"; radiusPx: number } | { t: "sq"; side: string }',
+    Empty: 'never',
+    Loose: '{ x: null } | [Record<string, Wrapper>, number[]]',
+    Unit: 'null',
+    Nothing: 'Record<string, never>',
+  })
+  const refs = new Set<string>()
+  expect(dataRef('chrono::DateTime<Utc>', refs)).toBe('unknown')
+  expect(dataRef("&'a mut std::sync::Arc<Other>", refs)).toBe('Other')
+  expect(dataRef('fyrqo::serde_json::Value', refs)).toBe('unknown')
+  expect(dataRef('(u8)', refs)).toBe('number')
+  expect([...refs]).toEqual(['Other'])
 })
