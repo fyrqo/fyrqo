@@ -49,21 +49,21 @@
     },
     "packages/adapters/aws-lambda": {
       "name": "@fyrqo/adapter-aws-lambda",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
       },
     },
     "packages/adapters/bun": {
       "name": "@fyrqo/adapter-bun",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/serve": "workspace:*",
       },
     },
     "packages/adapters/cloudflare": {
       "name": "@fyrqo/adapter-cloudflare",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
         "@fyrqo/config": "workspace:*",
@@ -82,7 +82,7 @@
     },
     "packages/adapters/deno": {
       "name": "@fyrqo/adapter-deno",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
         "@fyrqo/serve": "workspace:*",
@@ -90,14 +90,14 @@
     },
     "packages/adapters/netlify": {
       "name": "@fyrqo/adapter-netlify",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
       },
     },
     "packages/adapters/node": {
       "name": "@fyrqo/adapter-node",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
         "@fyrqo/serve": "workspace:*",
@@ -105,14 +105,14 @@
     },
     "packages/adapters/rust": {
       "name": "@fyrqo/adapter-rust",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/config": "workspace:*",
       },
     },
     "packages/adapters/static": {
       "name": "@fyrqo/adapter-static",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
         "@fyrqo/router": "workspace:*",
@@ -120,25 +120,25 @@
     },
     "packages/adapters/utils": {
       "name": "@fyrqo/adapter-utils",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/config": "workspace:*",
       },
     },
     "packages/adapters/vercel": {
       "name": "@fyrqo/adapter-vercel",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/adapter-utils": "workspace:*",
       },
     },
     "packages/api-docs": {
       "name": "@fyrqo/api-docs",
-      "version": "0.5.0",
+      "version": "0.6.0",
     },
     "packages/cli": {
       "name": "fyrqo",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "bin": {
         "fyrqo": "./bin/fyrqo.ts",
       },
@@ -176,7 +176,7 @@
     },
     "packages/compiler": {
       "name": "@fyrqo/compiler",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/router": "workspace:*",
         "magic-string": "^0.30.21",
@@ -185,22 +185,22 @@
     },
     "packages/config": {
       "name": "@fyrqo/config",
-      "version": "0.5.0",
+      "version": "0.6.0",
     },
     "packages/core": {
       "name": "@fyrqo/core",
-      "version": "0.5.0",
+      "version": "0.6.0",
     },
     "packages/create-fyrqo": {
       "name": "create-fyrqo",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "bin": {
         "create-fyrqo": "./src/index.ts",
       },
     },
     "packages/data": {
       "name": "@fyrqo/data",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/config": "workspace:*",
         "@fyrqo/spec": "workspace:*",
@@ -208,7 +208,7 @@
     },
     "packages/dom": {
       "name": "@fyrqo/dom",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/config": "workspace:*",
         "@fyrqo/core": "workspace:*",
@@ -220,11 +220,11 @@
     },
     "packages/fmt": {
       "name": "@fyrqo/fmt",
-      "version": "0.5.0",
+      "version": "0.6.0",
     },
     "packages/image": {
       "name": "@fyrqo/image",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/config": "workspace:*",
         "@fyrqo/core": "workspace:*",
@@ -233,14 +233,14 @@
     },
     "packages/openapi": {
       "name": "@fyrqo/openapi",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/router": "workspace:*",
       },
     },
     "packages/realtime": {
       "name": "@fyrqo/realtime",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/openapi": "workspace:*",
         "@fyrqo/router": "workspace:*",
@@ -252,7 +252,7 @@
     },
     "packages/router": {
       "name": "@fyrqo/router",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/core": "workspace:*",
         "@fyrqo/data": "workspace:*",
@@ -260,7 +260,7 @@
     },
     "packages/serve": {
       "name": "@fyrqo/serve",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/config": "workspace:*",
         "@fyrqo/spec": "workspace:*",
@@ -268,7 +268,7 @@
     },
     "packages/server": {
       "name": "@fyrqo/server",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/config": "workspace:*",
         "@fyrqo/core": "workspace:*",
@@ -285,14 +285,14 @@
     },
     "packages/spec": {
       "name": "@fyrqo/spec",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "devDependencies": {
         "@fyrqo/openapi": "workspace:*",
       },
     },
     "packages/store": {
       "name": "@fyrqo/store",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/core": "workspace:*",
       },
@@ -307,7 +307,7 @@
     },
     "packages/targets/tauri": {
       "name": "@fyrqo/target-tauri",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "dependencies": {
         "@fyrqo/adapter-static": "workspace:*",
         "@fyrqo/config": "workspace:*",

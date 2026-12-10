@@ -15,7 +15,7 @@ rust-version.workspace = true
 # builds and tests anywhere.
 [dependencies]
 fyrqo.workspace = true
-fyrqo-server = { path = "../fyrqo-server", version = "=0.5.0" }
+fyrqo-server = { path = "../fyrqo-server", version = "=0.6.0" }
 bytes.workspace = true
 http.workspace = true
 futures-util.workspace = true

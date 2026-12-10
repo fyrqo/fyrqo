@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/image",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Responsive images for Fyrqo: <Image> with srcset, sizes, AVIF/WebP and fetch priority, encoded at build time, with identical markup on the TS and Rust runtimes.",
   "keywords": [
     "fyrqo",

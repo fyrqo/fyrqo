@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/dom",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Fyrqo client runtime: template cloning, fine-grained bindings, event delegation, island loader.",
   "keywords": [
     "fyrqo",

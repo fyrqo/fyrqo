@@ -1,6 +1,6 @@
 {
   "name": "@fyrqo/serve",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Fyrqo Server: runs any WinterTC fetch handler on Bun, Node and Deno with static files, compression, limits, proxy support, health checks, logs and graceful shutdown.",
   "keywords": [
     "fyrqo",
