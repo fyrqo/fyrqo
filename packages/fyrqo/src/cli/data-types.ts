@@ -292,6 +292,13 @@ function enumTs(body: string, attrs: Serde, refs: Set<string>): string {
   return out.length ? out.join(' | ') : 'never'
 }
 
+/**
+ * The `#[…]` attributes (one level of nested brackets, string literals whole) that end a text. Each part starts with
+ * its own character (`"`, `[`, anything else), so there is one way to match: `[^\]]*` beside `\[…\]` was exponential.
+ */
+const ATTRS =
+  /((?:#\[(?:[^[\]"]|"(?:[^"\\]|\\[\s\S])*"|\[(?:[^[\]"]|"(?:[^"\\]|\\[\s\S])*")*\])*\]\s*)*)$/
+
 /** Every non-generic `#[derive(..., Data)]` item in one (comment-free) source file. */
 export function scanDataTypes(code: string): DataType[] {
   const out: DataType[] = []
@@ -299,7 +306,7 @@ export function scanDataTypes(code: string): DataType[] {
   for (let m = item.exec(code); m; m = item.exec(code)) {
     // The attributes right before the item.
     const before = code.slice(Math.max(0, m.index - 4000), m.index)
-    const attrs = /((?:#\[[^\]]*(?:\[[^\]]*\][^\]]*)*\]\s*)*)$/.exec(before)?.[1] ?? ''
+    const attrs = ATTRS.exec(before)?.[1] ?? ''
     const derive = [...attrs.matchAll(/#\[\s*derive\s*\(([^)]*)\)/g)].map((d) => d[1]).join(',')
     if (!/(?:^|[\s,:])Data\s*(?:,|$)/.test(derive) || m[3]) continue
     const s = serde(attrs)

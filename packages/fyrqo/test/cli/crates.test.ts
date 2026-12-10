@@ -188,6 +188,26 @@ pub fn plain(ctx: &Ctx) -> bool { true }
   rmSync(root, { recursive: true, force: true })
 })
 
+test('Data items: attributes with nested brackets and strings, read in linear time', () => {
+  const code = `#[derive(Debug, Data)]
+#[serde(rename_all = "camelCase")] #[cfg_attr(test, derive(Clone))]
+pub struct A { the_x: [u8; 2] }
+
+#[derive(Data)]
+#[doc = "a ] and a [ in a string"]
+#[serde(rename = "b\\"q")]
+struct B(u8);
+`
+  expect(Object.fromEntries(scanDataTypes(code).map((d) => [d.name, d.ts]))).toEqual({
+    A: '{ theX: number[] }',
+    B: 'number',
+  })
+  // Was exponential in the run of `[[]]#[` (minutes at 30).
+  const start = performance.now()
+  expect(scanDataTypes(`#[${'[[]]#['.repeat(30)}!struct D {}`)).toEqual([])
+  expect(performance.now() - start).toBeLessThan(250)
+})
+
 test('#[derive(fyrqo::Data)] types read from source equal the derive (shared fixture)', () => {
   const fixtures = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures')
   const code = readFileSync(join(fixtures, 'data.rs'), 'utf8').replace(/(^|[^:])\/\/[^\n]*/g, '$1')

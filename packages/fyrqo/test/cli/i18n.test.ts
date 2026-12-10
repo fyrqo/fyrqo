@@ -246,6 +246,21 @@ describe('the build', () => {
     expect(
       preferenceScript([{ name: 'size', attribute: 'data-size', values: ['s', 'l'] }], 'k'),
     ).toContain('localStorage.getItem("k")')
+    // Config text cannot end the inline <script> it is written into.
+    const odd = staticLocaleScript(
+      {
+        ...i18n,
+        routing: 'query',
+        queryParam: '</script><b>',
+        cookie: { name: 'a\u2028', maxAge: 1 },
+      },
+      1,
+    )
+    expect(odd).toContain('p="\\u003c/script\\u003e\\u003cb\\u003e",k="a\\u2028"')
+    expect(odd).not.toContain('</script')
+    expect(preferenceScript([{ name: '<!--', attribute: 'a', values: ['x'] }], '</script>')).toBe(
+      'try{var d=document.documentElement,s=JSON.parse(localStorage.getItem("\\u003c/script\\u003e")||"{}");for(var[n,a,v]of [["\\u003c!--","a",["x"]]])if(v.includes(s[n]))d.setAttribute(a,s[n])}catch(e){}',
+    )
     expect(localeTypes(i18n)).toContain('"es-MX": true')
     void config
   })

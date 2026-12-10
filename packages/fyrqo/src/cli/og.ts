@@ -155,8 +155,10 @@ export function toNodes(html: string): Node {
   }
   const stack: Node[] = [root]
   const kids = (n: Node) => n.props.children as (Node | string)[]
+  // An unquoted value does not start with a quote (as in HTML): `""` is one quoted value, not also an unquoted one,
+  // which made a tag that never closes exponential.
   for (const m of html.matchAll(
-    /<!--[\s\S]*?-->|<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)/g,
+    /<!--[\s\S]*?-->|<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"'][^\s>]*))?)*)\s*(\/?)>|([^<]+)/g,
   )) {
     const top = stack.at(-1) ?? root
     if (m[5] !== undefined) {
@@ -168,7 +170,7 @@ export function toNodes(html: string): Node {
       const type = m[2].toLowerCase()
       const props: Node['props'] = { children: [] }
       for (const a of (m[3] ?? '').matchAll(
-        /([^\s=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+        /([^\s=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"'][^\s>]*)))?/g,
       )) {
         const name = a[1] ?? ''
         const value = decode(a[2] ?? a[3] ?? a[4] ?? '')
