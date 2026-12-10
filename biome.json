@@ -12,8 +12,8 @@
       "!target",
       "!crates/*/tests/fixtures",
       "!**/.fyrqo",
-      "!**/test/fixtures",
-      "!**/test/__snapshots__",
+      "!**/test/**/fixtures",
+      "!**/test/**/__snapshots__",
       "!**/*.md"
     ]
   },

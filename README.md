@@ -121,7 +121,7 @@ const cart = useStore(cartStore)
 ```ts
 // fyrqo.config.ts
 import { defineConfig } from 'fyrqo/config'
-import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
 
 export default defineConfig({
   adapter: cloudflareAdapter(),
@@ -131,17 +131,17 @@ export default defineConfig({
 
 | Adapter | Output | Tested on |
 | --- | --- | --- |
-| `@fyrqo/adapter-bun` (default) | `dist/index.js`, a self-contained server | Bun, in real browsers |
-| `@fyrqo/adapter-static` | Prerendered HTML for any static host (GitHub Pages, Cloudflare Pages, Netlify, S3) | real browsers (this website) |
-| `@fyrqo/adapter-node` | `node:http` server, Node 20+ | Node 22 |
-| `@fyrqo/adapter-cloudflare` | Workers with static assets (or Pages) from your `wrangler.jsonc`; typed, local bindings in dev | workerd (`wrangler dev`) |
-| `@fyrqo/adapter-vercel` | Build Output API v3, edge function | Vercel Edge Runtime |
-| `@fyrqo/adapter-netlify` | Functions v2 | Node 22, called as Netlify calls it |
-| `@fyrqo/adapter-deno` | `Deno.serve` entry | Deno 2 |
-| `@fyrqo/adapter-aws-lambda` | Function URL / HTTP API v2 handler | Node 22, with Lambda v2 events |
+| `fyrqo/adapters/bun` (default) | `dist/index.js`, a self-contained server | Bun, in real browsers |
+| `fyrqo/adapters/static` | Prerendered HTML for any static host (GitHub Pages, Cloudflare Pages, Netlify, S3) | real browsers (this website) |
+| `fyrqo/adapters/node` | `node:http` server, Node 20+ | Node 22 |
+| `fyrqo/adapters/cloudflare` | Workers with static assets (or Pages) from your `wrangler.jsonc`; typed, local bindings in dev | workerd (`wrangler dev`) |
+| `fyrqo/adapters/vercel` | Build Output API v3, edge function | Vercel Edge Runtime |
+| `fyrqo/adapters/netlify` | Functions v2 | Node 22, called as Netlify calls it |
+| `fyrqo/adapters/deno` | `Deno.serve` entry | Deno 2 |
+| `fyrqo/adapters/aws-lambda` | Function URL / HTTP API v2 handler | Node 22, with Lambda v2 events |
 
-| `@fyrqo/adapter-rust` | one native binary + Dockerfile (Rust runtime) | the binary, natively |
-| `@fyrqo/target-tauri` | desktop and mobile apps (Tauri 2) | unit tests; see below |
+| `fyrqo/adapters/rust` | one native binary + Dockerfile (Rust runtime) | the binary, natively |
+| `fyrqo/tauri` | desktop and mobile apps (Tauri 2) | unit tests; see below |
 
 Every adapter runs the same 14 checks (pages, islands, prerender, ISR, streaming, client-only pages, 304s, HEAD, CSRF, middleware, error pages) on its real runtime in CI: `bun run e2e:runtimes`, including the Rust binary and the Rust Worker under workerd. Live deployments to each host are the next step before calling them stable.
 
@@ -180,21 +180,24 @@ These are design differences, not benchmark claims. Reproducible benchmarks will
 
 ```
 packages/
-  core/        @fyrqo/core       signals, computed, effects, context, For/Show
-  compiler/    @fyrqo/compiler   TSX → DOM / SSR code, island detection (oxc)
-  dom/         @fyrqo/dom        client runtime, island loader, client router
-  server/      @fyrqo/server     request handler, SSR runtime, document defaults
-  router/      @fyrqo/router     file routes, matching, route module types
-  store/       @fyrqo/store      global stores, optional persistence, cross-tab sync
-  serve/       @fyrqo/serve      the HTTP server for Bun, Node and Deno (WebSocket included)
-  openapi/     @fyrqo/openapi    s.* schemas, route(), validation, OpenAPI 3.2, typed client
-  api-docs/    @fyrqo/api-docs   the API reference page
-  realtime/    @fyrqo/realtime   channels, client, WebRTC signalling
-  data/        @fyrqo/data       ctx.kv / ctx.db drivers
-  cli/         fyrqo             CLI (dev/build/preview) + public API
-  create-fyrqo/                  project scaffolder
-  adapters/    bun, static, node, deno, cloudflare, vercel, netlify, aws-lambda, rust, utils
-  targets/     tauri (desktop + mobile); extension (planned). PWA and icons are built in (`pwa`, `icon`)
+  fyrqo/         the one published package: CLI, public API, adapters and targets
+    src/cli/       CLI (dev/build/preview) + the public entry points (fyrqo, fyrqo/server, …)
+    src/core/      signals, computed, effects, context, For/Show
+    src/compiler/  TSX → DOM / SSR code, island detection (oxc)
+    src/dom/       client runtime, island loader, client router
+    src/server/    request handler, SSR runtime, document defaults
+    src/router/    file routes, matching, route module types
+    src/store/     global stores, optional persistence, cross-tab sync
+    src/serve/     the HTTP server for Bun, Node and Deno (WebSocket included)
+    src/openapi/   s.* schemas, route(), validation, OpenAPI 3.2, typed client
+    src/api-docs/  the API reference page
+    src/realtime/  channels, client, WebRTC signalling
+    src/data/      ctx.kv / ctx.db drivers
+    src/adapters/  bun, static, node, deno, cloudflare, vercel, netlify, aws-lambda, rust, utils
+    src/targets/   tauri (desktop + mobile). PWA and icons are built in (`pwa`, `icon`)
+    test/<area>/   each area's tests
+  create-fyrqo/  project scaffolder
+  targets/       extension (planned)
 crates/        fyrqo (Rust runtime), fyrqo-macros, fyrqo-server, fyrqo-worker, fyrqo-tauri
 examples/      basic (islands), blog (SSG), rust-app (Rust runtime + server crate)
 e2e/           real-browser and adapter tests

@@ -1,5 +1,5 @@
 //! `#[derive(fyrqo::Data)]`: the TS text and JSON Schema of the shared fixture. The CLI's fast
-//! scanner must write the same TS from the same source (`packages/cli/test/crates.test.ts`).
+//! scanner must write the same TS from the same source (`packages/fyrqo/test/cli/crates.test.ts`).
 //! `FYRQO_UPDATE_FIXTURES=1 cargo test -p fyrqo --test data` rewrites `fixtures/data.json`.
 #![allow(dead_code)]
 

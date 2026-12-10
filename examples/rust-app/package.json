@@ -8,7 +8,6 @@
     "preview": "fyrqo preview"
   },
   "dependencies": {
-    "fyrqo": "workspace:*",
-    "@fyrqo/adapter-rust": "workspace:*"
+    "fyrqo": "workspace:*"
   }
 }

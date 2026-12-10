@@ -1,4 +1,4 @@
-// Shared by crates/fyrqo/tests/data.rs (the derive) and packages/cli/test/crates.test.ts (the
+// Shared by crates/fyrqo/tests/data.rs (the derive) and packages/fyrqo/test/cli/crates.test.ts (the
 // fast scanner): both must produce the TS in data.json.
 use std::collections::HashMap;
 

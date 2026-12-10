@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 
 const dir = resolve(process.argv[2] ?? 'examples/blog')
-const cli = resolve(import.meta.dir, '../packages/cli/bin/fyrqo.ts')
+const cli = resolve(import.meta.dir, '../packages/fyrqo/bin/fyrqo.ts')
 const out = join(dir, 'dist', 'static')
 
 const build = (runtime: string): void => {

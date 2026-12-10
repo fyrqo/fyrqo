@@ -1,0 +1,1103 @@
+import { readEnv } from '#config'
+import {
+  CACHE_PAGE,
+  CHANNEL_PREFIX,
+  CLOUDFLARE_CHANNELS_BINDING,
+  ENV_MODE,
+  INVALID_SEARCH,
+  ISR_MAX_ENTRIES,
+  ISR_STALE_WHILE_REVALIDATE,
+  LANG,
+  MODE,
+  REALTIME_HEARTBEAT,
+  REALTIME_MAX_MESSAGE_BYTES,
+  REALTIME_TRANSPORTS,
+  REDIRECT_STATUS,
+  RENDER_TIMEOUT,
+  SPECULATION_EAGERNESS,
+} from '#config/defaults'
+import { applyHeaderRules, inlineScripts, securityRule } from '#config/headers'
+import { type JSX, Suspense } from '#core'
+import { createData } from '#data'
+import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
+import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
+import type {
+  Boundary,
+  EndpointModule,
+  ErrorProps,
+  Fallback,
+  HeadData,
+  LayoutModule,
+  LoadingModule,
+  Locale,
+  PageModule,
+  Params,
+  Platform,
+  RequestContext,
+  RouteDef,
+} from '#router'
+import { createMatcher, createPrefixMatcher } from '#router'
+import type * as Spec from '#spec'
+import type { ClientManifest, ClientNavigation } from '#spec'
+import {
+  type CacheEntry,
+  type CacheStore,
+  cacheKey,
+  isrStore,
+  registerStore,
+  waitUntil,
+} from './cache.ts'
+import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
+import {
+  htmlLang,
+  I18N_KEY,
+  type I18nRuntime,
+  PREFS_KEY,
+  preferenceAttrs,
+  readPreferences,
+  seoTags,
+  translateHead,
+} from './i18n.ts'
+import {
+  collectState,
+  escapeHtml,
+  type IslandUse,
+  type RenderContext,
+  type RenderStream,
+  RenderTimeoutError,
+  renderToStream,
+  renderToStringAsync,
+  SSRNode,
+  SWAP_SCRIPT,
+} from './runtime.ts'
+import { isUpgrade } from './upgrade.ts'
+
+// The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
+// the Rust types). Only what can't be JSON (the ISR cache store) is added here.
+export type { Builtin, ClientManifest, ClientNavigation } from '#spec'
+
+export interface AppOptions extends Spec.AppOptions {
+  /** Where pages with `revalidate` are cached. Default: in memory (`isr.maxEntries` pages per instance). TS runtime only. */
+  cache?: CacheStore
+}
+
+/** What `handle` in `src/hooks.ts` receives: the request, before routing. */
+export type HookContext = Omit<RequestContext, 'params' | 'search'>
+
+/**
+ * Parses a query string with a route module's `search` schema: the value for `ctx.search`, or
+ * the response for an invalid one. The generated server entry passes `parseSearch` from
+ * `@fyrqo/openapi` when a route exports `search`.
+ */
+export type SearchParser = (
+  search: unknown,
+  params: URLSearchParams,
+  strict: boolean,
+) => { value: Record<string, unknown> } | { response: Response }
+
+/**
+ * Middleware, exported as `handle` from `src/hooks.ts`. Runs for every request (pages,
+ * endpoints, errors): set `ctx.locals`, check auth, redirect, or change the response.
+ *
+ *   export const handle: Handle = async ({ ctx, resolve }) => {
+ *     ctx.locals.user = await userFrom(ctx.request)
+ *     const response = await resolve(ctx)
+ *     response.headers.set('x-frame-options', 'DENY')
+ *     return response
+ *   }
+ */
+export type Handle = (input: {
+  ctx: HookContext
+  resolve: (ctx: HookContext) => Promise<Response>
+}) => Response | Promise<Response>
+
+export interface Hooks {
+  handle?: Handle
+}
+
+export interface App {
+  routes: RouteDef[]
+  /** `src/hooks.ts`. */
+  hooks?: Hooks
+  /** Error pages for URLs that match no route, deepest folder first. */
+  fallbacks?: Fallback[]
+  /** Root not-found page without layouts. Prefer `+404` files (`fallbacks`). */
+  notFound?: PageModule
+  manifest: ClientManifest
+  options?: AppOptions
+  /** `src/channels/<name>.ts` modules, served at `/_fyrqo/ch/<name>`. */
+  channels?: Record<string, ChannelModule>
+  /** Parses `search` schemas of route modules into `ctx.search`. */
+  parseSearch?: SearchParser
+  /** Locale resolution and links (`@fyrqo/i18n/resolve`), when the app has `i18n`. */
+  i18n?: I18nRuntime
+}
+
+export type Handler = (request: Request, platform?: unknown) => Promise<Response>
+
+type Resolution = ReturnType<I18nRuntime['resolveLocale']>
+
+/** Throw from a loader, action or endpoint to respond with an HTTP error. */
+export class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+/** Creates an `HttpError` to throw. */
+export function error(status: number, message = 'Error'): HttpError {
+  return new HttpError(status, message)
+}
+
+/** Creates a 404 `HttpError` to throw: renders the nearest `+404` page. */
+export function notFound(message = 'Not found'): HttpError {
+  return new HttpError(404, message)
+}
+
+/**
+ * Returns a loader value that streams: the page is sent without waiting for it, and
+ * `<Await value={data.x}>` inside a `<Suspense>` (or with a fallback) renders it when it arrives.
+ */
+export function defer<T>(promise: PromiseLike<T>): Promise<T> {
+  return Promise.resolve(promise)
+}
+
+/**
+ * Resolves with `value` after `ms` milliseconds. Portable: the Rust build uses the host's
+ * timers, so demos and retries behave the same on both runtimes.
+ */
+export function sleep<T = undefined>(ms: number, value?: T): Promise<T> {
+  return new Promise((resolve) => setTimeout(() => resolve(value as T), ms))
+}
+
+/**
+ * One function, two implementations: `ts` runs on the TS runtime (it may use npm packages),
+ * `rust` names a `#[fyrqo::export]` function the Rust build calls instead.
+ * `export const hash = runtime({ ts: (s: string) => bcrypt(s), rust: 'server::hash' })`
+ */
+export function runtime<F extends (...args: never[]) => unknown>(impls: {
+  ts: F
+  rust: string
+}): F {
+  return impls.ts
+}
+
+/** Creates a redirect `Response` to throw or return. */
+export function redirect(
+  location: string,
+  status: 301 | 302 | 303 | 307 | 308 = REDIRECT_STATUS,
+): Response {
+  return new Response(null, { status, headers: { location } })
+}
+
+/** Responses whose whole body the handler holds, so it can tag them for conditional requests. */
+const bodies = new WeakMap<Response, string>()
+
+function buffered(body: string, init: ResponseInit): Response {
+  const response = new Response(body, init)
+  bodies.set(response, body)
+  return response
+}
+
+/**
+ * A `Response` that remembers the type of its JSON body, for the typed API client
+ * (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). Types only.
+ */
+export interface TypedResponse<T> extends Response {
+  readonly '~data'?: () => T
+}
+
+/** Creates a JSON `Response`; its body's type reaches the typed API client. */
+export function json<T>(data: T, init: ResponseInit = {}): TypedResponse<T> {
+  const headers = new Headers(init.headers)
+  if (!headers.has('content-type')) headers.set('content-type', 'application/json; charset=utf-8')
+  // Buffered: GET endpoints get an ETag and 304s too.
+  return buffered(JSON.stringify(data), { ...init, headers })
+}
+
+const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
+
+function resolveHead(
+  mod: { head?: unknown },
+  ctx: RequestContext,
+  data: unknown,
+  into: HeadData,
+): void {
+  const h = (typeof mod.head === 'function' ? mod.head({ ...ctx, data }) : mod.head) as
+    | HeadData
+    | undefined
+  if (!h) return
+  if (h.title !== undefined) into.title = h.title
+  if (h.description !== undefined) into.description = h.description
+  if (h.meta) into.meta = [...(into.meta ?? []), ...h.meta]
+  if (h.links) into.links = [...(into.links ?? []), ...h.links]
+}
+
+const tag = (name: string, attrs: Record<string, string>): string =>
+  `<${name}${Object.entries(attrs)
+    .map(([k, v]) => ` ${k}="${escapeHtml(v)}"`)
+    .join('')}>`
+
+const stateScript = (state: Record<string, unknown>, first: boolean): string =>
+  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${JSON.stringify(state).replace(/</g, '\\u003c')}</script>`
+
+const loaderBody = (manifest: ClientManifest): string =>
+  manifest.loader.replace(/<\/script/gi, '<\\/script')
+
+const loaderScript = (app: App, async: boolean): string =>
+  `<script type="module"${async ? ' async' : ''}>${loaderBody(app.manifest)}</script>`
+
+/** The Speculation Rules of every page, or `undefined` when there are none (client navigation, dev, `prerender: false`). */
+function speculationRules(o: AppOptions): string | undefined {
+  // Client navigation fetches pages itself (on hover); browser prerendering would double the work.
+  if (o.prerender === false || o.dev || clientNavigation(o)) return undefined
+  return JSON.stringify({
+    prerender: [
+      {
+        where: {
+          and: [{ href_matches: '/*' }, { not: { selector_matches: '[data-no-prerender]' } }],
+        },
+        eagerness: o.prerender ?? SPECULATION_EAGERNESS,
+      },
+    ],
+  })
+}
+
+/**
+ * The bodies of every inline script a page of this build can have: what a Content Security Policy lists the hashes
+ * of. The same for every page and request, so the policy is one string, computed at build time.
+ */
+export function inlineScriptBodies(manifest: ClientManifest, options: AppOptions = {}): string[] {
+  const out = [SWAP_SCRIPT.slice('<script>'.length, -'</script>'.length)]
+  if (manifest.loader) out.push(loaderBody(manifest))
+  const rules = speculationRules(options)
+  if (rules) out.push(rules)
+  if (options.head) out.push(...inlineScripts(options.head))
+  // Prerendered pages: preferences and the locale set before the first paint.
+  if (options.preferences?.declared?.length) out.push(options.preferences.script)
+  if (options.i18n?.script) out.push(options.i18n.script)
+  return out
+}
+
+/** What a page adds to the document for its locale and the reader's preferences. */
+interface PageExtras {
+  /** Attributes of `<html>`, with their leading space. */
+  html: string
+  /** Inline scripts at the top of `<head>` (prerendered pages). */
+  scripts: string
+  /** Alternate, canonical and `og:locale` tags, after the page's links. */
+  seo: string
+}
+
+function document(
+  app: App,
+  head: HeadData,
+  body: string,
+  islands: IslandUse[],
+  state: Record<string, unknown> | null,
+  extras: PageExtras | undefined,
+): string {
+  const tail =
+    islands.length > 0 ? (state ? stateScript(state, true) : '') + loaderScript(app, false) : ''
+  return `${documentStart(app, head, islands, false, extras)}${body}${tail}</body></html>`
+}
+
+/** Everything up to and including `<body>`. `streaming`: regions will follow the shell. */
+function documentStart(
+  app: App,
+  head: HeadData,
+  islands: IslandUse[],
+  streaming: boolean,
+  extras: PageExtras | undefined,
+): string {
+  const o = app.options ?? {}
+  const nav = clientNavigation(o)
+  let h =
+    '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+  if (extras) h += extras.scripts
+  h += `<title>${escapeHtml(head.title ?? '')}</title>`
+  if (head.description) h += tag('meta', { name: 'description', content: head.description })
+  for (const m of head.meta ?? []) h += tag('meta', m)
+  for (const l of head.links ?? []) h += tag('link', l)
+  if (extras) h += extras.seo
+  const css = app.manifest.css
+  let style = o.viewTransitions === false ? '' : '@view-transition{navigation:auto}'
+  if (islands.length > 0 || nav || streaming) style += 'fyrqo-island{display:contents}'
+  if (nav) style += 'fyrqo-outlet{display:contents}'
+  if (streaming) style += 'fyrqo-suspense{display:contents}'
+  if (css && 'inline' in css) style += css.inline
+  if (style) h += `<style>${style.replace(/<\/style/gi, '<\\/style')}</style>`
+  for (const href of app.manifest.fonts ?? [])
+    h += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
+  if (css && 'href' in css) h += tag('link', { rel: 'stylesheet', href: css.href })
+  const preload = new Set<string>()
+  for (const i of islands) {
+    if (i.strategy !== 'load') continue
+    preload.add(i.url)
+    // The island's catalog chunk loads with it (`fyrqo/i18n`).
+    if (i.catalog) preload.add(i.catalog)
+  }
+  for (const href of preload) h += tag('link', { rel: 'modulepreload', href })
+  if (nav && app.manifest.router) {
+    const { mode: _mode, ...settings } = nav
+    h += tag('meta', {
+      name: 'fyrqo-nav',
+      content: JSON.stringify({
+        ...settings,
+        build: app.manifest.build ?? '',
+        ...(app.manifest.loading ? { loading: app.manifest.loading } : {}),
+      }),
+    })
+    h += `<script type="module" src="${escapeHtml(app.manifest.router)}"></script>`
+  }
+  const rules = speculationRules(o)
+  if (rules) h += `<script type="speculationrules">${rules}</script>`
+  if (o.head) h += o.head
+  const html = extras ? extras.html : ` lang="${escapeHtml(o.lang ?? LANG)}"`
+  return `<!doctype html><html${html}><head>${h}</head><body>${streaming ? SWAP_SCRIPT : ''}`
+}
+
+/** The client navigation settings, or `null` in document mode. */
+function clientNavigation(o: AppOptions): ClientNavigation | null {
+  const n = o.navigation
+  if (!n || n === 'document') return null
+  return n === 'client' ? { mode: 'client' } : n
+}
+
+function htmlResponse(html: string, status: number, headers: Headers): Response {
+  headers.set('content-type', 'text/html; charset=utf-8')
+  return buffered(html, { status, headers })
+}
+
+/** A weak ETag from the body: its length and a 32-bit FNV-1a hash. */
+export function etag(body: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < body.length; i++) h = Math.imul(h ^ body.charCodeAt(i), 0x01000193)
+  return `W/"${body.length.toString(36)}-${(h >>> 0).toString(36)}"`
+}
+
+/** `If-None-Match` matches (weak comparison, as RFC 9110 asks for GET and HEAD). */
+function notModified(header: string | null, tag: string): boolean {
+  if (!header) return false
+  const bare = tag.replace(/^W\//, '')
+  return header.split(',').some((t) => {
+    const v = t.trim()
+    return v === '*' || v.replace(/^W\//, '') === bare
+  })
+}
+
+/** Headers the framework set as defaults on a response, which `headers` rules may replace. */
+const defaulted = new WeakMap<Response, Set<string>>()
+
+/** The config's `headers` and `security` rules (see @fyrqo/config/headers), on a response. */
+function withHeaderRules(
+  request: Request,
+  response: Response,
+  rules: readonly Spec.HeaderRule[],
+): Response {
+  const path = new URL(request.url).pathname
+  const own = defaulted.get(response)
+  try {
+    applyHeaderRules(response.headers, path, rules, own)
+    return response
+  } catch {
+    // Headers of a `fetch` response or `Response.redirect` cannot change: copy them (not an upgrade's).
+    if (isUpgrade(response)) return response
+    const copy = new Response(response.body, response)
+    applyHeaderRules(copy.headers, path, rules, own)
+    return copy
+  }
+}
+
+/** ETag + 304 for pages, and no body for HEAD, whatever the runtime does with it. */
+function finish(request: Request, response: Response): Response {
+  const method = request.method
+  if (method !== 'GET' && method !== 'HEAD') return response
+  const body = bodies.get(response)
+  if (
+    body !== undefined &&
+    response.status === 200 &&
+    !response.headers.has('etag') &&
+    !response.headers.get('cache-control')?.includes('no-store')
+  ) {
+    const tag = etag(body)
+    response.headers.set('etag', tag)
+    if (notModified(request.headers.get('if-none-match'), tag)) {
+      const headers = new Headers(response.headers)
+      headers.delete('content-length')
+      return new Response(null, { status: 304, headers })
+    }
+  }
+  if (method === 'HEAD' && response.body) {
+    void response.body.cancel().catch(() => {})
+    return new Response(null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    })
+  }
+  return response
+}
+
+function plainError(status: number, message: string, headers = new Headers()): Response {
+  return htmlResponse(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${status}</title></head><body><h1>${status}</h1><p>${escapeHtml(message)}</p></body></html>`,
+    status,
+    headers,
+  )
+}
+
+/** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
+function withHeaders(response: Response, headers: Headers): Response {
+  if ([...headers].length === 0) return response
+  if (isUpgrade(response)) {
+    try {
+      for (const [k, v] of headers)
+        if (!response.headers.has(k) || k === 'set-cookie') response.headers.append(k, v)
+    } catch {
+      // immutable headers: the upgrade goes as is
+    }
+    return response
+  }
+  const merged = new Headers(response.headers)
+  for (const [k, v] of headers) if (!merged.has(k) || k === 'set-cookie') merged.append(k, v)
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: merged,
+  })
+}
+
+/** Sends the shell at once, then each Suspense region as it finishes. */
+function streamResponse(
+  app: App,
+  head: HeadData,
+  stream: RenderStream,
+  ctx: RenderContext,
+  status: number,
+  headers: Headers,
+  extras: PageExtras | undefined,
+): Response {
+  const encoder = new TextEncoder()
+  const sent = new Set<string>()
+  /** State of stores first used since the last call. */
+  const newState = (first: boolean): string => {
+    const all = ctx.scope ? collectState(ctx.scope) : null
+    if (!all) return ''
+    const fresh = Object.fromEntries(Object.entries(all).filter(([id]) => !sent.has(id)))
+    for (const id of Object.keys(fresh)) sent.add(id)
+    return Object.keys(fresh).length > 0 ? stateScript(fresh, first) : ''
+  }
+  let open = true
+  const body = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      // Once the client has gone, stop: never write to a closed stream.
+      const write = (html: string): void => {
+        if (open) controller.enqueue(encoder.encode(html))
+      }
+      // `async`: islands in the shell wake up without waiting for the rest of the stream.
+      write(
+        `${documentStart(app, head, ctx.islands, true, extras)}${stream.shell}${newState(true)}${loaderScript(app, true)}`,
+      )
+      try {
+        for await (const chunk of stream.chunks) {
+          if (!open) break
+          write(chunk + newState(false))
+        }
+      } catch (e) {
+        console.error('[fyrqo] streaming failed:', e)
+      }
+      if (!open) return
+      write('</body></html>')
+      controller.close()
+    },
+    cancel() {
+      open = false
+    },
+  })
+  headers.set('content-type', 'text/html; charset=utf-8')
+  // Proxies that buffer (nginx) would hold the shell back.
+  headers.set('x-accel-buffering', 'no')
+  return new Response(body, { status, headers })
+}
+
+/** A request a plain HTML `<form>` could send from another site. */
+function isForm(request: Request): boolean {
+  if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS')
+    return false
+  const type = (request.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase()
+  return (
+    !type ||
+    type === 'application/x-www-form-urlencoded' ||
+    type === 'multipart/form-data' ||
+    type === 'text/plain'
+  )
+}
+
+/** Sent from another site: by `Origin`, or by `Sec-Fetch-Site` when there's no `Origin`. */
+function crossSite(ctx: RequestContext, trusted: string[] = []): boolean {
+  const origin = ctx.request.headers.get('origin')
+  if (origin !== null) return origin !== ctx.url.origin && !trusted.includes(origin)
+  return ctx.request.headers.get('sec-fetch-site') === 'cross-site'
+}
+
+const wantsHtml = (request: Request): boolean =>
+  (request.headers.get('accept') ?? '').includes('text/html')
+
+/** Creates the request handler for an app: a plain `(Request) => Response`, runnable anywhere. */
+export function createHandler(app: App): Handler {
+  const match = createMatcher(app.routes)
+  const dev = app.options?.dev ?? false
+  const cors = app.options?.cors || null
+  // Without rules from the build (an app made by hand), the default security headers.
+  const headerRules = app.options?.headers ?? [securityRule(undefined, 'production', [])]
+  if (cors) checkCors(cors)
+  /** The latest platform `env` (Workers bindings are the same object for every request). */
+  let bindings: Record<string, unknown> | undefined
+  const { kv, db, files } = createData(app.options?.data, () => bindings)
+  const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
+  /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
+  const trusted = [
+    ...(app.options?.trustedOrigins ?? []),
+    ...(cors?.origins.filter((o) => o !== '*') ?? []),
+  ]
+  const i18n = app.options?.i18n && app.i18n ? { o: app.options.i18n, rt: app.i18n } : null
+  const prefs = app.options?.preferences?.declared?.length ? app.options.preferences : null
+  const envMode = readEnv(ENV_MODE)
+  /** `FYRQO_MODE` (process env or platform binding) wins over the build's `mode`. */
+  const modeFor = (platform: unknown): 'app' | 'api' => {
+    const bound = (platform as { env?: Record<string, unknown> } | undefined)?.env?.[ENV_MODE]
+    const value = typeof bound === 'string' ? bound : envMode
+    if (value === 'app' || value === 'api') return value
+    if (value) console.warn(`[fyrqo] ignoring ${ENV_MODE}="${value}" (expected app or api)`)
+    return app.options?.mode ?? MODE
+  }
+
+  const fallbacks = (app.fallbacks ?? []).map((f) => ({
+    ...f,
+    test: createPrefixMatcher(f.pattern),
+  }))
+
+  const store =
+    app.options?.cache ??
+    isrStore(
+      app.options?.isr?.store,
+      () => bindings,
+      app.options?.isr?.maxEntries ?? ISR_MAX_ENTRIES,
+    )
+  const swr = app.options?.isr?.staleWhileRevalidate ?? ISR_STALE_WHILE_REVALIDATE
+  registerStore(store)
+  /** Pages regenerating right now: one render per page, however many requests arrive. */
+  const regenerating = new Map<string, Promise<CacheEntry | null>>()
+
+  /** Renders a page to a cache entry, or `null` if it must not be cached. */
+  async function regenerate(
+    key: string,
+    route: RouteDef,
+    ctx: RequestContext,
+    seconds: number,
+  ): Promise<CacheEntry | null> {
+    let running = regenerating.get(key)
+    if (!running) {
+      running = (async () => {
+        const headers = new Headers()
+        // Complete HTML (no streaming): it's stored and replayed.
+        const request = new Request(ctx.request.url, {
+          headers: { accept: 'text/html', 'x-fyrqo-prerender': '1' },
+        })
+        const res = await renderPage(
+          route.page as PageModule,
+          route.layouts,
+          { ...ctx, request, setHeader: (k, v) => headers.set(k, v) },
+          headers,
+          route.loading,
+        )
+        // Only successful, non-personal pages are shared between visitors.
+        if (res.status !== 200 || res.headers.has('set-cookie')) return null
+        const entry: CacheEntry = {
+          body: await res.text(),
+          status: res.status,
+          headers: [...res.headers].filter(([k]) => k !== 'cache-control'),
+          time: Date.now(),
+        }
+        // Kept while it can still be served: fresh, then stale while it regenerates.
+        await store.set(key, entry, { ttl: seconds + swr })
+        return entry
+      })().finally(() => regenerating.delete(key))
+      regenerating.set(key, running)
+    }
+    return running
+  }
+
+  /** Serves a `revalidate` page from the cache: HIT, STALE (and refresh), or MISS. */
+  async function fromCache(
+    route: RouteDef,
+    ctx: RequestContext,
+    seconds: number,
+    requestHeaders: Headers,
+  ): Promise<Response> {
+    // The host is part of the key: a request with a forged `Host` header can't fill the cache
+    // with a page whose links point elsewhere and have it served to everyone.
+    // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
+    const key = i18n ? `${cacheKey(ctx.url)}#${ctx.locale}` : cacheKey(ctx.url)
+    const page = route.page as PageModule
+    const send = (entry: CacheEntry, state: 'HIT' | 'STALE' | 'MISS'): Response => {
+      const headers = new Headers(entry.headers)
+      headers.set('x-fyrqo-cache', state)
+      headers.set('age', String(Math.floor((Date.now() - entry.time) / 1000)))
+      // CDNs (Vercel, Netlify, Cloudflare...) keep a copy at the edge with the same rules.
+      headers.set(
+        'cache-control',
+        page.cache ?? `public, max-age=0, s-maxage=${seconds}, stale-while-revalidate=${swr}`,
+      )
+      return buffered(entry.body, { status: entry.status, headers })
+    }
+    const entry = await store.get(key)
+    if (entry && Date.now() - entry.time < seconds * 1000) return send(entry, 'HIT')
+    if (entry) {
+      const task = regenerate(key, route, ctx, seconds).catch((e) =>
+        console.error(`[fyrqo] regenerating ${key} failed:`, e),
+      )
+      waitUntil(ctx.platform, task)
+      return send(entry, 'STALE')
+    }
+    const fresh = await regenerate(key, route, ctx, seconds)
+    if (fresh) return send(fresh, 'MISS')
+    // Not cacheable (an error, or a cookie was set): render it normally for this visitor.
+    return renderPage(page, route.layouts, ctx, requestHeaders, route.loading)
+  }
+
+  /** Runs layout loaders (and the leaf's) in parallel, then renders the document. */
+  async function renderTree(
+    leaf: { head?: unknown },
+    layouts: LayoutModule[],
+    ctx: RequestContext,
+    headers: Headers,
+    status: number,
+    loadLeaf: () => unknown,
+    view: (data: unknown) => unknown,
+  ): Promise<Response> {
+    const results = await Promise.all([...layouts.map((l) => l.loader?.(ctx)), loadLeaf()])
+    const head: HeadData = {}
+    for (const [i, l] of layouts.entries()) resolveHead(l, ctx, results[i], head)
+    const leafData = results[results.length - 1]
+    resolveHead(leaf, ctx, leafData, head)
+
+    const renderCtx: RenderContext = {
+      resolveIsland: (id) => app.manifest.islands[id],
+      islands: [],
+      dev,
+    }
+    const prerender = ctx.request.headers.get('x-fyrqo-prerender') === '1'
+    let extras: PageExtras | undefined
+    if (i18n || prefs) {
+      const data = new Map<unknown, unknown>()
+      extras = { html: '', scripts: '', seo: '' }
+      if (i18n) {
+        const { o, rt } = i18n
+        const locale = ctx.locale
+        data.set(I18N_KEY, {
+          locale,
+          catalog: o.catalogs[locale],
+          protocol: ctx.url.protocol,
+          links: rt.linkOptions(o),
+        })
+        renderCtx.resolveCatalog = (id) => app.manifest.i18n?.[id]?.[locale]
+        if (head.title !== undefined) head.title = translateHead(o, locale, head.title)
+        if (head.description !== undefined)
+          head.description = translateHead(o, locale, head.description)
+        if (head.meta)
+          head.meta = head.meta.map((m) =>
+            m.content === undefined ? m : { ...m, content: translateHead(o, locale, m.content) },
+          )
+        extras.html = ` ${htmlLang(o, locale)}`
+        const path = rt.splitPrefix(rt.linkOptions(o) as never, ctx.url.pathname)[1]
+        extras.seo = seoTags(
+          o,
+          rt,
+          {
+            locale,
+            path: o.routing.startsWith('prefix') ? path : ctx.url.pathname,
+            search: ctx.url.search,
+            origin: prerender ? null : ctx.url.origin,
+            protocol: ctx.url.protocol,
+          },
+          (head.links ?? []).some((l) => l.rel === 'canonical'),
+        )
+        if (prerender && o.script) extras.scripts += `<script>${o.script}</script>`
+      } else extras.html = ` lang="${escapeHtml(app.options?.lang ?? LANG)}"`
+      if (prefs) {
+        const values = readPreferences(prefs, ctx.request.headers.get('cookie'))
+        data.set(PREFS_KEY, values)
+        extras.html += preferenceAttrs(prefs, values)
+        if (prerender) extras.scripts = `<script>${prefs.script}</script>${extras.scripts}`
+      }
+      renderCtx.scope = { data }
+    }
+    const base = { params: ctx.params, url: ctx.url }
+    const outlet = clientNavigation(app.options ?? {}) !== null
+    const render = (): unknown => {
+      let node: unknown = view(leafData)
+      // Client navigation shows `+loading` here while the next page loads.
+      if (outlet) node = [new SSRNode('<fyrqo-outlet>'), node, new SSRNode('</fyrqo-outlet>')]
+      for (let i = layouts.length - 1; i >= 0; i--) {
+        const layout = layouts[i] as LayoutModule
+        const children = node as JSX.Element
+        node = layout.default({ ...base, data: results[i] as never, children })
+      }
+      return node
+    }
+    const timeout = { timeout: app.options?.renderTimeout ?? RENDER_TIMEOUT }
+    // Prerendering (static files) waits for everything: the file must be complete HTML.
+    if (prerender) {
+      const body = await renderToStringAsync(render, renderCtx, timeout)
+      const state = renderCtx.scope ? collectState(renderCtx.scope) : null
+      return htmlResponse(
+        document(app, head, body, renderCtx.islands, state, extras),
+        status,
+        headers,
+      )
+    }
+    const stream = await renderToStream(render, renderCtx, timeout)
+    if (!stream.streaming) {
+      const state = renderCtx.scope ? collectState(renderCtx.scope) : null
+      return htmlResponse(
+        document(app, head, stream.shell, renderCtx.islands, state, extras),
+        status,
+        headers,
+      )
+    }
+    return streamResponse(app, head, stream, renderCtx, status, headers, extras)
+  }
+
+  async function renderPage(
+    page: PageModule,
+    layouts: LayoutModule[],
+    ctx: RequestContext,
+    headers: Headers,
+    loading?: LoadingModule,
+  ): Promise<Response> {
+    let form: unknown
+    const method = ctx.request.method
+    if (method !== 'GET' && method !== 'HEAD') {
+      if (!page.action)
+        return new Response('Method Not Allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
+      if (crossSite(ctx, trusted))
+        return new Response('Cross-site form submission', { status: 403 })
+      const result = await page.action(ctx)
+      if (result instanceof Response) return withHeaders(result, headers)
+      form = result
+    }
+    const response = await renderTree(
+      page,
+      layouts,
+      ctx,
+      headers,
+      200,
+      () => page.loader?.(ctx),
+      (data) => {
+        // `search` only for pages with a schema: page islands serialize their props.
+        const props = {
+          params: ctx.params,
+          url: ctx.url,
+          data: data as never,
+          form,
+          ...(page.search !== undefined ? { search: ctx.search } : {}),
+        }
+        // Client-only page: an island the browser renders, with `+loading` in its place until then.
+        if (page.ssr === false)
+          return page.default({
+            ...props,
+            'client:only': loading ? () => loading.default() : true,
+          } as never)
+        // A page that is an island is the page itself, on screen from the start: it comes to life at load.
+        const view = (): unknown => page.default({ ...props, 'client:load': true } as never)
+        // With a `+loading` page, a page that waits for data streams: layouts and the
+        // loading page first, the page when its data arrives.
+        return loading
+          ? Suspense({
+              // Rendered only if the page actually waits.
+              get fallback() {
+                return loading.default() as JSX.Element
+              },
+              get children() {
+                return view as JSX.Element
+              },
+            })
+          : view()
+      },
+    )
+    if (!response.headers.has('cache-control')) {
+      response.headers.set('cache-control', page.cache ?? CACHE_PAGE)
+      // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
+      defaulted.set(response, new Set(['cache-control']))
+    }
+    return response
+  }
+
+  /** The error page for a status: the route's nearest one, or the deepest folder's for unmatched URLs. */
+  function boundaryFor(status: number, route: RouteDef | null, pathname: string): Boundary | null {
+    const pick = (b: { error?: Boundary; notFound?: Boundary }): Boundary | undefined =>
+      status === 404 ? (b.notFound ?? b.error) : b.error
+    if (route) {
+      const b = pick(route)
+      if (b) return b
+    } else {
+      for (const f of fallbacks) {
+        if (!f.test(pathname)) continue
+        const b = pick(f)
+        if (b) return b
+      }
+    }
+    if (status === 404 && app.notFound) return { page: app.notFound as never, layouts: [] }
+    return null
+  }
+
+  /** Renders the nearest error page inside its layouts; falls back to no layouts, then to plain HTML. */
+  async function renderError(
+    status: number,
+    message: string,
+    ctx: RequestContext,
+    headers: Headers,
+    route: RouteDef | null,
+    stack?: string,
+  ): Promise<Response> {
+    headers.set('cache-control', 'no-store')
+    const boundary = boundaryFor(status, route, ctx.url.pathname)
+    if (!boundary) return plainError(status, message, headers)
+    const props: ErrorProps = { status, message, params: ctx.params, url: ctx.url }
+    if (stack) props.stack = stack
+    const view = (): unknown => boundary.page.default({ ...props, 'client:load': true } as never)
+    for (const layouts of [boundary.layouts, []]) {
+      try {
+        return await renderTree(boundary.page, layouts, ctx, headers, status, () => props, view)
+      } catch (e) {
+        console.error('[fyrqo] error page failed to render:', e)
+        if (layouts.length === 0) break
+      }
+    }
+    return plainError(status, message, headers)
+  }
+
+  /** Turns anything thrown while handling a request into a response. */
+  async function fromThrown(
+    thrown: unknown,
+    ctx: RequestContext,
+    headers: Headers,
+    route: RouteDef | null,
+  ): Promise<Response> {
+    if (thrown instanceof Response) return withHeaders(thrown, headers)
+    const e =
+      thrown instanceof RenderTimeoutError
+        ? new HttpError(504, 'The page took too long to load')
+        : thrown
+    const known = e instanceof HttpError
+    const status = known ? e.status : 500
+    if (!known) console.error(`[fyrqo] ${route ? `route ${route.id}` : ctx.url.pathname}:`, e)
+    const message = known
+      ? e.message
+      : dev && e instanceof Error
+        ? e.message
+        : 'Something went wrong'
+    if (!wantsHtml(ctx.request) || modeFor(ctx.platform) === 'api')
+      return withHeaders(json({ status, message }, { status }), headers)
+    const stack = !known && dev && e instanceof Error ? e.stack : undefined
+    return renderError(status, message, ctx, headers, route, stack)
+  }
+
+  async function handle(request: Request, platform: unknown): Promise<Response> {
+    bindings = (platform as { env?: Record<string, unknown> } | undefined)?.env ?? bindings
+    const url = new URL(request.url)
+    if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
+      url.pathname = url.pathname.replace(/\/+$/, '')
+      return redirect(url.toString(), 308)
+    }
+    const headers = new Headers()
+    // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
+    const loc = i18n
+      ? i18n.rt.resolveLocale(i18n.o, {
+          url: request.url,
+          cookie: request.headers.get('cookie'),
+          acceptLanguage: request.headers.get('accept-language'),
+          userAgent: request.headers.get('user-agent'),
+        })
+      : undefined
+    const base: HookContext = {
+      request,
+      url,
+      // Whatever the host passed (or nothing); its shape is the generated `Platform`.
+      platform: platform as Platform,
+      locals: {},
+      setHeader: (name, value) => headers.set(name, value),
+      kv,
+      db,
+      files,
+      // A configured locale (resolution only returns those), or the app's `lang`.
+      locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
+    }
+    const hook = app.hooks?.handle
+    const run = async (ctx: HookContext): Promise<Response> => {
+      const response = await dispatch(ctx, headers, loc)
+      return loc ? localized(response, ctx, loc) : response
+    }
+    if (!hook) return run(base)
+    try {
+      return await hook({ ctx: base, resolve: run })
+    } catch (e) {
+      return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
+    }
+  }
+
+  /** Redirects to the page in this locale, and `Vary` for pages whose locale was detected. */
+  function localized(response: Response, ctx: HookContext, loc: Resolution): Response {
+    const { o, rt } = i18n as NonNullable<typeof i18n>
+    const location = response.headers.get('location')
+    const vary = loc.vary && (response.headers.get('content-type') ?? '').startsWith('text/html')
+    if (!(location?.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
+      return response
+    const out = isUpgrade(response) ? response : new Response(response.body, response)
+    if (location?.startsWith('/') && response.status >= 300 && response.status < 400)
+      out.headers.set(
+        'location',
+        rt.localizeHref(
+          rt.linkOptions(o) as never,
+          location,
+          ctx.locale,
+          ctx.locale,
+          ctx.url.protocol,
+        ),
+      )
+    if (vary) for (const v of loc.vary ?? []) out.headers.append('vary', v)
+    const body = bodies.get(response)
+    if (body !== undefined) bodies.set(out, body)
+    return out
+  }
+
+  async function dispatch(
+    base: HookContext,
+    headers: Headers,
+    loc?: Resolution,
+  ): Promise<Response> {
+    const { request, url } = base
+    // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
+    if (app.channels && url.pathname.startsWith(CHANNEL_PREFIX)) {
+      const name = decodeURIComponent(url.pathname.slice(CHANNEL_PREFIX.length))
+      const mod = Object.hasOwn(app.channels, name) ? app.channels[name] : undefined
+      if (mod) {
+        // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
+        if (crossSite({ ...base, params: {}, search: {} }, trusted))
+          return new Response('Cross-site channel connection', { status: 403 })
+        // Cloudflare Workers with the channels Durable Object: the room's object serves it.
+        const ns = channelsNamespace(
+          (base.platform as { env?: unknown } | undefined)?.env,
+          CLOUDFLARE_CHANNELS_BINDING,
+        )
+        if (ns) return forwardChannel(ns, name, request, url, base.locals)
+        const upgrade = (base.platform as { upgradeWebSocket?: UpgradeWebSocket } | undefined)
+          ?.upgradeWebSocket
+        return serveChannel({
+          name,
+          mod,
+          request,
+          url,
+          locals: base.locals,
+          platform: base.platform,
+          upgrade,
+          ...(app.options?.realtime ? { options: app.options.realtime } : {}),
+          defaults: {
+            heartbeat: REALTIME_HEARTBEAT,
+            maxMessageBytes: REALTIME_MAX_MESSAGE_BYTES,
+            transports: REALTIME_TRANSPORTS,
+          },
+        })
+      }
+    }
+    const builtin = builtins.get(url.pathname)
+    if (builtin && (request.method === 'GET' || request.method === 'HEAD')) {
+      headers.set('content-type', builtin.type)
+      headers.set('cache-control', 'no-cache')
+      return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
+    }
+    const api = modeFor(base.platform) === 'api'
+    const found = match(loc ? loc.path : url.pathname)
+    // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
+    const unknownLocale =
+      loc?.notFound && found?.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
+    if (!found || unknownLocale || (api && !found.route.endpoint)) {
+      const ctx: RequestContext = { ...base, params: {}, search: {} }
+      return fromThrown(notFound(), ctx, headers, null)
+    }
+    const ctx: RequestContext = { ...base, params: found.params as Params, search: {} }
+    const { route } = found
+    try {
+      // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
+      const schema = route.page?.search ?? route.endpoint?.search
+      if (schema !== undefined) {
+        if (!app.parseSearch)
+          throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
+        const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
+        const parsed = app.parseSearch(schema, url.searchParams, strict)
+        if ('response' in parsed) return withHeaders(parsed.response, headers)
+        ctx.search = parsed.value
+      }
+      const wantsPage =
+        !api &&
+        route.page &&
+        (request.method === 'GET' || request.method === 'HEAD') &&
+        wantsHtml(request)
+      // A page at a URL without its locale: to the reader's locale's URL.
+      if (wantsPage && loc?.redirect) {
+        const to = new Response(null, {
+          status: loc.status ?? 302,
+          headers: { location: loc.redirect, 'cache-control': 'no-store' },
+        })
+        if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
+        return to
+      }
+      if (route.endpoint && !wantsPage) {
+        // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
+        // without CORS. Refuse cross-site form submissions to endpoints too.
+        if (isForm(request) && crossSite(ctx, trusted))
+          return new Response('Cross-site form submission', { status: 403 })
+        return await callEndpoint(route.endpoint, ctx)
+      }
+      const revalidate = route.page?.revalidate
+      if (
+        route.page &&
+        revalidate !== undefined &&
+        !dev &&
+        (request.method === 'GET' || request.method === 'HEAD') &&
+        request.headers.get('x-fyrqo-prerender') !== '1'
+      )
+        return await fromCache(route, ctx, revalidate, headers)
+      if (route.page)
+        return await renderPage(route.page, route.layouts, ctx, headers, route.loading)
+      return new Response('Method Not Allowed', { status: 405 })
+    } catch (e) {
+      return fromThrown(e, ctx, headers, route)
+    }
+  }
+
+  return async (request, platform) => {
+    try {
+      if (cors && isPreflight(request)) return preflight(request, cors)
+      let response = finish(request, await handle(request, platform))
+      if (headerRules.length > 0) response = withHeaderRules(request, response, headerRules)
+      return cors ? withCors(request, response, cors) : response
+    } catch (e) {
+      if (e instanceof Response) return e
+      console.error('[fyrqo]', e)
+      return plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
+    }
+  }
+}
+
+async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
+  const method = ctx.request.method as (typeof ENDPOINT_METHODS)[number] | 'HEAD'
+  const fn = method === 'HEAD' ? mod.GET : mod[method]
+  if (fn) return fn(ctx)
+  const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
+  return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+}

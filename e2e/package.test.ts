@@ -1,5 +1,5 @@
 /**
- * What users get from npm: packs every public package, scaffolds an app with create-fyrqo,
+ * What users get from npm: packs the two public packages (fyrqo, create-fyrqo), scaffolds an app with create-fyrqo,
  * installs from the tarballs, then builds, serves and type-checks it with a strict tsconfig
  * that doesn't allow `.ts` import paths (so only the published declarations can satisfy it).
  */
@@ -47,8 +47,9 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
   expect(run(['bun', join(work, 'package', 'src', 'index.ts'), 'app'], work).code).toBe(0)
   const app = join(work, 'app')
   const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'))
+  // One package: the app depends on fyrqo alone (RFC 0010).
+  expect(Object.keys(pkg.dependencies)).toEqual(['fyrqo'])
   pkg.dependencies.fyrqo = map.fyrqo
-  pkg.overrides = map
   writeFileSync(join(app, 'package.json'), JSON.stringify(pkg))
   expect(run(['bun', 'install'], app).code).toBe(0)
 
@@ -96,10 +97,6 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
 
 test('the packed Cloudflare adapter builds the app without wrangler installed', () => {
   const app = join(work, 'app')
-  const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'))
-  pkg.dependencies['@fyrqo/adapter-cloudflare'] = pkg.overrides['@fyrqo/adapter-cloudflare']
-  writeFileSync(join(app, 'package.json'), JSON.stringify(pkg))
-  expect(run(['bun', 'install'], app).code).toBe(0)
   expect(existsSync(join(app, 'node_modules', 'wrangler'))).toBe(false)
   const config = join(app, 'fyrqo.config.ts')
   writeFileSync(
@@ -107,7 +104,7 @@ test('the packed Cloudflare adapter builds the app without wrangler installed', 
     readFileSync(config, 'utf8')
       .replace(
         "import { defineConfig } from 'fyrqo/config'",
-        "import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'\nimport { defineConfig } from 'fyrqo/config'",
+        "import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'\nimport { defineConfig } from 'fyrqo/config'",
       )
       .replace('defineConfig({', 'defineConfig({\n  adapter: cloudflareAdapter(),'),
   )

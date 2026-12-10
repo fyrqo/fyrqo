@@ -1,0 +1,99 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { createServer, type ServeOptions } from '#serve'
+import { bunFiles, serveBun } from '#serve/bun'
+import { type ConfigOverrides, loadConfig } from './config.ts'
+import { listen, movedNote } from './listen.ts'
+
+/** Serves the production build locally, with the same server and options as production. */
+export async function preview(
+  root: string,
+  port?: number,
+  strict = false,
+  overrides: ConfigOverrides = {},
+): Promise<void> {
+  const config = await loadConfig(root, 'preview', overrides)
+  const staticDir = join(config.outDir, 'static')
+  const wanted = port ?? config.port + 1
+  const base: ServeOptions = {
+    ...(config.server as ServeOptions),
+    host: 'localhost',
+    shutdown: { ...config.server.shutdown, signals: false },
+    env: { FYRQO_MODE: config.backend.mode },
+  }
+  // The header rules the build resolved (`security`, with the CSP hashes, and `headers`), as production has them.
+  const serveJson = join(config.outDir, 'server', 'serve.json')
+  const built = existsSync(serveJson)
+    ? (JSON.parse(readFileSync(serveJson, 'utf8')) as ServeOptions).static?.headers
+    : undefined
+  const headers = built ? { headers: built } : {}
+  if (existsSync(staticDir) && config.adapter?.name === '@fyrqo/adapter-static') {
+    // Like a static host: files first, then 404.html. Compressed like a CDN would, so local
+    // Lighthouse runs match production.
+    const missing = (): Response =>
+      new Response(Bun.file(join(staticDir, '404.html')), {
+        status: 404,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    const {
+      server,
+      port: got,
+      moved,
+    } = listen(
+      (p) => {
+        const s = createServer(
+          missing,
+          { ...base, static: { ...config.server.static, ...headers, dir: staticDir } },
+          { files: bunFiles, host: 'bun' },
+        )
+        return Bun.serve({ port: p, hostname: 'localhost', fetch: (r) => s.fetch(r) })
+      },
+      wanted,
+      { strict, attempts: config.portAttempts },
+    )
+    if (moved) console.log(movedNote(wanted, got))
+    console.log(`\n  fyrqo preview (static) at ${server.url}\n`)
+    return
+  }
+  const binary = join(
+    config.outDir,
+    'server',
+    process.platform === 'win32' ? `${config.rust.binary}.exe` : config.rust.binary,
+  )
+  if (config.backend.runtime === 'rust') {
+    // The real build output: the native binary, on the same options as production.
+    if (!existsSync(binary))
+      throw new Error('No Rust build found. Run `fyrqo build --runtime rust` first.')
+    const proc = Bun.spawn([binary, '--port', String(wanted), '--host', 'localhost'], {
+      env: { ...process.env, FYRQO_DIST: config.outDir, FYRQO_MODE: config.backend.mode },
+      stdout: 'inherit',
+      stderr: 'inherit',
+    })
+    for (const signal of ['SIGINT', 'SIGTERM'] as const)
+      process.once(signal, () => proc.kill(signal))
+    console.log(`\n  fyrqo preview (Rust) at http://localhost:${wanted}/\n`)
+    process.exitCode = await proc.exited
+    return
+  }
+  const entry = join(config.outDir, 'server', 'entry.js')
+  if (!existsSync(entry)) throw new Error('No build found. Run `fyrqo build` first.')
+  const { handler } = (await import(entry)) as {
+    handler: (r: Request, p?: unknown) => Promise<Response>
+  }
+  const {
+    server,
+    port: got,
+    moved,
+  } = listen(
+    (p) =>
+      serveBun(handler, {
+        ...base,
+        port: p,
+        static: { ...config.server.static, ...headers, dir: join(config.outDir, 'client') },
+      }),
+    wanted,
+    { strict, attempts: config.portAttempts },
+  )
+  if (moved) console.log(movedNote(wanted, got))
+  console.log(`\n  fyrqo preview at ${server.url}\n`)
+}

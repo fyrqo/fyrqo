@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
 const skipBuild = process.argv.includes('--no-build')
-const cli = resolve(import.meta.dir, '../packages/cli/bin/fyrqo.ts')
+const cli = resolve(import.meta.dir, '../packages/fyrqo/bin/fyrqo.ts')
 
 if (!skipBuild) {
   const b = Bun.spawnSync(['bun', cli, 'build', '--runtime', 'rust'], {
@@ -22,7 +22,7 @@ if (!skipBuild) {
 const dist = join(dir, 'dist')
 
 // The files the TS build wrote, against the spec both runtimes are generated from.
-const { checkBuild } = await import('../packages/spec/check.ts')
+const { checkBuild } = await import('../packages/fyrqo/spec/check.ts')
 const specIssues = checkBuild(join(dist, 'server'))
 if (specIssues.length) {
   console.error(`build output does not match @fyrqo/spec:\n  ${specIssues.join('\n  ')}`)
@@ -30,9 +30,9 @@ if (specIssues.length) {
 }
 
 // The TS handler reaches `rust:` crates through the Node-API addon (the Rust build links them).
-const { loadConfig } = await import('../packages/cli/src/config.ts')
-const { findCrates } = await import('../packages/cli/src/crates.ts')
-const { buildAddon } = await import('../packages/cli/src/rust.ts')
+const { loadConfig } = await import('../packages/fyrqo/src/cli/config.ts')
+const { findCrates } = await import('../packages/fyrqo/src/cli/crates.ts')
+const { buildAddon } = await import('../packages/fyrqo/src/cli/rust.ts')
 const config = await loadConfig(dir, 'production', { runtime: 'rust' })
 const crates = findCrates(dir, config.backend.crate)
 if (crates.some((c) => c.exports.length > 0)) {

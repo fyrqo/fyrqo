@@ -1,0 +1,538 @@
+/**
+ * Client router, loaded only by apps with `navigation: 'client'`.
+ *
+ * Same-origin links and forms are fetched and morphed into the current page instead of loading
+ * a new document: only what changed is updated, so live islands, global stores, scroll positions
+ * and open menus elsewhere on the page survive. Every navigation is a real history entry, so
+ * back/forward (including Android back and the iOS swipe) walk through the pages visited.
+ *
+ * Without JavaScript, or when anything unexpected happens (a non-HTML response, a new build,
+ * a network failure), it falls back to a normal page load.
+ */
+import { NAV_PREFETCH_TTL, NAV_SHOW_AFTER } from '#config/defaults'
+import { mergeHead, morph } from './morph.ts'
+import {
+  closeLayers,
+  historyLayer,
+  type NavigateOptions,
+  type Navigation,
+  shared,
+} from './navigation.ts'
+
+interface Config {
+  /** `hover` (default), `viewport` or `none`. */
+  prefetch?: 'hover' | 'viewport' | 'none'
+  /** Animate swaps with View Transitions. Default true. */
+  viewTransition?: boolean
+  /** Milliseconds before `data-nav` is set, so fast navigations never flash a loader. */
+  showAfter?: number
+  prefetchTtl?: number
+  /** Build id: a different one on the next page means new code, so load it fully. */
+  build?: string
+  /** URL of the prerendered `+loading` pages. */
+  loading?: string
+}
+
+interface Loaded {
+  url: string
+  status: number
+  type: string
+  html: string
+}
+
+/** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
+interface SwapHooks {
+  prepare: (next: Document) => Promise<unknown> | undefined
+  apply: (next: Document) => void
+}
+const swapHooks = (): SwapHooks | undefined =>
+  (globalThis as Record<symbol, SwapHooks | undefined>)[Symbol.for('fyrqo.swap')]
+
+interface HistoryState {
+  fyrqo?: 1
+  fyrqoScroll?: [number, number]
+  fyrqoLayer?: number
+}
+
+const root = document.documentElement
+const meta = (doc: Document): Config => {
+  try {
+    return JSON.parse(doc.querySelector('meta[name="fyrqo-nav"]')?.getAttribute('content') ?? '{}')
+  } catch {
+    return {}
+  }
+}
+const config = meta(document)
+const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
+const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
+const prefetched = new Map<string, { at: number; page: Promise<Loaded> }>()
+let controller: AbortController | null = null
+let current = new URL(location.href)
+let trickle: ReturnType<typeof setInterval> | undefined
+let reveal: ReturnType<typeof setTimeout> | undefined
+
+const keyOf = (url: URL): string => url.pathname + url.search
+
+/* ---------------------------------------------------------------- state */
+
+function setProgress(value: number): void {
+  const p = Math.min(1, Math.max(0, value))
+  shared.progress.value = p
+  root.style.setProperty('--fyrqo-nav-progress', String(p))
+}
+
+/* ---------------------------------------------------------------- +loading */
+
+let loadingPages: { test: RegExp; html: string }[] = []
+const prefixRegex = (pattern: string): RegExp => {
+  const source = pattern
+    .replace(/\/$/, '')
+    .split('/')
+    .map((seg) =>
+      /^\[\.\.\.\w+\]$/.test(seg)
+        ? '.*'
+        : /^\[\w+\]$/.test(seg)
+          ? '[^/]+'
+          : seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+    )
+    .join('/')
+  return new RegExp(`^${source}(?:/|$)`)
+}
+if (config.loading) {
+  const url = config.loading
+  const fetchLoading = (): void => {
+    fetch(url)
+      .then((r) => r.json() as Promise<{ pattern: string; html: string }[]>)
+      .then((pages) => {
+        loadingPages = pages.map((p) => ({ test: prefixRegex(p.pattern), html: p.html }))
+      })
+      .catch(() => {})
+  }
+  if ('requestIdleCallback' in window) requestIdleCallback(fetchLoading)
+  else setTimeout(fetchLoading, 300)
+}
+
+/** The page content swapped out for a `+loading` page, to put back if the navigation fails. */
+let stashed: { outlet: Element; nodes: Node[] } | null = null
+
+function showLoading(to: URL): void {
+  // Only within the same section: the skeleton is designed for the layout already on screen.
+  const page = loadingPages.find((p) => p.test.test(to.pathname))
+  if (page && !page.test.test(current.pathname)) return
+  const outlets = document.querySelectorAll('fyrqo-outlet')
+  const outlet = outlets[outlets.length - 1]
+  if (!page || !outlet || stashed) return
+  stashed = { outlet, nodes: [...outlet.childNodes] }
+  outlet.innerHTML = page.html
+  outlet.setAttribute('data-loading', '')
+}
+
+function restoreContent(): void {
+  if (!stashed) return
+  stashed.outlet.replaceChildren(...stashed.nodes)
+  stashed.outlet.removeAttribute('data-loading')
+  stashed = null
+}
+
+function start(kind: 'loading' | 'submitting', to: URL): void {
+  clearTimeout(reveal)
+  clearInterval(trickle)
+  shared.state.value = kind
+  shared.to.value = to
+  shared.error.value = null
+  setProgress(0.08)
+  trickle = setInterval(
+    () => setProgress(shared.progress.value + (0.85 - shared.progress.value) * 0.08),
+    200,
+  )
+  reveal = setTimeout(() => {
+    root.dataset.nav = kind
+    if (kind === 'loading') showLoading(to)
+  }, SHOW_AFTER)
+}
+
+function finish(swapped = false): void {
+  if (swapped) stashed = null
+  else restoreContent()
+  clearTimeout(reveal)
+  clearInterval(trickle)
+  setProgress(1)
+  shared.state.value = 'idle'
+  shared.to.value = null
+  delete root.dataset.nav
+}
+
+const emit = (name: string, detail: unknown): boolean =>
+  document.dispatchEvent(new CustomEvent(`fyrqo:${name}`, { detail, cancelable: true }))
+
+/* ---------------------------------------------------------------- fetch */
+
+async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<Loaded> {
+  const headers = new Headers(init.headers)
+  headers.set('x-fyrqo-nav', '1')
+  headers.set('accept', 'text/html')
+  const res = await fetch(url, {
+    ...init,
+    headers,
+    signal: signal ?? null,
+    credentials: 'same-origin',
+  })
+  const type = res.headers.get('content-type') ?? ''
+  // Exact progress only for uncompressed bodies: otherwise the length is of the compressed bytes.
+  const total = res.headers.get('content-encoding')
+    ? 0
+    : Number(res.headers.get('content-length')) || 0
+  let html = ''
+  if (type.includes('text/html') && res.body) {
+    // Read as it arrives: exact progress, and streamed pages show up as soon as they're complete.
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      html += value
+      if (total) setProgress(Math.max(shared.progress.value, 0.2 + (0.75 * html.length) / total))
+    }
+  }
+  return { url: res.url || url.href, status: res.status, type, html }
+}
+
+function prefetch(url: URL): void {
+  const key = keyOf(url)
+  const hit = prefetched.get(key)
+  if (hit && Date.now() - hit.at < PREFETCH_TTL) return
+  const page = load(url, {})
+  page.catch(() => prefetched.delete(key))
+  prefetched.set(key, { at: Date.now(), page })
+}
+
+function takePrefetched(url: URL): Promise<Loaded> | undefined {
+  const key = keyOf(url)
+  const hit = prefetched.get(key)
+  prefetched.delete(key)
+  return hit && Date.now() - hit.at < PREFETCH_TTL ? hit.page : undefined
+}
+
+/* ---------------------------------------------------------------- render */
+
+function swap(next: Document): void {
+  // A streamed page arrives whole here: put each finished region in place of its fallback.
+  for (const t of next.querySelectorAll<HTMLTemplateElement>('template[data-fq]')) {
+    next.getElementById(`fq${t.dataset.fq}`)?.replaceWith(t.content)
+    t.nextElementSibling?.remove() // its `<fyrqo-swap>`
+    t.remove()
+  }
+  // Overlays belong to the page being left.
+  for (const el of document.querySelectorAll(':popover-open')) (el as HTMLElement).hidePopover()
+  for (const el of document.querySelectorAll('dialog[open]')) (el as HTMLDialogElement).close()
+  mergeHead(next)
+  // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
+  for (const a of ['lang', 'dir']) {
+    const v = next.documentElement.getAttribute(a)
+    if (v) root.setAttribute(a, v)
+    else if (a === 'dir') root.removeAttribute(a)
+  }
+  // The `+loading` page was a placeholder: the new content replaces it.
+  if (stashed) {
+    stashed.outlet.removeAttribute('data-loading')
+    stashed = null
+  }
+  morph(document.body, next.body)
+  // New server state for stores created on this page (live stores keep their values).
+  const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[Symbol.for('fyrqo.stores')]
+  if (reg) reg.serverState = undefined
+}
+
+let announcer: HTMLElement | undefined
+function announce(): void {
+  if (!announcer) {
+    announcer = document.createElement('div')
+    announcer.setAttribute('aria-live', 'assertive')
+    announcer.setAttribute('aria-atomic', 'true')
+    announcer.setAttribute('data-fyrqo-keep', '')
+    announcer.style.cssText =
+      'position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap'
+  }
+  if (!announcer.isConnected) document.body.append(announcer)
+  announcer.textContent = document.title
+}
+
+function placeFocus(): void {
+  const target =
+    document.querySelector<HTMLElement>('[autofocus]') ??
+    document.querySelector<HTMLElement>('main h1') ??
+    document.querySelector<HTMLElement>('h1') ??
+    document.querySelector<HTMLElement>('main')
+  if (!target) return
+  if (!target.hasAttribute('tabindex') && !target.matches('a, button, input, select, textarea'))
+    target.setAttribute('tabindex', '-1')
+  target.focus({ preventScroll: true })
+}
+
+function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): void {
+  // Instant, like a real page load, even when the site sets `scroll-behavior: smooth`.
+  const jump = (left: number, top: number): void => scrollTo({ left, top, behavior: 'instant' })
+  if (saved) {
+    jump(saved[0], saved[1])
+    return
+  }
+  if (keep) return
+  const id = decodeURIComponent(to.hash.slice(1))
+  const anchor = id ? document.getElementById(id) : null
+  if (anchor) anchor.scrollIntoView({ behavior: 'instant' })
+  else jump(0, 0)
+}
+
+function saveScroll(): void {
+  history.replaceState({ ...(history.state as object), fyrqoScroll: [scrollX, scrollY] }, '')
+}
+
+/* ---------------------------------------------------------------- navigate */
+
+interface GoOptions extends NavigateOptions {
+  type: Navigation['type']
+  pop?: { state: HistoryState | null; uaTransition: boolean }
+  form?: { method: string; body: BodyInit }
+}
+
+async function go(href: string, options: GoOptions): Promise<void> {
+  const to = new URL(href, location.href)
+  const from = current
+  let cancelled = false
+  const nav: Navigation = { from, to, type: options.type, cancel: () => (cancelled = true) }
+  controller?.abort()
+  const ctl = new AbortController()
+  controller = ctl
+  start(options.form ? 'submitting' : 'loading', to)
+  emit('navigate-start', nav)
+  try {
+    for (const guard of [...shared.before]) {
+      if ((await guard(nav)) === false) cancelled = true
+      if (cancelled || ctl.signal.aborted) break
+    }
+    if (ctl.signal.aborted) return
+    if (cancelled) {
+      // Back/forward already moved the URL: put it back.
+      if (options.pop) history.pushState(null, '', from)
+      finish()
+      emit('navigate-cancel', nav)
+      return
+    }
+    const page = options.form
+      ? load(to, { method: options.form.method, body: options.form.body }, ctl.signal)
+      : (takePrefetched(to) ?? load(to, {}, ctl.signal))
+    const loaded = await page
+    if (ctl !== controller) return
+    const next = loaded.type.includes('text/html')
+      ? new DOMParser().parseFromString(loaded.html, 'text/html')
+      : null
+    if (!next || meta(next).build !== config.build) {
+      // Not a page, or a new deploy: let the browser load it.
+      location.assign(loaded.url)
+      return
+    }
+    // Nothing changes on screen until what the new page needs is here (a locale's catalogs).
+    await swapHooks()?.prepare(next)
+    if (ctl !== controller) return
+    const final = new URL(loaded.url)
+    if (!final.hash) final.hash = to.hash
+    // Close overlays that own history entries without stepping back (we replace their entry).
+    const onLayer = !!(history.state as HistoryState | null)?.fyrqoLayer
+    closeLayers(null)
+    if (!options.pop) {
+      saveScroll()
+      const state: HistoryState = { fyrqo: 1 }
+      const sameUrl = keyOf(final) === keyOf(from)
+      // A form posted back to the same URL, or an overlay's entry: replace instead of stacking.
+      const replace = options.replace || (options.form && sameUrl) || onLayer
+      if (replace) history.replaceState(state, '', final)
+      else history.pushState(state, '', final)
+    }
+    current = new URL(location.href)
+    const run = (): void => {
+      swap(next)
+      swapHooks()?.apply(next)
+    }
+    const doc = document as Document & { startViewTransition?: (fn: () => void) => ViewTransition }
+    const animate =
+      config.viewTransition !== false &&
+      !!doc.startViewTransition &&
+      !options.pop?.uaTransition &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (animate) {
+      const t = (doc.startViewTransition as (fn: () => void) => ViewTransition).call(doc, run)
+      // A newer navigation may skip this animation: expected, not an error.
+      t.ready.catch(() => {})
+      t.finished.catch(() => {})
+      await t.updateCallbackDone
+    } else run()
+    scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll)
+    if (!options.keepScroll) placeFocus()
+    announce()
+    finish(true)
+    for (const fn of [...shared.after]) fn(nav)
+    emit('navigate-end', { ...nav, status: loaded.status })
+  } catch (error) {
+    if (ctl.signal.aborted) return
+    shared.error.value = error
+    finish()
+    if (emit('navigate-error', { ...nav, error })) location.assign(to.href)
+  } finally {
+    if (controller === ctl) controller = null
+  }
+}
+
+shared.go = (href, options) => go(href, options)
+
+/* ---------------------------------------------------------------- events */
+
+function linkTarget(e: Event): URL | null {
+  const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+  if (!a || a.closest('[data-reload]') || a.hasAttribute('download')) return null
+  if (a.target && a.target !== '_self') return null
+  const url = new URL(a.href, location.href)
+  if (url.origin !== location.origin) return null
+  // Files (images, PDFs, feeds) load natively.
+  if (/\.\w+$/.test(url.pathname) && !/\.html?$/.test(url.pathname)) return null
+  return url
+}
+
+// The outlet a page is swapped into is a custom element like any other: defined, so it matches `:defined` (code that
+// waits for every element of the page, and the common `:not(:defined) { visibility: hidden }`, would wait forever).
+if (!customElements.get('fyrqo-outlet'))
+  customElements.define('fyrqo-outlet', class extends HTMLElement {})
+
+// On `window`, after every handler on the page (islands' delegated ones on `document` included): a link an island
+// handles itself (`preventDefault()`) is left alone.
+window.addEventListener('click', (e) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+    return
+  const url = linkTarget(e)
+  if (!url) return
+  // Same page, new #hash: the browser scrolls; just record it.
+  if (keyOf(url) === keyOf(current) && url.hash) return
+  e.preventDefault()
+  void go(url.href, { type: 'link' })
+})
+
+window.addEventListener('submit', (e) => {
+  if (e.defaultPrevented) return
+  const form = e.target as HTMLFormElement
+  const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null
+  if (form.closest('[data-reload]') || submitter?.hasAttribute('data-reload')) return
+  const method = (
+    submitter?.getAttribute('formmethod') ??
+    form.getAttribute('method') ??
+    'get'
+  ).toLowerCase()
+  const target = submitter?.getAttribute('formtarget') ?? form.getAttribute('target')
+  if (method === 'dialog' || (target && target !== '_self')) return
+  const action = new URL(submitter?.getAttribute('formaction') ?? form.action, location.href)
+  if (action.origin !== location.origin) return
+  const data = new FormData(form, submitter)
+  e.preventDefault()
+  if (method === 'get') {
+    action.search = new URLSearchParams(data as unknown as Record<string, string>).toString()
+    void go(action.href, { type: 'form' })
+    return
+  }
+  const multipart =
+    (submitter?.getAttribute('formenctype') ?? form.enctype) === 'multipart/form-data'
+  const body = multipart ? data : new URLSearchParams(data as unknown as Record<string, string>)
+  void go(action.href, { type: 'form', form: { method: method.toUpperCase(), body } })
+})
+
+addEventListener('popstate', (e) => {
+  const state = (e as PopStateEvent).state as HistoryState | null
+  // Back closed an overlay (dialog, menu): stay on this page.
+  if (closeLayers(state)) return
+  const url = new URL(location.href)
+  if (keyOf(url) === keyOf(current)) {
+    current = url
+    return
+  }
+  void go(url.href, {
+    type: 'pop',
+    pop: {
+      state,
+      uaTransition: !!(e as PopStateEvent & { hasUAVisualTransition?: boolean })
+        .hasUAVisualTransition,
+    },
+  })
+})
+
+// Popovers and dialogs get a history entry while open, so the back button (Android back,
+// the iOS swipe) closes them instead of leaving the page. Opt out with `data-no-history`.
+const layerOf = new WeakMap<Element, () => void>()
+document.addEventListener(
+  'toggle',
+  (e) => {
+    const el = e.target as HTMLElement
+    const dialog = el.tagName === 'DIALOG'
+    if (
+      !(dialog || el.matches?.('[popover]:not([popover="manual"])')) ||
+      el.closest('[data-no-history]')
+    )
+      return
+    if ((e as ToggleEvent).newState === 'open') {
+      if (!layerOf.has(el))
+        layerOf.set(
+          el,
+          historyLayer(() => (dialog ? (el as HTMLDialogElement).close() : el.hidePopover())),
+        )
+    } else {
+      layerOf.get(el)?.()
+      layerOf.delete(el)
+    }
+  },
+  true,
+)
+
+// Restored from the back/forward cache: nothing is loading any more.
+addEventListener('pageshow', (e) => {
+  if ((e as PageTransitionEvent).persisted && shared.state.value !== 'idle') finish()
+})
+
+/* ---------------------------------------------------------------- prefetch */
+
+const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+  ?.saveData
+if (config.prefetch !== 'none' && !saveData) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const intent = (e: Event, delay: number): void => {
+    const url = linkTarget(e)
+    if (
+      !url ||
+      keyOf(url) === keyOf(current) ||
+      (e.target as Element).closest('[data-no-prefetch]')
+    )
+      return
+    clearTimeout(timer)
+    timer = setTimeout(() => prefetch(url), delay)
+  }
+  document.addEventListener('pointerover', (e) => intent(e, 60), { passive: true })
+  document.addEventListener('touchstart', (e) => intent(e, 0), { passive: true })
+  document.addEventListener('focusin', (e) => intent(e, 0))
+  if (config.prefetch === 'viewport' && 'IntersectionObserver' in window) {
+    const seen = new WeakSet<Element>()
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        io.unobserve(entry.target)
+        const url = linkTarget({ target: entry.target } as unknown as Event)
+        if (url && keyOf(url) !== keyOf(current)) prefetch(url)
+      }
+    })
+    const watch = (): void => {
+      for (const a of document.querySelectorAll('a[href]:not([data-no-prefetch])'))
+        if (!seen.has(a)) {
+          seen.add(a)
+          io.observe(a)
+        }
+    }
+    watch()
+    document.addEventListener('fyrqo:navigate-end', watch)
+  }
+}
+
+history.scrollRestoration = 'manual'
+history.replaceState({ ...(history.state as object), fyrqo: 1 }, '')

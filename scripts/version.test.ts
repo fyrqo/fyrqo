@@ -24,7 +24,9 @@ serde = { version = "1" }
 
 test('the Cargo files are in sync with the CLI version now', () => {
   const root = join(import.meta.dir, '..')
-  const version = JSON.parse(readFileSync(join(root, 'packages/cli/package.json'), 'utf8')).version
+  const version = JSON.parse(
+    readFileSync(join(root, 'packages/fyrqo/package.json'), 'utf8'),
+  ).version
   for (const f of CARGO_FILES.flatMap((g) => [...new Bun.Glob(g).scanSync(root)])) {
     const text = readFileSync(join(root, f), 'utf8')
     expect(syncCargo(text, version)).toBe(text)

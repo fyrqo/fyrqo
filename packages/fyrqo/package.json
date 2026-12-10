@@ -1,0 +1,441 @@
+{
+  "name": "fyrqo",
+  "version": "0.6.1",
+  "description": "Fyrqo: zero-JS-by-default web framework with compiled signals and lazy islands. Runs on every runtime and host.",
+  "keywords": [
+    "framework",
+    "signals",
+    "islands",
+    "ssr",
+    "ssg",
+    "bun",
+    "cloudflare",
+    "vercel",
+    "tsx",
+    "netlify",
+    "aws-lambda",
+    "deno",
+    "node",
+    "tauri"
+  ],
+  "homepage": "https://fyrqo.com",
+  "bugs": "https://github.com/fyrqo/fyrqo/issues",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": [
+    "./bin/**",
+    "./src/cli/**",
+    "./src/dom/loader.ts"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fyrqo/fyrqo.git",
+    "directory": "packages/fyrqo"
+  },
+  "bin": {
+    "fyrqo": "./bin/fyrqo.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/cli/index.d.ts",
+      "default": "./src/cli/index.ts"
+    },
+    "./server": {
+      "types": "./dist/cli/server.d.ts",
+      "default": "./src/cli/server.ts"
+    },
+    "./config": {
+      "types": "./dist/cli/config.d.ts",
+      "default": "./src/cli/config.ts"
+    },
+    "./jsx-runtime": {
+      "types": "./dist/cli/jsx-runtime.d.ts",
+      "default": "./src/cli/jsx-runtime.ts"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./dist/cli/jsx-runtime.d.ts",
+      "default": "./src/cli/jsx-runtime.ts"
+    },
+    "./store": {
+      "types": "./dist/cli/store.d.ts",
+      "default": "./src/cli/store.ts"
+    },
+    "./navigation": {
+      "types": "./dist/cli/navigation.d.ts",
+      "default": "./src/cli/navigation.ts"
+    },
+    "./fmt": {
+      "types": "./dist/cli/fmt.d.ts",
+      "default": "./src/cli/fmt.ts"
+    },
+    "./i18n": {
+      "types": "./dist/cli/i18n.d.ts",
+      "default": "./src/cli/i18n.ts"
+    },
+    "./image": {
+      "types": "./dist/cli/image.d.ts",
+      "default": "./src/cli/image.ts"
+    },
+    "./client": {
+      "types": "./dist/cli/client.d.ts",
+      "default": "./src/cli/client.ts"
+    },
+    "./openapi": {
+      "types": "./dist/cli/openapi.d.ts",
+      "default": "./src/cli/openapi.ts"
+    },
+    "./realtime": {
+      "types": "./dist/cli/realtime.d.ts",
+      "default": "./src/cli/realtime.ts"
+    },
+    "./cloudflare": {
+      "types": "./dist/cli/cloudflare.d.ts",
+      "default": "./src/cli/cloudflare.ts"
+    },
+    "./framework-sizes": {
+      "types": "./dist/cli/framework-sizes.d.ts",
+      "default": "./src/cli/framework-sizes.ts"
+    },
+    "./adapters/aws-lambda": {
+      "types": "./dist/adapters/aws-lambda/index.d.ts",
+      "default": "./src/adapters/aws-lambda/index.ts"
+    },
+    "./adapters/bun": {
+      "types": "./dist/adapters/bun/index.d.ts",
+      "default": "./src/adapters/bun/index.ts"
+    },
+    "./adapters/cloudflare": {
+      "types": "./dist/adapters/cloudflare/index.d.ts",
+      "default": "./src/adapters/cloudflare/index.ts"
+    },
+    "./adapters/cloudflare/runtime": {
+      "types": "./dist/adapters/cloudflare/runtime.d.ts",
+      "default": "./src/adapters/cloudflare/runtime.ts"
+    },
+    "./adapters/deno": {
+      "types": "./dist/adapters/deno/index.d.ts",
+      "default": "./src/adapters/deno/index.ts"
+    },
+    "./adapters/netlify": {
+      "types": "./dist/adapters/netlify/index.d.ts",
+      "default": "./src/adapters/netlify/index.ts"
+    },
+    "./adapters/node": {
+      "types": "./dist/adapters/node/index.d.ts",
+      "default": "./src/adapters/node/index.ts"
+    },
+    "./adapters/rust": {
+      "types": "./dist/adapters/rust/index.d.ts",
+      "default": "./src/adapters/rust/index.ts"
+    },
+    "./adapters/static": {
+      "types": "./dist/adapters/static/index.d.ts",
+      "default": "./src/adapters/static/index.ts"
+    },
+    "./adapters/utils": {
+      "types": "./dist/adapters/utils/index.d.ts",
+      "default": "./src/adapters/utils/index.ts"
+    },
+    "./adapters/vercel": {
+      "types": "./dist/adapters/vercel/index.d.ts",
+      "default": "./src/adapters/vercel/index.ts"
+    },
+    "./tauri": {
+      "types": "./dist/targets/tauri/index.d.ts",
+      "default": "./src/targets/tauri/index.ts"
+    },
+    "./tauri/client": {
+      "types": "./dist/targets/tauri/client.d.ts",
+      "default": "./src/targets/tauri/client.ts"
+    },
+    "./router": {
+      "types": "./dist/router/index.d.ts",
+      "default": "./src/router/index.ts"
+    }
+  },
+  "imports": {
+    "#adapters/aws-lambda": {
+      "types": "./dist/adapters/aws-lambda/index.d.ts",
+      "default": "./src/adapters/aws-lambda/index.ts"
+    },
+    "#adapters/aws-lambda/*": {
+      "types": "./dist/adapters/aws-lambda/*.d.ts",
+      "default": "./src/adapters/aws-lambda/*.ts"
+    },
+    "#adapters/bun": {
+      "types": "./dist/adapters/bun/index.d.ts",
+      "default": "./src/adapters/bun/index.ts"
+    },
+    "#adapters/bun/*": {
+      "types": "./dist/adapters/bun/*.d.ts",
+      "default": "./src/adapters/bun/*.ts"
+    },
+    "#adapters/cloudflare": {
+      "types": "./dist/adapters/cloudflare/index.d.ts",
+      "default": "./src/adapters/cloudflare/index.ts"
+    },
+    "#adapters/cloudflare/*": {
+      "types": "./dist/adapters/cloudflare/*.d.ts",
+      "default": "./src/adapters/cloudflare/*.ts"
+    },
+    "#adapters/deno": {
+      "types": "./dist/adapters/deno/index.d.ts",
+      "default": "./src/adapters/deno/index.ts"
+    },
+    "#adapters/deno/*": {
+      "types": "./dist/adapters/deno/*.d.ts",
+      "default": "./src/adapters/deno/*.ts"
+    },
+    "#adapters/netlify": {
+      "types": "./dist/adapters/netlify/index.d.ts",
+      "default": "./src/adapters/netlify/index.ts"
+    },
+    "#adapters/netlify/*": {
+      "types": "./dist/adapters/netlify/*.d.ts",
+      "default": "./src/adapters/netlify/*.ts"
+    },
+    "#adapters/node": {
+      "types": "./dist/adapters/node/index.d.ts",
+      "default": "./src/adapters/node/index.ts"
+    },
+    "#adapters/node/*": {
+      "types": "./dist/adapters/node/*.d.ts",
+      "default": "./src/adapters/node/*.ts"
+    },
+    "#adapters/rust": {
+      "types": "./dist/adapters/rust/index.d.ts",
+      "default": "./src/adapters/rust/index.ts"
+    },
+    "#adapters/rust/*": {
+      "types": "./dist/adapters/rust/*.d.ts",
+      "default": "./src/adapters/rust/*.ts"
+    },
+    "#adapters/static": {
+      "types": "./dist/adapters/static/index.d.ts",
+      "default": "./src/adapters/static/index.ts"
+    },
+    "#adapters/static/*": {
+      "types": "./dist/adapters/static/*.d.ts",
+      "default": "./src/adapters/static/*.ts"
+    },
+    "#adapters/utils": {
+      "types": "./dist/adapters/utils/index.d.ts",
+      "default": "./src/adapters/utils/index.ts"
+    },
+    "#adapters/utils/*": {
+      "types": "./dist/adapters/utils/*.d.ts",
+      "default": "./src/adapters/utils/*.ts"
+    },
+    "#adapters/vercel": {
+      "types": "./dist/adapters/vercel/index.d.ts",
+      "default": "./src/adapters/vercel/index.ts"
+    },
+    "#adapters/vercel/*": {
+      "types": "./dist/adapters/vercel/*.d.ts",
+      "default": "./src/adapters/vercel/*.ts"
+    },
+    "#api-docs": {
+      "types": "./dist/api-docs/index.d.ts",
+      "default": "./src/api-docs/index.ts"
+    },
+    "#api-docs/*": {
+      "types": "./dist/api-docs/*.d.ts",
+      "default": "./src/api-docs/*.ts"
+    },
+    "#compiler": {
+      "types": "./dist/compiler/index.d.ts",
+      "default": "./src/compiler/index.ts"
+    },
+    "#compiler/rust": {
+      "types": "./dist/compiler/rust/index.d.ts",
+      "default": "./src/compiler/rust/index.ts"
+    },
+    "#compiler/*": {
+      "types": "./dist/compiler/*.d.ts",
+      "default": "./src/compiler/*.ts"
+    },
+    "#config": {
+      "types": "./dist/config/index.d.ts",
+      "default": "./src/config/index.ts"
+    },
+    "#config/deps-map.json": "./src/config/deps-map.json",
+    "#config/*": {
+      "types": "./dist/config/*.d.ts",
+      "default": "./src/config/*.ts"
+    },
+    "#core": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./src/core/index.ts"
+    },
+    "#core/jsx-dev-runtime": {
+      "types": "./dist/core/jsx-runtime.d.ts",
+      "default": "./src/core/jsx-runtime.ts"
+    },
+    "#core/*": {
+      "types": "./dist/core/*.d.ts",
+      "default": "./src/core/*.ts"
+    },
+    "#data": {
+      "types": "./dist/data/index.d.ts",
+      "default": "./src/data/index.ts"
+    },
+    "#data/*": {
+      "types": "./dist/data/*.d.ts",
+      "default": "./src/data/*.ts"
+    },
+    "#dom": {
+      "types": "./dist/dom/index.d.ts",
+      "default": "./src/dom/index.ts"
+    },
+    "#dom/*": {
+      "types": "./dist/dom/*.d.ts",
+      "default": "./src/dom/*.ts"
+    },
+    "#fmt": {
+      "types": "./dist/fmt/index.d.ts",
+      "default": "./src/fmt/index.ts"
+    },
+    "#fmt/*": {
+      "types": "./dist/fmt/*.d.ts",
+      "default": "./src/fmt/*.ts"
+    },
+    "#i18n": {
+      "types": "./dist/i18n/index.d.ts",
+      "default": "./src/i18n/index.ts"
+    },
+    "#i18n/*": {
+      "types": "./dist/i18n/*.d.ts",
+      "default": "./src/i18n/*.ts"
+    },
+    "#image": {
+      "types": "./dist/image/index.d.ts",
+      "default": "./src/image/index.ts"
+    },
+    "#image/*": {
+      "types": "./dist/image/*.d.ts",
+      "default": "./src/image/*.ts"
+    },
+    "#openapi": {
+      "types": "./dist/openapi/index.d.ts",
+      "default": "./src/openapi/index.ts"
+    },
+    "#openapi/*": {
+      "types": "./dist/openapi/*.d.ts",
+      "default": "./src/openapi/*.ts"
+    },
+    "#realtime": {
+      "types": "./dist/realtime/index.d.ts",
+      "default": "./src/realtime/index.ts"
+    },
+    "#realtime/*": {
+      "types": "./dist/realtime/*.d.ts",
+      "default": "./src/realtime/*.ts"
+    },
+    "#router": {
+      "types": "./dist/router/index.d.ts",
+      "default": "./src/router/index.ts"
+    },
+    "#router/*": {
+      "types": "./dist/router/*.d.ts",
+      "default": "./src/router/*.ts"
+    },
+    "#serve": {
+      "types": "./dist/serve/index.d.ts",
+      "default": "./src/serve/index.ts"
+    },
+    "#serve/bun": {
+      "types": "./dist/serve/hosts/bun.d.ts",
+      "default": "./src/serve/hosts/bun.ts"
+    },
+    "#serve/deno": {
+      "types": "./dist/serve/hosts/deno.d.ts",
+      "default": "./src/serve/hosts/deno.ts"
+    },
+    "#serve/node": {
+      "types": "./dist/serve/hosts/node.d.ts",
+      "default": "./src/serve/hosts/node.ts"
+    },
+    "#serve/*": {
+      "types": "./dist/serve/*.d.ts",
+      "default": "./src/serve/*.ts"
+    },
+    "#server": {
+      "types": "./dist/server/index.d.ts",
+      "default": "./src/server/index.ts"
+    },
+    "#server/*": {
+      "types": "./dist/server/*.d.ts",
+      "default": "./src/server/*.ts"
+    },
+    "#spec": {
+      "types": "./dist/spec/index.d.ts",
+      "default": "./src/spec/index.ts"
+    },
+    "#spec/*": {
+      "types": "./dist/spec/*.d.ts",
+      "default": "./src/spec/*.ts"
+    },
+    "#store": {
+      "types": "./dist/store/index.d.ts",
+      "default": "./src/store/index.ts"
+    },
+    "#store/*": {
+      "types": "./dist/store/*.d.ts",
+      "default": "./src/store/*.ts"
+    },
+    "#targets/tauri": {
+      "types": "./dist/targets/tauri/index.d.ts",
+      "default": "./src/targets/tauri/index.ts"
+    },
+    "#targets/tauri/*": {
+      "types": "./dist/targets/tauri/*.d.ts",
+      "default": "./src/targets/tauri/*.ts"
+    }
+  },
+  "types": "./dist/cli/index.d.ts",
+  "files": [
+    "src",
+    "bin",
+    "dist"
+  ],
+  "dependencies": {
+    "@fontsource/inter": "^5.3.1",
+    "@jsquash/avif": "^2.1.1",
+    "@jsquash/jpeg": "^1.6.0",
+    "@jsquash/oxipng": "^2.3.0",
+    "@jsquash/png": "^3.1.1",
+    "@jsquash/resize": "^2.1.1",
+    "@jsquash/webp": "^1.5.0",
+    "@resvg/resvg-wasm": "^2.6.2",
+    "magic-string": "^0.30.21",
+    "oxc-parser": "^0.162.0",
+    "satori": "^0.64.3"
+  },
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "^20.0.0",
+    "@tauri-apps/api": "^2.13.0",
+    "fake-indexeddb": "^6.0.0"
+  },
+  "peerDependencies": {
+    "@cloudflare/workers-types": "^5",
+    "@tauri-apps/api": "^2.12.0",
+    "wrangler": "^4"
+  },
+  "peerDependenciesMeta": {
+    "@cloudflare/workers-types": {
+      "optional": true
+    },
+    "@tauri-apps/api": {
+      "optional": true
+    },
+    "wrangler": {
+      "optional": true
+    }
+  }
+}

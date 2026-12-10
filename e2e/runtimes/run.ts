@@ -10,10 +10,10 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Subprocess } from 'bun'
-import { build } from '../../packages/cli/src/build.ts'
-import { loadConfig } from '../../packages/cli/src/config.ts'
-import { prerenderPages } from '../../packages/cli/src/prerender.ts'
-import type { RustWorkerOptions } from '../../packages/cli/src/rust.ts'
+import { build } from '../../packages/fyrqo/src/cli/build.ts'
+import { loadConfig } from '../../packages/fyrqo/src/cli/config.ts'
+import { prerenderPages } from '../../packages/fyrqo/src/cli/prerender.ts'
+import type { RustWorkerOptions } from '../../packages/fyrqo/src/cli/rust.ts'
 
 const root = join(import.meta.dir, '..', '..')
 const example = join(root, 'examples', 'basic')
@@ -43,7 +43,7 @@ function wranglerDev(out: string, port: number): string[] {
 }
 
 async function buildWith(name: string): Promise<string> {
-  const mod = await import(`../../packages/adapters/${name}/src/index.ts`)
+  const mod = await import(`../../packages/fyrqo/src/adapters/${name}/index.ts`)
   const factory = Object.values(mod).find(
     (v) => typeof v === 'function' && /Adapter$/.test((v as { name: string }).name),
   ) as (options?: Record<string, unknown>) => { build: (ctx: unknown) => Promise<void> }
@@ -68,8 +68,8 @@ async function buildWith(name: string): Promise<string> {
 
 /** examples/basic built with `--runtime rust`: the native binary, plus the adapter's output. */
 async function buildRustWith(name: string): Promise<string> {
-  const { buildRust, buildWorker } = await import('../../packages/cli/src/rust.ts')
-  const mod = await import(`../../packages/adapters/${name}/src/index.ts`)
+  const { buildRust, buildWorker } = await import('../../packages/fyrqo/src/cli/rust.ts')
+  const mod = await import(`../../packages/fyrqo/src/adapters/${name}/index.ts`)
   const factory = Object.values(mod).find(
     (v) => typeof v === 'function' && /Adapter$/.test((v as { name: string }).name),
   ) as (options?: Record<string, unknown>) => { build: (ctx: unknown) => Promise<void> }
@@ -164,7 +164,7 @@ async function buildFixture(runtime: 'ts' | 'rust'): Promise<string> {
     await config.adapter?.build({ ...base, prerendered } as never)
     return outDir
   }
-  const { buildRust, buildWorker } = await import('../../packages/cli/src/rust.ts')
+  const { buildRust, buildWorker } = await import('../../packages/fyrqo/src/cli/rust.ts')
   const native = await buildRust(config, log)
   await config.adapter?.build({
     ...base,

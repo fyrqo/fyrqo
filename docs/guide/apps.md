@@ -7,15 +7,15 @@ order: 4
 
 # Desktop & mobile apps
 
-`@fyrqo/target-tauri` builds your app for [Tauri 2](https://tauri.app): small native apps that use the system WebView.
+The Tauri target (`fyrqo/tauri`, part of `fyrqo`) builds your app for [Tauri 2](https://tauri.app): small native apps that use the system WebView.
 
 ```bash
-bun add -d @fyrqo/target-tauri @tauri-apps/api
+bun add -d @tauri-apps/api
 fyrqo tauri init --identifier com.example.notes
 ```
 
 ```ts title="fyrqo.config.ts"
-import { tauri } from '@fyrqo/target-tauri'
+import { tauri } from 'fyrqo/tauri'
 export default defineConfig({ adapter: tauri(), backend: { runtime: 'rust' } })
 ```
 
@@ -37,7 +37,7 @@ The app is built as static files (like [adapter-static](/docs/deployment#static)
 ## In the browser
 
 ```ts
-import { installTauri } from '@fyrqo/target-tauri/client'
+import { installTauri } from 'fyrqo/tauri/client'
 installTauri() // does nothing on the web
 ```
 

@@ -1,0 +1,543 @@
+import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import {
+  compileRustApp,
+  emitModule,
+  PortableError,
+  scanModule,
+} from '../../src/compiler/rust/index.ts'
+
+const emit = (source: string, file = '/app/src/routes/+page.tsx'): string => {
+  const scan = scanModule(file, 'src/routes/+page.tsx', source)
+  return emitModule(scan, { resolve: () => undefined })
+}
+
+const fails = (source: string, message: string | RegExp): PortableError => {
+  try {
+    emit(source)
+  } catch (e) {
+    expect(e).toBeInstanceOf(PortableError)
+    expect((e as Error).message).toMatch(message)
+    return e as PortableError
+  }
+  throw new Error('expected a PortableError')
+}
+
+test('a component becomes an async render function', () => {
+  const code = emit('export default function Home() { return <h1 class="t">Hi &amp; bye</h1> }')
+  expect(code).toContain('pub async fn c_Home(r: fyrqo::Render, props: fyrqo::Value)')
+  expect(code).toContain('__h.push_str("<h1 class=\\"t\\">Hi &amp; bye</h1>");')
+})
+
+test('expressions use JS semantics', () => {
+  const code = emit(
+    'export default function P(props: { n: number; s?: string }) { return <p>{props.n + 1} {props.s ?? "x"}</p> }',
+  )
+  expect(code).toContain('fyrqo::js::add(&')
+  expect(code).toContain('.is_nullish()')
+  // Dynamic children: marked inside islands, where the browser hydrates them.
+  expect(code).toContain('r.hole(&mut __h,')
+})
+
+test('raw text elements hold no hydration markers', () => {
+  const code = emit(
+    'export default function T(props: { v: string }) { return <div><textarea>{props.v}</textarea></div> }',
+  )
+  expect(code).toContain('fyrqo::html::esc_into(&mut __h, &v_props')
+  expect(code).not.toContain('r.hole(')
+})
+
+test('array callbacks become loops', () => {
+  const code = emit(
+    'export default function L(props: { xs: string[] }) { return <ul>{props.xs.map((x) => <li>{x}</li>)}</ul> }',
+  )
+  expect(code).toContain('.items().iter().enumerate()')
+})
+
+test('loaders read the request context', () => {
+  const code = emit(
+    "export function loader(ctx) { return { slug: ctx.params.slug, q: ctx.url.searchParams.get('q') } }\nexport default function P() { return <p /> }",
+  )
+  expect(code).toContain('pub async fn f_loader(ctx: std::sync::Arc<fyrqo::Ctx>)')
+  expect(code).toContain('ctx.param("slug")')
+  expect(code).toContain('ctx.query(')
+})
+
+test('thrown errors become HTTP errors', () => {
+  const code = emit(
+    "import { error } from 'fyrqo/server'\nexport function loader() { throw error(403, 'No') }\nexport default function P() { return <p /> }",
+  )
+  expect(code).toContain('return Err(fyrqo::error(fyrqo::js::status(&')
+})
+
+test('module lets become per-process state', () => {
+  const code = emit(
+    'let n = 0\nexport function loader() { n++; return { n } }\nexport default function P() { return <p /> }',
+  )
+  expect(code).toContain('pub static S_n: fyrqo::js::State')
+  expect(code).toContain('S_n.set(')
+})
+
+test('npm packages on the server are not portable, with a code frame', () => {
+  const e = fails(
+    "import dayjs from 'dayjs'\nexport function loader() {\n  return { d: dayjs() }\n}\nexport default function P() { return <p /> }",
+    /comes from "dayjs"/,
+  )
+  expect(e.line).toBe(3)
+  expect(e.message).toContain('>    3 |   return { d: dayjs() }')
+  expect(e.message).toContain('rust:')
+})
+
+test('other unsupported code fails clearly', () => {
+  fails(
+    'export function loader() { return { r: /a/.test("a") } }\nexport default function P() { return <p /> }',
+    /Regular expressions/,
+  )
+  fails(
+    'export function loader() { return { t: new Date().getTime() + 1 } }\nexport default function P() { return <p /> }',
+    /new Date\(\)/,
+  )
+  fails('export class A {}\nexport default function P() { return <p /> }', /Classes/)
+  fails(
+    'export default function P() { return <p>{window.innerWidth}</p> }',
+    /doesn't exist on the server/,
+  )
+  fails(
+    'export function loader() { return { r: Math.random() } }\nexport default function P() { return <p /> }',
+    /Math.random/,
+  )
+})
+
+test('islands render their initial state; handlers are dropped', () => {
+  const code = emit(
+    "import { signal } from 'fyrqo'\nexport function C(props: { start?: number }) { const n = signal(props.start ?? 0); return <button onClick={() => n.value++}>{n.value}</button> }\nexport default function P() { return <C start={2} /> }",
+  )
+  expect(code).toContain('r.island("src/routes/+page.tsx", "C"')
+  expect(code).not.toContain('onClick')
+})
+
+test('an island the compiler cannot translate renders in the browser only', () => {
+  const scan = scanModule(
+    '/app/src/components/M.tsx',
+    'src/components/M.tsx',
+    "import { signal } from 'fyrqo'\nexport function M() { const w = signal(window.innerWidth); return <p onClick={() => {}}>{w.value}</p> }",
+  )
+  const notes: string[] = []
+  const code = emitModule(scan, { resolve: () => undefined, clientOnlyIslands: notes })
+  expect(code).toContain('"client:only"')
+  expect(notes[0]).toContain('src/components/M.tsx#M')
+})
+
+test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
+  const files: Record<string, string> = {
+    'src/routes/+layout.tsx':
+      'export default function L(props) { return <main>{props.children}</main> }',
+    'src/routes/+page.tsx':
+      'export const prerender = true\nexport default function H() { return <h1>Home</h1> }',
+    'src/routes/blog/[slug]/+page.tsx':
+      'export function loader(ctx) { return { slug: ctx.params.slug } }\nexport default function B(props) { return <p>{props.data.slug}</p> }',
+    'src/routes/api/+server.ts':
+      "import { json } from 'fyrqo/server'\nexport function GET() { return json({ ok: true }) }",
+    'src/hooks.ts': 'export const handle = async ({ ctx, resolve }) => resolve(ctx)',
+  }
+  for (const [f, s] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    writeFileSync(join(root, f), s)
+  }
+  const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  expect(app.code).toContain('fyrqo::Route::new("/blog/[slug]")')
+  expect(app.code).toContain('e.handlers.insert("GET".to_string()')
+  expect(app.code).toContain('b.hooks(fyrqo::app::hook_fn(')
+  expect(app.code).toContain('pub const PRERENDER: &[&str] = &["/"];')
+  expect(app.files.length).toBe(5)
+})
+
+const emitEndpoint = (source: string, rustExports?: Map<string, string>): string => {
+  const scan = scanModule('/app/src/routes/api/+server.ts', 'src/routes/api/+server.ts', source)
+  return emitModule(scan, { resolve: () => undefined, ...(rustExports ? { rustExports } : {}) })
+}
+
+test('ctx.kv / ctx.db calls and try/catch', () => {
+  const code = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function GET(ctx) {
+      await ctx.kv.set('k', 1, { ttl: 5 })
+      const rows = await ctx.db.query('SELECT 1')
+      let n = 0
+      try {
+        n = await ctx.kv.get('k')
+      } catch (e) {
+        throw e
+      } finally {
+        await ctx.kv.delete('k')
+      }
+      return json({ rows, n })
+    }`)
+  expect(code).toContain('ctx.kv_set(&')
+  expect(code).toContain('ctx.db_query(&')
+  expect(code).toContain('ctx.kv_get(&')
+  expect(code).toContain('ctx.kv_delete(&')
+  expect(code).toMatch(/Err\(__err\d+\) =>/)
+  expect(code).toMatch(/return Err\(__err\d+\);/)
+})
+
+test('rust: imports call the #[fyrqo::export] wrapper', () => {
+  const exportsMap = new Map([['tools.slug', 'tools::text::__fyrqo_export_slug']])
+  const code = emitEndpoint(
+    `import { json } from 'fyrqo/server'
+     import { slug } from 'rust:tools'
+     export async function GET() { return json({ s: await slug('A B') }) }`,
+    exportsMap,
+  )
+  expect(code).toContain('fyrqo::bridge::call_export(tools::text::__fyrqo_export_slug, &[')
+  expect(() =>
+    emitEndpoint(`import { nope } from 'rust:tools'\nexport async function GET() {}`, exportsMap),
+  ).toThrow(/no `#\[fyrqo::export\]` function `nope`/)
+})
+
+test('runtime({ ts, rust }) uses the Rust function in the Rust build', () => {
+  const exportsMap = new Map([['tools.hash', 'tools::__fyrqo_export_hash']])
+  const code = emitEndpoint(
+    `import { json, runtime } from 'fyrqo/server'
+     import bcrypt from 'bcrypt'
+     const hash = runtime({ ts: (s: string) => bcrypt.hash(s, 10), rust: 'tools::hash' })
+     export async function GET() { return json({ h: await hash('pw') }) }`,
+    exportsMap,
+  )
+  expect(code).toContain('fyrqo::bridge::call_export(tools::__fyrqo_export_hash, &[')
+  expect(code).not.toContain('bcrypt')
+  expect(() =>
+    emitEndpoint(
+      `import { runtime } from 'fyrqo/server'\nconst h = runtime({ ts: () => 1, rust: 'tools::missing' })`,
+      exportsMap,
+    ),
+  ).toThrow(/not a `#\[fyrqo::export\]` function/)
+})
+
+test('compiles realtime channels: handlers get `conn`, the contract is skipped', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
+  const files: Record<string, string> = {
+    'src/routes/+page.tsx': 'export default function H() { return <h1>Home</h1> }',
+    'src/channels/chat.ts': [
+      "import { channel, s } from 'fyrqo/realtime'",
+      'export const contract = channel({ client: { send: s.object({ room: s.string() }) } })',
+      "export function join(conn) { conn.join('lobby'); conn.set({ id: conn.id }) }",
+      "export function send(conn, msg) { conn.to(msg.room).emit('message', { from: conn.id }) }",
+      "export function who(conn) { return conn.url.searchParams.get('name') }",
+    ].join('\n'),
+  }
+  for (const [f, s] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    writeFileSync(join(root, f), s)
+  }
+  const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  expect(app.code).toContain('fyrqo::realtime::Channel::new("chat")')
+  expect(app.code).toContain('.handler("send", fyrqo::realtime::handler_fn(')
+  expect(app.code).not.toContain('.handler("contract"')
+  expect(app.code).toContain('conn: fyrqo::realtime::Conn, data: fyrqo::Value')
+  expect(app.code).toContain('conn.to(&')
+  expect(app.code).toContain('conn.query(&')
+})
+
+test('module kinds are the same for Windows paths', async () => {
+  const { moduleKind } = await import('../../src/compiler/rust/module.ts')
+  for (const [posix, kind] of [
+    ['/a/src/hooks.ts', 'hooks'],
+    ['/a/src/channels/chat.ts', 'channel'],
+    ['/a/src/routes/blog/+page.tsx', 'page'],
+    ['/a/src/lib/util.ts', 'module'],
+  ] as const) {
+    expect(moduleKind(posix)).toBe(kind)
+    expect(moduleKind(`D:${posix.replaceAll('/', '\\')}`)).toBe(kind)
+  }
+})
+
+const BINDINGS = {
+  KV: 'kv',
+  DB: 'd1',
+  FILES: 'r2',
+  JOBS: 'queue',
+  AI: 'ai',
+  ROOMS: 'durable_object',
+  API_URL: 'var',
+  TOKEN: 'secret',
+}
+
+const emitBound = (body: string): string => {
+  const scan = scanModule(
+    '/app/src/routes/api/+server.ts',
+    'src/routes/api/+server.ts',
+    `import { json } from 'fyrqo/server'
+export async function GET(ctx) {
+${body}
+}`,
+  )
+  return emitModule(scan, { resolve: () => undefined, bindings: BINDINGS })
+}
+
+const failsBound = (body: string, message: string): void => {
+  let error: unknown
+  try {
+    emitBound(body)
+  } catch (e) {
+    error = e
+  }
+  expect(error).toBeInstanceOf(PortableError)
+  expect((error as Error).message).toContain(message)
+}
+
+test('platform.env bindings map to the Rust bindings (RFC 0003 §7)', () => {
+  const code = emitBound(`
+  const url = ctx.platform.env.API_URL
+  const token = ctx.platform.env.TOKEN
+  const a = await ctx.platform.env.KV.get('a')
+  const b = await ctx.platform.env.KV.get('b', 'json')
+  await ctx.platform.env.KV.put('a', 'x', { expirationTtl: 120 })
+  await ctx.platform.env.KV.delete('a')
+  const rows = await ctx.platform.env.DB.prepare('SELECT ?').bind(1).all()
+  const one = await ctx.platform.env.DB.prepare('SELECT 1').first()
+  await ctx.platform.env.DB.prepare('DELETE FROM t WHERE id = ?').bind(ctx.params.id).run()
+  const text = await (await ctx.platform.env.FILES.get('a.txt'))?.text()
+  const doc = await (await ctx.platform.env.FILES.get('a.json')).json()
+  await ctx.platform.env.FILES.put('a.txt', 'hi', { httpMetadata: { contentType: 'text/plain' } })
+  const head = await ctx.platform.env.FILES.head('a.txt')
+  await ctx.platform.env.FILES.delete('a.txt')
+  await ctx.platform.env.JOBS.send({ id: 1 })
+  await ctx.platform.env.JOBS.sendBatch([{ body: 1 }, { body: 2 }])
+  return json({ url, token, a, b, rows, one, text, doc, head })`)
+  expect(code).toContain('ctx.env("API_URL")')
+  expect(code).toContain('ctx.env("TOKEN")')
+  expect(code).toContain('ctx.binding_kv("KV")?.get(&')
+  expect(code).toContain('Some(t) => fyrqo::js::parse(&t)?')
+  expect(code).toMatch(/binding_kv\("KV"\)\?\.put\(.*"expirationTtl"/)
+  expect(code).toContain('ctx.binding_kv("KV")?.delete(&')
+  expect(code).toMatch(
+    /binding_d1\("DB"\)\?\.all\(&.*\.to_js_string\(\), &vec!\[fyrqo::Value::Number\(1/,
+  )
+  expect(code).toContain('ctx.binding_d1("DB")?.first(&')
+  expect(code).toContain('ctx.binding_d1("DB")?.run(&')
+  expect(code).toContain('ctx.binding_r2("FILES")?.get_text(&')
+  // `?.text()` on a missing object is undefined; `.json()` throws, as in JS.
+  expect(code).toContain('None => fyrqo::Value::Undefined')
+  expect(code).toContain(`Cannot read properties of null (reading 'json')`)
+  expect(code).toMatch(/binding_r2\("FILES"\)\?\.put\(.*"contentType"/)
+  expect(code).toContain('ctx.binding_r2("FILES")?.head(&')
+  expect(code).toContain('ctx.binding_r2("FILES")?.delete(&')
+  expect(code).toContain('ctx.binding_queue("JOBS")?.send(&')
+  expect(code).toContain('ctx.binding_queue("JOBS")?.send_batch(&')
+})
+
+test('ctx.files maps to the Rust file store', () => {
+  const code = emitBound(`
+  await ctx.files.put('a.txt', 'hi', { type: 'text/plain' })
+  const text = await (await ctx.files.get('a.txt'))?.text()
+  const keys = await ctx.files.list('a')
+  await ctx.files.delete('a.txt')
+  return json({ text, keys })`)
+  expect(code).toContain('ctx.files_put(&')
+  expect(code).toContain('ctx.files_text(&')
+  expect(code).toContain('ctx.files_list(&')
+  expect(code).toContain('ctx.files_delete(&')
+})
+
+test('bindings that are not portable are errors that say what to do', () => {
+  failsBound(
+    `return json(await ctx.platform.env.AI.run('@cf/x', {}))`,
+    '`platform.env.AI` (Workers AI) is not portable: call it from a `rust:` function with `Bindings`, or keep this route on the TS runtime.',
+  )
+  failsBound(
+    `const stub = ctx.platform.env.ROOMS.get('x')\n  return json(1)`,
+    '`platform.env.ROOMS` (a Durable Object namespace) is not portable',
+  )
+  failsBound(
+    `return json(await ctx.platform.env.KV.list())`,
+    '`platform.env.KV.list()` (Workers KV) is not portable',
+  )
+  failsBound(
+    `const kv = ctx.platform.env.KV\n  return json(1)`,
+    'is only portable in an awaited call',
+  )
+  failsBound(
+    `return json(await ctx.platform.env.NOPE.get('a'))`,
+    '`platform.env.NOPE` is not a binding in `.fyrqo/cloudflare/bindings.json`',
+  )
+  failsBound(`return json(await ctx.files.get('a'))`, 'Read a file with')
+})
+
+test('typed routes: `search` schema, `ctx.search` and `href()`', async () => {
+  const source = `import { href } from 'fyrqo'
+import { s } from 'fyrqo/openapi'
+export const search = s.object({ q: s.string().optional(), page: s.integer().default(1) })
+export function loader(ctx) { return { q: ctx.search.q } }
+export default function P(props) {
+  return <a href={href('/blog/[slug]', { slug: props.data.q }, { search: { page: 2 } })}>{props.search.page}</a>
+}`
+  const code = emit(source)
+  expect(code).toContain('.search().get("q")')
+  expect(code).toContain('fyrqo::router::href(&')
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rust-search-'))
+  mkdirSync(join(root, 'src/routes/find'), { recursive: true })
+  writeFileSync(join(root, 'src/routes/find/+page.tsx'), source)
+  const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  expect(app.code).toContain('p.search = true;')
+})
+
+test('portable globals, array callbacks and destructuring all translate', () => {
+  const code = emit(`import { number, plural, sleep } from 'fyrqo'
+export async function loader(ctx) {
+  const { a = 1, b: { c }, ...rest } = ctx.locals
+  const [first, , ...others] = [1, 2, 3]
+  const n = Number(ctx.url.searchParams.get('n')) + parseInt('4') + parseFloat('1.5')
+  const s = String(n) + Boolean(rest)
+  const xs = [1, 2, 3]
+  const found = xs.find((x) => x > 1)
+  const idx = xs.findIndex((x) => x > 1)
+  const any = xs.some((x) => x > 2) && xs.every((x) => x > 0)
+  const sum = xs.reduce((acc, x) => acc + x, 0)
+  const flat = xs.flatMap((x) => [x, x])
+  const keys = Object.keys(rest).concat(Object.values(rest))
+  const pairs = Object.entries(rest)
+  const isInt = Number.isInteger(n) && Array.isArray(xs)
+  const json = JSON.parse(JSON.stringify({ a, c }))
+  const enc = encodeURIComponent('a b')
+  const p = Number.parseFloat('2') + Number.parseInt('3')
+  console.log(first)
+  return { n, s, found, idx, any, sum, flat, keys, pairs, isInt, json, enc, p, others }
+}
+export default function P(props) { return <p>{props.data.n}</p> }`)
+  for (const s of [
+    'fyrqo::js::number(&',
+    'fyrqo::js::string(&',
+    'fyrqo::js::boolean(&',
+    'fyrqo::js::parse_int(&',
+    'fyrqo::js::parse_float(&',
+    'fyrqo::js::is_integer(&',
+    'fyrqo::js::is_array(&',
+    'fyrqo::js::entries(&',
+    '.to_json()',
+    'fyrqo::js::parse(&',
+    'encode_uri_component(',
+    'break',
+  ])
+    expect(code).toContain(s)
+})
+
+test('non-portable calls name the way out', () => {
+  fails('export function loader() { return Math.random() }', /Math.random/)
+  fails('export function loader() { return performance.mark("x") }', /performance.mark/)
+  fails('export function loader() { return setTimeout(1) }', /ctx.fetch/)
+  fails('export function loader() { return structuredClone(1) }', /not available in portable code/)
+  fails(
+    "import { error } from 'fyrqo/server'\nexport function loader() { const e = error(404); return 1 }",
+    /must be thrown/,
+  )
+  fails(
+    "import { json } from 'fyrqo/server'\nexport function loader() { const r = json(1); return 1 }",
+    /return value of an endpoint/,
+  )
+  fails(
+    "import { revalidatePath } from 'fyrqo/server'\nexport async function loader() { revalidatePath('/') }",
+    /must be awaited/,
+  )
+  fails('export function loader() { return [1].reduce((a, b) => a + b) }', /initial value/)
+  fails(
+    "import { signal } from 'fyrqo'\nexport function loader() { return signal(1) }",
+    /only belongs in islands/,
+  )
+})
+
+test('fyrqo/image: an image import is the build’s ImageSource, <Image> the Rust builtin', () => {
+  const source = `import { Image } from 'fyrqo/image'
+import hero from './hero.jpg'
+export default function P() { return <main><Image src={hero} alt="Hero" sizes="50vw" /></main> }`
+  const scan = scanModule('/app/src/routes/+page.tsx', 'src/routes/+page.tsx', source)
+  const image = {
+    src: '/_fyrqo/img/hero.1.640.jpg',
+    width: 640,
+    height: 320,
+    format: 'jpeg',
+    files: {},
+  }
+  const seen: string[] = []
+  const code = emitModule(scan, {
+    resolve: () => undefined,
+    image: (_scan, spec) => {
+      seen.push(spec)
+      return image
+    },
+  })
+  expect(seen).toEqual(['./hero.jpg'])
+  expect(code).toContain(
+    `pub fn img_hero() -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::image::source(${JSON.stringify(JSON.stringify(image))})) }`,
+  )
+  expect(code).toContain(
+    'fyrqo::image::render(&r, &fyrqo::Value::object(vec![("src".to_string(), super::m_',
+  )
+  expect(code).toContain('::img_hero()?.clone())')
+  expect(code).toContain('("sizes".to_string(), fyrqo::Value::str("50vw"))')
+  // Without the build (portability checks), an image import is `undefined`.
+  expect(emit(source)).toContain(
+    'pub fn img_hero() -> fyrqo::Result<fyrqo::Value> { Ok(fyrqo::Value::Undefined) }',
+  )
+})
+
+test('fyrqo/image: only <Image> is portable', () => {
+  fails(
+    `import { renderImage } from 'fyrqo/image'
+export default function P() { return <p>{renderImage({ src: '/a.jpg', alt: '' })}</p> }`,
+    /renderImage/,
+  )
+})
+
+test('compiled messages become fyrqo::i18n lookups, tags render inline', () => {
+  const code = emit(`import { l, m, plural, select, t, locale, locales } from '@fyrqo/i18n'
+import { For } from 'fyrqo'
+export default function P(props: { n: number; g: string }) {
+  return (
+    <div title={t(3, "Hi {who}", { who: props.g })} lang={locale()}>
+      {m(1, "Read <0>more</0> or <1/>", { n: props.n }, [(c) => <a href={l("/about")}>{c}</a>, () => <code>x</code>])}
+      {plural(props.n, { one: '# item', other: '# items' }, 2)}
+      {select(props.g, { f: 'She', other: 'They' })}
+      <For each={locales}>{(x) => <span>{x.name}</span>}</For>
+    </div>
+  )
+}`)
+  expect(code).toContain('fyrqo::i18n::t(r.i18n(), 3u32, "Hi {who}", &')
+  expect(code).toContain('fyrqo::i18n::message(r.i18n(), 1u32, "Read <0>more</0> or <1/>")')
+  expect(code).toContain('fyrqo::i18n::Token::Tag(')
+  expect(code).toContain('fyrqo::i18n::l(r.i18n(), &fyrqo::Value::str("/about")')
+  expect(code).toContain('fyrqo::i18n::plural(r.i18n(), &')
+  expect(code).toContain(', Some(2u32), None)')
+  expect(code).toContain('fyrqo::i18n::select(&')
+  expect(code).toContain('fyrqo::i18n::locale(r.i18n())')
+  expect(code).toContain('fyrqo::i18n::locales(r.i18n())')
+})
+
+test('messages need a render context: loaders use ctx.locale', () => {
+  const code = emit(`export function loader(ctx) { return { lang: ctx.locale } }
+export default function P() { return <p /> }`)
+  expect(code).toContain('ctx.to_value().get("locale")')
+  expect(() =>
+    emit(`import { t } from '@fyrqo/i18n'
+export function loader() { return { x: t(1, "Hi") } }
+export default function P() { return <p /> }`),
+  ).toThrow(/use it in components/)
+})
+
+test('a preference reads the reader value while rendering', () => {
+  const code = emit(`import { preference } from 'fyrqo/store'
+export const size = preference('textSize', { values: ['normal', 'large'], default: 'normal' })
+export default function P() { return <p data-big={size.value === 'large'}>x</p> }`)
+  expect(code).toContain('r.preference("textSize")')
+  expect(code).not.toContain('k_size')
+  fails(
+    `import { preference } from 'fyrqo/store'
+const name = 'x'
+export const size = preference(name, { values: ['a'], default: 'a' })
+export default function P() { return <p>{size.value}</p> }`,
+    /string literal/,
+  )
+})

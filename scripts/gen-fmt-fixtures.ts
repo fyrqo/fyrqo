@@ -4,7 +4,7 @@
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bytes, date, number, plural, toTime } from '../packages/fmt/src/index.ts'
+import { bytes, date, number, plural, toTime } from '../packages/fyrqo/src/fmt/index.ts'
 
 const fmt = { number, plural, toTime, date, bytes }
 

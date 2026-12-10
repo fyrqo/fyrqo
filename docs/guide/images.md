@@ -120,8 +120,8 @@ runtime loader, it gets a srcset from an image CDN, which also picks the format:
 | `images.loader` | URLs | Setup |
 | --- | --- | --- |
 | `'none'` (default) | the `src` as is | — |
-| `'vercel'` | `/_vercel/image?url=…&w=…&q=…` | `@fyrqo/adapter-vercel` writes the `images` config (`sizes` from `images.widths`, `remotePatterns` from `images.remote`) |
-| `'netlify'` | `/.netlify/images?url=…&w=…&q=…` | `@fyrqo/adapter-netlify` prints the `remote_images` for `netlify.toml` from `images.remote` |
+| `'vercel'` | `/_vercel/image?url=…&w=…&q=…` | `fyrqo/adapters/vercel` writes the `images` config (`sizes` from `images.widths`, `remotePatterns` from `images.remote`) |
+| `'netlify'` | `/.netlify/images?url=…&w=…&q=…` | `fyrqo/adapters/netlify` prints the `remote_images` for `netlify.toml` from `images.remote` |
 | a template | e.g. `'https://img.example.com/{src}?width={w}&quality={q}'` | your CDN; `{src}` is the `src` as given |
 
 The widths a loader asks for are `images.widths`, and the quality `images.quality.loader`.

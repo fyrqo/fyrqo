@@ -1,6 +1,6 @@
 //! Translation (RFC 0007): locale resolution, links, messages and plurals, and reader
 //! preferences. The rules are `@fyrqo/i18n`'s, function for function, and both runtimes are
-//! checked against the same vectors (`packages/spec/fixtures/i18n.json`), so a page renders the
+//! checked against the same vectors (`packages/fyrqo/spec/fixtures/i18n.json`), so a page renders the
 //! same bytes in every locale on either runtime.
 
 use crate::defaults as d;

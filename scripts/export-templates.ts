@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } 
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { type Options, scaffold } from '../packages/create-fyrqo/src/index.ts'
+import { FYRQO_VERSION } from '../packages/create-fyrqo/src/versions.ts'
 
 export const TEMPLATES: (Omit<Options, 'name'> & { dir: string; title: string })[] = [
   { dir: 'bun-app', title: 'Bun server: pages, islands, API', adapter: 'bun', backend: 'ts' },
@@ -41,9 +42,8 @@ if (import.meta.main) {
     process.exit(1)
   }
   const out = resolve(target)
-  const version = JSON.parse(
-    readFileSync(join(import.meta.dir, '..', 'packages', 'create-fyrqo', 'package.json'), 'utf8'),
-  ).version as string
+  // What `bun create fyrqo` writes: `^<fyrqo's version>`.
+  const version = FYRQO_VERSION
   const check = process.argv.includes('--check')
   let stale = 0
   for (const t of TEMPLATES) {

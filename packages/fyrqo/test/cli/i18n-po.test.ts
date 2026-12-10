@@ -1,0 +1,188 @@
+import { describe, expect, test } from 'bun:test'
+import vectors from '../../spec/fixtures/i18n.json'
+import { evalPlural, pluralRule } from '../../src/cli/i18n/plural.ts'
+import { mergeCatalog, parsePo, pruneCatalog, similarity, writePo } from '../../src/cli/i18n/po.ts'
+
+const PO = `msgid ""
+msgstr ""
+"Language: es\\n"
+"Plural-Forms: nplurals=3; plural=n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 : 2;\\n"
+
+# A person's comment
+#. Shown on a button
+#: src/a.tsx:3
+#: src/b.tsx:9
+#, ai, ai-model=x
+msgctxt "verb"
+msgid "Save"
+msgstr "Guardar"
+
+#: src/a.tsx:5
+msgid "One \\"quoted\\" line"
+msgstr ""
+
+#: src/a.tsx:7
+msgid "# item"
+msgid_plural "# items"
+msgstr[0] "# elemento"
+msgstr[1] "# de elementos"
+msgstr[2] "# elementos"
+
+#~ msgid "Gone"
+#~ msgstr "Ido"
+`
+
+describe('.po files', () => {
+  test('read and written back byte for byte', () => {
+    const file = parsePo(PO)
+    expect(file.header).toEqual([
+      ['Language', 'es'],
+      ['Plural-Forms', 'nplurals=3; plural=n == 1 ? 0 : n != 0 && n % 1000000 == 0 ? 1 : 2;'],
+    ])
+    const save = file.entries[0]
+    expect(save).toMatchObject({
+      msgctxt: 'verb',
+      msgid: 'Save',
+      msgstr: ['Guardar'],
+      references: ['src/a.tsx:3', 'src/b.tsx:9'],
+      notes: ['Shown on a button'],
+      comments: ["A person's comment"],
+      flags: ['ai', 'ai-model=x'],
+    })
+    expect(file.entries[1]?.msgid).toBe('One "quoted" line')
+    expect(file.entries[2]?.msgstr).toEqual(['# elemento', '# de elementos', '# elementos'])
+    expect(file.entries[3]).toMatchObject({ msgid: 'Gone', obsolete: true })
+    expect(parsePo(writePo(file))).toEqual(file)
+    expect(writePo(parsePo(writePo(file)))).toBe(writePo(file))
+  })
+
+  test('long lines wrap at a fixed width', () => {
+    const long = 'word '.repeat(30).trim()
+    const text = writePo({
+      header: [],
+      entries: [{ msgid: long, msgstr: [''], references: [], notes: [], comments: [], flags: [] }],
+    })
+    expect(text.split('\n').every((l) => l.length <= 79)).toBe(true)
+    expect(parsePo(text).entries[0]?.msgid).toBe(long)
+  })
+})
+
+describe('merging the code into a catalog', () => {
+  const msg = (msgid: string, ref: string, extra: object = {}) => ({
+    key: msgid,
+    msgid,
+    notes: [],
+    references: [ref],
+    ...extra,
+  })
+
+  test('human translations are kept; references follow the code; order is by first reference', () => {
+    const file = parsePo(PO)
+    const merged = mergeCatalog(
+      file,
+      [
+        msg('New text', 'src/0.tsx:1'),
+        { ...msg('Save', 'src/z.tsx:1'), key: 'verb\u0004Save', context: 'verb' },
+      ],
+      3,
+    )
+    expect(
+      merged.entries.map((e) => [e.msgid, e.references[0] ?? '', e.obsolete ?? false]),
+    ).toEqual([
+      ['New text', 'src/0.tsx:1', false],
+      ['Save', 'src/z.tsx:1', false],
+      ['# item', '', true],
+      ['Gone', '', true],
+    ])
+    expect(merged.entries[1]?.msgstr).toEqual(['Guardar'])
+    expect(merged.entries[1]?.flags).toEqual(['ai', 'ai-model=x'])
+  })
+
+  test('a changed source keeps its translation as fuzzy, the old entry becomes obsolete', () => {
+    const file = parsePo(PO)
+    const merged = mergeCatalog(file, [msg('# items', 'src/a.tsx:7', { plural: '# items!' })], 3)
+    // Same key, the plural changed: needs a look.
+    expect(merged.entries[0]?.flags).toContain('fuzzy')
+    const renamed = mergeCatalog(
+      {
+        header: [],
+        entries: [
+          {
+            msgid: 'Start your free trial',
+            msgstr: ['Empieza tu prueba gratis'],
+            references: [],
+            notes: [],
+            comments: [],
+            flags: [],
+          },
+        ],
+      },
+      [msg('Start your free trial now', 'src/a.tsx:1')],
+      2,
+    )
+    expect(renamed.entries[0]).toMatchObject({
+      msgid: 'Start your free trial now',
+      msgstr: ['Empieza tu prueba gratis'],
+      flags: ['fuzzy'],
+      previous: { msgid: 'Start your free trial' },
+    })
+    // The exact old entry is kept, obsolete (a revert brings it back).
+    expect(renamed.entries[1]).toMatchObject({ msgid: 'Start your free trial', obsolete: true })
+    expect(similarity('kitten', 'sitting')).toBeCloseTo(1 - 3 / 7)
+  })
+
+  test('removed text is obsolete until pruned; untranslated removed text goes', () => {
+    const merged = mergeCatalog(parsePo(PO), [], 3)
+    expect(merged.entries.every((e) => e.obsolete)).toBe(true)
+    expect(merged.entries.map((e) => e.msgid)).not.toContain('One "quoted" line')
+    expect(pruneCatalog(merged)).toEqual({ file: { ...merged, entries: [] }, removed: 3 })
+  })
+
+  test('extraction twice changes nothing', () => {
+    const once = mergeCatalog(parsePo(PO), [msg('Save', 'src/a.tsx:3')], 3)
+    expect(writePo(mergeCatalog(parsePo(writePo(once)), [msg('Save', 'src/a.tsx:3')], 3))).toBe(
+      writePo(once),
+    )
+  })
+})
+
+describe('plural forms', () => {
+  test('the gettext expression agrees with Intl.PluralRules', () => {
+    for (const locale of [
+      'en',
+      'fr',
+      'es',
+      'pt',
+      'de',
+      'ru',
+      'pl',
+      'cs',
+      'ar',
+      'ja',
+      'he',
+      'lt',
+      'lv',
+      'ro',
+      'sl',
+      'ga',
+      'cy',
+      'uk',
+      'br',
+    ]) {
+      const { categories, expr } = pluralRule(locale)
+      const rules = new Intl.PluralRules(locale)
+      for (let n = 0; n <= 300; n++)
+        expect([locale, n, categories[evalPlural(expr, n)]]).toEqual([locale, n, rules.select(n)])
+    }
+  })
+})
+
+// The expressions the build writes give `Intl`'s category; Rust evaluates the same ones
+// (crates/fyrqo/tests/i18n_spec.rs).
+describe('plural rules (spec vectors)', () => {
+  for (const c of vectors.plural)
+    test(c.locale, () => {
+      expect(pluralRule(c.locale)).toEqual({ categories: c.categories, expr: c.expr })
+      expect(c.n.map((n) => evalPlural(c.expr, n))).toEqual(c.expect)
+    })
+})

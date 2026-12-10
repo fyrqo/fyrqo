@@ -1,0 +1,225 @@
+/**
+ * The OpenAPI 3.2 document for an app's endpoints, built from `route()` specs (endpoints without
+ * one are listed with what the path tells). Both runtimes serve this exact document.
+ */
+import type { RouteDef } from '#router'
+import {
+  Problem,
+  type ResponseSpec,
+  type RouteHandler,
+  routeSchemas,
+  searchSchema,
+} from './route.ts'
+import type { JsonSchema, Schema } from './schema.ts'
+
+const isSchema = (v: unknown): v is Schema<unknown> =>
+  typeof (v as { toJsonSchema?: unknown } | null)?.toJsonSchema === 'function'
+
+export const OPENAPI_VERSION = '3.2.1'
+
+export interface SecurityScheme {
+  type: 'http' | 'apiKey' | 'oauth2' | 'openIdConnect' | 'mutualTLS'
+  scheme?: string
+  bearerFormat?: string
+  name?: string
+  in?: 'query' | 'header' | 'cookie'
+  description?: string
+  [key: string]: unknown
+}
+
+export interface OpenApiOptions {
+  info: {
+    title: string
+    version: string
+    summary?: string
+    description?: string
+    contact?: { name?: string; url?: string; email?: string }
+    license?: { name: string; identifier?: string; url?: string }
+  }
+  servers?: { url: string; description?: string }[]
+  /** `components.securitySchemes`; operations name them in `security`. */
+  security?: Record<string, SecurityScheme>
+  /** Path globs (`/api/*`) or tag names to include; default: every endpoint. */
+  include?: string[]
+  /** Path globs or tag names to leave out. */
+  exclude?: string[]
+}
+
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
+
+const STATUS: Record<string, string> = {
+  200: 'OK',
+  201: 'Created',
+  202: 'Accepted',
+  204: 'No Content',
+  301: 'Moved Permanently',
+  302: 'Found',
+  303: 'See Other',
+  304: 'Not Modified',
+  307: 'Temporary Redirect',
+  308: 'Permanent Redirect',
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'Not Found',
+  409: 'Conflict',
+  422: 'Unprocessable Content',
+  429: 'Too Many Requests',
+  500: 'Internal Server Error',
+  default: 'Response',
+}
+
+/** `/blog/[slug]` → `/blog/{slug}`; `[...rest]` and `[[opt]]` → `{rest}`, `{opt}`. */
+export function openapiPath(pattern: string): string {
+  return pattern.replace(/\[\[?(?:\.\.\.)?([^\]]+)\]\]?/g, '{$1}')
+}
+
+const pathParams = (pattern: string): string[] =>
+  [...pattern.matchAll(/\[\[?(?:\.\.\.)?([^\]]+)\]\]?/g)].map((m) => m[1] as string)
+
+const glob = (g: string): RegExp =>
+  new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`)
+
+function selected(path: string, tags: string[], options: OpenApiOptions): boolean {
+  const hit = (rules: string[]): boolean =>
+    rules.some((r) => (r.startsWith('/') ? glob(r).test(path) : tags.includes(r)))
+  if (options.include && options.include.length > 0 && !hit(options.include)) return false
+  return !(options.exclude && hit(options.exclude))
+}
+
+const camel = (path: string): string =>
+  path
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean)
+    .map((w) => w[0]?.toUpperCase() + w.slice(1))
+    .join('')
+
+/** The OpenAPI 3.2 document for `routes`. */
+export function openapiDocument(
+  routes: RouteDef[],
+  options: OpenApiOptions,
+): Record<string, unknown> {
+  const components: Record<string, JsonSchema> = {}
+  const emit = (schema: Schema<unknown>): JsonSchema => {
+    if (!schema.componentName) return schema.toJsonSchema(emit)
+    const name = schema.componentName
+    const json = schema.toJsonSchema(emit)
+    const had = components[name]
+    if (had && JSON.stringify(had) !== JSON.stringify(json))
+      throw new Error(`[fyrqo] openapi: two different schemas are named "${name}".`)
+    components[name] = json
+    return { $ref: `#/components/schemas/${name}` }
+  }
+  const tags: string[] = []
+  const paths: Record<string, Record<string, unknown>> = {}
+  const sorted = [...routes]
+    .filter((r) => r.endpoint)
+    .sort((a, b) => (a.pattern < b.pattern ? -1 : 1))
+  for (const r of sorted) {
+    const path = openapiPath(r.pattern)
+    for (const method of METHODS) {
+      const fn = r.endpoint?.[method] as Partial<RouteHandler> | undefined
+      if (!fn) continue
+      const spec = fn.openapi ?? {}
+      const opTags = spec.tags ?? []
+      if (!selected(r.pattern, opTags, options) && !selected(path, opTags, options)) continue
+      for (const t of opTags) if (!tags.includes(t)) tags.push(t)
+      const op: Record<string, unknown> = {}
+      if (opTags.length > 0) op.tags = opTags
+      if (spec.summary) op.summary = spec.summary
+      if (spec.description) op.description = spec.description
+      op.operationId = spec.operationId ?? `${method.toLowerCase()}${camel(path)}`
+      if (spec.deprecated) op.deprecated = true
+      const parameters: Record<string, unknown>[] = []
+      const paramProps = (spec.params?.toJsonSchema(emit).properties ?? {}) as Record<
+        string,
+        JsonSchema
+      >
+      for (const name of pathParams(r.pattern))
+        parameters.push({
+          name,
+          in: 'path',
+          required: true,
+          schema: paramProps[name] ?? { type: 'string' },
+        })
+      if (spec.query) {
+        const q = spec.query.toJsonSchema(emit)
+        const required = new Set((q.required ?? []) as string[])
+        for (const [name, schema] of Object.entries(
+          (q.properties ?? {}) as Record<string, JsonSchema>,
+        )) {
+          const { description, ...rest } = schema
+          parameters.push({
+            name,
+            in: 'query',
+            ...(description ? { description } : {}),
+            required: required.has(name),
+            schema: rest,
+            ...(rest.type === 'array' ? { explode: true } : {}),
+          })
+        }
+      }
+      if (parameters.length > 0) op.parameters = parameters
+      if (spec.body)
+        op.requestBody = {
+          required: !spec.body.isOptional,
+          content: { 'application/json': { schema: emit(spec.body) } },
+        }
+      const responses: Record<string, unknown> = {}
+      for (const [code, value] of Object.entries(spec.responses ?? {})) {
+        // Duck-typed: the routes may come from another copy of this package (a server bundle).
+        const r = isSchema(value) ? ({ schema: value } as ResponseSpec) : (value as ResponseSpec)
+        const problemBody = r.schema?.componentName === Problem.componentName
+        const type =
+          r.contentType ?? (problemBody ? 'application/problem+json' : 'application/json')
+        responses[code] = {
+          description: r.description ?? STATUS[code] ?? 'Response',
+          ...(r.schema ? { content: { [type]: { schema: emit(r.schema) } } } : {}),
+        }
+      }
+      const validates = spec.params || spec.query || spec.body
+      if (validates && !responses['400'])
+        responses['400'] = {
+          description: 'The request is invalid.',
+          content: { 'application/problem+json': { schema: emit(Problem) } },
+        }
+      if (Object.keys(responses).length === 0) responses.default = { description: 'Response' }
+      op.responses = responses
+      if (spec.security)
+        op.security =
+          spec.security.length === 0 ? [] : spec.security.map((name) => ({ [name]: [] }))
+      paths[path] ??= {}
+      ;(paths[path] as Record<string, unknown>)[method.toLowerCase()] = op
+    }
+  }
+  const doc: Record<string, unknown> = { openapi: OPENAPI_VERSION, info: options.info }
+  if (options.servers && options.servers.length > 0) doc.servers = options.servers
+  if (tags.length > 0) doc.tags = tags.map((name) => ({ name }))
+  doc.paths = paths
+  const comp: Record<string, unknown> = {}
+  if (Object.keys(components).length > 0)
+    comp.schemas = Object.fromEntries(
+      Object.entries(components).sort(([a], [b]) => (a < b ? -1 : 1)),
+    )
+  if (options.security && Object.keys(options.security).length > 0)
+    comp.securitySchemes = options.security
+  if (Object.keys(comp).length > 0) doc.components = comp
+  return doc
+}
+
+/** Validation schemas per operation (`"GET /api/users/[id]"`), for the Rust runtime. */
+export function operationSchemas(
+  routes: RouteDef[],
+): Record<string, ReturnType<typeof routeSchemas>> {
+  const out: Record<string, ReturnType<typeof routeSchemas>> = {}
+  for (const r of routes) {
+    for (const method of METHODS) {
+      const fn = r.endpoint?.[method] as Partial<RouteHandler> | undefined
+      if (fn?.openapi) out[`${method} ${r.pattern}`] = routeSchemas(fn.openapi)
+    }
+    // A route's `search` schema (the page's, else the endpoint's): `ctx.search` on both runtimes.
+    const search = r.page?.search ?? r.endpoint?.search
+    if (search !== undefined) out[`SEARCH ${r.pattern}`] = { query: searchSchema(search) }
+  }
+  return out
+}

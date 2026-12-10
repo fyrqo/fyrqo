@@ -9,7 +9,7 @@ order: 2
 
 ```ts title="fyrqo.config.ts"
 import { defineConfig } from 'fyrqo/config'
-import { staticAdapter } from '@fyrqo/adapter-static'
+import { staticAdapter } from 'fyrqo/adapters/static'
 
 export default defineConfig({
   adapter: staticAdapter(),
@@ -49,7 +49,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 
 | Option | Type | Default | |
 | --- | --- | --- | --- |
-| `adapter` | `any` | — | Deployment adapter. Default: `@fyrqo/adapter-bun`. |
+| `adapter` | `any` | — | Deployment adapter. Default: `fyrqo/adapters/bun`. |
 | `backend` | `object` | — | Which runtime serves the app, and what it serves. |
 | `backend.runtime` | `"ts" \| "rust"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
 | `backend.mode` | `"app" \| "api" (or per stage)` | `"app"` | `app`: pages, frontend and API. `api`: API only. `--mode` or `FYRQO_MODE` override it at deploy time. |

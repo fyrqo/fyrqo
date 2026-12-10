@@ -33,38 +33,46 @@ into `dist/server`, which whichever runtime serves the app reads:
 
 Image imports are compiled into both: an `ImageSource` (the build's measured, hashed files) in the
 TS bundle and as a constant in the Rust crate, and `<Image>` renders the same markup in both
-(`@fyrqo/image`, `fyrqo::image`). Translated messages work the same way: the compiler rewrites
+(`#image`, `fyrqo::image`). Translated messages work the same way: the compiler rewrites
 each text into a lookup by id before either backend compiles the module, and both runtimes render
 it from the same catalogs, with locale resolution checked against shared vectors
-(`packages/spec/fixtures/i18n.json`; `@fyrqo/i18n`, `fyrqo::i18n`).
+(`packages/fyrqo/spec/fixtures/i18n.json`; `#i18n`, `fyrqo::i18n`).
 
-Their shapes, and the realtime wire frames, are defined once in `@fyrqo/spec` (`packages/spec/defs`)
+Their shapes, and the realtime wire frames, are defined once in `#spec` (`packages/fyrqo/spec/defs`)
 and generated as TS types, JSON Schema and serde types, so the runtimes can't disagree on a shape.
 Behaviour is held together by tests instead: byte-identical HTML (`bun run e2e:rust`), one server
 conformance suite for Bun, Node, Deno and Rust (`bun run e2e:server`), and shared fixtures (routes,
 `fyrqo/fmt`, the spec files).
 
-## Packages and boundaries
+## Areas and boundaries
 
-| Package | Knows about | Must not depend on |
+Fyrqo is published as one package, `fyrqo` ([RFC 0010](rfcs/0010-one-package.md)), plus `create-fyrqo`. Its code is
+split into areas, `packages/fyrqo/src/<area>/`, with their tests in `packages/fyrqo/test/<area>/`. An area reaches
+another only through `#<area>` or one of that area's entries (`#dom/loader`, `#serve/bun`): the package's `imports`
+map, generated from `scripts/areas.ts` by `bun run gen`. It never imports another area's files or leaves its folder
+with `../`; `scripts/areas.test.ts` checks this, and `scripts/deps.test.ts` that every third-party import is a
+dependency (or an optional peer) of `fyrqo`. The compiler and the build emit imports of `@fyrqo/<area>`
+(`@fyrqo/dom`, `@fyrqo/server/runtime`), the names the areas had as packages; the build resolves them to the areas.
+
+| Area | Knows about | Must not depend on |
 | --- | --- | --- |
-| `@fyrqo/core` | reactivity, ownership, context, `For`/`Show` | DOM, server, Bun |
-| `@fyrqo/dom` | DOM + core | server, Bun |
-| `@fyrqo/server` | Web `Request`/`Response`, core, router types | DOM, Bun, Node built-ins |
-| `@fyrqo/router` | route patterns (`scan` entry may use `Bun.Glob`/`node:path`) | DOM |
-| `@fyrqo/compiler` | oxc AST → code | runtimes |
-| `fyrqo` (cli) | everything above, `Bun.build` | (none) |
-| adapters | the built `entry.js` contract | framework internals |
-| `@fyrqo/spec` | the JSON shapes both runtimes share (generated types only) | any runtime code |
-| `@fyrqo/serve` | WinterTC fetch handlers on Bun, Node, Deno | the framework (serves any handler) |
-| `@fyrqo/openapi`, `@fyrqo/realtime`, `@fyrqo/data` | their feature, `@fyrqo/spec` types | DOM (`realtime` client aside) |
-| `@fyrqo/image` | `<Image>` markup from build-time data, core, `@fyrqo/spec` types | codecs (they are a CLI build dependency only) |
-| `@fyrqo/i18n` | compiled message lookups, locale resolution and links, core, `@fyrqo/spec` types | server internals (the handler receives `resolve` from the generated entry) |
+| `#core` | reactivity, ownership, context, `For`/`Show` | DOM, server, Bun |
+| `#dom` | DOM + core | server, Bun |
+| `#server` | Web `Request`/`Response`, core, router types | DOM, Bun, Node built-ins |
+| `#router` | route patterns (`scan` entry may use `Bun.Glob`/`node:path`) | DOM |
+| `#compiler` | oxc AST → code | runtimes |
+| `cli` (the CLI and the public entry points) | everything above, `Bun.build` | (none; no area imports it) |
+| `#adapters/*`, `#targets/tauri` | the built `entry.js` contract | framework internals |
+| `#spec` | the JSON shapes both runtimes share (generated types only) | any runtime code |
+| `#serve` | WinterTC fetch handlers on Bun, Node, Deno | the framework (serves any handler) |
+| `#openapi`, `#realtime`, `#data` | their feature, `#spec` types | DOM (`realtime` client aside) |
+| `#image` | `<Image>` markup from build-time data, core, `#spec` types | codecs (they are a CLI build dependency only) |
+| `#i18n` | compiled message lookups, locale resolution and links, core, `#spec` types | server internals (the handler receives `resolve` from the generated entry) |
 | crates `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` | the same behaviour in Rust, `spec.rs` types | a JS engine |
 
 The server bundle must stay web-standard so the same output runs on edge runtimes. CI builds it with `target: 'browser'` through the Cloudflare, Vercel and Deno adapters to enforce this.
 
-## Reactivity (`@fyrqo/core`)
+## Reactivity (`#core`)
 
 Push-pull with three node states (`CLEAN`, `CHECK`, `DIRTY`):
 
@@ -74,7 +82,7 @@ Push-pull with three node states (`CLEAN`, `CHECK`, `DIRTY`):
 
 `mapArray`/`For` keep rendered rows keyed by item identity and dispose removed rows.
 
-## Compiler (`@fyrqo/compiler`)
+## Compiler (`#compiler`)
 
 Parses with oxc (a native Rust parser), rewrites only JSX ranges with `magic-string`, and leaves TypeScript for Bun to strip.
 
@@ -118,7 +126,7 @@ Every wait is bounded: idle callbacks also get a timer (`ISLAND_IDLE_TIMEOUT`), 
 
 Hydration adopts the server markup inside the island ([RFC 0006](rfcs/0006-island-hydration.md)). While it runs, a template call returns a function that claims its nodes when they are inserted, in the owner the JSX was created in: JSX is a value that may be created before its place (a variable, an eager component argument), so claiming at creation would take nodes out of order. Each `insert` claims its region (between `<!--[-->` and `<!--]-->`, or the whole island at the root) in order: template roots whose structure matches, text nodes (split where the server merged adjacent texts, patched where text differs). A region left with extra or missing nodes, or a template that doesn't match, is a mismatch, even when an error boundary catches it: the island is disposed, `fyrqo:mismatch` is dispatched on it (`fyrqo dev` logs it) and it is rendered from scratch. Client-only pages (`data-u`) always render.
 
-## Server (`@fyrqo/server`)
+## Server (`#server`)
 
 `createHandler(app)` returns `(Request, platform?) => Promise<Response>`. For each request it:
 

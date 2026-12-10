@@ -1,5 +1,5 @@
 /**
- * Emits `.d.ts` declarations for every public package into `<package>/dist/`.
+ * Emits `.d.ts` declarations for every public package (`fyrqo`) into `<package>/dist/`.
  *
  * Packages publish their TypeScript source (bundled by `fyrqo build` with Bun) plus these
  * declarations, which every export points at with a `types` condition. A user's TypeScript
@@ -32,6 +32,7 @@ for (const rel of new Bun.Glob('packages/**/package.json').scanSync(root)) {
     name: string
     private?: boolean
     exports?: Exports
+    imports?: Exports
     bin?: unknown
   }
   if (pkg.private || !pkg.exports) continue
@@ -45,7 +46,11 @@ for (const rel of new Bun.Glob('packages/**/package.json').scanSync(root)) {
   rmSync(join(dir, 'dist'), { recursive: true, force: true })
   cpSync(from, join(dir, 'dist'), { recursive: true })
   count++
-  for (const [entry, target] of Object.entries(pkg.exports)) {
+  // The `imports` map too: the declarations reach the other areas through `#core`, `#router`, …
+  const entries = Object.entries({ ...pkg.exports, ...pkg.imports }).filter(
+    ([e]) => !e.includes('*'),
+  )
+  for (const [entry, target] of entries) {
     // JSON files are typed by TypeScript itself (resolveJsonModule).
     if (typeof target === 'string' && target.endsWith('.json')) continue
     const types = typeof target === 'string' ? undefined : target.types
