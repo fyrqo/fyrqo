@@ -112,9 +112,7 @@ pub fn localize_href(o: &I18nOptions, href: &str, target: &str, current: &str, p
     }
     match o.routing {
         I18nRouting::Prefix | I18nRouting::PrefixExceptSource => {
-            if split_prefix(o, path).0.is_some()
-                || (o.routing != I18nRouting::Prefix && target == o.source)
-            {
+            if split_prefix(o, path).0.is_some() || (o.routing != I18nRouting::Prefix && target == o.source) {
                 return href.to_string();
             }
             format!("/{target}{}{rest}", if path == "/" { "" } else { path })
@@ -323,9 +321,11 @@ pub fn static_pages(o: &I18nOptions, path: &str) -> Vec<StaticPage> {
                 }
             })
             .collect(),
-        I18nRouting::Domain => {
-            o.domains.keys().map(|host| page(format!("http://{host}{path}"), format!("{host}/{}", file_for(path)))).collect()
-        }
+        I18nRouting::Domain => o
+            .domains
+            .keys()
+            .map(|host| page(format!("http://{host}{path}"), format!("{host}/{}", file_for(path))))
+            .collect(),
         I18nRouting::Query => codes(o)
             .map(|c| {
                 if c == o.source {
@@ -725,9 +725,9 @@ impl I18n {
                         l.iter()
                             .map(|e| match e {
                                 serde_json::Value::String(s) => Entry::Text(s.clone()),
-                                serde_json::Value::Array(forms) => Entry::Forms(
-                                    forms.iter().map(|f| f.as_str().unwrap_or("").to_string()).collect(),
-                                ),
+                                serde_json::Value::Array(forms) => {
+                                    Entry::Forms(forms.iter().map(|f| f.as_str().unwrap_or("").to_string()).collect())
+                                }
                                 _ => Entry::Source,
                             })
                             .collect()

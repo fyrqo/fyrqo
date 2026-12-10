@@ -51,8 +51,11 @@ fn resolve() {
         assert_eq!(r.redirect.as_deref(), str_of(e, "redirect"), "{name}: redirect");
         assert_eq!(r.status.map(u64::from), e.get("status").and_then(Json::as_u64), "{name}: status");
         assert_eq!(r.not_found, e.get("notFound").and_then(Json::as_bool).unwrap_or(false), "{name}: notFound");
-        let vary: Vec<&str> =
-            e.get("vary").and_then(Json::as_array).map(|a| a.iter().filter_map(Json::as_str).collect()).unwrap_or_default();
+        let vary: Vec<&str> = e
+            .get("vary")
+            .and_then(Json::as_array)
+            .map(|a| a.iter().filter_map(Json::as_str).collect())
+            .unwrap_or_default();
         assert_eq!(r.vary, vary, "{name}: vary");
     }
 }

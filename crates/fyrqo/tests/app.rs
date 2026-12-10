@@ -426,7 +426,13 @@ fn translated() -> App {
         Box::pin(async move {
             let page = r.i18n();
             let hello = fyrqo::i18n::t(page, 0, "Hello, {who}!", &Value::object([("who", Value::str("Ada"))]));
-            let files = fyrqo::i18n::plural(page, &Value::Number(3.0), &Value::object([("one", "# file".into()), ("other", "# files".into())]), Some(2), None);
+            let files = fyrqo::i18n::plural(
+                page,
+                &Value::Number(3.0),
+                &Value::object([("one", "# file".into()), ("other", "# files".into())]),
+                Some(2),
+                None,
+            );
             let link = fyrqo::i18n::l(page, &Value::str("/about"), &Value::Undefined);
             Ok(Value::html(format!(
                 "<p>{}|{}|{}|{}</p>",
@@ -455,11 +461,15 @@ fn i18n_locales_render_and_route() {
     let a = translated();
     let (status, _, body) = send(&a, req("GET", "/es", &[HTML, ("accept-language", "en")], ""));
     assert_eq!(status, 200);
-    assert!(body.starts_with("<!doctype html><html lang=\"es\" dir=\"ltr\" data-text-size=\"normal\"><head>"), "{body}");
+    assert!(
+        body.starts_with("<!doctype html><html lang=\"es\" dir=\"ltr\" data-text-size=\"normal\"><head>"),
+        "{body}"
+    );
     assert!(body.contains("<title>Inicio</title>"));
     assert!(body.contains("<p>¡Hola, Ada!|3 archivos|/es/about|normal</p>"), "{body}");
     assert!(body.contains("<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://acme.dev/\"><link rel=\"canonical\" href=\"https://acme.dev/es\"><meta property=\"og:locale\" content=\"es_ES\">"));
-    let (_, _, body) = send(&a, req("GET", "/ar", &[HTML, ("accept-language", "en"), ("cookie", "fyrqo-prefs=textSize%3Dlarge")], ""));
+    let (_, _, body) =
+        send(&a, req("GET", "/ar", &[HTML, ("accept-language", "en"), ("cookie", "fyrqo-prefs=textSize%3Dlarge")], ""));
     assert!(body.starts_with("<!doctype html><html lang=\"ar\" dir=\"rtl\" data-text-size=\"large\">"), "{body}");
     assert!(body.contains("<p>Hello, Ada!|3 files|/ar/about|large</p>"), "{body}");
 

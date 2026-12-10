@@ -1203,8 +1203,10 @@ impl Inner {
                 }
             }
             x.html = format!(" {}", i18n.html_lang(locale));
-            let prefixed = matches!(o.routing, crate::spec::I18nRouting::Prefix | crate::spec::I18nRouting::PrefixExceptSource);
-            let path = if prefixed { crate::i18n::split_prefix(o, &ctx.url.pathname).1 } else { ctx.url.pathname.clone() };
+            let prefixed =
+                matches!(o.routing, crate::spec::I18nRouting::Prefix | crate::spec::I18nRouting::PrefixExceptSource);
+            let path =
+                if prefixed { crate::i18n::split_prefix(o, &ctx.url.pathname).1 } else { ctx.url.pathname.clone() };
             let origin = ctx.url.origin();
             let canonical = head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"));
             x.seo = i18n.seo_tags(
