@@ -1,5 +1,5 @@
-import MagicString from 'magic-string'
 import type { Program } from 'oxc-parser'
+import { SourceEdits } from './edits.ts'
 
 interface Node {
   type: string
@@ -56,7 +56,7 @@ function bound(decl: Node): string[] {
  */
 export function stripServerExports(source: string, program: Program): string {
   const body = (program as unknown as { body: Node[] }).body
-  const s = new MagicString(source)
+  const s = new SourceEdits(source)
   let changed = false
   const remove = (n: Node): void => {
     s.remove(n.start, n.end)

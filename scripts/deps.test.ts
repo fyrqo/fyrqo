@@ -105,7 +105,6 @@ test('fyrqo depends on no @fyrqo/* package: they are its own areas now', () => {
  */
 const REVIEWED: Record<string, string> = {
   'oxc-parser': "the compiler's parser for TS and TSX (native, from the Oxc project)",
-  'magic-string': 'source edits with source maps in the compiler',
   '@jsquash/avif': '<Image>: AVIF encoding (Squoosh codecs, wasm)',
   '@jsquash/jpeg': '<Image>: JPEG decoding and encoding',
   '@jsquash/oxipng': '<Image>: lossless PNG optimisation',

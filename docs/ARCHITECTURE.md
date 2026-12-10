@@ -84,7 +84,7 @@ Push-pull with three node states (`CLEAN`, `CHECK`, `DIRTY`):
 
 ## Compiler (`#compiler`)
 
-Parses with oxc (a native Rust parser), rewrites only JSX ranges with `magic-string`, and leaves TypeScript for Bun to strip.
+Parses with oxc (a native Rust parser), rewrites only JSX ranges in place (`compiler/edits.ts`), and leaves TypeScript for Bun to strip.
 
 **dom mode.** Each host-element tree becomes one hoisted `template("<div>…<!>…</div>")`. A use is `tmpl((el) => { …bindings })`: the template copies itself (or, while hydrating, claims the server's nodes) and runs the bindings on the result. Nodes inside are found with `n(el, 1, 0)` (child indexes, which in server HTML step over dynamic regions). Dynamic parts compile to:
 

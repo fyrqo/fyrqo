@@ -1,4 +1,3 @@
-import MagicString from 'magic-string'
 import type {
   Expression,
   JSXAttribute,
@@ -11,6 +10,7 @@ import type {
   Program,
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
+import { SourceEdits } from './edits.ts'
 import {
   cleanJsxText,
   DELEGATED_EVENTS,
@@ -594,7 +594,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   }
   const extra = messages ? { ...issues, messages } : issues
   const t = new Transformer(source, options.mode)
-  const s = new MagicString(source)
+  const s = new SourceEdits(source)
 
   const roots: AnyNode[] = []
   walk(program, (child) => {
