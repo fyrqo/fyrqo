@@ -10,6 +10,8 @@ export {
 } from './channel.ts'
 export {
   ChannelError,
+  type ChannelId,
+  type Channels,
   type Connection,
   type ConnectOptions,
   connect,
