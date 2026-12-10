@@ -22,15 +22,20 @@ export interface Result {
 type Schema = { [key: string]: unknown }
 
 const FORMATS: Record<string, RegExp> = {
-  email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
+  // Rust's `[^\s@]+@[^\s@]+\.[^\s@]+$`, rewritten: both runs could take the dots, which is quadratic on `a@....…` here
+  // (Rust's regex crate is linear). The same set: a dot that is neither the domain's first nor its last character.
+  email: /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/,
   uuid: /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
   uri: /^[a-zA-Z][a-zA-Z0-9+.-]*:\S*$/,
   date: /^\d{4}-\d{2}-\d{2}$/,
   'date-time': /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
 }
 
-/** Numbers in query strings and path params: decimal only, the same rule as Rust. */
-const NUMERIC = /^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/
+/**
+ * Numbers in query strings and path params: decimal only, the same rule as Rust. `\d+(?:\.\d*)?` where Rust has
+ * `\d+\.?\d*`: here that splits a run of digits every way, quadratic on `000…0x` (Rust's regex crate is linear).
+ */
+const NUMERIC = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
