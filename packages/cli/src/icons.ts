@@ -81,8 +81,8 @@ type Draw = (box: number) => Promise<Image>
 
 let resvg: Promise<typeof import('@resvg/resvg-wasm')> | undefined
 
-/** resvg, compiled once per process. */
-function loadResvg(): Promise<typeof import('@resvg/resvg-wasm')> {
+/** resvg, compiled once per process (also used by the preview images, `og.ts`). */
+export function loadResvg(): Promise<typeof import('@resvg/resvg-wasm')> {
   resvg ??= (async () => {
     const mod = await import('@resvg/resvg-wasm')
     const wasm = readFileSync(

@@ -12,6 +12,7 @@ import type { AppOptions, CorsOptions } from '@fyrqo/server'
 import type { DepEquivalent } from './add.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
+import type { OgOptions } from './og.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import { configSpec } from './schema.ts'
 import type { TypeScriptOptions } from './sources.ts'
@@ -40,6 +41,11 @@ export interface AdapterContext {
   icons?: { tauri: (tauriDir: string) => Promise<string[]> }
   /** `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). */
   images?: AdapterImages
+  /**
+   * With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds
+   * their tags. An adapter that prerenders pages itself calls it on its output.
+   */
+  previews?: (dir: string, paths: string[]) => Promise<void>
   /** The resolved backend: which runtime and default mode this build targets. */
   backend?: { runtime: Runtime; mode: Mode }
   /**
@@ -206,6 +212,8 @@ export interface FyrqoConfig {
    * icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page.
    */
   icon?: string | IconConfig
+  /** Link preview images for every prerendered page, and their `og:` / `twitter:` tags. `true` for the built-in card. */
+  og?: boolean | OgOptions
   /** Installable and offline: a web app manifest and a service worker. `true` for the defaults. */
   pwa?: boolean | PwaConfig
   /** `fyrqo/image`: the widths, formats and quality images are encoded at, priority, loaders. */
@@ -262,6 +270,7 @@ export interface ResolvedConfig {
   security: SecurityConfig
   icon?: ResolvedIcon
   pwa?: ResolvedPwa
+  og?: OgOptions
   images: ResolvedImages
   routes: Required<Omit<RoutesConfig, 'invalidSearch'>>
   srcDir: string
@@ -524,6 +533,7 @@ export async function loadConfig(
     ...(icon ? { icon } : {}),
     ...(pwa ? { pwa } : {}),
     images: resolveImages(root, config.images),
+    ...(config.og ? { og: config.og === true ? {} : config.og } : {}),
     routes: {
       types: config.routes?.types ?? d.ROUTE_TYPES,
       checkIds: config.routes?.checkIds ?? d.ROUTE_ID_CHECK,

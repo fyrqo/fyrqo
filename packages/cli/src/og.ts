@@ -1,0 +1,408 @@
+/**
+ * Link preview images (RFC 0008): a 1200 × 630 PNG for every prerendered page, drawn from the page's own title and
+ * description, and the Open Graph and X/Twitter tags that point to it.
+ *
+ * The card is an ordinary component (`src/og.tsx`, else the built-in one). It is rendered to HTML by the server
+ * runtime, laid out by satori and rasterised by resvg, all at build time: nothing reaches the browser or the server
+ * bundle. A page that sets its own `og:image` keeps it.
+ */
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH } from '@fyrqo/config/defaults'
+import { fileFor } from '@fyrqo/router'
+import { loadResvg } from './icons.ts'
+
+/** What a card is drawn from: the page's own head, plus the site. */
+export interface OgCard {
+  title: string
+  description: string
+  /** URL path of the page (`/docs/routing`). */
+  path: string
+  /** Name of the site (`og.name`, else the part of the title after the last `|`, `–` or `—`). */
+  site: string
+  /** The page's `<html lang>`. */
+  lang: string
+  width: number
+  height: number
+}
+
+/** A font the card can use. satori reads TTF, OTF and WOFF (not WOFF2). */
+export interface OgFont {
+  /** Path to the file, relative to the project root, or a package path (`@fontsource/inter/files/…`). */
+  path: string
+  name: string
+  weight?: 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900
+  style?: 'normal' | 'italic'
+}
+
+export interface OgOptions {
+  /** The card component (default `src/og.tsx` when it exists, else the built-in card). */
+  template?: string
+  /** Origin the image URLs are made absolute with (`https://acme.dev`); else each page's canonical link. */
+  site?: string
+  /** Site name on the built-in card; also what is cut from the end of page titles. */
+  name?: string
+  /** Logo on the built-in card: an SVG or PNG file, relative to the project root. */
+  logo?: string
+  /** Colours of the built-in card. */
+  background?: string
+  foreground?: string
+  accent?: string
+  /** Fonts for the card (default Inter 400 and 700). */
+  fonts?: OgFont[]
+  width?: number
+  height?: number
+}
+
+type Template = (card: OgCard) => unknown
+
+interface Head {
+  title: string
+  description: string
+  lang: string
+  canonical: string | undefined
+  /** `property`/`name` of every meta tag the page already has. */
+  has: Set<string>
+}
+
+const decode = (s: string): string =>
+  s
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, '&')
+
+const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
+/** Attributes of a tag's source (`<meta property="og:title" content="…">`). */
+function attrs(tag: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const m of tag.matchAll(/([a-zA-Z:-]+)\s*=\s*"([^"]*)"/g)) {
+    const [, key = '', value = ''] = m
+    out[key.toLowerCase()] = decode(value)
+  }
+  return out
+}
+
+/** Title, description, language, canonical link and existing meta tags of a page's `<head>`. */
+export function readHead(html: string): Head {
+  const head = html.slice(0, html.search(/<\/head>/i) + 1 || html.length)
+  const has = new Set<string>()
+  let ogTitle: string | undefined
+  let ogDescription: string | undefined
+  let description = ''
+  for (const m of head.matchAll(/<meta\b[^>]*>/gi)) {
+    const a = attrs(m[0])
+    const key = a.property ?? a.name
+    if (!key) continue
+    has.add(key)
+    if (key === 'og:title') ogTitle = a.content
+    if (key === 'og:description') ogDescription = a.content
+    if (key === 'description') description = a.content ?? ''
+  }
+  let canonical: string | undefined
+  for (const m of head.matchAll(/<link\b[^>]*>/gi)) {
+    const a = attrs(m[0])
+    if (a.rel === 'canonical' && a.href) canonical = a.href
+  }
+  const title = decode(/<title>([\s\S]*?)<\/title>/i.exec(head)?.[1] ?? '').trim()
+  return {
+    title: ogTitle ?? title,
+    description: ogDescription ?? description,
+    lang: attrs(/<html\b[^>]*>/i.exec(html)?.[0] ?? '').lang ?? 'en',
+    canonical,
+    has,
+  }
+}
+
+/** A satori element: what React would make of the card's HTML. */
+interface Node {
+  type: string
+  props: {
+    style?: Record<string, string>
+    children?: (Node | string)[] | Node | string
+    [k: string]: unknown
+  }
+}
+
+const VOID = new Set(['img', 'br', 'hr', 'source', 'meta', 'link', 'input'])
+
+/** `font-size: 12px; color: red` → `{ fontSize: '12px', color: 'red' }`. */
+function styleObject(css: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const decl of css.split(';')) {
+    const i = decl.indexOf(':')
+    if (i < 0) continue
+    const key = decl.slice(0, i).trim()
+    if (key)
+      out[
+        key.startsWith('--') ? key : key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+      ] = decl.slice(i + 1).trim()
+  }
+  return out
+}
+
+/** Parses the card's HTML (the output of a component or the built-in card) into satori's element tree. */
+export function toNodes(html: string): Node {
+  const root: Node = {
+    type: 'div',
+    props: { style: { display: 'flex', width: '100%', height: '100%' }, children: [] },
+  }
+  const stack: Node[] = [root]
+  const kids = (n: Node) => n.props.children as (Node | string)[]
+  for (const m of html.matchAll(
+    /<!--[\s\S]*?-->|<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)/g,
+  )) {
+    const top = stack.at(-1) ?? root
+    if (m[5] !== undefined) {
+      const text = decode(m[5])
+      if (text.trim()) kids(top).push(text.replace(/\s+/g, ' '))
+    } else if (m[1]) {
+      if (stack.length > 1 && top.type === m[1].toLowerCase()) stack.pop()
+    } else if (m[2]) {
+      const type = m[2].toLowerCase()
+      const props: Node['props'] = { children: [] }
+      for (const a of (m[3] ?? '').matchAll(
+        /([^\s=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+      )) {
+        const name = a[1] ?? ''
+        const value = decode(a[2] ?? a[3] ?? a[4] ?? '')
+        if (name === 'style') props.style = styleObject(value)
+        else props[name === 'class' ? 'className' : name] = value
+      }
+      const node: Node = { type, props }
+      kids(top).push(node)
+      if (!m[4] && !VOID.has(type)) stack.push(node)
+    }
+  }
+  const only = kids(root)
+  const [first] = only
+  return only.length === 1 && first !== undefined && typeof first !== 'string' ? first : root
+}
+
+/** `"Routing | Fyrqo"` → `["Routing", "Fyrqo"]`; the site name is what follows the last separator. */
+export function splitTitle(title: string, name?: string): { title: string; site: string } {
+  if (name) {
+    const cut = title.replace(
+      new RegExp(`\\s*[|–—-]\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`),
+      '',
+    )
+    return { title: cut || title, site: name }
+  }
+  const m = /^(.*\S)\s+[|–—]\s+([^|–—]+)$/.exec(title)
+  return m?.[1] && m[2] ? { title: m[1], site: m[2].trim() } : { title, site: '' }
+}
+
+/** The image file of a page: `/` → `og/index.png`, `/docs/routing` → `og/docs/routing.png`. */
+export function imageFile(path: string): string {
+  const clean = path.replace(/^\/+|\/+$/g, '')
+  return `${OG_DIR}/${clean || 'index'}.png`
+}
+
+/** Font size of the built-in card's title: large for a short title, smaller as it grows, never past three lines. */
+const titleSize = (title: string): number =>
+  title.length <= 24 ? 84 : title.length <= 48 ? 68 : title.length <= 80 ? 56 : 46
+
+/** The built-in card: the site's name (and logo) on top, the page title large, its description, and the path. */
+export function builtInCard(o: OgOptions, logo: string | undefined): Template {
+  const bg = o.background ?? '#0b0b10'
+  const fg = o.foreground ?? '#f5f5f7'
+  const accent = o.accent ?? '#ff7a1a'
+  return (card) => {
+    const description =
+      card.description.length > 180
+        ? `${card.description.slice(0, 177).trimEnd()}…`
+        : card.description
+    // satori sizes boxes by their content: the padding goes on an inner box that grows into the card.
+    return `<div style="display:flex;width:100%;height:100%;background:${escapeHtml(bg)};color:${escapeHtml(fg)};font-family:Inter"><div style="display:flex;flex-direction:column;justify-content:space-between;flex-grow:1;margin:72px 80px">
+  <div style="display:flex;align-items:center;gap:20px;font-size:34px;font-weight:700">${logo ? `<img src="${logo}" width="56" height="56" style="border-radius:12px" />` : `<div style="display:flex;width:20px;height:56px;border-radius:6px;background:${escapeHtml(accent)}"></div>`}<span>${escapeHtml(card.site)}</span></div>
+  <div style="display:flex;flex-direction:column;gap:24px">
+    <div style="display:flex;font-size:${titleSize(card.title)}px;font-weight:700;line-height:1.08;letter-spacing:-0.02em">${escapeHtml(card.title)}</div>
+    ${description ? `<div style="display:flex;font-size:30px;line-height:1.4;opacity:0.78">${escapeHtml(description)}</div>` : ''}
+  </div>
+  <div style="display:flex;align-items:center;gap:16px;font-size:24px;opacity:0.6"><div style="display:flex;width:48px;height:6px;border-radius:3px;background:${escapeHtml(accent)}"></div>${escapeHtml(card.path)}</div>
+</div></div>`
+  }
+}
+
+/** A logo file as a data URL the card can draw. */
+function dataUrl(file: string): string {
+  const type = file.endsWith('.svg')
+    ? 'image/svg+xml'
+    : file.endsWith('.png')
+      ? 'image/png'
+      : 'image/jpeg'
+  return `data:${type};base64,${readFileSync(file).toString('base64')}`
+}
+
+/** Compiles the app's card component for the server and returns it, or `undefined` when there is none. */
+async function appTemplate(
+  root: string,
+  file: string,
+  cacheDir: string,
+): Promise<{ render: Template; source: string } | undefined> {
+  if (!existsSync(file)) return undefined
+  const { fyrqoPlugin } = await import('@fyrqo/compiler')
+  const out = join(cacheDir, 'template')
+  rmSync(out, { recursive: true, force: true })
+  const built = await Bun.build({
+    entrypoints: [file],
+    outdir: out,
+    target: 'bun',
+    format: 'esm',
+    plugins: [
+      fyrqoPlugin({ mode: 'ssr', root }),
+      // The card's compiled code imports Fyrqo's SSR runtime: the CLI's own copy, wherever the app is.
+      {
+        name: 'fyrqo:og-runtime',
+        setup(b) {
+          b.onResolve({ filter: /^@fyrqo\/(server|core)(\/.*)?$/ }, (args) => ({
+            path: Bun.resolveSync(args.path, import.meta.dir),
+          }))
+        },
+      },
+    ],
+  })
+  if (!built.success)
+    throw new Error(`og: ${file} did not compile:\n${built.logs.map(String).join('\n')}`)
+  const entry = built.outputs.find((o) => o.kind === 'entry-point')
+  if (!entry) throw new Error(`og: ${file} produced no module`)
+  const mod = (await import(`${entry.path}?t=${Date.now()}`)) as { default?: unknown }
+  if (typeof mod.default !== 'function')
+    throw new Error(`og: ${file} must export the card component as its default export`)
+  return { render: mod.default as Template, source: readFileSync(file, 'utf8') }
+}
+
+const DEFAULT_FONTS: OgFont[] = [
+  { path: '@fontsource/inter/files/inter-latin-400-normal.woff', name: 'Inter', weight: 400 },
+  { path: '@fontsource/inter/files/inter-latin-700-normal.woff', name: 'Inter', weight: 700 },
+]
+
+function loadFonts(root: string, fonts: OgFont[]) {
+  const require = createRequire(import.meta.url)
+  return fonts.map((f) => {
+    const local = resolve(root, f.path)
+    const file = existsSync(local) ? local : require.resolve(f.path)
+    return {
+      name: f.name,
+      data: readFileSync(file),
+      weight: f.weight ?? 400,
+      style: f.style ?? 'normal',
+    }
+  })
+}
+
+/** The tags a page gets, leaving out every one it already has. */
+export function previewTags(
+  head: Head,
+  card: OgCard,
+  image: string,
+  url: string | undefined,
+): string {
+  const tags: [string, string, string][] = [
+    ['property', 'og:title', card.title],
+    ['property', 'og:description', card.description],
+    ['property', 'og:type', 'website'],
+    ['property', 'og:url', url ?? ''],
+    ['property', 'og:image', image],
+    ['property', 'og:image:width', String(card.width)],
+    ['property', 'og:image:height', String(card.height)],
+    ['property', 'og:image:type', 'image/png'],
+    ['property', 'og:image:alt', card.title],
+    ['name', 'twitter:card', 'summary_large_image'],
+    ['name', 'twitter:image', image],
+  ]
+  return tags
+    .filter(([, key, value]) => value && !head.has.has(key))
+    .map(([attr, key, value]) => `<meta ${attr}="${key}" content="${escapeHtml(value)}">`)
+    .join('')
+}
+
+/**
+ * Draws a preview image for every page in `paths` (prerendered into `clientDir`) and adds the tags to its HTML.
+ * Images are cached by everything they are drawn from, so a build redraws only what changed.
+ */
+export async function generatePreviews(opts: {
+  root: string
+  clientDir: string
+  paths: string[]
+  options: OgOptions
+  log: (message: string) => void
+}): Promise<number> {
+  const { root, clientDir, paths, options: o, log } = opts
+  const width = o.width ?? OG_WIDTH
+  const height = o.height ?? OG_HEIGHT
+  const cacheDir = join(root, '.fyrqo', 'cache', 'og')
+  mkdirSync(cacheDir, { recursive: true })
+  const logo = o.logo ? dataUrl(resolve(root, o.logo)) : undefined
+  const custom = await appTemplate(root, resolve(root, o.template ?? OG_TEMPLATE), cacheDir)
+  const render = custom?.render ?? builtInCard(o, logo)
+  const fonts = loadFonts(root, o.fonts ?? DEFAULT_FONTS)
+  const version = createHash('sha256')
+    .update(custom?.source ?? builtInCard.toString())
+    .update(JSON.stringify({ o, width, height }))
+    .update(Buffer.concat(fonts.map((f) => f.data)))
+    .digest('hex')
+  const [{ default: satori }, resvg] = await Promise.all([import('satori'), loadResvg()])
+  let drawn = 0
+  let pages = 0
+  let warned = false
+  for (const path of paths) {
+    const htmlFile = join(clientDir, fileFor(path))
+    if (!existsSync(htmlFile)) continue
+    const page = readFileSync(htmlFile, 'utf8')
+    const head = readHead(page)
+    if (head.has.has('og:image')) continue
+    const split = splitTitle(head.title, o.name)
+    const card: OgCard = {
+      title: split.title,
+      description: head.description,
+      path,
+      site: o.name ?? split.site,
+      lang: head.lang,
+      width,
+      height,
+    }
+    const file = imageFile(path)
+    const key = createHash('sha256')
+      .update(version)
+      .update(JSON.stringify(card))
+      .digest('hex')
+      .slice(0, 24)
+    const cached = join(cacheDir, `${key}.png`)
+    if (!existsSync(cached)) {
+      const markup = String(render(card))
+      const svg = await satori(toNodes(markup) as Parameters<typeof satori>[0], {
+        width,
+        height,
+        fonts,
+      })
+      const png = new resvg.Resvg(svg, { fitTo: { mode: 'original' } }).render().asPng()
+      writeFileSync(cached, png)
+      drawn++
+    }
+    pages++
+    const target = join(clientDir, file)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(cached, target)
+    const origin = o.site ?? (head.canonical ? new URL(head.canonical).origin : undefined)
+    if (!origin && !warned) {
+      log(
+        'og: no `og.site` and no canonical link: image URLs are relative, and some apps will not show them',
+      )
+      warned = true
+    }
+    const image = origin ? new URL(`/${file}`, origin).href : `/${file}`
+    const url = origin ? new URL(path, origin).href : undefined
+    const tags = previewTags(head, card, image, url)
+    if (tags) writeFileSync(htmlFile, page.replace(/<\/head>/i, `${tags}</head>`))
+  }
+  log(
+    `og: ${pages} preview image${pages === 1 ? '' : 's'} (${drawn} drawn, ${pages - drawn} from cache)`,
+  )
+  return drawn
+}

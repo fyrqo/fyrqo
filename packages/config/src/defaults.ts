@@ -313,3 +313,12 @@ export const PWA_OFFLINE = true
 export const SERVICE_WORKER_PATH = '/sw.js'
 /** Name prefix of the service worker's caches: older ones with it are deleted when a new build activates. */
 export const SERVICE_WORKER_CACHE = 'fyrqo-'
+
+// Link preview images (`og` in the config; RFC 0008)
+/** Width and height of a preview image: the size Open Graph and X/Twitter large cards show without cropping. */
+export const OG_WIDTH = 1200
+export const OG_HEIGHT = 630
+/** Folder of the generated images in the client output: `/og/docs/routing.png`. */
+export const OG_DIR = 'og'
+/** The card component, when the app has one; otherwise the built-in card is used. */
+export const OG_TEMPLATE = 'src/og.tsx'

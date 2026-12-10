@@ -8,6 +8,7 @@ import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
 import { tauriIcons } from './icons.ts'
 import { migrateTypedRoutes } from './migrate.ts'
+import { generatePreviews } from './og.ts'
 import { prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
 import {
@@ -193,6 +194,13 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       : adapter.name === '@fyrqo/adapter-static'
         ? []
         : await prerenderPages(result.serverEntry, result.clientDir, log)
+    const og = config.og
+    const previews = og
+      ? async (dir: string, paths: string[]) => {
+          await generatePreviews({ root, clientDir: dir, paths, options: og, log })
+        }
+      : undefined
+    if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
     const icon = config.icon
     await adapter.build({
       ...(native
@@ -217,6 +225,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
         cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
       },
       ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
+      ...(previews ? { previews } : {}),
       backend: { runtime: config.backend.runtime, mode: config.backend.mode },
       images: {
         loader: config.images.loader,
