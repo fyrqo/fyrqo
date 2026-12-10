@@ -27,7 +27,7 @@ import {
   TAURI_ICNS_SIZES,
   TAURI_ICO_SIZES,
   TAURI_ICON_SIZES,
-} from '@fyrqo/config/defaults'
+} from '#config/defaults'
 import {
   compose,
   decodePng,

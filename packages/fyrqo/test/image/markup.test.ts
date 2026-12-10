@@ -7,7 +7,7 @@ import {
   imageOptions,
   loaderUrl,
   renderImage,
-} from '../src/index.ts'
+} from '../../src/image/index.ts'
 
 const photo: ImageSource = {
   src: '/_fyrqo/img/p.h.1000.jpg',

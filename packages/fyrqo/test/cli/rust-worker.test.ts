@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type CrateInfo, findCrates } from '../src/crates.ts'
-import { rustWorkerEntries, workerCrate, workerShim } from '../src/rust.ts'
+import { type CrateInfo, findCrates } from '../../src/cli/crates.ts'
+import { rustWorkerEntries, workerCrate, workerShim } from '../../src/cli/rust.ts'
 
 function app(files: Record<string, string>): { root: string; crates: CrateInfo[] } {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-rust-worker-'))

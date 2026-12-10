@@ -8,7 +8,6 @@
     "preview": "fyrqo preview"
   },
   "dependencies": {
-    "@fyrqo/adapter-cloudflare": "workspace:*",
     "fyrqo": "workspace:*"
   }
 }

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setupCloudflare, wranglerStarter } from '../src/add.ts'
+import { setupCloudflare, wranglerStarter } from '../../src/cli/add.ts'
 
 const app = (files: Record<string, string>): string => {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-add-'))
@@ -23,7 +23,7 @@ test('fyrqo add cloudflare writes wrangler.jsonc and sets the adapter', () => {
   expect(readFileSync(join(root, 'wrangler.jsonc'), 'utf8')).toBe(wranglerStarter('my-shop'))
   expect(
     readFileSync(join(root, 'fyrqo.config.ts'), 'utf8'),
-  ).toBe(`import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+  ).toBe(`import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
 import { defineConfig } from 'fyrqo/config'
 
 export default defineConfig({

@@ -14,7 +14,7 @@ import {
   PWA_START_URL,
   SERVICE_WORKER_CACHE,
   SERVICE_WORKER_PATH,
-} from '@fyrqo/config/defaults'
+} from '#config/defaults'
 import type { ManifestIcon } from './icons.ts'
 
 /** Offline behaviour of the service worker. */

@@ -1,5 +1,5 @@
 {
-  "$comment": "Locale resolution, link localization and per-locale static files (RFC 0007 §5-6): the vectors both runtimes are tested against (packages/i18n/test, crates/fyrqo/tests/i18n_spec.rs).",
+  "$comment": "Locale resolution, link localization and per-locale static files (RFC 0007 §5-6): the vectors both runtimes are tested against (packages/fyrqo/test/i18n, crates/fyrqo/tests/i18n_spec.rs).",
   "resolve": [
     {
       "name": "prefix-except-source: unprefixed path is the source",

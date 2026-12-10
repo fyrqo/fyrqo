@@ -4,8 +4,8 @@
  * re-exported by name, and `queue`, `scheduled`, `email` and `tail` go on the default object.
  */
 import { join } from 'node:path'
-import { CLOUDFLARE_CHANNELS_CLASS } from '@fyrqo/config/defaults'
 import { parseSync } from 'oxc-parser'
+import { CLOUDFLARE_CHANNELS_CLASS } from '#config/defaults'
 import { type WranglerConfig, WranglerConfigError } from './config.ts'
 
 /** The Worker handlers `src/worker.ts` may export besides Fyrqo's `fetch`. */

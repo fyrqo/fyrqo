@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { compile, localize } from '../src/index.ts'
+import { compile, localize } from '../../src/compiler/index.ts'
 
 /** Ids in order of first appearance, as the build assigns them. */
 function run(src: string, options: Parameters<typeof localize>[2] = {}) {

@@ -15,7 +15,7 @@ import {
   COMPRESSIBLE,
   GZIP_LEVEL,
   GZIP_LEVEL_STATIC,
-} from '@fyrqo/config/defaults'
+} from '#config/defaults'
 import type { CompressionOptions } from './types.ts'
 
 type Encoding = 'br' | 'gzip'

@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { serveBun } from '../src/hosts/bun.ts'
-import { serveNode } from '../src/hosts/node.ts'
-import { serve } from '../src/index.ts'
+import { serveBun } from '../../src/serve/hosts/bun.ts'
+import { serveNode } from '../../src/serve/hosts/node.ts'
+import { serve } from '../../src/serve/index.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-hosts-'))
 writeFileSync(join(dir, 'file.txt'), '0123456789')

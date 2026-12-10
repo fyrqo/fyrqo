@@ -4,7 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { type BoundaryFile, scanRoutes } from '@fyrqo/router/scan'
+import { type BoundaryFile, scanRoutes } from '#router/scan'
 import { rustStr } from './emit.ts'
 import { declRust, emitModule, type ModuleScan, scanModule } from './module.ts'
 

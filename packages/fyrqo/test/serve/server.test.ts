@@ -2,8 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createServer } from '../src/server.ts'
-import type { LogEntry, Platform } from '../src/types.ts'
+import { createServer } from '../../src/serve/server.ts'
+import type { LogEntry, Platform } from '../../src/serve/types.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-server-'))
 writeFileSync(join(dir, 'robots.txt'), 'User-agent: *')

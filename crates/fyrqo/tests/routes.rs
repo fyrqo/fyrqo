@@ -1,5 +1,5 @@
 //! Typed routes in Rust: the generated `routes.rs` (shared fixture, written by the TS generator
-//! from `packages/cli/test/fixtures/typed-app`), `fyrqo::router::Route`, and the typed builder
+//! from `packages/fyrqo/test/cli/fixtures/typed-app`), `fyrqo::router::Route`, and the typed builder
 //! methods. Also `ctx.search` from a `SEARCH <pattern>` operation.
 
 use futures_executor::block_on;

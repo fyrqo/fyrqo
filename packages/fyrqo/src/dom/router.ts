@@ -9,7 +9,7 @@
  * Without JavaScript, or when anything unexpected happens (a non-HTML response, a new build,
  * a network failure), it falls back to a normal page load.
  */
-import { NAV_PREFETCH_TTL, NAV_SHOW_AFTER } from '@fyrqo/config/defaults'
+import { NAV_PREFETCH_TTL, NAV_SHOW_AFTER } from '#config/defaults'
 import { mergeHead, morph } from './morph.ts'
 import {
   closeLayers,

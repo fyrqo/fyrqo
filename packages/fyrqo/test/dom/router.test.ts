@@ -1,6 +1,12 @@
 import './setup.ts'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { afterNavigate, beforeNavigate, navigate, navigation, refresh } from '../src/navigation.ts'
+import {
+  afterNavigate,
+  beforeNavigate,
+  navigate,
+  navigation,
+  refresh,
+} from '../../src/dom/navigation.ts'
 
 interface Page {
   html: string
@@ -89,7 +95,7 @@ beforeAll(async () => {
     unobserve(): void {}
     disconnect(): void {}
   } as unknown as typeof IntersectionObserver
-  await import('../src/router.ts')
+  await import('../../src/dom/router.ts')
 })
 
 describe('client router', () => {

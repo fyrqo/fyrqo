@@ -4,7 +4,7 @@
  * catalogs, then swaps it in with the router's morph, in one frame: the old page stays whole
  * until then.
  */
-import { mergeHead, morph } from '@fyrqo/dom/morph'
+import { mergeHead, morph } from '#dom/morph'
 import type { I18nConfig, SwapHooks } from './index.ts'
 import { type LinkOptions, localizeHref, splitPrefix } from './link.ts'
 

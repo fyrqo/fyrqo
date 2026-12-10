@@ -1,0 +1,76 @@
+/**
+ * The areas of the `fyrqo` package (`packages/fyrqo/src/<area>/`, RFC 0010) and the entries each one offers the
+ * others. An area imports another only through `#<area>` or `#<area>/<entry>` (the package's `imports` map,
+ * written from this list by `bun scripts/gen-imports.ts`), never through its files.
+ *
+ * Entries map a name to a file in the area: `#serve/bun` is `src/serve/hosts/bun.ts`. They are the entry points
+ * the area had as its own package (`@fyrqo/serve/bun`), so old specifiers map one to one.
+ */
+export const AREAS = {
+  'api-docs': {},
+  cli: {},
+  compiler: { rust: 'rust/index.ts' },
+  config: { defaults: 'defaults.ts', 'deps-map.json': 'deps-map.json', headers: 'headers.ts' },
+  core: { 'jsx-runtime': 'jsx-runtime.ts', 'jsx-dev-runtime': 'jsx-runtime.ts' },
+  data: {},
+  dom: { loader: 'loader.ts', router: 'router.ts', navigation: 'navigation.ts', morph: 'morph.ts' },
+  fmt: {},
+  i18n: { resolve: 'resolve.ts', message: 'message.ts', static: 'static.ts', swap: 'swap.ts' },
+  image: {},
+  openapi: { client: 'client.ts' },
+  realtime: { client: 'client.ts', server: 'server.ts', cloudflare: 'cloudflare.ts' },
+  router: { scan: 'scan.ts' },
+  serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },
+  server: { runtime: 'runtime.ts' },
+  spec: {},
+  store: {},
+  'adapters/aws-lambda': {},
+  'adapters/bun': {},
+  'adapters/cloudflare': { runtime: 'runtime.ts' },
+  'adapters/deno': {},
+  'adapters/netlify': {},
+  'adapters/node': {},
+  'adapters/rust': {},
+  'adapters/static': {},
+  'adapters/utils': {},
+  'adapters/vercel': {},
+  'targets/tauri': { client: 'client.ts', init: 'init.ts' },
+} satisfies Record<string, Record<string, string>>
+
+export type Area = keyof typeof AREAS
+
+/** Areas no other area imports: the CLI (with the public entry files) has no `#cli`. */
+export const UNIMPORTED: readonly Area[] = ['cli']
+
+/** Every area, longest first (so `adapters/node` is matched before a shorter name). */
+export const AREA_NAMES = (Object.keys(AREAS) as Area[]).sort((a, b) => b.length - a.length)
+
+/** The npm package an area was before RFC 0010: `adapters/node` → `@fyrqo/adapter-node`. */
+export function oldPackage(area: Area): string | undefined {
+  if (area === 'cli') return undefined
+  if (area.startsWith('adapters/')) return `@fyrqo/adapter-${area.slice(9)}`
+  if (area.startsWith('targets/')) return `@fyrqo/target-${area.slice(8)}`
+  return `@fyrqo/${area}`
+}
+
+/** The `imports` map of `packages/fyrqo/package.json`: types from `dist/` when published, source otherwise. */
+export function importsMap(): Record<string, string | { types: string; default: string }> {
+  const map: Record<string, string | { types: string; default: string }> = {}
+  const target = (area: string, file: string) =>
+    file.endsWith('.ts')
+      ? {
+          types: `./dist/${area}/${file.replace(/\.ts$/, '.d.ts')}`,
+          default: `./src/${area}/${file}`,
+        }
+      : `./src/${area}/${file}`
+  for (const area of Object.keys(AREAS).sort() as Area[]) {
+    if (UNIMPORTED.includes(area)) continue
+    map[`#${area}`] = target(area, 'index.ts')
+    const entries = AREAS[area] as Record<string, string>
+    // Entries whose file is not `<name>.ts` need their own key; the pattern covers the rest.
+    for (const [name, file] of Object.entries(entries).sort())
+      if (file !== `${name}.ts`) map[`#${area}/${name}`] = target(area, file)
+    map[`#${area}/*`] = target(area, '*.ts')
+  }
+  return map
+}

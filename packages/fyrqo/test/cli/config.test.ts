@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkAdapter, defineConfig, loadConfig, resolveBackend } from '../src/config.ts'
+import { checkAdapter, defineConfig, loadConfig, resolveBackend } from '../../src/cli/config.ts'
 
 afterEach(() => {
   delete process.env.FYRQO_MODE
@@ -118,7 +118,7 @@ test('portable: false cannot build for Rust', async () => {
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
-  const { loadConfig } = await import('../src/config.ts')
+  const { loadConfig } = await import('../../src/cli/config.ts')
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-portable-'))
   try {
     writeFileSync(join(dir, 'fyrqo.config.ts'), 'export default { portable: false }')
@@ -134,8 +134,8 @@ test('portable: false cannot build for Rust', async () => {
 test('the options table in the docs matches the config schema', async () => {
   const { readFileSync } = await import('node:fs')
   const { join } = await import('node:path')
-  const { withOptions } = await import('../src/config-docs.ts')
-  const file = join(import.meta.dir, '..', '..', '..', 'docs', 'guide', 'config.md')
+  const { withOptions } = await import('../../src/cli/config-docs.ts')
+  const file = join(import.meta.dir, '..', '..', '..', '..', 'docs', 'guide', 'config.md')
   const md = readFileSync(file, 'utf8')
   // Stale: run `bun scripts/gen-config-docs.ts`.
   expect(withOptions(md)).toBe(md)

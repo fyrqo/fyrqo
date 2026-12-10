@@ -1,6 +1,6 @@
-import { CORS_MAX_AGE, CORS_METHODS } from '@fyrqo/config/defaults'
+import { CORS_MAX_AGE, CORS_METHODS } from '#config/defaults'
 
-import type { CorsOptions } from '@fyrqo/spec'
+import type { CorsOptions } from '#spec'
 import { isUpgrade } from './upgrade.ts'
 
 export type { CorsOptions }

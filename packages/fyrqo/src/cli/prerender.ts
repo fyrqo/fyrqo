@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { prefixRootPage, type StaticPage, sitemap, staticPages } from '@fyrqo/i18n/static'
-import { buildPath, fileFor, type RouteDef } from '@fyrqo/router'
-import type { I18nOptions } from '@fyrqo/spec'
+import { prefixRootPage, type StaticPage, sitemap, staticPages } from '#i18n/static'
+import { buildPath, fileFor, type RouteDef } from '#router'
+import type { I18nOptions } from '#spec'
 
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>

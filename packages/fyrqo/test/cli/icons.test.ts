@@ -10,9 +10,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveIcon, TAURI_BUNDLE_ICONS, tauriIcons, webIcons } from '../src/icons.ts'
-import { mergeHead, registerScript, resolvePwa, writePwa } from '../src/pwa.ts'
-import { decodePng, encodePng } from '../src/raster.ts'
+import { resolveIcon, TAURI_BUNDLE_ICONS, tauriIcons, webIcons } from '../../src/cli/icons.ts'
+import { mergeHead, registerScript, resolvePwa, writePwa } from '../../src/cli/pwa.ts'
+import { decodePng, encodePng } from '../../src/cli/raster.ts'
 
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50" fill="#ff5a1f"/></svg>'

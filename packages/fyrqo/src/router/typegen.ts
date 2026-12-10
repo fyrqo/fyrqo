@@ -84,7 +84,7 @@ export function routeTypes(scan: ScanResult, options: RouteTypesOptions): string
 export {}
 type M<T> = T
 
-declare module '@fyrqo/router' {
+declare module 'fyrqo/router' {
   interface Routes {
 `
   for (const [id, fields] of routes)
@@ -94,7 +94,7 @@ declare module '@fyrqo/router' {
     out += `    ${JSON.stringify(id)}: ${layouts.get(id)}\n`
   out += '  }\n}\n'
   if (options.channels?.length) {
-    out += "\ndeclare module '@fyrqo/realtime' {\n  interface Channels {\n"
+    out += "\ndeclare module 'fyrqo/realtime' {\n  interface Channels {\n"
     for (const c of options.channels) out += `    ${key(c.name)}: ${mod(c.file)}\n`
     out += '  }\n}\n'
   }

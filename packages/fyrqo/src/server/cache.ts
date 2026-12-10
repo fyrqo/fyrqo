@@ -1,6 +1,6 @@
-import { ISR_KV_PREFIX, ISR_MAX_ENTRIES } from '@fyrqo/config/defaults'
-import { type Bindings, kvCache } from '@fyrqo/data'
-import type { DriverOptions } from '@fyrqo/spec'
+import { ISR_KV_PREFIX, ISR_MAX_ENTRIES } from '#config/defaults'
+import { type Bindings, kvCache } from '#data'
+import type { DriverOptions } from '#spec'
 /**
  * Incremental regeneration (ISR): pages with `revalidate` are rendered once, cached, and served
  * from the cache. Older than `revalidate` seconds, the stale copy is still served (fast) while a

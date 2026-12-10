@@ -1,14 +1,14 @@
 import { existsSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import type { ApiDocsOptions } from '@fyrqo/api-docs'
-import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '@fyrqo/config'
-import * as d from '@fyrqo/config/defaults'
-import type { HeaderRule, HeadersConfig, SecurityConfig } from '@fyrqo/config/headers'
-import type { DataOptions } from '@fyrqo/data'
-import type { OpenApiOptions } from '@fyrqo/openapi'
-import type { ServeOptions } from '@fyrqo/serve'
-import type { AppOptions, CorsOptions } from '@fyrqo/server'
+import type { ApiDocsOptions } from '#api-docs'
+import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
+import * as d from '#config/defaults'
+import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
+import type { DataOptions } from '#data'
+import type { OpenApiOptions } from '#openapi'
+import type { ServeOptions } from '#serve'
+import type { AppOptions, CorsOptions } from '#server'
 import type { DepEquivalent } from './add.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
@@ -177,7 +177,7 @@ export type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs'> & {
 }
 
 export interface FyrqoConfig {
-  /** Deployment adapter. Default: `@fyrqo/adapter-bun`. */
+  /** Deployment adapter. Default: `fyrqo/adapters/bun`. */
   adapter?: Adapter
   /** Which runtime serves the app, and what it serves. */
   backend?: BackendOptions
@@ -447,7 +447,7 @@ export function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): vo
     throw new Error(
       `[fyrqo] ${adapter.name} cannot deploy the ${runtime} runtime (it supports: ${supported.join(', ')}). ` +
         (runtime === 'rust'
-          ? 'Use @fyrqo/adapter-rust, @fyrqo/adapter-cloudflare or @fyrqo/adapter-static.'
+          ? 'Use fyrqo/adapters/rust, fyrqo/adapters/cloudflare or fyrqo/adapters/static.'
           : 'Pick an adapter for the TS runtime.'),
     )
 }

@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn etags_match_the_ts_runtime() {
-        // Values computed with packages/server/src/handler.ts `etag`.
+        // Values computed with packages/fyrqo/src/server/handler.ts `etag`.
         assert_eq!(etag(""), "W/\"0-ztntfp\"");
         assert_eq!(etag("hello"), "W/\"5-m3bicr\"");
         assert!(not_modified(Some("\"x\", W/\"5-m3bicr\""), "W/\"5-m3bicr\""));

@@ -4,9 +4,9 @@
  * broadcast and presence live in an in-memory hub per process.
  */
 
-import { validate } from '@fyrqo/openapi'
-import type { Platform } from '@fyrqo/router'
-import type { RealtimeOptions } from '@fyrqo/spec'
+import { validate } from '#openapi'
+import type { Platform } from '#router'
+import type { RealtimeOptions } from '#spec'
 import type { Contract } from './channel.ts'
 import {
   type ClientFrame,
@@ -48,7 +48,7 @@ export interface ChannelModule {
   [handler: string]: unknown
 }
 
-export type { RealtimeOptions } from '@fyrqo/spec'
+export type { RealtimeOptions } from '#spec'
 
 type HttpLike = { status: number; message: string }
 const isHttp = (e: unknown): e is HttpLike =>

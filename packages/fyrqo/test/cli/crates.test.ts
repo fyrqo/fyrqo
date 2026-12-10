@@ -2,8 +2,14 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dispatchRs, findCrates, rustDts, rustToTs, workerClientGuard } from '../src/crates.ts'
-import { dataRef, renameField, renameVariant, scanDataTypes } from '../src/data-types.ts'
+import {
+  dispatchRs,
+  findCrates,
+  rustDts,
+  rustToTs,
+  workerClientGuard,
+} from '../../src/cli/crates.ts'
+import { dataRef, renameField, renameVariant, scanDataTypes } from '../../src/cli/data-types.ts'
 
 function crate(): string {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-'))
@@ -84,7 +90,7 @@ test('the generated declarations and dispatch', () => {
 })
 
 test('the Cloudflare Worker crate embeds the build data and links the app crates', async () => {
-  const { lockedVersion, workerCrate } = await import('../src/rust.ts')
+  const { lockedVersion, workerCrate } = await import('../../src/cli/rust.ts')
   const files = workerCrate(
     '/repo/crates',
     [
@@ -115,16 +121,16 @@ test('the Cloudflare Worker crate embeds the build data and links the app crates
 test('the CLI pins the crates at its own version, and both are released in lockstep', async () => {
   const { readFileSync } = await import('node:fs')
   const { join } = await import('node:path')
-  const { CRATE_VERSION, fyrqoDep } = await import('../src/rust.ts')
-  const cargo = readFileSync(join(import.meta.dir, '..', '..', '..', 'Cargo.toml'), 'utf8')
+  const { CRATE_VERSION, fyrqoDep } = await import('../../src/cli/rust.ts')
+  const cargo = readFileSync(join(import.meta.dir, '..', '..', '..', '..', 'Cargo.toml'), 'utf8')
   const workspace = /\[workspace\.package\][^[]*?version = "([^"]+)"/.exec(cargo)?.[1]
   expect(workspace).toBe(CRATE_VERSION)
   expect(fyrqoDep('fyrqo', undefined)).toBe(`"=${CRATE_VERSION}"`)
 })
 
 test('local fyrqo crates are patched in for the app crates that ask crates.io', async () => {
-  const { patchSection } = await import('../src/crates.ts')
-  const { cargoToml } = await import('../src/rust.ts')
+  const { patchSection } = await import('../../src/cli/crates.ts')
+  const { cargoToml } = await import('../../src/cli/rust.ts')
   expect(patchSection('"=0.1.0"', 1)).toBe('')
   expect(patchSection('{ path = "/c/fyrqo" }', 0)).toBe('')
   const toml = cargoToml('app', '/c', [
@@ -183,7 +189,7 @@ pub fn plain(ctx: &Ctx) -> bool { true }
 })
 
 test('#[derive(fyrqo::Data)] types read from source equal the derive (shared fixture)', () => {
-  const fixtures = join(import.meta.dir, '../../../crates/fyrqo/tests/fixtures')
+  const fixtures = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures')
   const code = readFileSync(join(fixtures, 'data.rs'), 'utf8').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
   const expected = JSON.parse(readFileSync(join(fixtures, 'data.json'), 'utf8')) as Record<
     string,

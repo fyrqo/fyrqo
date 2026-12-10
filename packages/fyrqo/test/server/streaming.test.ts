@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { Await, currentScope, ErrorBoundary, Suspense } from '@fyrqo/core'
-import type { LayoutModule, PageModule } from '@fyrqo/router'
-import { createHandler, defer } from '../src/index.ts'
+import { Await, currentScope, ErrorBoundary, Suspense } from '#core'
+import type { LayoutModule, PageModule } from '#router'
+import { createHandler, defer } from '../../src/server/index.ts'
 import {
   c,
   esc,
@@ -14,7 +14,7 @@ import {
   renderToStringAsync,
   SSRNode,
   STATE_KEY,
-} from '../src/runtime.ts'
+} from '../../src/server/runtime.ts'
 
 const rctx = (): RenderContext => ({ resolveIsland: () => undefined, islands: [], dev: false })
 const html = (s: string): SSRNode => new SSRNode(s)

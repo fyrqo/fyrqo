@@ -1,11 +1,4 @@
-import {
-  currentScope,
-  effect,
-  onCleanup,
-  type ReadonlySignal,
-  type Signal,
-  signal,
-} from '@fyrqo/core'
+import { currentScope, effect, onCleanup, type ReadonlySignal, type Signal, signal } from '#core'
 import type { StorageDriver, StorageKind } from './drivers.ts'
 import { defineStore, type PersistOptions, type StoreDefinition, useStore } from './store.ts'
 

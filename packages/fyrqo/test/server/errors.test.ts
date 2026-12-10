@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { ErrorBoundary } from '@fyrqo/core'
-import type { Boundary, ErrorModule, LayoutModule, PageModule, RouteDef } from '@fyrqo/router'
-import { createHandler, error, notFound, redirect } from '../src/index.ts'
-import { type RenderContext, renderToString, SSRNode } from '../src/runtime.ts'
+import { ErrorBoundary } from '#core'
+import type { Boundary, ErrorModule, LayoutModule, PageModule, RouteDef } from '#router'
+import { createHandler, error, notFound, redirect } from '../../src/server/index.ts'
+import { type RenderContext, renderToString, SSRNode } from '../../src/server/runtime.ts'
 
 const rctx = (): RenderContext => ({ resolveIsland: () => undefined, islands: [], dev: false })
 

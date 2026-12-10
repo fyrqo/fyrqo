@@ -1,7 +1,7 @@
-import '../../dom/test/setup.ts'
+import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { runInScope } from '@fyrqo/core'
-import { declaredPreferences, preference } from '../src/index.ts'
+import { runInScope } from '#core'
+import { declaredPreferences, preference } from '../../src/store/index.ts'
 
 const KEY = 'fyrqo:prefs'
 const root = document.documentElement

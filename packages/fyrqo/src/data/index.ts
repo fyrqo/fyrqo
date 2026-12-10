@@ -59,8 +59,8 @@ export interface FileStore {
   list(prefix?: string): Promise<string[]>
 }
 
-import { DATA_FILES_DIR } from '@fyrqo/config/defaults'
-import type { DataOptions, DriverOptions } from '@fyrqo/spec'
+import { DATA_FILES_DIR } from '#config/defaults'
+import type { DataOptions, DriverOptions } from '#spec'
 
 export type { DataOptions, DriverOptions }
 

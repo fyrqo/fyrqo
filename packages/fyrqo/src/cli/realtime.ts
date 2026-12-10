@@ -10,5 +10,5 @@ export type {
   Problem,
   State,
   Transport,
-} from '@fyrqo/realtime'
-export { ChannelError, channel, connect, peer, setIpcTransport } from '@fyrqo/realtime'
+} from '#realtime'
+export { ChannelError, channel, connect, peer, setIpcTransport } from '#realtime'

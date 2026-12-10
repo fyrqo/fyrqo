@@ -1,5 +1,5 @@
-import type { Spec } from '@fyrqo/config'
-import * as d from '@fyrqo/config/defaults'
+import type { Spec } from '#config'
+import * as d from '#config/defaults'
 
 const str = (doc: string, def?: unknown): Spec => ({ type: 'string', doc, default: def })
 const num = (doc: string, def?: unknown): Spec => ({ type: 'number', doc, default: def })
@@ -241,7 +241,7 @@ export const serverSpec: Spec = {
 export const configSpec: Spec = {
   type: 'object',
   keys: {
-    adapter: { type: 'any', doc: 'Deployment adapter. Default: `@fyrqo/adapter-bun`.' },
+    adapter: { type: 'any', doc: 'Deployment adapter. Default: `fyrqo/adapters/bun`.' },
     backend: {
       type: 'object',
       doc: 'Which runtime serves the app, and what it serves.',

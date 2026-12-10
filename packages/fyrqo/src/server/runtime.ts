@@ -1,19 +1,11 @@
-import { RENDER_TIMEOUT } from '@fyrqo/config/defaults'
+import { RENDER_TIMEOUT } from '#config/defaults'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
  */
-import {
-  isSignal,
-  isThenable,
-  runInScope,
-  type Scope,
-  SSR_HOOKS,
-  settled,
-  untrack,
-} from '@fyrqo/core'
+import { isSignal, isThenable, runInScope, type Scope, SSR_HOOKS, settled, untrack } from '#core'
 
-export { mergeProps } from '@fyrqo/core'
+export { mergeProps } from '#core'
 
 /** Already-escaped HTML. */
 export class SSRNode {

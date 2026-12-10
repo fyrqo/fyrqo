@@ -5,7 +5,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { routeFileId } from '@fyrqo/compiler'
+import { routeFileId } from '#compiler'
 
 /** `X<ReturnType<typeof loader>>` or `X<Awaited<ReturnType<typeof loader>>>`, for X = PageProps or LayoutProps. */
 const HAND_TYPED =

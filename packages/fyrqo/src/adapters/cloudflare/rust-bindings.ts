@@ -6,7 +6,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { CLOUDFLARE_ASSETS_BINDING } from '@fyrqo/config/defaults'
+import { CLOUDFLARE_ASSETS_BINDING } from '#config/defaults'
 import { type AppConfig, type WranglerConfig, WranglerConfigError } from './config.ts'
 
 /** A binding's kind, as `bindings.json` records it. */

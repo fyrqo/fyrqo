@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { remotePattern, remoteRegex } from '../src/index.ts'
+import { remotePattern, remoteRegex } from '../../../src/adapters/utils/index.ts'
 
 test('remotePattern splits an images.remote pattern for Vercel', () => {
   expect(remotePattern('https://cms.example.com/uploads/**')).toEqual({

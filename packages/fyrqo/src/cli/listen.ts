@@ -1,4 +1,4 @@
-import { PORT_ATTEMPTS } from '@fyrqo/config/defaults'
+import { PORT_ATTEMPTS } from '#config/defaults'
 
 export interface ListenOptions {
   /** Fail instead of trying the next port when `port` is taken. */

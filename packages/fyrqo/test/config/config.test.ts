@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import * as d from '../src/defaults.ts'
+import * as d from '../../src/config/defaults.ts'
 import {
   assertValid,
   entries,
@@ -8,7 +8,7 @@ import {
   resolveEnv,
   type Spec,
   validate,
-} from '../src/index.ts'
+} from '../../src/config/index.ts'
 
 describe('resolveEnv', () => {
   test('plain values apply to every stage; per-stage objects pick the stage', () => {

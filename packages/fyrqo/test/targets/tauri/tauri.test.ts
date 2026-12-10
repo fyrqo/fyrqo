@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { tauri } from '../src/index.ts'
-import { tauriFiles } from '../src/init.ts'
+import { tauri } from '../../../src/targets/tauri/index.ts'
+import { tauriFiles } from '../../../src/targets/tauri/init.ts'
 
 const base = {
   root: '/app',
@@ -91,7 +91,7 @@ test('the adapter bundles the embedded app: client files, server JSON, app.rs', 
 })
 
 test('init writes a valid placeholder icon (Tauri needs one to compile)', async () => {
-  const { tauriInit } = await import('../src/init.ts')
+  const { tauriInit } = await import('../../../src/targets/tauri/init.ts')
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-tauri-init-'))
   const written = tauriInit({ ...base, root, runtime: 'ts' })
   expect(written).toContain(join('src-tauri', 'icons', 'icon.png'))

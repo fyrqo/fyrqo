@@ -21,16 +21,16 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Subprocess } from 'bun'
-import { cloudflareAdapter } from '../packages/adapters/cloudflare/src/index.ts'
+import { cloudflareAdapter } from '../packages/fyrqo/src/adapters/cloudflare/index.ts'
 import {
   cloudflareDts,
   envBody,
   workersTypesExports,
-} from '../packages/adapters/cloudflare/src/types.ts'
+} from '../packages/fyrqo/src/adapters/cloudflare/types.ts'
 
 const root = join(import.meta.dir, '..')
 const tools = join(root, '.fyrqo', 'cloudflare-e2e')
-const fixtures = join(root, 'packages', 'adapters', 'cloudflare', 'test', 'fixtures')
+const fixtures = join(root, 'packages', 'fyrqo', 'test', 'adapters', 'cloudflare', 'fixtures')
 const quiet = { CI: '1', WRANGLER_SEND_METRICS: 'false' }
 
 beforeAll(() => {
@@ -54,7 +54,7 @@ function appDir(name: string): string {
   const dir = join(tools, name)
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(join(dir, 'node_modules'), { recursive: true })
-  symlinkSync(join(root, 'packages', 'cli'), join(dir, 'node_modules', 'fyrqo'), 'dir')
+  symlinkSync(join(root, 'packages', 'fyrqo'), join(dir, 'node_modules', 'fyrqo'), 'dir')
   return dir
 }
 
@@ -64,7 +64,7 @@ test('wrangler types under Bun: every binding kind, as recorded; cloudflare.d.ts
   const logs: string[] = []
   await cloudflareAdapter().types({ root: app, log: (m) => logs.push(m) })
   expect(logs).toEqual([])
-  // Wrangler's Env, as the unit snapshot (packages/adapters/cloudflare/test) records it.
+  // Wrangler's Env, as the unit snapshot (packages/fyrqo/test/adapters/cloudflare) records it.
   const fresh = readFileSync(join(app, '.fyrqo', 'cloudflare', 'env.d.ts'), 'utf8')
   const recorded = readFileSync(join(fixtures, 'all-bindings.env.d.ts'), 'utf8')
   expect(envBody(fresh)).toBe(envBody(recorded) as string)
@@ -203,7 +203,7 @@ test('fyrqo dev: ctx.platform.env.KV is a local binding, across rebuilds and con
   writeFileSync(join(app, 'package.json'), '{"type":"module","private":true}')
   writeFileSync(
     join(app, 'fyrqo.config.ts'),
-    `import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+    `import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
 import { defineConfig } from 'fyrqo/config'
 
 // platform.env is not portable to the Rust runtime yet (RFC 0003 step 12).
@@ -232,7 +232,7 @@ export async function GET({ platform }: RequestContext): Promise<Response> {
   writeFileSync(endpoint, source)
   const port = 4995
   dev = Bun.spawn(
-    ['bun', join(root, 'packages', 'cli', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
+    ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
     { cwd: app, env: { ...process.env, ...quiet }, stdout: 'ignore', stderr: 'ignore' },
   )
   const count = async (): Promise<{ n: number; greeting: string }> => {
@@ -289,7 +289,7 @@ test('fyrqo dev with src/worker.ts: a Durable Object, a queue consumer and a cro
   writeFileSync(join(app, 'package.json'), '{"type":"module","private":true}')
   writeFileSync(
     join(app, 'fyrqo.config.ts'),
-    `import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+    `import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
 import { defineConfig } from 'fyrqo/config'
 
 export default defineConfig({
@@ -358,7 +358,7 @@ export async function POST({ platform }: RequestContext): Promise<Response> {
   const port = 4996
   const logs: string[] = []
   dev = Bun.spawn(
-    ['bun', join(root, 'packages', 'cli', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
+    ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
     { cwd: app, env: { ...process.env, ...quiet }, stdout: 'pipe', stderr: 'pipe' },
   )
   for (const stream of [dev.stdout, dev.stderr])

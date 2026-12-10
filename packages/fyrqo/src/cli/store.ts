@@ -1,1 +1,1 @@
-export * from '@fyrqo/store'
+export * from '#store'

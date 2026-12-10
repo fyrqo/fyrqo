@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
-import { compressor, negotiate, streamCompress } from '../src/compress.ts'
+import { compressor, negotiate, streamCompress } from '../../src/serve/compress.ts'
 
 const big = 'hello fyrqo '.repeat(200)
 const req = (accept: string, path = '/page', method = 'GET'): Request =>

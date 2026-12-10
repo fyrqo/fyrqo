@@ -1,9 +1,14 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { RouteDef } from '../src/index.ts'
-import { buildPath, compilePattern, createMatcher, createPrefixMatcher } from '../src/index.ts'
-import { importPath, scanRoutes } from '../src/scan.ts'
+import type { RouteDef } from '../../src/router/index.ts'
+import {
+  buildPath,
+  compilePattern,
+  createMatcher,
+  createPrefixMatcher,
+} from '../../src/router/index.ts'
+import { importPath, scanRoutes } from '../../src/router/scan.ts'
 
 const def = (pattern: string): RouteDef => ({ id: pattern, pattern, layouts: [] })
 

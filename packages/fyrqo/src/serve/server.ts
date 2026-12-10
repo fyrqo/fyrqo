@@ -1,11 +1,11 @@
-import { readEnv, resolveEnv, type Stage } from '@fyrqo/config'
+import { readEnv, resolveEnv, type Stage } from '#config'
 import {
   ASSETS_PREFIX,
   BODY_LIMIT,
   ENV_STAGE,
   HEALTH_PATH,
   REQUEST_ID_HEADER,
-} from '@fyrqo/config/defaults'
+} from '#config/defaults'
 import { type Compressor, compressor } from './compress.ts'
 import { type Files, nodeFiles } from './files.ts'
 import { clientAddress, readForwarded } from './proxy.ts'

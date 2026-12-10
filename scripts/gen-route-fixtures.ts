@@ -5,13 +5,13 @@
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { href, searchString } from '../packages/router/src/href.ts'
+import { href, searchString } from '../packages/fyrqo/src/router/href.ts'
 import {
   buildPath,
   createMatcher,
   createPrefixMatcher,
   fileFor,
-} from '../packages/router/src/match.ts'
+} from '../packages/fyrqo/src/router/match.ts'
 
 export const patterns = [
   '/',

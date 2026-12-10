@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { resolveImages } from '../src/config.ts'
-import { describeImage, sourceWidths } from '../src/images/index.ts'
-import { probe } from '../src/images/probe.ts'
+import { resolveImages } from '../../src/cli/config.ts'
+import { describeImage, sourceWidths } from '../../src/cli/images/index.ts'
+import { probe } from '../../src/cli/images/probe.ts'
 
 const dir = join(import.meta.dir, 'fixtures', 'images')
 const bytes = (f: string): Uint8Array => readFileSync(join(dir, f))

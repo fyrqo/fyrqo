@@ -3,7 +3,7 @@
  * `@fyrqo/i18n/resolve`, which the generated server entry passes in (`App.i18n`): apps without
  * `i18n` bundle none of it, and their pages are byte for byte what they were.
  */
-import type * as Spec from '@fyrqo/spec'
+import type * as Spec from '#spec'
 import { escapeHtml } from './runtime.ts'
 
 /** What `@fyrqo/i18n/resolve` gives the handler (passed in by the generated server entry). */

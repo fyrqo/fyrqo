@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { parseArgs, withDeployArgs } from '../src/args.ts'
-import { clientAddress, readForwarded } from '../src/proxy.ts'
+import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
+import { clientAddress, readForwarded } from '../../src/serve/proxy.ts'
 
 describe('Forwarded (RFC 7239) and X-Forwarded-*', () => {
   test('parses Forwarded with quotes, ports and IPv6', () => {

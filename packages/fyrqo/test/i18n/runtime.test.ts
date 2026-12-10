@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { runInScope } from '@fyrqo/core'
-import { I18N_KEY, m, plural, select, t } from '../src/index.ts'
+import { runInScope } from '#core'
+import { I18N_KEY, m, plural, select, t } from '../../src/i18n/index.ts'
 
 const scope = (locale: string, catalog: (string | string[] | null)[]) => ({
   data: new Map<unknown, unknown>([[I18N_KEY, { locale, catalog, protocol: 'https:' }]]),

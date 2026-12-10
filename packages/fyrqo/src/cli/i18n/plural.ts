@@ -3,7 +3,7 @@
  * `Plural-Forms` expression for them, which both runtimes evaluate (Rust has no `Intl`).
  * The expression is derived from `Intl` (see `pluralRule`).
  */
-import { pluralCategories } from '@fyrqo/i18n/message'
+import { pluralCategories } from '#i18n/message'
 
 type Token = string | number
 

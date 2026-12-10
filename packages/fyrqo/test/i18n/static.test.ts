@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import type { I18nOptions } from '@fyrqo/spec'
-import { prefixRootPage, sitemap, staticPages } from '../src/static.ts'
+import type { I18nOptions } from '#spec'
+import { prefixRootPage, sitemap, staticPages } from '../../src/i18n/static.ts'
 
 const plural = { categories: ['one', 'other'], expr: 'n == 1 ? 0 : 1' }
 

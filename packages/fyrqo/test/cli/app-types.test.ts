@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ASSETS_DTS, writeAppTypes } from '../src/app-types.ts'
+import { ASSETS_DTS, writeAppTypes } from '../../src/cli/app-types.ts'
 
 describe('writeAppTypes', () => {
   test('declares CSS imports in .fyrqo/types, and leaves an unchanged file alone', () => {

@@ -2,13 +2,17 @@ import './setup.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { compile } from '@fyrqo/compiler'
-import { ErrorBoundary, signal } from '@fyrqo/core'
-import { insert, render } from '../src/index.ts'
+import { compile } from '#compiler'
+import { ErrorBoundary, signal } from '#core'
+import { insert, render } from '../../src/dom/index.ts'
 
 let seq = 0
 async function load(source: string): Promise<Record<string, unknown>> {
-  const { code } = compile(source, 'test.tsx', { mode: 'dom' })
+  const { code } = compile(source, 'test.tsx', {
+    mode: 'dom',
+    domRuntime: '#dom',
+    ssrRuntime: '#server/runtime',
+  })
   const file = join(import.meta.dir, '.compiled-errors', `m${seq++}-${Bun.hash(code)}.ts`)
   await Bun.write(file, code)
   return import(file)
@@ -18,7 +22,7 @@ afterAll(() => rmSync(join(import.meta.dir, '.compiled-errors'), { recursive: tr
 describe('ErrorBoundary in the browser', () => {
   test('shows the fallback from compiled TSX', async () => {
     const m = await load(`
-      import { ErrorBoundary } from '@fyrqo/core'
+      import { ErrorBoundary } from 'fyrqo'
       function Bad(): JSX.Element { throw new Error('boom') }
       export function App() {
         return <div><ErrorBoundary fallback={(e) => <p>{(e as Error).message}</p>}><Bad /></ErrorBoundary></div>

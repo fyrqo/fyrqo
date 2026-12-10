@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { compileRustApp, emitModule, PortableError, scanModule } from '../src/rust/index.ts'
+import {
+  compileRustApp,
+  emitModule,
+  PortableError,
+  scanModule,
+} from '../../src/compiler/rust/index.ts'
 
 const emit = (source: string, file = '/app/src/routes/+page.tsx'): string => {
   const scan = scanModule(file, 'src/routes/+page.tsx', source)
@@ -238,7 +243,7 @@ test('compiles realtime channels: handlers get `conn`, the contract is skipped',
 })
 
 test('module kinds are the same for Windows paths', async () => {
-  const { moduleKind } = await import('../src/rust/module.ts')
+  const { moduleKind } = await import('../../src/compiler/rust/module.ts')
   for (const [posix, kind] of [
     ['/a/src/hooks.ts', 'hooks'],
     ['/a/src/channels/chat.ts', 'channel'],

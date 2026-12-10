@@ -1,13 +1,13 @@
 /**
- * Locale resolution (RFC 0007 §5), specified once: `packages/spec/fixtures/i18n-resolve.json`
+ * Locale resolution (RFC 0007 §5), specified once: `packages/fyrqo/spec/fixtures/i18n-resolve.json`
  * holds the test vectors both runtimes are checked against (`fyrqo::i18n::resolve` in Rust).
  *
  * A URL that names a locale always wins. Detection (cookie, then `Accept-Language`, in `detect`
  * order) only chooses where `/` sends someone, or the language on `query` / `none` routing.
  * Crawlers (a known bot, or no `Accept-Language`) are never redirected by header.
  */
-import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '@fyrqo/config/defaults'
-import type { I18nCookie, I18nRouting } from '@fyrqo/spec'
+import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '#config/defaults'
+import type { I18nCookie, I18nRouting } from '#spec'
 import { type LinkOptions, splitPrefix } from './link.ts'
 
 export type { LinkOptions } from './link.ts'

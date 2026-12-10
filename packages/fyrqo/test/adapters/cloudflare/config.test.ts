@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLOUDFLARE_COMPATIBILITY_DATE, CLOUDFLARE_ROUTE_RULES_MAX } from '@fyrqo/config/defaults'
+import { CLOUDFLARE_COMPATIBILITY_DATE, CLOUDFLARE_ROUTE_RULES_MAX } from '#config/defaults'
 import {
   addChannelsObject,
   deployRedirect,
@@ -16,7 +16,7 @@ import {
   WranglerConfigError,
   workerFirstPatterns,
   workerName,
-} from '../src/config.ts'
+} from '../../../src/adapters/cloudflare/config.ts'
 
 const workers: OwnedConfig = {
   target: 'workers',

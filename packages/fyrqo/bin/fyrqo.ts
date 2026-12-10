@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { run } from '../src/cli.ts'
+import { run } from '../src/cli/cli.ts'
 
 try {
   await run(process.argv.slice(2))

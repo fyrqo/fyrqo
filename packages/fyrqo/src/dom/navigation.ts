@@ -6,7 +6,7 @@
  *   - `document` (default): `navigate()` falls back to normal page loads, and `historyLayer()`
  *     still makes the back button close overlays.
  */
-import { getOwner, onCleanup, type ReadonlySignal, Signal } from '@fyrqo/core'
+import { getOwner, onCleanup, type ReadonlySignal, Signal } from '#core'
 
 export type NavigationState = 'idle' | 'loading' | 'submitting'
 

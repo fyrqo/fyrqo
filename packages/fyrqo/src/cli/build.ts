@@ -9,22 +9,22 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
-import { renderApiDocs } from '@fyrqo/api-docs'
-import { fyrqoPlugin } from '@fyrqo/compiler'
+import type { BunPlugin } from 'bun'
+import { renderApiDocs } from '#api-docs'
+import { fyrqoPlugin } from '#compiler'
 import {
   ASSETS_PREFIX,
   PREFERENCES_GUARD_TIMEOUT,
   PREFERENCES_STORAGE_KEY,
   TYPES_DIR,
   WORKER_ENTRY,
-} from '@fyrqo/config/defaults'
-import type { HeaderRule } from '@fyrqo/config/headers'
-import { apiDts, openapiDocument, operationSchemas } from '@fyrqo/openapi'
-import { type Contract, type ContractSchemas, contractSchemas } from '@fyrqo/realtime'
-import type { RouteDef } from '@fyrqo/router'
-import { type BoundaryFile, importPath, scanRoutes } from '@fyrqo/router/scan'
-import type { Builtin, ClientManifest } from '@fyrqo/server'
-import type { BunPlugin } from 'bun'
+} from '#config/defaults'
+import type { HeaderRule } from '#config/headers'
+import { apiDts, openapiDocument, operationSchemas } from '#openapi'
+import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
+import type { RouteDef } from '#router'
+import { type BoundaryFile, importPath, scanRoutes } from '#router/scan'
+import type { Builtin, ClientManifest } from '#server'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import type { ResolvedConfig } from './config.ts'
 import {
@@ -57,6 +57,7 @@ import {
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
 import { mergeHead, writePwa } from './pwa.ts'
+import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { assertSources } from './sources.ts'
 
@@ -111,13 +112,13 @@ const ASSET_DIR = ASSETS_PREFIX.slice(1, -1)
 
 const here = import.meta.dir
 
-/** Resolves `@fyrqo/*` imports (including compiler-emitted ones) from this package. */
+/** Resolves `fyrqo/*` and `@fyrqo/*` imports (including compiler-emitted ones) from this package. */
 export function frameworkResolver(): BunPlugin {
   return {
     name: 'fyrqo:resolve',
     setup(build) {
       build.onResolve({ filter: /^(@fyrqo\/[\w-]+|fyrqo)(\/.*)?$/ }, (args) => ({
-        path: Bun.resolveSync(args.path, here),
+        path: Bun.resolveSync(areaSpecifier(args.path), here),
       }))
     },
   }
@@ -530,7 +531,7 @@ export async function build(
 
   // 3. Island loader, inlined into pages that use islands.
   const loaderBuild = await Bun.build({
-    entrypoints: [Bun.resolveSync('@fyrqo/dom/loader', here)],
+    entrypoints: [Bun.resolveSync('#dom/loader', here)],
     target: 'browser',
     format: 'esm',
     minify: true,

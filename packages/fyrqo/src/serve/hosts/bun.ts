@@ -1,4 +1,4 @@
-import { KEEP_ALIVE_TIMEOUT } from '@fyrqo/config/defaults'
+import { KEEP_ALIVE_TIMEOUT } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
 import type { Files } from '../files.ts'
 import { createServer } from '../server.ts'

@@ -1,5 +1,5 @@
-import type { Env } from '@fyrqo/config'
-import type * as Spec from '@fyrqo/spec'
+import type { Env } from '#config'
+import type * as Spec from '#spec'
 
 /** A WinterTC (Ecma-429) fetch handler: what Cloudflare, Deno and Bun call, and what Fyrqo apps export. */
 export interface FetchApp {
@@ -41,7 +41,7 @@ export interface Platform {
 
 // The JSON shapes (`serve.json`, read by fyrqo-server too) come from `@fyrqo/spec`. Only what
 // can't be JSON is added here: a `RegExp` for compressible types, a log writer, any env value.
-export type { LimitOptions, StaticOptions } from '@fyrqo/spec'
+export type { LimitOptions, StaticOptions } from '#spec'
 
 export interface CompressionOptions extends Omit<Spec.CompressionOptions, 'types'> {
   /** Media type pattern worth compressing (a RegExp, or its source as a string). */

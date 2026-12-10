@@ -1,9 +1,9 @@
 import 'fake-indexeddb/auto'
-import '../../dom/test/setup.ts'
+import '../dom/setup.ts'
 
 import { describe, expect, test } from 'bun:test'
-import { computed, runInScope, signal } from '@fyrqo/core'
-import type { StoreOptions } from '../src/index.ts'
+import { computed, runInScope, signal } from '#core'
+import type { StoreOptions } from '../../src/store/index.ts'
 import {
   defineStore,
   indexedDBStorage,
@@ -13,7 +13,7 @@ import {
   searchParam,
   useStore,
   webStorage,
-} from '../src/index.ts'
+} from '../../src/store/index.ts'
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
 let n = 0

@@ -1,4 +1,4 @@
-import { readEnv } from '@fyrqo/config'
+import { readEnv } from '#config'
 import {
   CACHE_PAGE,
   CHANNEL_PREFIX,
@@ -15,12 +15,12 @@ import {
   REDIRECT_STATUS,
   RENDER_TIMEOUT,
   SPECULATION_EAGERNESS,
-} from '@fyrqo/config/defaults'
-import { applyHeaderRules, inlineScripts, securityRule } from '@fyrqo/config/headers'
-import { type JSX, Suspense } from '@fyrqo/core'
-import { createData } from '@fyrqo/data'
-import { channelsNamespace, forwardChannel } from '@fyrqo/realtime/cloudflare'
-import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '@fyrqo/realtime/server'
+} from '#config/defaults'
+import { applyHeaderRules, inlineScripts, securityRule } from '#config/headers'
+import { type JSX, Suspense } from '#core'
+import { createData } from '#data'
+import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
+import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
 import type {
   Boundary,
   EndpointModule,
@@ -35,10 +35,10 @@ import type {
   Platform,
   RequestContext,
   RouteDef,
-} from '@fyrqo/router'
-import { createMatcher, createPrefixMatcher } from '@fyrqo/router'
-import type * as Spec from '@fyrqo/spec'
-import type { ClientManifest, ClientNavigation } from '@fyrqo/spec'
+} from '#router'
+import { createMatcher, createPrefixMatcher } from '#router'
+import type * as Spec from '#spec'
+import type { ClientManifest, ClientNavigation } from '#spec'
 import {
   type CacheEntry,
   type CacheStore,
@@ -74,7 +74,7 @@ import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
 // the Rust types). Only what can't be JSON (the ISR cache store) is added here.
-export type { Builtin, ClientManifest, ClientNavigation } from '@fyrqo/spec'
+export type { Builtin, ClientManifest, ClientNavigation } from '#spec'
 
 export interface AppOptions extends Spec.AppOptions {
   /** Where pages with `revalidate` are cached. Default: in memory (`isr.maxEntries` pages per instance). TS runtime only. */

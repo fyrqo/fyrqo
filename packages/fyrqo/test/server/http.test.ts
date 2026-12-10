@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import type { RouteDef } from '@fyrqo/router'
-import { etag } from '../src/handler.ts'
-import type { Handle } from '../src/index.ts'
-import { createHandler, error, json, redirect } from '../src/index.ts'
-import { SSRNode } from '../src/runtime.ts'
+import type { RouteDef } from '#router'
+import { etag } from '../../src/server/handler.ts'
+import type { Handle } from '../../src/server/index.ts'
+import { createHandler, error, json, redirect } from '../../src/server/index.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
 
 const manifest = { islands: {}, loader: '' }
 const html = { accept: 'text/html' }

@@ -6,8 +6,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
-import { CLOUDFLARE_CONFIG_FILES } from '@fyrqo/config/defaults'
-import depsMap from '@fyrqo/config/deps-map.json' with { type: 'json' }
+import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults'
+import depsMap from '#config/deps-map.json' with { type: 'json' }
 import type { ResolvedConfig } from './config.ts'
 
 export interface DepEquivalent {
@@ -123,7 +123,7 @@ export function setupCloudflare(root: string): string[] {
   if (config && !/\badapter\s*:/.test(config) && config.includes('defineConfig({')) {
     writeFileSync(
       file,
-      `import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'\n${config.replace(
+      `import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'\n${config.replace(
         'defineConfig({',
         'defineConfig({\n  adapter: cloudflareAdapter(),',
       )}`,
@@ -131,15 +131,13 @@ export function setupCloudflare(root: string): string[] {
     notes.push('fyrqo.config.ts: adapter: cloudflareAdapter()')
   } else
     notes.push(
-      "fyrqo.config.ts: set adapter: cloudflareAdapter() (import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare')",
+      "fyrqo.config.ts: set adapter: cloudflareAdapter() (import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare')",
     )
   return notes
 }
 
-async function addCloudflare(root: string, version: string): Promise<void> {
-  // The adapter is released with the CLI; wrangler and the types are its optional peers.
-  const range = version === '0.0.0' ? '' : `@^${version}`
-  await run(['bun', 'add', `@fyrqo/adapter-cloudflare${range}`], root)
+async function addCloudflare(root: string): Promise<void> {
+  // The adapter is part of fyrqo (`fyrqo/adapters/cloudflare`); wrangler and the types are its optional peers.
   await run(['bun', 'add', '-d', 'wrangler@^4', '@cloudflare/workers-types@^5'], root)
   for (const note of setupCloudflare(root)) console.log(`  ${note}`)
   console.log(`
@@ -157,11 +155,11 @@ async function run(cmd: string[], cwd: string): Promise<void> {
 export async function add(
   config: ResolvedConfig,
   names: string[],
-  options: { dev: boolean; cargo: string; fyrqoDep: string; version: string },
+  options: { dev: boolean; cargo: string; fyrqoDep: string },
 ): Promise<void> {
   if (names.length === 0)
     throw new Error('Usage: fyrqo add <npm-package | crate:name[@version] | cloudflare>...')
-  if (names.includes('cloudflare')) await addCloudflare(config.root, options.version)
+  if (names.includes('cloudflare')) await addCloudflare(config.root)
   const crates = names.filter((n) => n.startsWith('crate:')).map((n) => n.slice('crate:'.length))
   const npm = names.filter((n) => !n.startsWith('crate:') && n !== 'cloudflare')
   if (crates.length > 0) {

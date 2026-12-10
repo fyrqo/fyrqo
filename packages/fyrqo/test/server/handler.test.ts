@@ -1,19 +1,24 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { compile } from '@fyrqo/compiler'
-import type { JSX } from '@fyrqo/core'
-import type { LayoutModule, PageModule } from '@fyrqo/router'
-import type { App } from '../src/index.ts'
-import { createHandler, error, json, redirect } from '../src/index.ts'
-import { c, esc, raw, SSRNode, ssrAttr, ssrSpread } from '../src/runtime.ts'
+import { compile } from '#compiler'
+import type { JSX } from '#core'
+import type { LayoutModule, PageModule } from '#router'
+import type { App } from '../../src/server/index.ts'
+import { createHandler, error, json, redirect } from '../../src/server/index.ts'
+import { c, esc, raw, SSRNode, ssrAttr, ssrSpread } from '../../src/server/runtime.ts'
 
 let seq = 0
 const out = join(import.meta.dir, '.compiled')
 afterAll(() => rmSync(out, { recursive: true, force: true }))
 
 async function load<T>(source: string, id = 'src/test.tsx'): Promise<T> {
-  const { code } = compile(source, 'test.tsx', { mode: 'ssr', id })
+  const { code } = compile(source, 'test.tsx', {
+    mode: 'ssr',
+    id,
+    domRuntime: '#dom',
+    ssrRuntime: '#server/runtime',
+  })
   const file = join(out, `m${seq++}.ts`)
   await Bun.write(file, code)
   return import(file) as Promise<T>
@@ -78,7 +83,7 @@ describe('handler', () => {
 
   test('wraps islands and injects the loader only when used', async () => {
     const counter = await load<{ Counter: (p: { start: number }) => JSX.Element }>(
-      `import { signal } from '@fyrqo/core'
+      `import { signal } from 'fyrqo'
        export function Counter(props: { start: number }) {
          const n = signal(props.start)
          return <button onClick={() => n.value++}>{n.value}</button>
@@ -102,7 +107,7 @@ describe('handler', () => {
 
   test('a page that is an island comes to life at load', async () => {
     const mod = await load<{ default: (p: { data: { n: number } }) => JSX.Element }>(
-      `import { signal } from '@fyrqo/core'
+      `import { signal } from 'fyrqo'
        export default function Page(props: { data: { n: number } }) {
          const n = signal(props.data.n)
          return <button onClick={() => n.value++}>{n.value}</button>

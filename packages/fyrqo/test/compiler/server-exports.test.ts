@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { parseSync } from 'oxc-parser'
-import { compile } from '../src/index.ts'
-import { stripServerExports } from '../src/server-exports.ts'
+import { compile } from '../../src/compiler/index.ts'
+import { stripServerExports } from '../../src/compiler/server-exports.ts'
 
 const strip = (code: string): string =>
   stripServerExports(code, parseSync('x.tsx', code, { lang: 'tsx' }).program)

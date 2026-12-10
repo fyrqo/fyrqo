@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import type { PageModule } from '@fyrqo/router'
-import { createHandler } from '../src/index.ts'
+import type { PageModule } from '#router'
+import { createHandler } from '../../src/server/index.ts'
 
 const page: PageModule = { default: () => 'hello' as never }
 const get = (path: string): Request =>

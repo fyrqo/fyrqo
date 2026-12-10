@@ -28,7 +28,7 @@ export function bunAdapter(options: BunAdapterOptions = {}): {
       await Bun.write(
         entry,
         `import { handler, serveOptions } from ${JSON.stringify(ctx.serverEntry)}
-import { serveBun } from ${JSON.stringify(Bun.resolveSync('@fyrqo/serve/bun', import.meta.dir))}
+import { serveBun } from ${JSON.stringify(Bun.resolveSync('#serve/bun', import.meta.dir))}
 const server = serveBun(
   handler,
   { ...serveOptions, static: { ...serveOptions.static, dir: import.meta.dir + '/client' } },

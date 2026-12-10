@@ -11,7 +11,7 @@ import {
   KEEP_ALIVE_TIMEOUT,
   REALTIME_MAX_MESSAGE_BYTES,
   REQUEST_TIMEOUT,
-} from '@fyrqo/config/defaults'
+} from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
 import { createServer, type FyrqoServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'

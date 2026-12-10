@@ -10,9 +10,10 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH } from '@fyrqo/config/defaults'
-import { fileFor } from '@fyrqo/router'
+import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH } from '#config/defaults'
+import { fileFor } from '#router'
 import { loadResvg } from './icons.ts'
+import { areaSpecifier } from './resolve.ts'
 
 /** What a card is drawn from: the page's own head, plus the site. */
 export interface OgCard {
@@ -246,7 +247,7 @@ async function appTemplate(
   cacheDir: string,
 ): Promise<{ render: Template; source: string } | undefined> {
   if (!existsSync(file)) return undefined
-  const { fyrqoPlugin } = await import('@fyrqo/compiler')
+  const { fyrqoPlugin } = await import('#compiler')
   const out = join(cacheDir, 'template')
   rmSync(out, { recursive: true, force: true })
   const built = await Bun.build({
@@ -261,7 +262,7 @@ async function appTemplate(
         name: 'fyrqo:og-runtime',
         setup(b) {
           b.onResolve({ filter: /^@fyrqo\/(server|core)(\/.*)?$/ }, (args) => ({
-            path: Bun.resolveSync(args.path, import.meta.dir),
+            path: Bun.resolveSync(areaSpecifier(args.path), import.meta.dir),
           }))
         },
       },

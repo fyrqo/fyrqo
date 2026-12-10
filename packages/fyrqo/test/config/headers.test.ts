@@ -7,7 +7,7 @@ import {
   pathMatches,
   scriptHash,
   securityRule,
-} from '../src/headers.ts'
+} from '../../src/config/headers.ts'
 
 describe('header rules', () => {
   test('a path matches exactly, or by prefix with *', () => {

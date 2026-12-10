@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { renderApiDocs } from '../src/index.ts'
+import { renderApiDocs } from '../../src/api-docs/index.ts'
 
 const doc = {
   openapi: '3.2.1',

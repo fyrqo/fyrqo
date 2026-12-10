@@ -2,9 +2,9 @@ import './setup.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { compile } from '@fyrqo/compiler'
-import { type RenderContext, renderToString, c as ssrCall } from '@fyrqo/server/runtime'
-import { hydrate, render } from '../src/index.ts'
+import { compile } from '#compiler'
+import { type RenderContext, renderToString, c as ssrCall } from '#server/runtime'
+import { hydrate, render } from '../../src/dom/index.ts'
 
 /*
  * Hydration against the real server output: each source is compiled for the server (ssr) and the
@@ -18,7 +18,12 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 type Component = (props: Record<string, unknown>) => unknown
 
 async function load(source: string, mode: 'ssr' | 'dom'): Promise<Record<string, Component>> {
-  const { code } = compile(source, 'island.tsx', { mode, id: 'src/island.tsx' })
+  const { code } = compile(source, 'island.tsx', {
+    mode,
+    id: 'src/island.tsx',
+    domRuntime: '#dom',
+    ssrRuntime: '#server/runtime',
+  })
   const file = join(dir, `h${seq++}-${mode}-${Bun.hash(code)}.ts`)
   await Bun.write(file, code)
   return import(file)
@@ -83,7 +88,7 @@ const click = (el: Element | null): void => {
   el?.dispatchEvent(new Event('click', { bubbles: true }))
 }
 
-const COUNTER = `import { computed, signal } from '@fyrqo/core'
+const COUNTER = `import { computed, signal } from 'fyrqo'
 export function Counter(props: { start: number }) {
   const count = signal(props.start)
   const double = computed(() => count.value * 2)
@@ -126,7 +131,7 @@ describe('hydrate', () => {
   })
 
   test('nested components, fragments, adjacent texts, refs and non-delegated events', async () => {
-    const source = `import { signal } from '@fyrqo/core'
+    const source = `import { signal } from 'fyrqo'
 function Badge(props: { label: string; n: number }) {
   return <><b>{props.label}</b> {props.n}{props.n}!</>
 }
@@ -169,7 +174,7 @@ export function Card(props: { title: string }) {
   })
 
   test('For, Show and Suspense claim their nodes, and keep updating them', async () => {
-    const source = `import { For, Show, signal, Suspense } from '@fyrqo/core'
+    const source = `import { For, Show, signal, Suspense } from 'fyrqo'
 export function List(props: { items: string[] }) {
   const items = signal(props.items)
   const open = signal(true)
@@ -209,7 +214,7 @@ export function List(props: { items: string[] }) {
   })
 
   test('a list rendered with map claims its items and their bindings', async () => {
-    const source = `import { signal } from '@fyrqo/core'
+    const source = `import { signal } from 'fyrqo'
 export function Todos(props: { todos: string[] }) {
   const done = signal<string[]>([])
   return (
@@ -264,7 +269,7 @@ export function Todos(props: { todos: string[] }) {
   })
 
   test('extra or missing server nodes in a region are mismatches too', async () => {
-    const source = `import { signal } from '@fyrqo/core'
+    const source = `import { signal } from 'fyrqo'
 export function Tags(props: { tags: string[] }) {
   const tags = signal(props.tags)
   return <p onClick={() => (tags.value = [])}>{tags.value.map((t) => <em>{t}</em>)}</p>
@@ -286,7 +291,7 @@ export function Tags(props: { tags: string[] }) {
   })
 
   test('a mismatch caught by an ErrorBoundary still falls back', async () => {
-    const source = `import { ErrorBoundary } from '@fyrqo/core'
+    const source = `import { ErrorBoundary } from 'fyrqo'
 export function Safe() {
   'use island'
   return <div><ErrorBoundary fallback={<b>oops</b>}><p><i>x</i></p></ErrorBoundary></div>

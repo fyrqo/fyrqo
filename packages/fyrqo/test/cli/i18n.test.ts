@@ -2,8 +2,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type I18nConfig, type ResolvedConfig, resolveI18n } from '../src/config.ts'
-import { coverage, i18nCommand } from '../src/i18n/command.ts'
+import { type I18nConfig, type ResolvedConfig, resolveI18n } from '../../src/cli/config.ts'
+import { coverage, i18nCommand } from '../../src/cli/i18n/command.ts'
 import {
   appI18nOptions,
   compileCatalogs,
@@ -18,8 +18,8 @@ import {
   staticLocaleScript,
   syncCatalogs,
   writeIslandChunks,
-} from '../src/i18n/index.ts'
-import type { PoFile } from '../src/i18n/po.ts'
+} from '../../src/cli/i18n/index.ts'
+import type { PoFile } from '../../src/cli/i18n/po.ts'
 
 const dirs: string[] = []
 afterAll(() => {

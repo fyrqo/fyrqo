@@ -1,6 +1,6 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { basename, join, relative } from 'node:path'
-import { RUST_DOCKER_IMAGE, SERVER_PORT } from '@fyrqo/config/defaults'
+import { RUST_DOCKER_IMAGE, SERVER_PORT } from '#config/defaults'
 
 export interface RustAdapterOptions {
   /** Write `Dockerfile` next to the build output. `false` to skip. Default: on. */

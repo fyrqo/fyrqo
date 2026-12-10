@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { bytes, date, number, plural, toTime } from '../src/index.ts'
+import { bytes, date, number, plural, toTime } from '../../src/fmt/index.ts'
 
 test('number groups thousands', () => {
   expect(number(1234567.891)).toBe('1,234,567.891')

@@ -15,9 +15,9 @@ import {
   utimesSync,
 } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
-import { IMAGE_MAX_PIXELS, IMAGE_PREFIX } from '@fyrqo/config/defaults'
-import type { ImageOptions, ImageSource } from '@fyrqo/spec'
 import type { BunPlugin } from 'bun'
+import { IMAGE_MAX_PIXELS, IMAGE_PREFIX } from '#config/defaults'
+import type { ImageOptions, ImageSource } from '#spec'
 import { type Codec, type DecodeFormat, type EncodeFormat, jsquash } from './codecs.ts'
 import { EncoderPool, type EncodeTask } from './pool.ts'
 import { probe } from './probe.ts'

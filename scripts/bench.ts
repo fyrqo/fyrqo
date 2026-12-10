@@ -22,7 +22,7 @@ const dir = resolve(
 )
 const seconds = flag('seconds', 5)
 const connections = flag('connections', 16)
-const cli = resolve(import.meta.dir, '../packages/cli/bin/fyrqo.ts')
+const cli = resolve(import.meta.dir, '../packages/fyrqo/bin/fyrqo.ts')
 const dist = join(dir, 'dist')
 
 if (!args.includes('--no-build')) {
@@ -36,14 +36,14 @@ if (!args.includes('--no-build')) {
 
 // The TS server reaches `rust:` crates through the Node-API addon, like in dev.
 const env: Record<string, string> = { ...(process.env as Record<string, string>), FYRQO_DIST: dist }
-const { loadConfig } = await import('../packages/cli/src/config.ts')
-const { findCrates } = await import('../packages/cli/src/crates.ts')
+const { loadConfig } = await import('../packages/fyrqo/src/cli/config.ts')
+const { findCrates } = await import('../packages/fyrqo/src/cli/crates.ts')
 const config = await loadConfig(dir, 'production', { runtime: 'rust' })
 const crates = findCrates(dir, config.backend.crate)
 if (crates.some((c) => c.exports.length > 0)) {
   const addon = join(dir, '.fyrqo', 'bench', 'fyrqo-addon.node')
   if (!existsSync(addon)) {
-    const { buildAddon } = await import('../packages/cli/src/rust.ts')
+    const { buildAddon } = await import('../packages/fyrqo/src/cli/rust.ts')
     await buildAddon(config, crates, addon, { release: true })
   }
   env.FYRQO_ADDON = addon
@@ -52,7 +52,7 @@ if (crates.some((c) => c.exports.length > 0)) {
 const TS_SERVER = `
 const [dist, port] = process.argv.slice(-2)
 const { handler } = await import(dist + '/server/entry.js')
-const { serve } = await import(${JSON.stringify(resolve(import.meta.dir, '../packages/serve/src/index.ts'))})
+const { serve } = await import(${JSON.stringify(resolve(import.meta.dir, '../packages/fyrqo/src/serve/index.ts'))})
 await serve(handler, { port: Number(port), host: '127.0.0.1', static: { dir: dist + '/client' }, compression: false })
 `
 

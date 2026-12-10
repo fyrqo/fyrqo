@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { RouteDef } from '@fyrqo/router'
-import { createHandler, json } from '../src/index.ts'
-import { SSRNode } from '../src/runtime.ts'
+import type { RouteDef } from '#router'
+import { createHandler, json } from '../../src/server/index.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
 
 const manifest = { islands: {}, loader: '' }
 const routes: RouteDef[] = [

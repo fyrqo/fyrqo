@@ -1,9 +1,9 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { type HeadersContext, writeHeaders } from '@fyrqo/adapter-utils'
-import { prefixRootPage, sitemap, staticPages } from '@fyrqo/i18n/static'
-import type { RouteDef } from '@fyrqo/router'
-import { buildPath, fileFor } from '@fyrqo/router'
+import { type HeadersContext, writeHeaders } from '#adapters/utils'
+import { prefixRootPage, sitemap, staticPages } from '#i18n/static'
+import type { RouteDef } from '#router'
+import { buildPath, fileFor } from '#router'
 
 export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */

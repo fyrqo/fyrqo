@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import type { LoadingModule, PageModule, RouteDef } from '@fyrqo/router'
-import { createHandler } from '../src/index.ts'
-import { island, SSRNode } from '../src/runtime.ts'
+import type { LoadingModule, PageModule, RouteDef } from '#router'
+import { createHandler } from '../../src/server/index.ts'
+import { island, SSRNode } from '../../src/server/runtime.ts'
 
 const get = (path: string): Request =>
   new Request(`http://localhost${path}`, { headers: { accept: 'text/html' } })

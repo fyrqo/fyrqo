@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { dockerfile, rustAdapter } from '../src/index.ts'
+import { dockerfile, rustAdapter } from '../../../src/adapters/rust/index.ts'
 
 test('declares the rust runtime', () => {
   expect(rustAdapter().runtimes).toEqual(['rust'])

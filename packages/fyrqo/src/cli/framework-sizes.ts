@@ -1,12 +1,12 @@
 /**
  * Fyrqo's own client bundles, measured as shipped (minified, brotli), with their budgets.
  * One measurement for everyone: the repo's size check (CI fails over budget) and the website's
- * numbers both call this, resolving the packages by name, so it works from the repo and from npm.
+ * numbers both call this, resolving the areas by name (`#core`), so it works from the repo and from npm.
  *
- *   runtime:     everything @fyrqo/core + @fyrqo/dom export (re-exported, so nothing is shaken)
+ *   runtime:     everything #core + #dom export (re-exported, so nothing is shaken)
  *   loader:      the island loader inlined into pages that have islands
  *   store:       defineStore/useStore with persistence + sync, on top of the runtime (core excluded)
- *   store-full:  every @fyrqo/store export (drivers, persisted, searchParam, resource)
+ *   store-full:  every #store export (drivers, persisted, searchParam, resource)
  *   router:      the opt-in client router (navigation: 'client'); core excluded
  *   stream-swap: the inline script streamed pages start with
  *   image:       `<Image>` in an island (fyrqo/image), compiled for the browser; core and dom excluded
@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
-import { fyrqoPlugin } from '@fyrqo/compiler'
+import { fyrqoPlugin } from '#compiler'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
@@ -114,43 +114,34 @@ export async function measureSizes(): Promise<Size[]> {
   }
   const q = (specifier: string) => JSON.stringify(at(specifier))
   try {
-    const { SWAP_SCRIPT } = await import('@fyrqo/server/runtime')
+    const { SWAP_SCRIPT } = await import('#server/runtime')
     return [
-      await measure(
-        'runtime',
-        `export * from ${q('@fyrqo/core')}\nexport * from ${q('@fyrqo/dom')}`,
-      ),
-      await measure('loader', `import ${q('@fyrqo/dom/loader')}`),
-      await measure('store', `export { defineStore, useStore } from ${q('@fyrqo/store')}`, [
-        '@fyrqo/core',
-      ]),
-      await measure('store-full', `export * from ${q('@fyrqo/store')}`, ['@fyrqo/core']),
-      await measure('router', '', ['@fyrqo/core'], at('@fyrqo/dom/router')),
+      await measure('runtime', `export * from ${q('#core')}\nexport * from ${q('#dom')}`),
+      await measure('loader', `import ${q('#dom/loader')}`),
+      await measure('store', `export { defineStore, useStore } from ${q('#store')}`, ['#core']),
+      await measure('store-full', `export * from ${q('#store')}`, ['#core']),
+      await measure('router', '', ['#core'], at('#dom/router')),
       size('stream-swap', new TextEncoder().encode(SWAP_SCRIPT)),
-      await measure('image', `export { Image } from ${q('@fyrqo/image')}`, [
-        '@fyrqo/core',
-        '@fyrqo/dom',
-      ]),
+      // The compiled `<Image>` imports the DOM runtime as `@fyrqo/dom`, the specifier the compiler emits.
+      await measure('image', `export { Image } from ${q('#image')}`, ['#core', '@fyrqo/dom']),
       await measure(
         'i18n',
-        `export { l, locale, locales, m, plural, select, setLocale, t } from ${q('@fyrqo/i18n')}`,
-        ['@fyrqo/core'],
+        `export { l, locale, locales, m, plural, select, setLocale, t } from ${q('#i18n')}`,
+        ['#core'],
         undefined,
         I18N_DEFINE,
         /\/swap\.ts$/,
       ),
       await measure(
         'i18n-switch',
-        `export { switchLocale } from ${q('@fyrqo/i18n/swap')}`,
-        ['@fyrqo/core', '@fyrqo/dom/morph'],
+        `export { switchLocale } from ${q('#i18n/swap')}`,
+        ['#core', '#dom/morph'],
         undefined,
         I18N_DEFINE,
         // Link rules: in the runtime already.
         /\/link\.ts$/,
       ),
-      await measure('preference', `export { preference } from ${q('@fyrqo/store')}`, [
-        '@fyrqo/core',
-      ]),
+      await measure('preference', `export { preference } from ${q('#store')}`, ['#core']),
     ]
   } finally {
     rmSync(tmp, { recursive: true, force: true })

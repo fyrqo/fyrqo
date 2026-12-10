@@ -1,4 +1,4 @@
-import { createRoot, effect, getOwner, isSignal, runWithOwner, untrack } from '@fyrqo/core'
+import { createRoot, effect, getOwner, isSignal, runWithOwner, untrack } from '#core'
 
 type Value = unknown
 

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { type AdapterContext, bundle, remoteRegex, writeHeaders } from '@fyrqo/adapter-utils'
+import { type AdapterContext, bundle, remoteRegex, writeHeaders } from '#adapters/utils'
 
 const FUNCTION = `import { handler } from __SERVER_ENTRY__
 

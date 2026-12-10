@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join, relative } from 'node:path'
-import { staticAdapter } from '@fyrqo/adapter-static'
+import { staticAdapter } from '#adapters/static'
 
 export interface TauriOptions {
   /** Output directory relative to `outDir`. Default `tauri`. */

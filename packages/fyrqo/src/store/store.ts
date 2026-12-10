@@ -1,12 +1,4 @@
-import {
-  batch,
-  createRoot,
-  currentScope,
-  effect,
-  type ReadonlySignal,
-  Signal,
-  signal,
-} from '@fyrqo/core'
+import { batch, createRoot, currentScope, effect, type ReadonlySignal, Signal, signal } from '#core'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 
 type Data = Record<string, unknown>

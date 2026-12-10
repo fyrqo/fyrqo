@@ -2,15 +2,28 @@ import './setup.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { compile } from '@fyrqo/compiler'
-import { currentScope, For, onMount, runInScope, Show, signal } from '@fyrqo/core'
-import { attr, delegate, insert, prop, render, spread, style, template } from '../src/index.ts'
+import { compile } from '#compiler'
+import { currentScope, For, onMount, runInScope, Show, signal } from '#core'
+import {
+  attr,
+  delegate,
+  insert,
+  prop,
+  render,
+  spread,
+  style,
+  template,
+} from '../../src/dom/index.ts'
 
 let seq = 0
 
 /** Compiles TSX in dom mode, writes it next to the tests and imports it with the real runtime. */
 async function load(source: string): Promise<Record<string, unknown>> {
-  const { code } = compile(source, 'test.tsx', { mode: 'dom' })
+  const { code } = compile(source, 'test.tsx', {
+    mode: 'dom',
+    domRuntime: '#dom',
+    ssrRuntime: '#server/runtime',
+  })
   const file = join(import.meta.dir, '.compiled', `m${seq++}-${Bun.hash(code)}.ts`)
   await Bun.write(file, code)
   return import(file)
@@ -167,7 +180,7 @@ describe('runtime primitives', () => {
 describe('compiled components', () => {
   test('counter with delegated click', async () => {
     const mod = await load(`
-      import { signal } from '@fyrqo/core'
+      import { signal } from 'fyrqo'
       export function Counter(props: { start: number }) {
         const count = signal(props.start)
         return <div>
@@ -186,7 +199,7 @@ describe('compiled components', () => {
 
   test('For, Show, fragments and nested components', async () => {
     const mod = await load(`
-      import { For, Show } from '@fyrqo/core'
+      import { For, Show } from 'fyrqo'
       const Item = (props: { name: string }) => <li>{props.name}</li>
       export const List = (props: { items: { value: string[] }; open: { value: boolean } }) => <>
         <ul><For each={props.items.value}>{(name) => <Item name={name} />}</For></ul>

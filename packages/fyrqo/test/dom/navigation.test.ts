@@ -1,6 +1,6 @@
 import './setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { createRoot } from '@fyrqo/core'
+import { createRoot } from '#core'
 import {
   afterNavigate,
   beforeNavigate,
@@ -10,7 +10,7 @@ import {
   navigation,
   shared,
   useNavigation,
-} from '../src/navigation.ts'
+} from '../../src/dom/navigation.ts'
 
 describe('navigation (document mode)', () => {
   test('state starts idle; useNavigation returns the shared signals', () => {

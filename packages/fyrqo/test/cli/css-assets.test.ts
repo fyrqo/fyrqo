@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { extractDataUrls, latinFonts } from '../src/css-assets.ts'
+import { extractDataUrls, latinFonts } from '../../src/cli/css-assets.ts'
 
 const b64 = (n: number) => Buffer.alloc(n, 7).toString('base64')
 

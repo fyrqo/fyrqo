@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { JS_EXTENSIONS, STRICT_OPTIONS, TSCONFIG } from '@fyrqo/config/defaults'
+import { JS_EXTENSIONS, STRICT_OPTIONS, TSCONFIG } from '#config/defaults'
 
 export interface TypeScriptOptions {
   /** The tsconfig to check, relative to the root. Default `tsconfig.json`. */

@@ -1,9 +1,5 @@
-import {
-  PREFERENCES_COOKIE,
-  PREFERENCES_MAX_AGE,
-  PREFERENCES_STORAGE_KEY,
-} from '@fyrqo/config/defaults'
-import { currentScope, Signal } from '@fyrqo/core'
+import { PREFERENCES_COOKIE, PREFERENCES_MAX_AGE, PREFERENCES_STORAGE_KEY } from '#config/defaults'
+import { currentScope, Signal } from '#core'
 
 /** A preference as the build and both runtimes see it. */
 export interface PreferenceDeclaration {

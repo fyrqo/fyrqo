@@ -1,6 +1,6 @@
 import { cpSync } from 'node:fs'
 import { join } from 'node:path'
-import { type AdapterContext, bundle } from '@fyrqo/adapter-utils'
+import { type AdapterContext, bundle } from '#adapters/utils'
 
 export interface DenoAdapterOptions {
   /** Output directory relative to `outDir`. Default `deno`. */
@@ -32,7 +32,7 @@ export function denoAdapter(options: DenoAdapterOptions = {}): {
         ctx,
         SERVER.replace(
           '__SERVE_DENO__',
-          JSON.stringify(Bun.resolveSync('@fyrqo/serve/deno', import.meta.dir)),
+          JSON.stringify(Bun.resolveSync('#serve/deno', import.meta.dir)),
         ),
         out,
         'server.js',

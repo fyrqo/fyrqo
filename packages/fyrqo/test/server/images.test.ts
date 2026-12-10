@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { compile } from '@fyrqo/compiler'
-import type { ImageSource } from '@fyrqo/image'
-import type { PageModule } from '@fyrqo/router'
-import { createHandler } from '../src/index.ts'
+import { compile } from '#compiler'
+import type { ImageSource } from '#image'
+import type { PageModule } from '#router'
+import { createHandler } from '../../src/server/index.ts'
 
 let seq = 0
 const out = join(import.meta.dir, '.compiled-images')
@@ -13,22 +13,27 @@ afterAll(() => rmSync(out, { recursive: true, force: true }))
 // `<Image>` is TSX, compiled by the fyrqo build like any app component: here, by hand.
 const component = join(out, 'image.ts')
 beforeAll(async () => {
-  const src = join(import.meta.dir, '..', '..', 'image', 'src')
+  const src = join(import.meta.dir, '..', '..', 'src', 'image')
   const { code } = compile(await Bun.file(join(src, 'image.tsx')).text(), 'image.tsx', {
     mode: 'ssr',
     id: 'image.tsx',
-    ssrRuntime: join(import.meta.dir, '..', 'src', 'runtime.ts'),
+    ssrRuntime: join(import.meta.dir, '..', '..', 'src', 'server', 'runtime.ts'),
   })
   await Bun.write(component, code.replace("'./index.ts'", JSON.stringify(join(src, 'index.ts'))))
 })
 
 async function page(body: string, id = 'src/routes/+page.tsx'): Promise<PageModule> {
   const source = `import { Image } from ${JSON.stringify(component)}
-import { Suspense, Await } from '@fyrqo/core'
+import { Suspense, Await } from 'fyrqo'
 const hero = ${JSON.stringify(hero)}
 const logo = ${JSON.stringify(logo)}
 ${body}`
-  const { code } = compile(source, 'page.tsx', { mode: 'ssr', id })
+  const { code } = compile(source, 'page.tsx', {
+    mode: 'ssr',
+    id,
+    domRuntime: '#dom',
+    ssrRuntime: '#server/runtime',
+  })
   const file = join(out, `p${seq++}.ts`)
   await Bun.write(file, code)
   return (await import(file)) as PageModule

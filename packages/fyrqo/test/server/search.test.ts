@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { parseSearch, s } from '@fyrqo/openapi'
-import type { PageModule } from '@fyrqo/router'
-import { createHandler, json } from '../src/index.ts'
+import { parseSearch, s } from '#openapi'
+import type { PageModule } from '#router'
+import { createHandler, json } from '../../src/server/index.ts'
 
 const manifest = { islands: {}, loader: '' }
 const search = s.object({

@@ -18,12 +18,12 @@ const ALL: Areas = { ts: true, rust: true, docs: true }
 
 /** Shared by both runtimes: a change here must be checked on both sides. */
 const BOTH = [
-  /^packages\/spec\//,
-  /^packages\/config\//,
-  /^packages\/compiler\/src\/rust\//,
-  /^packages\/cli\/src\/(rust|crates)\.ts$/,
-  /^packages\/adapters\/(rust|cloudflare)\//,
-  /^packages\/targets\/tauri\//,
+  /^packages\/fyrqo\/spec\//,
+  /^packages\/fyrqo\/(src|test)\/(spec|config)\//,
+  /^packages\/fyrqo\/src\/compiler\/rust\//,
+  /^packages\/fyrqo\/src\/cli\/(rust|crates)\.ts$/,
+  /^packages\/fyrqo\/(src|test)\/adapters\/(rust|cloudflare)\//,
+  /^packages\/fyrqo\/(src|test)\/targets\/tauri\//,
   /^examples\//,
   /^e2e\/(server|runtimes)\//,
   /^scripts\/(rust-parity|gen-defaults|affected)\.ts$/,

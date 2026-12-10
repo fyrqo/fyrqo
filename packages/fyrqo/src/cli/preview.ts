@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createServer, type ServeOptions } from '@fyrqo/serve'
-import { bunFiles, serveBun } from '@fyrqo/serve/bun'
+import { createServer, type ServeOptions } from '#serve'
+import { bunFiles, serveBun } from '#serve/bun'
 import { type ConfigOverrides, loadConfig } from './config.ts'
 import { listen, movedNote } from './listen.ts'
 

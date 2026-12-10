@@ -1,4 +1,4 @@
-export { mergeProps } from '@fyrqo/core'
+export { mergeProps } from '#core'
 export {
   attr,
   c,

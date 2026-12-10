@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { escapeMessage, parts, plain, pluralCategories, pluralCategory } from '../src/message.ts'
+import {
+  escapeMessage,
+  parts,
+  plain,
+  pluralCategories,
+  pluralCategory,
+} from '../../src/i18n/message.ts'
 
 const tag = (name: string) => (children?: unknown[]) => ({ name, children })
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { s } from '../src/schema.ts'
+import { s } from '../../src/openapi/schema.ts'
 
 test('every builder emits its JSON Schema keyword', () => {
   const cases: [{ toJsonSchema(): unknown }, unknown][] = [

@@ -12,7 +12,7 @@ import {
   type Routes,
   type SearchInput,
   searchString,
-} from '@fyrqo/router'
+} from '#router'
 
 /** Filled in by the generated `.fyrqo/types/api.d.ts`. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.

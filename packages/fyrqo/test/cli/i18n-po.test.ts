@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import vectors from '../../spec/fixtures/i18n.json'
-import { evalPlural, pluralRule } from '../src/i18n/plural.ts'
-import { mergeCatalog, parsePo, pruneCatalog, similarity, writePo } from '../src/i18n/po.ts'
+import { evalPlural, pluralRule } from '../../src/cli/i18n/plural.ts'
+import { mergeCatalog, parsePo, pruneCatalog, similarity, writePo } from '../../src/cli/i18n/po.ts'
 
 const PO = `msgid ""
 msgstr ""

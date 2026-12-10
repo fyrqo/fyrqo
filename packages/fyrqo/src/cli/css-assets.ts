@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CSS_ASSET_INLINE_LIMIT, FONT_PRELOADS } from '@fyrqo/config/defaults'
+import { CSS_ASSET_INLINE_LIMIT, FONT_PRELOADS } from '#config/defaults'
 
 const DATA_URL_EXT: Record<string, string> = {
   'font/woff2': 'woff2',

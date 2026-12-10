@@ -16,10 +16,10 @@ bun create fyrqo my-app --adapter cloudflare   # a new app
 fyrqo add cloudflare                           # an existing one
 ```
 
-`fyrqo add cloudflare` installs `@fyrqo/adapter-cloudflare`, plus `wrangler` and `@cloudflare/workers-types` as dev dependencies, writes a `wrangler.jsonc` if the app has no Wrangler config, and sets the adapter in `fyrqo.config.ts`:
+`fyrqo add cloudflare` installs `wrangler` and `@cloudflare/workers-types` as dev dependencies (the adapter itself, `fyrqo/adapters/cloudflare`, is part of `fyrqo`), writes a `wrangler.jsonc` if the app has no Wrangler config, and sets the adapter in `fyrqo.config.ts`:
 
 ```ts title="fyrqo.config.ts"
-import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
 import { defineConfig } from 'fyrqo/config'
 
 export default defineConfig({ adapter: cloudflareAdapter() })

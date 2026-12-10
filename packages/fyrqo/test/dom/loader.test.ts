@@ -2,7 +2,7 @@ import './setup.ts'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { ISLAND_IDLE_TIMEOUT } from '@fyrqo/config/defaults'
+import { ISLAND_IDLE_TIMEOUT } from '#config/defaults'
 
 /*
  * The island loader on a machine that is never idle: `requestIdleCallback` never calls back, and
@@ -56,7 +56,7 @@ export const __fh = mount('hydrate')
 export const __fr = mount('render')
 `,
   )
-  await import('../src/loader.ts')
+  await import('../../src/dom/loader.ts')
 })
 
 /** Connects an island and returns it with the timers its connection scheduled. */

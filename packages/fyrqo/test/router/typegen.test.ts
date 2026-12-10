@@ -2,9 +2,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { patterns } from '../../../scripts/gen-route-fixtures.ts'
-import { href, searchString } from '../src/href.ts'
-import { layoutId, patternParams, routeTypes, scanRoutes } from '../src/scan.ts'
+import { patterns } from '../../../../scripts/gen-route-fixtures.ts'
+import { href, searchString } from '../../src/router/href.ts'
+import { layoutId, patternParams, routeTypes, scanRoutes } from '../../src/router/scan.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-typegen-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -84,7 +84,7 @@ describe('routeTypes', () => {
       outDir: join(dir, '.fyrqo', 'types'),
     })
     expect(text).toContain('interface Routes {\n  }')
-    expect(text).not.toContain('@fyrqo/realtime')
+    expect(text).not.toContain('fyrqo/realtime')
   })
 
   test('layout ids keep route groups', () => {

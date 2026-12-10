@@ -1,7 +1,7 @@
 import './setup.ts'
 import { expect, test } from 'bun:test'
-import { Await, ErrorBoundary, Signal, Suspense } from '@fyrqo/core'
-import { render } from '../src/runtime.ts'
+import { Await, ErrorBoundary, Signal, Suspense } from '#core'
+import { render } from '../../src/dom/runtime.ts'
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 

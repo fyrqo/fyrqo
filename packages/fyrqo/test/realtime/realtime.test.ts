@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
-import { s } from '@fyrqo/openapi'
-import { serveBun } from '@fyrqo/serve/bun'
-import { serveNode } from '@fyrqo/serve/node'
+import { s } from '#openapi'
+import { serveBun } from '#serve/bun'
+import { serveNode } from '#serve/node'
 import {
   type ChannelModule,
   type Conn,
@@ -9,7 +9,7 @@ import {
   connect,
   resetChannels,
   serveChannel,
-} from '../src/index.ts'
+} from '../../src/realtime/index.ts'
 
 const contract = channel({
   client: { send: s.object({ text: s.string().min(1) }) },
@@ -212,7 +212,7 @@ test('SSE fallback in the client when WebSocket is unavailable', async () => {
 })
 
 test('an IPC transport carries frames in-process', async () => {
-  const { connect, setIpcTransport } = await import('../src/client.ts')
+  const { connect, setIpcTransport } = await import('../../src/realtime/client.ts')
   const sent: string[] = []
   let deliver: (t: string) => void = () => {}
   setIpcTransport({

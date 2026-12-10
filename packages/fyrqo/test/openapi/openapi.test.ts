@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { RequestContext, RouteDef } from '@fyrqo/router'
+import type { RequestContext, RouteDef } from '#router'
 import {
   apiDts,
   buildUrl,
@@ -11,7 +11,7 @@ import {
   route,
   s,
   validate,
-} from '../src/index.ts'
+} from '../../src/openapi/index.ts'
 
 const User = s
   .object({
@@ -191,7 +191,7 @@ test('the OpenAPI 3.2 document', () => {
 test('typed client declarations and calls', async () => {
   const doc = openapiDocument(routes, { info: { title: 'T', version: '1' } })
   const dts = apiDts(doc)
-  expect(dts).toContain("declare module '@fyrqo/openapi/client'")
+  expect(dts).toContain("declare module 'fyrqo/client'")
   expect(dts).toContain('"/api/users/{id}": {')
   expect(dts).toContain('params: { id: string }')
   expect(dts).toContain('response: ApiSchemas["User"]')

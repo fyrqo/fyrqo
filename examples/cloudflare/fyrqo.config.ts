@@ -1,4 +1,4 @@
-import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'
+import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
 import { defineConfig } from 'fyrqo/config'
 
 /**

@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
-import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT, TYPES_DIR } from '@fyrqo/config/defaults'
+import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT, TYPES_DIR } from '#config/defaults'
 import { add } from './add.ts'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { build, channelFiles, checkBudgets } from './build.ts'
@@ -25,7 +25,8 @@ import {
   writeRustTypes,
 } from './rust.ts'
 
-const VERSION: string = (await Bun.file(join(import.meta.dir, '..', 'package.json')).json()).version
+const VERSION: string = (await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json())
+  .version
 
 const HELP = `fyrqo ${VERSION}
 
@@ -65,7 +66,7 @@ export async function run(args: string[]): Promise<void> {
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')
   const overrides = { runtime: flag(args, '--runtime'), mode: flag(args, '--mode') }
-  // Read by @fyrqo/adapter-cloudflare, under the name Cloudflare's own tools use.
+  // Read by the Cloudflare adapter, under the name Cloudflare's own tools use.
   const cfEnv = flag(args, '--cf-env')
   if (cfEnv) process.env.CLOUDFLARE_ENV = cfEnv
 
@@ -140,7 +141,6 @@ export async function run(args: string[]): Promise<void> {
       dev: args.includes('-d') || args.includes('--dev'),
       cargo: cargoBin(),
       fyrqoDep: fyrqoDep('fyrqo', localCrates(config.rust.fyrqo)),
-      version: VERSION,
     })
     return
   }
@@ -148,14 +148,8 @@ export async function run(args: string[]): Promise<void> {
     if (args[1] !== 'init')
       throw new Error('Usage: fyrqo tauri init [--identifier com.example.app]')
     const config = await loadConfig(root, 'dev', overrides)
-    let init: typeof import('@fyrqo/target-tauri/init')
-    try {
-      init = await import('@fyrqo/target-tauri/init')
-    } catch {
-      throw new Error(
-        'Install the Tauri target first: bun add -d @fyrqo/target-tauri @tauri-apps/api',
-      )
-    }
+    // The target is part of fyrqo; only the app's client code needs @tauri-apps/api.
+    const init = await import('#targets/tauri/init')
     const pkg = (await Bun.file(join(root, 'package.json'))
       .json()
       .catch(() => ({}))) as {
@@ -182,7 +176,7 @@ export async function run(args: string[]): Promise<void> {
     for (const f of [...new Set(written)]) console.log(`  + ${f}`)
     const configured = config.adapter?.name === '@fyrqo/target-tauri'
     console.log(`
-${configured ? '' : "  Add the target to fyrqo.config.ts:  adapter: tauri()  (from '@fyrqo/target-tauri')\n"}  Then: bun run build, and bunx @tauri-apps/cli dev (or build; android init / ios init for mobile).
+${configured ? '' : "  Add the target to fyrqo.config.ts:  adapter: tauri()  (from 'fyrqo/tauri')\n"}  Then: bun run build, and bunx @tauri-apps/cli dev (or build; android init / ios init for mobile).
 ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a placeholder was written); every build updates them.\n"}`)
     return
   }
@@ -201,8 +195,8 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     const adapter =
       config.adapter ??
       (rust
-        ? (await import('@fyrqo/adapter-rust')).rustAdapter()
-        : (await import('@fyrqo/adapter-bun')).bunAdapter())
+        ? (await import('#adapters/rust')).rustAdapter()
+        : (await import('#adapters/bun')).bunAdapter())
     // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
     const native = rust ? await buildRust(config, log) : undefined
     const prerendered = native

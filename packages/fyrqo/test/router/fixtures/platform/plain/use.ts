@@ -1,4 +1,4 @@
-import type { RequestContext } from '@fyrqo/router'
+import type { RequestContext } from '#router'
 
 // Without generated declarations, casts written for `unknown` keep compiling.
 export const cast = (ctx: RequestContext): string =>

@@ -1,6 +1,6 @@
 import { cpSync } from 'node:fs'
 import { join } from 'node:path'
-import { type AdapterContext, bundle } from '@fyrqo/adapter-utils'
+import { type AdapterContext, bundle } from '#adapters/utils'
 
 const HANDLER = `import { handler as app } from __SERVER_ENTRY__
 

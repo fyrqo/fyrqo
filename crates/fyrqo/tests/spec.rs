@@ -1,4 +1,4 @@
-//! The shared fixtures in `packages/spec/test/fixtures` (also validated against the JSON Schema
+//! The shared fixtures in `packages/fyrqo/test/spec/fixtures` (also validated against the JSON Schema
 //! by the TS tests) deserialize into the generated types and survive a round trip.
 
 use fyrqo::spec::{AppOptions, ClientManifest, ContractSchemas, Css, Driver, Mode, Operation, Prerender, Toggle};
@@ -7,7 +7,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 macro_rules! fixture {
     ($name:literal) => {
-        include_str!(concat!("../../../packages/spec/test/fixtures/", $name))
+        include_str!(concat!("../../../packages/fyrqo/test/spec/fixtures/", $name))
     };
 }
 

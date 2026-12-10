@@ -6,9 +6,9 @@ export type {
   RouteId,
   RouteParams,
   SearchParams,
-} from '@fyrqo/router'
-export { href } from '@fyrqo/router'
-export type { CacheEntry, CacheStore, Handle, HookContext, TypedResponse } from '@fyrqo/server'
+} from '#router'
+export { href } from '#router'
+export type { CacheEntry, CacheStore, Handle, HookContext, TypedResponse } from '#server'
 export {
   defer,
   error,
@@ -20,4 +20,4 @@ export {
   revalidatePath,
   runtime,
   sleep,
-} from '@fyrqo/server'
+} from '#server'

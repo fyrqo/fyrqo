@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createData, fsFiles, kvCache, memoryKv, sqlite, sqliteKv } from '../src/index.ts'
+import { createData, fsFiles, kvCache, memoryKv, sqlite, sqliteKv } from '../../src/data/index.ts'
 
 for (const [name, make] of [
   ['memory', memoryKv],
@@ -51,7 +51,7 @@ test('createData: defaults and errors', async () => {
 })
 
 test('Workers KV and D1 drivers resolve their bindings when used', async () => {
-  const { createData } = await import('../src/index.ts')
+  const { createData } = await import('../../src/data/index.ts')
   const store = new Map<string, { value: string; ttl?: number }>()
   const KV = {
     get: async (k: string) => store.get(k)?.value ?? null,

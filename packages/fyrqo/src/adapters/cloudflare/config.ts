@@ -16,7 +16,7 @@ import {
   CLOUDFLARE_HTML_HANDLING,
   CLOUDFLARE_NOT_FOUND_HANDLING,
   CLOUDFLARE_ROUTE_RULES_MAX,
-} from '@fyrqo/config/defaults'
+} from '#config/defaults'
 
 /** A Wrangler config as plain data (`wrangler.json`, `.jsonc` or `.toml`). */
 export type WranglerConfig = Record<string, unknown>

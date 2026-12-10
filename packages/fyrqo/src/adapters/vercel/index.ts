@@ -1,6 +1,6 @@
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type AdapterContext, bundle, remotePattern } from '@fyrqo/adapter-utils'
+import { type AdapterContext, bundle, remotePattern } from '#adapters/utils'
 
 export interface VercelAdapterOptions {
   /** Edge regions, e.g. `['iad1']`. Default: Vercel's default. */

@@ -1,1 +1,1 @@
-export * from '@fyrqo/i18n'
+export * from '#i18n'

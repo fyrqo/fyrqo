@@ -1,11 +1,6 @@
 import { join, normalize, sep } from 'node:path'
-import {
-  ASSETS_PREFIX,
-  CACHE_IMMUTABLE,
-  CACHE_REVALIDATE,
-  INDEX_FILE,
-} from '@fyrqo/config/defaults'
-import { applyHeaderRules, securityRule } from '@fyrqo/config/headers'
+import { ASSETS_PREFIX, CACHE_IMMUTABLE, CACHE_REVALIDATE, INDEX_FILE } from '#config/defaults'
+import { applyHeaderRules, securityRule } from '#config/headers'
 import type { Files } from './files.ts'
 import type { StaticOptions } from './types.ts'
 

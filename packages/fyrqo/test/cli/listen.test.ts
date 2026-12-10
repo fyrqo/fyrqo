@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { DEV_PORT } from '@fyrqo/config/defaults'
-import { listen, movedNote } from '../src/listen.ts'
+import { DEV_PORT } from '#config/defaults'
+import { listen, movedNote } from '../../src/cli/listen.ts'
 
 /** Two adjacent ports that were free a moment ago (the OS picks the first). */
 function freePorts(): number {

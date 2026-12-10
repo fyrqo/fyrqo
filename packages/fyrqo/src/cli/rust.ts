@@ -16,16 +16,16 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { localize } from '@fyrqo/compiler'
-import { compileRustApp, PortableError } from '@fyrqo/compiler/rust'
+import { localize } from '#compiler'
+import { compileRustApp, PortableError } from '#compiler/rust'
 import {
   CLOUDFLARE_CHANNELS_CLASS,
   CLOUDFLARE_WORKER_MAX_GZIP,
   RUST_WORKER_CRATE,
   RUST_WORKER_FEATURES,
   TYPES_DIR,
-} from '@fyrqo/config/defaults'
-import pkg from '../package.json' with { type: 'json' }
+} from '#config/defaults'
+import pkg from '../../package.json' with { type: 'json' }
 import type { ResolvedConfig } from './config.ts'
 import {
   addonCrate,

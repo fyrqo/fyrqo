@@ -2,9 +2,9 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { devExecutionContext, startDevPlatform } from '../src/dev.ts'
-import { platformWorkerConfig, proxyConfig } from '../src/dev-worker.ts'
-import { devVarsFiles } from '../src/types.ts'
+import { devExecutionContext, startDevPlatform } from '../../../src/adapters/cloudflare/dev.ts'
+import { platformWorkerConfig, proxyConfig } from '../../../src/adapters/cloudflare/dev-worker.ts'
+import { devVarsFiles } from '../../../src/adapters/cloudflare/types.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-cf-dev-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

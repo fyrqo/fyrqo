@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Issue as OpenapiIssue, routeSchemas } from '@fyrqo/openapi'
-import { issues } from '../check.ts'
-import type * as Spec from '../src/index.ts'
+import type { Issue as OpenapiIssue, routeSchemas } from '#openapi'
+import { issues } from '../../spec/check.ts'
+import type * as Spec from '../../src/spec/index.ts'
 
 type Json = { [key: string]: unknown }
 const dir = join(import.meta.dir, 'fixtures')
@@ -46,7 +46,7 @@ test('types shared with @fyrqo/openapi agree (checked by tsc)', () => {
 test('the generated files are up to date', () => {
   const rustfmt = Bun.which('rustfmt') ?? join(process.env.HOME ?? '', '.cargo', 'bin', 'rustfmt')
   if (!existsSync(rustfmt)) return // CI's spec check runs where Rust is installed
-  const r = Bun.spawnSync(['bun', join(import.meta.dir, '..', 'gen.ts'), '--check'])
+  const r = Bun.spawnSync(['bun', join(import.meta.dir, '..', '..', 'spec', 'gen.ts'), '--check'])
   expect(r.stderr.toString()).toBe('')
   expect(r.exitCode).toBe(0)
 }, 60_000) // runs the generator and rustfmt: slower than the 5 s default on CI runners

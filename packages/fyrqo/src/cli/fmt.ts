@@ -1,1 +1,1 @@
-export * from '@fyrqo/fmt'
+export * from '#fmt'

@@ -53,7 +53,7 @@ declare global {
   }
 }
 
-declare module '@fyrqo/router' {
+declare module 'fyrqo/router' {
   interface Platform {
     /** Bindings from wrangler.jsonc. */
     env: CloudflareEnv

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { cleanJsxText, decodeEntities } from '../src/html.ts'
-import { CompileError, compile } from '../src/index.ts'
+import { cleanJsxText, decodeEntities } from '../../src/compiler/html.ts'
+import { CompileError, compile } from '../../src/compiler/index.ts'
 
 const dom = (src: string) => compile(src, 'x.tsx', { mode: 'dom', id: 'src/x.tsx' })
 const ssr = (src: string) => compile(src, 'x.tsx', { mode: 'ssr', id: 'src/x.tsx' })

@@ -1,6 +1,6 @@
-import type { Conn } from '@fyrqo/realtime/server'
-import type { RequestContext } from '@fyrqo/router'
-import type { HookContext } from '@fyrqo/server'
+import type { Conn } from '#realtime/server'
+import type { RequestContext } from '#router'
+import type { HookContext } from '#server'
 import type { Platform } from 'fyrqo'
 
 // Loaders, actions and endpoints: typed without a cast.

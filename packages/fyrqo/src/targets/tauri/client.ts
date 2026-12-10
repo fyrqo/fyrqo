@@ -2,13 +2,13 @@
  * Browser side of a Tauri app: realtime channels over Tauri IPC (when the app embeds the Rust
  * runtime) and the Android back button.
  *
- *   import { installTauri } from '@fyrqo/target-tauri/client'
+ *   import { installTauri } from 'fyrqo/tauri/client'
  *   installTauri()            // in an island or client module that every page loads
  */
 
-import { type IpcTransport, setIpcTransport } from '@fyrqo/realtime/client'
 import { exit, onBackButtonPress } from '@tauri-apps/api/app'
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core'
+import { type IpcTransport, setIpcTransport } from '#realtime/client'
 
 /** Channels through the `fyrqo_open` / `fyrqo_send` / `fyrqo_close` commands (src-tauri). */
 export const tauriTransport: IpcTransport = {

@@ -1,4 +1,4 @@
-export * from '@fyrqo/core'
+export * from '#core'
 export type {
   ActionData,
   EndpointHandler,
@@ -19,5 +19,5 @@ export type {
   RouteParams,
   SearchInput,
   SearchParams,
-} from '@fyrqo/router'
-export { href } from '@fyrqo/router'
+} from '#router'
+export { href } from '#router'

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { TYPES_DIR } from '@fyrqo/config/defaults'
-import { routesRs, routeTypes, scanRoutes } from '@fyrqo/router/scan'
+import { TYPES_DIR } from '#config/defaults'
+import { routesRs, routeTypes, scanRoutes } from '#router/scan'
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'svg']
 

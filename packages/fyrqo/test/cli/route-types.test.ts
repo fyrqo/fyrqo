@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { writeRouteTypes } from '../src/app-types.ts'
-import { channelFiles } from '../src/build.ts'
+import { writeRouteTypes } from '../../src/cli/app-types.ts'
+import { channelFiles } from '../../src/cli/build.ts'
 
 const app = join(import.meta.dir, 'fixtures', 'typed-app')
 const src = join(app, 'src')
@@ -48,7 +48,7 @@ describe('routes.rs', () => {
     rmSync(join(app, '.fyrqo'), { recursive: true, force: true })
     await writeRouteTypes(app, src, channelFiles(src), true)
     const text = readFileSync(join(app, '.fyrqo', 'rust', 'routes.rs'), 'utf8')
-    const fixture = join(import.meta.dir, '../../../crates/fyrqo/tests/fixtures/routes.rs')
+    const fixture = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/routes.rs')
     if (process.env.FYRQO_UPDATE_FIXTURES) writeFileSync(fixture, text)
     expect(text).toBe(readFileSync(fixture, 'utf8'))
     expect(text).toContain('pub fn href(lang: Option<&str>) -> String {')

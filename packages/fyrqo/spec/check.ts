@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Issue, validate } from '@fyrqo/openapi'
+import { type Issue, validate } from '#openapi'
 
 type Json = { [key: string]: unknown }
 const schema = JSON.parse(readFileSync(join(import.meta.dir, 'schema.json'), 'utf8')) as {

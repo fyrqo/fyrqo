@@ -1,5 +1,5 @@
 // Type-only checks for the JSX attribute types; `bun run typecheck` compiles this file.
-import type { JSX } from '../src/jsx.ts'
+import type { JSX } from '../../src/core/jsx.ts'
 
 // A custom element takes its own attributes, reactive ones included.
 export const customElement: JSX.Element = (

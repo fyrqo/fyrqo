@@ -5,9 +5,9 @@
  * server → client: `{ t: 'hello', id }`, `{ t: 'emit', e, d }`, `{ t: 'rpc', id, d }`,
  *                  `{ t: 'error', id?, problem }` (RFC 9457 body), `{ t: 'pong' }`
  */
-import type { ClientFrame, Issue, Problem } from '@fyrqo/spec'
+import type { ClientFrame, Issue, Problem } from '#spec'
 
-export type { ClientFrame, Problem, ServerFrame } from '@fyrqo/spec'
+export type { ClientFrame, Problem, ServerFrame } from '#spec'
 
 /** Channels are served under this prefix: `/_fyrqo/ch/<name>`. */
 export const CHANNEL_PREFIX = '/_fyrqo/ch/'

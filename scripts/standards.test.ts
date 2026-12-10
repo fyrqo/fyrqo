@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { OPENAPI_VERSION } from '../packages/openapi/src/document.ts'
+import { OPENAPI_VERSION } from '../packages/fyrqo/src/openapi/document.ts'
 import { compareVersions, STANDARDS } from './standards.ts'
 
 test('the OpenAPI version in code is the pinned one', () => {

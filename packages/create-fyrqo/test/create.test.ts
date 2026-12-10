@@ -2,8 +2,9 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { wranglerStarter as addStarter } from '../../cli/src/add.ts'
+import { wranglerStarter as addStarter } from '../../fyrqo/src/cli/add.ts'
 import { crateName, parseArgs, scaffold, wranglerStarter } from '../src/index.ts'
+import { FYRQO_VERSION } from '../src/versions.ts'
 
 test('parses flags; the rust backend defaults to the rust adapter', () => {
   expect(parseArgs(['my-app'])).toEqual({ name: 'my-app', adapter: 'bun', backend: 'ts' })
@@ -33,7 +34,9 @@ test('a Rust-backend app gets a server crate, a rust: route and the rust adapter
   expect(config).toContain("backend: { runtime: 'rust' }")
   expect(config).toContain('adapter: rustAdapter()')
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-  expect(pkg.dependencies).toEqual({ fyrqo: '^0.1.0', '@fyrqo/adapter-rust': '^0.1.0' })
+  expect(config).toContain("import { rustAdapter } from 'fyrqo/adapters/rust'")
+  // The adapters are part of fyrqo: one dependency.
+  expect(pkg.dependencies).toEqual({ fyrqo: '^0.1.0' })
   expect(readFileSync(join(dir, 'server', 'Cargo.toml'), 'utf8')).toContain('name = "shop-server"')
   expect(readFileSync(join(dir, 'src/routes/api/hello/+server.ts'), 'utf8')).toContain(
     "from 'rust:shop_server'",
@@ -49,6 +52,11 @@ test('a TS app has no crate', () => {
   expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies.fyrqo).toBe(
     'latest',
   )
+})
+
+test("new apps depend on fyrqo's version, not create-fyrqo's", async () => {
+  const fyrqo = await Bun.file(new URL('../../fyrqo/package.json', import.meta.url)).json()
+  expect(FYRQO_VERSION).toBe(fyrqo.version)
 })
 
 test('new apps get the toolchain versions the repo is checked with', async () => {
@@ -70,7 +78,7 @@ test('every app gets an AGENTS.md for its adapter and backend, and a CLAUDE.md t
   const site = join(mkdtempSync(join(tmpdir(), 'create-fyrqo-')), 'site')
   scaffold({ name: 'site', adapter: 'static', backend: 'ts' }, site, '0.1.0')
   const staticAgents = readFileSync(join(site, 'AGENTS.md'), 'utf8')
-  expect(staticAgents).toContain('@fyrqo/adapter-static')
+  expect(staticAgents).toContain('fyrqo/adapters/static')
   expect(staticAgents).not.toContain('#[fyrqo::export]')
 })
 
@@ -86,7 +94,7 @@ test('a Cloudflare app gets wrangler.jsonc, the adapter and wrangler, on either 
   )
   expect(readFileSync(join(dir, 'wrangler.jsonc'), 'utf8')).toContain('"name": "edge-app"')
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
-  expect(pkg.dependencies['@fyrqo/adapter-cloudflare']).toBe('^0.1.0')
+  expect(pkg.dependencies).toEqual({ fyrqo: '^0.1.0' })
   expect(Object.keys(pkg.devDependencies)).toContain('wrangler')
   expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe(
     'node_modules\ndist\n.fyrqo\n.wrangler\n.dev.vars\n',

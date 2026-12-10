@@ -1,1 +1,1 @@
-export * from '@fyrqo/core/jsx-runtime'
+export * from '#core/jsx-runtime'

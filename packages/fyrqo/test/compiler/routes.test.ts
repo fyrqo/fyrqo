@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { compile, fyrqoPlugin, routeFileId } from '../src/index.ts'
+import { compile, fyrqoPlugin, routeFileId } from '../../src/compiler/index.ts'
 
 const ssr = (src: string, file = 'x.tsx') => compile(src, file, { mode: 'ssr', id: file })
 const dom = (src: string, file = 'x.tsx') => compile(src, file, { mode: 'dom', id: file })

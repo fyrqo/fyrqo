@@ -10,10 +10,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveImages } from '../src/config.ts'
-import { jsquash } from '../src/images/codecs.ts'
-import { ImagePipeline } from '../src/images/index.ts'
-import { probe } from '../src/images/probe.ts'
+import { resolveImages } from '../../src/cli/config.ts'
+import { jsquash } from '../../src/cli/images/codecs.ts'
+import { ImagePipeline } from '../../src/cli/images/index.ts'
+import { probe } from '../../src/cli/images/probe.ts'
 
 const fixtures = join(import.meta.dir, 'fixtures', 'images')
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-images-'))

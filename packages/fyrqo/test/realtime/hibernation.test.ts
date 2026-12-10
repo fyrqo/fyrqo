@@ -11,8 +11,8 @@ import {
   forwardChannel,
   LOCALS_HEADER,
   roomObjectName,
-} from '../src/cloudflare.ts'
-import type { ChannelModule, Conn } from '../src/server.ts'
+} from '../../src/realtime/cloudflare.ts'
+import type { ChannelModule, Conn } from '../../src/realtime/server.ts'
 
 /** The server end of a pair: what it sends, and an attachment like workerd's. */
 class FakeSocket {

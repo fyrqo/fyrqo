@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { FYRQO_VERSION } from './versions.ts'
 
 export interface Options {
   name: string
@@ -140,15 +141,15 @@ function configFile(o: Options): string {
   },`,
   ]
   if (o.adapter === 'static') {
-    imports.unshift("import { staticAdapter } from '@fyrqo/adapter-static'")
+    imports.unshift("import { staticAdapter } from 'fyrqo/adapters/static'")
     lines.push('  adapter: staticAdapter(),')
   }
   if (o.adapter === 'cloudflare') {
-    imports.unshift("import { cloudflareAdapter } from '@fyrqo/adapter-cloudflare'")
+    imports.unshift("import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'")
     lines.push('  adapter: cloudflareAdapter(),')
   }
   if (o.adapter === 'rust') {
-    imports.unshift("import { rustAdapter } from '@fyrqo/adapter-rust'")
+    imports.unshift("import { rustAdapter } from 'fyrqo/adapters/rust'")
     lines.push('  adapter: rustAdapter(),')
   }
   if (o.backend === 'rust')
@@ -162,19 +163,19 @@ export function agentsSetup(o: Options, app: string): string {
   const lines = ['## This app', '']
   if (o.adapter === 'bun')
     lines.push(
-      '- Adapter: Bun server (`@fyrqo/adapter-bun`, the default). `bun run build` writes `dist/index.js`; run it with `bun dist/index.js`.',
+      '- Adapter: Bun server (`fyrqo/adapters/bun`, the default). `bun run build` writes `dist/index.js`; run it with `bun dist/index.js`.',
     )
   if (o.adapter === 'static')
     lines.push(
-      '- Adapter: static (`@fyrqo/adapter-static`). Every page and static `GET` endpoint is prerendered to `dist/static/`, for any static host. There is no server at runtime: loaders run at build time, dynamic routes need `export const entries`, and `action`s and per-request middleware are not available.',
+      '- Adapter: static (`fyrqo/adapters/static`). Every page and static `GET` endpoint is prerendered to `dist/static/`, for any static host. There is no server at runtime: loaders run at build time, dynamic routes need `export const entries`, and `action`s and per-request middleware are not available.',
     )
   if (o.adapter === 'cloudflare')
     lines.push(
-      '- Adapter: Cloudflare Workers (`@fyrqo/adapter-cloudflare`). Bindings, vars and crons go in `wrangler.jsonc`; `fyrqo sync` types them as `ctx.platform.env`, and `bun run dev` runs them locally. `bun run build` writes `dist/cloudflare/`; deploy with `bunx wrangler deploy`. Queue, cron and Durable Object code goes in `src/worker.ts`. See https://fyrqo.com/docs/cloudflare.',
+      '- Adapter: Cloudflare Workers (`fyrqo/adapters/cloudflare`). Bindings, vars and crons go in `wrangler.jsonc`; `fyrqo sync` types them as `ctx.platform.env`, and `bun run dev` runs them locally. `bun run build` writes `dist/cloudflare/`; deploy with `bunx wrangler deploy`. Queue, cron and Durable Object code goes in `src/worker.ts`. See https://fyrqo.com/docs/cloudflare.',
     )
   if (o.adapter === 'rust')
     lines.push(
-      '- Adapter: Rust (`@fyrqo/adapter-rust`). `bun run build` writes one native binary, `dist/server/app`, plus a `Dockerfile`.',
+      '- Adapter: Rust (`fyrqo/adapters/rust`). `bun run build` writes one native binary, `dist/server/app`, plus a `Dockerfile`.',
     )
   if (o.backend === 'rust')
     lines.push(
@@ -195,7 +196,6 @@ export function scaffold(o: Options, target: string, version: string): void {
   cpSync(join(import.meta.dir, '..', 'template'), target, { recursive: true })
   renameSync(join(target, '_gitignore'), join(target, '.gitignore'))
   const range = version === '0.0.0' ? 'latest' : `^${version}`
-  const adapterPkg = o.adapter === 'bun' ? undefined : `@fyrqo/adapter-${o.adapter}`
   const pkg = {
     name: basename(target),
     private: true,
@@ -206,7 +206,8 @@ export function scaffold(o: Options, target: string, version: string): void {
       preview: 'fyrqo preview',
       typecheck: 'fyrqo sync && tsc --noEmit',
     },
-    dependencies: { fyrqo: range, ...(adapterPkg ? { [adapterPkg]: range } : {}) },
+    // Adapters are part of fyrqo (`fyrqo/adapters/<name>`).
+    dependencies: { fyrqo: range },
     devDependencies:
       o.adapter === 'cloudflare' ? { ...DEV_DEPENDENCIES, ...CLOUDFLARE_DEV } : DEV_DEPENDENCIES,
   }
@@ -242,9 +243,7 @@ if (import.meta.main) {
     console.error(`${target} is not empty.`)
     process.exit(1)
   }
-  const version = (await Bun.file(join(import.meta.dir, '..', 'package.json')).json())
-    .version as string
-  scaffold(parsed, target, version)
+  scaffold(parsed, target, FYRQO_VERSION)
   console.log(`
   Created ${basename(target)}: ${parsed.backend === 'rust' ? 'Rust' : 'TS'} backend, ${parsed.adapter} adapter.
 

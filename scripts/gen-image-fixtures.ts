@@ -12,7 +12,7 @@ import {
   type ImageSource,
   loaderUrl,
   renderImage,
-} from '../packages/image/src/index.ts'
+} from '../packages/fyrqo/src/image/index.ts'
 
 const files = (name: string, ext: string, widths: number[]): Record<string, string> =>
   Object.fromEntries(widths.map((w) => [w, `/_fyrqo/img/${name}.3f9a12c0.${w}.${ext}`]))

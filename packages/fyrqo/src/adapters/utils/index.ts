@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { ASSETS_PREFIX, CACHE_IMMUTABLE } from '@fyrqo/config/defaults'
-import { type HeaderRule, pathMatches, securityRule } from '@fyrqo/config/headers'
+import { ASSETS_PREFIX, CACHE_IMMUTABLE } from '#config/defaults'
+import { type HeaderRule, pathMatches, securityRule } from '#config/headers'
 
 export interface AdapterContext extends HeadersContext {
   root: string

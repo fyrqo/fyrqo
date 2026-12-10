@@ -1,6 +1,6 @@
 /** Shapes of route modules under `src/routes`. */
-import type { JSX } from '@fyrqo/core'
-import type { Database, FileStore, KvStore } from '@fyrqo/data'
+import type { JSX } from '#core'
+import type { Database, FileStore, KvStore } from '#data'
 
 export type Params = Record<string, string>
 

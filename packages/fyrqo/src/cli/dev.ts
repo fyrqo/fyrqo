@@ -1,9 +1,9 @@
 import { type FSWatcher, rmSync, watch } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import type { HeaderRule } from '@fyrqo/config/headers'
-import { isUpgraded, serveStatic } from '@fyrqo/serve'
-import { bunFiles, bunUpgrader, bunWebSocket } from '@fyrqo/serve/bun'
-import type { ClientManifest } from '@fyrqo/server'
+import type { HeaderRule } from '#config/headers'
+import { isUpgraded, serveStatic } from '#serve'
+import { bunFiles, bunUpgrader, bunWebSocket } from '#serve/bun'
+import type { ClientManifest } from '#server'
 import { build } from './build.ts'
 import {
   type ConfigOverrides,

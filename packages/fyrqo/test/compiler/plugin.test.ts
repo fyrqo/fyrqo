@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fyrqoPlugin } from '../src/index.ts'
+import { fyrqoPlugin } from '../../src/compiler/index.ts'
 
 const dir = join(import.meta.dir, '.plugin')
 afterAll(() => rmSync(dir, { recursive: true, force: true }))

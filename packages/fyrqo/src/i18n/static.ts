@@ -2,7 +2,7 @@
  * Static output of a translated site (RFC 0007 §6), as strings the build and adapters write: the
  * `prefix` root page and `sitemap.xml` with every locale's alternates.
  */
-import type { I18nOptions } from '@fyrqo/spec'
+import type { I18nOptions } from '#spec'
 import { linkOptions, localizeHref, splitPrefix } from './resolve.ts'
 
 export { type StaticPage, staticPages } from './resolve.ts'

@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { migrateRouteFile, migrateTypedRoutes } from '../src/migrate.ts'
+import { migrateRouteFile, migrateTypedRoutes } from '../../src/cli/migrate.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-migrate-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

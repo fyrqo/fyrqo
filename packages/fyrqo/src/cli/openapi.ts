@@ -1,1 +1,1 @@
-export * from '@fyrqo/openapi'
+export * from '#openapi'

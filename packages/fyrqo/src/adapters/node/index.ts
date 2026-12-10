@@ -1,6 +1,6 @@
 import { cpSync } from 'node:fs'
 import { join } from 'node:path'
-import { type AdapterContext, bundle } from '@fyrqo/adapter-utils'
+import { type AdapterContext, bundle } from '#adapters/utils'
 
 export interface NodeAdapterOptions {
   /** Output directory relative to `outDir`. Default `node`. */
@@ -31,7 +31,7 @@ export function nodeAdapter(options: NodeAdapterOptions = {}): {
         ctx,
         SERVER.replace(
           '__SERVE_NODE__',
-          JSON.stringify(Bun.resolveSync('@fyrqo/serve/node', import.meta.dir)),
+          JSON.stringify(Bun.resolveSync('#serve/node', import.meta.dir)),
         ),
         out,
         'index.js',

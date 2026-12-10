@@ -8,11 +8,7 @@
  * that arrive before the island is live are captured and replayed on the same element afterwards.
  */
 
-import {
-  ISLAND_IDLE_FALLBACK,
-  ISLAND_IDLE_TIMEOUT,
-  ISLAND_VISIBLE_MARGIN,
-} from '@fyrqo/config/defaults'
+import { ISLAND_IDLE_FALLBACK, ISLAND_IDLE_TIMEOUT, ISLAND_VISIBLE_MARGIN } from '#config/defaults'
 
 type Mount = (fn: () => unknown, el: Element) => () => void
 

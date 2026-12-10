@@ -5,7 +5,7 @@
  * keeps its old translation as `fuzzy`, and removed text becomes obsolete until `prune`.
  * `format: 'json'` stores the same fields as JSON.
  */
-import { I18N_FUZZY_MATCH, I18N_PO_WIDTH } from '@fyrqo/config/defaults'
+import { I18N_FUZZY_MATCH, I18N_PO_WIDTH } from '#config/defaults'
 
 export interface PoEntry {
   msgctxt?: string

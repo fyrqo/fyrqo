@@ -5,7 +5,7 @@ exports[`routeTypes routes by pattern, layouts by folder with groups, endpoints,
 export {}
 type M<T> = T
 
-declare module '@fyrqo/router' {
+declare module 'fyrqo/router' {
   interface Routes {
     "/": {
       params: {}
@@ -49,7 +49,7 @@ declare module '@fyrqo/router' {
   }
 }
 
-declare module '@fyrqo/realtime' {
+declare module 'fyrqo/realtime' {
   interface Channels {
     chat: M<typeof import("../../src/channels/chat.ts")>
   }

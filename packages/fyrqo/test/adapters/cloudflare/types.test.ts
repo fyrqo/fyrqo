@@ -10,7 +10,7 @@ import {
   typeNames,
   workersTypesExports,
   writeCloudflareTypes,
-} from '../src/types.ts'
+} from '../../../src/adapters/cloudflare/types.ts'
 
 const fixtures = join(import.meta.dir, 'fixtures')
 /** `wrangler types --include-runtime=false` for all-bindings.jsonc, recorded (e2e/cloudflare.test.ts re-checks it). */

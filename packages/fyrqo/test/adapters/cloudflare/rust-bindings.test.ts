@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test'
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readAppConfig } from '../src/config.ts'
+import { readAppConfig } from '../../../src/adapters/cloudflare/config.ts'
 import {
   bindingsRs,
   collectBindings,
   dotenvKeys,
   methodName,
   writeRustBindings,
-} from '../src/rust-bindings.ts'
+} from '../../../src/adapters/cloudflare/rust-bindings.ts'
 
 const fixtures = join(import.meta.dir, 'fixtures')
 

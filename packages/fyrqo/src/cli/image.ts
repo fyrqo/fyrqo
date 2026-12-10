@@ -1,1 +1,1 @@
-export * from '@fyrqo/image'
+export * from '#image'

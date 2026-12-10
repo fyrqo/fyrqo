@@ -2,7 +2,12 @@ import { expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bundle, headersFile, staticPathRules, writeHeaders } from '../src/index.ts'
+import {
+  bundle,
+  headersFile,
+  staticPathRules,
+  writeHeaders,
+} from '../../../src/adapters/utils/index.ts'
 
 const IMMUTABLE =
   '/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n'

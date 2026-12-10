@@ -3,7 +3,7 @@
  * an RFC 9457 `application/problem+json` 400 before the handler runs. The same spec feeds the
  * OpenAPI document and the typed client.
  */
-import type { RequestContext } from '@fyrqo/router'
+import type { RequestContext } from '#router'
 import { type Infer, type ObjectSchema, type Schema, s } from './schema.ts'
 import { type Issue, validate } from './validate.ts'
 

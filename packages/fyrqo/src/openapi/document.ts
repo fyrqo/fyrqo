@@ -2,7 +2,7 @@
  * The OpenAPI 3.2 document for an app's endpoints, built from `route()` specs (endpoints without
  * one are listed with what the path tells). Both runtimes serve this exact document.
  */
-import type { RouteDef } from '@fyrqo/router'
+import type { RouteDef } from '#router'
 import {
   Problem,
   type ResponseSpec,

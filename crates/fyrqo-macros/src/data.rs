@@ -1,6 +1,6 @@
 //! `#[derive(fyrqo::Data)]`: implements `fyrqo::Data` (TS type and JSON Schema) from the item and
 //! its serde attributes. The TS text must equal what the CLI's fast scanner writes from the
-//! source (`packages/cli/src/crates.ts`); `crates/fyrqo/tests/fixtures/data.rs` checks both.
+//! source (`packages/fyrqo/src/cli/crates.ts`); `crates/fyrqo/tests/fixtures/data.rs` checks both.
 
 use proc_macro2::TokenStream;
 use quote::quote;

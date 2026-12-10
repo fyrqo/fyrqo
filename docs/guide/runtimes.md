@@ -39,8 +39,8 @@ Switching later is one flag, because of **portable TS** (on by default): `fyrqo 
 
 | Adapter | `ts` | `rust` |
 | --- | --- | --- |
-| `@fyrqo/adapter-rust` (Docker, VPS, Fly…) | — | one native binary + Dockerfile |
-| `@fyrqo/adapter-cloudflare` | JS Worker | Rust Worker (Wasm) |
-| `@fyrqo/adapter-static` | yes | yes (pages rendered by the binary) |
-| `@fyrqo/target-tauri` | static pages | the whole app, in-process |
+| `fyrqo/adapters/rust` (Docker, VPS, Fly…) | — | one native binary + Dockerfile |
+| `fyrqo/adapters/cloudflare` | JS Worker | Rust Worker (Wasm) |
+| `fyrqo/adapters/static` | yes | yes (pages rendered by the binary) |
+| `fyrqo/tauri` | static pages | the whole app, in-process |
 | Bun, Node, Deno, Vercel, Netlify, AWS Lambda | yes | — (a clear error) |

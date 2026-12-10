@@ -1,4 +1,4 @@
-import { SHUTDOWN_SIGNALS, SHUTDOWN_TIMEOUT } from '@fyrqo/config/defaults'
+import { SHUTDOWN_SIGNALS, SHUTDOWN_TIMEOUT } from '#config/defaults'
 import type { FyrqoServer } from './server.ts'
 import type { ServeOptions } from './types.ts'
 

@@ -14,7 +14,7 @@ import {
   signal,
   untrack,
   useContext,
-} from '../src/index.ts'
+} from '../../src/core/index.ts'
 
 describe('signal', () => {
   test('reads, writes, peeks and updates', () => {

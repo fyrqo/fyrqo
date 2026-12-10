@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { removeStaleSessions } from '../src/sessions.ts'
+import { removeStaleSessions } from '../../src/cli/sessions.ts'
 
 test('removes dev build folders of dead processes and keeps live ones', () => {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-dev-'))

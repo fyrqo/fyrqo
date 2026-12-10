@@ -8,7 +8,7 @@
  * Each top-level entry is `{ schema, crate }`: `crate` says which crate gets the Rust type
  * (`false`: TS and JSON Schema only, e.g. frames the Rust runtime builds by hand).
  */
-import { s } from '@fyrqo/openapi'
+import { s } from '#openapi'
 
 const nonNeg = () => s.integer().min(0)
 /** Millisecond / byte / count values. */

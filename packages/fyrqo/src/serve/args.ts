@@ -1,5 +1,5 @@
-import { readEnv } from '@fyrqo/config'
-import { ENV_HOST, ENV_MODE, ENV_PORT, SERVER_HOST, SERVER_PORT } from '@fyrqo/config/defaults'
+import { readEnv } from '#config'
+import { ENV_HOST, ENV_MODE, ENV_PORT, SERVER_HOST, SERVER_PORT } from '#config/defaults'
 import type { ServeOptions } from './types.ts'
 
 /** Command line flags a built server understands: `--port`, `--host`, `--mode`. */

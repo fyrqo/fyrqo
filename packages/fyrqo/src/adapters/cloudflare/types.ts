@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { SRC_DIR, WORKER_ENTRY } from '@fyrqo/config/defaults'
+import { SRC_DIR, WORKER_ENTRY } from '#config/defaults'
 import { findConfigFile, parseConfig, rebasePaths } from './config.ts'
 import { scanWorker } from './worker.ts'
 import { findPackage } from './wrangler.ts'
@@ -134,7 +134,7 @@ declare global {
   }
 }
 
-declare module '@fyrqo/router' {
+declare module 'fyrqo/router' {
   interface Platform {
     /** Bindings from ${options.source}. */
     env: CloudflareEnv
@@ -155,7 +155,7 @@ export function fallbackDts(workersTypes: boolean): string {
   return `// Written by fyrqo sync. Do not edit.
 // ${MISSING_TOOLS.replace('cloudflare: ', '')}
 ${head}
-declare module '@fyrqo/router' {
+declare module 'fyrqo/router' {
   interface Platform {
     env: Record<string, unknown>
     ctx: ${workersTypes ? 'ExecutionContext' : 'unknown'}

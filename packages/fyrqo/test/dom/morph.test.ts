@@ -1,6 +1,6 @@
 import './setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { morph } from '../src/morph.ts'
+import { morph } from '../../src/dom/morph.ts'
 
 const parse = (html: string): HTMLElement => {
   const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}</body>`, 'text/html')

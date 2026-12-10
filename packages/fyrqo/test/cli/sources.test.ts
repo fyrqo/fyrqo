@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assertSources, checkSources, compilerOptions, parseJsonc } from '../src/sources.ts'
+import { assertSources, checkSources, compilerOptions, parseJsonc } from '../../src/cli/sources.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-src-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

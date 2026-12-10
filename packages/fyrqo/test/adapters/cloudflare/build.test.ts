@@ -10,8 +10,11 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { CLOUDFLARE_COMPATIBILITY_DATE } from '@fyrqo/config/defaults'
-import { type CloudflareAdapterOptions, cloudflareAdapter } from '../src/index.ts'
+import { CLOUDFLARE_COMPATIBILITY_DATE } from '#config/defaults'
+import {
+  type CloudflareAdapterOptions,
+  cloudflareAdapter,
+} from '../../../src/adapters/cloudflare/index.ts'
 
 const dirs: string[] = []
 afterAll(() => {
@@ -248,7 +251,16 @@ test('Rust runtime: the Wasm Worker goes in worker/, with the crate and src/work
 })
 
 test('src/worker.ts: its classes and handlers join the Worker, with platformContext', async () => {
-  const runtime = join(import.meta.dir, '..', 'src', 'runtime.ts')
+  const runtime = join(
+    import.meta.dir,
+    '..',
+    '..',
+    '..',
+    'src',
+    'adapters',
+    'cloudflare',
+    'runtime.ts',
+  )
   const a = app({
     'wrangler.jsonc': JSON.stringify({
       name: 'shop',

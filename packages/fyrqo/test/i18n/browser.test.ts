@@ -1,4 +1,4 @@
-import '../../dom/test/setup.ts'
+import '../dom/setup.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 
 // What the build defines in a translated app; read when the module loads.
@@ -19,8 +19,8 @@ g.__FYRQO_I18N__ = {
 document.documentElement.lang = 'es'
 history.replaceState(null, '', '/es/page?x=1#top')
 // A copy of its own: other tests load the module without the define.
-const fresh = '../src/index.ts?browser'
-const i18n = (await import(fresh)) as typeof import('../src/index.ts')
+const fresh = '../../src/i18n/index.ts?browser'
+const i18n = (await import(fresh)) as typeof import('../../src/i18n/index.ts')
 delete g.__FYRQO_I18N__
 
 const SWAP = Symbol.for('fyrqo.swap')

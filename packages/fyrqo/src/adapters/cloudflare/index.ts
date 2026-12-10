@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { type AdapterContext, bundle, staticPathRules, writeHeaders } from '@fyrqo/adapter-utils'
+import { type AdapterContext, bundle, staticPathRules, writeHeaders } from '#adapters/utils'
 import {
   CLOUDFLARE_CHANNELS_BINDING,
   CLOUDFLARE_CHANNELS_CLASS,
@@ -23,7 +23,7 @@ import {
   REALTIME_TRANSPORTS,
   SRC_DIR,
   WORKER_ENTRY,
-} from '@fyrqo/config/defaults'
+} from '#config/defaults'
 import {
   addChannelsObject,
   deployRedirect,
@@ -102,9 +102,7 @@ async function channelNames(serverEntry: string): Promise<string[]> {
  * `platformContext`, then the file's own exports.
  */
 function rustUserModule(root: string, outDir: string, file: string): string {
-  const runtime = JSON.stringify(
-    Bun.resolveSync('@fyrqo/adapter-cloudflare/runtime', import.meta.dir),
-  )
+  const runtime = JSON.stringify(Bun.resolveSync('#adapters/cloudflare/runtime', import.meta.dir))
   const optionsFile = join(outDir, 'server', 'options.json')
   const module = join(root, '.fyrqo', 'cloudflare', 'rust-worker.ts')
   mkdirSync(dirname(module), { recursive: true })
@@ -134,7 +132,7 @@ function channelsClass(): string {
       transports: REALTIME_TRANSPORTS,
     },
   }
-  const from = JSON.stringify(Bun.resolveSync('@fyrqo/realtime/cloudflare', import.meta.dir))
+  const from = JSON.stringify(Bun.resolveSync('#realtime/cloudflare', import.meta.dir))
   return [
     'import { channels } from __SERVER_ENTRY__',
     `import { channelsObject } from ${from}`,

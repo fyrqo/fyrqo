@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { generatePreviews, imageFile, previewTags, readHead, splitTitle } from '../src/og.ts'
+import { generatePreviews, imageFile, previewTags, readHead, splitTitle } from '../../src/cli/og.ts'
 
 const page = (head: string) =>
   `<!doctype html><html lang="es"><head><meta charset="utf-8">${head}</head><body><h1>x</h1></body></html>`

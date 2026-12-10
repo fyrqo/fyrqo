@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { vercelAdapter } from '../src/index.ts'
+import { vercelAdapter } from '../../../src/adapters/vercel/index.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'fyrqo-vercel-images-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))

@@ -4,8 +4,8 @@
  * the same schemas, and clients get the types.
  */
 
-import type { Infer, Schema } from '@fyrqo/openapi'
-import type { ContractSchemas } from '@fyrqo/spec'
+import type { Infer, Schema } from '#openapi'
+import type { ContractSchemas } from '#spec'
 
 type Events = Record<string, Schema<unknown>>
 type Rpcs = Record<string, { input: Schema<unknown>; output: Schema<unknown> }>
@@ -43,7 +43,7 @@ export function channel<
 }
 
 /** JSON Schemas of a contract (`channels.json` for the Rust runtime). */
-export type { ContractSchemas } from '@fyrqo/spec'
+export type { ContractSchemas } from '#spec'
 
 export function contractSchemas(contract: Contract): ContractSchemas {
   const map = <T>(o: Record<string, T>, f: (v: T) => Record<string, unknown>) =>

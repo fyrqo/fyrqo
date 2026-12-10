@@ -1,4 +1,4 @@
-import { type JSX, SSR_HOOKS } from '@fyrqo/core'
+import { type JSX, SSR_HOOKS } from '#core'
 import { type ImageProps, imageMarkup, imageOptions, pictureInner } from './index.ts'
 
 /**

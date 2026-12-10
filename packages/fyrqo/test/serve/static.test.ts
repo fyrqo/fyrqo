@@ -2,9 +2,9 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { nodeFiles } from '../src/files.ts'
-import { bunFiles } from '../src/hosts/bun.ts'
-import { fileEtag, noneMatch, parseRange, serveStatic } from '../src/static.ts'
+import { nodeFiles } from '../../src/serve/files.ts'
+import { bunFiles } from '../../src/serve/hosts/bun.ts'
+import { fileEtag, noneMatch, parseRange, serveStatic } from '../../src/serve/static.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-static-'))
 mkdirSync(join(dir, '_fyrqo'))

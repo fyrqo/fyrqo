@@ -3,8 +3,8 @@
  * file's own route) and `href()` inlining (calls with literal arguments become strings).
  */
 import { dirname, relative } from 'node:path'
-import { href } from '@fyrqo/router'
 import type { Program } from 'oxc-parser'
+import { href } from '#router'
 
 interface Spanned {
   type: string

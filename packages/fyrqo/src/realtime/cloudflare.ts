@@ -8,8 +8,8 @@
  *
  * Web-standard code only: the Durable Object types are declared here, not imported.
  */
-import type { Platform } from '@fyrqo/router'
-import type { RealtimeOptions } from '@fyrqo/spec'
+import type { Platform } from '#router'
+import type { RealtimeOptions } from '#spec'
 import { CHANNEL_PREFIX, problemOf, type ServerFrame } from './protocol.ts'
 import {
   type ChannelModule,

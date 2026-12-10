@@ -2,9 +2,9 @@
  * Enforces framework size budgets (brotli). Fails CI when a change makes the client heavier.
  * The measurement and budgets live in `fyrqo/framework-sizes` (the website shows the same numbers).
  */
-import { measureSizes } from '../packages/cli/src/framework-sizes.ts'
+import { measureSizes } from '../packages/fyrqo/src/cli/framework-sizes.ts'
 
-export { BUDGETS, measureSizes, type Size } from '../packages/cli/src/framework-sizes.ts'
+export { BUDGETS, measureSizes, type Size } from '../packages/fyrqo/src/cli/framework-sizes.ts'
 
 if (import.meta.main) {
   const kb = (n: number): string => `${(n / 1024).toFixed(2)} KB`

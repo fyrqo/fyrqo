@@ -3,7 +3,7 @@
  * and Durable Object code in `src/worker.ts` the same `ctx.kv` / `ctx.db` loaders get, from the
  * app's `data` options, which the generated Worker entry hands over with `configure()`.
  */
-import { createData, type Database, type DataOptions, type KvStore } from '@fyrqo/data'
+import { createData, type Database, type DataOptions, type KvStore } from '#data'
 
 /** Shared through `globalThis`, so two copies of this module (bundled twice) see the same options. */
 const OPTIONS = Symbol.for('fyrqo.cloudflare.options')

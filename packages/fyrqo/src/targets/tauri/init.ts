@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import pkg from '../package.json' with { type: 'json' }
+import pkg from '../../../package.json' with { type: 'json' }
 
 /** The crates are released in lockstep with this package: the same version, pinned exactly. */
 const CRATE_DEP = JSON.stringify(`=${pkg.version}`)

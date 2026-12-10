@@ -1,5 +1,5 @@
-import { type HeaderRule, headerRules, scriptHash, securityRule } from '@fyrqo/config/headers'
-import { type AppOptions, type ClientManifest, inlineScriptBodies } from '@fyrqo/server'
+import { type HeaderRule, headerRules, scriptHash, securityRule } from '#config/headers'
+import { type AppOptions, type ClientManifest, inlineScriptBodies } from '#server'
 import type { ResolvedConfig } from './config.ts'
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import type { PageModule, RouteDef } from '@fyrqo/router'
-import { createHandler, memoryCache, revalidatePath } from '../src/index.ts'
-import { SSRNode } from '../src/runtime.ts'
+import type { PageModule, RouteDef } from '#router'
+import { createHandler, memoryCache, revalidatePath } from '../../src/server/index.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
 
 const manifest = { islands: {}, loader: '' }
 const get = (path: string, method = 'GET'): Request =>

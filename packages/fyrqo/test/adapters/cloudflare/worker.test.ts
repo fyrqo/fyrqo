@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test'
-import { checkWorkerConfig, scanWorker, workerEntry } from '../src/worker.ts'
+import {
+  checkWorkerConfig,
+  scanWorker,
+  workerEntry,
+} from '../../../src/adapters/cloudflare/worker.ts'
 
 test('scanWorker: classes by name, the four handlers, types ignored', () => {
   expect(

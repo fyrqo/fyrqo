@@ -12,8 +12,8 @@ import {
   IMAGE_QUALITY_LOADER,
   IMAGE_SIZES_AUTO,
   IMAGE_WIDTHS,
-} from '@fyrqo/config/defaults'
-import type { ImageOptions, ImageSource } from '@fyrqo/spec'
+} from '#config/defaults'
+import type { ImageOptions, ImageSource } from '#spec'
 
 export { Image } from './image.tsx'
 export type { ImageOptions, ImageSource }

@@ -4,8 +4,8 @@
  * are no keys to write. On the server the locale comes from the request (the render scope); in
  * the browser from a signal, so islands re-render their text when it changes.
  */
-import { currentScope, Signal } from '@fyrqo/core'
-import type { I18nCookie, I18nRouting } from '@fyrqo/spec'
+import { currentScope, Signal } from '#core'
+import type { I18nCookie, I18nRouting } from '#spec'
 import { type LinkOptions, localizeHref } from './link.ts'
 import { parts, plain, pluralCategories, pluralCategory, type Tag } from './message.ts'
 

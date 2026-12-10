@@ -5,7 +5,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { CLOUDFLARE_CONFIG_FILES, SRC_DIR, WORKER_ENTRY } from '@fyrqo/config/defaults'
+import { CLOUDFLARE_CONFIG_FILES, SRC_DIR, WORKER_ENTRY } from '#config/defaults'
 import { findConfigFile, readAppConfig, rebasePaths } from './config.ts'
 import {
   DEV_SCHEDULED_PATH,

@@ -1,19 +1,24 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { compile } from '@fyrqo/compiler'
-import * as resolve from '@fyrqo/i18n/resolve'
-import type { LayoutModule, PageModule, RouteDef } from '@fyrqo/router'
-import type { I18nLocale, I18nOptions, I18nRouting, PreferencesOptions } from '@fyrqo/spec'
-import type { App } from '../src/index.ts'
-import { createHandler } from '../src/index.ts'
+import { compile } from '#compiler'
+import * as resolve from '#i18n/resolve'
+import type { LayoutModule, PageModule, RouteDef } from '#router'
+import type { I18nLocale, I18nOptions, I18nRouting, PreferencesOptions } from '#spec'
+import type { App } from '../../src/server/index.ts'
+import { createHandler } from '../../src/server/index.ts'
 
 let seq = 0
 const out = join(import.meta.dir, '.compiled-i18n')
 afterAll(() => rmSync(out, { recursive: true, force: true }))
 
 async function load<T>(source: string, id = 'src/routes/+page.tsx'): Promise<T> {
-  const { code } = compile(source, 'test.tsx', { mode: 'ssr', id })
+  const { code } = compile(source, 'test.tsx', {
+    mode: 'ssr',
+    id,
+    domRuntime: '#dom',
+    ssrRuntime: '#server/runtime',
+  })
   const file = join(out, `m${seq++}.ts`)
   await Bun.write(file, code)
   return import(file) as Promise<T>
@@ -65,14 +70,14 @@ const base = (routing: I18nRouting): I18nOptions => ({
 
 const manifest = { islands: {}, loader: 'LOADER()' }
 const page = await load<PageModule>(`
-  import { l, m } from '@fyrqo/i18n'
+  import { l, m } from 'fyrqo/i18n'
   export const head = { title: 'Home' }
   export default function Page() {
     return <main><h1>{m(0, "Hello, <0>world</0>!", undefined, [(c) => <b>{c}</b>])}</h1><a href={l('/about')}>{m(2, "About")}</a></main>
   }`)
 const about = await load<PageModule>(`export default function About() { return <p>about</p> }`)
 const go = await load<PageModule>(
-  `import { redirect } from '@fyrqo/server'
+  `import { redirect } from 'fyrqo/server'
    export function loader() { throw redirect('/about') }
    export default function Go() { return <p /> }`,
 )
@@ -235,7 +240,7 @@ const preferences: PreferencesOptions = {
   script: 'SET_PREFS()',
 }
 const sized = await load<LayoutModule>(`
-  import { preference } from '@fyrqo/store'
+  import { preference } from 'fyrqo/store'
   const size = preference('textSize', { values: ['normal', 'large'], default: 'normal' })
   export default function L(props: { children: unknown }) {
     return <div data-size={size.value}>{props.children}</div>

@@ -3,7 +3,7 @@
  * `#` (the count, in plurals) and `\` escaping the next character. Rendering a message is the same
  * in every runtime: the Rust runtime (`fyrqo::i18n`) mirrors these functions byte for byte.
  */
-import { isSignal } from '@fyrqo/core'
+import { isSignal } from '#core'
 
 /** A message's tag: renders its content (`<0>…</0>`), or itself (`<0/>`). Attributes stay in code. */
 export type Tag = (children?: unknown[]) => unknown
