@@ -261,6 +261,7 @@
       },
       "devDependencies": {
         "@fyrqo/compiler": "workspace:*",
+        "@fyrqo/openapi": "workspace:*",
       },
     },
     "packages/spec": {

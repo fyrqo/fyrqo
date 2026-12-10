@@ -4,6 +4,7 @@ import {
   CHANNEL_PREFIX,
   CLOUDFLARE_CHANNELS_BINDING,
   ENV_MODE,
+  INVALID_SEARCH,
   ISR_MAX_ENTRIES,
   ISR_STALE_WHILE_REVALIDATE,
   LANG,
@@ -70,7 +71,18 @@ export interface AppOptions extends Spec.AppOptions {
 }
 
 /** What `handle` in `src/hooks.ts` receives: the request, before routing. */
-export type HookContext = Omit<RequestContext, 'params'>
+export type HookContext = Omit<RequestContext, 'params' | 'search'>
+
+/**
+ * Parses a query string with a route module's `search` schema: the value for `ctx.search`, or
+ * the response for an invalid one. The generated server entry passes `parseSearch` from
+ * `@fyrqo/openapi` when a route exports `search`.
+ */
+export type SearchParser = (
+  search: unknown,
+  params: URLSearchParams,
+  strict: boolean,
+) => { value: Record<string, unknown> } | { response: Response }
 
 /**
  * Middleware, exported as `handle` from `src/hooks.ts`. Runs for every request (pages,
@@ -104,6 +116,8 @@ export interface App {
   options?: AppOptions
   /** `src/channels/<name>.ts` modules, served at `/_fyrqo/ch/<name>`. */
   channels?: Record<string, ChannelModule>
+  /** Parses `search` schemas of route modules into `ctx.search`. */
+  parseSearch?: SearchParser
 }
 
 export type Handler = (request: Request, platform?: unknown) => Promise<Response>
@@ -172,8 +186,16 @@ function buffered(body: string, init: ResponseInit): Response {
   return response
 }
 
-/** Creates a JSON `Response`. */
-export function json(data: unknown, init: ResponseInit = {}): Response {
+/**
+ * A `Response` that remembers the type of its JSON body, for the typed API client
+ * (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). Types only.
+ */
+export interface TypedResponse<T> extends Response {
+  readonly '~data'?: () => T
+}
+
+/** Creates a JSON `Response`; its body's type reaches the typed API client. */
+export function json<T>(data: T, init: ResponseInit = {}): TypedResponse<T> {
   const headers = new Headers(init.headers)
   if (!headers.has('content-type')) headers.set('content-type', 'application/json; charset=utf-8')
   // Buffered: GET endpoints get an ETag and 304s too.
@@ -678,7 +700,14 @@ export function createHandler(app: App): Handler {
       200,
       () => page.loader?.(ctx),
       (data) => {
-        const props = { params: ctx.params, url: ctx.url, data: data as never, form }
+        // `search` only for pages with a schema: page islands serialize their props.
+        const props = {
+          params: ctx.params,
+          url: ctx.url,
+          data: data as never,
+          form,
+          ...(page.search !== undefined ? { search: ctx.search } : {}),
+        }
         // Client-only page: an island the browser renders, with `+loading` in its place until then.
         if (page.ssr === false)
           return page.default({
@@ -804,7 +833,7 @@ export function createHandler(app: App): Handler {
     try {
       return await hook({ ctx: base, resolve: (ctx) => dispatch(ctx, headers) })
     } catch (e) {
-      return fromThrown(e, { ...base, params: {} }, headers, null)
+      return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
     }
   }
 
@@ -816,7 +845,7 @@ export function createHandler(app: App): Handler {
       const mod = Object.hasOwn(app.channels, name) ? app.channels[name] : undefined
       if (mod) {
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
-        if (crossSite({ ...base, params: {} }, trusted))
+        if (crossSite({ ...base, params: {}, search: {} }, trusted))
           return new Response('Cross-site channel connection', { status: 403 })
         // Cloudflare Workers with the channels Durable Object: the room's object serves it.
         const ns = channelsNamespace(
@@ -852,12 +881,22 @@ export function createHandler(app: App): Handler {
     const api = modeFor(base.platform) === 'api'
     const found = match(url.pathname)
     if (!found || (api && !found.route.endpoint)) {
-      const ctx: RequestContext = { ...base, params: {} }
+      const ctx: RequestContext = { ...base, params: {}, search: {} }
       return fromThrown(notFound(), ctx, headers, null)
     }
-    const ctx: RequestContext = { ...base, params: found.params as Params }
+    const ctx: RequestContext = { ...base, params: found.params as Params, search: {} }
     const { route } = found
     try {
+      // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
+      const schema = route.page?.search ?? route.endpoint?.search
+      if (schema !== undefined) {
+        if (!app.parseSearch)
+          throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
+        const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
+        const parsed = app.parseSearch(schema, url.searchParams, strict)
+        if ('response' in parsed) return withHeaders(parsed.response, headers)
+        ctx.search = parsed.value
+      }
       const wantsPage =
         !api &&
         route.page &&
