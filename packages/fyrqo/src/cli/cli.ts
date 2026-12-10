@@ -11,7 +11,8 @@ import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
 import { tauriIcons } from './icons.ts'
 import { migrateTypedRoutes } from './migrate.ts'
-import { generatePreviews } from './og.ts'
+import { generatePreviews, ogPeerRanges } from './og.ts'
+import { migrateOnePackage } from './one-package.ts'
 import { finishStatic, prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
 import {
@@ -25,8 +26,15 @@ import {
   writeRustTypes,
 } from './rust.ts'
 
-const VERSION: string = (await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json())
-  .version
+const PKG: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
+const VERSION: string = field(PKG, 'version') ?? '0.0.0'
+
+/** A string field of a JSON object, if it is one. */
+function field(value: unknown, key: string): string | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const v: unknown = Reflect.get(value, key)
+  return typeof v === 'string' ? v : undefined
+}
 
 const HELP = `fyrqo ${VERSION}
 
@@ -36,11 +44,12 @@ Commands:
   dev       Start the dev server with live reload
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
-  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or cloudflare
+  add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), cloudflare or og
   sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings)
   i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,
             CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries
   migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>
+  migrate one-package   Move from the @fyrqo/* packages to fyrqo alone: imports, tsconfig, package.json
   tauri init  Scaffold src-tauri for desktop and mobile (--identifier com.example.app)
 
 Options:
@@ -117,8 +126,22 @@ export async function run(args: string[]): Promise<void> {
     return
   }
   if (command === 'migrate') {
+    if (args[1] === 'one-package') {
+      // No loadConfig: the app's config may import an @fyrqo/* package that is already uninstalled.
+      const r = migrateOnePackage(root, VERSION, await ogPeerRanges())
+      for (const f of r.changed) console.log(`  ${f}`)
+      for (const { file, specifiers } of r.internal)
+        console.warn(
+          `  ${file}: ${specifiers.join(', ')} is internal to fyrqo now; use its public entry points`,
+        )
+      console.log(`  ${r.changed.length} file${r.changed.length === 1 ? '' : 's'} changed`)
+      if (r.removed.length)
+        console.log(`  removed ${r.removed.join(', ')}; run your package manager's install`)
+      if (r.internal.length) process.exitCode = 1
+      return
+    }
     if (args[1] !== 'typed-routes') {
-      console.error('Usage: fyrqo migrate typed-routes')
+      console.error('Usage: fyrqo migrate <typed-routes|one-package>')
       process.exitCode = 1
       return
     }

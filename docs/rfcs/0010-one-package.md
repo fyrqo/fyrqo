@@ -151,7 +151,8 @@ Apps keep working without changes; installs print the deprecation with the new i
 
 Not breaking for apps: the old packages keep working, deprecated, and the imports in the guide do not change.
 
-- `fyrqo upgrade` rewrites an app's `@fyrqo/*` imports and `package.json` entries to the new paths.
+- `fyrqo migrate one-package` rewrites an app's `@fyrqo/*` imports and `package.json` entries to the new paths (named
+  like the existing `fyrqo migrate typed-routes`).
 - In the same release: the guide (`deployment.md`, `cloudflare.md`, `config.md`, `apps.md`), `AGENTS.md`,
   `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, the starters and the templates repo, www.fyrqo.com and Prismora's Fyrqo
   example.

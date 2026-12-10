@@ -12,42 +12,13 @@
  */
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { MOVED_IMPORTS as PUBLIC } from '../packages/fyrqo/src/cli/one-package.ts'
 import { AREAS, type Area, oldPackage } from './areas.ts'
 
 const root = join(import.meta.dir, '..')
 
 /** Areas that never had a release of their own: nothing on npm to move. */
 const NEVER_PUBLISHED: readonly string[] = ['@fyrqo/i18n']
-
-/** Where each old entry point went, among fyrqo's public import paths. Missing: internal now. */
-export const PUBLIC: Record<string, string> = {
-  '@fyrqo/core': 'fyrqo',
-  '@fyrqo/core/jsx-runtime': 'fyrqo/jsx-runtime',
-  '@fyrqo/core/jsx-dev-runtime': 'fyrqo/jsx-dev-runtime',
-  '@fyrqo/dom/navigation': 'fyrqo/navigation',
-  '@fyrqo/fmt': 'fyrqo/fmt',
-  '@fyrqo/image': 'fyrqo/image',
-  '@fyrqo/openapi': 'fyrqo/openapi',
-  '@fyrqo/openapi/client': 'fyrqo/client',
-  '@fyrqo/realtime': 'fyrqo/realtime',
-  '@fyrqo/realtime/client': 'fyrqo/realtime',
-  '@fyrqo/router': 'fyrqo/router',
-  '@fyrqo/server': 'fyrqo/server',
-  '@fyrqo/store': 'fyrqo/store',
-  '@fyrqo/adapter-aws-lambda': 'fyrqo/adapters/aws-lambda',
-  '@fyrqo/adapter-bun': 'fyrqo/adapters/bun',
-  '@fyrqo/adapter-cloudflare': 'fyrqo/adapters/cloudflare',
-  '@fyrqo/adapter-cloudflare/runtime': 'fyrqo/adapters/cloudflare/runtime',
-  '@fyrqo/adapter-deno': 'fyrqo/adapters/deno',
-  '@fyrqo/adapter-netlify': 'fyrqo/adapters/netlify',
-  '@fyrqo/adapter-node': 'fyrqo/adapters/node',
-  '@fyrqo/adapter-rust': 'fyrqo/adapters/rust',
-  '@fyrqo/adapter-static': 'fyrqo/adapters/static',
-  '@fyrqo/adapter-utils': 'fyrqo/adapters/utils',
-  '@fyrqo/adapter-vercel': 'fyrqo/adapters/vercel',
-  '@fyrqo/target-tauri': 'fyrqo/tauri',
-  '@fyrqo/target-tauri/client': 'fyrqo/tauri/client',
-}
 
 export interface Moved {
   name: string
