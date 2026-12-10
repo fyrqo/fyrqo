@@ -86,4 +86,5 @@ Pages rendered per request (not prerendered) get no generated image; set `og:ima
 - A Speculation Rules script and `@view-transition` ([Instant navigation](/docs/navigation))
 - `<link rel="preload">` for your main fonts' Latin subsets (no layout shift from late font swaps)
 - `modulepreload` for `client:load` islands
+- With [`i18n`](/docs/i18n): `<html lang dir>` for the page's locale, `hreflang` alternates for every locale and `x-default`, a canonical link (unless you set one), `og:locale`, and a translated title, description and meta content. Set `i18n.site` for absolute links and a `sitemap.xml` with every page's alternates
 - Security headers: `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`

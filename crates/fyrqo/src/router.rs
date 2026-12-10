@@ -172,7 +172,7 @@ pub fn build_path(pattern: &str, params: &Params) -> Result<String, String> {
 }
 
 /// `application/x-www-form-urlencoded` byte serialization, as `URLSearchParams` writes it.
-fn form_encode(s: &str, out: &mut String) {
+pub(crate) fn form_encode(s: &str, out: &mut String) {
     for &b in s.as_bytes() {
         match b {
             b' ' => out.push('+'),

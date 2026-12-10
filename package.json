@@ -11,7 +11,7 @@
   "scripts": {
     "lint": "biome check .",
     "format": "biome check --write .",
-    "typecheck": "bun run sync && tsc -p tsconfig.json --noEmit && tsc -p examples/basic --noEmit && tsc -p examples/rust-app --noEmit",
+    "typecheck": "bun run sync && tsc -p tsconfig.json --noEmit && tsc -p examples/basic --noEmit && tsc -p examples/rust-app --noEmit && tsc -p examples/i18n --noEmit",
     "test": "bun test packages scripts",
     "test:coverage": "bun test packages scripts --coverage --coverage-reporter=text --coverage-reporter=lcov && bun scripts/coverage-check.ts",
     "size": "bun scripts/size-check.ts",
@@ -24,13 +24,13 @@
     "e2e": "bun test e2e --timeout 600000",
     "e2e:runtimes": "bun e2e/runtimes/run.ts",
     "e2e:server": "bun e2e/server/conformance.ts",
-    "e2e:rust": "bun scripts/rust-parity.ts examples/basic && bun scripts/rust-parity.ts examples/rust-app && bun scripts/rust-static-parity.ts examples/blog",
+    "e2e:rust": "bun scripts/rust-parity.ts examples/basic && bun scripts/rust-parity.ts examples/rust-app && bun scripts/rust-parity.ts examples/i18n && bun scripts/rust-static-parity.ts examples/blog",
     "gen": "bun scripts/gen-defaults.ts && bun packages/spec/gen.ts && bun scripts/gen-config-docs.ts",
     "gen:check": "bun scripts/gen-defaults.ts --check && bun packages/spec/gen.ts --check && bun scripts/gen-config-docs.ts --check",
     "standards": "bun scripts/standards.ts --latest",
     "bench": "bun scripts/bench.ts",
     "crates:check": "cargo publish --workspace --dry-run --allow-dirty",
-    "sync": "bun packages/cli/bin/fyrqo.ts sync --root examples/basic && bun packages/cli/bin/fyrqo.ts sync --root examples/rust-app && bun packages/cli/bin/fyrqo.ts sync --root examples/blog"
+    "sync": "bun packages/cli/bin/fyrqo.ts sync --root examples/basic && bun packages/cli/bin/fyrqo.ts sync --root examples/rust-app && bun packages/cli/bin/fyrqo.ts sync --root examples/blog && bun packages/cli/bin/fyrqo.ts sync --root examples/i18n"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

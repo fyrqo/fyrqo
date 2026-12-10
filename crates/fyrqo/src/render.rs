@@ -16,6 +16,8 @@ pub struct IslandUse {
     pub id: String,
     pub url: String,
     pub strategy: String,
+    /// Its catalog chunk for the page's locale (`fyrqo/i18n`).
+    pub catalog: Option<String>,
 }
 
 type Region = (u32, BoxFuture<'static, Result<Value>>);
@@ -48,6 +50,10 @@ pub struct Render {
     image_options: Arc<Value>,
     /// Outside islands and Suspense regions: images take part in the automatic priority.
     image_scope: bool,
+    /// The page's locale (`fyrqo/i18n`), when the app is translated.
+    i18n: Option<Arc<crate::i18n::Page>>,
+    /// The reader's preferences (`preference()` from `fyrqo/store`), by name.
+    prefs: Arc<Vec<(String, String)>>,
 }
 
 impl Render {
@@ -60,7 +66,26 @@ impl Render {
             stream,
             image_options: Arc::new(crate::image::default_options()),
             image_scope: true,
+            i18n: None,
+            prefs: Arc::default(),
         }
+    }
+
+    /// Sets the page's locale and the reader's preferences.
+    pub fn with_page(mut self, i18n: Option<crate::i18n::Page>, prefs: Vec<(String, String)>) -> Render {
+        self.i18n = i18n.map(Arc::new);
+        self.prefs = Arc::new(prefs);
+        self
+    }
+
+    /// The page's locale, for compiled `fyrqo/i18n` calls.
+    pub fn i18n(&self) -> Option<&crate::i18n::Page> {
+        self.i18n.as_deref()
+    }
+
+    /// A preference's value for this reader (`textSize.value`).
+    pub fn preference(&self, name: &str) -> Value {
+        self.prefs.iter().find(|(k, _)| k == name).map_or(Value::Undefined, |(_, v)| Value::str(v.as_str()))
     }
 
     /// Sets the `images` options `<Image>` renders with.
@@ -178,12 +203,19 @@ impl Render {
         } else {
             esc(&render(inner).await?)
         };
+        let catalog = self.i18n.as_ref().and_then(|p| self.manifest.i18n.get(id)?.get(&p.locale).cloned());
         if let Ok(mut s) = self.state.lock() {
-            s.islands.push(IslandUse { id: id.to_string(), url: url.clone(), strategy: strategy.clone() });
+            s.islands.push(IslandUse {
+                id: id.to_string(),
+                url: url.clone(),
+                strategy: strategy.clone(),
+                catalog: catalog.clone(),
+            });
         }
         let data = escape(&serialize_props(&props, only, name, self.dev)?).into_owned();
+        let l = catalog.map(|c| format!(" data-l=\"{}\"", escape(&c))).unwrap_or_default();
         let s = format!(
-            "{}{}",
+            "{l}{}{}",
             if strategy == "visible" { String::new() } else { format!(" data-s=\"{strategy}\"") },
             if only { " data-u" } else { "" }
         );

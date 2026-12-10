@@ -34,6 +34,10 @@ export interface AppOptions {
   headers?: HeaderRule[]
   /** `images`: what `<Image>` needs at render time, in both runtimes. */
   images?: ImageOptions
+  /** `i18n`: what both runtimes need to resolve the locale and render messages (RFC 0007). */
+  i18n?: I18nOptions
+  /** Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages. */
+  preferences?: PreferencesOptions
   /** Set by `fyrqo dev`. */
   dev?: boolean
 }
@@ -79,6 +83,8 @@ export interface ClientManifest {
   build?: string
   /** Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON). */
   loading?: string
+  /** Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it). */
+  i18n?: Record<string, Record<string, string>>
 }
 
 export interface ClientNavigation {
@@ -175,6 +181,60 @@ export interface HeaderRule {
   remove?: string[]
 }
 
+/** Locale → message id → its translation (`null`: render the source). A plural is an array of forms, by `plural.categories`. */
+export type I18nCatalogs = Record<string, unknown[]>
+
+export interface I18nCookie {
+  name: string
+  /** Seconds. */
+  maxAge: number
+}
+
+export interface I18nLocale {
+  /** BCP 47 tag, as configured. */
+  code: string
+  /** Its own name (`Español`, `العربية`), from `Intl.DisplayNames`. */
+  name: string
+  /** Writing direction, for `<html dir>`. */
+  dir: 'ltr' | 'rtl'
+  /** `og:locale` form (`es_ES`). */
+  og: string
+  plural: I18nPlural
+}
+
+/** `i18n`: what both runtimes need to resolve the locale and render messages (RFC 0007). */
+export interface I18nOptions {
+  /** The language the code is written in. */
+  source: string
+  /** Every locale, the source included, in config order. */
+  locales: I18nLocale[]
+  routing: I18nRouting
+  /** `domain` routing: host → locale. */
+  domains?: Record<string, string>
+  /** `query` routing: the parameter naming the locale. */
+  queryParam: string
+  /** How a request whose URL names no locale is matched, in order. */
+  detect: ('url' | 'cookie' | 'header')[]
+  /** The cookie that keeps the reader's choice, or `false` for none. */
+  cookie: I18nCookie | false
+  /** Absolute origin for alternate and canonical links (`https://acme.dev`). Default: the request's. */
+  site?: string
+  catalogs: I18nCatalogs
+  /** `head` strings (title, description, meta content) → message id. */
+  head?: Record<string, number>
+  /** `query` and `none` routing: body of the head script of prerendered pages that opens the reader's locale's file. */
+  script?: string
+}
+
+export interface I18nPlural {
+  /** The plural categories of the language, in CLDR order (`one`, `other`…): what `msgstr[i]` holds. */
+  categories: string[]
+  /** The gettext `Plural-Forms` expression of `n` (an integer) giving the index into `categories`, derived from `Intl.PluralRules`. */
+  expr: string
+}
+
+export type I18nRouting = 'prefix' | 'prefix-except-source' | 'domain' | 'query' | 'none'
+
 /** `images`: what `<Image>` needs at render time, in both runtimes. */
 export interface ImageOptions {
   /** Widths the build encodes, and the widths a runtime loader may ask for. */
@@ -257,6 +317,29 @@ export interface Operation {
   body?: JsonSchema
   /** The body may be missing. */
   bodyOptional?: boolean
+}
+
+/** A reader preference declared with `preference()` from `fyrqo/store`. */
+export interface Preference {
+  /** Its key in the cookie. */
+  name: string
+  /** The allowed values. */
+  values: string[]
+  default: string
+  /** Set on `<html>` (`data-text-size` for `textSize`). */
+  attribute: string
+}
+
+/** Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages. */
+export interface PreferencesOptions {
+  /** The one cookie all preferences are kept in. */
+  cookie: string
+  /** Seconds the cookie is kept. */
+  maxAge: number
+  /** Every declared preference, in declaration order. */
+  declared?: Preference[]
+  /** Body of the head script of prerendered pages that sets the attributes before the first paint. */
+  script: string
 }
 
 export type Prerender = 'conservative' | 'moderate' | 'eager'

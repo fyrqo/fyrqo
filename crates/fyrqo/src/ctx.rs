@@ -34,6 +34,11 @@ pub struct Ctx {
     pub input: std::sync::OnceLock<Value>,
     /// The query string parsed with the route's `search` schema (`ctx.search`).
     pub search: std::sync::OnceLock<Value>,
+    /// The request's locale (`ctx.locale`): resolved from the URL, cookie or header with `i18n`,
+    /// else the app's `lang`.
+    pub locale: String,
+    /// The locale resolution (`i18n`), read when routing and rendering.
+    pub(crate) resolution: Option<Arc<crate::i18n::Resolution>>,
 }
 
 impl Ctx {
@@ -55,6 +60,8 @@ impl Ctx {
             files: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
+            locale: crate::defaults::LANG.to_string(),
+            resolution: None,
         }
     }
 
@@ -77,6 +84,8 @@ impl Ctx {
             files: self.files.clone(),
             input: self.input.clone(),
             search: self.search.clone(),
+            locale: self.locale.clone(),
+            resolution: self.resolution.clone(),
         })
     }
 
@@ -277,6 +286,7 @@ impl Ctx {
             ),
             ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
             ("search", self.search()),
+            ("locale", Value::str(self.locale.as_str())),
         ])
     }
 }

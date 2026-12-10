@@ -58,6 +58,10 @@
       "types": "./dist/fmt.d.ts",
       "default": "./src/fmt.ts"
     },
+    "./i18n": {
+      "types": "./dist/i18n.d.ts",
+      "default": "./src/i18n.ts"
+    },
     "./image": {
       "types": "./dist/image.d.ts",
       "default": "./src/image.ts"
@@ -101,6 +105,7 @@
     "@fyrqo/data": "workspace:*",
     "@fyrqo/dom": "workspace:*",
     "@fyrqo/fmt": "workspace:*",
+    "@fyrqo/i18n": "workspace:*",
     "@fyrqo/image": "workspace:*",
     "@fyrqo/openapi": "workspace:*",
     "@fyrqo/realtime": "workspace:*",

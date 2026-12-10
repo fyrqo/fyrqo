@@ -222,6 +222,10 @@ export interface FyrqoConfig {
   security?: SecurityConfig
   /** Typed routes: `.fyrqo/types/routes.d.ts`, route id checks and `search` params. */
   routes?: RoutesConfig
+  /** Translation (RFC 0007): text extracted from the code, rendered in the request's locale. Off unless set. */
+  i18n?: I18nConfig
+  /** Where reader preferences (`preference()` from `fyrqo/store`) are kept. */
+  preferences?: { cookie?: string; maxAge?: number }
   srcDir?: string
   outDir?: string
   publicDir?: string
@@ -254,6 +258,117 @@ export interface RoutesConfig {
   invalidSearch?: 'defaults' | '400'
 }
 
+/** `i18n` in `fyrqo.config.ts` (RFC 0007 §10). */
+export interface I18nConfig {
+  /** The language the code is written in. */
+  source: string
+  /** Every locale, the source included. */
+  locales: string[]
+  routing?: 'prefix' | 'prefix-except-source' | 'domain' | 'query' | 'none'
+  /** `domain` routing: host → locale. */
+  domains?: Record<string, string>
+  queryParam?: string
+  detect?: ('url' | 'cookie' | 'header')[]
+  cookie?: { name?: string; maxAge?: number } | false
+  /** Locales written by people, never machine-translated. */
+  authored?: string[]
+  /** The language each locale is translated from. */
+  from?: Record<string, string>
+  /** Glob → source language, for code written in another language. */
+  sourceByPath?: Record<string, string>
+  ship?: 'all' | 'approved'
+  fallback?: Record<string, string>
+  missing?: 'source' | 'fallback' | 'key' | 'error'
+  fuzzy?: 'source' | 'show'
+  dir?: string
+  format?: 'po' | 'json'
+  attributes?: string[]
+  scripts?: string[]
+  translatePaths?: boolean
+  switch?: 'swap' | 'reload'
+  /** Absolute origin for alternate, canonical and sitemap URLs. */
+  site?: string
+}
+
+/** `i18n` with every option resolved. */
+export interface ResolvedI18n {
+  source: string
+  locales: string[]
+  routing: NonNullable<I18nConfig['routing']>
+  domains: Record<string, string>
+  queryParam: string
+  detect: ('url' | 'cookie' | 'header')[]
+  cookie: { name: string; maxAge: number } | false
+  authored: string[]
+  from: Record<string, string>
+  sourceByPath: Record<string, string>
+  ship: 'all' | 'approved'
+  fallback: Record<string, string>
+  missing: 'source' | 'fallback' | 'key' | 'error'
+  fuzzy: 'source' | 'show'
+  /** Absolute. */
+  dir: string
+  format: 'po' | 'json'
+  attributes: string[]
+  scripts: string[]
+  switch: 'swap' | 'reload'
+  site?: string
+}
+
+/** `i18n`: every option resolved and checked, defaults from `defaults.ts`. */
+export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
+  const fail = (m: string): never => {
+    throw new Error(`[fyrqo] i18n: ${m}`)
+  }
+  const tag = (code: string, what: string): string => {
+    try {
+      Intl.getCanonicalLocales(code)
+    } catch {
+      fail(`${what} "${code}" is not a BCP 47 language tag.`)
+    }
+    return code
+  }
+  tag(i.source, 'source')
+  for (const l of i.locales) tag(l, 'locale')
+  if (!i.locales.includes(i.source)) fail(`locales must include the source ("${i.source}").`)
+  if (new Set(i.locales).size !== i.locales.length) fail('locales are listed twice.')
+  if (i.translatePaths) fail('translatePaths is not available yet (RFC 0007, phase 4).')
+  const routing = i.routing ?? d.I18N_ROUTING
+  const domains = i.domains ?? {}
+  if (routing === 'domain')
+    for (const l of i.locales)
+      if (!Object.values(domains).includes(l)) fail(`domain routing: no domain for "${l}".`)
+  for (const [k, v] of [...Object.entries(i.from ?? {}), ...Object.entries(i.fallback ?? {})])
+    if (!i.locales.includes(k) || !i.locales.includes(v))
+      fail(`"${k}" → "${v}": both must be in locales.`)
+  const cookie =
+    i.cookie === false
+      ? false
+      : { name: i.cookie?.name ?? d.I18N_COOKIE, maxAge: i.cookie?.maxAge ?? d.I18N_COOKIE_MAX_AGE }
+  return {
+    source: i.source,
+    locales: i.locales,
+    routing,
+    domains,
+    queryParam: i.queryParam ?? d.I18N_QUERY_PARAM,
+    detect: i.detect ?? (d.I18N_DETECT as ResolvedI18n['detect']),
+    cookie,
+    authored: i.authored ?? [],
+    from: i.from ?? {},
+    sourceByPath: i.sourceByPath ?? {},
+    ship: i.ship ?? d.I18N_SHIP,
+    fallback: i.fallback ?? {},
+    missing: i.missing ?? d.I18N_MISSING,
+    fuzzy: i.fuzzy ?? d.I18N_FUZZY,
+    dir: join(root, i.dir ?? d.I18N_DIR),
+    format: i.format ?? d.I18N_FORMAT,
+    attributes: i.attributes ?? [],
+    scripts: i.scripts ?? [],
+    switch: i.switch ?? d.I18N_SWITCH,
+    ...(i.site ? { site: i.site.replace(/\/$/, '') } : {}),
+  }
+}
+
 export interface ResolvedConfig {
   root: string
   stage: Stage
@@ -272,6 +387,8 @@ export interface ResolvedConfig {
   pwa?: ResolvedPwa
   og?: OgOptions
   images: ResolvedImages
+  i18n?: ResolvedI18n
+  preferences: { cookie: string; maxAge: number }
   routes: Required<Omit<RoutesConfig, 'invalidSearch'>>
   srcDir: string
   outDir: string
@@ -534,6 +651,11 @@ export async function loadConfig(
     ...(pwa ? { pwa } : {}),
     images: resolveImages(root, config.images),
     ...(config.og ? { og: config.og === true ? {} : config.og } : {}),
+    ...(config.i18n ? { i18n: resolveI18n(root, config.i18n) } : {}),
+    preferences: {
+      cookie: config.preferences?.cookie ?? d.PREFERENCES_COOKIE,
+      maxAge: config.preferences?.maxAge ?? d.PREFERENCES_MAX_AGE,
+    },
     routes: {
       types: config.routes?.types ?? d.ROUTE_TYPES,
       checkIds: config.routes?.checkIds ?? d.ROUTE_ID_CHECK,

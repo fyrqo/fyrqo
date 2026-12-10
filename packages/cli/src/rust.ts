@@ -16,6 +16,7 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { localize } from '@fyrqo/compiler'
 import { compileRustApp, PortableError } from '@fyrqo/compiler/rust'
 import {
   CLOUDFLARE_CHANNELS_CLASS,
@@ -35,6 +36,7 @@ import {
   rustDts,
   wasmCrate,
 } from './crates.ts'
+import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
 
 export interface RustBuild {
@@ -140,6 +142,24 @@ export function cloudflareBindings(root: string): Record<string, string> | undef
   )
 }
 
+/**
+ * With `i18n`: messages compiled to lookups as the TS build compiles them (the same extraction,
+ * so the same ids), which the Rust translator turns into `fyrqo::i18n` calls.
+ */
+function i18nTransform(config: ResolvedConfig): {
+  transform?: (file: string, source: string) => string
+} {
+  const i18n = config.i18n
+  if (!i18n) return {}
+  const options = localizeOptions(config, i18n, extract(config, i18n).ids)
+  return {
+    transform: (file, source) => {
+      const o = options(file)
+      return o ? localize(source, file, o).code : source
+    },
+  }
+}
+
 /** Writes the crate to `rust.genDir`; returns its directory. */
 export async function writeRustCrate(
   config: ResolvedConfig,
@@ -152,6 +172,7 @@ export async function writeRustCrate(
     srcDir: config.srcDir,
     crates,
     ...(bindings ? { bindings } : {}),
+    ...i18nTransform(config),
     // The same `ImageSource` the TS build gave each import (a pure function of file and config).
     image: (file) => describeImage(file, readFileSync(file), config.images).source,
   })
@@ -205,6 +226,7 @@ export async function checkPortable(config: ResolvedConfig): Promise<string | nu
       srcDir: config.srcDir,
       crates: findCrates(config.root, config.backend.crate),
       ...(bindings ? { bindings } : {}),
+      ...i18nTransform(config),
     })
     return null
   } catch (e) {

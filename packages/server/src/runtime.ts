@@ -155,6 +155,8 @@ export interface IslandUse {
   id: string
   url: string
   strategy: IslandStrategy
+  /** Its catalog chunk for the page's locale (`fyrqo/i18n`). */
+  catalog?: string
 }
 
 export interface RenderContext {
@@ -165,6 +167,8 @@ export interface RenderContext {
   dev: boolean
   /** Per-request scope; stores keep their server instances here. Created if omitted. */
   scope?: Scope
+  /** An island's catalog chunk for the page's locale (`fyrqo/i18n`), if it has text in it. */
+  resolveCatalog?: (id: string) => string | undefined
 }
 
 /** Key under which stores register snapshot functions in a render scope. */
@@ -550,13 +554,15 @@ export function island<P extends object>(
         SSR_HOOKS.image = image
       }
     }
-    ctx.islands.push({ id, url, strategy })
+    const catalog = ctx.resolveCatalog?.(id)
+    ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
     const data = escapeHtml(
       serializeProps(only ? { ...record, url: undefined } : record, ctx.dev, name),
     )
+    const l = catalog ? ` data-l="${escapeHtml(catalog)}"` : ''
     const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}`
     return new SSRNode(
-      `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="${data}"${s}>${html}</fyrqo-island>`,
+      `<fyrqo-island data-c="${escapeHtml(url)}" data-e="${escapeHtml(name)}" data-p="${data}"${l}${s}>${html}</fyrqo-island>`,
     )
   }
 }

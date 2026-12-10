@@ -1,6 +1,7 @@
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { type HeadersContext, writeHeaders } from '@fyrqo/adapter-utils'
+import { prefixRootPage, sitemap, staticPages } from '@fyrqo/i18n/static'
 import type { RouteDef } from '@fyrqo/router'
 import { buildPath, fileFor } from '@fyrqo/router'
 
@@ -25,10 +26,13 @@ interface ContextLike extends HeadersContext {
 }
 
 interface Job {
+  /** Root-relative, or absolute (`i18n` with `domain` routing: the locale's host). */
   path: string
   file: string
   page: boolean
   anyStatus?: boolean
+  /** Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`). */
+  headers?: Record<string, string>
 }
 
 /** Renders jobs with the Rust binary (`app render <dir>`, jobs as JSON on stdin). */
@@ -48,6 +52,7 @@ async function renderRust(binary: string, outDir: string, out: string, jobs: Job
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>
   routes: RouteDef[]
+  options?: { i18n?: Parameters<typeof sitemap>[0] }
 }
 
 /** File a URL path is written to (re-exported from `@fyrqo/router`). */
@@ -68,7 +73,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       const out = join(ctx.outDir, options.dir ?? 'static')
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
-      const { handler, routes } = (await import(ctx.serverEntry)) as ServerEntry
+      const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry
+      const i18n = app?.i18n
       const origin = options.origin ?? 'http://localhost'
 
       const jobs: { path: string; isPage: boolean }[] = []
@@ -86,19 +92,29 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       }
       for (const path of options.paths ?? []) jobs.push({ path, isPage: true })
 
-      const all: Job[] = jobs.map((j) => ({
-        ...j,
-        file: fileFor(j.path, j.isPage),
-        page: j.isPage,
-      }))
+      // Translated: every page once per locale (RFC 0007 §6).
+      const all: Job[] = jobs.flatMap((j) =>
+        i18n && j.isPage
+          ? staticPages(i18n, j.path).map((p) => ({
+              path: p.url,
+              file: p.file,
+              page: true,
+              ...(p.headers ? { headers: p.headers } : {}),
+            }))
+          : [{ path: j.path, file: fileFor(j.path, j.isPage), page: j.isPage }],
+      )
       all.push({ path: '/__fyrqo_404__', file: '404.html', page: true, anyStatus: true })
       if (ctx.rust) await renderRust(ctx.rust.binary, ctx.outDir, out, all)
       else
         for (const job of all) {
           const res = await handler(
-            new Request(origin + job.path, {
+            new Request(job.path.startsWith('http') ? job.path : origin + job.path, {
               // Files must be complete: wait for streamed (Suspense) content too.
-              headers: { accept: job.page ? 'text/html' : '*/*', 'x-fyrqo-prerender': '1' },
+              headers: {
+                accept: job.page ? 'text/html' : '*/*',
+                'x-fyrqo-prerender': '1',
+                ...job.headers,
+              },
             }),
           )
           if (res.status !== 200 && !job.anyStatus)
@@ -107,13 +123,20 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
           mkdirSync(dirname(file), { recursive: true })
           writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
         }
-      // Link preview images (`og`): drawn from the pages just written.
-      if (ctx.previews)
-        await ctx.previews(
-          out,
-          jobs.filter((j) => j.isPage).map((j) => j.path),
-        )
-      const count = jobs.length
+      // Pages written as files: link preview images (`og`) are drawn from them; with i18n, the
+      // prefix root page and the sitemap list them.
+      const written = all
+        .filter((j) => j.page && j.path.startsWith('/') && !j.anyStatus)
+        .filter((j) => j.file === fileFor(j.path.split('?')[0] as string, true))
+        .map((j) => j.path)
+      if (ctx.previews) await ctx.previews(out, written)
+      if (i18n) {
+        const root = prefixRootPage(i18n, written)
+        if (root) writeFileSync(join(out, 'index.html'), root)
+        const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, written)
+        if (map) writeFileSync(join(out, 'sitemap.xml'), map)
+      }
+      const count = all.length - 1
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
       writeHeaders(out, ctx)
       ctx.log(`static: prerendered ${count} files to ${out}${ctx.rust ? ' (Rust)' : ''}`)

@@ -137,6 +137,10 @@ export default function Search({ data, search }: PageProps<'/search'>) {
 
 Values are coerced from strings like `route()` queries (`?page=2` is the number `2`). By default a value that doesn't fit (`?page=0`, `?page=abc`) is dropped and its default applies, so a hand-edited URL still renders the page; set `routes.invalidSearch: '400'` to answer `400` with a problem response instead. Without a `search` export, `ctx.search` is `{}`; read `url.searchParams` as before. `href()` checks `search` against the same schema.
 
+## Locales in the URL
+
+With [`i18n`](/docs/i18n), routes are still written once, without a locale. The locale's prefix (`/es/pricing`), domain or query parameter is read before matching, so `src/routes/pricing/+page.tsx` serves `/pricing` and `/es/pricing`. Root-relative links and redirects follow the page's locale, `ctx.locale` holds it, and an unknown locale prefix (`/es-xx/…`) is a 404.
+
 ## Trailing slashes
 
 `/about/` permanently redirects (308) to `/about`, so every page has exactly one URL.

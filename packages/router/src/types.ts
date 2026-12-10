@@ -12,6 +12,13 @@ export type Params = Record<string, string>
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
 export interface Platform {}
 
+/** The app's locales (`i18n.locales`): `fyrqo sync` fills it in. */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by the generated types
+export interface Locales {}
+
+/** A locale of the app (`'en' | 'es'`), or any string before `fyrqo sync` (or without `i18n`). */
+export type Locale = [keyof Locales] extends [never] ? string : keyof Locales & string
+
 /**
  * The routes of the app, by id (the URL pattern: `'/blog/[slug]'`). Empty here; `fyrqo sync`,
  * `fyrqo dev` and `fyrqo build` fill it in from `src/routes` (`.fyrqo/types/routes.d.ts`).
@@ -132,6 +139,8 @@ interface ContextBase<P, S> {
   db: Database
   /** Files (`data.files`: R2 on Workers, a folder on servers). */
   files: FileStore
+  /** The request's locale (`i18n`, RFC 0007): from the URL, else the reader's choice. Without `i18n`, `lang`. */
+  locale: Locale
 }
 
 /**

@@ -1,0 +1,13 @@
+{
+  "name": "example-i18n",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "fyrqo dev",
+    "build": "fyrqo build",
+    "preview": "fyrqo preview"
+  },
+  "dependencies": {
+    "fyrqo": "workspace:*"
+  }
+}

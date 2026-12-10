@@ -86,11 +86,15 @@ pub fn attr(name: &str, value: &Value) -> String {
                 .collect::<Vec<_>>()
                 .join(";"),
         ),
+        // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off.
+        (n, Value::Bool(b)) if n.starts_with("aria-") => Value::str(if *b { "true" } else { "false" }),
         _ => value.clone(),
     };
     match v {
         Value::Undefined | Value::Null | Value::Bool(false) => String::new(),
         Value::Bool(true) => format!(" {name}"),
+        // An object for any other attribute is a custom element's property, set in the browser.
+        Value::Object(_) | Value::Array(_) | Value::Promise(_) => String::new(),
         v => format!(" {name}=\"{}\"", escape(&v.to_js_string())),
     }
 }
@@ -182,6 +186,9 @@ mod tests {
         );
         assert_eq!(attr("disabled", &Value::Bool(true)), " disabled");
         assert_eq!(attr("hidden", &Value::Bool(false)), "");
+        assert_eq!(attr("aria-pressed", &Value::Bool(false)), " aria-pressed=\"false\"");
+        assert_eq!(attr("aria-expanded", &Value::Bool(true)), " aria-expanded=\"true\"");
+        assert_eq!(attr("data", &Value::object([("a", 1.into())])), "");
         assert_eq!(attr("title", &"a\"b".into()), " title=\"a&quot;b\"");
         let props =
             Value::object([("htmlFor", "x".into()), ("onClick", 1.into()), ("children", 1.into()), ("id", "i".into())]);

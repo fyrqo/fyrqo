@@ -29,6 +29,7 @@ import type {
   HeadData,
   LayoutModule,
   LoadingModule,
+  Locale,
   PageModule,
   Params,
   Platform,
@@ -47,6 +48,16 @@ import {
   waitUntil,
 } from './cache.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
+import {
+  htmlLang,
+  I18N_KEY,
+  type I18nRuntime,
+  PREFS_KEY,
+  preferenceAttrs,
+  readPreferences,
+  seoTags,
+  translateHead,
+} from './i18n.ts'
 import {
   collectState,
   escapeHtml,
@@ -118,9 +129,13 @@ export interface App {
   channels?: Record<string, ChannelModule>
   /** Parses `search` schemas of route modules into `ctx.search`. */
   parseSearch?: SearchParser
+  /** Locale resolution and links (`@fyrqo/i18n/resolve`), when the app has `i18n`. */
+  i18n?: I18nRuntime
 }
 
 export type Handler = (request: Request, platform?: unknown) => Promise<Response>
+
+type Resolution = ReturnType<I18nRuntime['resolveLocale']>
 
 /** Throw from a loader, action or endpoint to respond with an HTTP error. */
 export class HttpError extends Error {
@@ -260,7 +275,20 @@ export function inlineScriptBodies(manifest: ClientManifest, options: AppOptions
   const rules = speculationRules(options)
   if (rules) out.push(rules)
   if (options.head) out.push(...inlineScripts(options.head))
+  // Prerendered pages: preferences and the locale set before the first paint.
+  if (options.preferences?.declared?.length) out.push(options.preferences.script)
+  if (options.i18n?.script) out.push(options.i18n.script)
   return out
+}
+
+/** What a page adds to the document for its locale and the reader's preferences. */
+interface PageExtras {
+  /** Attributes of `<html>`, with their leading space. */
+  html: string
+  /** Inline scripts at the top of `<head>` (prerendered pages). */
+  scripts: string
+  /** Alternate, canonical and `og:locale` tags, after the page's links. */
+  seo: string
 }
 
 function document(
@@ -269,22 +297,31 @@ function document(
   body: string,
   islands: IslandUse[],
   state: Record<string, unknown> | null,
+  extras: PageExtras | undefined,
 ): string {
   const tail =
     islands.length > 0 ? (state ? stateScript(state, true) : '') + loaderScript(app, false) : ''
-  return `${documentStart(app, head, islands, false)}${body}${tail}</body></html>`
+  return `${documentStart(app, head, islands, false, extras)}${body}${tail}</body></html>`
 }
 
 /** Everything up to and including `<body>`. `streaming`: regions will follow the shell. */
-function documentStart(app: App, head: HeadData, islands: IslandUse[], streaming: boolean): string {
+function documentStart(
+  app: App,
+  head: HeadData,
+  islands: IslandUse[],
+  streaming: boolean,
+  extras: PageExtras | undefined,
+): string {
   const o = app.options ?? {}
   const nav = clientNavigation(o)
   let h =
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+  if (extras) h += extras.scripts
   h += `<title>${escapeHtml(head.title ?? '')}</title>`
   if (head.description) h += tag('meta', { name: 'description', content: head.description })
   for (const m of head.meta ?? []) h += tag('meta', m)
   for (const l of head.links ?? []) h += tag('link', l)
+  if (extras) h += extras.seo
   const css = app.manifest.css
   let style = o.viewTransitions === false ? '' : '@view-transition{navigation:auto}'
   if (islands.length > 0 || nav || streaming) style += 'fyrqo-island{display:contents}'
@@ -295,7 +332,13 @@ function documentStart(app: App, head: HeadData, islands: IslandUse[], streaming
   for (const href of app.manifest.fonts ?? [])
     h += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
   if (css && 'href' in css) h += tag('link', { rel: 'stylesheet', href: css.href })
-  const preload = new Set(islands.filter((i) => i.strategy === 'load').map((i) => i.url))
+  const preload = new Set<string>()
+  for (const i of islands) {
+    if (i.strategy !== 'load') continue
+    preload.add(i.url)
+    // The island's catalog chunk loads with it (`fyrqo/i18n`).
+    if (i.catalog) preload.add(i.catalog)
+  }
   for (const href of preload) h += tag('link', { rel: 'modulepreload', href })
   if (nav && app.manifest.router) {
     const { mode: _mode, ...settings } = nav
@@ -312,7 +355,8 @@ function documentStart(app: App, head: HeadData, islands: IslandUse[], streaming
   const rules = speculationRules(o)
   if (rules) h += `<script type="speculationrules">${rules}</script>`
   if (o.head) h += o.head
-  return `<!doctype html><html lang="${escapeHtml(o.lang ?? LANG)}"><head>${h}</head><body>${streaming ? SWAP_SCRIPT : ''}`
+  const html = extras ? extras.html : ` lang="${escapeHtml(o.lang ?? LANG)}"`
+  return `<!doctype html><html${html}><head>${h}</head><body>${streaming ? SWAP_SCRIPT : ''}`
 }
 
 /** The client navigation settings, or `null` in document mode. */
@@ -434,6 +478,7 @@ function streamResponse(
   ctx: RenderContext,
   status: number,
   headers: Headers,
+  extras: PageExtras | undefined,
 ): Response {
   const encoder = new TextEncoder()
   const sent = new Set<string>()
@@ -454,7 +499,7 @@ function streamResponse(
       }
       // `async`: islands in the shell wake up without waiting for the rest of the stream.
       write(
-        `${documentStart(app, head, ctx.islands, true)}${stream.shell}${newState(true)}${loaderScript(app, true)}`,
+        `${documentStart(app, head, ctx.islands, true, extras)}${stream.shell}${newState(true)}${loaderScript(app, true)}`,
       )
       try {
         for await (const chunk of stream.chunks) {
@@ -518,6 +563,8 @@ export function createHandler(app: App): Handler {
     ...(app.options?.trustedOrigins ?? []),
     ...(cors?.origins.filter((o) => o !== '*') ?? []),
   ]
+  const i18n = app.options?.i18n && app.i18n ? { o: app.options.i18n, rt: app.i18n } : null
+  const prefs = app.options?.preferences?.declared?.length ? app.options.preferences : null
   const envMode = readEnv(ENV_MODE)
   /** `FYRQO_MODE` (process env or platform binding) wins over the build's `mode`. */
   const modeFor = (platform: unknown): 'app' | 'api' => {
@@ -593,7 +640,8 @@ export function createHandler(app: App): Handler {
   ): Promise<Response> {
     // The host is part of the key: a request with a forged `Host` header can't fill the cache
     // with a page whose links point elsewhere and have it served to everyone.
-    const key = cacheKey(ctx.url)
+    // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
+    const key = i18n ? `${cacheKey(ctx.url)}#${ctx.locale}` : cacheKey(ctx.url)
     const page = route.page as PageModule
     const send = (entry: CacheEntry, state: 'HIT' | 'STALE' | 'MISS'): Response => {
       const headers = new Headers(entry.headers)
@@ -642,6 +690,52 @@ export function createHandler(app: App): Handler {
       islands: [],
       dev,
     }
+    const prerender = ctx.request.headers.get('x-fyrqo-prerender') === '1'
+    let extras: PageExtras | undefined
+    if (i18n || prefs) {
+      const data = new Map<unknown, unknown>()
+      extras = { html: '', scripts: '', seo: '' }
+      if (i18n) {
+        const { o, rt } = i18n
+        const locale = ctx.locale
+        data.set(I18N_KEY, {
+          locale,
+          catalog: o.catalogs[locale],
+          protocol: ctx.url.protocol,
+          links: rt.linkOptions(o),
+        })
+        renderCtx.resolveCatalog = (id) => app.manifest.i18n?.[id]?.[locale]
+        if (head.title !== undefined) head.title = translateHead(o, locale, head.title)
+        if (head.description !== undefined)
+          head.description = translateHead(o, locale, head.description)
+        if (head.meta)
+          head.meta = head.meta.map((m) =>
+            m.content === undefined ? m : { ...m, content: translateHead(o, locale, m.content) },
+          )
+        extras.html = ` ${htmlLang(o, locale)}`
+        const path = rt.splitPrefix(rt.linkOptions(o) as never, ctx.url.pathname)[1]
+        extras.seo = seoTags(
+          o,
+          rt,
+          {
+            locale,
+            path: o.routing.startsWith('prefix') ? path : ctx.url.pathname,
+            search: ctx.url.search,
+            origin: prerender ? null : ctx.url.origin,
+            protocol: ctx.url.protocol,
+          },
+          (head.links ?? []).some((l) => l.rel === 'canonical'),
+        )
+        if (prerender && o.script) extras.scripts += `<script>${o.script}</script>`
+      } else extras.html = ` lang="${escapeHtml(app.options?.lang ?? LANG)}"`
+      if (prefs) {
+        const values = readPreferences(prefs, ctx.request.headers.get('cookie'))
+        data.set(PREFS_KEY, values)
+        extras.html += preferenceAttrs(prefs, values)
+        if (prerender) extras.scripts = `<script>${prefs.script}</script>${extras.scripts}`
+      }
+      renderCtx.scope = { data }
+    }
     const base = { params: ctx.params, url: ctx.url }
     const outlet = clientNavigation(app.options ?? {}) !== null
     const render = (): unknown => {
@@ -657,21 +751,25 @@ export function createHandler(app: App): Handler {
     }
     const timeout = { timeout: app.options?.renderTimeout ?? RENDER_TIMEOUT }
     // Prerendering (static files) waits for everything: the file must be complete HTML.
-    if (ctx.request.headers.get('x-fyrqo-prerender') === '1') {
+    if (prerender) {
       const body = await renderToStringAsync(render, renderCtx, timeout)
       const state = renderCtx.scope ? collectState(renderCtx.scope) : null
-      return htmlResponse(document(app, head, body, renderCtx.islands, state), status, headers)
+      return htmlResponse(
+        document(app, head, body, renderCtx.islands, state, extras),
+        status,
+        headers,
+      )
     }
     const stream = await renderToStream(render, renderCtx, timeout)
     if (!stream.streaming) {
       const state = renderCtx.scope ? collectState(renderCtx.scope) : null
       return htmlResponse(
-        document(app, head, stream.shell, renderCtx.islands, state),
+        document(app, head, stream.shell, renderCtx.islands, state, extras),
         status,
         headers,
       )
     }
-    return streamResponse(app, head, stream, renderCtx, status, headers)
+    return streamResponse(app, head, stream, renderCtx, status, headers, extras)
   }
 
   async function renderPage(
@@ -817,6 +915,15 @@ export function createHandler(app: App): Handler {
       return redirect(url.toString(), 308)
     }
     const headers = new Headers()
+    // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
+    const loc = i18n
+      ? i18n.rt.resolveLocale(i18n.o, {
+          url: request.url,
+          cookie: request.headers.get('cookie'),
+          acceptLanguage: request.headers.get('accept-language'),
+          userAgent: request.headers.get('user-agent'),
+        })
+      : undefined
     const base: HookContext = {
       request,
       url,
@@ -827,17 +934,52 @@ export function createHandler(app: App): Handler {
       kv,
       db,
       files,
+      // A configured locale (resolution only returns those), or the app's `lang`.
+      locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
     }
     const hook = app.hooks?.handle
-    if (!hook) return dispatch(base, headers)
+    const run = async (ctx: HookContext): Promise<Response> => {
+      const response = await dispatch(ctx, headers, loc)
+      return loc ? localized(response, ctx, loc) : response
+    }
+    if (!hook) return run(base)
     try {
-      return await hook({ ctx: base, resolve: (ctx) => dispatch(ctx, headers) })
+      return await hook({ ctx: base, resolve: run })
     } catch (e) {
       return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
     }
   }
 
-  async function dispatch(base: HookContext, headers: Headers): Promise<Response> {
+  /** Redirects to the page in this locale, and `Vary` for pages whose locale was detected. */
+  function localized(response: Response, ctx: HookContext, loc: Resolution): Response {
+    const { o, rt } = i18n as NonNullable<typeof i18n>
+    const location = response.headers.get('location')
+    const vary = loc.vary && (response.headers.get('content-type') ?? '').startsWith('text/html')
+    if (!(location?.startsWith('/') && response.status >= 300 && response.status < 400) && !vary)
+      return response
+    const out = isUpgrade(response) ? response : new Response(response.body, response)
+    if (location?.startsWith('/') && response.status >= 300 && response.status < 400)
+      out.headers.set(
+        'location',
+        rt.localizeHref(
+          rt.linkOptions(o) as never,
+          location,
+          ctx.locale,
+          ctx.locale,
+          ctx.url.protocol,
+        ),
+      )
+    if (vary) for (const v of loc.vary ?? []) out.headers.append('vary', v)
+    const body = bodies.get(response)
+    if (body !== undefined) bodies.set(out, body)
+    return out
+  }
+
+  async function dispatch(
+    base: HookContext,
+    headers: Headers,
+    loc?: Resolution,
+  ): Promise<Response> {
     const { request, url } = base
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
     if (app.channels && url.pathname.startsWith(CHANNEL_PREFIX)) {
@@ -879,8 +1021,11 @@ export function createHandler(app: App): Handler {
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
     const api = modeFor(base.platform) === 'api'
-    const found = match(url.pathname)
-    if (!found || (api && !found.route.endpoint)) {
+    const found = match(loc ? loc.path : url.pathname)
+    // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
+    const unknownLocale =
+      loc?.notFound && found?.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
+    if (!found || unknownLocale || (api && !found.route.endpoint)) {
       const ctx: RequestContext = { ...base, params: {}, search: {} }
       return fromThrown(notFound(), ctx, headers, null)
     }
@@ -902,6 +1047,15 @@ export function createHandler(app: App): Handler {
         route.page &&
         (request.method === 'GET' || request.method === 'HEAD') &&
         wantsHtml(request)
+      // A page at a URL without its locale: to the reader's locale's URL.
+      if (wantsPage && loc?.redirect) {
+        const to = new Response(null, {
+          status: loc.status ?? 302,
+          headers: { location: loc.redirect, 'cache-control': 'no-store' },
+        })
+        if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
+        return to
+      }
       if (route.endpoint && !wantsPage) {
         // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
         // without CORS. Refuse cross-site form submissions to endpoints too.

@@ -209,6 +209,120 @@ const ImageOptions = s
   .named('ImageOptions')
   .describe('`images`: what `<Image>` needs at render time, in both runtimes.')
 
+const I18nPlural = s
+  .object({
+    categories: s
+      .array(s.string())
+      .describe(
+        'The plural categories of the language, in CLDR order (`one`, `other`…): what `msgstr[i]` holds.',
+      ),
+    expr: s
+      .string()
+      .describe(
+        'The gettext `Plural-Forms` expression of `n` (an integer) giving the index into `categories`, derived from `Intl.PluralRules`.',
+      ),
+  })
+  .named('I18nPlural')
+
+const I18nLocale = s
+  .object({
+    code: s.string().describe('BCP 47 tag, as configured.'),
+    name: s.string().describe('Its own name (`Español`, `العربية`), from `Intl.DisplayNames`.'),
+    dir: s.enum(['ltr', 'rtl']).describe('Writing direction, for `<html dir>`.'),
+    og: s.string().describe('`og:locale` form (`es_ES`).'),
+    plural: I18nPlural,
+  })
+  .named('I18nLocale')
+
+const I18nRouting = s
+  .enum(['prefix', 'prefix-except-source', 'domain', 'query', 'none'])
+  .named('I18nRouting')
+
+const I18nCookie = s
+  .object({
+    name: s.string(),
+    maxAge: u64().describe('Seconds.'),
+  })
+  .named('I18nCookie')
+
+/** Compiled catalogs: kept as JSON in Rust (`x-rust`). */
+const I18nCatalogs = s
+  .json<Record<string, (string | string[] | null)[]>>({
+    type: 'object',
+    additionalProperties: {
+      type: 'array',
+      items: { type: ['string', 'array', 'null'], items: { type: 'string' } },
+    },
+    'x-rust': 'serde_json::Value',
+  })
+  .named('I18nCatalogs')
+  .describe(
+    'Locale → message id → its translation (`null`: render the source). A plural is an array of forms, by `plural.categories`.',
+  )
+
+const I18nOptions = s
+  .object({
+    source: s.string().describe('The language the code is written in.'),
+    locales: s.array(I18nLocale).describe('Every locale, the source included, in config order.'),
+    routing: I18nRouting,
+    domains: s.record(s.string()).default({}).describe('`domain` routing: host → locale.'),
+    queryParam: s.string().describe('`query` routing: the parameter naming the locale.'),
+    detect: s
+      .array(s.enum(['url', 'cookie', 'header']))
+      .describe('How a request whose URL names no locale is matched, in order.'),
+    cookie: s
+      .union([I18nCookie, s.literal(false)])
+      .describe("The cookie that keeps the reader's choice, or `false` for none."),
+    site: s
+      .string()
+      .optional()
+      .describe(
+        "Absolute origin for alternate and canonical links (`https://acme.dev`). Default: the request's.",
+      ),
+    catalogs: I18nCatalogs,
+    head: s
+      .record(u32())
+      .default({})
+      .describe('`head` strings (title, description, meta content) → message id.'),
+    script: s
+      .string()
+      .optional()
+      .describe(
+        "`query` and `none` routing: body of the head script of prerendered pages that opens the reader's locale's file.",
+      ),
+  })
+  .named('I18nOptions')
+  .describe('`i18n`: what both runtimes need to resolve the locale and render messages (RFC 0007).')
+
+const Preference = s
+  .object({
+    name: s.string().describe('Its key in the cookie.'),
+    values: s.array(s.string()).describe('The allowed values.'),
+    default: s.string(),
+    attribute: s.string().describe('Set on `<html>` (`data-text-size` for `textSize`).'),
+  })
+  .named('Preference')
+  .describe('A reader preference declared with `preference()` from `fyrqo/store`.')
+
+const PreferencesOptions = s
+  .object({
+    cookie: s.string().describe('The one cookie all preferences are kept in.'),
+    maxAge: u64().describe('Seconds the cookie is kept.'),
+    declared: s
+      .array(Preference)
+      .default([])
+      .describe('Every declared preference, in declaration order.'),
+    script: s
+      .string()
+      .describe(
+        'Body of the head script of prerendered pages that sets the attributes before the first paint.',
+      ),
+  })
+  .named('PreferencesOptions')
+  .describe(
+    'Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages.',
+  )
+
 const AppOptions = s
   .object({
     lang: s.string().optional().describe('`<html lang>`. Default `en`.'),
@@ -272,6 +386,8 @@ const AppOptions = s
         'Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`).',
       ),
     images: ImageOptions.optional(),
+    i18n: I18nOptions.optional(),
+    preferences: PreferencesOptions.optional(),
     dev: s.boolean().default(false).describe('Set by `fyrqo dev`.'),
   })
   .named('AppOptions')
@@ -307,6 +423,12 @@ const ClientManifest = s
       .optional()
       .describe(
         'Prerendered `+loading` pages for the router: `[{ pattern, html }]`, deepest first (JSON).',
+      ),
+    i18n: s
+      .record(s.record(s.string()))
+      .default({})
+      .describe(
+        "Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it).",
       ),
   })
   .named('ClientManifest')
@@ -583,6 +705,12 @@ export const NAMED = [
   DriverOptions,
   Encoding,
   HeaderRule,
+  I18nCatalogs,
+  I18nCookie,
+  I18nLocale,
+  I18nOptions,
+  I18nPlural,
+  I18nRouting,
   ImageOptions,
   ImageSource,
   Issue,
@@ -592,6 +720,8 @@ export const NAMED = [
   LimitOptions,
   Mode,
   Operation,
+  Preference,
+  PreferencesOptions,
   Prerender,
   Problem,
   RealtimeOptions,

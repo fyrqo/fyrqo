@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["src", "fyrqo.config.ts", ".fyrqo/types"],
+  "exclude": ["**/node_modules", "**/dist", ".fyrqo/dev", ".fyrqo/generated", ".fyrqo/rust"]
+}

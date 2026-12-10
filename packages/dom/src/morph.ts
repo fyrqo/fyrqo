@@ -117,3 +117,23 @@ export function morph(current: Element, next: Element): void {
   syncAttributes(current, next)
   morphChildren(current, next)
 }
+
+/** Updates `<head>` to the fetched page's: new tags added, gone ones removed, kept ones untouched. */
+export function mergeHead(next: Document): void {
+  const head = document.head
+  const wanted = new Map<string, Element>()
+  for (const el of next.head.children) wanted.set(el.outerHTML, el)
+  for (const el of [...head.children]) {
+    if (wanted.has(el.outerHTML)) wanted.delete(el.outerHTML)
+    else if (!el.hasAttribute('data-fyrqo-keep')) el.remove()
+  }
+  for (const el of wanted.values()) {
+    if (el.tagName === 'SCRIPT') {
+      const s = document.createElement('script')
+      for (const a of el.attributes) s.setAttribute(a.name, a.value)
+      s.textContent = el.textContent
+      head.append(s)
+    } else head.append(document.importNode(el, true))
+  }
+  if (document.title !== next.title) document.title = next.title
+}

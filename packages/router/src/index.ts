@@ -26,6 +26,8 @@ export type {
   Layouts,
   LoaderData,
   LoadingModule,
+  Locale,
+  Locales,
   PageId,
   PageModule,
   PageProps,

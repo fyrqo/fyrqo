@@ -137,6 +137,41 @@ dismissed.value = true // saved and synced
 const draft = persisted('draft', '', { storage: 'session', debounce: 300, enabled: () => consent.value.preferences })
 ```
 
+## Reader preferences: `preference`
+
+A setting that changes how every page looks (text size, density, reduced motion) has to be right in the first HTML, or the page flashes the default before switching. `preference()` declares one:
+
+```ts
+// src/prefs.ts
+import { preference } from 'fyrqo/store'
+
+export const textSize = preference('textSize', { values: ['normal', 'large'], default: 'normal' })
+```
+
+```css
+html[data-text-size='large'] { font-size: 1.25rem; }
+```
+
+```tsx
+import { textSize } from '../prefs.ts'
+
+export function TextSize() {
+  return (
+    <button aria-pressed={textSize.value === 'large'}
+      onClick={() => (textSize.value = textSize.value === 'large' ? 'normal' : 'large')}>
+      Larger text
+    </button>
+  )
+}
+```
+
+- **The server renders it.** The value is kept in one small cookie (`fyrqo-prefs`, set only when the reader changes something), which the server reads: `<html data-text-size="large">` is in the first byte of the page, on both runtimes. Only the declared values are accepted; anything else is the default.
+- **Prerendered pages** get a tiny head script that sets the attributes from `localStorage` before the first paint.
+- **Every open tab** follows a change at once.
+- `attribute` names the `<html>` attribute (default `data-` and the name in kebab case). `preferences.cookie` and `preferences.maxAge` in the config rename the cookie and set how long it is kept.
+
+The [language](/docs/i18n) works the same way. Fyrqo defines no colour theme preference of its own: a UI library declares its settings with `preference()`.
+
 ## URL state: `searchParam`
 
 A string signal mirrored to the query string, for filters, tabs and search boxes that should survive a refresh and be shareable:

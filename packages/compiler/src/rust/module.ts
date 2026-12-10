@@ -319,8 +319,39 @@ export const declRust = (d: Decl): string => {
   return `S_${safe}`
 }
 
+const STORE_SOURCES = new Set(['fyrqo/store', '@fyrqo/store'])
+
+/** `const textSize = preference('textSize', …)`: the preference's name. */
+function preferenceName(scan: ModuleScan, d: Decl): string | undefined {
+  const init = d.kind === 'const' && d.init ? unwrapTs(d.init) : undefined
+  if (init?.type !== 'CallExpression' || init.callee.type !== 'Identifier') return undefined
+  const local = init.callee.name as string
+  const imported = scan.imports.some(
+    (i) =>
+      STORE_SOURCES.has(i.source) &&
+      ((i.node.specifiers ?? []) as Node[]).some(
+        (s) =>
+          s.type === 'ImportSpecifier' &&
+          s.local.name === local &&
+          (s.imported.name ?? s.imported.value) === 'preference',
+      ),
+  )
+  const name = init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
+  if (!imported) return undefined
+  if (name?.type !== 'Literal' || typeof name.value !== 'string')
+    throw new PortableError(
+      '`preference()` takes its name as a string literal.',
+      scan.file,
+      scan.source,
+      init.start,
+    )
+  return name.value
+}
+
 /** The binding another module (or this one) sees for a declaration. */
 export function bindingFor(scan: ModuleScan, d: Decl): Binding {
+  const pref = preferenceName(scan, d)
+  if (pref !== undefined) return { kind: 'preference', name: pref }
   const path = `super::${scan.rust}::${declRust(d)}`
   switch (d.kind) {
     case 'rust': {
@@ -445,6 +476,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         scope.set(local, { kind: 'builtin', name: `fmt.${imported}` })
       else if (src === 'fyrqo/image' || src === '@fyrqo/image')
         scope.set(local, { kind: 'builtin', name: `image.${imported}` })
+      else if (src === 'fyrqo/i18n' || src === '@fyrqo/i18n')
+        scope.set(local, { kind: 'builtin', name: `i18n.${imported}` })
       else if (src.startsWith('rust:')) {
         const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
         const wrapper = options.rustExports?.get(`${crate}.${imported}`)
@@ -496,6 +529,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     const rustName = declRust(d)
     // Schemas (`const User = s.object(…)`) only describe routes: nothing to run.
     if (d.kind === 'const' && describesApi(d.init, scope)) continue
+    // Preferences are the reader's: read from the render context, nothing to run here.
+    if (preferenceName(scan, d) !== undefined) continue
     if (d.kind === 'const') {
       const em = new Emitter(ctx, { async: false, ret: [{ kind: 'fn' }], island: false })
       const value = d.init ? em.expr(d.init, scope.child()) : 'fyrqo::Value::Undefined'
@@ -611,7 +646,7 @@ function fnBody(em: Emitter, fn: Node, scope: Scope): string {
 }
 
 function component(ctx: EmitContext, fn: Node, scope: Scope, island: boolean): string {
-  const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island })
+  const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island, render: true })
   const inner = scope.child()
   const binds = fn.params[0] ? em.bindPattern(fn.params[0], 'props', inner) : ''
   return `${binds} ${fnBody(em, fn, inner)}`

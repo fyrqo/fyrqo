@@ -1,0 +1,72 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ar\n"
+"Plural-Forms: nplurals=6; plural=n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % "
+"100 >= 0 && n % 100 <= 2 ? 5 : n % 100 >= 3 && n % 100 <= 10 ? 3 : 4;\n"
+
+#: src/components/Counter.tsx:9
+msgid "Add one"
+msgstr "أضف واحدًا"
+
+#: src/components/Counter.tsx:13
+msgid "Clicked # time"
+msgid_plural "Clicked # times"
+msgstr[0] "لم تنقر بعد"
+msgstr[1] "نقرة واحدة"
+msgstr[2] "نقرتان"
+msgstr[3] "# نقرات"
+msgstr[4] "# نقرة"
+msgstr[5] "# نقرة"
+
+#: src/components/LanguagePicker.tsx:8
+msgid "Language"
+msgstr "اللغة"
+
+#: src/components/TextSize.tsx:12
+msgid "Larger text"
+msgstr "نص أكبر"
+
+#: src/routes/+layout.tsx:10
+msgid "Home"
+msgstr "الرئيسية"
+
+#: src/routes/+layout.tsx:11
+#: src/routes/about/+page.tsx:3
+#: src/routes/about/+page.tsx:8
+msgid "About us"
+msgstr "من نحن"
+
+#: src/routes/+page.tsx:5
+#: src/routes/+page.tsx:18
+msgid "Simple pricing"
+msgstr "أسعار بسيطة"
+
+#: src/routes/+page.tsx:6
+msgid "Plans for teams of every size."
+msgstr "خطط للفرق من كل الأحجام."
+
+#: src/routes/+page.tsx:19
+msgid "Start free, upgrade when your team grows to <0>{seats} seats</0>."
+msgstr "ابدأ مجانًا، ورقِّ اشتراكك عندما يصل فريقك إلى <0>{seats} مقاعد</0>."
+
+#: src/routes/+page.tsx:22
+msgid "A quiet fjord at dawn"
+msgstr "مضيق هادئ عند الفجر"
+
+#: src/routes/+page.tsx:24
+msgid "Read <0>more about us</0>, or run <1/> to start."
+msgstr "اقرأ <0>المزيد عنا</0>، أو شغّل <1/> للبدء."
+
+#: src/routes/about/+page.tsx:10
+msgid "We build <0/> in the open."
+msgstr ""
+
+#: src/routes/about/+page.tsx:14
+msgctxt "navigation"
+msgid "Home"
+msgstr "العودة إلى الرئيسية"
+
+#: src/routes/about/+page.tsx:16
+msgid "Send"
+msgstr "إرسال"

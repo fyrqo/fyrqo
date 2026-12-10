@@ -758,6 +758,126 @@ export const configSpec: Spec = {
         },
       },
     },
+    i18n: {
+      type: 'object',
+      doc: "Translation (RFC 0007): text is extracted from the code into `.po` catalogs and rendered in the request's locale. Off unless set.",
+      keys: {
+        source: str('The language the code is written in (BCP 47). Required.'),
+        locales: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Every locale, the source included (BCP 47). Required.',
+        },
+        routing: {
+          type: 'enum',
+          values: ['prefix', 'prefix-except-source', 'domain', 'query', 'none'],
+          doc: 'Where the locale lives in the address: `/es/pricing`, `/pricing` for the source and `/es/pricing` for others, a domain per locale, `?lang=es`, or nowhere (cookie and `Accept-Language`).',
+          default: d.I18N_ROUTING,
+        },
+        domains: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: '`domain` routing: host → locale (`{ "acme.es": "es" }`).',
+        },
+        queryParam: str('`query` routing: the parameter naming the locale.', d.I18N_QUERY_PARAM),
+        detect: {
+          type: 'array',
+          of: { type: 'enum', values: ['url', 'cookie', 'header'] },
+          doc: 'How a request whose URL names no locale is matched, in order. A URL that names one always wins.',
+          default: d.I18N_DETECT,
+        },
+        cookie: {
+          type: 'union',
+          of: [
+            { type: 'enum', values: [false] },
+            {
+              type: 'object',
+              keys: {
+                name: str('Cookie name.', d.I18N_COOKIE),
+                maxAge: num('Seconds the choice is kept.', d.I18N_COOKIE_MAX_AGE),
+              },
+            },
+          ],
+          doc: "The cookie that keeps the reader's choice (set only when they pick one), or `false` for none.",
+        },
+        authored: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Locales written by people, never machine-translated.',
+        },
+        from: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'The language each locale is translated from (`{ "pt-BR": "pt" }`). Default: `source`.',
+        },
+        sourceByPath: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'Glob → source language, for code written in another language (`{ "src/routes/(de)/**": "de" }`).',
+        },
+        ship: {
+          type: 'enum',
+          values: ['all', 'approved'],
+          doc: '`approved`: machine translations (`ai`) show the fallback until a person approves them.',
+          default: d.I18N_SHIP,
+        },
+        fallback: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: 'Locale → the locale it falls back to (`{ "pt-BR": "pt" }`); region → language is implicit; then the source.',
+        },
+        missing: {
+          type: 'enum',
+          values: ['source', 'fallback', 'key', 'error'],
+          doc: 'What an untranslated message shows: the source, the fallback chain, `[msgid]` (dev only), or a build error.',
+          default: d.I18N_MISSING,
+        },
+        fuzzy: {
+          type: 'enum',
+          values: ['source', 'show'],
+          doc: 'Whether `fuzzy` translations (made for an older source text) are shown.',
+          default: d.I18N_FUZZY,
+        },
+        dir: str('Where catalogs live.', d.I18N_DIR),
+        format: {
+          type: 'enum',
+          values: ['po', 'json'],
+          doc: 'Catalog file format.',
+          default: d.I18N_FORMAT,
+        },
+        attributes: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Attributes to extract besides the built-in list.',
+        },
+        scripts: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Globs of files whose script strings are extracted by the heuristic.',
+        },
+        translatePaths: bool(
+          'Translated route segments (`/es/precios`). Not available yet.',
+          d.I18N_TRANSLATE_PATHS,
+        ),
+        switch: {
+          type: 'enum',
+          values: ['swap', 'reload'],
+          doc: '`setLocale()`: swap the page in place, or load it.',
+          default: d.I18N_SWITCH,
+        },
+        site: str(
+          "Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links.",
+        ),
+      },
+    },
+    preferences: {
+      type: 'object',
+      doc: 'Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept.',
+      keys: {
+        cookie: str('The one cookie every preference is kept in.', d.PREFERENCES_COOKIE),
+        maxAge: num('Seconds the cookie is kept.', d.PREFERENCES_MAX_AGE),
+      },
+    },
     routes: {
       type: 'object',
       doc: 'Typed routes: `.fyrqo/types/routes.d.ts`, route id checks, `search` params.',

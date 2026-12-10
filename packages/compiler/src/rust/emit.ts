@@ -34,6 +34,8 @@ export type Binding =
   | { kind: 'closure'; node: Node }
   | { kind: 'npm'; source: string }
   | { kind: 'state'; rust: string; init: string }
+  /** `preference()` from `fyrqo/store`: its `.value` is the reader's, read while rendering. */
+  | { kind: 'preference'; name: string }
   | { kind: 'type' }
 
 export class Scope {
@@ -62,6 +64,8 @@ export interface FnState {
   ret: Ret[]
   /** In an island body: event handlers and effects are dropped, signals read their initial value. */
   island: boolean
+  /** In a component: the page's render context (`r`) is in scope (`fyrqo/i18n`, preferences). */
+  render?: boolean
 }
 
 const BUILTIN_FLOW = new Set(['Suspense', 'Await', 'Show', 'For', 'ErrorBoundary'])
@@ -367,6 +371,11 @@ export class Emitter {
         return this.fail(e, `\`${name}\` comes from "${b.source}". ${HINT.npm}`)
       case 'closure':
         return this.fail(e, `\`${name}\` is a function. ${HINT.closure}`)
+      case 'builtin':
+        if (b.name === 'i18n.locales') return `fyrqo::i18n::locales(${this.page(e, name)})`
+        return this.fail(e, `\`${name}\` can't be used as a value here.`)
+      case 'preference':
+        return this.fail(e, `Read a preference's value: \`${name}.value\`.`)
       default:
         return this.fail(e, `\`${name}\` can't be used as a value here.`)
     }
@@ -484,6 +493,10 @@ export class Emitter {
       if (obj.type === 'Identifier') {
         const b = scope.get(obj.name)
         if (b?.kind === 'signal' && prop === 'value') return `${b.rust}.clone()`
+        if (b?.kind === 'preference' && prop === 'value') {
+          this.page(e, obj.name)
+          return `r.preference(${rustStr(b.name)})`
+        }
         if (b?.kind === 'response')
           this.fail(e, 'Only `response.headers.set(name, value)` is portable on a response.')
         if (!b && obj.name === 'Math') {
@@ -677,6 +690,7 @@ export class Emitter {
       return this.fnBodyValue(f, scope, [])
     }
     if (IGNORED_CALLS.has(name)) return 'fyrqo::Value::Undefined'
+    if (name.startsWith('i18n.')) return this.i18nCall(name.slice(5), e, scope)
     if (name.startsWith('fmt.')) {
       const f = name.slice(4)
       if (!['number', 'plural', 'date', 'toTime', 'bytes'].includes(f))
@@ -707,6 +721,81 @@ export class Emitter {
       default:
         return this.fail(e, `\`${name}\` is not portable.`)
     }
+  }
+
+  /** The page's locale for `fyrqo/i18n` (`r.i18n()`): only while rendering. */
+  private page(e: Node, name: string): string {
+    if (!this.fn.render)
+      this.fail(
+        e,
+        `\`${name}\` reads the page's locale and preferences: use it in components (loaders and endpoints have \`ctx.locale\`).`,
+      )
+    return 'r.i18n()'
+  }
+
+  /** Compiled `fyrqo/i18n` calls (`m`, `t` and `l` come from the compiler's message extraction). */
+  private i18nCall(f: string, e: Node, scope: Scope): string {
+    const args = e.arguments as Node[]
+    const lit = (n: Node | undefined, type: 'number' | 'string'): string | undefined => {
+      const v = n ? unwrapTs(n) : undefined
+      if (!v || (v.type === 'Identifier' && v.name === 'undefined')) return undefined
+      if (v.type !== 'Literal' || typeof v.value !== type)
+        return this.fail(v, `\`${f}()\` takes a ${type} literal here (added by the compiler).`)
+      return type === 'number' ? `${v.value}u32` : rustStr(v.value)
+    }
+    const value = (n: Node | undefined): string =>
+      n ? this.expr(n, scope) : 'fyrqo::Value::Undefined'
+    switch (f) {
+      case 'm':
+        return this.message(e, scope)
+      case 't':
+        return `fyrqo::i18n::t(${this.page(e, f)}, ${lit(args[0], 'number')}, ${lit(args[1], 'string')}, &${value(args[2])})`
+      case 'plural': {
+        const id = lit(args[2], 'number')
+        const lang = lit(args[3], 'string')
+        return `fyrqo::i18n::plural(${this.page(e, f)}, &${value(args[0])}, &${value(args[1])}, ${id ? `Some(${id})` : 'None'}, ${lang ? `Some(${lang})` : 'None'})`
+      }
+      case 'select':
+        return `fyrqo::i18n::select(&${value(args[0])}, &${value(args[1])})`
+      case 'l':
+        return `fyrqo::i18n::l(${this.page(e, f)}, &${value(args[0])}, &${value(args[1])})`
+      case 'locale':
+        return `fyrqo::i18n::locale(${this.page(e, f)})`
+      default:
+        return this.fail(e, `\`${f}()\` from fyrqo/i18n runs in the browser only.`)
+    }
+  }
+
+  /**
+   * `m(id, src, slots, tags)`: the message's tokens in the page's locale, walked here so each tag
+   * renders inline (a tag may hold components, which are awaited).
+   */
+  private message(e: Node, scope: Scope): string {
+    const [idNode, srcNode, slotsNode, tagsNode] = e.arguments as (Node | undefined)[]
+    const id = idNode && unwrapTs(idNode)
+    const src = srcNode && unwrapTs(srcNode)
+    if (id?.type !== 'Literal' || typeof id.value !== 'number' || src?.type !== 'Literal')
+      return this.fail(e, '`m()` takes the id and source the compiler adds.')
+    const page = this.page(e, 'm')
+    const slots = slotsNode ? this.expr(slotsNode, scope) : 'fyrqo::Value::Undefined'
+    const tags = tagsNode ? unwrapTs(tagsNode) : undefined
+    if (
+      tags &&
+      tags.type !== 'ArrayExpression' &&
+      !(tags.type === 'Identifier' && tags.name === 'undefined')
+    )
+      this.fail(tags, '`m()` takes its tags as an array of functions.')
+    const [sl, p, i, c] = [this.uid('__sl'), this.uid('__p'), this.uid('__i'), this.uid('__c')]
+    let arms = ''
+    for (const [k, el] of ((tags?.elements ?? []) as Node[]).entries()) {
+      const f = unwrapTs(el)
+      if (!isFn(f)) this.fail(el, 'A message tag is a function: `(children) => <b>{children}</b>`.')
+      const inner = scope.child()
+      const bind = this.bindPattern(f.params[0], `${c}.clone()`, inner)
+      arms += `${k} => { ${bind} ${this.fnBodyValue(f, inner, [])} } `
+    }
+    const T = 'fyrqo::i18n::Token'
+    return `{ let ${sl} = ${slots}; let mut ${p} = fyrqo::i18n::Parts::default(); for __tk in fyrqo::i18n::message(${page}, ${id.value}u32, ${rustStr(src.value)}) { match __tk { ${T}::Text(s) => ${p}.text(&s), ${T}::Slot(s) => ${p}.push(${sl}.get(&s)), ${T}::Open => ${p}.open(), ${T}::Tag(${i}, close) => { #[allow(unused_variables)] let ${c} = if close { ${p}.close() } else { fyrqo::Value::Undefined }; #[allow(clippy::match_single_binding)] let v = match ${i} { ${arms}_ => fyrqo::Value::Undefined }; ${p}.push(v); } } } ${p}.finish() }`
   }
 
   /** `defer(load())`: the page streams without waiting for it. */
