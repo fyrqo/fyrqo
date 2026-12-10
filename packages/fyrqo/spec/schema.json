@@ -740,6 +740,10 @@
           "maximum": 9007199254740991,
           "description": "Pages kept by the default in-memory cache. Default 500."
         },
+        "serveStale": {
+          "type": "boolean",
+          "description": "Past `revalidate`, serve the cached page at once and render a fresh one for the next request (`true`), or make the request wait for a fresh render (`false`). Default true."
+        },
         "staleWhileRevalidate": {
           "type": "integer",
           "minimum": 0,

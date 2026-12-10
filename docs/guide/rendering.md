@@ -61,8 +61,25 @@ export async function loader() {
 1. The first visitor renders the page; it's cached (`x-fyrqo-cache: MISS`).
 2. For the next 60 seconds every visitor gets the cached copy instantly (`HIT`).
 3. After that, a visitor still gets the cached copy right away (`STALE`), and **one** fresh render starts in the background. On Cloudflare, Vercel and Netlify it runs under `waitUntil`, so it finishes after the response. AWS Lambda has no `waitUntil`: there the fresh render pauses with the function and completes on its next request.
+4. A copy older than `revalidate` + `isr.staleWhileRevalidate` (default a day) is never served: the next visitor waits for a fresh render (`MISS`).
 
 The response also carries `Cache-Control: s-maxage=60, stale-while-revalidate`, so CDNs in front of your app cache it with the same rules. Set your own with `export const cache`.
+
+**Fresh, or fast?** Serving the stale copy (step 3) keeps every response instant, at the price of one visitor seeing the old page after it expired. If a page past `revalidate` must never be shown, turn it off:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  app: { isr: { serveStale: false } },
+})
+```
+
+Then the first visitor after the 60 seconds waits for the fresh render (`MISS`), and visitors arriving during that render share it: the page still renders once. `Cache-Control` drops `stale-while-revalidate`, so CDNs don't serve an old copy either.
+
+| `isr` option | Default | What it does |
+| --- | --- | --- |
+| `serveStale` | `true` | Past `revalidate`: `true` serves the cached copy and refreshes it behind; `false` renders fresh for the request. |
+| `staleWhileRevalidate` | `86400` | Seconds after `revalidate` a copy may still be served stale. Older copies render fresh. |
+| `maxEntries` | `500` | Pages kept by the in-memory cache. |
 
 **Refresh on demand** after you change data, from an action or an endpoint:
 

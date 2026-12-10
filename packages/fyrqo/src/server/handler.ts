@@ -6,6 +6,7 @@ import {
   ENV_MODE,
   INVALID_SEARCH,
   ISR_MAX_ENTRIES,
+  ISR_SERVE_STALE,
   ISR_STALE_WHILE_REVALIDATE,
   LANG,
   MODE,
@@ -588,6 +589,9 @@ export function createHandler(app: App): Handler {
       app.options?.isr?.maxEntries ?? ISR_MAX_ENTRIES,
     )
   const swr = app.options?.isr?.staleWhileRevalidate ?? ISR_STALE_WHILE_REVALIDATE
+  const serveStale = app.options?.isr?.serveStale ?? ISR_SERVE_STALE
+  /** Seconds past `revalidate` a copy may still be served: none when stale copies aren't served. */
+  const staleFor = serveStale ? swr : 0
   registerStore(store)
   /** Pages regenerating right now: one render per page, however many requests arrive. */
   const regenerating = new Map<string, Promise<CacheEntry | null>>()
@@ -622,8 +626,8 @@ export function createHandler(app: App): Handler {
           headers: [...res.headers].filter(([k]) => k !== 'cache-control'),
           time: Date.now(),
         }
-        // Kept while it can still be served: fresh, then stale while it regenerates.
-        await store.set(key, entry, { ttl: seconds + swr })
+        // Kept while it can still be served: fresh, then (with `serveStale`) stale while it regenerates.
+        await store.set(key, entry, { ttl: seconds + staleFor })
         return entry
       })().finally(() => regenerating.delete(key))
       regenerating.set(key, running)
@@ -631,7 +635,11 @@ export function createHandler(app: App): Handler {
     return running
   }
 
-  /** Serves a `revalidate` page from the cache: HIT, STALE (and refresh), or MISS. */
+  /**
+   * Serves a `revalidate` page from the cache: HIT while fresh; past `revalidate`, STALE (served at once, refreshed
+   * behind) within `staleWhileRevalidate` when `serveStale`, else MISS (rendered fresh for this request, one render
+   * however many requests wait). Stores that don't expire keep old copies: their age decides, not the store.
+   */
   async function fromCache(
     route: RouteDef,
     ctx: RequestContext,
@@ -650,13 +658,17 @@ export function createHandler(app: App): Handler {
       // CDNs (Vercel, Netlify, Cloudflare...) keep a copy at the edge with the same rules.
       headers.set(
         'cache-control',
-        page.cache ?? `public, max-age=0, s-maxage=${seconds}, stale-while-revalidate=${swr}`,
+        page.cache ??
+          (serveStale
+            ? `public, max-age=0, s-maxage=${seconds}, stale-while-revalidate=${swr}`
+            : `public, max-age=0, s-maxage=${seconds}`),
       )
       return buffered(entry.body, { status: entry.status, headers })
     }
     const entry = await store.get(key)
-    if (entry && Date.now() - entry.time < seconds * 1000) return send(entry, 'HIT')
-    if (entry) {
+    const age = entry ? Date.now() - entry.time : Number.POSITIVE_INFINITY
+    if (entry && age < seconds * 1000) return send(entry, 'HIT')
+    if (entry && age < (seconds + staleFor) * 1000) {
       const task = regenerate(key, route, ctx, seconds).catch((e) =>
         console.error(`[fyrqo] regenerating ${key} failed:`, e),
       )

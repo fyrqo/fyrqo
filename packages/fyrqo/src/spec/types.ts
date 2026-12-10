@@ -275,6 +275,8 @@ export interface ImageSource {
 export interface IsrOptions {
   /** Pages kept by the default in-memory cache. Default 500. */
   maxEntries?: number
+  /** Past `revalidate`, serve the cached page at once and render a fresh one for the next request (`true`), or make the request wait for a fresh render (`false`). Default true. */
+  serveStale?: boolean
   /** Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400. */
   staleWhileRevalidate?: number
   /** Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers). */

@@ -7,7 +7,11 @@ const manifest = { islands: {}, loader: '' }
 const get = (path: string, method = 'GET'): Request =>
   new Request(`http://localhost${path}`, { method, headers: { accept: 'text/html' } })
 
-function counterApp(page: Partial<PageModule> = {}, dev = false) {
+function counterApp(
+  page: Partial<PageModule> = {},
+  dev = false,
+  isr: { serveStale?: boolean; staleWhileRevalidate?: number } = {},
+) {
   let renders = 0
   const routes: RouteDef[] = [
     {
@@ -26,7 +30,7 @@ function counterApp(page: Partial<PageModule> = {}, dev = false) {
       },
     },
   ]
-  const handler = createHandler({ routes, manifest, options: { dev } })
+  const handler = createHandler({ routes, manifest, options: { dev, isr } })
   return { handler, renders: () => renders }
 }
 
@@ -53,6 +57,40 @@ describe('incremental regeneration', () => {
     const fresh = await handler(get('/news'))
     expect(fresh.headers.get('x-fyrqo-cache')).toBe('HIT')
     expect(await body(fresh)).toBe('render 2')
+    expect(renders()).toBe(2)
+  })
+
+  test('serveStale: false renders past revalidate for the request itself, and asks CDNs for no stale copy', async () => {
+    const { handler, renders } = counterApp({}, false, { serveStale: false })
+    const first = await handler(get('/news'))
+    expect(first.headers.get('x-fyrqo-cache')).toBe('MISS')
+    expect(first.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=0.05')
+    expect(await body(await handler(get('/news')))).toBe('render 1')
+    await Bun.sleep(60)
+    const next = await handler(get('/news'))
+    expect(next.headers.get('x-fyrqo-cache')).toBe('MISS')
+    expect(await body(next)).toBe('render 2')
+    expect(renders()).toBe(2)
+  })
+
+  test('serveStale: false still renders once for requests that arrive together', async () => {
+    const { handler, renders } = counterApp({}, false, { serveStale: false })
+    await handler(get('/news'))
+    await Bun.sleep(60)
+    const bodies = await Promise.all(
+      Array.from({ length: 5 }, async () => body(await handler(get('/news')))),
+    )
+    expect(bodies).toEqual(Array(5).fill('render 2'))
+    expect(renders()).toBe(2)
+  })
+
+  test('a copy older than revalidate + staleWhileRevalidate renders fresh, even in a store that keeps it', async () => {
+    const { handler, renders } = counterApp({}, false, { staleWhileRevalidate: 0.05 })
+    await handler(get('/news'))
+    await Bun.sleep(120) // past 0.05 s fresh + 0.05 s stale
+    const late = await handler(get('/news'))
+    expect(late.headers.get('x-fyrqo-cache')).toBe('MISS')
+    expect(await body(late)).toBe('render 2')
     expect(renders()).toBe(2)
   })
 

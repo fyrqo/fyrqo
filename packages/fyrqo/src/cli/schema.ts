@@ -85,8 +85,12 @@ export const appSpec: Spec = {
       doc: 'Incremental static regeneration.',
       keys: {
         maxEntries: num('Pages kept by the default in-memory cache.', d.ISR_MAX_ENTRIES),
+        serveStale: bool(
+          'Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render.',
+          d.ISR_SERVE_STALE,
+        ),
         staleWhileRevalidate: num(
-          'Seconds a stale page may be served while it regenerates.',
+          'Seconds a stale page may be served while it regenerates (with `serveStale`). Older pages render fresh.',
           d.ISR_STALE_WHILE_REVALIDATE,
         ),
         store: {

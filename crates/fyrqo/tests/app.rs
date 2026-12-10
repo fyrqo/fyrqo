@@ -342,6 +342,55 @@ fn isr_caches_with_hit_and_miss() {
     assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
+/// A `/news` page with `revalidate = 0.05` that renders the number of times its loader ran, under `isr`.
+fn isr_app(isr: fyrqo::spec::IsrOptions) -> (App, Arc<std::sync::atomic::AtomicU32>) {
+    let mut r = Route::new("/news");
+    let mut p = page(|props| format!("n{}", props.get("data").to_js_string()));
+    p.revalidate = Some(0.05);
+    r.page = Some(p);
+    let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let c = counter.clone();
+    let a = App::builder()
+        .options(AppOptions { isr: Some(isr), ..AppOptions::default() })
+        .route(r)
+        .loader("/news", move |_| {
+            let n = c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { Ok(n) }
+        })
+        .build()
+        .unwrap();
+    (a, counter)
+}
+
+#[test]
+fn isr_serve_stale_false_renders_past_revalidate_for_the_request() {
+    let (a, counter) = isr_app(fyrqo::spec::IsrOptions { serve_stale: Some(false), ..Default::default() });
+    let (_, h1, b1) = send(&a, req("GET", "/news", &[HTML], ""));
+    assert_eq!(h1["x-fyrqo-cache"], "MISS");
+    assert_eq!(h1["cache-control"], "public, max-age=0, s-maxage=0.05");
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let (_, h2, b2) = send(&a, req("GET", "/news", &[HTML], ""));
+    assert_eq!(h2["x-fyrqo-cache"], "MISS");
+    assert_ne!(b1, b2);
+    assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[test]
+fn isr_serves_stale_by_default_and_never_past_stale_while_revalidate() {
+    let (a, _) = isr_app(fyrqo::spec::IsrOptions::default());
+    send(&a, req("GET", "/news", &[HTML], ""));
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let (_, h, _) = send(&a, req("GET", "/news", &[HTML], ""));
+    assert_eq!(h["x-fyrqo-cache"], "STALE");
+    // No stale window: the copy is too old to serve once revalidate has passed.
+    let (a, counter) = isr_app(fyrqo::spec::IsrOptions { stale_while_revalidate: Some(0), ..Default::default() });
+    send(&a, req("GET", "/news", &[HTML], ""));
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let (_, h, _) = send(&a, req("GET", "/news", &[HTML], ""));
+    assert_eq!(h["x-fyrqo-cache"], "MISS");
+    assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
 /// A host that forwards channels elsewhere (Cloudflare's Durable Object) and gets a 101 back.
 struct Forwarding;
 

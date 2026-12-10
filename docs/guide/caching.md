@@ -43,4 +43,4 @@ The static adapter also writes a `_headers` file (Cloudflare Pages, Netlify) tha
 
 ## Cached pages (ISR)
 
-`export const revalidate = 60` keeps a rendered copy on the server and refreshes it in the background, with an `x-fyrqo-cache: HIT | STALE | MISS` header. See [Rendering modes](/docs/rendering#isr-incremental-regeneration).
+`export const revalidate = 60` keeps a rendered copy on the server and refreshes it in the background, with an `x-fyrqo-cache: HIT | STALE | MISS` header. `isr.serveStale: false` renders a fresh copy for the request instead of serving the expired one. See [Rendering modes](/docs/rendering#isr-incremental-regeneration).
