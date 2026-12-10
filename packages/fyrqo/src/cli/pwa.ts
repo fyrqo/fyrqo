@@ -16,6 +16,7 @@ import {
   SERVICE_WORKER_PATH,
 } from '#config/defaults'
 import type { ManifestIcon } from './icons.ts'
+import { scriptJson } from './inline-script.ts'
 
 /** Offline behaviour of the service worker. */
 export interface OfflineConfig {
@@ -276,18 +277,7 @@ self.addEventListener('fetch', (event) => {
  * only means no offline copy yet, and leaving the page before it settles rejects it (Firefox: InvalidStateError).
  */
 export function registerScript(path: string, scope: string): string {
-  return `<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register(${scriptString(path)},{scope:${scriptString(scope)}}).catch(()=>{}))</script>`
-}
-
-/**
- * A string literal safe inside an inline `<script>`: `<` and `>` (no `</script>` or `<!--` can end it early) and the
- * line separators are written as escapes, which JavaScript reads back as the same characters.
- */
-export function scriptString(value: string): string {
-  return JSON.stringify(value).replace(
-    /[<>\u2028\u2029]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
+  return `<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register(${scriptJson(path)},{scope:${scriptJson(scope)}}).catch(()=>{}))</script>`
 }
 
 /**

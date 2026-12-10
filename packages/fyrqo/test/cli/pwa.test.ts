@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { registerScript, scriptString, serviceWorker, swLoads } from '../../src/cli/pwa.ts'
+import { scriptJson } from '../../src/cli/inline-script.ts'
+import { registerScript, serviceWorker, swLoads } from '../../src/cli/pwa.ts'
 
 test('the worker precaches what a page loads: build files named in its HTML', () => {
   const html =
@@ -94,5 +95,5 @@ test('a path in the registration script cannot end the script tag', () => {
   expect(tag.indexOf('</script>')).toBe(tag.length - '</script>'.length)
   // JavaScript reads the escapes back as the same string.
   for (const value of ['/sw.js', '/a</script>b', '<!--', 'line\u2028sep'])
-    expect(new Function(`return ${scriptString(value)}`)()).toBe(value)
+    expect(new Function(`return ${scriptJson(value)}`)()).toBe(value)
 })
