@@ -57,7 +57,7 @@ test('builders validate what they describe', () => {
   expect(issues(s.string().email(), 'a@b.co')).toBe(0)
   expect(issues(s.string().email(), 'nope')).toBe(1)
   expect(issues(s.string().uuid(), 'x')).toBe(1)
-  expect(issues(s.string().url(), 'https://fyrqo.com')).toBe(0)
+  expect(issues(s.string().url(), 'https://www.fyrqo.com')).toBe(0)
   expect(issues(s.string().length(2), 'abc')).toBe(1)
   expect(issues(s.number().gt(1), 1)).toBe(1)
   expect(issues(s.number().lt(1), 0)).toBe(0)

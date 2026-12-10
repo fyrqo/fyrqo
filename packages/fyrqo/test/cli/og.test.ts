@@ -11,14 +11,14 @@ describe('og', () => {
   test('reads the title, description, language, canonical link and existing tags', () => {
     const h = readHead(
       page(
-        '<title>Routing &amp; links | Fyrqo</title><meta name="description" content="How &quot;routes&quot; work"><link rel="canonical" href="https://fyrqo.com/docs/routing"><meta name="twitter:card" content="summary">',
+        '<title>Routing &amp; links | Fyrqo</title><meta name="description" content="How &quot;routes&quot; work"><link rel="canonical" href="https://www.fyrqo.com/docs/routing"><meta name="twitter:card" content="summary">',
       ),
     )
     expect(h).toMatchObject({
       title: 'Routing & links | Fyrqo',
       description: 'How "routes" work',
       lang: 'es',
-      canonical: 'https://fyrqo.com/docs/routing',
+      canonical: 'https://www.fyrqo.com/docs/routing',
     })
     expect(h.has.has('twitter:card')).toBe(true)
   })
@@ -67,7 +67,7 @@ describe('og', () => {
         root,
         clientDir: client,
         paths: ['/', '/docs/routing', '/own'],
-        options: { site: 'https://fyrqo.com' },
+        options: { site: 'https://www.fyrqo.com' },
         log: (m) => logs.push(m),
       })
     expect(await run()).toBe(2)
@@ -77,10 +77,10 @@ describe('og', () => {
     expect(png.readUInt32BE(20)).toBe(630)
     const html = readFileSync(join(client, 'docs', 'routing.html'), 'utf8')
     expect(html).toContain(
-      '<meta property="og:image" content="https://fyrqo.com/og/docs/routing.png">',
+      '<meta property="og:image" content="https://www.fyrqo.com/og/docs/routing.png">',
     )
     expect(html).toContain('<meta property="og:title" content="Routing">')
-    expect(html).toContain('<meta property="og:url" content="https://fyrqo.com/docs/routing">')
+    expect(html).toContain('<meta property="og:url" content="https://www.fyrqo.com/docs/routing">')
     expect(readFileSync(join(client, 'own.html'), 'utf8')).not.toContain('/og/')
     // Second build: nothing redrawn.
     writeFileSync(

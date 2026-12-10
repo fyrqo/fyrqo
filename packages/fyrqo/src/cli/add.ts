@@ -65,7 +65,7 @@ pub fn greet(name: &str) -> String {
 /** The Wrangler config a new Cloudflare app starts with (the starter writes the same one). */
 export function wranglerStarter(name: string): string {
   return `// Yours: bindings, vars, routes, crons. Fyrqo adds main, assets and the compatibility settings
-// when it builds (dist/cloudflare/wrangler.json). See https://fyrqo.com/docs/cloudflare
+// when it builds (dist/cloudflare/wrangler.json). See https://www.fyrqo.com/docs/cloudflare
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "${name}"
@@ -142,7 +142,7 @@ async function addCloudflare(root: string): Promise<void> {
   for (const note of setupCloudflare(root)) console.log(`  ${note}`)
   console.log(`
   Next: \`fyrqo sync\` types ctx.platform.env from wrangler.jsonc, \`fyrqo dev\` runs the bindings
-  locally, and \`fyrqo build && wrangler deploy\` ships it. https://fyrqo.com/docs/cloudflare
+  locally, and \`fyrqo build && wrangler deploy\` ships it. https://www.fyrqo.com/docs/cloudflare
 `)
 }
 

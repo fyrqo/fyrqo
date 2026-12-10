@@ -1,7 +1,7 @@
 # fyrqo-macros
 
 `#[fyrqo::export]` makes a Rust function callable from TypeScript in a
-[Fyrqo](https://fyrqo.com) app, re-exported as `fyrqo::export`:
+[Fyrqo](https://www.fyrqo.com) app, re-exported as `fyrqo::export`:
 
 ```rust
 #[fyrqo::export]

@@ -1,6 +1,6 @@
 # fyrqo-tauri
 
-Serves a [Fyrqo](https://fyrqo.com) app inside a Tauri 2 app, in-process and offline:
+Serves a [Fyrqo](https://www.fyrqo.com) app inside a Tauri 2 app, in-process and offline:
 
 - `Handler`: answers the app's custom URI scheme (`fyrqo://localhost`) with the same stack as
   `fyrqo-server`: static files, pages, API routes, ISR. Responses are buffered (custom

@@ -1,6 +1,6 @@
 //! # Fyrqo for Rust
 //!
-//! The Rust runtime of [Fyrqo](https://fyrqo.com): routing, loaders, actions, API routes,
+//! The Rust runtime of [Fyrqo](https://www.fyrqo.com): routing, loaders, actions, API routes,
 //! hooks, error pages, server rendering with streaming, islands and ISR — the same behaviour
 //! and the same HTML as the TypeScript runtime, with no JavaScript engine.
 //!

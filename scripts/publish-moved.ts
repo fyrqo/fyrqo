@@ -75,7 +75,7 @@ export function movedPackages(): Moved[] {
       entries,
       message: main
         ? `Moved into fyrqo: import from '${main}'`
-        : 'Moved into fyrqo, where it is internal: use fyrqo and its public entry points (https://fyrqo.com/docs)',
+        : 'Moved into fyrqo, where it is internal: use fyrqo and its public entry points (https://www.fyrqo.com/docs)',
     })
   }
   return out.sort((a, b) => a.name.localeCompare(b.name))
@@ -97,7 +97,7 @@ export function packageFiles(m: Moved, version: string): Record<string, string> 
       files[`${f}.d.ts`] = `export * from '${target}'\n`
     } else {
       files[`${f}.js`] =
-        `throw new Error(${JSON.stringify(`${specifier} moved into fyrqo (RFC 0010), where it is internal. Import fyrqo's public entry points instead: https://fyrqo.com/docs`)})\n`
+        `throw new Error(${JSON.stringify(`${specifier} moved into fyrqo (RFC 0010), where it is internal. Import fyrqo's public entry points instead: https://www.fyrqo.com/docs`)})\n`
       files[`${f}.d.ts`] = 'export {}\n'
     }
   }
@@ -105,7 +105,7 @@ export function packageFiles(m: Moved, version: string): Record<string, string> 
     name: m.name,
     version,
     description: m.message,
-    homepage: 'https://fyrqo.com',
+    homepage: 'https://www.fyrqo.com',
     bugs: 'https://github.com/fyrqo/fyrqo/issues',
     type: 'module',
     sideEffects: false,

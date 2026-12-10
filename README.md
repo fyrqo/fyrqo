@@ -193,7 +193,7 @@ packages/
 crates/        fyrqo (Rust runtime), fyrqo-macros, fyrqo-server, fyrqo-worker, fyrqo-tauri
 examples/      basic (islands), blog (SSG), rust-app (Rust runtime + server crate)
 e2e/           real-browser and adapter tests
-docs/          guide (the user docs fyrqo.com shows), architecture, roadmap, RFCs, ADRs
+docs/          guide (the user docs www.fyrqo.com shows), architecture, roadmap, RFCs, ADRs
 brand/         logo, wordmark, colours
 ```
 

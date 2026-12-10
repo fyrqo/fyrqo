@@ -87,7 +87,7 @@ const sorted = Object.fromEntries(Object.entries(defs).sort(([a], [b]) => a.loca
 const schemaJson = `${JSON.stringify(
   {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
-    $id: 'https://fyrqo.com/schema/spec.json',
+    $id: 'https://www.fyrqo.com/schema/spec.json',
     title: 'Fyrqo build output and wire protocol',
     $defs: sorted,
   },

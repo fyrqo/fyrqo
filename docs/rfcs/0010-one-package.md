@@ -153,7 +153,7 @@ Not breaking for apps: the old packages keep working, deprecated, and the import
 
 - `fyrqo upgrade` rewrites an app's `@fyrqo/*` imports and `package.json` entries to the new paths.
 - In the same release: the guide (`deployment.md`, `cloudflare.md`, `config.md`, `apps.md`), `AGENTS.md`,
-  `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, the starters and the templates repo, fyrqo.com and Prismora's Fyrqo
+  `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, the starters and the templates repo, www.fyrqo.com and Prismora's Fyrqo
   example.
 
 Prismora does the same in its own repository (one `prismora` package, plus `@prismora/icons`, `@prismora/fonts` and

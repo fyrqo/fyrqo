@@ -1,4 +1,4 @@
-//! Serves a [Fyrqo](https://fyrqo.com) app inside a Tauri 2 app, in-process and offline:
+//! Serves a [Fyrqo](https://www.fyrqo.com) app inside a Tauri 2 app, in-process and offline:
 //!
 //! - [`Handler`]: answers a custom URI scheme (`fyrqo://localhost/...`) with the same stack as
 //!   `fyrqo-server`: static files from the bundled `client/` dir, pages, API routes, ISR.

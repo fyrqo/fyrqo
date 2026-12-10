@@ -2,7 +2,7 @@
 
 Guidance for AI coding assistants working on the Fyrqo framework itself. Humans: read
 [CONTRIBUTING.md](CONTRIBUTING.md), which this file summarizes and never overrides. Building an
-app *with* Fyrqo instead? See [docs/guide](docs/guide) or https://fyrqo.com/llms.txt.
+app *with* Fyrqo instead? See [docs/guide](docs/guide) or https://www.fyrqo.com/llms.txt.
 
 Fyrqo is a TypeScript web framework: server-rendered HTML, compiled signals, lazy islands, and an
 optional Rust runtime that serves the same HTML byte for byte. Tooling runs on Bun ≥ 1.4.
@@ -24,7 +24,7 @@ optional Rust runtime that serves the same HTML byte for byte. Tooling runs on B
 | `src/adapters/*`, `src/targets/tauri` | Deployment adapters (bun, node, deno, static, cloudflare, vercel, netlify, aws-lambda, rust; apps import `fyrqo/adapters/<name>`) and the Tauri target (`fyrqo/tauri`). PWA and app icons are built into the CLI (`pwa`, `icon`). `packages/targets/extension` is planned |
 | `packages/create-fyrqo` | `bun create fyrqo`; its `template/` is the starter (also exported to fyrqo/templates) |
 | `crates/*` | Rust: `fyrqo` (runtime), `fyrqo-macros` (`#[fyrqo::export]`), `fyrqo-server`, `fyrqo-worker` (Cloudflare), `fyrqo-tauri` |
-| `docs/guide` | **The user docs, single source of truth.** fyrqo.com copies them at build time |
+| `docs/guide` | **The user docs, single source of truth.** www.fyrqo.com copies them at build time |
 | `docs/ARCHITECTURE.md`, `docs/adr`, `docs/rfcs` | Package boundaries, decisions, proposals |
 | `examples/` | `basic`, `blog`, `rust-app`: used by e2e and parity tests |
 | `e2e/`, `scripts/` | Browser/adapter/runtime tests; codegen, size, release and parity scripts |

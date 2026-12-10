@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-10
 - Author(s): axxra
-- Status: accepted (asked for by the maintainer, for fyrqo.com and prismora.design)
+- Status: accepted (asked for by the maintainer, for www.fyrqo.com and www.prismora.design)
 - Tracking issue: —
 
 ## Summary
