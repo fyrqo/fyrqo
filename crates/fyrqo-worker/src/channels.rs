@@ -431,6 +431,12 @@ async fn forward_inner(platform: &WorkerPlatform, name: &str, ctx: &fyrqo::Ctx) 
     let response = stub.fetch_with_request(request).await.map_err(|e| e.to_string())?;
     let response: worker::HttpResponse = response.try_into().map_err(|e: worker::Error| e.to_string())?;
     let (parts, body) = response.into_parts();
-    let body = fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })));
+    // A 101 carries the client WebSocket in its extensions and must stay bodiless: Workers refuse
+    // a 101 (or 204, 205, 304) with any body, even an empty stream.
+    let body = if fyrqo::response::null_body_status(parts.status) {
+        fyrqo::Body::Empty
+    } else {
+        fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })))
+    };
     Ok(http::Response::from_parts(parts, body))
 }

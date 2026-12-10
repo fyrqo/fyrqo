@@ -1,6 +1,7 @@
 import { CORS_MAX_AGE, CORS_METHODS } from '@fyrqo/config/defaults'
 
 import type { CorsOptions } from '@fyrqo/spec'
+import { isUpgrade } from './upgrade.ts'
 
 export type { CorsOptions }
 
@@ -64,22 +65,22 @@ export function withCors(request: Request, response: Response, cors: CorsOptions
     return response
   }
   const out = mutable(response)
-  out.headers.set('access-control-allow-origin', origin)
-  if (cors.credentials) out.headers.set('access-control-allow-credentials', 'true')
+  setHeader(out, 'access-control-allow-origin', origin)
+  if (cors.credentials) setHeader(out, 'access-control-allow-credentials', 'true')
   if (cors.exposeHeaders?.length)
-    out.headers.set('access-control-expose-headers', cors.exposeHeaders.join(', '))
-  if (!varies) out.headers.set('vary', vary ? `${vary}, origin` : 'origin')
+    setHeader(out, 'access-control-expose-headers', cors.exposeHeaders.join(', '))
+  if (!varies) setHeader(out, 'vary', vary ? `${vary}, origin` : 'origin')
   return out
 }
 
-/** Responses from `fetch` or `Response.redirect` have immutable headers. */
+/** Responses from `fetch` or `Response.redirect` have immutable headers: a copy (never of an upgrade). */
 function mutable(response: Response): Response {
   try {
     response.headers.set('x-fyrqo-probe', '1')
     response.headers.delete('x-fyrqo-probe')
     return response
   } catch {
-    return new Response(response.body, response)
+    return isUpgrade(response) ? response : new Response(response.body, response)
   }
 }
 

@@ -300,3 +300,47 @@ test('Cloudflare: with the FYRQO_CHANNELS binding, a channel request goes to its
   expect(cross.status).toBe(403)
   expect(forwarded).toHaveLength(1)
 })
+
+test('a WebSocket upgrade (101) passes through untouched: header rules, CORS, hook headers', async () => {
+  // workerd's 101 carries the client socket, and a copy of it would lose it (or throw).
+  const upgrade = (): Response =>
+    Object.assign(new Response(null, { status: 101 }), { webSocket: {} })
+  // A Durable Object stub's response on Workers: its headers cannot change.
+  const frozen = new Headers({ upgrade: 'websocket' })
+  for (const m of ['set', 'append', 'delete'] as const)
+    frozen[m] = () => {
+      throw new TypeError('immutable headers')
+    }
+  const frozenUpgrade = (): Response => {
+    const r = upgrade()
+    Object.defineProperty(r, 'headers', { value: frozen })
+    return r
+  }
+  let next = upgrade()
+  const handler = createHandler({
+    routes: [],
+    manifest: { islands: {}, loader: '' },
+    options: { cors: { origins: ['https://app.example'] } },
+    hooks: {
+      handle: ({ ctx }) => {
+        // A header set during the request is copied onto a thrown response, never by rebuilding a 101.
+        ctx.setHeader('x-hook', '1')
+        throw next
+      },
+    },
+  })
+  const request = (): Request =>
+    new Request('http://localhost/_fyrqo/ch/chat', {
+      headers: { upgrade: 'websocket', origin: 'https://app.example' },
+    })
+  const mutable = next
+  const res = await handler(request())
+  expect(res).toBe(mutable)
+  expect(res.headers.get('x-hook')).toBe('1')
+  expect(res.headers.get('access-control-allow-origin')).toBe('https://app.example')
+  expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+  next = frozenUpgrade()
+  const frozenRes = await handler(request())
+  expect(frozenRes).toBe(next)
+  expect([...frozenRes.headers]).toEqual([['upgrade', 'websocket']])
+})

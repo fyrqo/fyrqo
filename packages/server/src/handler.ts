@@ -58,6 +58,7 @@ import {
   SSRNode,
   SWAP_SCRIPT,
 } from './runtime.ts'
+import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
 // the Rust types). Only what can't be JSON (the ISR cache store) is added here.
@@ -336,7 +337,8 @@ function withHeaderRules(
     applyHeaderRules(response.headers, path, rules, own)
     return response
   } catch {
-    // Headers of a `fetch` response or `Response.redirect` cannot change: copy them.
+    // Headers of a `fetch` response or `Response.redirect` cannot change: copy them (not an upgrade's).
+    if (isUpgrade(response)) return response
     const copy = new Response(response.body, response)
     applyHeaderRules(copy.headers, path, rules, own)
     return copy
@@ -384,6 +386,15 @@ function plainError(status: number, message: string, headers = new Headers()): R
 /** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
 function withHeaders(response: Response, headers: Headers): Response {
   if ([...headers].length === 0) return response
+  if (isUpgrade(response)) {
+    try {
+      for (const [k, v] of headers)
+        if (!response.headers.has(k) || k === 'set-cookie') response.headers.append(k, v)
+    } catch {
+      // immutable headers: the upgrade goes as is
+    }
+    return response
+  }
   const merged = new Headers(response.headers)
   for (const [k, v] of headers) if (!merged.has(k) || k === 'set-cookie') merged.append(k, v)
   return new Response(response.body, {
