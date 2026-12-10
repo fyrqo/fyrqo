@@ -1,0 +1,7 @@
+# Advisories reviewed and accepted, for osv-scanner and OpenSSF Scorecard's Vulnerabilities check. Each entry says
+# why it does not affect Fyrqo and expires, so it is reviewed again.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-06-30
+reason = "chrono is unmaintained (not a vulnerability). It comes only through Cloudflare's worker crate (workers-rs 0.9.0, the latest), used by fyrqo-worker; remove when workers-rs drops it."
