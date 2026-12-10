@@ -1,0 +1,101 @@
+import '../../dom/test/setup.ts'
+import { afterAll, describe, expect, test } from 'bun:test'
+
+// What the build defines in a translated app; read when the module loads.
+const g = globalThis as Record<string | symbol, unknown>
+g.__FYRQO_I18N__ = {
+  source: 'en',
+  locales: [
+    { code: 'en', name: 'English', dir: 'ltr' },
+    { code: 'es', name: 'Español', dir: 'ltr' },
+  ],
+  routing: 'prefix-except-source',
+  domains: {},
+  queryParam: 'lang',
+  detect: ['url', 'cookie'],
+  cookie: { name: 'fyrqo-locale', maxAge: 60 },
+  switch: 'swap',
+}
+document.documentElement.lang = 'es'
+history.replaceState(null, '', '/es/page?x=1#top')
+// A copy of its own: other tests load the module without the define.
+const fresh = '../src/index.ts?browser'
+const i18n = (await import(fresh)) as typeof import('../src/index.ts')
+delete g.__FYRQO_I18N__
+
+const SWAP = Symbol.for('fyrqo.swap')
+const NAV = Symbol.for('fyrqo.navigation')
+interface Hooks {
+  prepare: (d: Document) => Promise<unknown> | undefined
+  apply: (d: Document) => void
+}
+const hooks = g[SWAP] as Hooks
+afterAll(() => {
+  delete g[SWAP]
+  delete g[NAV]
+  document.documentElement.lang = 'en'
+  history.replaceState(null, '', '/page?x=1')
+})
+
+const page = (lang: string, body = ''): Document =>
+  new DOMParser().parseFromString(
+    `<html lang="${lang}"><head><title>${lang}</title></head><body>${body}</body></html>`,
+    'text/html',
+  )
+
+describe('in the browser', () => {
+  test('the page’s locale, loaded catalogs and localized links', () => {
+    expect(i18n.locale()).toBe('es')
+    expect(i18n.locales.map((l) => l.code)).toEqual(['en', 'es'])
+    expect(i18n.t(0, 'Hello')).toBe('Hello')
+    ;(g as { __fyrqo_i18n?: unknown }).__fyrqo_i18n = { es: { 0: 'Hola', 1: ['# día', '# días'] } }
+    expect(i18n.t(0, 'Hello')).toBe('Hola')
+    expect(i18n.plural(2, { one: '# day', other: '# days' }, 1)).toBe('2 días')
+    expect(i18n.l('/about')).toBe('/es/about')
+    expect(i18n.l('/about', 'en')).toBe('/about')
+  })
+
+  test('the swap hooks: catalogs before, the locale in the same frame', async () => {
+    expect(hooks.prepare(page('es'))).toBeUndefined()
+    expect(await hooks.prepare(page('en'))).toEqual([])
+    hooks.apply(page('fr'))
+    expect(i18n.locale()).toBe('es')
+    hooks.apply(page('en'))
+    expect(i18n.locale()).toBe('en')
+    expect(i18n.t(0, 'Hello')).toBe('Hello')
+    hooks.apply(page('es'))
+  })
+
+  test('setLocale: the cookie, then the page in the other locale through the router', async () => {
+    await i18n.setLocale('es')
+    await i18n.setLocale('fr')
+    const calls: [string, object][] = []
+    g[NAV] = { go: async (url: string, o: object) => void calls.push([url, o]) }
+    await i18n.setLocale('en')
+    expect(calls).toEqual([['/page?x=1#top', { type: 'code', replace: false }]])
+    expect(document.cookie).toContain('fyrqo-locale=en')
+  })
+
+  test('without the router: fetches the page and swaps it in place', async () => {
+    delete g[NAV]
+    const real = globalThis.fetch
+    const asked: string[] = []
+    globalThis.fetch = (async (url: string) => {
+      asked.push(url)
+      return new Response(
+        '<!doctype html><html lang="en" dir="ltr"><head><title>Page</title></head><body><p>Hello</p></body></html>',
+        { headers: { 'content-type': 'text/html' } },
+      )
+    }) as typeof fetch
+    try {
+      await i18n.setLocale('en')
+    } finally {
+      globalThis.fetch = real
+    }
+    expect(asked).toEqual(['/page?x=1#top'])
+    expect(document.documentElement.getAttribute('dir')).toBe('ltr')
+    expect(document.body.innerHTML).toBe('<p>Hello</p>')
+    expect(location.pathname).toBe('/page')
+    expect(i18n.locale()).toBe('en')
+  })
+})

@@ -33,7 +33,8 @@ export function sitemap(i18n: I18nOptions, paths: readonly string[]): string | u
   ].sort()
   if (bases.length === 0) return undefined
   const url = (path: string, code: string): string => {
-    const href = localizeHref(links, path, code, code, 'https:')
+    // From the source's site: other locales' domains become absolute.
+    const href = localizeHref(links, path, code, i18n.source, 'https:')
     return href.startsWith('http') ? href : `${site}${href}`
   }
   let out =
