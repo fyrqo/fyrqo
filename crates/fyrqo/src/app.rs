@@ -1423,7 +1423,9 @@ impl Inner {
         })
     }
 
-    /// Serves a `revalidate` page from the cache: HIT, STALE (and refresh), or MISS.
+    /// Serves a `revalidate` page from the cache: HIT while fresh; past `revalidate`, STALE (served at once,
+    /// refreshed behind) within `stale_while_revalidate` when `serve_stale`, else MISS (rendered fresh for this
+    /// request, once however many requests wait). The copy's age decides, whatever the store keeps.
     async fn from_cache(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, seconds: f64) -> Result<Response> {
         // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
         let key =
@@ -1431,6 +1433,10 @@ impl Inner {
         let page = route.page.clone().ok_or_else(crate::not_found)?;
         let swr =
             self.options.isr.as_ref().and_then(|i| i.stale_while_revalidate).unwrap_or(d::ISR_STALE_WHILE_REVALIDATE);
+        let serve_stale = self.options.isr.as_ref().and_then(|i| i.serve_stale).unwrap_or(d::ISR_SERVE_STALE);
+        // Seconds past `revalidate` a copy may still be served: none when stale copies aren't served.
+        #[allow(clippy::cast_precision_loss)]
+        let stale_for = if serve_stale { swr as f64 } else { 0.0 };
         let now = ctx.platform.now_ms();
         let send = |entry: &CacheEntry, state: &str| -> Response {
             let mut r = html(entry.body.clone(), entry.status);
@@ -1445,23 +1451,28 @@ impl Inner {
             #[allow(clippy::cast_possible_truncation)]
             set_header(headers, "age", &(((now - entry.time) / 1000.0).floor() as i64).to_string());
             let cc = page.cache.clone().unwrap_or_else(|| {
-                format!(
-                    "public, max-age=0, s-maxage={}, stale-while-revalidate={swr}",
-                    crate::js::number_to_string(seconds)
-                )
+                let s_maxage = crate::js::number_to_string(seconds);
+                if serve_stale {
+                    format!("public, max-age=0, s-maxage={s_maxage}, stale-while-revalidate={swr}")
+                } else {
+                    format!("public, max-age=0, s-maxage={s_maxage}")
+                }
             });
             set_header(headers, "cache-control", &cc);
             r
         };
         if let Some(entry) = self.store.get(&key).await {
-            if now - entry.time < seconds * 1000.0 {
+            let age = now - entry.time;
+            if age < seconds * 1000.0 {
                 return Ok(send(&entry, "HIT"));
             }
-            let task = self.regenerate(key.clone(), route.clone(), ctx.clone());
-            ctx.platform.wait_until(Box::pin(async move {
-                let _ = task.await;
-            }));
-            return Ok(send(&entry, "STALE"));
+            if age < (seconds + stale_for) * 1000.0 {
+                let task = self.regenerate(key.clone(), route.clone(), ctx.clone());
+                ctx.platform.wait_until(Box::pin(async move {
+                    let _ = task.await;
+                }));
+                return Ok(send(&entry, "STALE"));
+            }
         }
         if let Some(fresh) = self.regenerate(key, route.clone(), ctx.clone()).await {
             return Ok(send(&fresh, "MISS"));

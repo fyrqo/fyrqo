@@ -165,6 +165,11 @@ export const ISLAND_IDLE_FALLBACK = 200
 export const ISR_MAX_ENTRIES = 500
 /** Seconds a stale ISR page may be served while it regenerates (CDN `stale-while-revalidate`). */
 export const ISR_STALE_WHILE_REVALIDATE = 86_400
+/**
+ * An ISR page past `revalidate` is served stale (at once) while a fresh copy renders for the next request; `false`
+ * renders it fresh for this request instead.
+ */
+export const ISR_SERVE_STALE = true
 
 // Client navigation
 export const NAV_PREFETCH = 'hover' as const

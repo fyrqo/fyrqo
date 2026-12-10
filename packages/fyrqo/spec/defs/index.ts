@@ -95,6 +95,12 @@ const IsrOptions = s
     maxEntries: u64()
       .optional()
       .describe('Pages kept by the default in-memory cache. Default 500.'),
+    serveStale: s
+      .boolean()
+      .optional()
+      .describe(
+        'Past `revalidate`, serve the cached page at once and render a fresh one for the next request (`true`), or make the request wait for a fresh render (`false`). Default true.',
+      ),
     staleWhileRevalidate: u64()
       .optional()
       .describe(

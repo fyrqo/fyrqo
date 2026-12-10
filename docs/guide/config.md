@@ -66,7 +66,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.cache` | `any` | — | Where ISR pages are cached (`CacheStore`). Default: in memory. |
 | `app.isr` | `object` | — | Incremental static regeneration. |
 | `app.isr.maxEntries` | `number` | `500` | Pages kept by the default in-memory cache. |
-| `app.isr.staleWhileRevalidate` | `number` | `86400` | Seconds a stale page may be served while it regenerates. |
+| `app.isr.serveStale` | `boolean` | `true` | Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render. |
+| `app.isr.staleWhileRevalidate` | `number` | `86400` | Seconds a stale page may be served while it regenerates (with `serveStale`). Older pages render fresh. |
 | `app.isr.store` | `object` | — | Where cached pages live. Default: in memory, per instance. |
 | `app.isr.store.driver` | `"memory" \| "cloudflare-kv"` | `"memory"` | `cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent). |
 | `app.isr.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |

@@ -500,6 +500,9 @@ pub struct IsrOptions {
     /// Pages kept by the default in-memory cache. Default 500.
     #[serde(rename = "maxEntries", default, skip_serializing_if = "Option::is_none")]
     pub max_entries: Option<u64>,
+    /// Past `revalidate`, serve the cached page at once and render a fresh one for the next request (`true`), or make the request wait for a fresh render (`false`). Default true.
+    #[serde(rename = "serveStale", default, skip_serializing_if = "Option::is_none")]
+    pub serve_stale: Option<bool>,
     /// Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400.
     #[serde(rename = "staleWhileRevalidate", default, skip_serializing_if = "Option::is_none")]
     pub stale_while_revalidate: Option<u64>,
