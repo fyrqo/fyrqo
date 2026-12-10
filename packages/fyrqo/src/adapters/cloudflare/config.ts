@@ -386,12 +386,16 @@ export function workerName(root: string): string {
   } catch {
     // No package.json: the folder name.
   }
-  const clean = name
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
-  return clean || 'fyrqo-app'
+  return trimDashes(name.toLowerCase().replace(/[^a-z0-9-]+/g, '-')).slice(0, 63) || 'fyrqo-app'
+}
+
+/** `s` without its leading and trailing dashes. A loop: `/-+$/` rescans a run of dashes from each one (quadratic). */
+function trimDashes(s: string): string {
+  let start = 0
+  let end = s.length
+  while (start < end && s[start] === '-') start++
+  while (end > start && s[end - 1] === '-') end--
+  return s.slice(start, end)
 }
 
 /** `.wrangler/deploy/config.json`: points Wrangler (run next to the app's config) at the generated one. */

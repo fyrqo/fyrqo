@@ -99,6 +99,31 @@ const createUser = route({ body: User, responses: { 201: User } }, async (_ctx, 
   Response.json(body, { status: 201 }),
 )
 
+/** How long `f` takes, in milliseconds. */
+const timed = (f: () => unknown): number => {
+  const start = performance.now()
+  f()
+  return performance.now() - start
+}
+
+test('number coercion and email format: the same answers, in linear time', () => {
+  const num = (v: string) => validate({ type: 'number' }, v, '', true)
+  for (const ok of ['0', '-1', '1.', '1.5', '.5', '-.5', '1e3', '1.5E-3', '00012'])
+    expect(num(ok)).toEqual({ value: Number(ok), issues: [] })
+  for (const bad of ['', '.', '-', '1.2.3', '1e', 'e3', '1x', '+1', '0x10', ' 1'])
+    expect(num(bad).issues).toHaveLength(1)
+  const email = (v: string) => validate({ type: 'string', format: 'email' }, v).issues.length === 0
+  for (const ok of ['a@b.co', 'a.b@c.d.e', 'a@.b.c', 'a@b..c', 'a@..b', 'x@y.z.'])
+    expect(email(ok)).toBe(true)
+  for (const bad of ['a@b', 'a@b.', 'a@.b', '@b.co', 'a@b@c.d', 'a b@c.d', 'a@b .c', 'a@.'])
+    expect(email(bad)).toBe(false)
+  // Request input: each took seconds before (the regexes were quadratic on these).
+  const n = 100_000
+  expect(timed(() => num(`${'0'.repeat(n)}x`))).toBeLessThan(250)
+  expect(timed(() => email(`a@${'.'.repeat(n)} `))).toBeLessThan(250)
+  expect(timed(() => email(`a@${'a.'.repeat(n)}@`))).toBeLessThan(250)
+})
+
 test('route() validates and passes typed input', async () => {
   const id = '123e4567-e89b-12d3-a456-426614174000'
   const ok = await getUser(ctxFor(`http://x/api/users/${id}?fields=a&fields=b`, undefined, { id }))
@@ -149,6 +174,10 @@ const routes = [
 
 test('the OpenAPI 3.2 document', () => {
   expect(openapiPath('/a/[x]/[[y]]/[...z]')).toBe('/a/{x}/{y}/{z}')
+  expect(openapiPath('/a/[[...opt]]/[b]c[d]')).toBe('/a/{opt}/{b}c{d}')
+  // Unclosed `[`: left as is, in linear time (quadratic before).
+  expect(openapiPath('/a/[b')).toBe('/a/[b')
+  expect(timed(() => openapiPath('['.repeat(100_000)))).toBeLessThan(250)
   const doc = openapiDocument(routes, {
     info: { title: 'T', version: '1' },
     security: { bearer: { type: 'http', scheme: 'bearer' } },
@@ -198,6 +227,8 @@ test('typed client declarations and calls', async () => {
   expect(buildUrl('http://h/', '/a/{id}', { id: 'x y' }, { t: ['1', '2'], n: undefined })).toBe(
     'http://h/a/x%20y?t=1&t=2',
   )
+  expect(buildUrl('', '/a/{x}{y}/{z', { x: 1, y: 2 })).toBe('/a/12/{z')
+  expect(timed(() => buildUrl('', `/${'{'.repeat(100_000)}`))).toBeLessThan(250)
   const seen: string[] = []
   // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
   const client = createClient<any>({

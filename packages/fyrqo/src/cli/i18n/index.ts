@@ -9,6 +9,7 @@ import { type ExtractedMessage, type LocalizeOptions, localize } from '#compiler
 import { I18N_CHUNK_PREFIX, I18N_RTL } from '#config/defaults'
 import type { I18nLocale, I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'
+import { scriptJson } from '../inline-script.ts'
 import { pluralRule } from './plural.ts'
 import {
   entryKey,
@@ -415,11 +416,10 @@ export function writeIslandChunks(
  * reader's locale's prerendered file (`/pricing.es.html`). Kept hidden until then (300 ms at most).
  */
 export function staticLocaleScript(i18n: ResolvedI18n, guard: number): string {
-  const codes = JSON.stringify(i18n.locales)
-  const cookie =
-    i18n.cookie && i18n.detect.includes('cookie') ? JSON.stringify(i18n.cookie.name) : '0'
+  const codes = scriptJson(i18n.locales)
+  const cookie = i18n.cookie && i18n.detect.includes('cookie') ? scriptJson(i18n.cookie.name) : '0'
   const header = i18n.detect.includes('header') ? 1 : 0
-  const param = i18n.routing === 'query' ? JSON.stringify(i18n.queryParam) : '0'
+  const param = i18n.routing === 'query' ? scriptJson(i18n.queryParam) : '0'
   return `(()=>{var d=document.documentElement,L=${codes},w,p=${param},k=${cookie};if(p)w=new URLSearchParams(location.search).get(p);if(!L.includes(w)&&k){var m=document.cookie.match(new RegExp("(?:^|; )"+k+"=([^;]*)"));w=m&&decodeURIComponent(m[1])}if(!L.includes(w)&&${header})for(var n of navigator.languages){var b=n.split("-")[0];w=L.find(c=>c.toLowerCase()==n.toLowerCase())||L.find(c=>c==b)||L.find(c=>c.split("-")[0]==b);if(w)break}if(!L.includes(w)||w==d.lang)return;var u=location.pathname.replace(/\\/$/,"/index");d.style.visibility="hidden";setTimeout(()=>d.style.visibility="",${guard});location.replace(u+"."+w+".html"+location.search+location.hash)})()`
 }
 
@@ -431,8 +431,8 @@ export function preferenceScript(
   declared: { name: string; attribute: string; values: readonly string[] }[],
   storageKey: string,
 ): string {
-  const list = JSON.stringify(declared.map((p) => [p.name, p.attribute, p.values]))
-  return `try{var d=document.documentElement,s=JSON.parse(localStorage.getItem(${JSON.stringify(storageKey)})||"{}");for(var[n,a,v]of ${list})if(v.includes(s[n]))d.setAttribute(a,s[n])}catch(e){}`
+  const list = scriptJson(declared.map((p) => [p.name, p.attribute, p.values]))
+  return `try{var d=document.documentElement,s=JSON.parse(localStorage.getItem(${scriptJson(storageKey)})||"{}");for(var[n,a,v]of ${list})if(v.includes(s[n]))d.setAttribute(a,s[n])}catch(e){}`
 }
 
 /** `.fyrqo/types/i18n.d.ts`: the locales, so `ctx.locale` is their union. */

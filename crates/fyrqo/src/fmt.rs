@@ -165,10 +165,14 @@ pub fn date(args: &[Value]) -> Result<Value> {
         return Ok(Value::str("Invalid Date"));
     }
     let (y, m, d, h, mi, s, _, wd) = civil(t);
+    // Only a `[` before the last `]` opens literal text, so an unclosed run of `[` is not searched to the end from each
+    // one (quadratic); the output is the same.
+    let last_close = pattern.rfind(']');
     let mut out = String::new();
     let mut rest = pattern.as_str();
     while !rest.is_empty() {
         if let Some(inner) = rest.strip_prefix('[')
+            && last_close.is_some_and(|c| pattern.len() - rest.len() < c)
             && let Some(end) = inner.find(']')
         {
             out.push_str(&inner[..end]);

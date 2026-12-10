@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { wranglerStarter as addStarter } from '../../fyrqo/src/cli/add.ts'
-import { crateName, parseArgs, scaffold, wranglerStarter } from '../src/index.ts'
+import { crateName, parseArgs, scaffold, workerName, wranglerStarter } from '../src/index.ts'
 import { FYRQO_VERSION } from '../src/versions.ts'
 
 test('parses flags; the rust backend defaults to the rust adapter', () => {
@@ -25,6 +25,14 @@ test('crate names are valid Cargo package names', () => {
   expect(crateName('My App')).toBe('my-app-server')
   expect(crateName('2fast')).toBe('fast-server')
   expect(crateName('---')).toBe('app-server')
+  expect(crateName('a--b..--')).toBe('a--b-server')
+  expect(workerName('--My  App__')).toBe('my-app')
+  expect(workerName('***')).toBe('fyrqo-app')
+  // Was quadratic in a run of dashes.
+  const start = performance.now()
+  expect(crateName(`a${'-'.repeat(100_000)}b`)).toBe(`a${'-'.repeat(100_000)}b-server`)
+  expect(workerName(`a${'-'.repeat(100_000)}b`)).toBe(`a${'-'.repeat(62)}`)
+  expect(performance.now() - start).toBeLessThan(250)
 })
 
 test('a Rust-backend app gets a server crate, a rust: route and the rust adapter', () => {

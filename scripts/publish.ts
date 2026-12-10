@@ -90,7 +90,7 @@ export async function isPublished(
   version: string,
   registry = 'https://registry.npmjs.org',
 ): Promise<boolean> {
-  const res = await fetch(`${registry}/${name.replace('/', '%2f')}/${version}`, {
+  const res = await fetch(`${registry}/${name.replaceAll('/', '%2f')}/${version}`, {
     headers: { accept: 'application/json' },
   })
   if (res.status === 404) return false

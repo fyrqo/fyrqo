@@ -47,12 +47,22 @@ export function parseArgs(args: string[]): Options | string {
 /** A Cargo package name from the app's folder name. */
 export const crateName = (app: string): string =>
   `${
-    app
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '-')
-      .replace(/^[^a-z]+/, '')
-      .replace(/-+$/, '') || 'app'
+    trimDashes(
+      app
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^[^a-z]+/, ''),
+    ) || 'app'
   }-server`
+
+/** `s` without its leading and trailing dashes. A loop: `/-+$/` rescans a run of dashes from each one (quadratic). */
+function trimDashes(s: string): string {
+  let start = 0
+  let end = s.length
+  while (start < end && s[start] === '-') start++
+  while (end > start && s[end - 1] === '-') end--
+  return s.slice(start, end)
+}
 
 /** The files a Rust-backend app adds, by path. */
 export function rustFiles(app: string, version = '0.1.0'): Record<string, string> {
@@ -126,11 +136,7 @@ export function wranglerStarter(name: string): string {
 
 /** A Worker name from the app's folder name (lowercase letters, digits and dashes). */
 export const workerName = (app: string): string =>
-  app
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63) || 'fyrqo-app'
+  trimDashes(app.toLowerCase().replace(/[^a-z0-9-]+/g, '-')).slice(0, 63) || 'fyrqo-app'
 
 function configFile(o: Options): string {
   const imports = ["import { defineConfig } from 'fyrqo/config'"]

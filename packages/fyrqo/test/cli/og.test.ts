@@ -10,6 +10,7 @@ import {
   previewTags,
   readHead,
   splitTitle,
+  toNodes,
 } from '../../src/cli/og.ts'
 
 const page = (head: string) =>
@@ -29,6 +30,18 @@ describe('og', () => {
       canonical: 'https://www.fyrqo.com/docs/routing',
     })
     expect(h.has.has('twitter:card')).toBe(true)
+  })
+
+  test('card HTML: quoted and unquoted attributes, in linear time', () => {
+    const root = toNodes(`<p a="x y" b='z' c=d"e f>t</p><br/>`)
+    expect(root.props.children).toEqual([
+      { type: 'p', props: { a: 'x y', b: 'z', c: 'd"e', f: '', children: ['t'] } },
+      { type: 'br', props: { children: [] } },
+    ])
+    // Was exponential: `""` matched as a quoted and as an unquoted value (seconds at 22, here 40).
+    const start = performance.now()
+    toNodes(`<- !=${'"" !='.repeat(40)}`)
+    expect(performance.now() - start).toBeLessThan(250)
   })
 
   test('splits the site name off the title', () => {

@@ -69,13 +69,19 @@ const STATUS: Record<string, string> = {
   default: 'Response',
 }
 
+/**
+ * A route param (`[slug]`, `[...rest]`, `[[opt]]`). Its name has no `[`: with `[^\]]+`, a run of `[` with no `]` was
+ * rescanned to the end from each one (quadratic).
+ */
+const PARAM = /\[\[?(?:\.\.\.)?([^[\]]+)\]\]?/g
+
 /** `/blog/[slug]` → `/blog/{slug}`; `[...rest]` and `[[opt]]` → `{rest}`, `{opt}`. */
 export function openapiPath(pattern: string): string {
-  return pattern.replace(/\[\[?(?:\.\.\.)?([^\]]+)\]\]?/g, '{$1}')
+  return pattern.replace(PARAM, '{$1}')
 }
 
 const pathParams = (pattern: string): string[] =>
-  [...pattern.matchAll(/\[\[?(?:\.\.\.)?([^\]]+)\]\]?/g)].map((m) => m[1] as string)
+  [...pattern.matchAll(PARAM)].map((m) => m[1] as string)
 
 const glob = (g: string): RegExp =>
   new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`)

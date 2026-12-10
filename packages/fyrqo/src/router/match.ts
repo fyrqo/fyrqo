@@ -97,7 +97,10 @@ export function buildPath(pattern: string, params: Params): string {
       if (value === undefined) throw new Error(`Missing param "${key}" for ${pattern}`)
       return value.split('/').map(encodeURIComponent).join('/')
     })
-  return path.replace(/\/+$/, '') || '/'
+  // A loop, not `/\/+$/`: that rescans a run of `/` from each one, and a `[...rest]` value can hold a long run.
+  let end = path.length
+  while (end > 0 && path[end - 1] === '/') end--
+  return path.slice(0, end) || '/'
 }
 
 /** Builds a test for "this pathname is inside the folder with this pattern". */

@@ -43,6 +43,8 @@ export const calls: Call[] = [
   ['date', -86400000, 'D/M/YYYY'],
   ['date', '2024-02-29', '[Day] D [of] MMMM'],
   ['date', 1733659200123, 'YYYY-MM-DDTHH:mm:ss'],
+  ['date', '2026-12-08', '[a[b] D [[] [D]D'],
+  ['date', '2026-12-08', 'D] [unclosed YYYY [x'],
   ['date', 'nope'],
   ['bytes', 0],
   ['bytes', 1023],

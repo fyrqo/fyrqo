@@ -144,6 +144,7 @@ export function buildUrl(
   params: Record<string, unknown> = {},
   query: Record<string, unknown> = {},
 ): string {
+  // `{name}`: `[^{}]`, not `[^}]`, or a run of `{` with no `}` is rescanned to the end from each one (quadratic).
   const filled = path.includes('[')
     ? buildPath(
         path,
@@ -153,7 +154,7 @@ export function buildUrl(
             .map(([k, v]) => [k, String(v)]),
         ),
       )
-    : path.replace(/\{([^}]+)\}/g, (_m, k: string) => encodeURIComponent(String(params[k] ?? '')))
+    : path.replace(/\{([^{}]+)\}/g, (_m, k: string) => encodeURIComponent(String(params[k] ?? '')))
   return `${base.replace(/\/$/, '')}${filled}${searchString(query)}`
 }
 
