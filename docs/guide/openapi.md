@@ -59,3 +59,13 @@ const api = createClient({ baseUrl: 'https://api.example.com' })
 const user = await api.get('/api/users/{id}', { params: { id }, query: { limit: 5 } })
 // typed from the route's schemas; a problem response throws ApiError
 ```
+
+Inside the app, the client also takes **route ids**, typed from `.fyrqo/types/routes.d.ts` without a build: the same keys as `href()` and `PageProps`.
+
+```ts
+const user = await api.get('/api/users/[id]', { params: { id } })
+```
+
+A `route()` handler is typed from its schemas; a plain `GET = () => json(data)` endpoint from what it passes to `json()`. Arguments are required when the route has params or a body. Where both name the same URL, the OpenAPI path (`{id}`) and the route id (`[id]`) give the same types.
+
+A `+server.ts` or `+page.tsx` can also export `search` (an `s.object`): the query string is then parsed into `ctx.search` for every method, and the schema appears in the document. See [Search params](/docs/routing#search-params).

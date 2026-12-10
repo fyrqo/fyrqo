@@ -137,6 +137,7 @@ Guards registered by an island are removed when the island leaves the page.
 | Function | |
 | --- | --- |
 | `navigate(href, { replace?, keepScroll? })` | Navigate from code. In document mode it's a normal page load |
+| `href(route, params?, { search?, hash? })` | A link to a route id, checked by TypeScript: `navigate(href('/blog/[slug]', { slug }))`. See [Links with href()](/docs/routing#links-with-href) |
 | `refresh()` | Re-fetch the current page and morph it in, keeping scroll and island state |
 | `beforeNavigate(guard)` | Runs before each navigation; return `false` to cancel |
 | `afterNavigate(fn)` | Runs after the new page has rendered |

@@ -27,7 +27,8 @@ order: 3
 | `mapArray`, `mergeProps`, `getOwner`, `runWithOwner` | Lower-level building blocks |
 | `For` | `<For each={T[]} fallback?>{(item, index: number) => …}</For>` |
 | `Show` | `<Show when={T} fallback?>{(value) => …}</Show>` |
-| types | `Signal` (class), `ReadonlySignal`, `Component`, `HeadData`, `Params`, `PageProps`, `LayoutProps`, `ParentProps`, `RequestContext`, `JSX` |
+| `href` | `href(route, params?, { search?, hash? }): string`: a link to a route id, type-checked ([Typed routes](/docs/routing#typed-routes)) |
+| types | `Signal` (class), `ReadonlySignal`, `Component`, `HeadData`, `Params`, `PageProps`, `LayoutProps`, `ParentProps`, `RequestContext`, `RouteId`, `PageId`, `EndpointId`, `LayoutId`, `RouteParams`, `SearchParams`, `JSX` |
 
 ## `fyrqo/store`
 
@@ -49,6 +50,7 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 | --- | --- |
 | `navigation` / `useNavigation()` | `{ state, to, progress, error }` signals |
 | `navigate(href, { replace?, keepScroll? })` | Navigate from code |
+| `href(route, params?, options?)` | A type-checked link to a route id (also from `fyrqo`) |
 | `refresh()` | Re-fetch and morph the current page |
 | `beforeNavigate(guard)` | Return `false` to cancel; may be async |
 | `afterNavigate(fn)` | After the new page has rendered |
@@ -58,7 +60,7 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 
 | Export | |
 | --- | --- |
-| `json(data, init?)` | JSON response |
+| `json(data, init?)` | JSON response; typed (`TypedResponse<T>`), so the API client knows what an endpoint returns |
 | `redirect(location, status = 303)` | Redirect response |
 | `error(status, message?)` | Create an `HttpError` to throw: renders the nearest `+error` page |
 | `notFound(message?)` | A 404 `HttpError`: renders the nearest `+404` page |

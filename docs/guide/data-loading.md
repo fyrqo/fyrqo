@@ -7,29 +7,34 @@ order: 1
 
 # Loaders, actions & endpoints
 
-Everything on the server takes a `RequestContext`:
+Everything on the server takes a `RequestContext`. Give it the route id, `RequestContext<'/products/[id]'>`, and `params` and `search` are typed from the route ([Typed routes](/docs/routing#typed-routes)):
 
 | Field | |
 | --- | --- |
 | `request` | The web `Request` |
 | `url` | Parsed `URL` |
 | `params` | Route params: `{ slug: 'hello' }` |
+| `search` | The query string parsed with the route's `search` schema (`{}` without one). See [Search params](/docs/routing#search-params) |
 | `platform` | Host bindings from the adapter (Cloudflare `env`, Vercel context, …). Typed by `fyrqo sync` on Cloudflare: `platform.env.DB` |
 | `locals` | Per-request storage shared by loaders, actions and endpoints |
 | `setHeader(name, value)` | Adds a response header |
 
 ## Loaders
 
-```tsx
-export const loader = async ({ params, setHeader }: RequestContext) => {
+```tsx title="src/routes/products/[id]/+page.tsx"
+import type { PageProps, RequestContext } from 'fyrqo'
+
+export const loader = async ({ params, setHeader }: RequestContext<'/products/[id]'>) => {
   setHeader('cache-control', 'public, max-age=60')
   return db.product(params.id)
 }
 
-export default function Product({ data }: PageProps<Awaited<ReturnType<typeof loader>>>) {
+export default function Product({ data }: PageProps<'/products/[id]'>) {
   return <h1>{data.name}</h1>
 }
 ```
+
+`PageProps<'/products/[id]'>` reads `data` from the loader (awaited), so it never drifts from what the loader returns. `PageProps<Product>` (data given by hand) still works.
 
 A page's loader and all its layouts' loaders run **in parallel**. Throw `notFound()`, `error(403)` or `redirect('/login')` to short-circuit; see [Error handling](/docs/error-handling).
 
@@ -55,7 +60,7 @@ Forms work without JavaScript. A `POST` to a page runs its `action`, then render
 ```tsx
 import { redirect } from 'fyrqo/server'
 
-export const action = async ({ request }: RequestContext) => {
+export const action = async ({ request }: RequestContext<'/subscribe'>) => {
   const data = await request.formData()
   const email = String(data.get('email') ?? '')
   if (!email.includes('@')) return { error: 'Enter a valid email', email }
@@ -63,7 +68,7 @@ export const action = async ({ request }: RequestContext) => {
   return redirect('/thanks') // 303
 }
 
-export default function Subscribe({ form }: PageProps<unknown> & { form?: { error?: string; email?: string } }) {
+export default function Subscribe({ form }: PageProps<'/subscribe'>) {
   return (
     <form method="post">
       <input name="email" type="email" value={form?.email ?? ''} required />
@@ -73,6 +78,8 @@ export default function Subscribe({ form }: PageProps<unknown> & { form?: { erro
   )
 }
 ```
+
+`form` is what the action returned (a returned `Response`, like the redirect, is left out of its type), and `undefined` until the form is posted.
 
 > [!IMPORTANT]
 > Actions reject cross-site submissions: a `POST` whose `Origin` header doesn't match the site gets a `403`. Pages without an `action` answer `405` to non-GET requests.
@@ -85,15 +92,15 @@ export default function Subscribe({ form }: PageProps<unknown> & { form?: { erro
 import type { RequestContext } from 'fyrqo'
 import { json } from 'fyrqo/server'
 
-export const GET = ({ url }: RequestContext) => json({ hello: url.searchParams.get('name') ?? 'world' })
+export const GET = ({ url }: RequestContext<'/api/hello'>) => json({ hello: url.searchParams.get('name') ?? 'world' })
 
-export const POST = async ({ request }: RequestContext) => {
+export const POST = async ({ request }: RequestContext<'/api/hello'>) => {
   const body = await request.json()
   return json({ received: body }, { status: 201 })
 }
 ```
 
-`HEAD` falls back to `GET`, and unknown methods get a `405` with an `Allow` header. With the static adapter, `GET` endpoints are prerendered to files (this site's `/search.json` is one).
+The typed API client reads these handlers' `json()` types by route id: `createClient().get('/api/hello')` (see [API client](/docs/openapi)). `HEAD` falls back to `GET`, and unknown methods get a `405` with an `Allow` header. With the static adapter, `GET` endpoints are prerendered to files (this site's `/search.json` is one).
 
 ## Helpers
 

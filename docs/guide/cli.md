@@ -16,7 +16,8 @@ fyrqo <command> [options]
 | `fyrqo dev` | Dev server with live reload (WebSocket). Rebuilds on save; build errors show in the terminal and as a page in the browser |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
-| `fyrqo sync` | Writes generated types (`.fyrqo/types`: CSS imports, `rust:` imports, the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
+| `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
+| `fyrqo migrate typed-routes` | Rewrites `PageProps<T>`, `LayoutProps` and `RequestContext` in route files to their route ids (`PageProps<'/blog/[slug]'>`). Review the diff; the generic forms keep working |
 | `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add cloudflare` sets the app up for [Cloudflare](/docs/cloudflare) |
 | `fyrqo tauri init` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
