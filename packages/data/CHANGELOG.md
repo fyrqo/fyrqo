@@ -1,5 +1,13 @@
 # @fyrqo/data
 
+## 0.5.0
+
+### Patch Changes
+
+- Updated dependencies [2929509]
+  - @fyrqo/config@0.5.0
+  - @fyrqo/spec@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes
