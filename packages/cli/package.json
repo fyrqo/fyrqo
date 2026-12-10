@@ -112,6 +112,7 @@
     "@fyrqo/router": "workspace:*",
     "@fyrqo/serve": "workspace:*",
     "@fyrqo/server": "workspace:*",
+    "@fyrqo/spec": "workspace:*",
     "@fyrqo/store": "workspace:*",
     "@jsquash/avif": "^2.1.1",
     "@jsquash/jpeg": "^1.6.0",
