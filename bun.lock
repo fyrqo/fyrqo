@@ -55,7 +55,7 @@
     },
     "packages/fyrqo": {
       "name": "fyrqo",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "bin": {
         "fyrqo": "./bin/fyrqo.ts",
       },
