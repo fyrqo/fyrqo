@@ -104,6 +104,8 @@ The default adapter (Bun) needs no import, as today.
   `@cloudflare/workers-types` (Cloudflare), `@tauri-apps/api` (Tauri). `fyrqo add cloudflare` and the Tauri guide
   install them, as today.
 - A test fails when an area imports a package that is not in `fyrqo`'s `dependencies` or optional peers.
+- (0.8, RFC 0013's amendment: no optional peers either. These packages, the codecs and resvg are the app's own, and
+  `magic-string` is ported; `fyrqo` depends on `oxc-parser` alone.)
 
 Install size grows by the adapters `fyrqo` does not depend on today: about 125 KB of TypeScript source, almost all of
 it the Cloudflare adapter (which `fyrqo` already depends on). The client runtime is unchanged: what reaches the browser

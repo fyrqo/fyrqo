@@ -254,7 +254,8 @@ Why `--include-runtime=false` plus `@cloudflare/workers-types` instead of Wrangl
 The binding identifiers to import are the type names the `Env` body mentions (not keys, string literals, comments or
 members after a dot) that `@cloudflare/workers-types/index.ts` actually exports, so the import list is exact.
 
-**Wrangler as an optional peer dependency.** `@fyrqo/adapter-cloudflare` declares
+**Wrangler as an optional peer dependency.** (Since 0.8 no peer at all: the app's own dev dependency, RFC 0013's
+amendment; the rest of this paragraph holds.) `@fyrqo/adapter-cloudflare` declares
 `"peerDependencies": { "wrangler": "^4", "@cloudflare/workers-types": "^5" }` with both marked optional in
 `peerDependenciesMeta`; the CLI resolves them from the app root with a dynamic `import()`. `fyrqo add cloudflare`
 installs both as devDependencies and writes `wrangler.jsonc`. When wrangler is missing:
