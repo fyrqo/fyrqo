@@ -1,5 +1,11 @@
 # @fyrqo/config
 
+## 0.6.1
+
+### Patch Changes
+
+- a8cd6da: The default `Permissions-Policy` no longer names `browsing-topics`: browsers removed the Topics API, and Chrome logged a warning for the unknown feature in every page and frame.
+
 ## 0.6.0
 
 ### Minor Changes

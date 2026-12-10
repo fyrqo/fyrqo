@@ -1,5 +1,29 @@
 # fyrqo
 
+## 0.6.1
+
+### Patch Changes
+
+- a8cd6da: The default `Permissions-Policy` no longer names `browsing-topics`: browsers removed the Topics API, and Chrome logged a warning for the unknown feature in every page and frame.
+- Updated dependencies [a8cd6da]
+  - @fyrqo/config@0.6.1
+  - @fyrqo/adapter-cloudflare@0.6.1
+  - @fyrqo/adapter-rust@0.6.1
+  - @fyrqo/data@0.6.1
+  - @fyrqo/dom@0.6.1
+  - @fyrqo/image@0.6.1
+  - @fyrqo/serve@0.6.1
+  - @fyrqo/server@0.6.1
+  - @fyrqo/router@0.6.1
+  - @fyrqo/adapter-bun@0.6.1
+  - @fyrqo/realtime@0.6.1
+  - @fyrqo/compiler@0.6.1
+  - @fyrqo/openapi@0.6.1
+  - @fyrqo/api-docs@0.6.1
+  - @fyrqo/core@0.6.1
+  - @fyrqo/fmt@0.6.1
+  - @fyrqo/store@0.6.1
+
 ## 0.6.0
 
 ### Minor Changes
