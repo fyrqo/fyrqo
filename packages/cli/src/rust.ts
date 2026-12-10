@@ -35,6 +35,7 @@ import {
   rustDts,
   wasmCrate,
 } from './crates.ts'
+import { describeImage } from './images/index.ts'
 
 export interface RustBuild {
   /** The server binary in `dist/server`. */
@@ -151,6 +152,8 @@ export async function writeRustCrate(
     srcDir: config.srcDir,
     crates,
     ...(bindings ? { bindings } : {}),
+    // The same `ImageSource` the TS build gave each import (a pure function of file and config).
+    image: (file) => describeImage(file, readFileSync(file), config.images).source,
   })
   for (const i of app.clientOnlyIslands) log(`rust: island rendered in the browser only: ${i}`)
   for (const s of app.prerenderSkipped) log(`prerender: skipped ${s}`)

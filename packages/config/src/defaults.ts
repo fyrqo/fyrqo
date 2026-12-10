@@ -270,6 +270,39 @@ export const TAURI_ICON_SIZES = [32, 128, 256, 512] as const
 export const TAURI_ICO_SIZES = [16, 24, 32, 48, 64, 256] as const
 export const TAURI_ICNS_SIZES = [16, 32, 64, 128, 256, 512, 1024] as const
 
+// Responsive images (`images` in the config, `fyrqo/image`; RFC 0005)
+/** Widths (px) every imported image is encoded at, never above the source's own width. */
+export const IMAGE_WIDTHS = [640, 960, 1280, 1920, 2560]
+/** Pixel densities offered for an image with a fixed display `width` and no `sizes`. */
+export const IMAGE_DENSITIES = [1, 2]
+/** Modern formats offered before the source's own format (which is always the fallback). */
+export const IMAGE_FORMATS = ['avif', 'webp']
+export const IMAGE_QUALITY_AVIF = 50
+export const IMAGE_QUALITY_WEBP = 75
+export const IMAGE_QUALITY_JPEG = 75
+/** The quality a runtime loader asks the image CDN for. */
+export const IMAGE_QUALITY_LOADER = 75
+/** AVIF encoder speed: 0 slowest and smallest … 10 fastest. */
+export const IMAGE_AVIF_SPEED = 6
+/** `sizes` when an image has neither `sizes` nor `width`. */
+export const IMAGE_DEFAULT_SIZES = '100vw'
+/** Lazy images get `sizes="auto, …"`: browsers that support it use the laid-out width. */
+export const IMAGE_SIZES_AUTO = true
+/** `'first'`: the first large image of a document gets `fetchpriority="high"`; `false`: only `priority` does. */
+export const IMAGE_AUTO_PRIORITY = 'first' as const
+/** Display width (CSS px) an image needs to be chosen automatically as the priority image. */
+export const IMAGE_PRIORITY_MIN_WIDTH = 200
+/** How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'` or a URL template. */
+export const IMAGE_LOADER = 'none'
+/** Encoded images not used by a build for this many days are deleted from the cache. */
+export const IMAGE_CACHE_MAX_AGE_DAYS = 30
+/** Where encoded images are served (under `ASSETS_PREFIX`, so they are immutable everywhere). */
+export const IMAGE_PREFIX = `${ASSETS_PREFIX}img/`
+/** Encoded images, kept across builds (relative to the project root). */
+export const IMAGE_CACHE_DIR = '.fyrqo/cache/images'
+/** Largest source accepted, in pixels (decompression bombs, and memory on small machines). */
+export const IMAGE_MAX_PIXELS = 40_000_000
+
 // Progressive web app (`pwa` in the config)
 export const PWA_MANIFEST_PATH = '/manifest.webmanifest'
 export const PWA_DISPLAY = 'standalone'

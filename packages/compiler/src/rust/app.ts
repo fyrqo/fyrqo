@@ -17,6 +17,8 @@ export interface RustAppOptions {
   crates?: { ident: string; exports: { name: string; wrapper: string }[] }[]
   /** Cloudflare bindings by name → kind (`.fyrqo/cloudflare/bindings.json`), for `platform.env.X`. */
   bindings?: Record<string, string>
+  /** The `ImageSource` of an image file (absolute path), as the TS build gives it on import. */
+  image?: (file: string) => unknown
 }
 
 export interface RustApp {
@@ -99,6 +101,12 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
           return f ? modules.get(f) : undefined
         },
         clientOnlyIslands,
+        ...(options.image
+          ? {
+              image: (from: ModuleScan, spec: string) =>
+                options.image?.(Bun.resolveSync(spec, dirname(from.file))),
+            }
+          : {}),
         ...(rustExports ? { rustExports } : {}),
         ...(options.bindings ? { bindings: options.bindings } : {}),
       }),

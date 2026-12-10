@@ -61,11 +61,11 @@ Workers with static assets is the default target, on either runtime. You keep yo
 
 ## Vercel
 
-Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN. Choose regions with `vercelAdapter({ regions: ['fra1'] })`.
+Writes the [Build Output API v3](https://vercel.com/docs/build-output-api/v3) to `.vercel/output`. Rendering runs as an Edge Function, and static files come from Vercel's CDN. Choose regions with `vercelAdapter({ regions: ['fra1'] })`. With `images.loader: 'vercel'`, it also configures Vercel's image optimization for [`<Image>`](/docs/images) with a string `src`: the widths and quality Fyrqo asks for, and `images.remote` as `remotePatterns`.
 
 ## Netlify
 
-Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`.
+Writes a Netlify Functions v2 function and prints the `publish` directory to put in `netlify.toml`. With `images.loader: 'netlify'`, string sources of [`<Image>`](/docs/images) go through the Netlify Image CDN; it prints the `[images] remote_images` for `images.remote` too.
 
 ## Your own host
 

@@ -34,6 +34,7 @@ import {
 import { extractDataUrls, latinFonts } from './css-assets.ts'
 import { resolveHeaderRules } from './headers.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
+import { ImagePipeline } from './images/index.ts'
 import { mergeHead, writePwa } from './pwa.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { assertSources } from './sources.ts'
@@ -107,6 +108,8 @@ export interface BuildOptions {
   outDir?: string
   /** Dev: the Node-API addon already built for `rust:` imports (absolute path). */
   addon?: string
+  /** Dev: the image pipeline, kept across rebuilds (it serves `/_fyrqo/img/` on demand). */
+  images?: ImagePipeline
 }
 
 export interface BuildResult {
@@ -308,6 +311,12 @@ export async function build(
   mkdirSync(serverDir, { recursive: true })
   mkdirSync(clientDir, { recursive: true })
 
+  // Images: imported ones are measured while bundling; `images.public` ones now. Both bundles get
+  // the render options, so islands render the markup the server rendered.
+  const images = options.images ?? new ImagePipeline(config.images, config.publicDir)
+  const imageOptions = images.renderOptions(images.publicSources())
+  const imageDefine = { __FYRQO_IMAGES__: JSON.stringify(imageOptions) }
+
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const islands = new Map<string, string>()
   const cssFiles: string[] = []
@@ -325,9 +334,11 @@ export async function build(
     define: {
       'import.meta.env.DEV': String(dev),
       'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+      ...imageDefine,
     },
     plugins: [
       frameworkResolver(),
+      images.plugin(),
       rustImportPlugin(rustLoader.crates, rustLoader.loader),
       fyrqoPlugin({
         mode: 'ssr',
@@ -373,9 +384,11 @@ export async function build(
       define: {
         'import.meta.env.DEV': String(dev),
         'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+        ...imageDefine,
       },
       plugins: [
         frameworkResolver(),
+        images.plugin(),
         rustClientGuard(),
         workerClientGuard(join(config.srcDir, WORKER_ENTRY)),
         fyrqoPlugin({ mode: 'dom', root: config.root }),
@@ -516,6 +529,7 @@ export async function build(
   const baseOptions = {
     ...config.app,
     ...(head ? { head } : {}),
+    images: imageOptions,
     dev,
     ...(api.builtins.length > 0 ? { builtins: api.builtins } : {}),
   }
@@ -561,8 +575,17 @@ export default {
 `,
   )
 
-  // 6. Public files.
+  // 8. Public files.
   if (existsSync(config.publicDir)) cpSync(config.publicDir, clientDir, { recursive: true })
+  // 9. Images: encoded through the cache (dev encodes each one when it is first requested).
+  if (!dev) {
+    try {
+      const written = await images.write(clientDir, (m) => console.log(`  ${m}`))
+      if (written > 0) images.prune()
+    } finally {
+      if (!options.images) images.close()
+    }
+  }
 
   return {
     clientDir,

@@ -12,6 +12,9 @@ describe('writeAppTypes', () => {
       const file = join(root, '.fyrqo', 'types', 'assets.d.ts')
       expect(readFileSync(file, 'utf8')).toBe(ASSETS_DTS)
       expect(ASSETS_DTS).toContain("declare module '*.css'")
+      for (const ext of ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'svg'])
+        expect(ASSETS_DTS).toContain(`declare module '*.${ext}' {
+  const image: import('fyrqo/image').ImageSource`)
       const before = statSync(file).mtimeMs
       writeAppTypes(root)
       expect(statSync(file).mtimeMs).toBe(before)

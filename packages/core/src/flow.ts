@@ -174,12 +174,15 @@ export function settled<T>(promise: PromiseLike<T>, onSettle?: () => void): Sett
 
 /**
  * Hooks the server renderer installs while it renders (unset in the browser). `suspend` makes
- * the current region wait for a promise; `boundary` renders a Suspense region.
+ * the current region wait for a promise; `boundary` renders a Suspense region; `image` is the
+ * state of the automatic image priority.
  */
 export const SSR_HOOKS: {
   /** Returns the promise to use for this place in the tree, waiting for it if pending. */
   suspend?: (<T>(value: T) => T) | undefined
   boundary?: ((render: () => unknown, fallback: () => unknown) => unknown) | undefined
+  /** `fyrqo/image`: the document's automatic priority choice (unset in islands and Suspense regions). */
+  image?: { auto: boolean } | undefined
 } = {}
 
 export interface SuspenseProps {

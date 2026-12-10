@@ -54,6 +54,7 @@
       "@fyrqo/realtime/server": ["./packages/realtime/src/server.ts"],
       "@fyrqo/realtime/cloudflare": ["./packages/realtime/src/cloudflare.ts"],
       "@fyrqo/fmt": ["./packages/fmt/src/index.ts"],
+      "@fyrqo/image": ["./packages/image/src/index.ts"],
       "@fyrqo/adapter-rust": ["./packages/adapters/rust/src/index.ts"],
       "@fyrqo/adapter-bun": ["./packages/adapters/bun/src/index.ts"],
       "@fyrqo/adapter-static": ["./packages/adapters/static/src/index.ts"],

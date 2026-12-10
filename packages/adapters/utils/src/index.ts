@@ -12,7 +12,27 @@ export interface AdapterContext extends HeadersContext {
   prerendered?: string[]
   /** The app's sources (`src` by default). */
   srcDir?: string
+  /** `images`: the runtime loader and what it may ask for. */
+  images?: { loader: string; widths: number[]; quality: number; remote: string[] }
   log: (message: string) => void
+}
+
+/** A remote image pattern (`https://cms.example.com/uploads/**`) split into its parts. */
+export function remotePattern(pattern: string): {
+  protocol: string
+  hostname: string
+  pathname: string
+} {
+  const m = /^(https?):\/\/([^/]+)(\/.*)?$/.exec(pattern)
+  if (!m) throw new Error(`[fyrqo] images.remote: "${pattern}" is not an http(s) URL pattern`)
+  return { protocol: m[1] as string, hostname: m[2] as string, pathname: m[3] ?? '/**' }
+}
+
+/** A remote image pattern as a regular expression (`*`: within a segment, `**`: anything). */
+export function remoteRegex(pattern: string): string {
+  const literal = (part: string): string => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+  const segment = (part: string): string => part.split('*').map(literal).join('[^/]*')
+  return `^${pattern.split('**').map(segment).join('.*')}$`
 }
 
 /** Writes a wrapper entry and bundles it with the server build into one file. */

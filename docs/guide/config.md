@@ -98,6 +98,26 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |
 | `pwa` | `boolean \| object` | — | Installable and offline: a web app manifest (with the `icon` set) and a service worker. `true` for the defaults. |
+| `images` | `object` | — | `fyrqo/image`: how imported images are encoded, and how `<Image>` renders. |
+| `images.widths` | `number[]` | `[640,960,1280,1920,2560]` | Widths (px) images are encoded at; never above the source width. |
+| `images.densities` | `number[]` | `[1,2]` | Pixel densities offered for an image with a display `width` and no `sizes`. |
+| `images.formats` | `"avif" \| "webp"[]` | `["avif","webp"]` | Modern formats offered before the source's own format (always the fallback). |
+| `images.quality` | `object` | — | Encoder quality, 0–100 (PNG is lossless). |
+| `images.quality.avif` | `number` | `50` | AVIF quality. |
+| `images.quality.webp` | `number` | `75` | WebP quality. |
+| `images.quality.jpeg` | `number` | `75` | JPEG quality (MozJPEG). |
+| `images.quality.loader` | `number` | `75` | The quality a runtime loader asks the image CDN for. |
+| `images.avifSpeed` | `number` | `6` | AVIF encoder speed: 0 (slowest, smallest) … 10 (fastest). |
+| `images.sizes` | `string` | `"100vw"` | `sizes` when an image has neither `sizes` nor `width`. |
+| `images.sizesAuto` | `boolean` | `true` | Lazy images get `sizes="auto, …"`, so supporting browsers use the laid-out width. |
+| `images.priority` | `"first" \| false` | `"first"` | `first`: the first large image of each document (outside islands and Suspense) gets `fetchpriority="high"`. `false`: only images with `priority`. |
+| `images.priorityMinWidth` | `number` | `200` | Display width (CSS px) an image needs to be chosen as the priority image. |
+| `images.loader` | `string` | `"none"` | How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`. |
+| `images.remote` | `string[]` | — | Remote URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`). |
+| `images.public` | `string[]` | — | Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`. |
+| `images.jobs` | `number` | — | Encoder workers (each holds its codecs in memory). Default: half the CPU cores. |
+| `images.cache` | `object` | — | The encoded-image cache, `.fyrqo/cache/images`. |
+| `images.cache.maxAgeDays` | `number` | `30` | Cached files no build used for this many days are deleted. |
 | `security` | `object` | — | Security headers. Each key is a header; `false` leaves it out. |
 | `security.csp` | `boolean \| object of string[] \| false (or per stage)` | — | `Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': ["'self'", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks. |
 | `security.cspReportOnly` | `boolean` | `false` | Send `Content-Security-Policy-Report-Only` instead, to try a policy first. |

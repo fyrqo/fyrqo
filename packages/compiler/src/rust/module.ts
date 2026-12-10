@@ -381,7 +381,15 @@ export interface EmitOptions {
   rustExports?: Map<string, string>
   /** Cloudflare bindings by name → kind, for `platform.env.X`. */
   bindings?: Record<string, string>
+  /**
+   * The `ImageSource` an image import of `scan` gives (`fyrqo/image`), as the TS build computes
+   * it. Without it (portability checks), image imports are `undefined`.
+   */
+  image?: (scan: ModuleScan, source: string) => unknown
 }
+
+/** Image files: imports give an `ImageSource` (`fyrqo/image`). */
+const IMAGE_IMPORT = /\.(jpe?g|png|webp|avif|gif|svg)$/i
 
 const HEADER =
   '#[allow(non_upper_case_globals, unused_variables, unused_mut, unused_labels, unused_braces, unused_parens, non_snake_case, unreachable_code, dead_code, unused_imports, clippy::all)]'
@@ -394,12 +402,28 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     ...(options.bindings ? { bindings: options.bindings } : {}),
   }
   const scope = new Scope()
+  const out: string[] = []
   // Imports.
   for (const imp of scan.imports) {
     const node = imp.node
     if (node.importKind === 'type') continue
     const src = imp.source as string
-    if (/\.(css|scss|sass|less|svg|png|jpe?g|webp|avif|gif)(\?.*)?$/.test(src)) continue
+    if (/\.(css|scss|sass|less)(\?.*)?$/.test(src)) continue
+    if (IMAGE_IMPORT.test(src)) {
+      // The build's `ImageSource`, as a constant (the default import; there are no others).
+      const image = options.image?.(scan, src)
+      for (const spec of (node.specifiers ?? []) as Node[]) {
+        const local = spec.local.name as string
+        const fn = `img_${local.replace(/\$/g, '_d')}`
+        const value =
+          image === undefined
+            ? 'fyrqo::Value::Undefined'
+            : `fyrqo::image::source(${rustStr(JSON.stringify(image))})`
+        out.push(`pub fn ${fn}() -> fyrqo::Result<fyrqo::Value> { Ok(${value}) }`)
+        scope.set(local, { kind: 'value', rust: `super::${scan.rust}::${fn}()?` })
+      }
+      continue
+    }
     for (const spec of (node.specifiers ?? []) as Node[]) {
       if (spec.importKind === 'type') continue
       const local = spec.local.name as string
@@ -419,6 +443,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         })
       else if (src === 'fyrqo/fmt' || src === '@fyrqo/fmt')
         scope.set(local, { kind: 'builtin', name: `fmt.${imported}` })
+      else if (src === 'fyrqo/image' || src === '@fyrqo/image')
+        scope.set(local, { kind: 'builtin', name: `image.${imported}` })
       else if (src.startsWith('rust:')) {
         const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
         const wrapper = options.rustExports?.get(`${crate}.${imported}`)
@@ -454,7 +480,6 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
   // Top-level declarations.
   for (const d of scan.locals.values()) scope.set(d.name, bindingFor(scan, d))
 
-  const out: string[] = []
   const islandSet = new Set(scan.islands)
   for (const d of scan.locals.values()) {
     if (d.kind === 'rust') {

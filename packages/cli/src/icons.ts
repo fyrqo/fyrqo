@@ -38,7 +38,7 @@ import {
   ico,
   parseColor,
   resize,
-} from './image.ts'
+} from './raster.ts'
 
 /** `icon` in fyrqo.config.ts: a path, or a path with settings. */
 export interface IconConfig {

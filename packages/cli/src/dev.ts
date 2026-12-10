@@ -14,6 +14,7 @@ import {
 import { findCrates } from './crates.ts'
 import { devClient, RELOAD_PATH } from './dev-client.ts'
 import { resolveHeaderRules } from './headers.ts'
+import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { removeStaleSessions } from './sessions.ts'
@@ -28,6 +29,8 @@ export async function dev(
   overrides: ConfigOverrides = {},
 ): Promise<void> {
   let config: ResolvedConfig = await loadConfig(root, 'dev', overrides)
+  // Kept across rebuilds: it encodes `/_fyrqo/img/` files when they are first requested.
+  let images = new ImagePipeline(config.images, config.publicDir)
   let handler: Handler | null = null
   let clientDir = ''
   /** `security` and `headers` for dev: pages and files alike. */
@@ -134,7 +137,12 @@ export async function dev(
     await rebuildAddon()
     const outDir = join(session, String(++generation))
     try {
-      const result = await build(config, { dev: true, outDir, ...(addon ? { addon } : {}) })
+      const result = await build(config, {
+        dev: true,
+        outDir,
+        images,
+        ...(addon ? { addon } : {}),
+      })
       const { createApp } = (await import(join(outDir, 'server', 'app.js'))) as {
         createApp: (manifest: unknown, options: unknown) => Handler
       }
@@ -182,6 +190,11 @@ export async function dev(
               ? undefined
               : new Response('Expected WebSocket', { status: 400 })
           }
+          const image = await images.serve(url.pathname).catch((e: unknown) => {
+            console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+            return new Response('Image encoding failed', { status: 500 })
+          })
+          if (image) return image
           // Static files keep working while the build is broken: from the last good build, or
           // straight from public/ when no build has succeeded yet (favicon, images, fonts).
           const file =
@@ -242,6 +255,8 @@ export async function dev(
     timer = setTimeout(async () => {
       if (file && /fyrqo\.config\.[jt]s$/.test(file)) {
         config = await loadConfig(root, 'dev', overrides)
+        images.close()
+        images = new ImagePipeline(config.images, config.publicDir)
         // The adapter (or its options) may have changed.
         restartPlatform()
       }

@@ -355,6 +355,89 @@ export const configSpec: Spec = {
       ],
       doc: 'Installable and offline: a web app manifest (with the `icon` set) and a service worker. `true` for the defaults.',
     },
+    images: {
+      type: 'object',
+      doc: '`fyrqo/image`: how imported images are encoded, and how `<Image>` renders.',
+      keys: {
+        widths: {
+          type: 'array',
+          of: { type: 'number' },
+          doc: 'Widths (px) images are encoded at; never above the source width.',
+          default: d.IMAGE_WIDTHS,
+        },
+        densities: {
+          type: 'array',
+          of: { type: 'number' },
+          doc: 'Pixel densities offered for an image with a display `width` and no `sizes`.',
+          default: d.IMAGE_DENSITIES,
+        },
+        formats: {
+          type: 'array',
+          of: { type: 'enum', values: ['avif', 'webp'] },
+          doc: "Modern formats offered before the source's own format (always the fallback).",
+          default: d.IMAGE_FORMATS,
+        },
+        quality: {
+          type: 'object',
+          doc: 'Encoder quality, 0–100 (PNG is lossless).',
+          keys: {
+            avif: num('AVIF quality.', d.IMAGE_QUALITY_AVIF),
+            webp: num('WebP quality.', d.IMAGE_QUALITY_WEBP),
+            jpeg: num('JPEG quality (MozJPEG).', d.IMAGE_QUALITY_JPEG),
+            loader: num(
+              'The quality a runtime loader asks the image CDN for.',
+              d.IMAGE_QUALITY_LOADER,
+            ),
+          },
+        },
+        avifSpeed: num(
+          'AVIF encoder speed: 0 (slowest, smallest) … 10 (fastest).',
+          d.IMAGE_AVIF_SPEED,
+        ),
+        sizes: str('`sizes` when an image has neither `sizes` nor `width`.', d.IMAGE_DEFAULT_SIZES),
+        sizesAuto: bool(
+          'Lazy images get `sizes="auto, …"`, so supporting browsers use the laid-out width.',
+          d.IMAGE_SIZES_AUTO,
+        ),
+        priority: {
+          type: 'enum',
+          values: ['first', false],
+          doc: '`first`: the first large image of each document (outside islands and Suspense) gets `fetchpriority="high"`. `false`: only images with `priority`.',
+          default: d.IMAGE_AUTO_PRIORITY,
+        },
+        priorityMinWidth: num(
+          'Display width (CSS px) an image needs to be chosen as the priority image.',
+          d.IMAGE_PRIORITY_MIN_WIDTH,
+        ),
+        loader: str(
+          "How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'`, or a URL template with `{src}`, `{w}` and `{q}`.",
+          d.IMAGE_LOADER,
+        ),
+        remote: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Remote URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`).',
+        },
+        public: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`.',
+        },
+        jobs: num(
+          'Encoder workers (each holds its codecs in memory). Default: half the CPU cores.',
+        ),
+        cache: {
+          type: 'object',
+          doc: 'The encoded-image cache, `.fyrqo/cache/images`.',
+          keys: {
+            maxAgeDays: num(
+              'Cached files no build used for this many days are deleted.',
+              d.IMAGE_CACHE_MAX_AGE_DAYS,
+            ),
+          },
+        },
+      },
+    },
     security: {
       type: 'object',
       doc: 'Security headers. Each key is a header; `false` leaves it out.',
