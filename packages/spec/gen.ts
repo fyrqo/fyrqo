@@ -326,8 +326,10 @@ function rustEnum(name: string, s: Schema, ctx: RustCtx): void {
   if (ctx.items.has(name)) return
   ctx.noDefault.add(name)
   const values = s.enum as string[]
-  const variants = values.map((v) => `    #[serde(rename = "${v}")]\n    ${pascal(v)},\n`).join('')
-  const arms = values.map((v) => `            ${name}::${pascal(v)} => "${v}",\n`).join('')
+  // A status code value (`'400'`) is no identifier: `Status400`.
+  const variant = (v: string): string => (/^\d+$/.test(v) ? `Status${v}` : pascal(v))
+  const variants = values.map((v) => `    #[serde(rename = "${v}")]\n    ${variant(v)},\n`).join('')
+  const arms = values.map((v) => `            ${name}::${variant(v)} => "${v}",\n`).join('')
   ctx.items.set(
     name,
     `${rustDoc(s.description, '')}#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]

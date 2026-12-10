@@ -92,6 +92,11 @@
           "$ref": "#/$defs/RealtimeOptions",
           "description": "Realtime channels: heartbeat, message size limit, transports."
         },
+        "invalidSearch": {
+          "type": "string",
+          "enum": ["defaults", "400"],
+          "description": "A query string that fails the route's `search` schema: `defaults` (drop the bad keys, apply their defaults) or `400` (problem response, like `route()`). Default `defaults`."
+        },
         "headers": {
           "type": "array",
           "items": {

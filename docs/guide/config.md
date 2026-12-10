@@ -162,6 +162,10 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.docs.staticExport.out` | `string` | `"api-docs/index.html"` | File, relative to the output directory. |
 | `deps` | `object` | — | `fyrqo add`: npm packages and their Rust equivalents. |
 | `deps.map` | `object of object` | — | npm name → `{ crate?, builtin?, note? }`, merged over the built-in map. |
+| `routes` | `object` | — | Typed routes: `.fyrqo/types/routes.d.ts`, route id checks, `search` params. |
+| `routes.types` | `boolean` | `true` | Write `.fyrqo/types/routes.d.ts` (and `.fyrqo/rust/routes.rs` with a crate). |
+| `routes.checkIds` | `"error" \| "warn" \| false` | `"error"` | `PageProps<'/x'>`, `LayoutProps<'/x'>` or `RequestContext<'/x'>` in a route file naming another route: fail the build, warn, or `false`. |
+| `routes.invalidSearch` | `"defaults" \| "400"` | `"defaults"` | A query string that fails the route's `search` schema: drop the bad keys and apply defaults, or answer 400. |
 | `srcDir` | `string` | `"src"` | Source directory. |
 | `outDir` | `string` | `"dist"` | Build output directory. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |

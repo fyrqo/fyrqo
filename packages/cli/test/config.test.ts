@@ -92,6 +92,19 @@ describe('loadConfig', () => {
       /outdir: unknown option \(did you mean "outDir"\?\)[\s\S]*budgets\.css: expected number/,
     )
   })
+  test('routes: types and id checks for the CLI, invalidSearch for both runtimes', async () => {
+    const plain = await loadConfig(project('export default {}'))
+    expect(plain.routes).toEqual({ types: true, checkIds: 'error' })
+    expect(plain.app.invalidSearch).toBeUndefined()
+    const set = await loadConfig(
+      project(`export default { routes: { types: false, checkIds: false, invalidSearch: '400' } }`),
+    )
+    expect(set.routes).toEqual({ types: false, checkIds: false })
+    expect(set.app.invalidSearch).toBe('400')
+    await expect(
+      loadConfig(project(`export default { routes: { checkIds: 'loud' } }`)),
+    ).rejects.toThrow(/routes\.checkIds/)
+  })
   test('a missing config file means every default', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fyrqo-config-'))
     dirs.push(dir)

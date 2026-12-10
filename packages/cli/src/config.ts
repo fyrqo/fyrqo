@@ -196,6 +196,8 @@ export interface FyrqoConfig {
   pwa?: boolean | PwaConfig
   /** Security headers, including a Content Security Policy with the hashes of Fyrqo's inline scripts. */
   security?: SecurityConfig
+  /** Typed routes: `.fyrqo/types/routes.d.ts`, route id checks and `search` params. */
+  routes?: RoutesConfig
   srcDir?: string
   outDir?: string
   publicDir?: string
@@ -219,6 +221,15 @@ export interface FyrqoConfig {
   portAttempts?: number
 }
 
+export interface RoutesConfig {
+  /** Write `.fyrqo/types/routes.d.ts` (and `.fyrqo/rust/routes.rs` with a crate). Default `true`. */
+  types?: boolean
+  /** `PageProps<'/x'>` (or `LayoutProps`, `RequestContext`) in a route file naming another route. Default `'error'`. */
+  checkIds?: 'error' | 'warn' | false
+  /** A query string that fails the route's `search` schema: `'defaults'` (default) or `'400'`. */
+  invalidSearch?: 'defaults' | '400'
+}
+
 export interface ResolvedConfig {
   root: string
   stage: Stage
@@ -235,6 +246,7 @@ export interface ResolvedConfig {
   security: SecurityConfig
   icon?: ResolvedIcon
   pwa?: ResolvedPwa
+  routes: Required<Omit<RoutesConfig, 'invalidSearch'>>
   srcDir: string
   outDir: string
   publicDir: string
@@ -462,11 +474,16 @@ export async function loadConfig(
       cors,
       ...(config.data ? { data: resolveDataPaths(root, config.data) } : {}),
       ...(config.realtime ? { realtime: config.realtime } : {}),
+      ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),
     },
     headers: config.headers ?? {},
     security: config.security ?? {},
     ...(icon ? { icon } : {}),
     ...(pwa ? { pwa } : {}),
+    routes: {
+      types: config.routes?.types ?? d.ROUTE_TYPES,
+      checkIds: config.routes?.checkIds ?? d.ROUTE_ID_CHECK,
+    },
     srcDir: join(root, config.srcDir ?? d.SRC_DIR),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),

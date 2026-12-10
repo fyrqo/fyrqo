@@ -209,6 +209,12 @@ const AppOptions = s
         'Fixed documents served at a path in both modes, after hooks (so hooks can guard them).',
       ),
     realtime: RealtimeOptions.optional(),
+    invalidSearch: s
+      .enum(['defaults', '400'])
+      .optional()
+      .describe(
+        "A query string that fails the route's `search` schema: `defaults` (drop the bad keys, apply their defaults) or `400` (problem response, like `route()`). Default `defaults`.",
+      ),
     headers: s
       .array(HeaderRule)
       .optional()
