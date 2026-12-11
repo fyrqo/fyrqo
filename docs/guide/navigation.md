@@ -49,7 +49,7 @@ export default defineConfig({
 })
 ```
 
-`navigation: 'client'` is the short form. A small router (about 3 KB) then handles same-origin links and forms:
+`navigation: 'client'` is the short form. A small router (about 4.3 KB, compressed) then handles same-origin links and forms:
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
@@ -57,6 +57,10 @@ export default defineConfig({
 4. Update `<head>` (title, meta, styles), push a **real history entry**, restore or reset scroll, move focus to the new `<h1>`, and announce the page title to screen readers.
 
 If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code), the router falls back to a normal page load. It never leaves the user stuck.
+
+**Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place. A loader that sets its own policy header with `ctx.setHeader` needs `data-reload` on the links to that page.
+
+**Prefetched pages are short-lived.** A page prefetched on hover is reused for `prefetchTtl` (30 s by default) and dropped once that has passed. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
 
 ### Opting out
 
@@ -165,5 +169,6 @@ In client mode, forms are submitted in the background:
 - `GET` forms navigate to the new URL.
 - `POST` forms set `state` to `submitting`. A redirect (`303`) navigates to the target; otherwise the page re-renders with the action's result (`form` prop) in place, keeping scroll position and what the user typed.
 - `multipart/form-data` (file uploads) works as is.
+- `text/plain` forms (or a button with `formenctype="text/plain"`) are submitted by the browser itself, so the endpoint gets exactly the native encoding.
 
 Without JavaScript, the same forms post normally. See [Loaders, actions & endpoints](/docs/data-loading).

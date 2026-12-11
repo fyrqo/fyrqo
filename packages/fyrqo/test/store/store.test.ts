@@ -197,6 +197,56 @@ describe('persistence', () => {
     expect(await indexedDBStorage().get(`fyrqo:${iid}`)).toBeUndefined()
   })
 
+  test('consent withdrawn during an async read: the read is dropped and the copy removed', async () => {
+    const id = uid('late')
+    const consent = signal(true)
+    let resolve: (v: unknown) => void = () => {}
+    const removed: string[] = []
+    const store = useStore(
+      counter(id, {
+        persist: {
+          enabled: () => consent.value,
+          storage: {
+            get: () => new Promise((r) => (resolve = r)),
+            set: () => {},
+            remove: (k) => void removed.push(k),
+          },
+          sync: false,
+        },
+      }),
+    )
+    consent.value = false
+    resolve({ v: 1, d: { count: 9 } })
+    await store.$ready
+    await tick()
+    expect(store.count.value).toBe(0)
+    expect(removed).toEqual([`fyrqo:${id}`])
+  })
+
+  test('a removal waits for a slower write before it', async () => {
+    const id = uid('order')
+    const consent = signal(true)
+    const log: string[] = []
+    const store = useStore(
+      counter(id, {
+        persist: {
+          enabled: () => consent.value,
+          storage: {
+            get: () => null,
+            set: () => Bun.sleep(20).then(() => void log.push('set')),
+            remove: () => void log.push('remove'),
+          },
+          sync: false,
+        },
+      }),
+    )
+    store.inc()
+    await tick()
+    consent.value = false
+    await Bun.sleep(40)
+    expect(log).toEqual(['set', 'remove'])
+  })
+
   test('accepts a custom driver', async () => {
     const writes: unknown[] = []
     const id = uid('custom')

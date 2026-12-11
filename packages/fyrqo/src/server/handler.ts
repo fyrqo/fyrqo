@@ -17,7 +17,13 @@ import {
   RENDER_TIMEOUT,
   SPECULATION_EAGERNESS,
 } from '#config/defaults'
-import { applyHeaderRules, inlineScripts, securityRule } from '#config/headers'
+import {
+  applyHeaderRules,
+  type HeaderRule,
+  inlineScripts,
+  policyKey,
+  securityRule,
+} from '#config/headers'
 import { type JSX, Suspense } from '#core'
 import { createData } from '#data'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
@@ -300,10 +306,17 @@ function document(
   islands: IslandUse[],
   state: Record<string, unknown> | null,
   extras: PageExtras | undefined,
+  path: string,
 ): string {
   const tail =
     islands.length > 0 ? (state ? stateScript(state, true) : '') + loaderScript(app, false) : ''
-  return `${documentStart(app, head, islands, false, extras)}${body}${tail}</body></html>`
+  return `${documentStart(app, head, islands, false, extras, path)}${body}${tail}</body></html>`
+}
+
+/** The build marker for the page at `path`: the build, then its policy rules (`#1,3`) if any. */
+function withPolicy(build: string, rules: readonly HeaderRule[] | undefined, path: string): string {
+  const key = rules ? policyKey(rules, path) : ''
+  return key ? `${build}#${key}` : build
 }
 
 /** Everything up to and including `<body>`. `streaming`: regions will follow the shell. */
@@ -313,6 +326,7 @@ function documentStart(
   islands: IslandUse[],
   streaming: boolean,
   extras: PageExtras | undefined,
+  path: string,
 ): string {
   const o = app.options ?? {}
   const nav = clientNavigation(o)
@@ -348,7 +362,9 @@ function documentStart(
       name: 'fyrqo-nav',
       content: JSON.stringify({
         ...settings,
-        build: app.manifest.build ?? '',
+        // A page under other path rules for its policies (CSP...) has its own marker: the
+        // router loads it as a document, so the browser applies them.
+        build: withPolicy(app.manifest.build ?? '', o.headers, path),
         ...(app.manifest.loading ? { loading: app.manifest.loading } : {}),
       }),
     })
@@ -499,6 +515,7 @@ function streamResponse(
   status: number,
   headers: Headers,
   extras: PageExtras | undefined,
+  path: string,
 ): Response {
   const encoder = new TextEncoder()
   const sent = new Set<string>()
@@ -519,7 +536,7 @@ function streamResponse(
       }
       // `async`: islands in the shell wake up without waiting for the rest of the stream.
       write(
-        `${documentStart(app, head, ctx.islands, true, extras)}${stream.shell}${newState(true)}${loaderScript(app, true)}`,
+        `${documentStart(app, head, ctx.islands, true, extras, path)}${stream.shell}${newState(true)}${loaderScript(app, true)}`,
       )
       try {
         for await (const chunk of stream.chunks) {
@@ -792,7 +809,7 @@ export function createHandler(app: App): Handler {
       const body = await renderToStringAsync(render, renderCtx, timeout)
       const state = renderCtx.scope ? collectState(renderCtx.scope) : null
       return htmlResponse(
-        document(app, head, body, renderCtx.islands, state, extras),
+        document(app, head, body, renderCtx.islands, state, extras, ctx.url.pathname),
         status,
         headers,
       )
@@ -801,12 +818,12 @@ export function createHandler(app: App): Handler {
     if (!stream.streaming) {
       const state = renderCtx.scope ? collectState(renderCtx.scope) : null
       return htmlResponse(
-        document(app, head, stream.shell, renderCtx.islands, state, extras),
+        document(app, head, stream.shell, renderCtx.islands, state, extras, ctx.url.pathname),
         status,
         headers,
       )
     }
-    return streamResponse(app, head, stream, renderCtx, status, headers, extras)
+    return streamResponse(app, head, stream, renderCtx, status, headers, extras, ctx.url.pathname)
   }
 
   async function renderPage(

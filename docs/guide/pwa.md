@@ -116,6 +116,7 @@ registers it after the page has loaded, so it costs nothing on the way to the fi
 - **Pages** come from the network, so they are always current. The last copy of each page visited is kept, and it is
   shown when the network is not there.
 - **`precache`**: pages fetched at install, so they open offline before a first visit. Default: the start URL.
+- **Personal pages are never kept.** A page answered with `Cache-Control: no-store` (a signed-in dashboard, say) is not stored, at install or later, so it can't outlive a sign-out in the cache. Mark such pages `no-store` (`export const cache = 'private, no-store'`).
 - **`fallback`**: a page shown offline for a page never visited. Make it a normal route, e.g.
   `src/routes/offline/+page.tsx`.
 - **Each build has its own cache.** A new build's worker takes over at once and deletes the older caches.

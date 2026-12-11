@@ -1,0 +1,116 @@
+/**
+ * End-to-end: examples/basic built with client navigation and a stricter policy for one path, driven by
+ * a real browser. Pages under the same header rules navigate in place; a page under its own policies is
+ * reached by a document load in both directions, so the browser enforces the policies it was sent.
+ */
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Browser, Page } from 'playwright-core'
+import { chromium } from 'playwright-core'
+import { build } from '../packages/fyrqo/src/cli/build.ts'
+import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
+import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
+import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
+
+const root = join(import.meta.dir, '..', 'examples', 'basic')
+const temp = mkdtempSync(join(tmpdir(), 'fyrqo-nav-e2e-'))
+const STRICT = "default-src 'self'; img-src 'none'"
+let server: ReturnType<typeof Bun.serve> | undefined
+let browser: Browser
+let origin = ''
+
+beforeAll(async () => {
+  const base = await loadConfig(root)
+  const result = await build({
+    ...base,
+    outDir: join(temp, 'dist'),
+    app: { ...base.app, navigation: 'client' },
+    headers: { ...base.headers, '/about': { 'Content-Security-Policy': STRICT } },
+  })
+  const { handler } = (await import(result.serverEntry)) as {
+    handler: (r: Request) => Promise<Response>
+  }
+  server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      return (
+        (await serveStatic(
+          request,
+          { dir: result.clientDir, headers: result.headers },
+          bunFiles,
+        )) ?? handler(request)
+      )
+    },
+  })
+  origin = `http://localhost:${server.port}`
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+  })
+})
+
+afterAll(async () => {
+  await browser?.close()
+  server?.stop(true)
+  rmSync(temp, { recursive: true, force: true })
+})
+
+/** Clicks a link to `path` (added to the page) and waits for the page to be there. */
+async function follow(page: Page, path: string): Promise<void> {
+  await page.evaluate((href) => {
+    const a = document.createElement('a')
+    a.href = href
+    a.id = 'e2e-link'
+    a.textContent = href
+    document.querySelector('fyrqo-outlet')?.append(a)
+  }, path)
+  await page.click('#e2e-link')
+  await page.waitForURL(`${origin}${path}`)
+  // The URL changes before the new page is in: done once the link (not on the next page) is gone.
+  await page.waitForSelector('#e2e-link', { state: 'detached' })
+  await page.waitForFunction(() => !document.documentElement.dataset.nav)
+}
+
+/** A value kept on `window`: it survives client navigation and not a document load. */
+const mark = (page: Page) => page.evaluate(() => Reflect.set(window, 'e2eMark', 1))
+const marked = (page: Page) => page.evaluate(() => Reflect.get(window, 'e2eMark') === 1)
+
+test('in place under the same rules; a document load across a policy boundary, both ways', async () => {
+  const page = await browser.newPage()
+  await page.goto(origin)
+  await page.waitForFunction(() => document.querySelector('meta[name="fyrqo-nav"]') !== null)
+  await page.waitForLoadState('networkidle')
+  await mark(page)
+  await follow(page, '/counter')
+  expect(await marked(page)).toBe(true)
+  await follow(page, '/about')
+  expect(await marked(page)).toBe(false)
+  await mark(page)
+  await follow(page, '/counter')
+  expect(await marked(page)).toBe(false)
+  await page.close()
+})
+
+test('the stricter policy is enforced after an in-app visit, as after a direct one', async () => {
+  const page = await browser.newPage()
+  const blocked = async (): Promise<boolean> =>
+    page.evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          document.addEventListener('securitypolicyviolation', () => resolve(true), { once: true })
+          const img = new Image()
+          img.onload = () => resolve(false)
+          img.src = '/favicon.svg'
+          setTimeout(() => resolve(false), 2000)
+        }),
+    )
+  await page.goto(`${origin}/about`)
+  expect(await blocked()).toBe(true)
+  await page.goto(origin)
+  await page.waitForLoadState('networkidle')
+  expect(await blocked()).toBe(false)
+  await follow(page, '/about')
+  expect(await blocked()).toBe(true)
+  await page.close()
+})

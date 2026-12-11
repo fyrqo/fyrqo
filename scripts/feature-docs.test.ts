@@ -12,6 +12,24 @@ test('bump levels come from the frontmatter only', () => {
   expect(bumps('no frontmatter: minor')).toEqual([])
 })
 
+test('the frontmatter is YAML: quoted levels and comments count, anything else is invalid', () => {
+  expect(bumps("---\n'fyrqo': 'minor'\n---\n")).toEqual(['minor'])
+  expect(bumps('---\nfyrqo: "major" # breaking\n---\n')).toEqual(['major'])
+  expect(bumps('---\r\n"fyrqo": minor\r\n---\r\n')).toEqual(['minor'])
+  expect(bumps('---\n---\n\nEmpty.')).toEqual([])
+  expect(bumps('---\n"fyrqo": huge\n---\n')).toEqual(['invalid'])
+  expect(bumps('---\n- minor\n---\n')).toEqual(['invalid'])
+  expect(bumps('---\n"fyrqo": [minor\n---\n')).toEqual(['invalid'])
+  // Not a feature: no docs needed.
+  expect(
+    undocumented([{ status: 'A', path: '.changeset/n.md' }], () => '---\n"fyrqo": none\n---\n'),
+  ).toEqual([])
+  // An unreadable bump is not waved through as a patch.
+  expect(
+    undocumented([{ status: 'A', path: '.changeset/q.md' }], () => "---\n'fyrqo': 'minor'\n---\n"),
+  ).toEqual(['.changeset/q.md'])
+})
+
 test('a feature changeset with no docs change is reported', () => {
   const files: Record<string, string> = {
     '.changeset/a.md': set('New option.'),

@@ -30,6 +30,33 @@ describe('navigation modes in the document', () => {
     expect(html).not.toContain('speculationrules')
   })
 
+  test('a page under its own policy rules gets its own build marker: the router loads it as a document', async () => {
+    const handler = createHandler({
+      routes: ['/', '/admin/users', '/docs/a'].map((p) => ({
+        id: p,
+        pattern: p,
+        page,
+        layouts: [],
+      })),
+      manifest,
+      options: {
+        navigation: 'client',
+        headers: [
+          { path: '/*', set: { 'Content-Security-Policy': "default-src 'self'" } },
+          { path: '/admin/*', set: { 'Content-Security-Policy': "default-src 'none'" } },
+          { path: '/docs/*', set: { 'X-Robots-Tag': 'noindex' } },
+          { path: '/admin/users', remove: ['Permissions-Policy'] },
+        ],
+      },
+    })
+    const build = async (path: string) =>
+      /&quot;build&quot;:&quot;([^&]*)&quot;/.exec(await (await handler(get(path))).text())?.[1]
+    // `/*` applies everywhere and other headers aren't policies: the plain build.
+    expect(await build('/')).toBe('b42')
+    expect(await build('/docs/a')).toBe('b42')
+    expect(await build('/admin/users')).toBe('b42#1,3')
+  })
+
   test('document mode (default) is unchanged: prerendering, no router, no outlet', async () => {
     const handler = createHandler({
       routes: [{ id: '/', pattern: '/', page, layouts: [] }],

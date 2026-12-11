@@ -39,8 +39,11 @@ function hydrate(island: HTMLElement): Promise<void> {
   if (!p) {
     const { c, e, p: props, l } = island.dataset
     // `data-l`: the island's catalog chunk for the page's locale (`fyrqo/i18n`), loaded alongside.
-    p = Promise.all([import(c as string), l && import(l)]).then(
+    const load: Promise<void> = Promise.all([import(c as string), l && import(l)]).then(
       ([mod]: [IslandModule, unknown]) => {
+        // Removed while its module loaded (or removed and put back, with a load of its own since):
+        // nothing to mount here.
+        if (pending.get(island) !== load || !island.isConnected) return
         const component = mod[`__fi_${e}`] as (props: unknown) => unknown
         const parsed: Record<string, unknown> = JSON.parse(props || '{}')
         // A client-only page (`ssr = false`) gets the page URL as a real URL, and renders.
@@ -53,6 +56,7 @@ function hydrate(island: HTMLElement): Promise<void> {
         live.add(island)
       },
     )
+    p = load
     p.catch((error: unknown) => {
       // Give up on this island: keep its server HTML and stop intercepting its events.
       live.add(island)
@@ -81,7 +85,7 @@ function at(root: Element, p: number[]): Element | null {
 
 function replay(island: HTMLElement, e: Event, p: number[], value: string | undefined): void {
   const target = at(island, p)
-  if (!target) return
+  if (!target || !island.isConnected) return
   if (value !== undefined && 'value' in target) (target as HTMLInputElement).value = value
   if (e.type === 'submit') (target as HTMLFormElement).requestSubmit()
   else if (e.type === 'focusin') (target as HTMLElement).focus()
@@ -146,6 +150,9 @@ customElements.define(
         if (this.isConnected) return
         disposers.get(this)?.()
         disposers.delete(this)
+        // Put back later, it hydrates again; a load still on its way mounts nothing.
+        pending.delete(this)
+        live.delete(this)
       })
     }
   },

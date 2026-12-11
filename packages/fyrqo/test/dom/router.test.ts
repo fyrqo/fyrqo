@@ -13,6 +13,7 @@ interface Page {
   status?: number
   type?: string
   url?: string
+  cacheControl?: string
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
@@ -76,7 +77,10 @@ beforeAll(async () => {
     return {
       url: page.url ? new URL(page.url, location.href).href : url.href,
       status: page.status ?? 200,
-      headers: new Headers({ 'content-type': page.type ?? 'text/html; charset=utf-8' }),
+      headers: new Headers({
+        'content-type': page.type ?? 'text/html; charset=utf-8',
+        ...(page.cacheControl ? { 'cache-control': page.cacheControl } : {}),
+      }),
       body: new Response(page.html).body,
       json: async () => JSON.parse(page.html),
     } as unknown as Response
@@ -215,6 +219,26 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Saved!')
   })
 
+  test('a text/plain form (or submitter) is left to the browser', () => {
+    document
+      .querySelector('fyrqo-outlet')
+      ?.insertAdjacentHTML(
+        'beforeend',
+        '<form id="t" method="post" action="/note" enctype="text/plain"><input name="a" value="1"><button>Send</button></form>' +
+          '<form id="b" method="post" action="/note"><input name="a" value="1"><button formenctype="text/plain">Send</button></form>',
+      )
+    for (const id of ['t', 'b']) {
+      const form = document.getElementById(id) as HTMLFormElement
+      const event = new SubmitEvent('submit', {
+        bubbles: true,
+        cancelable: true,
+        submitter: form.querySelector('button'),
+      })
+      form.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+    }
+  })
+
   test('back/forward: popstate renders the entry, restoring its scroll', async () => {
     pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
     await navigate('/b')
@@ -291,6 +315,48 @@ describe('client router', () => {
     await done
     expect(requests.length).toBe(before + 1)
     expect(document.querySelector('h1')?.textContent).toBe('B again')
+  })
+
+  test('a prefetched no-store page is not reused: the click fetches it again', async () => {
+    pages['/fresh'] = { html: doc_('Fresh', '<h1>Fresh 1</h1>'), cacheControl: 'private, no-store' }
+    document
+      .querySelector('fyrqo-outlet')
+      ?.insertAdjacentHTML('beforeend', '<a id="to-fresh" href="/fresh">Fresh</a>')
+    const fetches = () => requests.filter((r) => r.path === '/fresh').length
+    document
+      .getElementById('to-fresh')
+      ?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    await Bun.sleep(90)
+    expect(fetches()).toBe(1)
+    pages['/fresh'] = { html: doc_('Fresh', '<h1>Fresh 2</h1>'), cacheControl: 'no-store' }
+    const done = ended()
+    ;(document.getElementById('to-fresh') as HTMLAnchorElement).click()
+    await done
+    expect(fetches()).toBe(2)
+    expect(document.querySelector('h1')?.textContent).toBe('Fresh 2')
+  })
+
+  test('a form post drops prefetched pages: they may belong to the session before it', async () => {
+    pages['/c'] = { html: doc_('Page C', '<h1>C as before</h1>') }
+    pages['/login'] = { html: doc_('Signed in', '<h1>Hi</h1><a href="/c">C</a>'), url: '/home' }
+    const outlet = document.querySelector('fyrqo-outlet') as HTMLElement
+    outlet.insertAdjacentHTML(
+      'beforeend',
+      '<a id="to-c" href="/c">C</a><form id="login" method="post" action="/login"><input name="u" value="ada"><button>In</button></form>',
+    )
+    const fetchesOfC = () => requests.filter((r) => r.path === '/c').length
+    document.getElementById('to-c')?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    await Bun.sleep(90)
+    expect(fetchesOfC()).toBe(1)
+    let done = ended()
+    submit(document.getElementById('login') as HTMLFormElement)
+    await done
+    pages['/c'] = { html: doc_('Page C', '<h1>C signed in</h1>') }
+    done = ended()
+    ;(document.querySelector('a[href="/c"]') as HTMLAnchorElement).click()
+    await done
+    expect(fetchesOfC()).toBe(2)
+    expect(document.querySelector('h1')?.textContent).toBe('C signed in')
   })
 
   test('popovers get a history entry while open', () => {

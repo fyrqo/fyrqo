@@ -199,6 +199,10 @@ const loads = (text, kind, from) => {
 
 const put = (cache, request, response) => cache.put(request, response).catch(() => undefined)
 
+// One rule at install and afterwards: a page the app marked no-store is never kept.
+const storable = (response) =>
+  response.ok && response.type === 'basic' && !/no-store/i.test(response.headers.get('cache-control') || '')
+
 async function precache() {
   const cache = await caches.open(CACHE)
   const seen = new Set()
@@ -209,7 +213,7 @@ async function precache() {
       wave.filter((p) => !seen.has(p) && seen.add(p)).map(async (path) => {
         // One missing file must not leave the whole app without its worker.
         const response = await fetch(path).catch(() => undefined)
-        if (!response || !response.ok) return
+        if (!response || !storable(response)) return
         const kind = STATIC_FILE.test(path) ? '' : !path.startsWith(ASSETS) ? 'html' : path.endsWith('.js') ? 'js' : path.endsWith('.css') ? 'css' : ''
         if (kind) next.push(...loads(await response.clone().text(), kind, path))
         await put(cache, path, response)
@@ -235,7 +239,7 @@ self.addEventListener('activate', (event) => {
 })
 
 const keep = (request, response) => {
-  if (response.ok && response.type === 'basic' && !/no-store/i.test(response.headers.get('cache-control') || '')) {
+  if (storable(response)) {
     const copy = response.clone()
     caches.open(CACHE).then((cache) => put(cache, request, copy), () => undefined)
   }

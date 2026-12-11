@@ -643,6 +643,7 @@ fn document_start(
     islands: &[IslandUse],
     streaming: bool,
     extras: Option<&PageExtras>,
+    path: &str,
 ) -> String {
     let nav = o.client_navigation();
     let mut h = String::from(
@@ -708,7 +709,11 @@ fn document_start(
     if let (Some(nav), Some(router)) = (&nav, &m.router) {
         let mut settings: Vec<(String, Value)> = nav.entries().into_iter().filter(|(k, _)| k != "mode").collect();
         settings.retain(|(k, _)| k != "build" && k != "loading");
-        settings.push(("build".into(), Value::str(m.build.clone().unwrap_or_default())));
+        // A page under other path rules for its policies (CSP...) has its own marker: the router
+        // loads it as a document, so the browser applies them.
+        let build = m.build.clone().unwrap_or_default();
+        let key = o.headers.as_deref().map(|r| crate::headers::policy_key(r, path)).unwrap_or_default();
+        settings.push(("build".into(), Value::str(if key.is_empty() { build } else { format!("{build}#{key}") })));
         if let Some(l) = &m.loading {
             settings.push(("loading".into(), Value::str(l.as_str())));
         }
@@ -1178,7 +1183,15 @@ impl Inner {
             let tail = if islands.is_empty() { String::new() } else { loader_script(&self.manifest, false) };
             let doc = format!(
                 "{}{shell}{tail}</body></html>",
-                document_start(&self.options, &self.manifest, &head, &islands, false, extras.as_ref())
+                document_start(
+                    &self.options,
+                    &self.manifest,
+                    &head,
+                    &islands,
+                    false,
+                    extras.as_ref(),
+                    &ctx.url.pathname
+                )
             );
             return Ok(html_response(doc, status, headers));
         }
@@ -1193,6 +1206,7 @@ impl Inner {
             ctx.platform.clone(),
             deadline,
             extras.as_ref(),
+            &ctx.url.pathname,
         ))
     }
 
@@ -1274,10 +1288,11 @@ impl Inner {
         platform: Arc<dyn Platform>,
         deadline: f64,
         extras: Option<&PageExtras>,
+        path: &str,
     ) -> Response {
         let first = format!(
             "{}{shell}{}",
-            document_start(&self.options, &self.manifest, head, islands, true, extras),
+            document_start(&self.options, &self.manifest, head, islands, true, extras, path),
             loader_script(&self.manifest, true)
         );
         let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();

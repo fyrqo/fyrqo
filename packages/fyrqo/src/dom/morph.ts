@@ -118,22 +118,35 @@ export function morph(current: Element, next: Element): void {
   morphChildren(current, next)
 }
 
-/** Updates `<head>` to the fetched page's: new tags added, gone ones removed, kept ones untouched. */
+/**
+ * Updates `<head>` to the fetched page's, in its order (equal-precedence CSS depends on it): new
+ * tags added, gone ones removed, kept ones untouched unless they must move.
+ */
 export function mergeHead(next: Document): void {
   const head = document.head
-  const wanted = new Map<string, Element>()
-  for (const el of next.head.children) wanted.set(el.outerHTML, el)
+  // Tags the next page has: `null` until one in the page is kept for it.
+  const kept = new Map<string, Element | null>()
+  for (const el of next.head.children) kept.set(el.outerHTML, null)
   for (const el of [...head.children]) {
-    if (wanted.has(el.outerHTML)) wanted.delete(el.outerHTML)
+    const key = el.outerHTML
+    if (kept.get(key) === null) kept.set(key, el)
     else if (!el.hasAttribute('data-fyrqo-keep')) el.remove()
   }
-  for (const el of wanted.values()) {
-    if (el.tagName === 'SCRIPT') {
-      const s = document.createElement('script')
-      for (const a of el.attributes) s.setAttribute(a.name, a.value)
-      s.textContent = el.textContent
-      head.append(s)
-    } else head.append(document.importNode(el, true))
+  let prev: Element | null = null
+  for (const want of next.head.children) {
+    let el = kept.get(want.outerHTML)
+    kept.delete(want.outerHTML)
+    if (!el) {
+      if (want.tagName === 'SCRIPT') {
+        el = document.createElement('script')
+        for (const a of want.attributes) el.setAttribute(a.name, a.value)
+        el.textContent = want.textContent
+      } else el = document.importNode(want, true)
+    }
+    // Only what is out of place moves (rarely: two pages sharing styles in a different order).
+    const ref: Element | null = prev ? prev.nextElementSibling : head.firstElementChild
+    if (el !== ref) head.insertBefore(el, ref)
+    prev = el
   }
   if (document.title !== next.title) document.title = next.title
 }

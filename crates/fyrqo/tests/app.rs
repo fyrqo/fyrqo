@@ -676,3 +676,36 @@ fn a_validated_body_reads_multipart_text_fields_like_urlencoded() {
         (200, serde_json::json!({ "title": "Hi", "n": 2 }))
     );
 }
+
+#[test]
+fn a_page_under_its_own_policy_rules_gets_its_own_build_marker() {
+    let options: AppOptions = serde_json::from_value(serde_json::json!({
+        "navigation": "client",
+        "headers": [
+            { "path": "/*", "set": { "Content-Security-Policy": "default-src 'self'" } },
+            { "path": "/admin/*", "set": { "Content-Security-Policy": "default-src 'none'" } },
+            { "path": "/docs/*", "set": { "X-Robots-Tag": "noindex" } },
+            { "path": "/admin/users", "remove": ["Permissions-Policy"] }
+        ]
+    }))
+    .unwrap();
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": {}, "loader": "", "router": "/_fyrqo/fyrqo-router-x.js", "build": "b42"
+    }))
+    .unwrap();
+    let mut b = App::builder().options(options).manifest(manifest);
+    for path in ["/", "/admin/users", "/docs/a"] {
+        let mut r = Route::new(path);
+        r.page = Some(page(|_| "hello".into()));
+        b = b.route(r);
+    }
+    let a = b.build().unwrap();
+    let build = |path: &str| {
+        let (_, _, body) = send(&a, req("GET", path, &[HTML], ""));
+        let at = body.find("&quot;build&quot;:&quot;").expect("a build marker") + 24;
+        body[at..at + body[at..].find("&quot;").unwrap()].to_string()
+    };
+    assert_eq!(build("/"), "b42");
+    assert_eq!(build("/docs/a"), "b42");
+    assert_eq!(build("/admin/users"), "b42#1,3");
+}

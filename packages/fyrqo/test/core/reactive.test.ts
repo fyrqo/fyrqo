@@ -266,3 +266,42 @@ describe('control flow', () => {
     expect(plain()).toBe('yes')
   })
 })
+
+test('an effect that throws without a boundary leaves the other effects running', () => {
+  const a = signal(0)
+  const b = signal(0)
+  const seen: number[] = []
+  let fails = 0
+  effect(() => {
+    if (a.value > 0) {
+      fails++
+      throw new Error('boom')
+    }
+  })
+  effect(() => void seen.push(a.value + b.value * 10))
+  // The error still reaches the writer, after the healthy effect ran.
+  expect(() => {
+    a.value = 1
+  }).toThrow('boom')
+  expect(seen).toEqual([0, 1])
+  b.value = 1
+  expect(seen).toEqual([0, 1, 11])
+  // The failing effect runs again on the next change.
+  expect(() => {
+    a.value = 2
+  }).toThrow('boom')
+  expect(fails).toBe(2)
+  expect(seen).toEqual([0, 1, 11, 12])
+})
+
+test('a computed that throws throws again on the next read', () => {
+  const n = signal(1)
+  const c = computed(() => {
+    if (n.value > 1) throw new Error('too big')
+    return n.value
+  })
+  expect(c.value).toBe(1)
+  n.value = 2
+  expect(() => c.value).toThrow('too big')
+  expect(() => c.value).toThrow('too big')
+})

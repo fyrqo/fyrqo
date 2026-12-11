@@ -38,6 +38,8 @@ interface Loaded {
   status: number
   type: string
   html: string
+  /** The response's `Cache-Control` said `no-store`: never kept for later. */
+  noStore: boolean
 }
 
 /** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
@@ -193,16 +195,23 @@ async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<
       if (total) setProgress(Math.max(shared.progress.value, 0.2 + (0.75 * html.length) / total))
     }
   }
-  return { url: res.url || url.href, status: res.status, type, html }
+  const noStore = /no-store/i.test(res.headers.get('cache-control') ?? '')
+  return { url: res.url || url.href, status: res.status, type, html, noStore }
 }
 
 function prefetch(url: URL): void {
   const key = keyOf(url)
-  const hit = prefetched.get(key)
-  if (hit && Date.now() - hit.at < PREFETCH_TTL) return
+  const now = Date.now()
+  // Expired pages go: hovering over many links doesn't keep every page.
+  for (const [k, v] of prefetched) if (now - v.at >= PREFETCH_TTL) prefetched.delete(k)
+  if (prefetched.has(key)) return
   const page = load(url, {})
-  page.catch(() => prefetched.delete(key))
-  prefetched.set(key, { at: Date.now(), page })
+  // A `no-store` page is used only by a navigation already waiting for it.
+  page.then(
+    (p) => p.noStore && prefetched.delete(key),
+    () => prefetched.delete(key),
+  )
+  prefetched.set(key, { at: now, page })
 }
 
 function takePrefetched(url: URL): Promise<Loaded> | undefined {
@@ -428,6 +437,9 @@ window.addEventListener('submit', (e) => {
   if (method === 'dialog' || (target && target !== '_self')) return
   const action = new URL(submitter?.getAttribute('formaction') ?? form.action, location.href)
   if (action.origin !== location.origin) return
+  const enctype = submitter?.getAttribute('formenctype') ?? form.enctype
+  // text/plain: left to the browser, whose encoding a fetch can't reproduce.
+  if (enctype === 'text/plain') return
   const data = new FormData(form, submitter)
   e.preventDefault()
   if (method === 'get') {
@@ -435,9 +447,12 @@ window.addEventListener('submit', (e) => {
     void go(action.href, { type: 'form' })
     return
   }
-  const multipart =
-    (submitter?.getAttribute('formenctype') ?? form.enctype) === 'multipart/form-data'
-  const body = multipart ? data : new URLSearchParams(data as unknown as Record<string, string>)
+  const body =
+    enctype === 'multipart/form-data'
+      ? data
+      : new URLSearchParams(data as unknown as Record<string, string>)
+  // A post can change the session (signing in or out): pages fetched before it may be stale.
+  prefetched.clear()
   void go(action.href, { type: 'form', form: { method: method.toUpperCase(), body } })
 })
 

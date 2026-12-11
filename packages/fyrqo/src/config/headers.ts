@@ -45,6 +45,24 @@ export function pathMatches(pattern: string, path: string): boolean {
 }
 
 /**
+ * Which path-specific rules (not `/*`) setting or removing a document policy (`Content-Security-Policy`,
+ * `Permissions-Policy`, `Referrer-Policy`...) apply to `path`: their indices, `,`-joined. Pages with
+ * different keys are under different policies, so the client router loads them as documents.
+ */
+export function policyKey(rules: readonly HeaderRule[], path: string): string {
+  const policy = (name: string): boolean => /policy(-report-only)?$/i.test(name)
+  return rules
+    .flatMap((r, i) =>
+      r.path !== '/*' &&
+      pathMatches(r.path, path) &&
+      [...Object.keys(r.set ?? {}), ...(r.remove ?? [])].some(policy)
+        ? [i]
+        : [],
+    )
+    .join(',')
+}
+
+/**
  * Applies the rules that match `path` to `headers`, in order; a later rule wins for a header. A header is set when the
  * response lacks it or when the framework set it as a default (`defaults`); headers the app set itself are kept.
  * Removing always applies.

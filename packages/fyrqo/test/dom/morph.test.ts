@@ -1,6 +1,6 @@
 import './setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { morph } from '../../src/dom/morph.ts'
+import { mergeHead, morph } from '../../src/dom/morph.ts'
 
 const parse = (html: string): HTMLElement => {
   const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}</body>`, 'text/html')
@@ -79,4 +79,26 @@ describe('morph', () => {
     morph(body, parse('<section>s</section><!--c-->text'))
     expect(body.innerHTML).toBe('<section>s</section><!--c-->text')
   })
+})
+
+test('mergeHead puts kept and new tags in the next page order, reusing kept nodes', () => {
+  document.head.innerHTML =
+    '<meta charset="utf-8"><style>p{color:red}</style><style>p{color:blue}</style><meta name="old">'
+  const [, red, blue] = [...document.head.children]
+  const next = new DOMParser().parseFromString(
+    '<html><head><meta charset="utf-8"><style>p{color:blue}</style><link rel="icon" href="/i.svg"><style>p{color:red}</style><title>B</title></head><body></body></html>',
+    'text/html',
+  )
+  mergeHead(next)
+  const tags = [...document.head.children].map((el) => el.outerHTML)
+  expect(tags).toEqual([
+    '<meta charset="utf-8">',
+    '<style>p{color:blue}</style>',
+    '<link rel="icon" href="/i.svg">',
+    '<style>p{color:red}</style>',
+    '<title>B</title>',
+  ])
+  // The same style elements, moved, not recreated.
+  expect(document.head.children[1]).toBe(blue as Element)
+  expect(document.head.children[3]).toBe(red as Element)
 })

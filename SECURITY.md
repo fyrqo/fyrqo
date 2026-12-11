@@ -12,7 +12,7 @@ You'll get an acknowledgement within 3 working days and a fix or mitigation plan
 
 ## Scope highlights
 
-- HTML escaping in the SSR runtime (`packages/server/src/runtime.ts`)
+- HTML escaping in the SSR runtime (`packages/fyrqo/src/server/runtime.ts`, and `crates/fyrqo/src/html.rs` for the Rust runtime)
 - Island prop serialization (`data-p`) and the inlined loader
 - Form actions: the cross-site `Origin` check
 - Path traversal in the static file serving of the adapters and dev server
