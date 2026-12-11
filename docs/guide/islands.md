@@ -34,7 +34,7 @@ The island loader ({{size:loader}}, inlined only on pages that have islands) bri
 | --- | --- |
 | *(default)* `client:visible` | When what the island rendered comes within 200 px of the viewport, during idle time (an island that renders nothing, or only content without a box, such as `display: none`, loads when idle) |
 | `client:idle` | As soon as the browser is idle, and within 2 s even on a busy page |
-| `client:load` | Immediately (also adds a `modulepreload`) |
+| `client:load` | Immediately (also adds a `modulepreload`, unless `app.islands.preload` is `false`) |
 | `client:interaction` | On first interaction only |
 
 ```tsx

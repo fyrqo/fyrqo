@@ -1,5 +1,12 @@
 import { join, normalize, sep } from 'node:path'
-import { ASSETS_PREFIX, CACHE_IMMUTABLE, CACHE_REVALIDATE, INDEX_FILE } from '#config/defaults'
+import {
+  ASSETS_PREFIX,
+  CACHE_IMMUTABLE,
+  CACHE_REVALIDATE,
+  INDEX_FILE,
+  STATIC_ETAG,
+  STATIC_LAST_MODIFIED,
+} from '#config/defaults'
 import { applyHeaderRules, securityRule } from '#config/headers'
 import type { Files } from './files.ts'
 import type { StaticOptions } from './types.ts'
@@ -149,22 +156,26 @@ function respond(
 ): Response {
   const ext = extension(path)
   const prefix = options.immutablePrefix ?? ASSETS_PREFIX
-  const tag = fileEtag(info.size, info.mtimeMs)
+  // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its
+  // request header is not answered.
+  const tag = (options.etag ?? STATIC_ETAG) ? fileEtag(info.size, info.mtimeMs) : undefined
+  const dated = options.lastModified ?? STATIC_LAST_MODIFIED
   const headers = new Headers({
     'content-type': options.types?.[ext] ?? TYPES[ext] ?? 'application/octet-stream',
     'cache-control': pathname.startsWith(prefix)
       ? (options.immutableCacheControl ?? CACHE_IMMUTABLE)
       : (options.cacheControl ?? CACHE_REVALIDATE),
-    etag: tag,
-    'last-modified': new Date(info.mtimeMs).toUTCString(),
   })
+  if (tag) headers.set('etag', tag)
+  if (dated) headers.set('last-modified', new Date(info.mtimeMs).toUTCString())
   // `security` and `headers` from the config; the cache-control above is a default they may replace.
   applyHeaderRules(headers, pathname, options.headers ?? DEFAULT_RULES, CACHE_DEFAULT)
-  const inm = request.headers.get('if-none-match')
-  const ims = request.headers.get('if-modified-since')
-  const unchanged = inm
-    ? noneMatch(inm, tag)
-    : ims !== null && Math.floor(info.mtimeMs / 1000) <= Math.floor(Date.parse(ims) / 1000)
+  const inm = tag ? request.headers.get('if-none-match') : null
+  const ims = dated ? request.headers.get('if-modified-since') : null
+  const unchanged =
+    inm && tag
+      ? noneMatch(inm, tag)
+      : ims !== null && Math.floor(info.mtimeMs / 1000) <= Math.floor(Date.parse(ims) / 1000)
   if (unchanged) return new Response(null, { status: 304, headers })
 
   const ranges = options.ranges !== false
@@ -173,10 +184,13 @@ function respond(
   const rangeHeader = ranges && request.method === 'GET' ? request.headers.get('range') : null
   // If-Range: only honour the range when the client's copy is this version.
   const ifRange = request.headers.get('if-range')
+  // Against the validators that are on: one that is off never holds, so the whole file is sent.
+  const holds = (value: string): boolean =>
+    /^\s*(?:W\/|")/.test(value)
+      ? tag !== undefined && ifRangeHolds(value, tag, info.mtimeMs)
+      : dated && ifRangeHolds(value, '', info.mtimeMs)
   const range =
-    rangeHeader && (ifRange === null || ifRangeHolds(ifRange, tag, info.mtimeMs))
-      ? parseRange(rangeHeader, info.size)
-      : null
+    rangeHeader && (ifRange === null || holds(ifRange)) ? parseRange(rangeHeader, info.size) : null
   if (range === 'invalid') {
     headers.set('content-range', `bytes */${info.size}`)
     return new Response(null, { status: 416, headers })

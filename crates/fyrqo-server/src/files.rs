@@ -237,7 +237,10 @@ async fn respond(
 ) -> Response {
     let ext = extension(&path.to_string_lossy());
     let prefix = o.immutable_prefix.as_deref().unwrap_or(d::ASSETS_PREFIX);
-    let tag = file_etag(size, mtime);
+    // Each validator can be turned off (`server.static.etag`, `lastModified`): then its header is not sent and its
+    // request header is not answered.
+    let tag = o.etag.unwrap_or(d::STATIC_ETAG).then(|| file_etag(size, mtime));
+    let dated = o.last_modified.unwrap_or(d::STATIC_LAST_MODIFIED);
     let mut h = HeaderMap::new();
     let set = |h: &mut HeaderMap, k: &'static str, v: &str| {
         if let Ok(v) = HeaderValue::from_str(v) {
@@ -251,8 +254,12 @@ async fn respond(
         o.cache_control.as_deref().unwrap_or(d::CACHE_REVALIDATE)
     };
     set(&mut h, "cache-control", cc);
-    set(&mut h, "etag", &tag);
-    set(&mut h, "last-modified", &http_date(mtime / 1000));
+    if let Some(tag) = &tag {
+        set(&mut h, "etag", tag);
+    }
+    if dated {
+        set(&mut h, "last-modified", &http_date(mtime / 1000));
+    }
     // `security` and `headers` from the config; the cache-control above is a default they may replace.
     match &o.headers {
         Some(rules) => fyrqo::headers::apply_header_rules(&mut h, pathname, rules, &["cache-control"]),
@@ -261,8 +268,9 @@ async fn respond(
         }
     }
     let get = |k: &str| req.get(k).and_then(|v| v.to_str().ok());
-    let unchanged = match (get("if-none-match"), get("if-modified-since")) {
-        (Some(inm), _) => none_match(inm, &tag),
+    let inm = tag.as_deref().and_then(|t| get("if-none-match").map(|inm| (inm, t)));
+    let unchanged = match (inm, get("if-modified-since").filter(|_| dated)) {
+        (Some((inm, tag)), _) => none_match(inm, tag),
         (None, Some(ims)) => parse_http_date(ims).is_some_and(|since| mtime / 1000 <= since),
         _ => false,
     };
@@ -283,8 +291,17 @@ async fn respond(
     let range_header = if ranges && method == Method::GET { get("range") } else { None };
     // If-Range: only honour the range when the client's copy is this version.
     let if_range = get("if-range");
+    // Against the validators that are on: one that is off never holds, so the whole file is sent.
+    let holds = |ir: &str| {
+        let v = ir.trim_start();
+        if v.starts_with("W/") || v.starts_with('"') {
+            tag.as_deref().is_some_and(|t| if_range_holds(ir, t, mtime))
+        } else {
+            dated && if_range_holds(ir, "", mtime)
+        }
+    };
     let range = match range_header {
-        Some(r) if if_range.is_none_or(|ir| if_range_holds(ir, &tag, mtime)) => parse_range(r, size),
+        Some(r) if if_range.is_none_or(holds) => parse_range(r, size),
         _ => Ok(None),
     };
     let Ok(range) = range else {

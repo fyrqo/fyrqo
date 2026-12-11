@@ -646,9 +646,16 @@ fn document_start(
     path: &str,
 ) -> String {
     let nav = o.client_navigation();
-    let mut h = String::from(
-        "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-    );
+    let mut h = String::from("<meta charset=\"utf-8\">");
+    // `app.viewport`: its content, or no tag when it is off.
+    let viewport = match &o.viewport {
+        Some(crate::spec::Toggle::Off) => None,
+        Some(crate::spec::Toggle::On(v)) => Some(v.as_str()),
+        None => Some(d::VIEWPORT),
+    };
+    if let Some(content) = viewport {
+        h.push_str(&tag("meta", &[("name", "viewport"), ("content", content)]));
+    }
     if let Some(x) = extras {
         h.push_str(&x.scripts);
     }
@@ -695,7 +702,8 @@ fn document_start(
         h.push_str(&tag("link", &[("rel", "stylesheet"), ("href", href)]));
     }
     let mut preload: Vec<&str> = Vec::new();
-    for i in islands.iter().filter(|i| i.strategy == "load") {
+    let preloads = o.islands.as_ref().and_then(|i| i.preload).unwrap_or(d::ISLAND_PRELOAD);
+    for i in islands.iter().filter(|i| preloads && i.strategy == "load") {
         // The island's catalog chunk loads with it (`fyrqo/i18n`).
         for href in std::iter::once(&i.url).chain(i.catalog.as_ref()) {
             if !preload.contains(&href.as_str()) {
@@ -868,7 +876,8 @@ impl Inner {
         if *method != Method::GET && *method != Method::HEAD {
             return r;
         }
-        let tagged = r.extensions().get::<Buffered>().is_some()
+        let tagged = self.options.etag.unwrap_or(d::ETAG)
+            && r.extensions().get::<Buffered>().is_some()
             && r.status() == StatusCode::OK
             && !r.headers().contains_key(header::ETAG)
             && !header_str(r.headers(), "cache-control").is_some_and(|c| c.contains("no-store"));

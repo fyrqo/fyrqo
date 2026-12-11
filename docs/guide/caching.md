@@ -33,6 +33,9 @@ or per request from a loader with `setHeader('cache-control', …)`.
 
 Every page and `json()` response gets a weak `ETag` from its content, and static files one from their size and date. When the browser revalidates (`If-None-Match`) and nothing changed, the answer is an empty `304 Not Modified`, so revalidating costs a few hundred bytes instead of the whole page. Pages marked `no-store`, errors and streamed responses don't get one. `HEAD` requests get the headers without a body on every runtime.
 
+To send neither the header nor the 304: `app.etag: false` for pages and `json()` responses (no hash of the body is
+taken then), and `server.static.etag: false` with `server.static.lastModified: false` for static files.
+
 ## Compression
 
 | Adapter | Compression |

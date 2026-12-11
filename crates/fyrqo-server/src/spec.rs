@@ -147,6 +147,12 @@ pub struct StaticOptions {
     /// Answer `Range` requests with 206 partial content. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranges: Option<bool>,
+    /// An `ETag` from the size and date of each file, and a 304 when the request has it. Default `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<bool>,
+    /// `Last-Modified` on each file, and a 304 for `If-Modified-Since`. Default `true`.
+    #[serde(rename = "lastModified", default, skip_serializing_if = "Option::is_none")]
+    pub last_modified: Option<bool>,
     /// Serve files whose name starts with a dot. Default `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dotfiles: Option<bool>,

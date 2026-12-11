@@ -75,6 +75,16 @@ export const appSpec: Spec = {
       default: d.SPECULATION_EAGERNESS,
     },
     viewTransitions: bool('Cross-document View Transitions.', d.VIEW_TRANSITIONS),
+    viewport: {
+      type: 'union',
+      of: [{ type: 'string' }, { type: 'enum', values: [false] }],
+      doc: '`content` of the `<meta name="viewport">` of every page, or `false` for no tag.',
+      default: d.VIEWPORT,
+    },
+    etag: bool(
+      'A weak `ETag` on pages and `json()` responses, with a 304 when the request has it. `false`: neither, and no hash of the body is taken.',
+      d.ETAG,
+    ),
     head: str('Extra HTML appended to every `<head>`.'),
     navigation,
     renderTimeout: num('Milliseconds a page may wait for its data.', d.RENDER_TIMEOUT),
@@ -103,6 +113,10 @@ export const appSpec: Spec = {
         idleFallback: num(
           'Milliseconds before such an island starts in a browser without `requestIdleCallback`.',
           d.ISLAND_IDLE_FALLBACK,
+        ),
+        preload: bool(
+          'A `modulepreload` in `<head>` for each `client:load` island.',
+          d.ISLAND_PRELOAD,
         ),
       },
     },
@@ -175,6 +189,14 @@ export const serverSpec: Spec = {
           default: d.INDEX_FILE,
         },
         ranges: bool('Answer `Range` requests.', true),
+        etag: bool(
+          'An `ETag` from the size and date of each file, with a 304 when the request has it.',
+          d.STATIC_ETAG,
+        ),
+        lastModified: bool(
+          '`Last-Modified` on each file, with a 304 for `If-Modified-Since`.',
+          d.STATIC_LAST_MODIFIED,
+        ),
         dotfiles: bool('Serve dotfiles.', false),
         types: { type: 'record', of: { type: 'string' }, doc: 'Media types by extension.' },
       },
