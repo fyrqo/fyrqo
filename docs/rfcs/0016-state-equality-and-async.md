@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
 ## Summary
@@ -482,8 +482,7 @@ Each part ships separately, with tests, docs and size measured:
 
 Docs land with each step (see Docs). The generated API reference comes first, before step 1.
 
-## Unresolved questions
+## Decided
 
-- Should keyed `For` pass the item as an accessor, or keep a plain value and re-run the row's bindings? An
-  accessor is simpler and costs nothing when the item never changes.
-- Should the default `reconcile` key be `'id'`, or should it compare by index unless a key is given?
+- **Keyed `For`** passes the item as an accessor.
+- **`reconcile`** matches array items by `id` when they have one, and by index otherwise. `key` overrides it.
