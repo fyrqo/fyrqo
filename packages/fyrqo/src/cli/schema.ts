@@ -80,6 +80,16 @@ export const appSpec: Spec = {
       doc: 'Other origins allowed to submit forms here.',
     },
     cache: { type: 'any', doc: 'Where ISR pages are cached (`CacheStore`). Default: in memory.' },
+    islands: {
+      type: 'object',
+      doc: 'Islands.',
+      keys: {
+        propsWarn: num(
+          "Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never.",
+          d.ISLAND_PROPS_WARN_BYTES,
+        ),
+      },
+    },
     isr: {
       type: 'object',
       doc: 'Incremental static regeneration.',
@@ -901,6 +911,49 @@ export const configSpec: Spec = {
           values: ['defaults', '400'],
           doc: "A query string that fails the route's `search` schema: drop the bad keys and apply defaults, or answer 400.",
           default: d.INVALID_SEARCH,
+        },
+      },
+    },
+    env: {
+      type: 'object',
+      doc: 'Environment variables: which ones browser code may read, and which ones the server needs.',
+      keys: {
+        publicPrefix: str(
+          'Variables whose name starts with this are public: `import.meta.env.<name>` is inlined into browser code at build time. Every other variable stays on the server.',
+          d.ENV_PUBLIC_PREFIX,
+        ),
+        public: {
+          type: 'record',
+          of: { type: 'object', keys: { required: bool('It must be set at build time.', false) } },
+          doc: 'The public variables the app reads (`{ FYRQO_PUBLIC_API_URL: { required: true } }`). `fyrqo sync` types them, and the build fails when a `required` one is not set.',
+        },
+        server: {
+          type: 'record',
+          of: {
+            type: 'object',
+            keys: { required: bool('It must be set when the server starts.', false) },
+          },
+          doc: 'The variables only the server reads (`{ DATABASE_URL: { required: true } }`). The server refuses to start, on both runtimes, when a `required` one is not set.',
+        },
+        scan: bool(
+          "Search the browser build for the values of server variables (those in `env.server` and in the app's `.env` files) and fail the build on a match.",
+          d.ENV_SCAN,
+        ),
+        scanMinLength: num(
+          'The scan skips server variables whose value is shorter than this many characters: a short value is found by chance.',
+          d.ENV_SCAN_MIN_LENGTH,
+        ),
+      },
+    },
+    serverOnly: {
+      type: 'object',
+      doc: 'Server-only modules: the build fails, with the import chain, when island code reaches one.',
+      keys: {
+        dirs: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Folders (relative to the project root) whose modules are server-only, besides `*.server.ts` files and modules that import `fyrqo/server-only`.',
+          default: [`${d.SRC_DIR}/${d.SERVER_ONLY_DIR}`],
         },
       },
     },

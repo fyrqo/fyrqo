@@ -71,6 +71,9 @@ pub struct AppOptions {
     /// Incremental static regeneration settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isr: Option<IsrOptions>,
+    /// Islands: the size of props that gets a warning in dev.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub islands: Option<IslandOptions>,
     /// `app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<Mode>,
@@ -492,6 +495,14 @@ impl ImageSourceFormat {
             ImageSourceFormat::Svg => "svg",
         }
     }
+}
+
+/// Islands: the size of props that gets a warning in dev.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct IslandOptions {
+    /// Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384.
+    #[serde(rename = "propsWarn", default, skip_serializing_if = "Option::is_none")]
+    pub props_warn: Option<u64>,
 }
 
 /// Incremental static regeneration settings.

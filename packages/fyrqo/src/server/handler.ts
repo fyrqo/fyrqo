@@ -739,10 +739,12 @@ export function createHandler(app: App): Handler {
     const leafData = results[results.length - 1]
     resolveHead(leaf, ctx, leafData, head)
 
+    const propsWarn = app.options?.islands?.propsWarn
     const renderCtx: RenderContext = {
       resolveIsland: (id) => app.manifest.islands[id],
       islands: [],
       dev,
+      ...(propsWarn !== undefined ? { propsWarn } : {}),
     }
     const prerender = ctx.request.headers.get('x-fyrqo-prerender') === '1'
     let extras: PageExtras | undefined

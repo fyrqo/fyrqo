@@ -44,6 +44,8 @@ pub struct Render {
     /// Inside an island: nested islands render as plain HTML.
     island_depth: usize,
     pub dev: bool,
+    /// Bytes of an island's props past which `dev` warns (`app.islands.propsWarn`). `0`: never.
+    props_warn: usize,
     /// Stream Suspense regions (true) or wait for everything (prerendering, ISR).
     pub stream: bool,
     /// `images` from the app options (`fyrqo/image`).
@@ -63,6 +65,7 @@ impl Render {
             manifest,
             island_depth: 0,
             dev,
+            props_warn: crate::defaults::ISLAND_PROPS_WARN_BYTES as usize,
             stream,
             image_options: Arc::new(crate::image::default_options()),
             image_scope: true,
@@ -86,6 +89,14 @@ impl Render {
     /// A preference's value for this reader (`textSize.value`).
     pub fn preference(&self, name: &str) -> Value {
         self.prefs.iter().find(|(k, _)| k == name).map_or(Value::Undefined, |(_, v)| Value::str(v.as_str()))
+    }
+
+    /// Sets the size of island props that gets a warning in dev (`app.islands.propsWarn`; `0`: never).
+    pub fn with_props_warn(mut self, bytes: Option<u64>) -> Render {
+        if let Some(bytes) = bytes {
+            self.props_warn = usize::try_from(bytes).unwrap_or(usize::MAX);
+        }
+        self
     }
 
     /// Sets the `images` options `<Image>` renders with.
@@ -212,7 +223,7 @@ impl Render {
                 catalog: catalog.clone(),
             });
         }
-        let data = escape(&serialize_props(&props, only, name, self.dev)?).into_owned();
+        let data = escape(&serialize_props(&props, only, name, self.dev.then_some(self.props_warn))?).into_owned();
         let l = catalog.map(|c| format!(" data-l=\"{}\"", escape(&c))).unwrap_or_default();
         let s = format!(
             "{l}{}{}",
@@ -227,7 +238,9 @@ impl Render {
     }
 }
 
-fn serialize_props(props: &Value, only: bool, name: &str, dev: bool) -> Result<String> {
+/// `warn`: in dev, the size of props that gets a warning.
+fn serialize_props(props: &Value, only: bool, name: &str, warn: Option<usize>) -> Result<String> {
+    let dev = warn.is_some();
     let mut out = Vec::new();
     for (key, v) in props.entries() {
         if key.starts_with("client:") || (only && key == "url") {
@@ -241,7 +254,25 @@ fn serialize_props(props: &Value, only: bool, name: &str, dev: bool) -> Result<S
         }
         out.push((key, v));
     }
-    Ok(Value::object(out).to_json().unwrap_or_else(|| "{}".into()))
+    let json = Value::object(out).to_json().unwrap_or_else(|| "{}".into());
+    if let Some(limit) = warn
+        && let Some(warning) = large_props(name, &json, limit)
+    {
+        eprintln!("{warning}");
+    }
+    Ok(json)
+}
+
+/// The dev warning for an island whose props are large: they are JSON in the HTML of every page that renders
+/// it. The TS runtime warns with the same words.
+pub fn large_props(name: &str, json: &str, limit: usize) -> Option<String> {
+    (limit > 0 && json.len() > limit).then(|| {
+        format!(
+            "[fyrqo] island <{name}>: its props are {} KB of JSON in the HTML of every page that renders it (the warning starts at {} KB, `app.islands.propsWarn`). Pass the island only what it shows, or let it fetch the rest from an endpoint.",
+            (json.len() + 512) / 1024,
+            (limit + 512) / 1024
+        )
+    })
 }
 
 /// Joins compiled template parts with rendered values (`ssr` in the TS runtime).
@@ -252,4 +283,35 @@ pub fn ssr(parts: &[&str], values: &[String]) -> Value {
         out.push_str(parts.get(i + 1).copied().unwrap_or(""));
     }
     Value::html(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::large_props;
+
+    // The same cases and words as `packages/fyrqo/test/server/island-props.test.ts`.
+    #[test]
+    fn large_island_props_get_a_warning() {
+        let limit = crate::defaults::ISLAND_PROPS_WARN_BYTES as usize;
+        assert_eq!(large_props("Chart", &"x".repeat(limit), limit), None);
+        assert_eq!(
+            large_props("Chart", &"x".repeat(40 * 1024), limit).as_deref(),
+            Some(
+                "[fyrqo] island <Chart>: its props are 40 KB of JSON in the HTML of every page that renders it (the warning starts at 16 KB, `app.islands.propsWarn`). Pass the island only what it shows, or let it fetch the rest from an endpoint."
+            )
+        );
+        // Bytes, not characters: `é` is two.
+        assert_eq!(large_props("Chart", &"é".repeat(limit / 2), limit), None);
+        assert!(large_props("Chart", &"é".repeat(limit / 2 + 1), limit).is_some());
+    }
+
+    #[test]
+    fn the_size_is_an_option_and_zero_is_never() {
+        assert_eq!(large_props("Chart", &"x".repeat(40 * 1024), 64 * 1024), None);
+        let warning = large_props("Chart", &"x".repeat(3000), 2048).unwrap_or_default();
+        assert!(warning.contains(
+            "its props are 3 KB of JSON in the HTML of every page that renders it (the warning starts at 2 KB,"
+        ));
+        assert_eq!(large_props("Chart", &"x".repeat(1024 * 1024), 0), None);
+    }
 }

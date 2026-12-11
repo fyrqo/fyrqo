@@ -3,6 +3,7 @@ import type { AppLike, ServeOptions } from './types.ts'
 
 export { parseArgs, withDeployArgs } from './args.ts'
 export { compressor, negotiate, streamCompress } from './compress.ts'
+export { assertEnv, missingEnv, missingEnvMessage } from './env.ts'
 export { type Files, nodeFiles } from './files.ts'
 export { clientAddress, type Forwarded, readForwarded } from './proxy.ts'
 export { createServer, type FyrqoServer, toHandler } from './server.ts'

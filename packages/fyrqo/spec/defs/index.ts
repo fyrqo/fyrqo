@@ -90,6 +90,17 @@ const RealtimeOptions = s
   .named('RealtimeOptions')
   .describe('Realtime channels: heartbeat, message size limit, transports.')
 
+const IslandOptions = s
+  .object({
+    propsWarn: u64()
+      .optional()
+      .describe(
+        "Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384.",
+      ),
+  })
+  .named('IslandOptions')
+  .describe('Islands: the size of props that gets a warning in dev.')
+
 const IsrOptions = s
   .object({
     maxEntries: u64()
@@ -364,6 +375,7 @@ const AppOptions = s
         "Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403.",
       ),
     isr: IsrOptions.optional(),
+    islands: IslandOptions.optional(),
     mode: Mode.optional().describe(
       '`app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time.',
     ),
@@ -602,6 +614,12 @@ const ServeOptions = s
       .record(s.string())
       .default({})
       .describe("Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`."),
+    requiredEnv: s
+      .array(s.string())
+      .default([])
+      .describe(
+        'Environment variables the app cannot run without (`env.server` in `fyrqo.config.ts`, those marked `required`). The server refuses to start while one is unset or empty, and names every one that is.',
+      ),
   })
   .named('ServeOptions')
   .describe(
@@ -725,6 +743,7 @@ export const NAMED = [
   ImageOptions,
   ImageSource,
   Issue,
+  IslandOptions,
   IsrOptions,
   JsonSchema,
   Levels,

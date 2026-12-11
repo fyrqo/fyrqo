@@ -1,4 +1,4 @@
-import { RENDER_TIMEOUT } from '#config/defaults'
+import { ISLAND_PROPS_WARN_BYTES, RENDER_TIMEOUT } from '#config/defaults'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
@@ -164,6 +164,8 @@ export interface RenderContext {
   /** Islands rendered so far, in order. */
   islands: IslandUse[]
   dev: boolean
+  /** Bytes of an island's props past which `dev` warns (`app.islands.propsWarn`). `0`: never. Default 16 384. */
+  propsWarn?: number
   /** Per-request scope; stores keep their server instances here. Created if omitted. */
   scope?: Scope
   /** An island's catalog chunk for the page's locale (`fyrqo/i18n`), if it has text in it. */
@@ -473,7 +475,28 @@ function functionIn(v: unknown, path: string, seen: Set<object>): string | undef
   return undefined
 }
 
-function serializeProps(props: Record<string, unknown>, dev: boolean, name: string): string {
+/**
+ * The dev warning for an island whose props are large: they are JSON in the HTML of every page that renders it.
+ * The Rust runtime warns with the same words.
+ */
+export function largeProps(
+  name: string,
+  json: string,
+  limit: number = ISLAND_PROPS_WARN_BYTES,
+): string | undefined {
+  // `0` turns the warning off. UTF-8 takes at most 3 bytes per UTF-16 unit: most props are ruled out unencoded.
+  if (limit === 0 || json.length * 3 <= limit) return undefined
+  const bytes = new TextEncoder().encode(json).length
+  if (bytes <= limit) return undefined
+  return `[fyrqo] island <${name}>: its props are ${Math.round(bytes / 1024)} KB of JSON in the HTML of every page that renders it (the warning starts at ${Math.round(limit / 1024)} KB, \`app.islands.propsWarn\`). Pass the island only what it shows, or let it fetch the rest from an endpoint.`
+}
+
+function serializeProps(
+  props: Record<string, unknown>,
+  dev: boolean,
+  name: string,
+  propsWarn?: number,
+): string {
   const out: Record<string, unknown> = {}
   for (const key of Object.keys(props)) {
     if (key.startsWith('client:')) continue
@@ -500,7 +523,10 @@ function serializeProps(props: Record<string, unknown>, dev: boolean, name: stri
     out[key] = v
   }
   try {
-    return JSON.stringify(out)
+    const json = JSON.stringify(out)
+    const large = dev ? largeProps(name, json, propsWarn) : undefined
+    if (large) console.warn(large)
+    return json
   } catch (e) {
     throw new Error(
       `[fyrqo] island <${name}>: its props must be JSON values to reach the browser (${e instanceof Error ? e.message : String(e)}). Pass strings, numbers, booleans, null, arrays and plain objects; convert BigInt, Map, Set and class instances, and break circular references.`,
@@ -556,7 +582,7 @@ export function island<P extends object>(
     const catalog = ctx.resolveCatalog?.(id)
     ctx.islands.push(catalog ? { id, url, strategy, catalog } : { id, url, strategy })
     const data = escapeHtml(
-      serializeProps(only ? { ...record, url: undefined } : record, ctx.dev, name),
+      serializeProps(only ? { ...record, url: undefined } : record, ctx.dev, name, ctx.propsWarn),
     )
     const l = catalog ? ` data-l="${escapeHtml(catalog)}"` : ''
     const s = `${strategy === 'visible' ? '' : ` data-s="${strategy}"`}${only ? ' data-u' : ''}`

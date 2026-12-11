@@ -19,6 +19,23 @@ impl ServeOptions {
             None => Some(CompressionOptions::default()),
         }
     }
+
+    /// The required variables (`requiredEnv`, from `env.server` in the config) that are unset or empty: neither
+    /// an `env` binding nor in the process environment.
+    pub fn missing_env(&self) -> Vec<String> {
+        let unset = |name: &String| {
+            self.env.get(name).cloned().or_else(|| std::env::var(name).ok()).is_none_or(|v| v.is_empty())
+        };
+        self.required_env.iter().filter(|name| unset(name)).cloned().collect()
+    }
+}
+
+/// What a server refuses to start with: every missing variable at once. `@fyrqo/serve` says the same.
+pub fn missing_env_message(names: &[String]) -> String {
+    format!(
+        "[fyrqo] Missing required environment variables: {}. Set them where the server runs, or remove `required` from `env.server` in fyrqo.config.ts.",
+        names.join(", ")
+    )
 }
 
 /// The stage (`FYRQO_ENV`): `dev`, `preview` or `production`.

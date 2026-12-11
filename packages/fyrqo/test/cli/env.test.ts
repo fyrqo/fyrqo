@@ -1,0 +1,407 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { loadConfig } from '../../src/cli/config.ts'
+import {
+  dotenvNames,
+  envTypes,
+  findSecrets,
+  missingEnv,
+  publicEnv,
+  resolveEnvConfig,
+  secrets,
+  secretsMessage,
+  writeEnvTypes,
+} from '../../src/cli/env.ts'
+import { checkPortable, writeRustCrate } from '../../src/cli/rust.ts'
+import { buildApp, buildError, island, PAGE, projects } from './fixtures/app.ts'
+
+const { create, remove } = projects()
+afterAll(remove)
+
+/** Every file under `dir`, as one text. */
+function textOf(dir: string): string {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => readFileSync(join(e.parentPath, e.name), 'utf8'))
+    .join('\n')
+}
+
+describe('env in the config', () => {
+  test('defaults: the FYRQO_PUBLIC_ prefix, nothing declared, the scan on', () => {
+    expect(resolveEnvConfig()).toEqual({
+      publicPrefix: 'FYRQO_PUBLIC_',
+      public: {},
+      server: {},
+      scan: true,
+      scanMinLength: 8,
+    })
+  })
+
+  test('declared variables are resolved, each on its side of the prefix', () => {
+    const env = resolveEnvConfig({
+      publicPrefix: 'PUBLIC_',
+      public: { PUBLIC_API_URL: { required: true }, PUBLIC_ID: {} },
+      server: { DATABASE_URL: { required: true }, SENTRY_DSN: {} },
+      scan: false,
+    })
+    expect(env.public).toEqual({
+      PUBLIC_API_URL: { required: true },
+      PUBLIC_ID: { required: false },
+    })
+    expect(env.server).toEqual({
+      DATABASE_URL: { required: true },
+      SENTRY_DSN: { required: false },
+    })
+    expect(env.scan).toBe(false)
+    expect(() => resolveEnvConfig({ public: { API_URL: {} } })).toThrow(
+      '[fyrqo] env: public.API_URL: a public variable\'s name starts with "FYRQO_PUBLIC_". Rename it FYRQO_PUBLIC_API_URL, or declare it in env.server.',
+    )
+    expect(() => resolveEnvConfig({ server: { FYRQO_PUBLIC_KEY: {} } })).toThrow(
+      'server.FYRQO_PUBLIC_KEY: names starting with "FYRQO_PUBLIC_" are public',
+    )
+    // An empty prefix would make every variable public.
+    expect(() => resolveEnvConfig({ publicPrefix: '' })).toThrow('publicPrefix "" must be a name')
+    expect(() => resolveEnvConfig({ server: { 'MY-KEY': {} } })).toThrow(
+      '"MY-KEY" is not a variable name',
+    )
+    // An empty value would be found in every file.
+    expect(() => resolveEnvConfig({ scanMinLength: 0 })).toThrow(
+      '[fyrqo] env: scanMinLength must be a whole number, 1 or more. `scan: false` turns the scan off.',
+    )
+  })
+
+  test('fyrqo.config.ts: `env` and `serverOnly` are validated and resolved', async () => {
+    const root = create({
+      'fyrqo.config.ts':
+        "export default { env: { server: { DATABASE_URL: { required: true } } }, serverOnly: { dirs: ['src/backend', 'lib/private'] } }",
+    })
+    const config = await loadConfig(root)
+    expect(config.env.server).toEqual({ DATABASE_URL: { required: true } })
+    expect(config.app.islands).toBeUndefined()
+    expect(config.serverOnly.dirs).toEqual([join(root, 'src/backend'), join(root, 'lib/private')])
+    // The default folder follows `srcDir`.
+    const moved = await loadConfig(
+      create({ 'fyrqo.config.ts': "export default { srcDir: 'app' }" }),
+    )
+    expect(moved.serverOnly.dirs).toEqual([join(moved.root, 'app/server')])
+    // The size of island props that gets a warning in dev reaches both runtimes with the app options.
+    const quiet = await loadConfig(
+      create({
+        'fyrqo.config.ts':
+          'export default { app: { islands: { propsWarn: 0 } }, env: { scanMinLength: 12 } }',
+      }),
+    )
+    expect(quiet.app.islands).toEqual({ propsWarn: 0 })
+    expect(quiet.env.scanMinLength).toBe(12)
+    const bad = create({
+      'fyrqo.config.ts':
+        'export default { env: { public: { FYRQO_PUBLIC_X: { require: true } } } }',
+    })
+    expect(loadConfig(bad)).rejects.toThrow(
+      'env.public.FYRQO_PUBLIC_X.require: unknown option (did you mean "required"?)',
+    )
+  })
+})
+
+describe('public variables', () => {
+  const config = resolveEnvConfig({
+    public: { FYRQO_PUBLIC_API_URL: { required: true }, FYRQO_PUBLIC_ID: {} },
+    server: { DATABASE_URL: { required: true }, STRIPE_KEY: { required: true }, SENTRY_DSN: {} },
+  })
+
+  test('only variables with the prefix are public', () => {
+    expect(
+      publicEnv(config, { FYRQO_PUBLIC_API_URL: '/api', FYRQO_MODE: 'api', DATABASE_URL: 'x' }),
+    ).toEqual({ publicPrefix: 'FYRQO_PUBLIC_', values: { FYRQO_PUBLIC_API_URL: '/api' } })
+  })
+
+  test('a required variable is missing when it is unset or empty', () => {
+    expect(missingEnv(config.public, { FYRQO_PUBLIC_API_URL: '' })).toEqual([
+      'FYRQO_PUBLIC_API_URL',
+    ])
+    expect(missingEnv(config.public, { FYRQO_PUBLIC_API_URL: '/api' })).toEqual([])
+    expect(missingEnv(config.server, { STRIPE_KEY: 'sk' })).toEqual(['DATABASE_URL'])
+  })
+
+  test('`fyrqo sync` types the declared ones on import.meta.env', () => {
+    expect(
+      envTypes(config),
+    ).toBe(`// Written by fyrqo build/dev/sync from \`env.public\` in fyrqo.config.ts. Do not edit.
+interface ImportMetaEnv {
+  /** Required: the build fails when it is not set. */
+  readonly FYRQO_PUBLIC_API_URL: string
+  readonly FYRQO_PUBLIC_ID?: string
+}
+`)
+    const root = create({})
+    const file = join(root, '.fyrqo', 'types', 'env.d.ts')
+    expect(writeEnvTypes(root, config)).toBe(true)
+    expect(readFileSync(file, 'utf8')).toContain('readonly FYRQO_PUBLIC_API_URL: string')
+    // Unchanged: left alone, so the TypeScript server does not check again.
+    expect(writeEnvTypes(root, config)).toBe(false)
+    // Nothing declared any more: no stale types.
+    expect(writeEnvTypes(root, resolveEnvConfig())).toBe(false)
+    expect(existsSync(file)).toBe(false)
+  })
+
+  test('the build inlines them into browser and server code, and unset ones are undefined', async () => {
+    const root = create({
+      'src/routes/+page.tsx': PAGE,
+      'src/components/Cart.tsx': `import { api } from '../lib/config.ts'
+export function Cart() {
+  const region = import.meta.env.FYRQO_PUBLIC_REGION ?? 'no-region-set'
+  return (
+    <button onClick={() => {}}>
+      {api} {region} {String(import.meta.env.DEV)} {process.env.NODE_ENV}
+    </button>
+  )
+}
+`,
+      'src/lib/config.ts': 'export const api = import.meta.env.FYRQO_PUBLIC_API_URL',
+    })
+    await buildApp(root, { FYRQO_PUBLIC_API_URL: 'https://api.example.test/v1' })
+    const client = textOf(join(root, 'dist', 'client'))
+    expect(client).toContain('https://api.example.test/v1')
+    expect(client).toContain('no-region-set')
+    expect(client).not.toContain('import.meta.env')
+    expect(client).not.toContain('process.env')
+    expect(readFileSync(join(root, 'dist', 'server', 'app.js'), 'utf8')).toContain(
+      'https://api.example.test/v1',
+    )
+  })
+
+  test('a required public variable that is not set fails the build', async () => {
+    const root = create({
+      'fyrqo.config.ts':
+        'export default { env: { public: { FYRQO_PUBLIC_API_URL: { required: true }, FYRQO_PUBLIC_SITE: { required: true }, FYRQO_PUBLIC_ID: {} } } }',
+      'src/routes/+page.tsx': 'export default () => <p>{import.meta.env.FYRQO_PUBLIC_API_URL}</p>',
+    })
+    expect(await buildError(root, { FYRQO_PUBLIC_SITE: '' })).toBe(
+      'Missing required public environment variables: FYRQO_PUBLIC_API_URL, FYRQO_PUBLIC_SITE. Their values are inlined into the build: set them when you run the build, or remove `required` from `env.public` in fyrqo.config.ts.',
+    )
+    expect(
+      await buildError(root, { FYRQO_PUBLIC_API_URL: '/api', FYRQO_PUBLIC_SITE: 'https://x.test' }),
+    ).toBe('')
+    // The build wrote the types of what the config declares.
+    expect(readFileSync(join(root, '.fyrqo', 'types', 'env.d.ts'), 'utf8')).toContain(
+      'readonly FYRQO_PUBLIC_ID?: string',
+    )
+  })
+})
+
+describe('public variables on the Rust runtime', () => {
+  const files = {
+    'src/routes/+page.tsx': `export default function Home() {
+  return (
+    <p>
+      {import.meta.env.FYRQO_PUBLIC_API_URL} {import.meta.env.FYRQO_PUBLIC_REGION ?? 'no-region-set'}
+    </p>
+  )
+}
+`,
+  }
+
+  test('the generated Rust has the same values inlined, so both runtimes send the same HTML', async () => {
+    const root = create(files)
+    const config = await loadConfig(root)
+    const dir = await writeRustCrate(config, () => {}, {
+      FYRQO_PUBLIC_API_URL: 'https://api.example.test/v1',
+    })
+    const rust = readFileSync(join(dir, 'src', 'app.rs'), 'utf8')
+    expect(rust).toContain('https://api.example.test/v1')
+    expect(rust).toContain('no-region-set')
+  })
+
+  test('reading one keeps the app portable', async () => {
+    expect(await checkPortable(await loadConfig(create(files)), {})).toBeNull()
+  })
+})
+
+describe('server variables in browser code', () => {
+  test('reading one fails the build, naming the variable and the file', async () => {
+    const root = create({
+      'src/routes/+page.tsx': PAGE,
+      'src/components/Cart.tsx': island(
+        "import { key } from '../lib/pay.ts'",
+        'export const all = [key, import.meta.env.MODE]',
+      ),
+      'src/lib/pay.ts':
+        "export const key = process.env.STRIPE_KEY ?? process.env['STRIPE_FALLBACK']",
+    })
+    expect(await buildError(root, { STRIPE_KEY: 'sk_live_1234567890' })).toBe(
+      `✖ src/components/Cart.tsx reads import.meta.env.MODE, but this code runs in the browser, where server variables do not exist.
+✖ src/lib/pay.ts reads process.env.STRIPE_KEY, process.env.STRIPE_FALLBACK, but this code runs in the browser, where server variables do not exist.
+  Browser code reads only public variables, as import.meta.env.FYRQO_PUBLIC_…: their values are inlined at build time.
+  Read any other variable in a loader, an action or an endpoint, and pass what the page needs as data.`,
+    )
+    expect(existsSync(join(root, 'dist', 'client'))).toBe(false)
+  })
+
+  test('a loader in a page with an island reads what it likes; a package’s own reads are not the app’s', async () => {
+    const root = create({
+      'node_modules/pkg/package.json': '{"name":"pkg","main":"index.js"}',
+      'node_modules/pkg/index.js':
+        'export const debug = typeof process !== "undefined" && process.env.PKG_DEBUG',
+      'src/routes/+page.tsx': `import { debug } from 'pkg'
+export const loader = () => ({ db: process.env.DATABASE_URL ?? '' })
+export default function Home(props: { data: { db: string } }) {
+  return <button onClick={() => {}}>{props.data.db}{String(debug)}</button>
+}
+`,
+    })
+    expect(await buildError(root, { DATABASE_URL: 'postgres://user:pw@db/app' })).toBe('')
+  })
+
+  test('the public prefix is the configured one', async () => {
+    const root = create({
+      'fyrqo.config.ts': "export default { env: { publicPrefix: 'PUBLIC_' } }",
+      'src/routes/+page.tsx': PAGE,
+      'src/components/Cart.tsx': island(
+        '',
+        'export const all = [import.meta.env.PUBLIC_SITE, import.meta.env.FYRQO_PUBLIC_SITE]',
+      ),
+    })
+    const message = await buildError(root, { PUBLIC_SITE: 'https://site.test' })
+    expect(message).toContain('src/components/Cart.tsx reads import.meta.env.FYRQO_PUBLIC_SITE,')
+    expect(message).toContain('as import.meta.env.PUBLIC_…')
+  })
+})
+
+describe('the secret scan', () => {
+  const config = resolveEnvConfig({ server: { STRIPE_KEY: {}, SHORT: {}, API_HOST: {} } })
+
+  test('reads the names the .env files define', () => {
+    const root = create({
+      '.env':
+        '# comment\nDATABASE_URL=postgres://x\nexport SESSION_SECRET="abc"\n  SPACED = 1\nnot a line\n',
+      '.env.production.local': 'STRIPE_KEY=sk_live\n',
+      '.envrc': 'IGNORED=1\n',
+      'env.txt': 'ALSO_IGNORED=1\n',
+    })
+    expect(dotenvNames(root).sort()).toEqual([
+      'DATABASE_URL',
+      'SESSION_SECRET',
+      'SPACED',
+      'STRIPE_KEY',
+    ])
+    expect(dotenvNames(join(root, 'missing'))).toEqual([])
+  })
+
+  test('searches for the app’s server variables: declared or in .env, set, and 8 characters or longer', () => {
+    const root = create({
+      '.env': 'SESSION_SECRET=x\nFYRQO_PUBLIC_SITE=x\nNODE_ENV=x\nFYRQO_ENV=x\nUNSET_ONE=x\n',
+    })
+    const found = secrets(config, root, {
+      STRIPE_KEY: 'sk_live_1234567890',
+      SHORT: '1234567',
+      SESSION_SECRET: 'a-long-session-secret',
+      // Public by its name, or part of a value that is public: nothing to hide.
+      FYRQO_PUBLIC_SITE: 'https://api.example.test',
+      API_HOST: 'api.example.test',
+      // Fyrqo's own switches, which every bundle may name.
+      NODE_ENV: 'production',
+      FYRQO_ENV: 'production',
+      // Set by the machine, not by the app: not the app's secrets.
+      HOME: '/home/someone',
+      GITHUB_SERVER_URL: 'https://github.com',
+    })
+    expect(found).toEqual([
+      { name: 'STRIPE_KEY', value: 'sk_live_1234567890' },
+      { name: 'SESSION_SECRET', value: 'a-long-session-secret' },
+    ])
+    // `env.scanMinLength` moves the line.
+    const shorter = resolveEnvConfig({ server: { SHORT: {}, PIN: {} }, scanMinLength: 4 })
+    expect(secrets(shorter, root, { SHORT: '1234567', PIN: '123' })).toEqual([
+      { name: 'SHORT', value: '1234567' },
+    ])
+  })
+
+  test('finds a value as written or as JavaScript escapes it, and the message never shows it', () => {
+    const list = [
+      { name: 'STRIPE_KEY', value: 'sk_live_1234567890' },
+      { name: 'QUOTED', value: 'pass"word\\1' },
+      { name: 'ABSENT', value: 'not-in-any-file' },
+    ]
+    const found = findSecrets(
+      [
+        { file: '_fyrqo/a.js', text: 'var k="sk_live_1234567890"' },
+        { file: '_fyrqo/b.js', text: 'var q="pass\\"word\\\\1"' },
+        { file: '_fyrqo/c.js', text: 'var none=1' },
+      ],
+      list,
+    )
+    expect(found).toEqual([
+      { name: 'STRIPE_KEY', file: '_fyrqo/a.js' },
+      { name: 'QUOTED', file: '_fyrqo/b.js' },
+    ])
+    const message = secretsMessage(found, 'FYRQO_PUBLIC_')
+    expect(message).toContain(
+      '✖ The value of STRIPE_KEY, a server variable, is in the browser build: _fyrqo/a.js',
+    )
+    expect(message).toContain('`env.scan: false` turns this check off.')
+    for (const { value } of list) expect(message).not.toContain(value)
+  })
+
+  const leak = {
+    'fyrqo.config.ts': 'export default { env: { server: { STRIPE_KEY: { required: true } } } }',
+    'src/routes/+page.tsx': PAGE,
+    // The import check cannot see this one: the value was copied into a JSON file an island imports.
+    'src/components/Cart.tsx': island(
+      "import settings from '../settings.json'",
+      'export const s = settings',
+    ),
+    'src/settings.json': '{"stripe":"sk_live_1234567890abcdef"}',
+  }
+
+  test('a server variable’s value in the browser build fails the build', async () => {
+    const root = create(leak)
+    const message = await buildError(root, { STRIPE_KEY: 'sk_live_1234567890abcdef' })
+    expect(message).toMatch(
+      /^✖ The value of STRIPE_KEY, a server variable, is in the browser build: _fyrqo\/src\/components\/Cart-\w+\.js\n/,
+    )
+    expect(message).not.toContain('sk_live')
+    expect(existsSync(join(root, 'dist', 'client'))).toBe(false)
+    // Another value: nothing to find.
+    expect(await buildError(root, { STRIPE_KEY: 'sk_live_another_value' })).toBe('')
+  })
+
+  test('a variable from the app’s .env file is searched for without being declared', async () => {
+    const root = create({
+      ...leak,
+      'fyrqo.config.ts': 'export default {}',
+      '.env': 'STRIPE_KEY=x\n',
+    })
+    expect(await buildError(root, { STRIPE_KEY: 'sk_live_1234567890abcdef' })).toContain(
+      'The value of STRIPE_KEY, a server variable, is in the browser build',
+    )
+  })
+
+  test('`env.scan: false` turns it off', async () => {
+    const root = create({
+      ...leak,
+      'fyrqo.config.ts': 'export default { env: { scan: false, server: { STRIPE_KEY: {} } } }',
+    })
+    expect(await buildError(root, { STRIPE_KEY: 'sk_live_1234567890abcdef' })).toBe('')
+    expect(textOf(join(root, 'dist', 'client'))).toContain('sk_live_1234567890abcdef')
+  })
+})
+
+describe('required server variables', () => {
+  test('the build writes them into serve.json, for the server to check when it starts', async () => {
+    const root = create({
+      'fyrqo.config.ts':
+        'export default { env: { server: { DATABASE_URL: { required: true }, STRIPE_KEY: { required: true }, SENTRY_DSN: {} } } }',
+      'src/routes/+page.tsx': 'export default () => <p>hi</p>',
+    })
+    // Not needed to build: the server checks them, where they are set.
+    await buildApp(root)
+    const serve: unknown = JSON.parse(
+      readFileSync(join(root, 'dist', 'server', 'serve.json'), 'utf8'),
+    )
+    expect(serve).toMatchObject({ requiredEnv: ['DATABASE_URL', 'STRIPE_KEY'] })
+    expect(readFileSync(join(root, 'dist', 'server', 'entry.js'), 'utf8')).toContain(
+      '"requiredEnv":["DATABASE_URL","STRIPE_KEY"]',
+    )
+  })
+})

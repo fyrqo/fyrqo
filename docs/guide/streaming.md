@@ -2,7 +2,7 @@
 title: Streaming & Suspense
 description: Send the page at once and stream slow data in when it arrives, with defer, Await, Suspense, async components and +loading.
 section: Data & server
-order: 4
+order: 5
 ---
 
 # Streaming & Suspense

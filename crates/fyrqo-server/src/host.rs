@@ -61,6 +61,11 @@ fn incoming_body(body: Incoming, request_timeout: Duration) -> Body {
 pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>) -> std::io::Result<Running> {
     let args = parse_args(argv).map_err(std::io::Error::other)?;
     let (options, port, host) = with_deploy_args(options, &args);
+    // Before anything listens: a server that lacks a variable it needs must not take requests.
+    let missing = options.missing_env();
+    if !missing.is_empty() {
+        return Err(std::io::Error::other(crate::options::missing_env_message(&missing)));
+    }
     let headers_timeout = Duration::from_millis(options.limits.headers_timeout.unwrap_or(d::HEADERS_TIMEOUT));
     let request_timeout = Duration::from_millis(options.limits.request_timeout.unwrap_or(d::REQUEST_TIMEOUT));
     let keep_alive = Duration::from_secs(options.limits.keep_alive_timeout.unwrap_or(d::KEEP_ALIVE_TIMEOUT));

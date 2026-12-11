@@ -42,6 +42,8 @@ A page's loader and all its layouts' loaders run **in parallel**. Throw `notFoun
 
 Loaders, actions, `head` and the other page options run only on the server. When a page file also defines an [island](/docs/islands), the client build removes those exports **and everything only they use**: helper functions, and imports such as your database client or API keys. They never reach the browser.
 
+The build enforces the rest of the line: a module named `*.server.ts`, in `src/server/` or marked with `import 'fyrqo/server-only'` fails the build if an island reaches it, and so does browser code that reads a server environment variable. [Server and browser code](/docs/server-and-browser-code) lists exactly what the browser receives.
+
 Loader data itself stays on the server too, except what you render or pass to an island as props. To fetch it from the browser as JSON, add an endpoint next to the page and choose exactly what it returns:
 
 ```ts title="src/routes/products/[id]/+server.ts"

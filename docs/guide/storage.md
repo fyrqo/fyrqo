@@ -2,7 +2,7 @@
 title: Storage
 description: ctx.kv, ctx.db and ctx.files, a key-value store, SQL database and file store with the same API on both runtimes, from SQLite and a folder to Cloudflare KV, D1 and R2.
 section: Data & server
-order: 11
+order: 12
 ---
 
 # Storage

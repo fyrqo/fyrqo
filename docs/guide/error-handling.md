@@ -2,7 +2,7 @@
 title: Error handling
 description: Error and not-found pages at any folder level, rendered inside your layouts, plus ErrorBoundary for components and a dev error overlay.
 section: Data & server
-order: 2
+order: 3
 ---
 
 # Error handling

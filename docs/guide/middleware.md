@@ -2,7 +2,7 @@
 title: Middleware
 description: One handle function in src/hooks.ts runs for every request, for auth, locals, redirects and response headers.
 section: Data & server
-order: 8
+order: 9
 ---
 
 # Middleware

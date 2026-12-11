@@ -2,7 +2,7 @@
 title: Styling
 description: Plain CSS, inlined automatically when small. Works with any design system. This site uses Prismora.
 section: Data & server
-order: 7
+order: 8
 ---
 
 # Styling

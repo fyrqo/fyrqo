@@ -7,6 +7,7 @@ import {
   REQUEST_ID_HEADER,
 } from '#config/defaults'
 import { type Compressor, compressor } from './compress.ts'
+import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
@@ -71,6 +72,8 @@ export function createServer(
   options: ServeOptions = {},
   internals: ServerInternals = {},
 ): FyrqoServer {
+  // Before anything listens: a server that lacks a variable it needs must not take requests.
+  assertEnv(options)
   const handler = toHandler(app)
   const files = internals.files ?? nodeFiles
   const host = internals.host ?? 'fetch'

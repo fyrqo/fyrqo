@@ -108,6 +108,9 @@ pub struct ServeOptions {
     /// Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`.
     #[serde(default)]
     pub env: HashMap<String, String>,
+    /// Environment variables the app cannot run without (`env.server` in `fyrqo.config.ts`, those marked `required`). The server refuses to start while one is unset or empty, and names every one that is.
+    #[serde(rename = "requiredEnv", default)]
+    pub required_env: Vec<String>,
 }
 
 /// Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.

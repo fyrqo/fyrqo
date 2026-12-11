@@ -11,6 +11,7 @@ import type {
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
 import { SourceEdits } from './edits.ts'
+import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
   cleanJsxText,
   DELEGATED_EVENTS,
@@ -42,6 +43,8 @@ export interface CompileOptions {
   routeFile?: RouteFileId
   /** `i18n` is on: extract this module's messages and compile them to lookups (RFC 0007). */
   i18n?: LocalizeOptions
+  /** Inline the public environment variables this module reads (RFC 0015). */
+  env?: EnvOptions
 }
 
 export interface CompileResult {
@@ -52,6 +55,8 @@ export interface CompileResult {
   routeIdIssues?: RouteIdIssue[]
   /** With `i18n`: the module's messages. */
   messages?: ExtractedMessage[]
+  /** With `env`: the reads of variables that are not public (`process.env.SECRET`), after server exports are removed. */
+  serverEnv?: string[]
 }
 
 export class CompileError extends Error {
@@ -583,6 +588,16 @@ export function compile(input: string, filename: string, options: CompileOptions
     source = inlined
     program = parse(filename, source)
   }
+  // After the server exports are gone: a loader may read any variable, the code that stays may not.
+  let serverEnv: string[] = []
+  if (options.env && mayReadEnv(source)) {
+    const env = inlineEnv(source, program, options.env)
+    serverEnv = env.serverOnly
+    if (env.code !== source) {
+      source = env.code
+      program = parse(filename, source)
+    }
+  }
   let messages: ExtractedMessage[] | undefined
   if (options.i18n) {
     const localized = localize(source, filename, options.i18n)
@@ -592,7 +607,11 @@ export function compile(input: string, filename: string, options: CompileOptions
       program = parse(filename, source)
     }
   }
-  const extra = messages ? { ...issues, messages } : issues
+  const extra = {
+    ...issues,
+    ...(messages ? { messages } : {}),
+    ...(serverEnv.length > 0 ? { serverEnv } : {}),
+  }
   const t = new Transformer(source, options.mode)
   const s = new SourceEdits(source)
 

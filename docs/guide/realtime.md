@@ -2,7 +2,7 @@
 title: Realtime
 description: Typed channels with events, RPC, rooms and presence over WebSocket or SSE, the same on both runtimes, plus WebRTC signalling.
 section: Data & server
-order: 10
+order: 11
 ---
 
 # Realtime

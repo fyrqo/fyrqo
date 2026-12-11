@@ -55,6 +55,11 @@ a server-only module, the build fails and prints the whole chain:
 - A route file may still import server-only modules for its `loader`, `action` or `head`: those exports and their
   imports are removed before the check, as today.
 - Node and Bun built-ins (`node:fs`, `bun:sqlite`) reached from island code fail the same way, with the chain.
+  Only the prefixed names are checked: browser libraries import bare `path` or `events` and rely on the bundler's
+  browser versions.
+- A file that re-exports a server-only module reaches it, even when the island uses none of it.
+- `export const search` in a route file is removed from the browser build like `loader` and `action`: its schema
+  comes from `fyrqo/openapi`.
 - The server build is unaffected. Islands render on the server too, so there is no "client-only" error.
   Browser-only code goes in `onMount`/effects, or in a page with `ssr = false`, as documented.
 
@@ -88,9 +93,14 @@ a server-only module, the build fails and prints the whole chain:
 ### Secret scan
 
 The import check can't see every route a secret might take (a value copied into a constant, or a JSON file imported
-by an island). So after the browser build, Fyrqo searches the output for the values of the environment variables
-that aren't public (those set at build time, 8 characters or longer). A match fails the build, naming the variable
-and the file, never printing the value. `env.scan: false` turns it off.
+by an island). So after the browser build, Fyrqo searches its JavaScript and CSS for the values of the app's server
+variables: those declared in `env.server`, and those named in the app's `.env` files. Only values set at build time
+and 8 characters or longer are searched for (`env.scanMinLength`). A match fails the build, naming the variable and
+the file, never printing the value. `env.scan: false` turns it off.
+
+The scan doesn't search for every variable of the machine: a CI runner sets dozens that aren't secrets (`HOME`,
+`GITHUB_SERVER_URL`), and their values appear in ordinary code. A secret that only CI sets is searched for once
+it's declared in `env.server`.
 
 ### 3. What the browser receives, in one place
 
@@ -141,3 +151,5 @@ data is in every page's HTML.
 
 - **The folder** is `src/server/` by default, and `serverOnly.dirs` changes it.
 - **The prefix** is `FYRQO_PUBLIC_` by default, and `env.publicPrefix` changes it.
+- **Island props warning:** the size is `app.islands.propsWarn` (16 384 bytes; `0` for never), read by both
+  runtimes.

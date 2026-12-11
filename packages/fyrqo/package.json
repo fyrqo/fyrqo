@@ -44,6 +44,10 @@
       "types": "./dist/cli/server.d.ts",
       "default": "./src/cli/server.ts"
     },
+    "./server-only": {
+      "types": "./dist/cli/server-only.d.ts",
+      "default": "./src/cli/server-only.ts"
+    },
     "./config": {
       "types": "./dist/cli/config.d.ts",
       "default": "./src/cli/config.ts"

@@ -2,7 +2,7 @@
 title: Rendering modes
 description: SSR, streaming, hybrid prerender, incremental regeneration (ISR), client-only pages and static sites. One app can mix them per page; here's when to use each.
 section: Data & server
-order: 5
+order: 6
 ---
 
 # Rendering modes

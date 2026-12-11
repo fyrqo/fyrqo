@@ -2,7 +2,7 @@
 title: Loading states
 description: Show skeletons with +loading.tsx, style the navigation state with CSS, and handle async data inside islands.
 section: Data & server
-order: 3
+order: 4
 ---
 
 # Loading states
