@@ -436,8 +436,10 @@ async function go(href: string, options: GoOptions): Promise<void> {
       placeFocus(find('[autofocus]') ?? find('main h1') ?? find('h1') ?? find('main'), true)
     announce()
     finish(true)
-    for (const fn of [...shared.after]) fn(nav)
-    emit('navigate-end', { ...nav, status: loaded.status })
+    // Where it ended: after a redirect that is not where it was asked to go.
+    const done = { ...nav, to: final }
+    for (const fn of [...shared.after]) fn(done)
+    emit('navigate-end', { ...done, status: loaded.status })
   } catch (error) {
     if (ctl.signal.aborted) return
     shared.error.value = error

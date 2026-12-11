@@ -1014,7 +1014,7 @@ The query string and fragment of a link.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `from` | `URL` |  |
-| `to` | `URL` |  |
+| `to` | `URL` | Where it goes. Once it has ended (`afterNavigate`, `fyrqo:navigate-end`): where it arrived, redirects followed. |
 | `type` | `'link' \| 'form' \| 'pop' \| 'code'` | What started it: a link, a form, back/forward, or `navigate()`. |
 | `cancel` | `() => void` | Stops this navigation. Same as returning `false` from a `beforeNavigate` guard. |
 

@@ -302,6 +302,21 @@ describe('client router', () => {
     await navigate('/a')
   })
 
+  test('after a redirect, afterNavigate and navigate-end report where the navigation ended', async () => {
+    pages['/legacy'] = { html: doc_('Record 2', '<h1>Record 2</h1>'), url: '/records/2' }
+    const seen: string[] = []
+    const off = afterNavigate((nav) => seen.push(`after ${nav.to.pathname}${nav.to.hash}`))
+    const done = ended()
+    await navigate('/legacy#notes')
+    off()
+    const end = await done
+    seen.push(`end ${end.detail.to.pathname}${end.detail.to.hash} ${end.detail.status}`)
+    // The #hash asked for is kept when the redirect names none.
+    expect(seen).toEqual(['after /records/2#notes', 'end /records/2#notes 200'])
+    expect(location.pathname).toBe('/records/2')
+    await navigate('/a')
+  })
+
   test('a text/plain form (or submitter) is left to the browser', () => {
     document
       .querySelector('fyrqo-outlet')

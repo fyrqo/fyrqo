@@ -144,6 +144,8 @@ export function Editor() {
 
 Guards registered by an island are removed when the island leaves the page.
 
+In `afterNavigate` and in `fyrqo:navigate-end`, `nav.to` is where the navigation ended: after a redirect that is the page the visitor is on, not the address the link asked for. (`beforeNavigate` and `fyrqo:navigate-start` come before the request, and have the address asked for.)
+
 Nothing leaves the screen while a guard is asked. `data-nav` and `navigation.state` show progress, and a [`+loading` page](/docs/loading-states) takes the page's place only after every guard has agreed. A guard that answers `false`, however late, leaves the page, its islands and what was typed into them exactly as they were.
 
 A guard can refuse Back and Forward as well. The browser has moved to the other history entry by the time the guard is asked, so the router walks back to the entry of the page on screen (`history.go()`), by as many entries as the visitor moved. No entry is added: history keeps its order, and the next Back or Forward goes where it would have gone.

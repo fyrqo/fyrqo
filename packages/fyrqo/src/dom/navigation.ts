@@ -19,6 +19,7 @@ export interface NavigateOptions {
 
 export interface Navigation {
   from: URL
+  /** Where it goes. Once it has ended (`afterNavigate`, `fyrqo:navigate-end`): where it arrived, redirects followed. */
   to: URL
   /** What started it: a link, a form, back/forward, or `navigate()`. */
   type: 'link' | 'form' | 'pop' | 'code'

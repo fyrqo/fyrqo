@@ -629,3 +629,40 @@ test('a form answered with something that is not a page: one request, and its an
   expect(await marked(page)).toBe(true)
   await page.close()
 })
+
+test('after a redirect, hooks and events are told where the navigation ended', async () => {
+  const page = await open('/')
+  await mark(page)
+  // What analytics would record: `afterNavigate(nav)` and `fyrqo:navigate-end`, each reading `nav.to`.
+  await page.evaluate(() => {
+    const seen: string[] = []
+    Reflect.set(window, 'seen', seen)
+    const shared: { after: Set<(nav: { to: URL; from: URL }) => void> } = Reflect.get(
+      globalThis,
+      Symbol.for('fyrqo.navigation'),
+    )
+    shared.after.add((nav) => seen.push(`after ${nav.from.pathname} -> ${nav.to.pathname}`))
+    document.addEventListener('fyrqo:navigate-end', (e) => {
+      const nav: { to: URL; status: number } = Reflect.get(e, 'detail')
+      seen.push(`end ${nav.to.pathname} ${nav.status}`)
+    })
+    document.addEventListener('fyrqo:navigate-start', (e) => {
+      const nav: { to: URL } = Reflect.get(e, 'detail')
+      seen.push(`start ${nav.to.pathname}`)
+    })
+  })
+  await follow(page, '#legacy')
+  expect(await where(page)).toBe('/records/2 Record 2')
+  await follow(page, '#to-1')
+  expect(await page.evaluate(() => Reflect.get(window, 'seen'))).toEqual([
+    // Asked for at its old address, which is all that is known at the start.
+    'start /legacy',
+    'after / -> /records/2',
+    'end /records/2 200',
+    'start /records/1',
+    'after /records/2 -> /records/1',
+    'end /records/1 200',
+  ])
+  expect(await marked(page)).toBe(true)
+  await page.close()
+})
