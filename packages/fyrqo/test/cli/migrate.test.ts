@@ -33,12 +33,12 @@ test('migrates the route files of an app', async () => {
   write('+layout.tsx', 'export default (p: LayoutProps<ReturnType<typeof loader>>) => null\n')
   write('lib/+page.ts.bak', 'PageProps<ReturnType<typeof loader>>')
   write('api/+server.ts', 'export const GET = () => new Response()\n')
-  expect(await migrateTypedRoutes(root, join(root, 'src'))).toEqual([
+  expect(await migrateTypedRoutes(root, join(root, 'src', 'routes'))).toEqual([
     'src/routes/(m)/about/+page.tsx',
     'src/routes/+layout.tsx',
   ])
   expect(readFileSync(join(root, 'src', 'routes', '(m)', 'about', '+page.tsx'), 'utf8')).toBe(
     "export default (p: PageProps<'/about'>) => null\n",
   )
-  expect(await migrateTypedRoutes(root, join(root, 'src'))).toEqual([])
+  expect(await migrateTypedRoutes(root, join(root, 'src', 'routes'))).toEqual([])
 })

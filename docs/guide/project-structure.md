@@ -26,6 +26,23 @@ my-app/
 └─ tsconfig.json         # "jsx": "preserve", "jsxImportSource": "fyrqo"
 ```
 
+## Other names for the folders
+
+The names above are defaults. An app that already has a layout keeps it:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  srcDir: 'app', // the sources (default 'src')
+  routesDir: 'pages', // in srcDir (default 'routes')
+  channelsDir: 'sockets', // in srcDir (default 'channels')
+  hooksFile: 'middleware', // in srcDir, without the extension (default 'hooks')
+  publicDir: 'static', // default 'public'
+  outDir: 'out', // default 'dist'
+})
+```
+
+`routesDir`, `channelsDir` and `hooksFile` are places inside `srcDir`. The guide keeps the default names.
+
 ## The work folder
 
 `.fyrqo/` holds what Fyrqo generates and caches for the app: the declarations (`types/`), the generated Rust (`rust/`), the image and preview-image caches (`cache/`), and the dev server's files (`dev/`). It's git-ignored, and safe to delete: `fyrqo sync` writes the declarations again.

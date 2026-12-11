@@ -157,6 +157,15 @@ export function cloudflareBindings(workDir: string): Record<string, string> | un
  * - with `i18n`, messages are compiled to lookups (the same extraction, so the same ids), which the Rust
  *   translator turns into `fyrqo::i18n` calls.
  */
+/** Where the app keeps its routes, middleware and channels, for the Rust compiler. */
+const conventions = (
+  config: ResolvedConfig,
+): { routesDir: string; hooksFile: string; channelsDir: string } => ({
+  routesDir: config.routesDir,
+  hooksFile: `${config.hooksFile}.ts`,
+  channelsDir: config.channelsDir,
+})
+
 function sourceTransform(
   config: ResolvedConfig,
   buildEnv: BuildEnv,
@@ -186,6 +195,7 @@ export async function writeRustCrate(
   const app = await compileRustApp({
     root: config.root,
     srcDir: config.srcDir,
+    ...conventions(config),
     crates,
     ...(bindings ? { bindings } : {}),
     ...sourceTransform(config, env),
@@ -249,6 +259,7 @@ export async function checkPortable(
     await compileRustApp({
       root: config.root,
       srcDir: config.srcDir,
+      ...conventions(config),
       crates: findCrates(config.root, config.backend.crate),
       ...(bindings ? { bindings } : {}),
       ...sourceTransform(config, env),

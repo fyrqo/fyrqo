@@ -4,15 +4,22 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
+import { CHANNELS_DIR, HOOKS_FILE, ROUTES_DIR } from '#config/defaults'
 import { type BoundaryFile, scanRoutes } from '#router/scan'
 import { rustStr } from './emit.ts'
-import { declRust, emitModule, type ModuleScan, scanModule } from './module.ts'
+import { declRust, emitModule, type ModuleScan, moduleKind, scanModule } from './module.ts'
 
 export interface RustAppOptions {
   /** Project root: island ids are paths relative to it. */
   root: string
-  /** `src` directory (routes in `src/routes`, hooks in `src/hooks.ts`). */
+  /** `src` directory (routes in `src/routes`, hooks in `src/hooks.ts`, unless named below). */
   srcDir: string
+  /** The route files' folder. Default: `routes` in `srcDir`. */
+  routesDir?: string
+  /** The middleware module, with its extension. Default: `hooks.ts` in `srcDir`. */
+  hooksFile?: string
+  /** The realtime channels' folder. Default: `channels` in `srcDir`. */
+  channelsDir?: string
   /** Crates with `#[fyrqo::export]` functions, for `rust:` imports. */
   crates?: { ident: string; exports: { name: string; wrapper: string }[] }[]
   /** Cloudflare bindings by name → kind (`.fyrqo/cloudflare/bindings.json`), for `platform.env.X`. */
@@ -46,7 +53,7 @@ function resolveFile(from: string, spec: string): string | undefined {
 }
 
 export async function compileRustApp(options: RustAppOptions): Promise<RustApp> {
-  const routesDir = join(options.srcDir, 'routes')
+  const routesDir = options.routesDir ?? join(options.srcDir, ROUTES_DIR)
   const scan = await scanRoutes(routesDir)
   const modules = new Map<string, ModuleScan>()
   const id = (file: string): string => relative(options.root, file).split('\\').join('/')
@@ -54,7 +61,12 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     let m = modules.get(file)
     if (m) return m
     const source = readFileSync(file, 'utf8')
-    m = scanModule(file, id(file), options.transform ? options.transform(file, source) : source)
+    m = scanModule(
+      file,
+      id(file),
+      options.transform ? options.transform(file, source) : source,
+      moduleKind(file, { hooks: hooksFile, channels: channelDir }),
+    )
     modules.set(file, m)
     for (const imp of m.imports) {
       if (!imp.source.startsWith('.')) continue
@@ -64,7 +76,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     }
     return m
   }
-  const hooksFile = join(options.srcDir, 'hooks.ts')
+  const hooksFile = options.hooksFile ?? join(options.srcDir, `${HOOKS_FILE}.ts`)
+  const channelDir = options.channelsDir ?? join(options.srcDir, CHANNELS_DIR)
   for (const r of scan.routes) {
     if (r.page) load(r.page)
     if (r.endpoint) load(r.endpoint)
@@ -76,7 +89,6 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     for (const b of [f.error, f.notFound]) if (b) [b.file, ...b.layouts].forEach(load)
   if (existsSync(hooksFile)) load(hooksFile)
   // Realtime channels: src/channels/<name>.ts.
-  const channelDir = join(options.srcDir, 'channels')
   const channelFiles = existsSync(channelDir)
     ? readdirSync(channelDir)
         .filter(

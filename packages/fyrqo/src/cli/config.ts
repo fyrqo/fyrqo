@@ -262,6 +262,12 @@ export interface FyrqoConfig {
   /** Server-only modules (RFC 0015): the build fails, with the import chain, when island code reaches one. */
   serverOnly?: ServerOnlyConfig
   srcDir?: string
+  /** Where the route files are, in `srcDir`. Default `routes`. */
+  routesDir?: string
+  /** Where the realtime channels are, in `srcDir`. Default `channels`. */
+  channelsDir?: string
+  /** The middleware module in `srcDir`, without its extension. Default `hooks` (`hooks.ts` or `hooks.js`). */
+  hooksFile?: string
   outDir?: string
   publicDir?: string
   /**
@@ -380,6 +386,18 @@ export interface ResolvedI18n {
   redirectStatus: number
 }
 
+/**
+ * A convention's place in `srcDir` (`routesDir`, `channelsDir`, `hooksFile`), absolute. Inside it, so everything
+ * that reads the sources (the dev server's watcher, the checks, message extraction) still finds it.
+ */
+function inSrc(srcDir: string, option: string, value: string): string {
+  const to = resolve(srcDir, value)
+  const rel = relative(srcDir, to)
+  if (isAbsolute(value) || rel === '' || rel.startsWith('..') || isAbsolute(rel))
+    throw new Error(`[fyrqo] ${option} is a path inside srcDir, not "${value}".`)
+  return to
+}
+
 /** `i18n`: every option resolved and checked, defaults from `defaults.ts`. */
 export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
   const fail = (m: string): never => {
@@ -467,6 +485,12 @@ export interface ResolvedConfig {
   serverOnly: { dirs: string[] }
   routes: Required<Omit<RoutesConfig, 'invalidSearch'>>
   srcDir: string
+  /** The route files' folder (absolute). */
+  routesDir: string
+  /** The realtime channels' folder (absolute). */
+  channelsDir: string
+  /** The middleware module, without its extension (absolute). */
+  hooksFile: string
   outDir: string
   publicDir: string
   /** Fyrqo's work folder (absolute). */
@@ -726,6 +750,7 @@ export async function loadConfig(
     workDir: config.workDir ?? d.WORK_DIR,
   })
   const workDir = join(root, config.workDir ?? d.WORK_DIR)
+  const srcDir = join(root, config.srcDir ?? d.SRC_DIR)
   const cors = config.backend?.cors ?? false
   const icon = resolveIcon(config.icon, root)
   const pwa = config.pwa
@@ -786,7 +811,10 @@ export async function loadConfig(
       types: config.routes?.types ?? d.ROUTE_TYPES,
       checkIds: config.routes?.checkIds ?? d.ROUTE_ID_CHECK,
     },
-    srcDir: join(root, config.srcDir ?? d.SRC_DIR),
+    srcDir,
+    routesDir: inSrc(srcDir, 'routesDir', config.routesDir ?? d.ROUTES_DIR),
+    channelsDir: inSrc(srcDir, 'channelsDir', config.channelsDir ?? d.CHANNELS_DIR),
+    hooksFile: inSrc(srcDir, 'hooksFile', config.hooksFile ?? d.HOOKS_FILE),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),
     workDir,

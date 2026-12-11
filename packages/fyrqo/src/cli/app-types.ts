@@ -39,11 +39,10 @@ export function writeAppTypes(workDir: string): void {
  */
 export async function writeRouteTypes(
   workDir: string,
-  srcDir: string,
+  routesDir: string,
   channels: { name: string; file: string }[],
   rust = false,
 ): Promise<{ routes: number; written: boolean }> {
-  const routesDir = join(srcDir, 'routes')
   const outDir = join(workDir, 'types')
   const scan = existsSync(routesDir)
     ? await scanRoutes(routesDir)
