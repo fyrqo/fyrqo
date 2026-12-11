@@ -29,7 +29,8 @@ export default function DocsLoading() {
 - It's **prerendered at build time** (it takes no props), and the router downloads all of them when the browser is idle, so it shows instantly.
 - It replaces only the **page content**, and only when the user is already in that folder (from one docs page to another, say), so it always sits inside the layout it was designed for. Layouts stay on screen. Navigating in from elsewhere keeps the current page visible, with the progress indicator, until the new page arrives.
 - It appears only if the navigation takes longer than `showAfter` (120 ms by default). Fast navigations go straight to the new page.
-- If the navigation is cancelled or fails, the original content comes back.
+- It appears only once every [`beforeNavigate` guard](/docs/navigation#guards-and-hooks) has agreed. While a guard is asked (an editor's "Discard your changes?"), the page stays as it is and only the progress indicator shows, so a visitor who stays finds the draft untouched.
+- If the navigation fails, the original content comes back.
 - On the server, the same file makes a page that waits for data [stream](/docs/streaming): the layouts and the loading page are sent first.
 
 The nearest `+loading.tsx` at or above the destination's folder is used. Open the [Navigation lab](/showcase#nav-lab), turn on the slow network and click a docs link to see this site's skeleton.

@@ -10,7 +10,7 @@
  * a network failure), it falls back to a normal page load.
  */
 import { NAV_PREFETCH_TTL, NAV_SHOW_AFTER } from '#config/defaults'
-import { mergeHead, morph } from './morph.ts'
+import { mergeHead, morph, remember, served } from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -40,6 +40,8 @@ interface Loaded {
   html: string
   /** The response's `Cache-Control` said `no-store`: never kept for later. */
   noStore: boolean
+  /** The response itself. Its body is unread unless it was HTML. */
+  res: Response
 }
 
 /** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
@@ -54,7 +56,12 @@ interface HistoryState {
   fyrqo?: 1
   fyrqoScroll?: [number, number]
   fyrqoLayer?: number
+  /** Where the entry is in history, counted from the first one this document was given. */
+  fyrqoIndex?: number
 }
+
+/** The current entry's state: ours, with whatever the page put there. */
+const entry = (): HistoryState => history.state ?? {}
 
 const root = document.documentElement
 const meta = (doc: Document): Config => {
@@ -70,8 +77,11 @@ const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
 const prefetched = new Map<string, { at: number; page: Promise<Loaded> }>()
 let controller: AbortController | null = null
 let current = new URL(location.href)
+/** The index of the entry whose page is on screen: where a refused Back or Forward returns to. */
+let at = entry().fyrqoIndex ?? 0
 let trickle: ReturnType<typeof setInterval> | undefined
 let reveal: ReturnType<typeof setTimeout> | undefined
+let skeleton: ReturnType<typeof setTimeout> | undefined
 
 const keyOf = (url: URL): string => url.pathname + url.search
 
@@ -138,6 +148,7 @@ function restoreContent(): void {
 
 function start(kind: 'loading' | 'submitting', to: URL): void {
   clearTimeout(reveal)
+  clearTimeout(skeleton)
   clearInterval(trickle)
   shared.state.value = kind
   shared.to.value = to
@@ -147,9 +158,9 @@ function start(kind: 'loading' | 'submitting', to: URL): void {
     () => setProgress(shared.progress.value + (0.85 - shared.progress.value) * 0.08),
     200,
   )
+  // Progress only. The page stays whole while the guards are asked: see `go`.
   reveal = setTimeout(() => {
     root.dataset.nav = kind
-    if (kind === 'loading') showLoading(to)
   }, SHOW_AFTER)
 }
 
@@ -157,6 +168,7 @@ function finish(swapped = false): void {
   if (swapped) stashed = null
   else restoreContent()
   clearTimeout(reveal)
+  clearTimeout(skeleton)
   clearInterval(trickle)
   setProgress(1)
   shared.state.value = 'idle'
@@ -196,7 +208,7 @@ async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<
     }
   }
   const noStore = /no-store/i.test(res.headers.get('cache-control') ?? '')
-  return { url: res.url || url.href, status: res.status, type, html, noStore }
+  return { url: res.url || url.href, status: res.status, type, html, noStore, res }
 }
 
 function prefetch(url: URL): void {
@@ -230,9 +242,11 @@ function swap(next: Document): void {
     t.nextElementSibling?.remove() // its `<fyrqo-swap>`
     t.remove()
   }
-  // Overlays belong to the page being left.
-  for (const el of document.querySelectorAll(':popover-open')) (el as HTMLElement).hidePopover()
-  for (const el of document.querySelectorAll('dialog[open]')) (el as HTMLDialogElement).close()
+  // Overlays belong to the page being left. A dialog the server sent open is not one: it is part of the page,
+  // and the morph decides whether it stays open.
+  for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) el.hidePopover()
+  for (const el of document.querySelectorAll<HTMLDialogElement>('dialog[open]'))
+    if (!served.get(el)) el.close()
   mergeHead(next)
   // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
   for (const a of ['lang', 'dir']) {
@@ -265,16 +279,14 @@ function announce(): void {
   announcer.textContent = document.title
 }
 
-function placeFocus(): void {
-  const target =
-    document.querySelector<HTMLElement>('[autofocus]') ??
-    document.querySelector<HTMLElement>('main h1') ??
-    document.querySelector<HTMLElement>('h1') ??
-    document.querySelector<HTMLElement>('main')
+const find = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
+
+/** Moves the focus to `target`, and the page with it unless `preventScroll`. */
+function placeFocus(target: HTMLElement | null, preventScroll: boolean): void {
   if (!target) return
   if (!target.hasAttribute('tabindex') && !target.matches('a, button, input, select, textarea'))
     target.setAttribute('tabindex', '-1')
-  target.focus({ preventScroll: true })
+  target.focus({ preventScroll })
 }
 
 function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): void {
@@ -292,7 +304,7 @@ function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): vo
 }
 
 function saveScroll(): void {
-  history.replaceState({ ...(history.state as object), fyrqoScroll: [scrollX, scrollY] }, '')
+  history.replaceState({ ...entry(), fyrqoScroll: [scrollX, scrollY] }, '')
 }
 
 /* ---------------------------------------------------------------- navigate */
@@ -300,7 +312,8 @@ function saveScroll(): void {
 interface GoOptions extends NavigateOptions {
   type: Navigation['type']
   pop?: { state: HistoryState | null; uaTransition: boolean }
-  form?: { method: string; body: BodyInit }
+  /** The request of a form that is not sent by GET. */
+  form?: RequestInit
 }
 
 async function go(href: string, options: GoOptions): Promise<void> {
@@ -320,20 +333,57 @@ async function go(href: string, options: GoOptions): Promise<void> {
     }
     if (ctl.signal.aborted) return
     if (cancelled) {
-      // Back/forward already moved the URL: put it back.
-      if (options.pop) history.pushState(null, '', from)
+      if (options.pop) {
+        // Back/forward already moved to another entry: walk back to the one on screen, as many entries as it
+        // moved. No entry is added, so history keeps its order; that walk arrives at the page on screen, which
+        // starts nothing and asks no guard. (An entry not ours has no index: the URL is put back as before.)
+        const steps = at - (options.pop.state?.fyrqoIndex ?? at)
+        if (steps) history.go(steps)
+        else history.pushState(null, '', from)
+      }
       finish()
       emit('navigate-cancel', nav)
       return
     }
+    // Only now may a `+loading` page take the place of what is on screen. Taking a page out disposes its
+    // islands, and a guard that says no (an editor with unsaved changes) must find it as the visitor left it.
+    if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
     const page = options.form
-      ? load(to, { method: options.form.method, body: options.form.body }, ctl.signal)
+      ? load(to, options.form, ctl.signal)
       : (takePrefetched(to) ?? load(to, {}, ctl.signal))
     const loaded = await page
     if (ctl !== controller) return
     const next = loaded.type.includes('text/html')
       ? new DOMParser().parseFromString(loaded.html, 'text/html')
       : null
+    if (options.form && !next) {
+      // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
+      // would be a second request, and a GET where the form had posted: show the answer that is here, as the
+      // browser would have. One it is told to keep is downloaded, and the visitor stays on the page; so they do
+      // when there is nothing to show (204).
+      const keep = loaded.res.headers.get('content-disposition') ?? ''
+      // Only what cannot run a script is opened from the copy held here (JSON, text, a PDF, a picture). Anything
+      // else (SVG, XML) would run as a page of the app without the headers its response came with: downloaded.
+      const show = /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(
+        loaded.type,
+      )
+      if (loaded.status !== 204) {
+        const file = URL.createObjectURL(await loaded.res.blob())
+        if (ctl !== controller) return
+        if (show && !/^attachment/i.test(keep)) {
+          location.assign(file)
+          return
+        }
+        const a = document.createElement('a')
+        a.href = file
+        a.download = /filename="?([^";]*)/i.exec(keep)?.[1] ?? ''
+        a.click()
+        // The download has the bytes by then: let go of the page's copy.
+        setTimeout(URL.revokeObjectURL, 4e4, file)
+      }
+      finish()
+      return
+    }
     if (!next || meta(next).build !== config.build) {
       // Not a page, or a new deploy: let the browser load it.
       location.assign(loaded.url)
@@ -345,17 +395,25 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const final = new URL(loaded.url)
     if (!final.hash) final.hash = to.hash
     // Close overlays that own history entries without stepping back (we replace their entry).
-    const onLayer = !!(history.state as HistoryState | null)?.fyrqoLayer
+    const here = entry()
     closeLayers(null)
+    // A form answered on the page it was sent from (an error next to a field, or a redirect back): the visitor
+    // has not gone anywhere.
+    const inPlace = !!options.form && keyOf(final) === keyOf(from)
+    // What the page asked to focus before: only an `autofocus` that is new says where to look now.
+    const had = inPlace && find('[autofocus]')
     if (!options.pop) {
       saveScroll()
-      const state: HistoryState = { fyrqo: 1 }
-      const sameUrl = keyOf(final) === keyOf(from)
       // A form posted back to the same URL, or an overlay's entry: replace instead of stacking.
-      const replace = options.replace || (options.form && sameUrl) || onLayer
+      const replace = options.replace || inPlace || !!here.fyrqoLayer
+      const state: HistoryState = {
+        fyrqo: 1,
+        fyrqoIndex: (here.fyrqoIndex ?? at) + (replace ? 0 : 1),
+      }
       if (replace) history.replaceState(state, '', final)
       else history.pushState(state, '', final)
     }
+    at = entry().fyrqoIndex ?? at
     current = new URL(location.href)
     const run = (): void => {
       swap(next)
@@ -374,12 +432,20 @@ async function go(href: string, options: GoOptions): Promise<void> {
       t.finished.catch(() => {})
       await t.updateCallbackDone
     } else run()
-    scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll)
-    if (!options.keepScroll) placeFocus()
+    scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
+    if (inPlace) {
+      // The reading position and the focus (the field, the button) stay, unless the answer marks where to
+      // look: the first field it calls invalid, or else an `autofocus` it did not have before.
+      const auto = find('[autofocus]')
+      placeFocus(find('[aria-invalid="true"]') ?? (auto === had ? null : auto), false)
+    } else if (!options.keepScroll)
+      placeFocus(find('[autofocus]') ?? find('main h1') ?? find('h1') ?? find('main'), true)
     announce()
     finish(true)
-    for (const fn of [...shared.after]) fn(nav)
-    emit('navigate-end', { ...nav, status: loaded.status })
+    // Where it ended: after a redirect that is not where it was asked to go.
+    const done = { ...nav, to: final }
+    for (const fn of [...shared.after]) fn(done)
+    emit('navigate-end', { ...done, status: loaded.status })
   } catch (error) {
     if (ctl.signal.aborted) return
     shared.error.value = error
@@ -423,6 +489,19 @@ window.addEventListener('click', (e) => {
   void go(url.href, { type: 'link' })
 })
 
+/**
+ * A form's fields as the browser sends them URL-encoded (HTML's "convert to a list of name-value pairs"): a file
+ * is its name, and every line break in a name or a value is CRLF.
+ */
+const pairs = (data: FormData): URLSearchParams =>
+  new URLSearchParams(
+    [...data].map(([name, value]) =>
+      [name, typeof value === 'string' ? value : value.name].map((text) =>
+        text.replace(/\r\n?|\n/g, '\r\n'),
+      ),
+    ),
+  )
+
 window.addEventListener('submit', (e) => {
   if (e.defaultPrevented) return
   const form = e.target as HTMLFormElement
@@ -443,36 +522,48 @@ window.addEventListener('submit', (e) => {
   const data = new FormData(form, submitter)
   e.preventDefault()
   if (method === 'get') {
-    action.search = new URLSearchParams(data as unknown as Record<string, string>).toString()
+    action.search = pairs(data).toString()
     void go(action.href, { type: 'form' })
     return
   }
-  const body =
-    enctype === 'multipart/form-data'
-      ? data
-      : new URLSearchParams(data as unknown as Record<string, string>)
   // A post can change the session (signing in or out): pages fetched before it may be stale.
   prefetched.clear()
-  void go(action.href, { type: 'form', form: { method: method.toUpperCase(), body } })
+  void go(action.href, {
+    type: 'form',
+    form: {
+      method: method.toUpperCase(),
+      // The content type as a form sends it (a fetch would add a charset to it).
+      ...(enctype === 'multipart/form-data'
+        ? { body: data }
+        : { body: pairs(data), headers: { 'content-type': 'application/x-www-form-urlencoded' } }),
+    },
+  })
 })
 
-addEventListener('popstate', (e) => {
-  const state = (e as PopStateEvent).state as HistoryState | null
+window.addEventListener('popstate', (e) => {
+  const state: HistoryState | null = e.state
   // Back closed an overlay (dialog, menu): stay on this page.
-  if (closeLayers(state)) return
+  const closed = closeLayers(state)
   const url = new URL(location.href)
-  if (keyOf(url) === keyOf(current)) {
-    current = url
+  const same = keyOf(url) === keyOf(current)
+  if (same) current = url
+  if (closed || same) {
+    // Another entry of the page on screen (an overlay's, a #hash, or the way back from a refused step).
+    at = state?.fyrqoIndex ?? at
     return
   }
   void go(url.href, {
     type: 'pop',
     pop: {
       state,
-      uaTransition: !!(e as PopStateEvent & { hasUAVisualTransition?: boolean })
-        .hasUAVisualTransition,
+      uaTransition: e.hasUAVisualTransition,
     },
   })
+})
+
+// A link to a #hash of this page: the browser adds the entry. Give it its place, so a step over it is counted.
+addEventListener('hashchange', () => {
+  if (!history.state) history.replaceState({ fyrqo: 1, fyrqoIndex: ++at }, '')
 })
 
 // Popovers and dialogs get a history entry while open, so the back button (Android back,
@@ -501,6 +592,27 @@ document.addEventListener(
   },
   true,
 )
+
+// The entry on screen keeps its reading position up to date: Back and Forward leave a page without a word,
+// and the entry current by then is the next page's. Not while a navigation runs: after Back or Forward the
+// current entry is already the next page's, with the page being left still on screen.
+const noteScroll = (): void => {
+  if (!controller) saveScroll()
+}
+if ('onscrollend' in window) addEventListener('scrollend', noteScroll)
+else {
+  // Without `scrollend` (Safari before 26.2): once the scrolling has rested for a moment.
+  let rest: ReturnType<typeof setTimeout> | undefined
+  addEventListener(
+    'scroll',
+    () => {
+      clearTimeout(rest)
+      rest = setTimeout(noteScroll, 100)
+    },
+    { passive: true },
+  )
+}
+addEventListener('pagehide', noteScroll)
 
 // Restored from the back/forward cache: nothing is loading any more.
 addEventListener('pageshow', (e) => {
@@ -549,5 +661,10 @@ if (config.prefetch !== 'none' && !saveData) {
   }
 }
 
+// What the server sent for this page's forms, disclosures and dialogs, before the visitor changes anything.
+remember()
 history.scrollRestoration = 'manual'
-history.replaceState({ ...(history.state as object), fyrqo: 1 }, '')
+history.replaceState({ ...entry(), fyrqo: 1, fyrqoIndex: at }, '')
+// Loaded again (a reload, or Back from another site): the entry says where the visitor was, and the browser
+// does not restore it, having been told not to.
+scroll(current, entry().fyrqoScroll, true)

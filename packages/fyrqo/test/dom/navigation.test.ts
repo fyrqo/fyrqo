@@ -35,8 +35,10 @@ describe('navigation (document mode)', () => {
     let closed = 0
     shared.layers.length = 0 // other test files may share this global
     shared.stepping = 0
+    history.replaceState({ fyrqoIndex: 4, kept: 'yes' }, '')
     const release = historyLayer(() => closed++)
-    expect((history.state as { fyrqoLayer?: number }).fyrqoLayer).toBe(1)
+    // Its own entry: one further than the page's (the router counts entries), with the page's state.
+    expect(history.state).toEqual({ fyrqoIndex: 5, fyrqoLayer: 1, kept: 'yes' })
     // Back to an entry below the layer closes it.
     expect(closeLayers(null)).toBe(true)
     expect(closed).toBe(1)

@@ -11,7 +11,7 @@ Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
 
 | | `document` (default) | `client` |
 | --- | --- | --- |
-| JavaScript | 0 KB | about 3 KB, loaded once |
+| JavaScript | 0 KB | about 5 KB, loaded once |
 | A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |
 | Islands and global stores | Start fresh on each page (stores reload from storage) | **Stay live** across pages |
 | Loading state you can style | No | `navigation.state`, `data-nav`, `+loading` pages |
@@ -49,7 +49,7 @@ export default defineConfig({
 })
 ```
 
-`navigation: 'client'` is the short form. A small router (about 4.3 KB, compressed) then handles same-origin links and forms:
+`navigation: 'client'` is the short form. A small router (about 5.1 KB, compressed) then handles same-origin links and forms:
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
@@ -59,6 +59,12 @@ export default defineConfig({
 If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code), the router falls back to a normal page load. It never leaves the user stuck.
 
 **Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place. A loader that sets its own policy header with `ctx.setHeader` needs `data-reload` on the links to that page.
+
+**Fields keep what was typed while the server sends the same form.** The morph keeps an `<input>`, `<textarea>` or `<select>` it finds again, and with it what the visitor typed or chose, for as long as the server sends the same thing for it: the same default (the `value`, `checked` or `selected` attribute, a textarea's text), name and type, in a form that goes to the same address with the same hidden fields. So [`refresh()`](#guards-and-hooks) and a form posted back to its own page keep a draft, and a search box in the header keeps its text from page to page. When any of it differs, the field shows what the server sent. A form without an `action` goes to the page it is on, so the form on `/records/2` never holds what was typed on `/records/1`, and a file chosen there is dropped. A `<select>` whose list of options changed shows the server's choice. Custom elements are left to their own attributes.
+
+A form that sends different records to one address, with nothing in its markup to tell them apart, needs an `id` that names the record (`<form id={`note-${note.id}`}>`): elements with different ids are never taken for each other. To keep a field whatever the server sends, put `data-persist` on it.
+
+**An open `<details>` stays open while the server sends the same.** `open` is where the server writes its default and where the visitor's click lands, so the router remembers what the server last sent. A `<details>` in a shared layout that the visitor opened stays open from page to page, and one they closed stays closed, for as long as the server sends the same `open` (or none) as before; once the server sends the other, it follows the server. A `<dialog open>` the server sends (a notice) is treated the same way: dismissed, it stays dismissed. A dialog or popover the visitor opened is an overlay of the page being left, and [navigation closes it](#mobile-and-the-back-button).
 
 **Prefetched pages are short-lived.** A page prefetched on hover is reused for `prefetchTtl` (30 s by default) and dropped once that has passed. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
 
@@ -138,6 +144,12 @@ export function Editor() {
 
 Guards registered by an island are removed when the island leaves the page.
 
+In `afterNavigate` and in `fyrqo:navigate-end`, `nav.to` is where the navigation ended: after a redirect that is the page the visitor is on, not the address the link asked for. (`beforeNavigate` and `fyrqo:navigate-start` come before the request, and have the address asked for.)
+
+Nothing leaves the screen while a guard is asked. `data-nav` and `navigation.state` show progress, and a [`+loading` page](/docs/loading-states) takes the page's place only after every guard has agreed. A guard that answers `false`, however late, leaves the page, its islands and what was typed into them exactly as they were.
+
+A guard can refuse Back and Forward as well. The browser has moved to the other history entry by the time the guard is asked, so the router walks back to the entry of the page on screen (`history.go()`), by as many entries as the visitor moved. No entry is added: history keeps its order, and the next Back or Forward goes where it would have gone.
+
 | Function | What it does |
 | --- | --- |
 | `navigate(href, { replace?, keepScroll? })` | Navigate from code. In document mode it's a normal page load |
@@ -150,6 +162,8 @@ Guards registered by an island are removed when the island leaves the page.
 ## Mobile and the back button
 
 Every client navigation is a real history entry, so **Android's back button, the iOS edge swipe and browser back/forward** walk through the pages the user visited, with their scroll positions. Back never jumps out of the app.
+
+Each entry keeps the position its page was left at, whichever way it was left: Back returns to where the visitor was reading, and Forward after it does too. The position is written to the entry as scrolling ends, so a page loaded again (a reload, or Back from another site) also opens where it was.
 
 Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover), call `historyLayer`:
 
@@ -168,7 +182,10 @@ In client mode, forms are submitted in the background:
 
 - `GET` forms navigate to the new URL.
 - `POST` forms set `state` to `submitting`. A redirect (`303`) navigates to the target; otherwise the page re-renders with the action's result (`form` prop) in place, keeping scroll position and what the user typed.
+- A form answered on its own page (an error next to a field, or a redirect back to the page) leaves the visitor where they were: the reading position stays, and so does the focus, on the field or the button they used. To take them somewhere, say so in the answer. The first element with `aria-invalid="true"` gets the focus and is scrolled into view; without one, an element with `autofocus` that the page did not have before does (a "Saved" message with `tabindex="-1"`, say). An `autofocus` that was already there, like the one on the form's first field, moves nothing.
+- A `POST` answered with something that is not a page (JSON from an endpoint, a file) is shown from the answer the router already holds. The form's request is the only one: the router never asks for the URL again, which would be a `GET` where the form had posted. A response with `Content-Disposition: attachment` is downloaded under its file name, and the visitor stays on the page; a `204 No Content` leaves them there too. JSON, plain text, CSV, a PDF or a picture opens the way the browser shows that type, under a `blob:` address instead of the form's URL. Any other type (SVG and XML can carry a script, and would run as a page of your app without the headers the response came with) is downloaded. Put `data-reload` on a form that always answers with a document of its own, and the browser submits it itself.
 - `multipart/form-data` (file uploads) works as is.
+- A `GET` form and a URL-encoded `POST` send exactly what the browser would send without the router: a file field as the file's name, line breaks in names and values as CRLF, the clicked button's name and value, and `application/x-www-form-urlencoded` as the content type.
 - `text/plain` forms (or a button with `formenctype="text/plain"`) are submitted by the browser itself, so the endpoint gets exactly the native encoding.
 
 Without JavaScript, the same forms post normally. See [Loaders, actions & endpoints](/docs/data-loading).

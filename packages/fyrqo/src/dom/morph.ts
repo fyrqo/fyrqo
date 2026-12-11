@@ -5,12 +5,60 @@
  * open `<details>`, CSS animations, and live islands. Islands are compared by their chunk,
  * export and props; an island whose inputs did not change is never re-rendered.
  * Elements marked `data-persist` are always kept, and their children are left alone.
+ *
+ * What the visitor typed or chose in a field, and a `<details>` or `<dialog>` they opened or closed, is theirs
+ * for as long as the server sends the same thing for it. Once the server sends something else (another default,
+ * a form that goes to another record, `open` where there was none), the element shows what the server sent.
  */
 
 const ISLAND = 'FYRQO-ISLAND'
 const ISLAND_ATTRS = ['data-c', 'data-e', 'data-p', 'data-s']
 
 const isElement = (n: Node): n is Element => n.nodeType === 1
+
+/** Elements the morph must know the server's last word about: the live element cannot say (see `served`). */
+const TRACKED = 'details,dialog,form'
+
+/**
+ * What the server last sent for a `<details>` or `<dialog>` (`open` or nothing) and for a `<form>` (where it
+ * goes, and the hidden fields it carries). The element itself cannot say: its `open` is the visitor's by now,
+ * and a form without an `action` goes to whatever page is current.
+ * @internal
+ */
+export const served = new WeakMap<Element, string>()
+
+const said = (el: Element): string =>
+  el.tagName === 'FORM'
+    ? new URL(el.getAttribute('action') ?? '', location.href).href +
+      [...el.querySelectorAll<HTMLInputElement>('[type=hidden]')].map(
+        (h) => `\n${h.name}=${h.value}`,
+      )
+    : el.hasAttribute('open')
+      ? 'open'
+      : ''
+
+/**
+ * Notes what the server sent for the elements new to the page, while they still are as it sent them.
+ * @internal
+ */
+export function remember(): void {
+  for (const el of document.querySelectorAll(TRACKED)) if (!served.has(el)) served.set(el, said(el))
+}
+
+/**
+ * A field's name, type and the value the server sent for it: another of any makes it another field. Read from
+ * the markup, where the server wrote them (what the visitor typed or chose is not there).
+ */
+const field = (el: Element): string =>
+  ['name', 'type', 'value', 'checked'].map((k) => el.getAttribute(k)) +
+  (el instanceof HTMLSelectElement
+    ? [...el.options].map((o) => o.value + o.hasAttribute('selected')).join()
+    : el.tagName === 'TEXTAREA'
+      ? el.textContent
+      : '')
+
+/** Inside a form the server changed (it goes elsewhere, or carries other hidden fields): another record's. */
+let another = false
 
 /** Whether `a` can be updated into `b` (instead of being replaced). */
 function compatible(a: Node, b: Node): boolean {
@@ -41,23 +89,46 @@ function adopt(node: Node): Node {
   return copy
 }
 
-function syncAttributes(a: Element, b: Element): void {
-  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name)
+/** Makes `a`'s attributes those of `b`, apart from the one named `skip`. */
+function syncAttributes(a: Element, b: Element, skip = ''): void {
+  for (const { name } of [...a.attributes])
+    if (name !== skip && !b.hasAttribute(name)) a.removeAttribute(name)
   for (const { name, value } of b.attributes)
-    if (a.getAttribute(name) !== value) a.setAttribute(name, value)
+    if (name !== skip && a.getAttribute(name) !== value) a.setAttribute(name, value)
 }
 
 function update(a: Node, b: Node): Node {
-  if (!isElement(a)) {
+  if (!isElement(a) || !isElement(b)) {
     if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue
     return a
   }
   // Same island, same inputs: leave the live component alone. Same for `data-persist`.
   if (a.tagName === ISLAND || a.hasAttribute('data-persist')) return a
-  const e = b as Element
-  syncAttributes(a, e)
-  // Form fields: the attribute is the default; keep what the user typed unless the server changed it.
-  morphChildren(a, e)
+  const outer = another
+  let skip = ''
+  if (a.matches(TRACKED)) {
+    const now = said(b)
+    const same = (served.get(a) ?? said(a)) === now
+    served.set(a, now)
+    if (a.tagName === 'FORM') another = !same
+    // `open` is the visitor's while the server sends what it sent before, and the server's once it changes.
+    else if (same) skip = 'open'
+  }
+  // Form fields: the attributes (and a textarea's text) are the default. What the visitor typed or chose stays
+  // unless the server changed the default, or the form: the value on screen would be sent for another record.
+  const reset = another || field(a) !== field(b)
+  syncAttributes(a, b, skip)
+  morphChildren(a, b)
+  another = outer
+  if (reset) {
+    if (a instanceof HTMLSelectElement)
+      for (const o of a.options) o.selected = o.hasAttribute('selected')
+    else if (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) {
+      // A file input takes no value but the empty one, which drops the files chosen.
+      a.value = a.type === 'file' ? '' : a.defaultValue
+      if ('checked' in a) a.checked = a.defaultChecked
+    }
+  }
   return a
 }
 
@@ -122,6 +193,7 @@ export function morphChildren(parent: Node, next: Node): void {
 export function morph(current: Element, next: Element): void {
   syncAttributes(current, next)
   morphChildren(current, next)
+  remember()
 }
 
 /**

@@ -33,7 +33,17 @@ export const BUDGETS = {
   'store-full': 2.7 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
-  router: 4.35 * 1024,
+  // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
+  // the `+loading` page waits for the guards (finding 47, +15 B), and a field shows the record the server sent
+  // instead of the one typed into before (finding 48, +276 B), and an opened `<details>` stays open
+  // (finding 53, +59 B). History entries know their place, so a refused Back or Forward is walked back
+  // instead of pushed (finding 49, +111 B), and keep their reading position while they are current
+  // (finding 50, +68 B). Forms are encoded as HTML says (finding 51, +78 B), and one answered on its own page
+  // keeps the reading position and the focus (finding 55, +64 B). A form answered with a file or JSON shows
+  // that answer instead of asking again with a GET (finding 35, +132 B; only a type that cannot run a script
+  // is opened from the copy held, the rest is downloaded, +58 B), and completion reports the final URL after a
+  // redirect (finding 56, +11 B).
+  router: 5.18 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

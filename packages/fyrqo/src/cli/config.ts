@@ -293,7 +293,7 @@ export interface FyrqoConfig {
   budgets?: Budgets
   /**
    * `document` (default): normal page loads, made instant by prerendering, 0 KB of JS.
-   * `client`: links and forms update the page in place (about 3 KB), with navigation state,
+   * `client`: links and forms update the page in place (about 5 KB), with navigation state,
    * loading UI, prefetching and enhanced forms. Same as `app.navigation`.
    */
   navigation?: AppOptions['navigation']
