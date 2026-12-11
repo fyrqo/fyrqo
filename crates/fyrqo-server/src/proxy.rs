@@ -96,22 +96,25 @@ impl Trust {
     }
 }
 
-/// A host value that is a host name (or IPv6 literal), with an optional port.
+/// Whether a `Host` or forwarded host is one: a name or IPv4 address, or a bracketed IPv6
+/// address, with an optional port, and nothing else (no path, user info or spaces). The same
+/// pattern as `@fyrqo/serve`'s `validHost`.
 pub fn valid_host(h: &str) -> bool {
-    let (name, port) = if let Some(rest) = h.strip_prefix('[') {
-        match rest.split_once(']') {
-            Some((ip, port)) => (ip, port.strip_prefix(':')),
+    let (name_ok, rest) = match h.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((ip, rest)) => {
+                (!ip.is_empty() && ip.bytes().all(|b| b.is_ascii_hexdigit() || b":.".contains(&b)), rest)
+            }
             None => return false,
-        }
-    } else {
-        match h.rsplit_once(':') {
-            Some((n, p)) => (n, Some(p)),
-            None => (h, None),
+        },
+        None => {
+            let (name, rest) = h.split_at(h.find(':').unwrap_or(h.len()));
+            (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)), rest)
         }
     };
-    let name_ok = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b));
-    let port_ok = port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    name_ok && port_ok && (h.starts_with('[') || !name.contains(':'))
+    let port_ok = rest.is_empty()
+        || rest.strip_prefix(':').is_some_and(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
+    name_ok && port_ok
 }
 
 #[cfg(test)]
@@ -157,5 +160,9 @@ mod tests {
         assert_eq!(client_address(&f, Some("127.0.0.1"), Trust::Hops(2)).as_deref(), Some("203.0.113.1"));
         assert_eq!(client_address(&f, Some("127.0.0.1"), Trust::Hops(99)).as_deref(), Some("6.6.6.6"));
         assert!(valid_host("app.example:8080") && valid_host("[::1]:80") && !valid_host("a b/c") && !valid_host("x:"));
+        for bad in ["[::1]/admin?", "x/admin?", "a@b", "[::1]x", "[]", "x:123456", "x:1:2", "", "[::1]:"] {
+            assert!(!valid_host(bad), "{bad}");
+        }
+        assert!(valid_host("[2001:db8::1]") && valid_host("10.0.0.1:443") && valid_host("my_host.local"));
     }
 }

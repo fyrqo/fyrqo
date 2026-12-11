@@ -2,7 +2,7 @@
 //! response's body through the compression cache, another site through a redirect, another
 //! client's channel session through its public id.
 
-use fyrqo::{App, Body, PageModule, Request, Route, Value};
+use fyrqo::{App, Body, PageModule, Request, Response, Route, Value};
 use fyrqo_server::{ServeOptions, Server};
 use std::sync::Arc;
 
@@ -29,6 +29,50 @@ fn request(method: &str, target: &str, headers: &[(&str, &str)]) -> Request {
         b = b.header(*k, *v);
     }
     b.body(Body::Empty).unwrap()
+}
+
+async fn text(r: Response) -> String {
+    String::from_utf8_lossy(&r.into_body().bytes(None).await.unwrap()).into_owned()
+}
+
+#[tokio::test]
+async fn host_and_forwarded_host_never_change_the_path() {
+    let s = server(app(), serde_json::json!({ "trustProxy": true }));
+    let html = ("accept", "text/html");
+    for host in ["x/admin?", "[::1]/admin?", "a@b", "x y"] {
+        let r = s.fetch(request("GET", "/public", &[("host", host), html]), None).await;
+        assert_eq!(r.status(), 400, "Host: {host}");
+    }
+    // A forwarded host that is not a host is ignored: the request's own Host stays.
+    let r = s
+        .fetch(request("GET", "/public", &[("host", "ok.test"), ("x-forwarded-host", "[::1]/admin?"), html]), None)
+        .await;
+    assert_eq!(r.status(), 200);
+    assert!(text(r).await.contains("PUBLIC-PAGE"));
+    let r = s.fetch(request("GET", "/public", &[("host", "ok.test:8080"), html]), None).await;
+    assert!(text(r).await.contains("PUBLIC-PAGE"));
+}
+
+#[tokio::test]
+async fn hyper_hands_a_bad_host_to_the_server_which_refuses_it() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let running = fyrqo_server::serve(
+        Arc::new(app()),
+        ServeOptions::default(),
+        vec!["--port".into(), "0".into(), "--host".into(), "127.0.0.1".into()],
+    )
+    .await
+    .unwrap();
+    let mut sock = tokio::net::TcpStream::connect(running.addr).await.unwrap();
+    sock.write_all(b"GET /public HTTP/1.1\r\nHost: x/admin?\r\nAccept: text/html\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), sock.read_to_end(&mut out)).await;
+    let out = String::from_utf8_lossy(&out);
+    assert!(out.starts_with("HTTP/1.1 400"), "{out}");
+    assert!(!out.contains("ADMIN-PAGE"));
+    running.stop().await;
 }
 
 #[tokio::test]
