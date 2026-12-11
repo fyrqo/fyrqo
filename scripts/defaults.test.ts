@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { CLASSES } from './defaults-classes.ts'
 import { generate } from './gen-defaults.ts'
 
 test('Rust defaults match the TypeScript defaults', () => {
@@ -9,4 +10,56 @@ test('Rust defaults match the TypeScript defaults', () => {
     'utf8',
   )
   expect(rust).toBe(generate())
+})
+
+/**
+ * Nothing is forced on an app without saying so (RFC 0020): every default is a config option, is set where it is
+ * used, or is listed as fixed with its reason. `planned` ones should be options and are not yet: that count only
+ * goes down.
+ */
+const SRC = join(import.meta.dir, '..', 'packages', 'fyrqo', 'src')
+const defaultsSource = readFileSync(join(SRC, 'config', 'defaults.ts'), 'utf8')
+const schemaSource = readFileSync(join(SRC, 'cli', 'schema.ts'), 'utf8')
+const names = [...defaultsSource.matchAll(/^export const ([A-Z0-9_]+)\b/gm)].flatMap((m) =>
+  m[1] === undefined ? [] : [m[1]],
+)
+const isOption = (name: string): boolean => new RegExp(`\\bd\\.${name}\\b`).test(schemaSource)
+/** Defaults that should be options and are not yet. Only lower this. */
+const PLANNED = 22
+
+test('every default is a config option, set where it is used, or fixed with a reason', () => {
+  const unclassified = names.filter((n) => !isOption(n) && CLASSES[n] === undefined)
+  expect(
+    unclassified,
+    'add each to scripts/defaults-classes.ts, or make it a config option',
+  ).toEqual([])
+})
+
+test('the classification has no stale entries', () => {
+  const known = new Set(names)
+  const stale = Object.keys(CLASSES).filter((n) => !known.has(n) || isOption(n))
+  expect(
+    stale,
+    'no longer a default, or a config option now: remove from defaults-classes.ts',
+  ).toEqual([])
+})
+
+test(`defaults that are not changeable yet: exactly ${PLANNED}`, () => {
+  const planned = Object.entries(CLASSES).filter(([, c]) => c.kind === 'planned')
+  expect(planned.length, 'lower PLANNED in scripts/defaults.test.ts as options land').toBe(PLANNED)
+})
+
+test('every default is used: a default nothing reads is a second copy somewhere else', () => {
+  const sources = readdirSync(SRC, { recursive: true })
+    .map(String)
+    .filter((f) => /\.tsx?$/.test(f) && f !== join('config', 'defaults.ts'))
+    .map((f) => readFileSync(join(SRC, f), 'utf8'))
+    .join('\n')
+  // A default used only to build another default (`${ASSETS_PREFIX}img/`) counts as used.
+  const unused = names.filter(
+    (n) => !new RegExp(`\\b${n}\\b`).test(sources) && defaultsSource.split(n).length <= 2,
+  )
+  expect(unused, 'used nowhere: remove it, or use it where the value is written by hand').toEqual(
+    [],
+  )
 })

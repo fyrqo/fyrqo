@@ -370,8 +370,6 @@ export const I18N_SWITCH = 'swap' as const
 export const I18N_FUZZY_MATCH = 0.6
 /** Width `.po` lines are wrapped at, as gettext's own tools do. */
 export const I18N_PO_WIDTH = 79
-/** Generated, git-ignored: compiled catalogs. */
-export const I18N_CACHE_DIR = '.fyrqo/i18n'
 /** Where islands' per-locale catalog chunks are served (hashed, so immutable). */
 export const I18N_CHUNK_PREFIX = `${ASSETS_PREFIX}i18n/`
 /** Languages written right to left, for runtimes without `Intl.Locale#getTextInfo`. */

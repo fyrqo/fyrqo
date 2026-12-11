@@ -7,12 +7,9 @@
  */
 import type { ClientFrame, Issue, Problem } from '#spec'
 
-export { CHANNEL_TOKEN_HEADER } from '#config/defaults'
+export { CHANNEL_PREFIX, CHANNEL_TOKEN_HEADER } from '#config/defaults'
 
 export type { ClientFrame, Problem, ServerFrame } from '#spec'
-
-/** Channels are served under this prefix: `/_fyrqo/ch/<name>`. */
-export const CHANNEL_PREFIX = '/_fyrqo/ch/'
 
 export const TITLES: Record<number, string> = {
   400: 'Bad Request',

@@ -72,7 +72,6 @@ pub const HEALTH_PATH: &str = "/_fyrqo/health";
 pub const HSTS_INCLUDE_SUBDOMAINS: bool = true;
 pub const HSTS_MAX_AGE: u64 = 63_072_000;
 pub const HSTS_PRELOAD: bool = false;
-pub const I18N_CACHE_DIR: &str = ".fyrqo/i18n";
 pub const I18N_CHUNK_PREFIX: &str = "/_fyrqo/i18n/";
 pub const I18N_COOKIE: &str = "fyrqo-locale";
 pub const I18N_COOKIE_MAX_AGE: u64 = 31_536_000;

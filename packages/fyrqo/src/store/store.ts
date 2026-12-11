@@ -1,3 +1,4 @@
+import { STORE_DEBOUNCE, STORE_VERSION } from '#config/defaults'
 import { batch, createRoot, currentScope, effect, type ReadonlySignal, Signal, signal } from '#core'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 
@@ -191,7 +192,7 @@ function setupPersistence(
   const key = opts.key ?? `fyrqo:${id}`
   const on = (): boolean =>
     typeof opts.enabled === 'function' ? opts.enabled() : opts.enabled !== false
-  const version = opts.version ?? 1
+  const version = opts.version ?? STORE_VERSION
   const persisted = fields.filter(
     ([k]) => (!opts.pick || opts.pick.includes(k as never)) && !opts.omit?.includes(k as never),
   )
@@ -242,7 +243,7 @@ function setupPersistence(
         if (!ok) return run(() => driver.remove(key))
         run(() => driver.set(key, { v: version, d: data } satisfies Envelope))
         channel?.postMessage(data)
-      }, opts.debounce ?? 0)
+      }, opts.debounce ?? STORE_DEBOUNCE)
     })
     // Other tabs (BroadcastChannel: every browser since 2022).
     if (opts.sync !== false && typeof BroadcastChannel !== 'undefined') {
