@@ -1,0 +1,121 @@
+/**
+ * How an app changes each default that is not a config option (RFC 0020). Every export of
+ * `packages/fyrqo/src/config/defaults.ts` is one of:
+ *
+ * - a config option: `schema.ts` reads it as `d.NAME`, and it needs no entry here;
+ * - `option`: set where it is used, through an adapter's or a function's own option, or a file the app owns;
+ * - `fixed`: fixed by design, with the reason (a platform's rule, or a detail the browser and server must agree on);
+ * - `planned`: should be changeable and is not yet. This list only gets shorter.
+ *
+ * `scripts/defaults.test.ts` fails on a default with none of these, and `docs/guide/config.md` lists the fixed
+ * ones, so nothing is forced on an app without saying so.
+ */
+export type DefaultClass =
+  | { kind: 'option'; where: string }
+  | { kind: 'fixed'; why: string }
+  | { kind: 'planned'; as: string }
+
+const option = (where: string): DefaultClass => ({ kind: 'option', where })
+const fixed = (why: string): DefaultClass => ({ kind: 'fixed', why })
+const planned = (as: string): DefaultClass => ({ kind: 'planned', as })
+
+const ENV_NAME =
+  'The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same.'
+const PLATFORM_ICONS = 'The sizes the platform asks for.'
+const CHANNEL_PROTOCOL =
+  "Part of the protocol between Fyrqo's realtime client and server, which ship together."
+
+export const CLASSES: Record<string, DefaultClass> = {
+  // Set where they are used
+  RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
+  CLOUDFLARE_TARGET: option('`cloudflare({ target })`'),
+  CLOUDFLARE_DIR: option('`cloudflare({ dir })`'),
+  CLOUDFLARE_RUN_WORKER_FIRST: option('`cloudflare({ runWorkerFirst })`'),
+  CLOUDFLARE_REALTIME: option('`cloudflare({ realtime })`'),
+  CLOUDFLARE_DEV_PERSIST: option('`cloudflare({ dev: { persist } })`'),
+  CLOUDFLARE_COMPATIBILITY_DATE: option(
+    '`compatibility_date` in your Wrangler config (a newer date is kept)',
+  ),
+  CLOUDFLARE_ASSETS_BINDING: option('`assets.binding` in your Wrangler config'),
+  CLOUDFLARE_HTML_HANDLING: option('`assets.html_handling` in your Wrangler config'),
+  CACHE_PAGE: option('`export const cache` in a page, or `headers` in the config'),
+  REDIRECT_STATUS: option('`redirect(url, status)`'),
+  FRAME_OPTIONS: option('`security.frameOptions` (the value `true` stands for)'),
+  CROSS_ORIGIN_OPENER_POLICY: option(
+    '`security.crossOriginOpenerPolicy` (the value `true` stands for)',
+  ),
+  PERMISSIONS_POLICY: option('`security.permissionsPolicy` (the value `true` stands for)'),
+  CSP_DIRECTIVES: option('`security.csp` (the policy `true` stands for)'),
+  STORE_VERSION: option('`persist.version` in `defineStore`'),
+  STORE_DEBOUNCE: option('`persist.debounce` in `defineStore`'),
+
+  // Fixed by design
+  ENV_MODE: fixed(ENV_NAME),
+  ENV_RUNTIME: fixed(ENV_NAME),
+  ENV_STAGE: fixed(ENV_NAME),
+  ENV_PORT: fixed('The variable hosts set for the port to listen on.'),
+  ENV_HOST: fixed('The variable hosts set for the address to listen on.'),
+  JS_EXTENSIONS: fixed('Fyrqo compiles TypeScript only, so that every app is typed.'),
+  RUST_WORKER_CRATE: fixed('The version of workers-rs the generated Worker code is written for.'),
+  RUST_WORKER_FEATURES: fixed('The workers-rs features the generated Worker code uses.'),
+  CLOUDFLARE_CONFIG_FILES: fixed(
+    "Wrangler's own file names, in the order Wrangler looks for them.",
+  ),
+  CLOUDFLARE_COMPATIBILITY_FLAGS: fixed(
+    'The output needs `nodejs_compat` (streaming islands). Your own flags are kept beside it.',
+  ),
+  CLOUDFLARE_NOT_FOUND_HANDLING: fixed(
+    'A missing file must reach the Worker, which renders your `+404` page.',
+  ),
+  CLOUDFLARE_ROUTE_RULES_MAX: fixed("Cloudflare's own limit on route rules."),
+  CLOUDFLARE_CHANNELS_CLASS: fixed(
+    'Renaming a Durable Object class needs a migration, so the name is stable.',
+  ),
+  CLOUDFLARE_CHANNELS_BINDING: fixed('The binding of the Durable Object class above.'),
+  CHANNEL_PREFIX: fixed(CHANNEL_PROTOCOL),
+  CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
+  CHANNEL_TOKEN_BYTES: fixed(
+    '256 bits of randomness for a session token: a security floor, not a preference.',
+  ),
+  FAVICON_SIZES: fixed(PLATFORM_ICONS),
+  APPLE_TOUCH_ICON_SIZE: fixed(PLATFORM_ICONS),
+  PWA_ICON_SIZES: fixed(PLATFORM_ICONS),
+  TAURI_ICON_SIZES: fixed(PLATFORM_ICONS),
+  TAURI_ICO_SIZES: fixed(PLATFORM_ICONS),
+  TAURI_ICNS_SIZES: fixed(PLATFORM_ICONS),
+  ICON_MIN_SOURCE: fixed(
+    'The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred.',
+  ),
+  I18N_PO_WIDTH: fixed(
+    "The width gettext's own tools wrap at, so catalogs don't change when they rewrite them.",
+  ),
+  I18N_RTL: fixed(
+    'A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`.',
+  ),
+
+  // Should be changeable, and are not yet (RFC 0020, step 2)
+  TYPES_DIR: planned('`workDir` (the `.fyrqo` folder)'),
+  IMAGE_CACHE_DIR: planned('`workDir`'),
+  WORKER_ENTRY: planned('`cloudflare({ worker })`'),
+  CLOUDFLARE_WORKER_MAX_GZIP: planned('`cloudflare({ maxGzip })` (paid plans allow more)'),
+  ISR_KV_PREFIX: planned('`app.isr.cache.prefix`'),
+  ISR_MAX_HOSTS: planned('`app.isr.maxHosts`'),
+  ISLAND_VISIBLE_MARGIN: planned('`app.islands.visibleMargin`'),
+  ISLAND_IDLE_TIMEOUT: planned('`app.islands.idleTimeout`'),
+  ISLAND_IDLE_FALLBACK: planned('`app.islands.idleFallback`'),
+  REALTIME_MAX_QUEUED_BYTES: planned('`realtime.maxQueuedBytes`'),
+  ICONS_PREFIX: planned('`icon.prefix`'),
+  IMAGE_PREFIX: planned('`image.prefix`'),
+  IMAGE_MAX_PIXELS: planned('`image.maxPixels`'),
+  SERVICE_WORKER_CACHE: planned('`pwa.cachePrefix` (two apps on one origin)'),
+  OG_DIR: planned('`og.dir`'),
+  I18N_FUZZY_MATCH: planned('`i18n.fuzzyMatch`'),
+  I18N_CHUNK_PREFIX: planned('`i18n.chunkPrefix`'),
+  I18N_CRAWLERS: planned('`i18n.crawlers`'),
+  I18N_UNLOCALIZED: planned(
+    '`i18n.unlocalized`, and endpoint folders found by the build (RFC 0019)',
+  ),
+  I18N_REDIRECT_STATUS: planned('`i18n.redirectStatus`'),
+  PREFERENCES_STORAGE_KEY: planned('`preferences.storageKey` (two apps on one origin)'),
+  PREFERENCES_GUARD_TIMEOUT: planned('`preferences.guardTimeout`'),
+}
