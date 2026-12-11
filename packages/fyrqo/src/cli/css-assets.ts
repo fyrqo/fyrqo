@@ -47,6 +47,8 @@ export function extractDataUrls(
 export function latinFonts(css: string, max: number = FONT_PRELOADS): string[] {
   const out: string[] = []
   for (const face of css.match(/@font-face\s*\{[^}]*\}/g) ?? []) {
+    // Before adding one: `0` preloads none.
+    if (out.length >= max) break
     // Minifiers may rewrite `U+0000-00FF` as `U+??`.
     if (
       /font-style:\s*italic/.test(face) ||
@@ -55,7 +57,6 @@ export function latinFonts(css: string, max: number = FONT_PRELOADS): string[] {
       continue
     const url = /url\(\s*["']?([^"')]+\.woff2)["']?\s*\)/.exec(face)?.[1]
     if (url && !out.includes(url)) out.push(url)
-    if (out.length === max) break
   }
   return out
 }

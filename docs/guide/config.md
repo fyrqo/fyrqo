@@ -65,6 +65,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.lang` | `string` | `"en"` | `<html lang>`. |
 | `app.prerender` | `"conservative" \| "moderate" \| "eager" \| false` | `"moderate"` | Speculation Rules eagerness, or `false`. |
 | `app.viewTransitions` | `boolean` | `true` | Cross-document View Transitions. |
+| `app.viewport` | `string \| false` | `"width=device-width, initial-scale=1"` | `content` of the `<meta name="viewport">` of every page, or `false` for no tag. |
+| `app.etag` | `boolean` | `true` | A weak `ETag` on pages and `json()` responses, with a 304 when the request has it. `false`: neither, and no hash of the body is taken. |
 | `app.head` | `string` | — | Extra HTML appended to every `<head>`. |
 | `app.navigation` | `"document" \| "client" \| object` | `"document"` | `document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state. |
 | `app.navigation.mode` | `"client"` | — | The object form is client navigation: its other keys tune it. |
@@ -80,6 +82,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.islands.visibleMargin` | `string` | `"200px"` | How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`, `0px` for only once it shows). |
 | `app.islands.idleTimeout` | `number` | `2000` | Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle. |
 | `app.islands.idleFallback` | `number` | `200` | Milliseconds before such an island starts in a browser without `requestIdleCallback`. |
+| `app.islands.preload` | `boolean` | `true` | A `modulepreload` in `<head>` for each `client:load` island. |
 | `app.isr` | `object` | — | Incremental static regeneration. |
 | `app.isr.maxEntries` | `number` | `500` | Pages kept by the default in-memory cache. |
 | `app.isr.serveStale` | `boolean` | `true` | Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render. |
@@ -99,6 +102,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.static.htmlExtension` | `boolean` | `true` | Serve `/about` from `about.html`. |
 | `server.static.index` | `string \| false` | `"index.html"` | File for `/`. |
 | `server.static.ranges` | `boolean` | `true` | Answer `Range` requests. |
+| `server.static.etag` | `boolean` | `true` | An `ETag` from the size and date of each file, with a 304 when the request has it. |
+| `server.static.lastModified` | `boolean` | `true` | `Last-Modified` on each file, with a 304 for `If-Modified-Since`. |
 | `server.static.dotfiles` | `boolean` | `false` | Serve dotfiles. |
 | `server.static.types` | `object of string` | — | Media types by extension. |
 | `server.compression` | `false \| object` | — | Compression of text responses. |
@@ -319,6 +324,32 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
 
 <!-- options:end -->
+
+## On by default
+
+Fyrqo does these without being asked. Each has a switch, and a test builds an app with all of them off and checks
+that none is left.
+
+| What Fyrqo does | Turn it off with |
+| --- | --- |
+| A responsive `<meta name="viewport">` on every page | `app.viewport: false` (or a string for other content) |
+| Cross-document view transitions (`@view-transition`) | `app.viewTransitions: false` |
+| Speculation Rules, so links are fetched ahead | `app.prerender: false` |
+| A `modulepreload` for each `client:load` island | `app.islands.preload: false` |
+| A preload for the stylesheet's basic-Latin fonts | `fontPreloads: 0` |
+| `fetchpriority="high"` on the first large image of a page | `images.priority: false` |
+| A weak `ETag`, and a 304 when it matches, on pages and `json()` answers | `app.etag: false` |
+| An `ETag`, and a 304, on static files | `server.static.etag: false` |
+| `Last-Modified`, and a 304, on static files | `server.static.lastModified: false` |
+| `Range` requests on static files | `server.static.ranges: false` |
+| Compression of text responses (`br`, `gzip`) | `server.compression: false` |
+| `X-Content-Type-Options: nosniff` | `security.contentTypeOptions: false` |
+| `Referrer-Policy: strict-origin-when-cross-origin` | `security.referrerPolicy: false` |
+| Route types written to the work folder | `routes.types: false` |
+
+`server.*` options are read by Fyrqo's own servers (`fyrqo/serve` and the Rust server); on a host that serves the
+files itself (Cloudflare, Vercel, Netlify, a static host) that host decides. The built-in page for an error without
+an [error page](/docs/error-handling) of yours is fixed: add one to replace it.
 
 ## Defaults that are not options
 

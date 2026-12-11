@@ -45,6 +45,8 @@ describe('latinFonts', () => {
     ].join('')
     expect(latinFonts(css)).toEqual(['/_fyrqo/a.woff2', '/_fyrqo/b.woff2', '/_fyrqo/c.woff2'])
     expect(latinFonts(css, 1)).toEqual(['/_fyrqo/a.woff2'])
+    // `fontPreloads: 0` turns preloading off (it used to preload every font).
+    expect(latinFonts(css, 0)).toEqual([])
     expect(latinFonts('body{color:red}')).toEqual([])
   })
 })

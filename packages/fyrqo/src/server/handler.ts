@@ -4,7 +4,9 @@ import {
   CHANNEL_PREFIX,
   CLOUDFLARE_CHANNELS_BINDING,
   ENV_MODE,
+  ETAG,
   INVALID_SEARCH,
+  ISLAND_PRELOAD,
   ISR_MAX_ENTRIES,
   ISR_SERVE_STALE,
   ISR_STALE_WHILE_REVALIDATE,
@@ -16,6 +18,7 @@ import {
   REDIRECT_STATUS,
   RENDER_TIMEOUT,
   SPECULATION_EAGERNESS,
+  VIEWPORT,
 } from '#config/defaults'
 import {
   applyHeaderRules,
@@ -330,8 +333,9 @@ function documentStart(
 ): string {
   const o = app.options ?? {}
   const nav = clientNavigation(o)
-  let h =
-    '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+  const viewport = o.viewport ?? VIEWPORT
+  let h = '<meta charset="utf-8">'
+  if (viewport !== false) h += tag('meta', { name: 'viewport', content: viewport })
   if (extras) h += extras.scripts
   h += `<title>${escapeHtml(head.title ?? '')}</title>`
   if (head.description) h += tag('meta', { name: 'description', content: head.description })
@@ -350,7 +354,7 @@ function documentStart(
   if (css && 'href' in css) h += tag('link', { rel: 'stylesheet', href: css.href })
   const preload = new Set<string>()
   for (const i of islands) {
-    if (i.strategy !== 'load') continue
+    if (i.strategy !== 'load' || !(o.islands?.preload ?? ISLAND_PRELOAD)) continue
     preload.add(i.url)
     // The island's catalog chunk loads with it (`fyrqo/i18n`).
     if (i.catalog) preload.add(i.catalog)
@@ -429,12 +433,13 @@ function withHeaderRules(
   }
 }
 
-/** ETag + 304 for pages, and no body for HEAD, whatever the runtime does with it. */
-function finish(request: Request, response: Response): Response {
+/** ETag + 304 for pages (unless `app.etag` is off), and no body for HEAD, whatever the runtime does with it. */
+function finish(request: Request, response: Response, tagged: boolean): Response {
   const method = request.method
   if (method !== 'GET' && method !== 'HEAD') return response
   const body = bodies.get(response)
   if (
+    tagged &&
     body !== undefined &&
     response.status === 200 &&
     !response.headers.has('etag') &&
@@ -1167,7 +1172,7 @@ export function createHandler(app: App): Handler {
   return async (request, platform) => {
     try {
       if (cors && isPreflight(request)) return preflight(request, cors)
-      let response = finish(request, await handle(request, platform))
+      let response = finish(request, await handle(request, platform), app.options?.etag ?? ETAG)
       if (headerRules.length > 0) response = withHeaderRules(request, response, headerRules)
       return cors ? withCors(request, response, cors) : response
     } catch (e) {

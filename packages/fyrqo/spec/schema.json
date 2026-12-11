@@ -25,6 +25,21 @@
           "type": "boolean",
           "description": "Cross-document View Transitions. Default `true`."
         },
+        "viewport": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "`content` of the `<meta name=\"viewport\">` of every page, or `false` for no tag. Default `width=device-width, initial-scale=1`."
+        },
+        "etag": {
+          "type": "boolean",
+          "description": "A weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `true`."
+        },
         "head": {
           "type": "string",
           "description": "Extra HTML appended to `<head>` on every page (favicon, theme color...)."
@@ -772,6 +787,10 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Milliseconds before an idle island starts in a browser without `requestIdleCallback`. Read by the build."
+        },
+        "preload": {
+          "type": "boolean",
+          "description": "A `modulepreload` in `<head>` for each `client:load` island. Default `true`."
         }
       },
       "description": "Islands: the size of props that gets a warning in dev."
@@ -1319,6 +1338,14 @@
         "ranges": {
           "type": "boolean",
           "description": "Answer `Range` requests with 206 partial content. Default `true`."
+        },
+        "etag": {
+          "type": "boolean",
+          "description": "An `ETag` from the size and date of each file, and a 304 when the request has it. Default `true`."
+        },
+        "lastModified": {
+          "type": "boolean",
+          "description": "`Last-Modified` on each file, and a 304 for `If-Modified-Since`. Default `true`."
         },
         "dotfiles": {
           "type": "boolean",

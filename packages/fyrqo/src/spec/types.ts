@@ -8,6 +8,10 @@ export interface AppOptions {
   prerender?: Prerender | false
   /** Cross-document View Transitions. Default `true`. */
   viewTransitions?: boolean
+  /** `content` of the `<meta name="viewport">` of every page, or `false` for no tag. Default `width=device-width, initial-scale=1`. */
+  viewport?: string | false
+  /** A weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `true`. */
+  etag?: boolean
   /** Extra HTML appended to `<head>` on every page (favicon, theme color...). */
   head?: string
   /** `document` (default): every navigation is a normal page load, made instant by prerendering. `client`: links and forms update the page in place, with navigation state for loading UI. */
@@ -287,6 +291,8 @@ export interface IslandOptions {
   idleTimeout?: number
   /** Milliseconds before an idle island starts in a browser without `requestIdleCallback`. Read by the build. */
   idleFallback?: number
+  /** A `modulepreload` in `<head>` for each `client:load` island. Default `true`. */
+  preload?: boolean
 }
 
 /** Incremental static regeneration settings. */
@@ -495,6 +501,10 @@ export interface StaticOptions {
   index?: string | false
   /** Answer `Range` requests with 206 partial content. Default `true`. */
   ranges?: boolean
+  /** An `ETag` from the size and date of each file, and a 304 when the request has it. Default `true`. */
+  etag?: boolean
+  /** `Last-Modified` on each file, and a 304 for `If-Modified-Since`. Default `true`. */
+  lastModified?: boolean
   /** Serve files whose name starts with a dot. Default `false`. */
   dotfiles?: boolean
   /** Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`. */

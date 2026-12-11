@@ -118,6 +118,10 @@ const IslandOptions = s
       .describe(
         'Milliseconds before an idle island starts in a browser without `requestIdleCallback`. Read by the build.',
       ),
+    preload: s
+      .boolean()
+      .optional()
+      .describe('A `modulepreload` in `<head>` for each `client:load` island. Default `true`.'),
   })
   .named('IslandOptions')
   .describe('Islands: the size of props that gets a warning in dev.')
@@ -402,6 +406,18 @@ const AppOptions = s
       .boolean()
       .optional()
       .describe('Cross-document View Transitions. Default `true`.'),
+    viewport: s
+      .union([s.string(), s.literal(false)])
+      .optional()
+      .describe(
+        '`content` of the `<meta name="viewport">` of every page, or `false` for no tag. Default `width=device-width, initial-scale=1`.',
+      ),
+    etag: s
+      .boolean()
+      .optional()
+      .describe(
+        'A weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `true`.',
+      ),
     head: s
       .string()
       .optional()
@@ -542,6 +558,16 @@ const StaticOptions = s
       .boolean()
       .optional()
       .describe('Answer `Range` requests with 206 partial content. Default `true`.'),
+    etag: s
+      .boolean()
+      .optional()
+      .describe(
+        'An `ETag` from the size and date of each file, and a 304 when the request has it. Default `true`.',
+      ),
+    lastModified: s
+      .boolean()
+      .optional()
+      .describe('`Last-Modified` on each file, and a 304 for `If-Modified-Since`. Default `true`.'),
     dotfiles: s
       .boolean()
       .optional()

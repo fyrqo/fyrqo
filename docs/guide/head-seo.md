@@ -96,4 +96,7 @@ Pages rendered per request (not prerendered) get no generated image; set `og:ima
 - `<link rel="preload">` for your main fonts' Latin subsets (no layout shift from late font swaps)
 - `modulepreload` for `client:load` islands
 - With [`i18n`](/docs/i18n): `<html lang dir>` for the page's locale, `hreflang` alternates for every locale and `x-default`, a canonical link (unless you set one), `og:locale`, and a translated title, description and meta content. Set `i18n.site` for absolute links and a `sitemap.xml` with every page's alternates
-- Security headers: `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`
+- Security headers: `X-Content-Type-Options` and `Referrer-Policy` (more with [`security`](/docs/security))
+
+None of it is forced: each has a switch, listed under [On by default](/docs/config#on-by-default). The viewport tag takes
+other content with `app.viewport: 'width=device-width, initial-scale=1, viewport-fit=cover'`.

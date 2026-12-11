@@ -99,6 +99,59 @@ fn pages_render_inside_layouts_with_head_and_security_headers() {
     assert!(h["etag"].to_str().unwrap().starts_with("W/\""));
 }
 
+/// RFC 0020: what a page gets without being asked has a switch (`app.viewport`, `app.etag`, `app.islands.preload`).
+#[test]
+fn the_viewport_tag_the_etag_and_island_preloads_can_be_turned_off() {
+    use fyrqo::spec::Toggle;
+    let with = |options: AppOptions| {
+        let manifest: fyrqo::spec::ClientManifest =
+            serde_json::from_value(serde_json::json!({ "islands": { "/like.tsx": "/_fyrqo/like.js" }, "loader": "" }))
+                .unwrap();
+        let mut r = Route::new("/");
+        r.page = Some(PageModule::new(Arc::new(|r: fyrqo::Render, _props: Value| {
+            Box::pin(async move {
+                let props = Value::object([("client:load", Value::from(true))]);
+                r.island("/like.tsx", "Like", props, |_r| async { Ok(Value::html("<button>1</button>")) }, None).await
+            })
+        })));
+        let a = App::builder().options(options).manifest(manifest).route(r).build().unwrap();
+        send(&a, req("GET", "/", &[HTML, ("if-none-match", "*")], ""))
+    };
+    const VIEWPORT: &str =
+        "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+    const PRELOAD: &str = "<link rel=\"modulepreload\" href=\"/_fyrqo/like.js\">";
+
+    // By default: all three, and the 304 that an ETag brings.
+    let (status, h, _) = with(AppOptions::default());
+    assert_eq!(status, 304);
+    assert!(h.contains_key("etag"));
+    let (_, _, body) = with(AppOptions { etag: Some(false), ..AppOptions::default() });
+    assert!(body.contains(VIEWPORT), "{body}");
+    assert!(body.contains(PRELOAD), "{body}");
+
+    // Off: none of them, and the request's validator is not answered.
+    let islands: fyrqo::spec::IslandOptions = serde_json::from_value(serde_json::json!({ "preload": false })).unwrap();
+    let (status, h, body) = with(AppOptions {
+        viewport: Some(Toggle::Off),
+        etag: Some(false),
+        islands: Some(islands),
+        ..AppOptions::default()
+    });
+    assert_eq!(status, 200);
+    assert!(!h.contains_key("etag"));
+    assert!(!body.contains("viewport"), "{body}");
+    assert!(!body.contains("modulepreload"), "{body}");
+    assert!(body.contains("data-s=\"load\""), "{body}");
+
+    // Other content for the tag.
+    let (_, _, body) = with(AppOptions {
+        viewport: Some(Toggle::On("width=1024".into())),
+        etag: Some(false),
+        ..AppOptions::default()
+    });
+    assert!(body.contains("<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=1024\">"), "{body}");
+}
+
 #[test]
 fn etag_304_head_and_trailing_slash() {
     let a = app(AppOptions::default());

@@ -148,11 +148,19 @@ export const ASSETS_PREFIX = '/_fyrqo/'
 export const CACHE_IMMUTABLE = 'public, max-age=31536000, immutable'
 export const CACHE_REVALIDATE = 'public, max-age=0, must-revalidate'
 export const CACHE_PAGE = 'no-cache'
+/** Static files get an `ETag` from their size and date (`server.static.etag`). */
+export const STATIC_ETAG = true
+/** Static files get `Last-Modified` (`server.static.lastModified`). */
+export const STATIC_LAST_MODIFIED = true
 
 // Documents
 export const LANG = 'en'
 export const SPECULATION_EAGERNESS = 'moderate' as const
 export const VIEW_TRANSITIONS = true
+/** `content` of the `<meta name="viewport">` of every page (`app.viewport`; `false` leaves the tag out). */
+export const VIEWPORT = 'width=device-width, initial-scale=1'
+/** Pages and `json()` responses get a weak `ETag`, and a 304 when it matches (`app.etag`). */
+export const ETAG = true
 
 // Rendering
 /** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */
@@ -169,6 +177,8 @@ export const ISLAND_VISIBLE_MARGIN = '200px'
 export const ISLAND_IDLE_TIMEOUT = 2000
 /** Milliseconds before an idle island hydrates in browsers without `requestIdleCallback`. */
 export const ISLAND_IDLE_FALLBACK = 200
+/** `client:load` islands get a `modulepreload` in `<head>` (`app.islands.preload`). */
+export const ISLAND_PRELOAD = true
 
 // ISR
 export const ISR_MAX_ENTRIES = 500

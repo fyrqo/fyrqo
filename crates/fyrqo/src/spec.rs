@@ -56,6 +56,12 @@ pub struct AppOptions {
     /// Cross-document View Transitions. Default `true`.
     #[serde(rename = "viewTransitions", default, skip_serializing_if = "Option::is_none")]
     pub view_transitions: Option<bool>,
+    /// `content` of the `<meta name="viewport">` of every page, or `false` for no tag. Default `width=device-width, initial-scale=1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<Toggle<String>>,
+    /// A weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<bool>,
     /// Extra HTML appended to `<head>` on every page (favicon, theme color...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
@@ -518,6 +524,9 @@ pub struct IslandOptions {
     /// Milliseconds before an idle island starts in a browser without `requestIdleCallback`. Read by the build.
     #[serde(rename = "idleFallback", default, skip_serializing_if = "Option::is_none")]
     pub idle_fallback: Option<u64>,
+    /// A `modulepreload` in `<head>` for each `client:load` island. Default `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preload: Option<bool>,
 }
 
 /// Incremental static regeneration settings.
