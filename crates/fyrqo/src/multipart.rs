@@ -1,6 +1,21 @@
-//! `multipart/form-data` text fields (RFC 7578), as `request.formData()` gives them in TS: name
-//! and value of every part without a `filename`. File parts are skipped, as a `route()` body
-//! keeps only the string fields of a form.
+//! `multipart/form-data` bodies (RFC 7578), as `request.formData()` reads them in TS: every part
+//! with its name; a part with a `filename` is a file. A part's content is a slice of the body, never
+//! a copy, so a form holds no more than the body the server's limit let in.
+
+use bytes::Bytes;
+use std::ops::Range;
+
+/// One part of a multipart body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub name: String,
+    /// The `filename` of a file part (it may be empty); `None` for a text field.
+    pub filename: Option<String>,
+    /// The part's own `Content-Type` header, as sent.
+    pub content_type: Option<String>,
+    /// The part's bytes: a slice of the body.
+    pub content: Bytes,
+}
 
 /// The `boundary` parameter of a `multipart/form-data` content type, unquoted.
 pub fn boundary(content_type: &str) -> Option<String> {
@@ -38,12 +53,20 @@ fn param(disposition: &str, key: &str) -> Option<String> {
     })
 }
 
-/// The text fields of a multipart body, in order; `None` if it is not one (no opening boundary).
-pub fn text_fields(body: &[u8], boundary: &str) -> Option<Vec<(String, String)>> {
+/// A header of a part, by name.
+fn header(head: &str, name: &str) -> Option<String> {
+    head.split("\r\n")
+        .find_map(|line| line.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)))
+        .map(|(_, v)| v.trim().to_string())
+}
+
+/// The named parts of a multipart body, in order, each with where its content is in `body`; `None`
+/// if it is not one (no opening boundary, or no closing one).
+fn walk(body: &[u8], boundary: &str) -> Option<Vec<(Part, Range<usize>)>> {
     let delimiter = format!("--{boundary}");
     let delimiter = delimiter.as_bytes();
     let mut at = find(body, delimiter, 0)? + delimiter.len();
-    let mut fields = Vec::new();
+    let mut parts = Vec::new();
     loop {
         // `--` after a delimiter closes the body.
         if body.get(at..at + 2) == Some(b"--") {
@@ -54,43 +77,93 @@ pub fn text_fields(body: &[u8], boundary: &str) -> Option<Vec<(String, String)>>
         let next = find(body, delimiter, head_end + 4)?;
         // The part's content ends with the CRLF before the next delimiter.
         let content_end = next.checked_sub(2).filter(|&e| e >= head_end + 4 && body.get(e..next) == Some(b"\r\n"));
-        let content = &body[head_end + 4..content_end.unwrap_or(next)];
+        let content = head_end + 4..content_end.unwrap_or(next);
         let head = String::from_utf8_lossy(&body[start..head_end]);
-        let disposition = head
-            .split("\r\n")
-            .find_map(|line| line.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case("content-disposition")))
-            .map(|(_, v)| v.trim().to_string());
-        if let Some(d) = disposition
-            && let Some(name) = param(&d, "name")
-            && param(&d, "filename").is_none()
+        if let Some(disposition) = header(&head, "content-disposition")
+            && let Some(name) = param(&disposition, "name")
         {
-            fields.push((name, String::from_utf8_lossy(content).into_owned()));
+            let part = Part {
+                name,
+                filename: param(&disposition, "filename"),
+                content_type: header(&head, "content-type"),
+                content: Bytes::new(),
+            };
+            parts.push((part, content));
         }
         at = next + delimiter.len();
     }
-    Some(fields)
+    Some(parts)
+}
+
+/// Every named part of a multipart body, in order, text fields and files; `None` if it is not one.
+/// The contents are slices of `body`: nothing is copied.
+pub fn parts(body: &Bytes, boundary: &str) -> Option<Vec<Part>> {
+    let found = walk(body, boundary)?;
+    Some(found.into_iter().map(|(part, content)| Part { content: body.slice(content), ..part }).collect())
+}
+
+/// The text fields of a multipart body, in order, without its files (a `route()` body keeps only the
+/// string fields of a form, in TS too); `None` if it is not one.
+pub fn text_fields(body: &[u8], boundary: &str) -> Option<Vec<(String, String)>> {
+    let found = walk(body, boundary)?;
+    Some(
+        found
+            .into_iter()
+            .filter(|(part, _)| part.filename.is_none())
+            .map(|(part, content)| (part.name, String::from_utf8_lossy(&body[content]).into_owned()))
+            .collect(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const BODY: &str = "------x1\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHello\r\nworld\r\n\
+                        ------x1\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"a.png\"\r\n\
+                        Content-Type: image/png\r\n\r\n\u{1}PNG\r\n\
+                        ------x1\r\ncontent-disposition: form-data; name=\"n\"\r\n\r\n42\r\n------x1--\r\n";
+
     #[test]
     fn text_fields_without_files() {
         let ty = "multipart/form-data; boundary=\"----x1\"";
         let b = boundary(ty).unwrap();
         assert_eq!(b, "----x1");
-        let body = "------x1\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHello\r\nworld\r\n\
-                    ------x1\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"a.png\"\r\n\
-                    Content-Type: image/png\r\n\r\n\u{1}PNG\r\n\
-                    ------x1\r\ncontent-disposition: form-data; name=\"n\"\r\n\r\n42\r\n------x1--\r\n";
         assert_eq!(
-            text_fields(body.as_bytes(), &b),
+            text_fields(BODY.as_bytes(), &b),
             Some(vec![("title".into(), "Hello\r\nworld".into()), ("n".into(), "42".into())])
         );
         assert_eq!(boundary("application/x-www-form-urlencoded"), None);
         assert_eq!(text_fields(b"no boundary here", &b), None);
         // Truncated: no closing delimiter is not a panic.
         assert_eq!(text_fields(b"------x1\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nx", &b), None);
+    }
+
+    #[test]
+    fn parts_keep_files() {
+        let body = Bytes::from(BODY);
+        let found = parts(&body, "----x1").unwrap();
+        let summary: Vec<_> = found
+            .iter()
+            .map(|p| (p.name.as_str(), p.filename.as_deref(), p.content_type.as_deref(), &p.content[..]))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("title", None, None, &b"Hello\r\nworld"[..]),
+                ("avatar", Some("a.png"), Some("image/png"), &b"\x01PNG"[..]),
+                ("n", None, None, &b"42"[..]),
+            ]
+        );
+        // A file's bytes are the body's own: a slice, not a copy.
+        let file = &found[1].content;
+        assert!(body.as_ptr() <= file.as_ptr() && file.as_ptr() < body.as_ptr().wrapping_add(body.len()));
+        // A file input left empty is a part with an empty file name and no content: still a file.
+        let empty =
+            Bytes::from("--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\"\r\n\r\n\r\n--b--\r\n");
+        let found = parts(&empty, "b").unwrap();
+        assert_eq!((found[0].filename.as_deref(), found[0].content.len()), (Some(""), 0));
+        assert_eq!(parts(&Bytes::from("no boundary here"), "b"), None);
+        assert_eq!(parts(&Bytes::from("--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nx"), "b"), None);
     }
 }

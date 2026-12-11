@@ -29,6 +29,21 @@ pub enum Value {
     Html(Arc<str>),
     /// A value still loading (`defer()` in a loader): `<Await>` renders it when it arrives.
     Promise(Promise),
+    /// An uploaded file: what `form.get(name)` gives for a file part of `await ctx.request.formData()`.
+    File(Arc<File>),
+}
+
+/// A `File` of a posted form: its name, type and size, and its text (`await file.text()`).
+#[derive(Debug)]
+pub struct File {
+    /// The file's name, as the browser sent it.
+    pub name: String,
+    /// `file.type`: the part's `Content-Type` in lower case, `text/plain` when it has none.
+    pub content_type: String,
+    /// `file.lastModified`: when the form was read (an upload carries no date of its own).
+    pub last_modified: f64,
+    /// The file's bytes: a slice of the request body, which the server's body limit bounds.
+    pub bytes: bytes::Bytes,
 }
 
 /// A shared, awaitable value: `defer(async { ... })` in a loader.
@@ -88,7 +103,9 @@ impl Value {
     pub fn type_of(&self) -> &'static str {
         match self {
             Value::Undefined => "undefined",
-            Value::Null | Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => "object",
+            Value::Null | Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
+                "object"
+            }
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
@@ -114,7 +131,7 @@ impl Value {
             Value::Bool(b) => f64::from(u8::from(*b)),
             Value::Number(n) => *n,
             Value::String(s) => string_to_number(s),
-            Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => {
+            Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
                 string_to_number(&self.to_js_string())
             }
         }
@@ -135,6 +152,7 @@ impl Value {
                 .join(","),
             Value::Object(_) => "[object Object]".into(),
             Value::Promise(_) => "[object Promise]".into(),
+            Value::File(_) => "[object File]".into(),
         }
     }
 
@@ -160,6 +178,13 @@ impl Value {
                         .unwrap_or_default()
                 }
             }
+            Value::File(f) => match key {
+                "name" => Value::str(f.name.as_str()),
+                "type" => Value::str(f.content_type.as_str()),
+                "size" => Value::from(f.bytes.len()),
+                "lastModified" => Value::Number(f.last_modified),
+                _ => Value::Undefined,
+            },
             _ => Value::Undefined,
         }
     }
@@ -232,7 +257,8 @@ impl Value {
                     .map(|(k, v)| (k.clone(), v.to_json_value()))
                     .collect(),
             ),
-            Value::Promise(_) => serde_json::Value::Object(serde_json::Map::new()),
+            // A File has no enumerable property of its own: `{}`, as `JSON.stringify(file)` gives.
+            Value::Promise(_) | Value::File(_) => serde_json::Value::Object(serde_json::Map::new()),
         }
     }
 }
@@ -408,7 +434,7 @@ fn write_json(out: &mut String, v: &Value) {
             }
             out.push(']');
         }
-        Value::Promise(_) => out.push_str("{}"),
+        Value::Promise(_) | Value::File(_) => out.push_str("{}"),
         Value::Object(o) => {
             out.push('{');
             let mut first = true;
@@ -443,7 +469,9 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
 
 fn primitive(v: &Value) -> Value {
     match v {
-        Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => Value::str(v.to_js_string()),
+        Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
+            Value::str(v.to_js_string())
+        }
         other => other.clone(),
     }
 }
@@ -488,6 +516,7 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::String(x), Value::String(y)) | (Value::Html(x), Value::Html(y)) => x == y,
         (Value::Array(x), Value::Array(y)) => Arc::ptr_eq(x, y),
         (Value::Object(x), Value::Object(y)) => Arc::ptr_eq(x, y),
+        (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -1088,7 +1117,7 @@ impl Serialize for Value {
                 }
                 map.end()
             }
-            Value::Promise(_) => s.serialize_map(Some(0))?.end(),
+            Value::Promise(_) | Value::File(_) => s.serialize_map(Some(0))?.end(),
         }
     }
 }
@@ -1111,7 +1140,7 @@ pub fn iterable(v: &Value) -> crate::Result<Value> {
         Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
             Err(crate::other(format!("TypeError: {} is not iterable", v.to_js_string())))
         }
-        Value::Object(_) | Value::Html(_) | Value::Promise(_) => {
+        Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
             Err(crate::other("TypeError: an object is not iterable (loop over Object.keys, values or entries)"))
         }
     }
@@ -1239,11 +1268,33 @@ pub fn status(v: &Value) -> u16 {
 
 /// A form body as an object of fields (the first value of each name, like `FormData.get`).
 pub fn form_value(pairs: Vec<(String, String)>) -> Value {
+    form_fields(pairs.into_iter().map(|(k, v)| (k, Value::str(v))))
+}
+
+/// What stands in for a `FormData`: an object of its fields, the first value of each name
+/// (`form.get(name)`). A value is a string, or a [`Value::File`].
+pub fn form_fields(fields: impl IntoIterator<Item = (String, Value)>) -> Value {
     let mut out = Object::new();
-    for (k, v) in pairs {
-        out.entry(k).or_insert_with(|| Value::str(v));
+    for (k, v) in fields {
+        out.entry(k).or_insert(v);
     }
     Value::Object(Arc::new(out))
+}
+
+/// `await file.text()`: an uploaded file's bytes as text, decoded as `Blob.text()` decodes them (without a
+/// leading byte-order mark). On anything else it throws, as calling a method a value does not have does.
+pub fn file_text(v: &Value) -> crate::Result<Value> {
+    match v {
+        Value::File(f) => Ok(Value::str(crate::body::utf8(&f.bytes))),
+        other => Err(crate::other(format!(
+            "TypeError: text() is read from an uploaded file (a file field of request.formData()), not from {}",
+            match other {
+                Value::String(_) => "a string: the field was sent as text",
+                Value::Null | Value::Undefined => "null: the form has no such field",
+                _ => "this value",
+            }
+        ))),
+    }
 }
 
 fn now_ms() -> f64 {

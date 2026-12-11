@@ -127,6 +127,19 @@ const basicCases: Case[] = [
     headers: { 'content-type': 'text/csv' },
     body: '\uFEFFamount,\uFEFFnote \r\n\uFEFF19.95,paid\r\n\u00a07.5\u2003,x',
   },
+  // The same import as a form: two text fields with one name, the file, and a second file.
+  {
+    path: '/api/semantics',
+    method: 'POST',
+    headers: { origin: 'http://localhost', 'content-type': 'multipart/form-data; boundary=b0' },
+    body: [
+      '--b0\r\nContent-Disposition: form-data; name="title"\r\n\r\nSummer',
+      '--b0\r\nContent-Disposition: form-data; name="notes"; filename="notes.csv"\r\nContent-Type: text/csv\r\n\r\n\uFEFFamount,note\r\n19.95,paid',
+      '--b0\r\nContent-Disposition: form-data; name="logo"; filename="logo.png"\r\nContent-Type: image/png\r\n\r\n\u0001PNG',
+      '--b0\r\nContent-Disposition: form-data; name="title"\r\n\r\nWinter',
+      '--b0--\r\n',
+    ].join('\r\n'),
+  },
   // route(): validation, RFC 9457 problems, OpenAPI document and docs page.
   { path: '/api/users/123e4567-e89b-12d3-a456-426614174000?expand=roles' },
   { path: '/api/users/123e4567-e89b-12d3-a456-426614174000?limit=0&expand=x' },

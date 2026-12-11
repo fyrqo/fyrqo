@@ -95,7 +95,7 @@ pub fn attr(name: &str, value: &Value) -> String {
         Value::Undefined | Value::Null | Value::Bool(false) => String::new(),
         Value::Bool(true) => format!(" {name}"),
         // An object for any other attribute is a custom element's property, set in the browser.
-        Value::Object(_) | Value::Array(_) | Value::Promise(_) => String::new(),
+        Value::Object(_) | Value::Array(_) | Value::Promise(_) | Value::File(_) => String::new(),
         v => format!(" {name}=\"{}\"", escape(&v.to_js_string())),
     }
 }

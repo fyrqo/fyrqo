@@ -19,10 +19,33 @@ export async function GET() {
 
 /**
  * POST /api/semantics: an import. The body is a text file of comma-separated rows, as a spreadsheet exports
- * it: a byte-order mark first, then a row that names the columns.
+ * it (a byte-order mark first, then a row that names the columns), or a form with that file attached.
  */
 export async function POST(ctx: RequestContext) {
-  return json(importRows(await ctx.request.text()))
+  const type = ctx.request.headers.get('content-type') ?? ''
+  if (!type.startsWith('multipart/form-data')) return json(importRows(await ctx.request.text()))
+  const form = await ctx.request.formData()
+  const notes = form.get('notes')
+  const logo = form.get('logo')
+  return json({
+    // A text field (the first of two with one name), and a name the form does not have.
+    title: form.get('title'),
+    missing: form.get('missing'),
+    // A file part is a File: an object, with the name, type and size the browser sent.
+    kinds: [typeof notes, typeof logo, typeof form.get('title')],
+    notes:
+      notes !== null && typeof notes !== 'string'
+        ? {
+            name: notes.name,
+            type: notes.type,
+            size: notes.size,
+            rows: importRows(await notes.text()),
+          }
+        : null,
+    logo: logo !== null && typeof logo !== 'string' ? [logo.name, logo.type, logo.size] : null,
+    // JSON has nothing to say about a File: `{}`.
+    asJson: { notes },
+  })
 }
 
 /** The rows of an import: the cells are trimmed, the amounts parsed. */

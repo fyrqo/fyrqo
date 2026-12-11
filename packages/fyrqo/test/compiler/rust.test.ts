@@ -722,6 +722,47 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader(`${form} const [first] = form; return first`), fields)
 })
 
+test('a posted form keeps its files, and a file is read as text', () => {
+  const code = emitEndpoint(`import { error, json } from 'fyrqo/server'
+export async function POST(ctx) {
+  const form = await ctx.request.formData()
+  const file = form.get('notes')
+  if (file === null || typeof file === 'string') throw error(400, 'Attach the file')
+  return json({ name: file.name, size: file.size, text: await file.text(), logo: await form.get('logo').text() })
+}`)
+  // Not the reader of a validated body, which keeps a form's text fields only: `form.get('notes')` was null.
+  expect(code).toContain('ctx.form_data().await?')
+  expect(code).not.toContain('form_value(')
+  expect(code).toContain('fyrqo::js::file_text(&v_file.clone())?')
+  expect(code).toMatch(/fyrqo::js::file_text\(&[^;]*"logo"[^;]*\)\?/)
+  expect(code).toMatch(/v_file\.clone\(\)\.get\("size"\)/)
+  // The body and a stored file keep their own readers.
+  const others = emitEndpoint(`import { json } from 'fyrqo/server'
+export async function POST(ctx) {
+  return json({ body: await ctx.request.text(), stored: await (await ctx.files.get('a.txt'))?.text() })
+}`)
+  expect(others).toContain('ctx.text().await?')
+  expect(others).toContain('ctx.files_text(&')
+  expect(others).not.toContain('file_text(')
+  const action = (body: string): string =>
+    `export async function loader(ctx) { const form = await ctx.request.formData(); const file = form.get('f'); ${body} }\nexport default function P() { return <p /> }`
+  fails(
+    action('return { n: (await file.arrayBuffer()).byteLength }'),
+    /`\.arrayBuffer\(\)` is not portable: a body or an uploaded file is read as text/,
+  )
+  fails(
+    action('return { t: file.text() }'),
+    /`\.text\(\)` is portable in three places, each awaited/,
+  )
+  fails(action('return { t: await file.text("utf-8") }'), /`\.text\(\)` takes no arguments/)
+  fails(action('return { f: file instanceof File }'), /not portable|not defined/)
+  // A value that is not a field of the form has nothing to read natively: the build says so.
+  fails(
+    action('const request = ctx.request; return { t: await request.text() }'),
+    /`\.text\(\)` is portable in three places/,
+  )
+})
+
 test('a loader that calls fetch is told what works today', () => {
   // The message used to recommend `ctx.fetch`, which no runtime has: following it was a type error.
   const e = fails(

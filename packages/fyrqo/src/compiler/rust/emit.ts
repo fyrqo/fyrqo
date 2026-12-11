@@ -27,6 +27,8 @@ export type Binding =
       error?: string
       /** Holds `await ctx.request.formData()`: an object of fields in Rust, which nothing iterates. */
       form?: boolean
+      /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
+      field?: boolean
     }
   | { kind: 'signal'; rust: string }
   | { kind: 'component'; path: string }
@@ -714,6 +716,12 @@ export class Emitter {
       }
       // Report a non-portable receiver (a regex, an npm value...) before the method.
       this.expr(obj, scope)
+      if (method === 'text') this.fail(callee.property, HINT.text)
+      if (method === 'arrayBuffer' || method === 'bytes' || method === 'stream')
+        this.fail(
+          callee.property,
+          `\`.${method}()\` is not portable: a body or an uploaded file is read as text in portable code (\`await file.text()\`). Read bytes in a \`rust:\` function.`,
+        )
       return this.fail(callee.property, `\`.${method}()\` is not portable.`)
     }
     return this.fail(e, 'This call is not portable.')
@@ -1074,6 +1082,22 @@ export class Emitter {
     return `fyrqo::js::iterable(&${this.expr(node, scope)})?`
   }
 
+  /** A field of a posted form: `form.get(name)`, or a variable that holds one. */
+  private formField(node: Node, scope: Scope): boolean {
+    const e = unwrapTs(node)
+    if (e.type === 'Identifier') {
+      const b = scope.get(e.name)
+      return b?.kind === 'value' && b.field === true
+    }
+    if (e.type !== 'CallExpression') return false
+    const callee = unwrapTs(e.callee)
+    if (callee.type !== 'MemberExpression' || callee.computed || callee.property.name !== 'get')
+      return false
+    const form = unwrapTs(callee.object)
+    const b = form.type === 'Identifier' ? scope.get(form.name) : undefined
+    return b?.kind === 'value' && b.form === true
+  }
+
   /** `await ctx.request.formData()`: the Rust name of its `ctx`. */
   private formRead(node: Node, scope: Scope): string | undefined {
     const e = unwrapTs(node)
@@ -1157,8 +1181,14 @@ export class Emitter {
           if (b?.kind === 'ctx') {
             if (m === 'json') return `${b.rust}.json_value().await?`
             if (m === 'text') return `fyrqo::Value::str(${b.rust}.text().await?)`
-            if (m === 'formData') return `fyrqo::js::form_value(${b.rust}.form().await?)`
+            if (m === 'formData') return `${b.rust}.form_data().await?`
           }
+        }
+        // await file.text(): a file of the posted form, where it was read. Not any value: a request or a
+        // stored file kept in a variable has a `text()` in TS and none here, and that stops the build.
+        if (m === 'text' && this.formField(callee.object, scope)) {
+          this.arity(arg, 0, '.text()')
+          return `fyrqo::js::file_text(&${this.expr(callee.object, scope)})?`
         }
       }
     }
@@ -1580,6 +1610,8 @@ export class Emitter {
             const b = d.id.type === 'Identifier' ? scope.get(d.id.name) : undefined
             if (b?.kind === 'value' && this.formRead(init, scope))
               scope.set(d.id.name, { ...b, form: true })
+            else if (b?.kind === 'value' && this.formField(init, scope))
+              scope.set(d.id.name, { ...b, field: true })
             return bound
           })
           .join('\n')

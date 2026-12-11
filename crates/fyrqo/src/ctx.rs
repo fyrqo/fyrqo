@@ -292,6 +292,31 @@ impl Ctx {
         // Not `text()`: a urlencoded body is parsed from its bytes, and keeps a byte-order mark it starts with.
         Ok(crate::url::query_pairs(&String::from_utf8_lossy(&self.bytes().await?)))
     }
+    /// `await ctx.request.formData()` for compiled TS: the form's fields by name, the first value of each
+    /// (`form.get(name)`). A text field is a string. A file part is a [`Value::File`] whose bytes are a slice
+    /// of the body: the form holds what the body limit let in, once. A broken multipart body is a 400.
+    pub async fn form_data(&self) -> Result<Value> {
+        let Some(boundary) = self.header("content-type").and_then(crate::multipart::boundary) else {
+            return Ok(crate::js::form_value(self.form().await?));
+        };
+        let body = self.bytes().await?;
+        let parts =
+            crate::multipart::parts(&body, &boundary).ok_or_else(|| crate::error(400, "Invalid multipart form"))?;
+        let read_at = self.platform.now_ms().floor();
+        Ok(crate::js::form_fields(parts.into_iter().map(|part| {
+            let value = match part.filename {
+                Some(name) => Value::File(Arc::new(crate::js::File {
+                    name,
+                    // As the File constructor keeps a type: in lower case; a part without one is text.
+                    content_type: part.content_type.map_or_else(|| "text/plain".into(), |t| t.to_ascii_lowercase()),
+                    last_modified: read_at,
+                    bytes: part.content,
+                })),
+                None => Value::str(String::from_utf8_lossy(&part.content)),
+            };
+            (part.name, value)
+        })))
+    }
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {
         Value::object([
