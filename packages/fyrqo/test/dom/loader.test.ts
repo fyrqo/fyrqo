@@ -170,3 +170,18 @@ test('an island removed and put back hydrates again; a same-turn move keeps its 
   await settle()
   expect(mounts(island)).toBe(2)
 })
+
+test('the loader given to the page a second time leaves a live island with its one mount', async () => {
+  const { island } = connect(' data-s="load">')
+  await settle()
+  expect(mounts(island)).toBe(1)
+  // A page morphed into the next can be handed the inline loader again (a host that adds a script before it
+  // moves it). A second copy that listened too would know no live island, and hydrate this one again.
+  // (A query makes it a second module, as a second inline script is.)
+  const again = '../../src/dom/loader.ts?again'
+  await import(again)
+  island.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  island.dispatchEvent(new Event('pointerover', { bubbles: true }))
+  await settle()
+  expect(mounts(island)).toBe(1)
+})

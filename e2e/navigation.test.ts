@@ -114,3 +114,89 @@ test('the stricter policy is enforced after an in-app visit, as after a direct o
   expect(await blocked()).toBe(true)
   await page.close()
 })
+
+test('a script a host adds before the island loader does not start the islands a second time', async () => {
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  // What a CDN does to some pages only (Cloudflare's email decoder): one more script, before the loader.
+  await page.route('**/host.js', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: 'window.hostRan = (window.hostRan || 0) + 1',
+    }),
+  )
+  await page.route('**/counter?host=1', async (route) => {
+    const response = await route.fetch()
+    const html = await response.text()
+    const at = html.lastIndexOf('<script type="module">')
+    expect(at).toBeGreaterThan(0)
+    await route.fulfill({
+      response,
+      body: `${html.slice(0, at)}<script src="/host.js"></script>${html.slice(at)}`,
+    })
+  })
+  const count = async (): Promise<string | undefined> =>
+    (await page.textContent('.counter output'))?.trim()
+  await page.goto(`${origin}/counter`)
+  await page.waitForFunction(() => document.querySelector('meta[name="fyrqo-nav"]') !== null)
+  await page.waitForLoadState('networkidle')
+  await page.click('.counter button:last-of-type')
+  await page.waitForFunction(
+    () => document.querySelector('.counter output')?.textContent?.trim() === '4',
+  )
+  await mark(page)
+  // Same island, same props: it stays through both navigations. The second page has the host's script.
+  await follow(page, '/counter?host=1')
+  await page.waitForFunction(() => Reflect.get(window, 'hostRan') === 1)
+  await follow(page, '/counter')
+  expect(await marked(page)).toBe(true)
+  // One island still: a click counts once, from where it was.
+  await page.click('.counter button:last-of-type')
+  await page.waitForTimeout(300)
+  expect(await count()).toBe('5')
+  expect(errors).toEqual([])
+  await page.close()
+})
+
+test('leaving a page with islands for one without and coming back starts the loader once', async () => {
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  // Only the island loader listens for `pointerover` on the document while capturing: count its copies.
+  await page.addInitScript(() => {
+    const add = document.addEventListener.bind(document)
+    document.addEventListener = (
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      options?: boolean | AddEventListenerOptions,
+    ): void => {
+      if (type === 'pointerover' && options === true)
+        Reflect.set(window, 'loaders', (Reflect.get(window, 'loaders') ?? 0) + 1)
+      add(type, listener, options)
+    }
+  })
+  const loaders = (): Promise<unknown> => page.evaluate(() => Reflect.get(window, 'loaders'))
+  const count = async (): Promise<string | undefined> =>
+    (await page.textContent('.counter output'))?.trim()
+  await page.goto(`${origin}/counter`)
+  await page.waitForFunction(() => document.querySelector('meta[name="fyrqo-nav"]') !== null)
+  await page.waitForLoadState('networkidle')
+  await mark(page)
+  expect(await loaders()).toBe(1)
+  for (let round = 0; round < 2; round++) {
+    // The home page has no island, so no loader script: the page that has one brings it back.
+    await follow(page, '/')
+    await follow(page, '/counter')
+    await page.click('.counter button:last-of-type')
+    await page.waitForFunction(
+      () => document.querySelector('.counter output')?.textContent?.trim() === '4',
+    )
+  }
+  await page.waitForTimeout(300)
+  expect(await count()).toBe('4')
+  expect(await marked(page)).toBe(true)
+  expect(await loaders()).toBe(1)
+  expect(errors).toEqual([])
+  await page.close()
+})

@@ -60,7 +60,11 @@ function timings(code: string): { margin: string | undefined; timeout: number; f
       { addEventListener: () => {} },
       Element,
       Observer,
-      { define: (_: string, c: new () => { connectedCallback(): void }) => (Island = c) },
+      {
+        // Not defined yet: the loader starts (it does nothing in a document that has one).
+        get: () => undefined,
+        define: (_: string, c: new () => { connectedCallback(): void }) => (Island = c),
+      },
       idle,
       (_: unknown, ms: number) => {
         seen.timer = ms
