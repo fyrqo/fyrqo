@@ -87,6 +87,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.isr.store` | `object` | — | Where cached pages live. Default: in memory, per instance. |
 | `app.isr.store.driver` | `"memory" \| "cloudflare-kv"` | `"memory"` | `cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent). |
 | `app.isr.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
+| `app.isr.store.prefix` | `string` | `"isr:"` | Key prefix of the cached pages in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each. |
+| `app.isr.maxHosts` | `number` | `256` | Hosts `revalidatePath` remembers for a custom `cache` store that has no `keys()`; the oldest is forgotten first, and its pages wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime. |
 | `server` | `object` | — | The production server. Flags (`--port`, `--host`, `--mode`) and `PORT` / `HOST` override it. |
 | `server.port` | `number` | `3000` | Port. |
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
@@ -384,8 +386,6 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 
 | Default | Value | Planned option |
 | --- | --- | --- |
-| `ISR_KV_PREFIX` | `"isr:"` | `app.isr.cache.prefix` |
-| `ISR_MAX_HOSTS` | `256` | `app.isr.maxHosts` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `image.prefix` |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `i18n.chunkPrefix` |
 | `I18N_UNLOCALIZED` | `["/api","/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |

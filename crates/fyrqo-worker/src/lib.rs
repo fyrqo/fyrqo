@@ -170,7 +170,7 @@ pub fn build(builder: AppBuilder, build: &Build, env: &worker::Env) -> Result<Ap
     {
         let name = store.binding.clone().ok_or("isr.store: the cloudflare-kv driver needs `binding`")?;
         let kv = env.kv(&name).map_err(|e| format!("isr.store: binding {name}: {e}"))?;
-        builder = builder.cache(Arc::new(WorkersKvCache(kv)));
+        builder = builder.cache(Arc::new(WorkersKvCache::new(kv, store.prefix.clone())));
     }
     if let Some(ch) = build.channels {
         builder = builder.channel_schemas(serde_json::from_str(ch).map_err(|e| format!("channels.json: {e}"))?);
@@ -498,18 +498,28 @@ impl fyrqo::data::FileStore for R2 {
     }
 }
 
-/// ISR pages in Workers KV (`isr: { store: { driver: 'cloudflare-kv', binding } }`), under the
-/// same `isr:` prefix as the TS runtime.
-pub struct WorkersKvCache(pub worker::KvStore);
+/// ISR pages in Workers KV (`isr: { store: { driver: 'cloudflare-kv', binding, prefix } }`), under the
+/// same prefix as the TS runtime (`isr:` unless the app names one).
+pub struct WorkersKvCache {
+    kv: worker::KvStore,
+    prefix: String,
+}
 
-fn isr_key(key: &str) -> String {
-    format!("{}{key}", fyrqo::defaults::ISR_KV_PREFIX)
+impl WorkersKvCache {
+    /// The cache in `kv`, its keys under `prefix` (`isr.store.prefix`) or the default.
+    pub fn new(kv: worker::KvStore, prefix: Option<String>) -> Self {
+        Self { kv, prefix: prefix.unwrap_or_else(|| fyrqo::defaults::ISR_KV_PREFIX.to_string()) }
+    }
+
+    fn key(&self, key: &str) -> String {
+        format!("{}{key}", self.prefix)
+    }
 }
 
 impl fyrqo::cache::CacheStore for WorkersKvCache {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Option<fyrqo::cache::CacheEntry>> {
         Box::pin(async move {
-            let text = self.0.get(&isr_key(key)).text().await.ok().flatten()?;
+            let text = self.kv.get(&self.key(key)).text().await.ok().flatten()?;
             let v: serde_json::Value = serde_json::from_str(&text).ok()?;
             Some(fyrqo::cache::CacheEntry {
                 body: v.get("body")?.as_str()?.to_string(),
@@ -533,7 +543,7 @@ impl fyrqo::cache::CacheStore for WorkersKvCache {
                 "time": entry.time,
             })
             .to_string();
-            let put = self.0.put(&isr_key(key), text).map_err(other);
+            let put = self.kv.put(&self.key(key), text).map_err(other);
             if let Err(e) = async { put?.execute().await.map_err(other) }.await {
                 worker::console_error!("[fyrqo] isr.store: {e}");
             }
@@ -541,18 +551,18 @@ impl fyrqo::cache::CacheStore for WorkersKvCache {
     }
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            if let Err(e) = self.0.delete(&isr_key(key)).await {
+            if let Err(e) = self.kv.delete(&self.key(key)).await {
                 worker::console_error!("[fyrqo] isr.store: {e}");
             }
         })
     }
     fn keys(&self) -> BoxFuture<'_, Vec<String>> {
         Box::pin(async move {
-            let prefix = fyrqo::defaults::ISR_KV_PREFIX;
+            let prefix = self.prefix.as_str();
             let mut keys = Vec::new();
             let mut cursor: Option<String> = None;
             loop {
-                let mut list = self.0.list().prefix(prefix.to_string());
+                let mut list = self.kv.list().prefix(prefix.to_string());
                 if let Some(c) = cursor.take() {
                     list = list.cursor(c);
                 }

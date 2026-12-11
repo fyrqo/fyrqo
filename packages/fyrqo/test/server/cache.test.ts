@@ -221,6 +221,34 @@ test('the hosts revalidatePath remembers are bounded, and the latest still reval
   expect((await at(last)).headers.get('x-fyrqo-cache')).toBe('MISS')
 })
 
+test('`isr.maxHosts` sets how many hosts revalidatePath remembers', async () => {
+  const map = new Map<string, CacheEntry>()
+  const cache: CacheStore = {
+    get: (k) => map.get(k),
+    set: (k, e) => void map.set(k, e),
+    delete: (k) => void map.delete(k),
+  }
+  const routes: RouteDef[] = [
+    {
+      id: '/few',
+      pattern: '/few',
+      layouts: [],
+      page: { revalidate: 3600, default: () => new SSRNode('<p>few</p>') as never },
+    },
+  ]
+  const handler = createHandler({ routes, manifest, options: { cache, isr: { maxHosts: 2 } } })
+  const at = async (host: string) =>
+    (
+      await handler(new Request(`http://${host}/few`, { headers: { accept: 'text/html' } }))
+    ).headers.get('x-fyrqo-cache')
+  for (const host of ['a.example', 'b.example', 'c.example']) expect(await at(host)).toBe('MISS')
+  await revalidatePath('/few')
+  // The two latest hosts are remembered: their pages are dropped. The first one's waits for `revalidate`.
+  expect(await at('a.example')).toBe('HIT')
+  expect(await at('c.example')).toBe('MISS')
+  expect(await at('b.example')).toBe('MISS')
+})
+
 test('ISR never shares a page marked private or no-store', async () => {
   let renders = 0
   const routes: RouteDef[] = [
@@ -318,6 +346,17 @@ test('isr.store cloudflare-kv: pages in Workers KV, shared between handlers, wit
   await b(get('/kv?page=2'), platform)
   await revalidatePath('/kv')
   expect([...map.keys()]).toEqual([])
+
+  // `isr.store.prefix`: another app in the same namespace keeps its pages under its own prefix.
+  const shop = createHandler({
+    routes,
+    manifest,
+    options: { isr: { store: { driver: 'cloudflare-kv', binding: 'ISR', prefix: 'shop:' } } },
+  })
+  expect((await shop(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('MISS')
+  expect((await a(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('MISS')
+  expect([...map.keys()].sort()).toEqual(['isr:localhost/kv', 'shop:localhost/kv'])
+  expect((await shop(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('HIT')
   expect(() =>
     createHandler({ routes, manifest, options: { isr: { store: { driver: 'd1' } } } }),
   ).toThrow('isr.store: unsupported driver "d1"')

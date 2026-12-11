@@ -122,6 +122,20 @@ const IslandOptions = s
   .named('IslandOptions')
   .describe('Islands: the size of props that gets a warning in dev.')
 
+const IsrStore = s
+  .object({
+    driver: Driver,
+    binding: s.string().optional().describe('Workers KV binding name (`cloudflare-kv`).'),
+    prefix: s
+      .string()
+      .optional()
+      .describe(
+        'Key prefix of the cached pages in a shared store (`cloudflare-kv`). Default `isr:`. Two apps that share one namespace need a prefix each.',
+      ),
+  })
+  .named('IsrStore')
+  .describe('Where ISR pages are cached.')
+
 const IsrOptions = s
   .object({
     maxEntries: u64()
@@ -138,9 +152,14 @@ const IsrOptions = s
       .describe(
         'Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400.',
       ),
-    store: DriverOptions.optional().describe(
+    store: IsrStore.optional().describe(
       'Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers).',
     ),
+    maxHosts: u64()
+      .optional()
+      .describe(
+        'Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256.',
+      ),
   })
   .named('IsrOptions')
   .describe('Incremental static regeneration settings.')
@@ -775,6 +794,7 @@ export const NAMED = [
   Issue,
   IslandOptions,
   IsrOptions,
+  IsrStore,
   JsonSchema,
   Levels,
   LimitOptions,

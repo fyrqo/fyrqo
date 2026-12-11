@@ -111,7 +111,7 @@ export default defineConfig({
 })
 ```
 
-Entries live under `isr:` and expire once they are too old to serve even stale. KV is eventually consistent: after a `revalidatePath`, another location may serve the old page for up to a minute. For anything else, pass your own `CacheStore` as `app.cache`.
+Entries live under `isr:` (`isr.store.prefix`: two apps that share one namespace need a prefix each) and expire once they are too old to serve even stale. KV is eventually consistent: after a `revalidatePath`, another location may serve the old page for up to a minute. For anything else, pass your own `CacheStore` as `app.cache`.
 
 > [!WARNING]
 > Everyone gets the same cached copy. Don't use `revalidate` on a page whose loader, or the loader of a layout around it, reads cookies, an `Authorization` header or `locals.user`: the page is rendered with the `locals` of the request that missed the cache, so the first visitor's page would be shown to everybody. Keep personal pages on plain SSR, or move what is personal into an island that fetches it.

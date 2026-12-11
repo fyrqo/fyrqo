@@ -130,8 +130,16 @@ export const appSpec: Spec = {
               default: 'memory',
             },
             binding: str('Workers KV binding name (`cloudflare-kv`).'),
+            prefix: str(
+              'Key prefix of the cached pages in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each.',
+              d.ISR_KV_PREFIX,
+            ),
           },
         },
+        maxHosts: num(
+          'Hosts `revalidatePath` remembers for a custom `cache` store that has no `keys()`; the oldest is forgotten first, and its pages wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime.',
+          d.ISR_MAX_HOSTS,
+        ),
       },
     },
   },

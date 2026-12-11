@@ -1,6 +1,6 @@
 import { ISR_KV_PREFIX, ISR_MAX_ENTRIES, ISR_MAX_HOSTS } from '#config/defaults'
 import { type Bindings, kvCache } from '#data'
-import type { DriverOptions } from '#spec'
+import type { IsrStore } from '#spec'
 /**
  * Incremental regeneration (ISR): pages with `revalidate` are rendered once, cached, and served
  * from the cache. Older than `revalidate` seconds, the stale copy is still served (fast) while a
@@ -64,17 +64,19 @@ export function memoryCache(max: number = ISR_MAX_ENTRIES): CacheStore {
 
 /**
  * The store `isr.store` names: `memory` (default) or `cloudflare-kv` (Workers KV, shared by
- * every isolate; keys under `isr:`).
+ * every isolate; keys under `isr.store.prefix`, `isr:` by default).
  */
 export function isrStore(
-  options: DriverOptions | undefined,
+  options: IsrStore | undefined,
   bindings: Bindings,
   max?: number,
 ): CacheStore {
   const driver = options?.driver ?? 'memory'
   if (driver === 'cloudflare-kv')
     // The entries are the server's own `CacheEntry`s, stored as JSON.
-    return kvCache(bindings, options?.binding, { prefix: ISR_KV_PREFIX }) as unknown as CacheStore
+    return kvCache(bindings, options?.binding, {
+      prefix: options?.prefix ?? ISR_KV_PREFIX,
+    }) as unknown as CacheStore
   if (driver !== 'memory') throw new Error(`isr.store: unsupported driver "${driver}"`)
   return memoryCache(max)
 }
@@ -91,13 +93,19 @@ export function registerStore(store: CacheStore): void {
 /** Locales pages were cached for: a translated page's key ends in `#<locale>`. */
 const locales = new Set<string>()
 
-/** The cache key of a URL: host, path and query string, and `#<locale>` for a translated app. */
-export function cacheKey(url: URL, locale?: string): string {
+/**
+ * The cache key of a URL: host, path and query string, and `#<locale>` for a translated app. The host is
+ * remembered for `revalidatePath`, among at most `maxHosts` (`isr.maxHosts`).
+ */
+export function cacheKey(url: URL, locale?: string, maxHosts: number = ISR_MAX_HOSTS): string {
   if (!hosts.has(url.host)) {
     // Bounded: every distinct Host a client sends would otherwise stay in memory for good. The oldest
-    // goes first; stores with keys() still reach its pages in revalidatePath.
-    if (hosts.size >= ISR_MAX_HOSTS) hosts.delete(hosts.values().next().value as string)
-    hosts.add(url.host)
+    // go first; stores with keys() still reach their pages in revalidatePath.
+    for (const oldest of hosts) {
+      if (hosts.size < maxHosts) break
+      hosts.delete(oldest)
+    }
+    if (maxHosts > 0) hosts.add(url.host)
   }
   const key = url.host + url.pathname + url.search
   if (locale === undefined) return key

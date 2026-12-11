@@ -298,7 +298,18 @@ export interface IsrOptions {
   /** Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400. */
   staleWhileRevalidate?: number
   /** Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers). */
-  store?: DriverOptions
+  store?: IsrStore
+  /** Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256. */
+  maxHosts?: number
+}
+
+/** Where ISR pages are cached. */
+export interface IsrStore {
+  driver: Driver
+  /** Workers KV binding name (`cloudflare-kv`). */
+  binding?: string
+  /** Key prefix of the cached pages in a shared store (`cloudflare-kv`). Default `isr:`. Two apps that share one namespace need a prefix each. */
+  prefix?: string
 }
 
 export interface Issue {
