@@ -113,7 +113,8 @@ fn parse_time(text: &str) -> Option<f64> {
             if z.len() != 4 {
                 return None;
             }
-            offset = sign * (digits(&z[..2])? * 60 + digits(&z[2..])?) * 60_000;
+            // `get`, not slicing: a non-ASCII zone (`+1é1`) is invalid, not a panic.
+            offset = sign * (digits(z.get(..2)?)? * 60 + digits(z.get(2..)?)?) * 60_000;
         }
     } else if t.len() != 10 {
         return None;

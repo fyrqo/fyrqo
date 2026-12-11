@@ -199,6 +199,20 @@
     "out": "NaN"
   },
   {
+    "call": "toTime",
+    "args": [
+      "2024-01-01T10:00+1é1"
+    ],
+    "out": "NaN"
+  },
+  {
+    "call": "date",
+    "args": [
+      "2024-01-01T10:00+é111"
+    ],
+    "out": "Invalid Date"
+  },
+  {
     "call": "date",
     "args": [
       "2026-12-08"
