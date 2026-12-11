@@ -86,21 +86,49 @@ export function compressor(options: CompressionOptions = {}): Compressor {
           encoding,
         )
       const path = new URL(request.url).pathname
-      const hashed = path.startsWith(immutablePrefix)
-      const key = `${encoding}:${path}`
-      const cached = hashed ? cache.get(key) : undefined
-      if (cached) return encoded(response, cached, encoding)
+      // Only a shareable copy of a file (the static server's: a GET, 200, with an ETag naming its
+      // bytes) is cached, and under that ETag: a hit can never stand in for another response.
+      const key = path.startsWith(immutablePrefix)
+        ? cacheKey(request, response, encoding, path)
+        : null
+      const cached = key ? cache.get(key) : undefined
+      if (cached) {
+        await response.body.cancel().catch(() => {})
+        return encoded(response, cached, encoding)
+      }
       const raw = new Uint8Array(await response.arrayBuffer())
       if (raw.byteLength < minBytes)
         return withVary(new Response(raw as Uint8Array<ArrayBuffer>, response))
-      const body = sync(raw, encoding, hashed)
-      if (hashed) {
+      const body = sync(raw, encoding, key !== null)
+      if (key) {
         if (cache.size >= max) cache.delete(cache.keys().next().value as string)
         cache.set(key, body)
       }
       return encoded(response, body, encoding)
     },
   }
+}
+
+/**
+ * The cache key of a response that may be shared, or `null`: a GET answered 200 with an ETag, and
+ * nothing private to one client (no `Set-Cookie`, no `no-store` or `private`).
+ */
+function cacheKey(
+  request: Request,
+  response: Response,
+  encoding: Encoding,
+  path: string,
+): string | null {
+  const tag = response.headers.get('etag')
+  if (
+    request.method !== 'GET' ||
+    response.status !== 200 ||
+    !tag ||
+    response.headers.has('set-cookie') ||
+    /\b(?:no-store|private)\b/i.test(response.headers.get('cache-control') ?? '')
+  )
+    return null
+  return `${encoding}:${path}:${tag}`
 }
 
 function withVary(response: Response): Response {

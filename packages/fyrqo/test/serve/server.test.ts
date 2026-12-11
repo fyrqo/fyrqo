@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { createServer } from '../../src/serve/server.ts'
 import type { LogEntry, Platform } from '../../src/serve/types.ts'
 
@@ -159,6 +160,29 @@ describe('server pipeline', () => {
         await none.fetch(new Request('http://x/', { headers: { 'accept-encoding': 'br' } }))
       ).headers.get('content-encoding'),
     ).toBeNull()
+  })
+  test('a POST to a hashed asset path cannot replace the asset for later GETs', async () => {
+    const asset = `console.log('real asset')${'/*pad*/'.repeat(200)}`
+    mkdirSync(join(dir, '_fyrqo'), { recursive: true })
+    writeFileSync(join(dir, '_fyrqo', 'app-abc.js'), asset)
+    const s = createServer(
+      () =>
+        new Response(`<h1>Not found</h1>${'x'.repeat(2000)}`, {
+          status: 404,
+          headers: { 'content-type': 'text/html' },
+        }),
+      { static: { dir } },
+    )
+    const at = (method: string): Request =>
+      new Request('http://x/_fyrqo/app-abc.js', {
+        method,
+        headers: { accept: 'text/html', 'accept-encoding': 'gzip' },
+      })
+    expect((await s.fetch(at('POST'))).status).toBe(404)
+    const r = await s.fetch(at('GET'))
+    expect(r.status).toBe(200)
+    expect(r.headers.get('content-type')).toContain('text/javascript')
+    expect(gunzipSync(Buffer.from(await r.arrayBuffer())).toString()).toBe(asset)
   })
   test('logs: off by default; json, text or a custom writer', async () => {
     const entries: LogEntry[] = []

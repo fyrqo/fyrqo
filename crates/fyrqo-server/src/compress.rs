@@ -116,9 +116,12 @@ impl Compressor {
                 Body::stream(stream_compress(s, enc, if enc == Encoding::Br { self.br.0 } else { self.gz.0 }));
             return encoded(r, enc);
         }
-        let hashed = path.starts_with(immutable_prefix);
-        let key = format!("{}:{path}", enc.name());
-        if hashed && let Some(b) = self.cache.lock().ok().and_then(|c| c.1.get(&key).cloned()) {
+        // Only a shareable copy of a file (the static server's: a GET, 200, with an ETag naming its
+        // bytes) is cached, and under that ETag: a hit can never stand in for another response.
+        let key = if path.starts_with(immutable_prefix) { cache_key(method, &r, enc, path) } else { None };
+        if let Some(key) = &key
+            && let Some(b) = self.cache.lock().ok().and_then(|c| c.1.get(key).cloned())
+        {
             *r.body_mut() = Body::Full(b);
             return encoded(r, enc);
         }
@@ -128,14 +131,16 @@ impl Compressor {
             *r.body_mut() = Body::Full(raw);
             return with_vary(r);
         }
-        let level = match (enc, hashed) {
+        let level = match (enc, key.is_some()) {
             (Encoding::Br, true) => self.br.1,
             (Encoding::Br, false) => self.br.0,
             (Encoding::Gzip, true) => self.gz.1,
             (Encoding::Gzip, false) => self.gz.0,
         };
         let out = Bytes::from(compress_all(&raw, enc, level));
-        if hashed && let Ok(mut c) = self.cache.lock() {
+        if let Some(key) = key
+            && let Ok(mut c) = self.cache.lock()
+        {
             if c.0.len() >= self.max
                 && let Some(old) = c.0.pop_front()
             {
@@ -147,6 +152,22 @@ impl Compressor {
         *r.body_mut() = Body::Full(out);
         encoded(r, enc)
     }
+}
+
+/// The cache key of a response that may be shared, or `None`: a GET answered 200 with an ETag, and
+/// nothing private to one client (no `Set-Cookie`, no `no-store` or `private`).
+fn cache_key(method: &Method, r: &Response, enc: Encoding, path: &str) -> Option<String> {
+    let h = r.headers();
+    let tag = h.get(header::ETAG)?.to_str().ok()?;
+    let private = h.get_all(header::CACHE_CONTROL).iter().filter_map(|v| v.to_str().ok()).any(|v| {
+        v.split(',')
+            .map(|d| d.trim().to_ascii_lowercase())
+            .any(|d| d == "no-store" || d == "private" || d.starts_with("private="))
+    });
+    if *method != Method::GET || r.status() != http::StatusCode::OK || h.contains_key(header::SET_COOKIE) || private {
+        return None;
+    }
+    Some(format!("{}:{path}:{tag}", enc.name()))
 }
 
 fn add_vary(h: &mut HeaderMap) {
@@ -264,6 +285,55 @@ mod tests {
         assert_eq!(negotiate("identity", &both), None);
         assert_eq!(negotiate("br, gzip", &[Encoding::Gzip]), Some(Encoding::Gzip));
     }
+    fn gunzip(r: Response) -> String {
+        let Body::Full(b) = r.into_body() else { panic!("a full body") };
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&b[..]), &mut s).unwrap();
+        s
+    }
+
+    #[tokio::test]
+    async fn the_cache_holds_only_shareable_get_200s_keyed_by_etag() {
+        let c = Compressor::new(&CompressionOptions::default());
+        let mut req = HeaderMap::new();
+        req.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        let resp = |body: String, status: u16, headers: &[(&str, &str)]| {
+            let mut r = fyrqo::text(body, status);
+            r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript"));
+            for (k, v) in headers {
+                r.headers_mut()
+                    .append(http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
+            }
+            r
+        };
+        let path = "/_fyrqo/app.js";
+        let not_found = format!("<h1>Not found</h1>{}", "x".repeat(2000));
+        let asset = format!("console.log(1){}", "/*pad*/".repeat(200));
+        // Neither a POST's 404, nor a GET's, nor a private or cookie-setting 200 is kept for the path.
+        c.compress(&Method::POST, path, &req, resp(not_found.clone(), 404, &[]), "/_fyrqo/").await;
+        c.compress(&Method::GET, path, &req, resp(not_found.clone(), 404, &[]), "/_fyrqo/").await;
+        for extra in [
+            &[("etag", "\"a\""), ("set-cookie", "session=alice")][..],
+            &[("etag", "\"a\""), ("cache-control", "private, max-age=60")],
+            &[("etag", "\"a\""), ("cache-control", "no-store")],
+            &[],
+        ] {
+            c.compress(&Method::GET, path, &req, resp(format!("alice {not_found}"), 200, extra), "/_fyrqo/").await;
+        }
+        let real =
+            c.compress(&Method::GET, path, &req, resp(asset.clone(), 200, &[("etag", "\"a\"")]), "/_fyrqo/").await;
+        assert_eq!(gunzip(real), asset);
+        // Cached now; a new build of the file (another ETag) is never answered with the old bytes.
+        let again = c
+            .compress(&Method::GET, path, &req, resp("ignored".repeat(300), 200, &[("etag", "\"a\"")]), "/_fyrqo/")
+            .await;
+        assert_eq!(gunzip(again), asset);
+        let next = c
+            .compress(&Method::GET, path, &req, resp(format!("{asset}2"), 200, &[("etag", "\"b\"")]), "/_fyrqo/")
+            .await;
+        assert_eq!(gunzip(next), format!("{asset}2"));
+    }
+
     #[test]
     fn round_trips() {
         let text = "hello fyrqo ".repeat(200);
