@@ -55,10 +55,12 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | --- | --- |
 | 0014 Before paint | Your own small scripts that run before the first paint, stores reflected to `<html>` with no script to write, and whether the server's or the browser's data shows first |
 | 0015 Server-only code | `*.server.ts`, `src/server/` and `fyrqo/server-only` can't reach the browser (the build fails); only `FYRQO_PUBLIC_` environment variables do |
-| 0016 State | Updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo |
+| 0016 State | The same stores in the browser and on the server (request, session or app scope), updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo |
 | 0017 Performance contract | Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes |
 | 0018 Enterprise readiness | Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy |
 | 0019 APIs and end-to-end types | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client |
+| 0020 Principles enforced | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export |
+| 0021 Schemas from any source | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes |
 
 ## Next for runtimes
 
