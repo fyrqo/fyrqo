@@ -1,0 +1,136 @@
+# RFC 0020: Fyrqo's principles, enforced by CI
+
+- Start date: 2026-12-11
+- Author(s): axxra
+- Status: draft
+- Tracking issue:
+
+## Summary
+
+Fyrqo's principles become checks that fail CI:
+1. every value can be changed by the app, and nothing is forced;
+2. no JavaScript unless a feature needs it;
+3. low memory and high speed;
+4. fully typed, with no escapes;
+5. types from end to end.
+
+Each principle gets a measured starting point and a ratchet: the number can only go down.
+
+## Motivation
+
+The principles are in `AGENTS.md`, but only some are checked:
+- `noExplicitAny` is an error;
+- the client size budgets and Lighthouse run in CI;
+- defaults must live in `defaults.ts`.
+
+Measured on `main` today:
+
+| Principle | Measured | Problem |
+| --- | --- | --- |
+| Configurable | 180 defaults in `defaults.ts`; 66 aren't config options | Some are set through adapter or function options (fine), but some are hardcoded behaviour: `I18N_UNLOCALIZED` fixes `/api` |
+| Typed | 38 `as unknown as` and 3 `any` in `packages/fyrqo/src` | Nothing stops the number from rising |
+| No JS | Size budgets per bundle | No check that a feature without islands adds no script to a page |
+| Memory and speed | Lighthouse, size | See RFC 0017 |
+
+## Detailed design
+
+### 1. Every value can be changed
+
+- **Rule:** every constant that changes behaviour lives in `defaults.ts` and has exactly one of these:
+  - a config option (`schema.ts`);
+  - an option of the adapter or function that uses it (for example `cloudflare({ compatibilityDate })`,
+    `defineStore(…, { persist: { debounce } })`);
+  - an `internal` mark with a reason: a protocol detail that the browser and server must agree on, which isn't
+    the app's to change.
+- **Check:** `scripts/defaults.test.ts` reads every export of `defaults.ts` and fails if one has none of the three.
+  The generated `config.md` gets a second table, "Fixed by design", that lists the internal ones and why, so
+  nothing is silently forced.
+- **Audit:** all 66 are classified in the first PR. The ones that only lack a way to change them get one. Known
+  so far: `I18N_UNLOCALIZED` (RFC 0019 computes it from the build, plus `i18n.unlocalized`), the island
+  visibility margin and idle timeout, ISR host limits, the realtime queue limit, the image pixel limit and the
+  store debounce.
+- **Conventions are defaults, never requirements:** `src/routes`, `src/channels`, `src/hooks.ts`, `src/worker.ts`,
+  `public/`, `/_fyrqo` and `.fyrqo/` are each a config option. A test renames every one of them in a fixture app
+  and builds it on both runtimes.
+- **Opt-out:** every feature that does something by default (compression, ETags, prefetch, security headers,
+  preloads) has a documented way to turn it off. The audit lists each one, and the test fixture turns them all off
+  and checks they're gone.
+
+### 2. No JavaScript unless a feature needs it
+
+- A page sends JavaScript only for:
+  - islands;
+  - opt-in client navigation;
+  - declared preferences;
+  - before-paint modules (RFC 0014, capped in bytes);
+  - the service worker, when the app turns it on.
+- **Check:** a fixture app turns on every server-side feature (i18n, images, link previews, security, ISR,
+  OpenAPI, sitemaps) and no islands. Every built page must have no `<script>` except JSON data blocks. A new
+  feature that adds a script fails until it's listed with a reason.
+- Every RFC's Cost section states the feature's client bytes. 0 is the default answer.
+
+### 3. Low memory, high speed
+
+RFC 0017 is the contract: bounded caches, leak tests, benchmarks against `main` and size budgets.
+
+### 4. Fully typed, with no escapes
+
+- **Ratchet:** `scripts/types-ratchet.ts` counts the escapes in `packages/fyrqo/src`:
+  - `as unknown as`, `any`, `@ts-ignore` and `@ts-expect-error`;
+  - non-null assertions;
+  - casts to a non-`const` type.
+
+  It stores the counts in `scripts/types-ratchet.json`. CI fails when one rises, and when one falls without the
+  file being updated (so the gain is kept).
+- **Target: 0 escapes by 1.0:**
+  - **Compiler:** the 17 `as unknown as` in the compiler come from oxc's AST types. One typed adapter module
+    (`compiler/ast.ts`) replaces them with type guards.
+  - **DOM runtime:** its casts become guards (`isElement`, `hasShadowHost`).
+  - **Public types:** the 3 `any` in public type positions (`ElementType` props, the untyped client) become
+    `unknown` with overloads, or get a type test showing why `any` is required.
+- **Public types are tested:** every public export has a type test (`expectTypeOf`, in `scripts/types.test.ts`)
+  covering inference, errors on wrong input, and generated types.
+- **Generated types for everything the app defines:**
+  - routes and `href`;
+  - loader data;
+  - API paths and errors;
+  - channels;
+  - stores;
+  - environment variables;
+  - translation keys;
+  - preferences;
+  - Cloudflare bindings.
+
+  They're all written by `fyrqo sync` and kept current by `fyrqo dev`. Strict TypeScript settings
+  (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) are the starter's defaults.
+
+### 5. Types from end to end
+
+The database or schema source, then the API (RFC 0019), then pages and islands, then stores (RFC 0016). RFC 0021
+covers where the types come from.
+
+## Cost
+
+CI only: a few seconds for the ratchet, and one fixture build per check.
+
+## Alternatives
+
+- **Rely on review:** the numbers above show it doesn't hold.
+- **Fix everything at once before adding checks:** the ratchet locks in today's state now, and each later PR only
+  goes down.
+
+## Adoption
+
+No change for apps, except new options where values were fixed.
+
+## Implementation plan
+
+1. The ratchet, and the classification check for defaults with the "Fixed by design" table.
+2. Options for every default that should have one, and the renamed-conventions fixture.
+3. The no-JS fixture.
+4. Typed AST adapter and DOM guards, bringing `as unknown as` to 0.
+5. Type tests for every public export.
+
+## Unresolved questions
+
+None yet.
