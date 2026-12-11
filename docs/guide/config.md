@@ -77,6 +77,9 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.cache` | `any` | — | Where ISR pages are cached (`CacheStore`). Default: in memory. |
 | `app.islands` | `object` | — | Islands. |
 | `app.islands.propsWarn` | `number` | `16384` | Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never. |
+| `app.islands.visibleMargin` | `string` | `"200px"` | How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`, `0px` for only once it shows). |
+| `app.islands.idleTimeout` | `number` | `2000` | Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle. |
+| `app.islands.idleFallback` | `number` | `200` | Milliseconds before such an island starts in a browser without `requestIdleCallback`. |
 | `app.isr` | `object` | — | Incremental static regeneration. |
 | `app.isr.maxEntries` | `number` | `500` | Pages kept by the default in-memory cache. |
 | `app.isr.serveStale` | `boolean` | `true` | Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render. |
@@ -380,9 +383,6 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 | --- | --- | --- |
 | `ISR_KV_PREFIX` | `"isr:"` | `app.isr.cache.prefix` |
 | `ISR_MAX_HOSTS` | `256` | `app.isr.maxHosts` |
-| `ISLAND_VISIBLE_MARGIN` | `"200px"` | `app.islands.visibleMargin` |
-| `ISLAND_IDLE_TIMEOUT` | `2000` | `app.islands.idleTimeout` |
-| `ISLAND_IDLE_FALLBACK` | `200` | `app.islands.idleFallback` |
 | `REALTIME_MAX_QUEUED_BYTES` | `1048576` | `realtime.maxQueuedBytes` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `image.prefix` |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `i18n.chunkPrefix` |

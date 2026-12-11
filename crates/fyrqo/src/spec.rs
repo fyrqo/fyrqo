@@ -503,6 +503,15 @@ pub struct IslandOptions {
     /// Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384.
     #[serde(rename = "propsWarn", default, skip_serializing_if = "Option::is_none")]
     pub props_warn: Option<u64>,
+    /// How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`). Read by the build, which writes it into the island loader.
+    #[serde(rename = "visibleMargin", default, skip_serializing_if = "Option::is_none")]
+    pub visible_margin: Option<String>,
+    /// Milliseconds an island waiting for an idle browser waits at most. Read by the build.
+    #[serde(rename = "idleTimeout", default, skip_serializing_if = "Option::is_none")]
+    pub idle_timeout: Option<u64>,
+    /// Milliseconds before an idle island starts in a browser without `requestIdleCallback`. Read by the build.
+    #[serde(rename = "idleFallback", default, skip_serializing_if = "Option::is_none")]
+    pub idle_fallback: Option<u64>,
 }
 
 /// Incremental static regeneration settings.

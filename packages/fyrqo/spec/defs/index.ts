@@ -97,6 +97,22 @@ const IslandOptions = s
       .describe(
         "Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384.",
       ),
+    visibleMargin: s
+      .string()
+      .optional()
+      .describe(
+        'How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`). Read by the build, which writes it into the island loader.',
+      ),
+    idleTimeout: u64()
+      .optional()
+      .describe(
+        'Milliseconds an island waiting for an idle browser waits at most. Read by the build.',
+      ),
+    idleFallback: u64()
+      .optional()
+      .describe(
+        'Milliseconds before an idle island starts in a browser without `requestIdleCallback`. Read by the build.',
+      ),
   })
   .named('IslandOptions')
   .describe('Islands: the size of props that gets a warning in dev.')

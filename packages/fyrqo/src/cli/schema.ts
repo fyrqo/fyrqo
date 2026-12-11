@@ -92,6 +92,18 @@ export const appSpec: Spec = {
           "Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never.",
           d.ISLAND_PROPS_WARN_BYTES,
         ),
+        visibleMargin: str(
+          'How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`, `0px` for only once it shows).',
+          d.ISLAND_VISIBLE_MARGIN,
+        ),
+        idleTimeout: num(
+          'Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle.',
+          d.ISLAND_IDLE_TIMEOUT,
+        ),
+        idleFallback: num(
+          'Milliseconds before such an island starts in a browser without `requestIdleCallback`.',
+          d.ISLAND_IDLE_FALLBACK,
+        ),
       },
     },
     isr: {

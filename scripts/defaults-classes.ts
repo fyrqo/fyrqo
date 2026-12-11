@@ -101,9 +101,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   // Should be changeable, and are not yet (RFC 0020, step 2)
   ISR_KV_PREFIX: planned('`app.isr.cache.prefix`'),
   ISR_MAX_HOSTS: planned('`app.isr.maxHosts`'),
-  ISLAND_VISIBLE_MARGIN: planned('`app.islands.visibleMargin`'),
-  ISLAND_IDLE_TIMEOUT: planned('`app.islands.idleTimeout`'),
-  ISLAND_IDLE_FALLBACK: planned('`app.islands.idleFallback`'),
   REALTIME_MAX_QUEUED_BYTES: planned('`realtime.maxQueuedBytes`'),
   IMAGE_PREFIX: planned('`image.prefix`'),
   I18N_CHUNK_PREFIX: planned('`i18n.chunkPrefix`'),
