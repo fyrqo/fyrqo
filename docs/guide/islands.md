@@ -43,6 +43,22 @@ The island loader ({{size:loader}}, inlined only on pages that have islands) bri
 <Checkout client:load />
 ```
 
+The distance and the two waits are yours to set, for every island of the app:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  app: {
+    islands: {
+      visibleMargin: '50%', // start loading half a viewport ahead (default '200px'; '0px': only once in view)
+      idleTimeout: 1000, // wait for an idle browser at most this long (default 2000 ms)
+      idleFallback: 100, // the wait in a browser without requestIdleCallback (default 200 ms)
+    },
+  },
+})
+```
+
+The build writes the values into the loader, so they cost no bytes and no lookup in the browser.
+
 A page (`+page.tsx`, `+error.tsx`, `+404.tsx`) that is itself an island is the page's content, on screen from the start: it loads as `client:load`.
 
 Pointing, focusing or touching an island starts loading it early. A click, input, change, submit or key press that arrives **before** the island is ready is captured, then replayed once it is live. Users never lose an interaction.

@@ -277,6 +277,12 @@ export interface ImageSource {
 export interface IslandOptions {
   /** Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384. */
   propsWarn?: number
+  /** How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`). Read by the build, which writes it into the island loader. */
+  visibleMargin?: string
+  /** Milliseconds an island waiting for an idle browser waits at most. Read by the build. */
+  idleTimeout?: number
+  /** Milliseconds before an idle island starts in a browser without `requestIdleCallback`. Read by the build. */
+  idleFallback?: number
 }
 
 /** Incremental static regeneration settings. */

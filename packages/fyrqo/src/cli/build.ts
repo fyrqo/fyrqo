@@ -372,6 +372,39 @@ async function declaredPreferences(
   return found.map((p) => ({ ...p, values: [...p.values] }))
 }
 
+/**
+ * The island loader with the app's timing (`app.islands`): the loader reads its three values from the defaults,
+ * and here that import resolves to the defaults with the app's values over them. The values are written into the
+ * loader as literals, so an option costs no bytes and no lookup in the browser.
+ */
+function loaderTiming(islands: NonNullable<ResolvedConfig['app']['islands']>): BunPlugin {
+  const defaults = Bun.resolveSync('#config/defaults', here)
+  const values = {
+    ISLAND_VISIBLE_MARGIN: islands.visibleMargin,
+    ISLAND_IDLE_TIMEOUT: islands.idleTimeout,
+    ISLAND_IDLE_FALLBACK: islands.idleFallback,
+  }
+  const set = Object.entries(values).filter(([, value]) => value !== undefined)
+  return {
+    name: 'fyrqo:loader-timing',
+    setup(build) {
+      if (set.length === 0) return
+      build.onResolve({ filter: /^#config\/defaults$/ }, () => ({
+        path: 'loader-timing',
+        namespace: 'fyrqo',
+      }))
+      // A module's own export wins over the same name from `export *`.
+      build.onLoad({ filter: /^loader-timing$/, namespace: 'fyrqo' }, () => ({
+        contents: [
+          `export * from ${JSON.stringify(defaults)}`,
+          ...set.map(([name, value]) => `export const ${name} = ${JSON.stringify(value)}`),
+        ].join('\n'),
+        loader: 'js',
+      }))
+    },
+  }
+}
+
 /** Builds server and client bundles into `outDir/server` and `outDir/client`. */
 export async function build(
   config: ResolvedConfig,
@@ -631,6 +664,7 @@ export async function build(
     target: 'browser',
     format: 'esm',
     minify: true,
+    plugins: [loaderTiming(config.app.islands ?? {})],
     throw: false,
   })
   if (!loaderBuild.success) fail('Loader build', loaderBuild.logs)
