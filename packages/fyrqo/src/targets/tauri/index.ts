@@ -19,6 +19,7 @@ import {
 } from 'node:fs'
 import { join, relative } from 'node:path'
 import { staticAdapter } from '#adapters/static'
+import { outputFolder } from '#adapters/utils/paths'
 
 export interface TauriOptions {
   /** Output directory relative to `outDir`. Default `tauri`. */
@@ -66,7 +67,8 @@ export function tauri(options: TauriOptions = {}): {
       } else {
         if (!ctx.rust?.appRs || !existsSync(ctx.rust.appRs))
           throw new Error('fyrqo/tauri: the embedded app needs `fyrqo build --runtime rust`.')
-        rmSync(out, { recursive: true, force: true })
+        // Emptied first: it must be a folder of its own inside outDir.
+        rmSync(outputFolder(ctx.outDir, dir, 'fyrqo/tauri'), { recursive: true, force: true })
         // Bundled as a Tauri resource: fyrqo/client (static files) + fyrqo/server/*.json.
         const bundled = join(out, 'fyrqo')
         cpSync(ctx.clientDir, join(bundled, 'client'), { recursive: true })

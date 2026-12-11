@@ -305,7 +305,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `channelsDir` | `string` | `"channels"` | The folder of the realtime channels, in `srcDir`. |
 | `hooksFile` | `string` | `"hooks"` | The middleware module in `srcDir`, without its extension (`.ts` or `.js`). |
 | `workDir` | `string` | `".fyrqo"` | Fyrqo's work folder: generated types (`types/`), generated Rust, caches and the dev server's files. Git-ignored. Change it together with the `include` of your tsconfig. |
-| `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir. |
+| `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
 | `assetsPrefix` | `string` | `"/_fyrqo/"` | URL prefix of the files the build writes (island code, CSS, fonts, images, catalog chunks), and their folder in the client output. Starts and ends with `/`. |
 | `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |

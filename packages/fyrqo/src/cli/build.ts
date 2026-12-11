@@ -65,6 +65,7 @@ import {
 } from './i18n/index.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
+import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
 import { mergeHead, writePwa } from './pwa.ts'
 import { areaSpecifier } from './resolve.ts'
@@ -430,6 +431,9 @@ export async function build(
   // Hashed build files live in this folder of the client output, served at `assetsPrefix`.
   const { assetsPrefix } = config
   const assetDir = assetsPrefix.slice(1, -1)
+  // Again, by where the folder really is now: the config was checked when it was read, and a dev session or a
+  // caller's own folder never was. Those may be inside `workDir` (`.fyrqo/dev/<pid>`), which the config's may not.
+  checkOutDir(config, outDir, true)
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(serverDir, { recursive: true })
   mkdirSync(clientDir, { recursive: true })

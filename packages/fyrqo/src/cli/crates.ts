@@ -206,18 +206,22 @@ export function scanCrate(dir: string): CrateInfo | undefined {
   return { package: pkg, ident, dir, exports, structs, data, worker }
 }
 
-/** The app's crates: `backend.crate` (a crate or a workspace) and the root workspace members. */
-export function findCrates(root: string, crateDir: string): CrateInfo[] {
+/** The folders of the app's crates: `backend.crate` and the project root when they have a manifest, and their workspace members. */
+export function crateDirs(root: string, crateDir: string): string[] {
   const dirs = new Set<string>()
   for (const base of [join(root, crateDir), root]) {
     const toml = join(base, 'Cargo.toml')
     if (!existsSync(toml)) continue
-    const text = readFileSync(toml, 'utf8')
-    if (packageName(text)) dirs.add(base)
-    for (const d of members(base, text)) dirs.add(d)
+    dirs.add(base)
+    for (const d of members(base, readFileSync(toml, 'utf8'))) dirs.add(d)
   }
+  return [...dirs]
+}
+
+/** The app's crates: `backend.crate` (a crate or a workspace) and the root workspace members. */
+export function findCrates(root: string, crateDir: string): CrateInfo[] {
   const out: CrateInfo[] = []
-  for (const d of dirs) {
+  for (const d of crateDirs(root, crateDir)) {
     const c = scanCrate(d)
     if (c) out.push(c)
   }

@@ -14,6 +14,7 @@ import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import type { OgOptions } from './og.ts'
+import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import { configSpec } from './schema.ts'
 import type { TypeScriptOptions } from './sources.ts'
@@ -732,33 +733,6 @@ async function packageName(root: string): Promise<{ name?: string }> {
   return typeof pkg.name === 'string' ? { name: pkg.name } : {}
 }
 
-/** Whether `child` is `parent` or inside it. */
-function within(parent: string, child: string): boolean {
-  const rel = relative(resolve(parent), resolve(child))
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
-
-/**
- * The build empties `outDir` before writing it: refuse one that would take the project with it
- * (the root, a folder above it) or the app's own sources and public files.
- */
-function checkOutDir(
-  root: string,
-  dirs: { outDir: string; srcDir: string; publicDir: string; workDir: string },
-): void {
-  const out = join(root, dirs.outDir)
-  const fail = (why: string): never => {
-    throw new Error(
-      `[fyrqo] outDir "${dirs.outDir}" ${why}: the build deletes it first. Use a folder of its own, like "dist".`,
-    )
-  }
-  if (within(out, root)) fail('is the project folder or contains it')
-  for (const name of ['srcDir', 'publicDir', 'workDir'] as const) {
-    const dir = join(root, dirs[name])
-    if (within(out, dir) || within(dir, out)) fail(`overlaps ${name} "${dirs[name]}"`)
-  }
-}
-
 /** Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. */
 export async function loadConfig(
   root: string,
@@ -766,7 +740,7 @@ export async function loadConfig(
   overrides: ConfigOverrides = {},
 ): Promise<ResolvedConfig> {
   let config: FyrqoConfig = {}
-  for (const name of ['fyrqo.config.ts']) {
+  for (const name of [CONFIG_FILE]) {
     const file = join(root, name)
     if (existsSync(file)) {
       const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
@@ -781,12 +755,6 @@ export async function loadConfig(
     throw new Error(
       '[fyrqo] `portable: false` apps run on the TS runtime only. Set `portable: true` (and fix what the check reports) to build for Rust.',
     )
-  checkOutDir(root, {
-    outDir: config.outDir ?? d.OUT_DIR,
-    srcDir: config.srcDir ?? d.SRC_DIR,
-    publicDir: config.publicDir ?? d.PUBLIC_DIR,
-    workDir: config.workDir ?? d.WORK_DIR,
-  })
   const workDir = join(root, config.workDir ?? d.WORK_DIR)
   const srcDir = join(root, config.srcDir ?? d.SRC_DIR)
   const assetsPrefix = resolveAssetsPrefix(config.assetsPrefix)
@@ -801,7 +769,7 @@ export async function loadConfig(
   const app = config.navigation
     ? { ...config.app, navigation: config.navigation }
     : { ...config.app }
-  return {
+  const resolved: ResolvedConfig = {
     root,
     stage,
     adapter: config.adapter,
@@ -868,4 +836,6 @@ export async function loadConfig(
     port: config.port ?? d.DEV_PORT,
     portAttempts: config.portAttempts ?? d.PORT_ATTEMPTS,
   }
+  checkOutDir(resolved, resolved.outDir)
+  return resolved
 }

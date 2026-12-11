@@ -547,3 +547,13 @@ test('`maxGzip` reaches the Rust Worker build, on Workers and on Pages', async (
   await run(app(), {}, rust)
   expect(given).toEqual([10 * 1024 * 1024, 10 * 1024 * 1024, undefined])
 })
+
+test('the deployment is only written to a folder of its own inside outDir', async () => {
+  const a = app()
+  mkdirSync(join(a.root, 'src'))
+  writeFileSync(join(a.root, 'src', 'keep.txt'), 'mine')
+  for (const dir of ['../src', '..', '.'])
+    await expect(run(a, { dir })).rejects.toThrow(`dir "${dir}" must be a folder inside outDir`)
+  expect(existsSync(join(a.root, 'src', 'keep.txt'))).toBe(true)
+  expect(existsSync(a.serverEntry)).toBe(true)
+})
