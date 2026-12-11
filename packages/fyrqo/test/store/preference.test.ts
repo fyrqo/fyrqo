@@ -1,9 +1,10 @@
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { runInScope } from '#core'
-import { declaredPreferences, preference } from '../../src/store/index.ts'
+import { PREFERENCES_STORAGE_KEY } from '#config/defaults'
+import { runInScope, signal } from '#core'
+import { declaredPreferences, defineStore, preference, useStore } from '../../src/store/index.ts'
 
-const KEY = 'fyrqo:prefs'
+const KEY = PREFERENCES_STORAGE_KEY
 const root = document.documentElement
 
 describe('preference', () => {
@@ -65,4 +66,26 @@ describe('preference', () => {
     })
     expect(size.peek()).toBe('s')
   })
+})
+
+test('a persisted store cannot take the key preferences are kept under', async () => {
+  localStorage.clear()
+  const size = preference('fontSize', { values: ['normal', 'large'], default: 'normal' })
+  size.value = 'large'
+  // The persistence guide's own example of a store.
+  const prefs = useStore(
+    defineStore('prefs', () => ({ sidebar: signal('open') }), { persist: true }),
+  )
+  prefs.sidebar.value = 'closed'
+  await new Promise((r) => setTimeout(r, 20))
+  // The store saved, and the reader's preference is still where a static page's head script reads it.
+  expect(JSON.parse(localStorage.getItem('fyrqo:prefs') ?? '{}')).toEqual({
+    v: 1,
+    d: { sidebar: 'closed' },
+  })
+  expect(JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}')).toEqual({
+    fontSize: 'large',
+  })
+  // Stores save under `fyrqo:<id>`: the preferences' key is not one of those names, whatever the id.
+  expect(PREFERENCES_STORAGE_KEY.startsWith('fyrqo:')).toBe(false)
 })

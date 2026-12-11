@@ -273,7 +273,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `preferences` | `object` | — | Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept. |
 | `preferences.cookie` | `string` | `"fyrqo-prefs"` | The one cookie every preference is kept in. |
 | `preferences.maxAge` | `number` | `31536000` | Seconds the cookie is kept. |
-| `preferences.storageKey` | `string` | `"fyrqo:prefs"` | `localStorage` key the preferences are mirrored to, for static hosting. Two apps on one origin need a key each. |
+| `preferences.storageKey` | `string` | `"fyrqo-prefs"` | `localStorage` key the preferences are mirrored to, for static hosting. Two apps on one origin need a key each. |
 | `preferences.guardTimeout` | `number` | `300` | Milliseconds a prerendered page stays hidden at most while the head script swaps it for the reader's locale. |
 | `routes` | `object` | — | Typed routes: `.fyrqo/types/routes.d.ts`, route id checks, `search` params. |
 | `routes.types` | `boolean` | `true` | Write `.fyrqo/types/routes.d.ts` (and `.fyrqo/rust/routes.rs` with a crate). |

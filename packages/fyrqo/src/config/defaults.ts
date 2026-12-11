@@ -412,8 +412,11 @@ export const I18N_REDIRECT_STATUS = 302
 export const PREFERENCES_COOKIE = 'fyrqo-prefs'
 /** Seconds the preferences cookie is kept: one year. */
 export const PREFERENCES_MAX_AGE = 31_536_000
-/** `localStorage` key the preferences are mirrored to, for static hosting. */
-export const PREFERENCES_STORAGE_KEY = 'fyrqo:prefs'
+/**
+ * `localStorage` key the preferences are mirrored to, for static hosting. Not a `fyrqo:<id>` name: those are the
+ * keys persisted stores save under, and a store with this one would overwrite the preferences.
+ */
+export const PREFERENCES_STORAGE_KEY = 'fyrqo-prefs'
 /** Milliseconds a prerendered page stays hidden at most while the head script swaps it for the chosen locale's file. */
 export const PREFERENCES_GUARD_TIMEOUT = 300
 
