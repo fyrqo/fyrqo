@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadConfig } from '../../src/cli/config.ts'
-import { cargoEnv } from '../../src/cli/rust.ts'
+import { cargoEnv, workerSizeWarning } from '../../src/cli/rust.ts'
 import { buildApp, island, PAGE, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -84,4 +84,16 @@ describe('workDir: the folder Fyrqo writes its generated files and caches to', (
     expect(islands.some((f) => /^Cart-.+\.js$/.test(f))).toBe(true)
     expect(existsSync(join(result.clientDir, '_fyrqo', 'src', '.gen'))).toBe(false)
   }, 60_000)
+})
+
+test('a Rust Worker over the size limit gets a warning; `maxGzip` on the adapter moves the limit', () => {
+  const MIB = 1024 * 1024
+  expect(workerSizeWarning(3 * MIB)).toBeUndefined()
+  expect(workerSizeWarning(3 * MIB + 1)).toContain("over Cloudflare's 3 MiB free-plan Worker limit")
+  expect(workerSizeWarning(3.5 * MIB)).toContain('3.5 MiB gzip')
+  // A paid plan: no warning under its limit, and its own number over it.
+  expect(workerSizeWarning(5 * MIB, 10 * MIB)).toBeUndefined()
+  expect(workerSizeWarning(11 * MIB, 10 * MIB)).toBe(
+    "rust: warning: 11 MiB gzip is over the adapter's `maxGzip` (10 MiB)",
+  )
 })

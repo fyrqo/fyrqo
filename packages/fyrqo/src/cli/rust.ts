@@ -586,11 +586,28 @@ export function workerShim(
 }
 
 /** Extras of the Rust Worker build, from the Cloudflare adapter. */
+/**
+ * What the build says about a Worker of `gzip` bytes: nothing up to `maxGzip` (default: the free plan's limit),
+ * else a warning naming the limit and how to raise it.
+ */
+export function workerSizeWarning(
+  gzip: number,
+  maxGzip: number = CLOUDFLARE_WORKER_MAX_GZIP,
+): string | undefined {
+  if (gzip <= maxGzip) return undefined
+  const mib = (bytes: number): string => `${Math.round((bytes / 1024 / 1024) * 10) / 10} MiB`
+  return maxGzip === CLOUDFLARE_WORKER_MAX_GZIP
+    ? `rust: warning: ${mib(gzip)} gzip is over Cloudflare's ${mib(maxGzip)} free-plan Worker limit (paid plans allow more: set \`maxGzip\` on the cloudflare adapter)`
+    : `rust: warning: ${mib(gzip)} gzip is over the adapter's \`maxGzip\` (${mib(maxGzip)})`
+}
+
 export interface RustWorkerOptions {
   /** `src/worker.ts`, bundled next to the Wasm; `module` is the entry to bundle (it re-exports the file). */
   user?: { file: string; module: string; classes: string[]; handlers: string[] }
   /** Export `FyrqoChannels` (channels on Durable Objects). */
   channels?: boolean
+  /** Gzip bytes over which the build warns. Default: the free plan's limit for a Worker. */
+  maxGzip?: number
 }
 
 /**
@@ -723,9 +740,7 @@ export async function buildWorker(
   log(
     `rust: Cloudflare Worker ${Math.round(bytes / 1024)} KB wasm, ${Math.round(gzip / 1024)} KB gzip${wasmOpt ? '' : ' (install binaryen for wasm-opt to shrink it)'}`,
   )
-  if (gzip > CLOUDFLARE_WORKER_MAX_GZIP)
-    log(
-      `rust: warning: over Cloudflare's ${CLOUDFLARE_WORKER_MAX_GZIP / 1024 / 1024} MiB free-plan Worker limit (paid plans allow more)`,
-    )
+  const warning = workerSizeWarning(gzip, options.maxGzip)
+  if (warning) log(warning)
   return { worker: join(dest, 'index.js'), wasm, bytes, ...rust }
 }

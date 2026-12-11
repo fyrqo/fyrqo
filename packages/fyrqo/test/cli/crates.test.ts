@@ -139,29 +139,43 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
   expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
 })
 
-test('workerClientGuard: an island importing src/worker.ts fails the client build', async () => {
+test('workerClientGuard: an island importing a file the host runs only on the server fails the client build', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-worker-guard-'))
   mkdirSync(join(dir, 'src', 'islands'), { recursive: true })
+  mkdirSync(join(dir, 'src', 'cf'), { recursive: true })
   writeFileSync(join(dir, 'src', 'worker.ts'), 'export const SECRET = 1\n')
-  writeFileSync(
-    join(dir, 'src', 'islands', 'a.ts'),
-    "import { SECRET } from '../worker'\nconsole.log(SECRET)\n",
-  )
-  writeFileSync(
-    join(dir, 'src', 'islands', 'b.ts'),
-    "import { x } from './workers'\nconsole.log(x)\n",
-  )
-  writeFileSync(join(dir, 'src', 'islands', 'workers.ts'), 'export const x = 1\n')
-  const build = (file: string) =>
+  writeFileSync(join(dir, 'src', 'cf', 'entry.ts'), 'export const SECRET = 2\n')
+  const island = (file: string, code: string): void =>
+    writeFileSync(join(dir, 'src', 'islands', file), code)
+  island('a.ts', "import { SECRET } from '../worker'\nconsole.log(SECRET)\n")
+  island('b.ts', "import { x } from './workers'\nconsole.log(x)\n")
+  island('c.ts', "import { SECRET } from '../cf/entry.ts'\nconsole.log(SECRET)\n")
+  island('workers.ts', 'export const x = 1\n')
+  const build = (file: string, ...guarded: string[]) =>
     Bun.build({
       entrypoints: [join(dir, 'src', 'islands', file)],
-      plugins: [workerClientGuard(join(dir, 'src', 'worker.ts'))],
+      plugins: [
+        workerClientGuard(
+          guarded.map((f) => join(dir, 'src', f)),
+          dir,
+        ),
+      ],
       throw: false,
     })
-  const bad = await build('a.ts')
+  const message = (result: Awaited<ReturnType<typeof build>>): string =>
+    String(result.logs[0]?.message ?? result.logs[0])
+  const bad = await build('a.ts', 'worker.ts')
   expect(bad.success).toBe(false)
-  expect(String(bad.logs[0]?.message ?? bad.logs[0])).toContain('runs in the Cloudflare Worker')
-  expect((await build('b.ts')).success).toBe(true)
+  expect(message(bad)).toContain('src/worker.ts runs only on the server')
+  // A file whose name only starts the same is another file.
+  expect((await build('b.ts', 'worker.ts')).success).toBe(true)
+  // The adapter names the file (`cloudflare({ worker: 'cf/entry.ts' })`): that one is guarded, and no other.
+  const moved = await build('c.ts', 'cf/entry.ts')
+  expect(moved.success).toBe(false)
+  expect(message(moved)).toContain('src/cf/entry.ts runs only on the server')
+  expect((await build('a.ts', 'cf/entry.ts')).success).toBe(true)
+  // An adapter with no such file: nothing is guarded.
+  expect((await build('a.ts')).success).toBe(true)
   rmSync(dir, { recursive: true, force: true })
 })
 

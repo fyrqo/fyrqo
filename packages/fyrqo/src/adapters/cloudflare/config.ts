@@ -183,7 +183,7 @@ export function mergeWranglerConfig(
   const { $schema: _schema, env: _env, ...rest } = app
   if ('main' in rest)
     fail(
-      '"main" is written by Fyrqo (the Worker it builds); remove it, and put queue, cron and Durable Object code in src/worker.ts',
+      '"main" is written by Fyrqo (the Worker it builds); remove it, and put queue, cron and Durable Object code in the Worker module (src/worker.ts, or the adapter\'s `worker`)',
     )
   if ('pages_build_output_dir' in rest)
     fail(

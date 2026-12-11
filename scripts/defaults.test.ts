@@ -26,7 +26,7 @@ const names = [...defaultsSource.matchAll(/^export const ([A-Z0-9_]+)\b/gm)].fla
 )
 const isOption = (name: string): boolean => new RegExp(`\\bd\\.${name}\\b`).test(schemaSource)
 /** Defaults that should be options and are not yet. Only lower this. */
-const PLANNED = 13
+const PLANNED = 11
 
 test('every default is a config option, set where it is used, or fixed with a reason', () => {
   const unclassified = names.filter((n) => !isOption(n) && CLASSES[n] === undefined)

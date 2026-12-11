@@ -88,7 +88,7 @@ To run the built Worker itself, `fyrqo build && wrangler dev`.
 
 ## Queues, crons and Durable Objects: `src/worker.ts`
 
-Fyrqo owns the Worker's `fetch`; everything else goes in an optional `src/worker.ts`, as named exports. Classes (Durable Objects, Workflows, entrypoints) are exported from the Worker by name, and `queue`, `scheduled`, `email` and `tail` join its default export. `platformContext(env, ctx)` from `fyrqo/cloudflare` gives that code the same `ctx.kv` and `ctx.db` your loaders get.
+Fyrqo owns the Worker's `fetch`; everything else goes in an optional `src/worker.ts`, as named exports. Classes (Durable Objects, Workflows, entrypoints) are exported from the Worker by name, and `queue`, `scheduled`, `email` and `tail` join its default export. `platformContext(env, ctx)` from `fyrqo/cloudflare` gives that code the same `ctx.kv` and `ctx.db` your loaders get. The file can live elsewhere: `cloudflareAdapter({ worker: 'cf/entry.ts' })` (relative to `srcDir`). Browser code can't import it: the build fails if an island does.
 
 ```ts title="src/worker.ts"
 import { DurableObject } from 'cloudflare:workers'
@@ -173,6 +173,8 @@ The crate needs `worker` (the version in the generated crate, with the `queue` f
 | `env` | Wrangler environment. Default `$CLOUDFLARE_ENV` |
 | `runWorkerFirst` | `false` (default: files first), `'routes'` (every route runs the Worker first, so hooks see it), `true`, or Cloudflare patterns |
 | `realtime` | `'durable-object'` (default) or `'isolate'` |
+| `worker` | The Worker module (queues, crons, Durable Objects), relative to `srcDir`. Default `worker.ts` |
+| `maxGzip` | Rust Workers: the gzip size in bytes over which the build warns. Default 3 MiB, the free plan's limit; paid plans allow 10 MiB (`10 * 1024 * 1024`) |
 | `dev.persist` | Keep local data in `.wrangler/state` (default), in another folder, or `false` for memory only |
 
 **Pages.** `cloudflareAdapter({ target: 'pages' })` writes one folder with `_worker.js` (advanced mode), `_routes.json` (static files skip the worker) and the files, plus a `wrangler.json` with `pages_build_output_dir`: deploy with `wrangler pages deploy`. Pages runs only `fetch`, so it has no `src/worker.ts` and keeps channels in the isolate.

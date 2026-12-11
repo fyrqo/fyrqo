@@ -33,6 +33,8 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_RUN_WORKER_FIRST: option('`cloudflare({ runWorkerFirst })`'),
   CLOUDFLARE_REALTIME: option('`cloudflare({ realtime })`'),
   CLOUDFLARE_DEV_PERSIST: option('`cloudflare({ dev: { persist } })`'),
+  WORKER_ENTRY: option('`cloudflare({ worker })`'),
+  CLOUDFLARE_WORKER_MAX_GZIP: option('`cloudflare({ maxGzip })` (paid plans allow more)'),
   CLOUDFLARE_COMPATIBILITY_DATE: option(
     '`compatibility_date` in your Wrangler config (a newer date is kept)',
   ),
@@ -97,8 +99,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
 
   // Should be changeable, and are not yet (RFC 0020, step 2)
-  WORKER_ENTRY: planned('`cloudflare({ worker })`'),
-  CLOUDFLARE_WORKER_MAX_GZIP: planned('`cloudflare({ maxGzip })` (paid plans allow more)'),
   ISR_KV_PREFIX: planned('`app.isr.cache.prefix`'),
   ISR_MAX_HOSTS: planned('`app.isr.maxHosts`'),
   ISLAND_VISIBLE_MARGIN: planned('`app.islands.visibleMargin`'),

@@ -10,7 +10,7 @@ import { installCommand, installDocs } from '#config/packages'
 import { findConfigFile, readAppConfig, rebasePaths } from './config.ts'
 import {
   DEV_SCHEDULED_PATH,
-  NEEDS_NODE,
+  needsNode,
   type PlatformWorker,
   proxyConfig,
   startPlatformWorker,
@@ -79,7 +79,13 @@ const running = new Map<string, PlatformWorker>()
 /** Starts local bindings for the app's Wrangler config (none without a config or wrangler). */
 export async function startDevPlatform(
   ctx: DevPlatformContext,
-  options: { config?: string | undefined; env?: string | undefined; persist: boolean | string },
+  options: {
+    config?: string | undefined
+    env?: string | undefined
+    /** The Worker's own module, relative to `srcDir` (the adapter's `worker` option). */
+    worker?: string | undefined
+    persist: boolean | string
+  },
 ): Promise<DevPlatformHandle | undefined> {
   const file = findConfigFile(ctx.root, options.config)
   const none = (files: string[]): DevPlatformHandle => ({
@@ -87,7 +93,8 @@ export async function startDevPlatform(
     files,
     dispose: async () => {},
   })
-  const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), WORKER_ENTRY)
+  const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), options.worker ?? WORKER_ENTRY)
+  const workerName = relative(ctx.root, workerFile)
   // No config yet: watch for one to appear.
   if (!file) return none([...CLOUDFLARE_CONFIG_FILES.map((f) => join(ctx.root, f)), workerFile])
   // Validates the file and the environment with Fyrqo's messages before Wrangler reads it.
@@ -117,7 +124,7 @@ export async function startDevPlatform(
 
   // src/worker.ts with classes or handlers: its own Worker in `wrangler dev` (under Node).
   const exports = existsSync(workerFile)
-    ? scanWorker(readFileSync(workerFile, 'utf8'), relative(ctx.root, workerFile))
+    ? scanWorker(readFileSync(workerFile, 'utf8'), workerName)
     : undefined
   let worker: PlatformWorker | undefined
   const previous = running.get(ctx.root)
@@ -129,7 +136,7 @@ export async function startDevPlatform(
     const node = Bun.which('node')
     const cli = findPackage('wrangler', ctx.root)
     if (!node) {
-      if (!warnedNode) ctx.log(NEEDS_NODE)
+      if (!warnedNode) ctx.log(needsNode(workerName))
       warnedNode = true
     } else if (cli) {
       worker = await startPlatformWorker({
@@ -193,9 +200,12 @@ export async function startDevPlatform(
       // Runs `scheduled` from src/worker.ts, as a cron would: `?cron=0 3 * * *`.
       [DEV_SCHEDULED_PATH]: async (request) => {
         if (!scheduled)
-          return new Response('src/worker.ts has no `scheduled` export (or dev could not run it)', {
-            status: 404,
-          })
+          return new Response(
+            `${workerName} has no \`scheduled\` export (or dev could not run it)`,
+            {
+              status: 404,
+            },
+          )
         const cron = new URL(request.url).searchParams.get('cron') ?? '* * * * *'
         const r = await fetch(`${scheduled.url}/__scheduled?cron=${encodeURIComponent(cron)}`)
         return new Response(await r.text(), { status: r.status })

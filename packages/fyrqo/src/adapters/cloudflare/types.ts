@@ -207,7 +207,7 @@ export function devVarsFiles(dir: string, env: string | undefined): string[] {
  */
 export async function writeCloudflareTypes(
   ctx: TypesContext,
-  options: { config?: string | undefined; env?: string | undefined },
+  options: { config?: string | undefined; env?: string | undefined; worker?: string | undefined },
 ): Promise<void> {
   const workDir = ctx.workDir ?? join(ctx.root, WORK_DIR)
   const out = join(workDir, 'types', 'cloudflare.d.ts')
@@ -232,7 +232,7 @@ export async function writeCloudflareTypes(
   }
   // With src/worker.ts, wrangler types reads it as `main`, so Durable Object namespaces and RPC
   // are typed from the real classes; then the config is a copy, and the secret files are named.
-  const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), WORKER_ENTRY)
+  const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), options.worker ?? WORKER_ENTRY)
   const worker = file && existsSync(workerFile) ? workerFile : undefined
   if (worker) hash.update(`\0worker\0${JSON.stringify(scanWorker(readFileSync(worker, 'utf8')))}`)
   const digest = hash.digest('hex')
