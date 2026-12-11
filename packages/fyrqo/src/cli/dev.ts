@@ -29,7 +29,7 @@ export async function dev(
   overrides: ConfigOverrides = {},
 ): Promise<void> {
   let config: ResolvedConfig = await loadConfig(root, 'dev', overrides)
-  // Kept across rebuilds: it encodes `/_fyrqo/img/` files when they are first requested.
+  // Kept across rebuilds: it encodes the files under `/_fyrqo/img/` (`img/` in `assetsPrefix`) when they are first requested.
   let images = new ImagePipeline(config.images, config.publicDir)
   let handler: Handler | null = null
   let clientDir = ''
@@ -198,19 +198,15 @@ export async function dev(
           if (image) return image
           // Static files keep working while the build is broken: from the last good build, or
           // straight from public/ when no build has succeeded yet (favicon, images, fonts).
+          // The build's files are cached as in production, wherever `assetsPrefix` puts them.
+          const files = {
+            immutablePrefix: config.assetsPrefix,
+            ...(devHeaders ? { headers: devHeaders } : {}),
+          }
           const file =
             (clientDir
-              ? await serveStatic(
-                  request,
-                  { dir: clientDir, ...(devHeaders ? { headers: devHeaders } : {}) },
-                  bunFiles,
-                )
-              : null) ??
-            (await serveStatic(
-              request,
-              { dir: config.publicDir, ...(devHeaders ? { headers: devHeaders } : {}) },
-              bunFiles,
-            ))
+              ? await serveStatic(request, { dir: clientDir, ...files }, bunFiles)
+              : null) ?? (await serveStatic(request, { dir: config.publicDir, ...files }, bunFiles))
           if (file) return file
           if (buildError) {
             const page = (request.headers.get('accept') ?? '').includes('text/html')

@@ -1671,6 +1671,72 @@
       "expect": "/_fyrqo/x.js"
     },
     {
+      "name": "pes: build files are left wherever assetsPrefix puts them",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source"
+      },
+      "href": "/assets/src/components/Cart-84wm9819.js",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/assets/src/components/Cart-84wm9819.js"
+    },
+    {
+      "name": "pes: the realtime endpoint is left",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source"
+      },
+      "href": "/_fyrqo/ch/chat?room=lobby",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/_fyrqo/ch/chat?room=lobby"
+    },
+    {
       "name": "pes: files are left",
       "options": {
         "source": "en",

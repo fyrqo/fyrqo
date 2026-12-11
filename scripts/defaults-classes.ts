@@ -3,7 +3,8 @@
  * `packages/fyrqo/src/config/defaults.ts` is one of:
  *
  * - a config option: `schema.ts` reads it as `d.NAME`, and it needs no entry here;
- * - `option`: set where it is used, through an adapter's or a function's own option, or a file the app owns;
+ * - `option`: set where it is used, through an adapter's or a function's own option, or a file the app owns; or
+ *   moved by a config option it is a part of (`IMAGE_PREFIX` is a folder of `assetsPrefix`);
  * - `fixed`: fixed by design, with the reason (a platform's rule, or a detail the browser and server must agree on);
  * - `planned`: should be changeable and is not yet. This list only gets shorter.
  *
@@ -50,6 +51,8 @@ export const CLASSES: Record<string, DefaultClass> = {
   CSP_DIRECTIVES: option('`security.csp` (the policy `true` stands for)'),
   STORE_VERSION: option('`persist.version` in `defineStore`'),
   STORE_DEBOUNCE: option('`persist.debounce` in `defineStore`'),
+  IMAGE_PREFIX: option('`assetsPrefix` (encoded images are in its `img/` folder)'),
+  I18N_CHUNK_PREFIX: option('`assetsPrefix` (catalog chunks are in its `i18n/` folder)'),
 
   // Fixed by design
   ENV_MODE: fixed(ENV_NAME),
@@ -99,8 +102,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
 
   // Should be changeable, and are not yet (RFC 0020, step 2)
-  IMAGE_PREFIX: planned('`image.prefix`'),
-  I18N_CHUNK_PREFIX: planned('`i18n.chunkPrefix`'),
   I18N_UNLOCALIZED: planned(
     '`i18n.unlocalized`, and endpoint folders found by the build (RFC 0019)',
   ),

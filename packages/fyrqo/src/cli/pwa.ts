@@ -303,6 +303,7 @@ export function writePwa(
   icons: ManifestIcon[],
   clientDir: string,
   dev: boolean,
+  assetsPrefix: string = ASSETS_PREFIX,
 ): string {
   const manifest = {
     ...pwa.manifest,
@@ -316,10 +317,9 @@ export function writePwa(
   if (pwa.themeColor) head += `<meta name="theme-color" content="${pwa.themeColor}">`
   // No worker in dev: it would serve old builds from its cache while you edit.
   if (pwa.offline && !dev) {
-    const assets = files(
-      join(clientDir, ASSETS_PREFIX.replace(/^\/|\/$/g, '')),
-      ASSETS_PREFIX,
-    ).filter((f) => !f.endsWith('.map'))
+    const assets = files(join(clientDir, assetsPrefix.slice(1, -1)), assetsPrefix).filter(
+      (f) => !f.endsWith('.map'),
+    )
     const precache = [
       ...new Set([
         ...pwa.offline.precache,
@@ -335,7 +335,7 @@ export function writePwa(
         cachePrefix: pwa.offline.cachePrefix,
         precache,
         ...(pwa.offline.fallback ? { fallback: pwa.offline.fallback } : {}),
-        assetsPrefix: ASSETS_PREFIX,
+        assetsPrefix,
       }),
     )
     head += registerScript(pwa.offline.path, pwa.offline.scope)

@@ -13,7 +13,7 @@ import { brotliCompressSync } from 'node:zlib'
 import type { BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { fyrqoPlugin } from '#compiler'
-import { ASSETS_PREFIX } from '#config/defaults'
+import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import { missingPackages } from '#config/packages'
 import { apiDts, openapiDocument, operationSchemas } from '#openapi'
@@ -24,7 +24,7 @@ import { type BoundaryFile, importPath, scanRoutes } from '#router/scan'
 import type { Builtin, ClientManifest } from '#server'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches } from './boundary.ts'
-import type { ResolvedConfig } from './config.ts'
+import { type ResolvedConfig, underAssets } from './config.ts'
 import {
   ADDON_FILE,
   type CrateInfo,
@@ -117,9 +117,6 @@ async function prepareRust(
   return { crates, loader: { kind: 'addon' } }
 }
 
-/** Hashed build assets live in this folder of the client output. */
-const ASSET_DIR = ASSETS_PREFIX.slice(1, -1)
-
 const here = import.meta.dir
 
 /**
@@ -149,7 +146,7 @@ export interface BuildOptions {
   outDir?: string
   /** Dev: the Node-API addon already built for `rust:` imports (absolute path). */
   addon?: string
-  /** Dev: the image pipeline, kept across rebuilds (it serves `/_fyrqo/img/` on demand). */
+  /** Dev: the image pipeline, kept across rebuilds (it serves `/_fyrqo/img/`, or `img/` in `assetsPrefix`, on demand). */
   images?: ImagePipeline
   /** The environment the build reads variables from. Default: `process.env`. */
   env?: BuildEnv
@@ -430,6 +427,9 @@ export async function build(
     options.outDir && dev ? join(outDir, 'generated') : join(config.workDir, 'generated')
   const serverDir = join(outDir, 'server')
   const clientDir = join(outDir, 'client')
+  // Hashed build files live in this folder of the client output, served at `assetsPrefix`.
+  const { assetsPrefix } = config
+  const assetDir = assetsPrefix.slice(1, -1)
   rmSync(outDir, { recursive: true, force: true })
   mkdirSync(serverDir, { recursive: true })
   mkdirSync(clientDir, { recursive: true })
@@ -546,9 +546,9 @@ export async function build(
       // The import graph as the bundler resolved it: what the server-only check walks.
       metafile: true,
       naming: {
-        entry: `${ASSET_DIR}/[dir]/[name]-[hash].[ext]`,
-        chunk: `${ASSET_DIR}/c-[hash].[ext]`,
-        asset: `${ASSET_DIR}/a-[hash].[ext]`,
+        entry: `${assetDir}/[dir]/[name]-[hash].[ext]`,
+        chunk: `${assetDir}/c-[hash].[ext]`,
+        asset: `${assetDir}/a-[hash].[ext]`,
       },
       define: {
         'import.meta.env.DEV': String(dev),
@@ -610,8 +610,7 @@ export async function build(
       const rel = relative(config.root, file).replace(/\.[jt]sx?$/, '')
       const out = client.outputs.find(
         (o) =>
-          o.kind === 'entry-point' &&
-          relative(clientDir, o.path).startsWith(`${ASSET_DIR}/${rel}-`),
+          o.kind === 'entry-point' && relative(clientDir, o.path).startsWith(`${assetDir}/${rel}-`),
       )
       if (!out) throw new Error(`No client output for island ${id}`)
       manifestIslands[id] = `/${relative(clientDir, out.path).split('\\').join('/')}`
@@ -624,11 +623,11 @@ export async function build(
       // Bun names it after its folder (`.fyrqo/generated/`); dot-folders are skipped by some
       // static hosts, so move it next to the chunks and fix its relative imports.
       const code = await out.text()
-      const up = relative(dirname(out.path), join(clientDir, ASSET_DIR)).split('\\').join('/')
+      const up = relative(dirname(out.path), join(clientDir, assetDir)).split('\\').join('/')
       const moved = code.replaceAll(`"${up}/`, '"./').replaceAll(`'${up}/`, "'./")
-      const target = join(clientDir, ASSET_DIR, basename(out.path))
+      const target = join(clientDir, assetDir, basename(out.path))
       writeFileSync(target, moved)
-      routerUrl = `${ASSETS_PREFIX}${basename(out.path)}`
+      routerUrl = `${assetsPrefix}${basename(out.path)}`
       routerMoved = [out.path, target]
     }
     for (const o of client.outputs) {
@@ -644,7 +643,7 @@ export async function build(
     // left of it under the assets, and the parents that emptied.
     const mirrored = relative(config.root, genDir)
     if (routerMoved && !mirrored.startsWith('..') && !isAbsolute(mirrored)) {
-      const assets = join(clientDir, ASSET_DIR)
+      const assets = join(clientDir, assetDir)
       rmSync(join(assets, mirrored), { recursive: true, force: true })
       for (
         let dir = dirname(join(assets, mirrored));
@@ -681,7 +680,7 @@ export async function build(
     )
     const cssBuild = await Bun.build({
       entrypoints: [cssEntry],
-      outdir: join(clientDir, ASSET_DIR),
+      outdir: join(clientDir, assetDir),
       naming: { entry: 'styles-[hash].[ext]', asset: 'a-[hash].[ext]' },
       minify: !dev,
       throw: false,
@@ -691,8 +690,8 @@ export async function build(
     if (out) {
       const text = extractDataUrls(
         await out.text(),
-        join(clientDir, ASSET_DIR),
-        ASSETS_PREFIX,
+        join(clientDir, assetDir),
+        assetsPrefix,
         config.cssAssetInlineLimit,
       )
       writeFileSync(out.path, text)
@@ -731,6 +730,7 @@ export async function build(
       usedMessages,
       extraction.ids,
       catalogs,
+      underAssets(assetsPrefix, I18N_CHUNK_PREFIX),
     )
     if (Object.keys(chunks).length > 0) manifest.i18n = chunks
   }
@@ -744,9 +744,9 @@ export async function build(
     if (pages.length > 0) {
       const json = JSON.stringify(pages)
       const file = `loading-${Bun.hash(json).toString(36)}.json`
-      mkdirSync(join(clientDir, ASSET_DIR), { recursive: true })
-      writeFileSync(join(clientDir, ASSET_DIR, file), json)
-      manifest.loading = `${ASSETS_PREFIX}${file}`
+      mkdirSync(join(clientDir, assetDir), { recursive: true })
+      writeFileSync(join(clientDir, assetDir, file), json)
+      manifest.loading = `${assetsPrefix}${file}`
     }
     // Any change to client code gives a new id; the router then loads pages fully.
     const parts = [
@@ -773,7 +773,7 @@ export async function build(
     generated += icons.head
     manifestIcons = icons.manifest
   }
-  if (config.pwa) generated += writePwa(config.pwa, manifestIcons, clientDir, dev)
+  if (config.pwa) generated += writePwa(config.pwa, manifestIcons, clientDir, dev, assetsPrefix)
   const head = mergeHead(config.app.head ?? '', generated)
   // 8. Translation and reader preferences: what both runtimes render them with.
   const preferences = await declaredPreferences(server.outputs, serverDir)
@@ -816,9 +816,17 @@ export async function build(
   const appOptions = { ...baseOptions, headers }
   // Files get the same rules; the host adds `dir` when it starts.
   const requiredEnv = requiredServerEnv(config.env)
+  // The file server caches the build's files for good wherever `assetsPrefix` puts them; `/_fyrqo/` is its default.
+  const immutablePrefix =
+    config.server.static?.immutablePrefix ??
+    (assetsPrefix === ASSETS_PREFIX ? undefined : assetsPrefix)
   const serveOptions = {
     ...config.server,
-    static: { ...config.server.static, headers },
+    static: {
+      ...config.server.static,
+      ...(immutablePrefix === undefined ? {} : { immutablePrefix }),
+      headers,
+    },
     // Checked when the server starts, on both runtimes.
     ...(requiredEnv.length > 0 ? { requiredEnv } : {}),
   }

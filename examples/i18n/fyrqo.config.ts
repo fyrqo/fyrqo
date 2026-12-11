@@ -7,5 +7,7 @@ export default defineConfig({
     locales: ['en', 'es', 'ar'],
     site: 'https://i18n.example.com',
   },
+  // The build's files (island code, CSS, catalog chunks) under `/assets/` instead of the default `/_fyrqo/`.
+  assetsPrefix: '/assets/',
   budgets: { clientJs: 8 },
 })

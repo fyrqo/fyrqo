@@ -483,7 +483,7 @@ export interface ShutdownOptions {
 export interface StaticOptions {
   /** Directory to serve files from. Static serving is off without one; `serve.json` leaves it to the host, which adds `client/` next to the server. */
   dir?: string
-  /** URL prefix of hashed, never-changing assets. Default `/_fyrqo/`. */
+  /** URL prefix of hashed, never-changing assets. Default `/_fyrqo/`; the build writes the app's `assetsPrefix` here when it is another. */
   immutablePrefix?: string
   /** `cache-control` for hashed assets. Default one year, `immutable`. */
   immutableCacheControl?: string

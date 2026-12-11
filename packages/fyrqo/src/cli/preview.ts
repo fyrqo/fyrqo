@@ -29,7 +29,12 @@ export async function preview(
   const built = existsSync(serveJson)
     ? (JSON.parse(readFileSync(serveJson, 'utf8')) as ServeOptions).static?.headers
     : undefined
-  const headers = built ? { headers: built } : {}
+  // Static files as production serves them: the build's files are cached for good wherever `assetsPrefix` puts them.
+  const files = {
+    ...config.server.static,
+    immutablePrefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
+    ...(built ? { headers: built } : {}),
+  }
   if (existsSync(staticDir) && config.adapter?.name === 'fyrqo/adapters/static') {
     // Like a static host: files first, then 404.html. Compressed like a CDN would, so local
     // Lighthouse runs match production.
@@ -46,7 +51,7 @@ export async function preview(
       (p) => {
         const s = createServer(
           missing,
-          { ...base, static: { ...config.server.static, ...headers, dir: staticDir } },
+          { ...base, static: { ...files, dir: staticDir } },
           { files: bunFiles, host: 'bun' },
         )
         return Bun.serve({ port: p, hostname: 'localhost', fetch: (r) => s.fetch(r) })
@@ -92,7 +97,7 @@ export async function preview(
       serveBun(handler, {
         ...base,
         port: p,
-        static: { ...config.server.static, ...headers, dir: join(config.outDir, 'client') },
+        static: { ...files, dir: join(config.outDir, 'client') },
       }),
     wanted,
     { strict, attempts: config.portAttempts },

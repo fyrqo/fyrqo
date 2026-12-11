@@ -15,6 +15,8 @@ Everything under `/_fyrqo/` (island chunks, CSS, fonts, images referenced from C
 Cache-Control: public, max-age=31536000, immutable
 ```
 
+`/_fyrqo/` is the default of [`assetsPrefix`](/docs/project-structure#where-the-build-files-are-served). An app that sets another gets the same header there.
+
 Deploys never invalidate unchanged files.
 
 ## HTML

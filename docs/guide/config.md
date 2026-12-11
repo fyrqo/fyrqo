@@ -93,7 +93,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.port` | `number` | `3000` | Port. |
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
 | `server.static` | `object` | — | Static files (the build's client folder). |
-| `server.static.immutablePrefix` | `string` | `"/_fyrqo/"` | URL prefix of hashed assets. |
+| `server.static.immutablePrefix` | `string` | — | URL prefix of the files cached for good (`immutableCacheControl`). Default: `assetsPrefix`. |
 | `server.static.immutableCacheControl` | `string` | `"public, max-age=31536000, immutable"` | `cache-control` for hashed assets. |
 | `server.static.cacheControl` | `string` | `"public, max-age=0, must-revalidate"` | `cache-control` for other files. |
 | `server.static.htmlExtension` | `boolean` | `true` | Serve `/about` from `about.html`. |
@@ -302,6 +302,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `workDir` | `string` | `".fyrqo"` | Fyrqo's work folder: generated types (`types/`), generated Rust, caches and the dev server's files. Git-ignored. Change it together with the `include` of your tsconfig. |
 | `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
+| `assetsPrefix` | `string` | `"/_fyrqo/"` | URL prefix of the files the build writes (island code, CSS, fonts, images, catalog chunks), and their folder in the client output. Starts and ends with `/`. |
 | `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and images referenced from CSS under this many bytes stay inline. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
@@ -348,6 +349,8 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CSP_DIRECTIVES` | `["default-src 'self'","script-src 'self'","style-src 'sel…` | `security.csp` (the policy `true` stands for) |
 | `STORE_VERSION` | `1` | `persist.version` in `defineStore` |
 | `STORE_DEBOUNCE` | `0` | `persist.debounce` in `defineStore` |
+| `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `assetsPrefix` (encoded images are in its `img/` folder) |
+| `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 
 ### Fixed by design
 
@@ -389,8 +392,6 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 
 | Default | Value | Planned option |
 | --- | --- | --- |
-| `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `image.prefix` |
-| `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `i18n.chunkPrefix` |
 | `I18N_UNLOCALIZED` | `["/api","/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
 
 <!-- defaults:end -->

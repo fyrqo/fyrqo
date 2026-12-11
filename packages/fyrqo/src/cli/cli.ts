@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
-import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT } from '#config/defaults'
+import { CACHE_IMMUTABLE, DEV_PORT } from '#config/defaults'
 import { FEATURE_PACKAGES } from '#config/packages'
 import { add } from './add.ts'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
@@ -251,11 +251,12 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       workDir: config.workDir,
       clientDir: result.clientDir,
       srcDir: config.srcDir,
+      assetsPrefix: config.assetsPrefix,
       serverEntry: result.serverEntry,
       prerendered,
       headers: result.headers,
       immutable: {
-        prefix: config.server.static?.immutablePrefix ?? ASSETS_PREFIX,
+        prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
         cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
       },
       ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),

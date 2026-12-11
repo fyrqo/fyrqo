@@ -5,7 +5,8 @@ import { HANDLER } from './handler.ts'
 
 /**
  * Builds `dist/lambda/index.mjs` (handler: `index.handler`) and `dist/lambda/client` for S3/CloudFront.
- * Route `/_fyrqo/*` and public files to S3, everything else to the function URL.
+ * Route the build's files (`/_fyrqo/*`, or your `assetsPrefix`) and public files to S3, everything else to the
+ * function URL.
  */
 export function awsLambdaAdapter(): {
   name: string

@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import type { BunPlugin } from 'bun'
-import { IMAGE_MAX_PIXELS, IMAGE_PREFIX } from '#config/defaults'
+import { IMAGE_MAX_PIXELS } from '#config/defaults'
 import type { ImageOptions, ImageSource } from '#spec'
 import { type Codec, type DecodeFormat, type EncodeFormat, jsquash } from './codecs.ts'
 import { EncoderPool, type EncodeTask } from './pool.ts'
@@ -72,6 +72,8 @@ export interface ResolvedImages {
   maxAgeDays: number
   /** Absolute. */
   cacheDir: string
+  /** Where encoded images are served, and their folder in the client output: `img/` in `assetsPrefix` (`/_fyrqo/img/`). */
+  prefix: string
   /** The app's root, where the codecs are installed (RFC 0013). */
   root: string
 }
@@ -96,7 +98,7 @@ const MIME: Record<string, string> = {
   svg: 'image/svg+xml',
 }
 
-/** One file the build writes under `/_fyrqo/img/`. */
+/** One file the build writes under `images.prefix` (`/_fyrqo/img/`). */
 type Output =
   | { kind: 'copy'; source: string }
   | {
@@ -128,7 +130,7 @@ export function sourceWidths(width: number, widths: number[]): number[] {
 export function describeImage(
   file: string,
   bytes: Uint8Array,
-  images: Pick<ResolvedImages, 'widths' | 'formats' | 'quality' | 'avifSpeed' | 'root'> &
+  images: Pick<ResolvedImages, 'widths' | 'formats' | 'quality' | 'avifSpeed' | 'root' | 'prefix'> &
     Partial<Pick<ResolvedImages, 'maxPixels'>>,
   codec: () => Pick<Codec, 'version'> = () => jsquash(images.root),
 ): { source: ImageSource; outputs: Map<string, Output> } {
@@ -150,7 +152,7 @@ export function describeImage(
     outputs.set(out, { kind: 'copy', source: file })
     return {
       source: {
-        src: `${IMAGE_PREFIX}${out}`,
+        src: `${images.prefix}${out}`,
         width: p.width,
         height: p.height,
         format: p.format,
@@ -174,7 +176,7 @@ export function describeImage(
     for (const width of widths) {
       const height = Math.max(1, Math.round((width * p.height) / p.width))
       const out = `${name}.${hash}.${width}.${EXT[format]}`
-      urls[width] = `${IMAGE_PREFIX}${out}`
+      urls[width] = `${images.prefix}${out}`
       const quality =
         format === 'avif'
           ? [images.quality.avif, images.avifSpeed]
@@ -338,7 +340,7 @@ export class ImagePipeline {
     if (missing.length > 0)
       log(`images: encoding ${missing.length} file${missing.length === 1 ? '' : 's'}`)
     await this.encode(missing)
-    const dir = join(clientDir, IMAGE_PREFIX.slice(1))
+    const dir = join(clientDir, this.images.prefix.slice(1))
     mkdirSync(dir, { recursive: true })
     const now = new Date()
     for (const [name, o] of this.outputs) {
@@ -364,10 +366,11 @@ export class ImagePipeline {
     }
   }
 
-  /** Dev: answers `/_fyrqo/img/<file>`, encoding it on first request. */
+  /** Dev: answers `/_fyrqo/img/<file>` (`images.prefix`), encoding it on first request. */
   async serve(pathname: string): Promise<Response | null> {
-    if (!pathname.startsWith(IMAGE_PREFIX)) return null
-    const name = pathname.slice(IMAGE_PREFIX.length)
+    const { prefix } = this.images
+    if (!pathname.startsWith(prefix)) return null
+    const name = pathname.slice(prefix.length)
     const o = this.outputs.get(name)
     if (!o) return null
     let file = o.source

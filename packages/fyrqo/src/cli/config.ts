@@ -26,7 +26,7 @@ export interface AdapterContext {
   root: string
   /** `dist` by default. */
   outDir: string
-  /** Static assets to serve as-is: `public/` plus `/_fyrqo/*` hashed bundles. */
+  /** Static assets to serve as-is: `public/` plus the hashed bundles under `assetsPrefix` (`/_fyrqo/*`). */
   clientDir: string
   /** The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). */
   srcDir?: string
@@ -38,8 +38,10 @@ export interface AdapterContext {
   prerendered: string[]
   /** Response header rules (`security`, with the CSP hashes, and `headers`): for a `_headers` file or the like. */
   headers: Required<HeaderRule>[]
-  /** Hashed build files: their URL prefix and `Cache-Control` (`server.static`). */
+  /** Files cached for good: their URL prefix and `Cache-Control` (`server.static`; the prefix is `assetsPrefix` unless set). */
   immutable: { prefix: string; cacheControl: string }
+  /** URL prefix of the files the build wrote (`assetsPrefix`, `/_fyrqo/` by default): their folder in `clientDir`. */
+  assetsPrefix?: string
   /** With `icon` in the config: writes Tauri's icons into a Tauri project; returns the files. */
   icons?: { tauri: (tauriDir: string) => Promise<string[]> }
   /** `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). */
@@ -271,6 +273,12 @@ export interface FyrqoConfig {
   outDir?: string
   publicDir?: string
   /**
+   * URL prefix of the files the build writes: island code, CSS, fonts and images from CSS, encoded images (`img/`)
+   * and catalog chunks (`i18n/`). Also their folder in the client output. Starts and ends with `/`. Default
+   * `/_fyrqo/`. Hosts cache everything under it for good (`server.static.immutablePrefix` follows it).
+   */
+  assetsPrefix?: string
+  /**
    * Fyrqo's work folder, relative to the root: generated types (`types/`), generated Rust, caches and the dev
    * server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too.
    */
@@ -398,6 +406,31 @@ function inSrc(srcDir: string, option: string, value: string): string {
   return to
 }
 
+/**
+ * A default URL inside the default assets folder (`/_fyrqo/img/`), inside the app's instead (`/assets/img/`): the
+ * folders of the build keep their names under whatever `assetsPrefix` is.
+ */
+export function underAssets(assetsPrefix: string, url: string): string {
+  return `${assetsPrefix}${url.slice(d.ASSETS_PREFIX.length)}`
+}
+
+/**
+ * `assetsPrefix`, checked: a URL path of plain folder names with a slash at both ends. The build writes its files
+ * into the folder of the same name, so a name is letters, digits, `-`, `_`, `.` or `~`, and has no leading dot
+ * (static hosts, and Fyrqo's own file server, don't serve dot-folders).
+ */
+export function resolveAssetsPrefix(value: string = d.ASSETS_PREFIX): string {
+  if (!/^\/(?:[\w~-][\w.~-]*\/)+$/.test(value))
+    throw new Error(
+      `[fyrqo] assetsPrefix is a URL path that starts and ends with "/", like "${d.ASSETS_PREFIX}" or "/static/", not "${value}". Each folder in it is letters, digits, "-", "_", "." or "~", and does not start with a dot.`,
+    )
+  if (value.startsWith(d.CHANNEL_PREFIX))
+    throw new Error(
+      `[fyrqo] assetsPrefix "${value}" is where realtime channels are served (${d.CHANNEL_PREFIX}<name>). Use another folder.`,
+    )
+  return value
+}
+
 /** `i18n`: every option resolved and checked, defaults from `defaults.ts`. */
 export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
   const fail = (m: string): never => {
@@ -493,6 +526,8 @@ export interface ResolvedConfig {
   hooksFile: string
   outDir: string
   publicDir: string
+  /** URL prefix of the build's files, with both slashes (`/_fyrqo/`). */
+  assetsPrefix: string
   /** Fyrqo's work folder (absolute). */
   workDir: string
   inlineCssLimit: number
@@ -657,6 +692,7 @@ export function resolveImages(
   root: string,
   i: ImagesConfig = {},
   workDir: string = join(root, d.WORK_DIR),
+  assetsPrefix: string = d.ASSETS_PREFIX,
 ): ResolvedImages {
   return {
     widths: i.widths ?? d.IMAGE_WIDTHS,
@@ -680,6 +716,7 @@ export function resolveImages(
     maxPixels: i.maxPixels ?? d.IMAGE_MAX_PIXELS,
     maxAgeDays: i.cache?.maxAgeDays ?? d.IMAGE_CACHE_MAX_AGE_DAYS,
     cacheDir: join(workDir, 'cache', 'images'),
+    prefix: underAssets(assetsPrefix, d.IMAGE_PREFIX),
     root,
   }
 }
@@ -751,6 +788,7 @@ export async function loadConfig(
   })
   const workDir = join(root, config.workDir ?? d.WORK_DIR)
   const srcDir = join(root, config.srcDir ?? d.SRC_DIR)
+  const assetsPrefix = resolveAssetsPrefix(config.assetsPrefix)
   const cors = config.backend?.cors ?? false
   const icon = resolveIcon(config.icon, root)
   const pwa = config.pwa
@@ -792,7 +830,7 @@ export async function loadConfig(
     security: config.security ?? {},
     ...(icon ? { icon } : {}),
     ...(pwa ? { pwa } : {}),
-    images: resolveImages(root, config.images, workDir),
+    images: resolveImages(root, config.images, workDir, assetsPrefix),
     ...(config.og ? { og: config.og === true ? {} : config.og } : {}),
     ...(config.i18n ? { i18n: resolveI18n(root, config.i18n) } : {}),
     preferences: {
@@ -817,6 +855,7 @@ export async function loadConfig(
     hooksFile: inSrc(srcDir, 'hooksFile', config.hooksFile ?? d.HOOKS_FILE),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),
+    assetsPrefix,
     workDir,
     inlineCssLimit: config.inlineCssLimit ?? d.INLINE_CSS_LIMIT,
     cssAssetInlineLimit: config.cssAssetInlineLimit ?? d.CSS_ASSET_INLINE_LIMIT,
