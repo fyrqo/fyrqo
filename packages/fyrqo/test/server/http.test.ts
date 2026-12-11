@@ -201,3 +201,35 @@ describe('cross-site form submissions (CSRF)', () => {
     expect(posted).toEqual(['action', 'action', 'action', 'endpoint', 'endpoint'])
   })
 })
+
+test('a page and an endpoint at one URL vary on Accept', async () => {
+  const handler = createHandler({
+    routes: [
+      {
+        id: '/news',
+        pattern: '/news',
+        layouts: [],
+        page: { revalidate: 60, default: () => new SSRNode('<p>news</p>') as never },
+        endpoint: { GET: () => json({ n: 1 }) },
+      },
+      {
+        id: '/solo',
+        pattern: '/solo',
+        layouts: [],
+        page: { default: () => new SSRNode('<p>solo</p>') as never },
+      },
+    ],
+    manifest,
+  })
+  const get = (path: string, accept: string) =>
+    handler(new Request(`http://site.example${path}`, { headers: { accept } }))
+  for (const state of ['MISS', 'HIT']) {
+    const page = await get('/news', 'text/html')
+    expect(page.headers.get('x-fyrqo-cache')).toBe(state)
+    expect(page.headers.get('vary')).toContain('Accept')
+  }
+  const api = await get('/news', 'application/json')
+  expect(await api.json()).toEqual({ n: 1 })
+  expect(api.headers.get('vary')).toBe('Accept')
+  expect((await get('/solo', 'text/html')).headers.get('vary') ?? '').not.toContain('Accept')
+})

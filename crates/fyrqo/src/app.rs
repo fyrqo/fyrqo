@@ -562,6 +562,21 @@ fn with_status(mut r: Response, status: u16) -> Response {
 }
 
 /// Copies headers set during the request (cookies...) onto an early response.
+/// Adds `field` to the response's `Vary` unless it's there (or `*`).
+fn vary_on(mut r: Response, field: &'static str) -> Response {
+    let listed = r
+        .headers()
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|v| v.trim() == "*" || v.trim().eq_ignore_ascii_case(field));
+    if !listed {
+        r.headers_mut().append(header::VARY, HeaderValue::from_static(field));
+    }
+    r
+}
+
 fn with_headers(mut r: Response, set: &HeaderMap) -> Response {
     for (k, v) in set {
         if *k == header::SET_COOKIE || !r.headers().contains_key(k) {
@@ -961,6 +976,9 @@ impl Inner {
         }
         let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
         let wants_page = !api && route.page.is_some() && get && wants_html(&ctx.headers);
+        // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
+        let negotiated = !api && get && route.page.is_some() && route.endpoint.is_some();
+        let answer = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
         // A page at a URL without its locale: to the reader's locale's URL.
         if wants_page
             && let Some(loc) = &ctx.resolution
@@ -971,7 +989,7 @@ impl Inner {
             for v in &loc.vary {
                 r.headers_mut().append(header::VARY, HeaderValue::from_static(v));
             }
-            return Ok(r);
+            return Ok(answer(r));
         }
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
             if is_form(&ctx.method, &ctx.headers) && cross_site(ctx, &self.trusted) {
@@ -987,7 +1005,7 @@ impl Inner {
                     let _ = ctx.input.set(input);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-                return f(ctx.clone()).await.map(|r| with_headers(r, &Self::out_headers(ctx)));
+                return f(ctx.clone()).await.map(|r| answer(with_headers(r, &Self::out_headers(ctx))));
             }
             let allow: Vec<&str> =
                 ENDPOINT_METHODS.iter().copied().filter(|m| endpoint.handlers.contains_key(*m)).collect();
@@ -1002,9 +1020,9 @@ impl Inner {
                     && ctx.header("x-fyrqo-prerender") != Some("1")
                     && !crate::cache::not_shared(page.cache.as_deref())
             }) {
-                return self.from_cache(route, ctx, seconds).await;
+                return self.from_cache(route, ctx, seconds).await.map(answer);
             }
-            return self.render_page(route, ctx, HeaderMap::new()).await;
+            return self.render_page(route, ctx, HeaderMap::new()).await.map(answer);
         }
         Ok(text("Method Not Allowed", 405))
     }

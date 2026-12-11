@@ -150,6 +150,37 @@ fn endpoints_methods_and_bodies() {
 }
 
 #[test]
+fn a_page_and_an_endpoint_at_one_url_vary_on_accept() {
+    let mut news = Route::new("/news");
+    let mut p = page(|_| "news".into());
+    p.revalidate = Some(60.0);
+    news.page = Some(p);
+    let mut solo = Route::new("/solo");
+    solo.page = Some(page(|_| "solo".into()));
+    let a = App::builder()
+        .route(news)
+        .route(solo)
+        .api(Method::GET, "/news", |_ctx| async move { Ok(json(&HashMap::from([("n", 1)]))) })
+        .build()
+        .unwrap();
+    let vary = |h: &http::HeaderMap| -> Vec<String> {
+        h.get_all("vary").iter().map(|v| v.to_str().unwrap().to_string()).collect()
+    };
+    for _ in 0..2 {
+        // The miss and the cached hit alike.
+        let (_, h, body) = send(&a, req("GET", "/news", &[HTML], ""));
+        assert!(body.contains("news"));
+        assert!(vary(&h).iter().any(|v| v == "Accept"), "{h:?}");
+    }
+    let (_, h, body) = send(&a, req("GET", "/news", &[("accept", "application/json")], ""));
+    assert_eq!(body, "{\"n\":1}");
+    assert_eq!(vary(&h).iter().filter(|v| *v == "Accept").count(), 1);
+    // A page alone has one answer: nothing to vary.
+    let (_, h, _) = send(&a, req("GET", "/solo", &[HTML], ""));
+    assert!(!vary(&h).iter().any(|v| v == "Accept"));
+}
+
+#[test]
 fn forms_actions_and_csrf() {
     let a = app(AppOptions::default());
     let form = ("content-type", "application/x-www-form-urlencoded");

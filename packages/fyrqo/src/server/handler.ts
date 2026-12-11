@@ -451,6 +451,24 @@ function plainError(status: number, message: string, headers = new Headers()): R
   )
 }
 
+/** Adds `field` to the response's `Vary` unless it's there (or `*`). */
+function varyOn(response: Response, field: string): Response {
+  const listed = (response.headers.get('vary') ?? '').split(',').map((v) => v.trim().toLowerCase())
+  if (listed.includes('*') || listed.includes(field.toLowerCase())) return response
+  try {
+    response.headers.append('vary', field)
+    return response
+  } catch {
+    // Immutable headers (a fetched response): a copy that can carry it.
+    if (isUpgrade(response)) return response
+    const out = new Response(response.body, response)
+    out.headers.append('vary', field)
+    const body = bodies.get(response)
+    if (body !== undefined) bodies.set(out, body)
+    return out
+  }
+}
+
 /** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
 function withHeaders(response: Response, headers: Headers): Response {
   if ([...headers].length === 0) return response
@@ -1077,11 +1095,12 @@ export function createHandler(app: App): Handler {
         if ('response' in parsed) return withHeaders(parsed.response, headers)
         ctx.search = parsed.value
       }
-      const wantsPage =
-        !api &&
-        route.page &&
-        (request.method === 'GET' || request.method === 'HEAD') &&
-        wantsHtml(request)
+      const read = request.method === 'GET' || request.method === 'HEAD'
+      const wantsPage = !api && route.page && read && wantsHtml(request)
+      // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
+      const negotiated = !api && read && route.page !== undefined && route.endpoint !== undefined
+      const answer = (response: Response): Response =>
+        negotiated ? varyOn(response, 'Accept') : response
       // A page at a URL without its locale: to the reader's locale's URL.
       if (wantsPage && loc?.redirect) {
         const to = new Response(null, {
@@ -1089,7 +1108,7 @@ export function createHandler(app: App): Handler {
           headers: { location: loc.redirect, 'cache-control': 'no-store' },
         })
         if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
-        return to
+        return answer(to)
       }
       if (route.endpoint && !wantsPage) {
         // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
@@ -1097,7 +1116,7 @@ export function createHandler(app: App): Handler {
         if (isForm(request) && crossSite(ctx, trusted))
           return new Response('Cross-site form submission', { status: 403 })
         // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-        return withHeaders(await callEndpoint(route.endpoint, ctx), headers)
+        return answer(withHeaders(await callEndpoint(route.endpoint, ctx), headers))
       }
       const revalidate = route.page?.revalidate
       if (
@@ -1108,9 +1127,9 @@ export function createHandler(app: App): Handler {
         request.headers.get('x-fyrqo-prerender') !== '1' &&
         !notShared(route.page.cache)
       )
-        return await fromCache(route, ctx, revalidate, headers)
+        return answer(await fromCache(route, ctx, revalidate, headers))
       if (route.page)
-        return await renderPage(route.page, route.layouts, ctx, headers, route.loading)
+        return answer(await renderPage(route.page, route.layouts, ctx, headers, route.loading))
       return new Response('Method Not Allowed', { status: 405 })
     } catch (e) {
       return fromThrown(e, ctx, headers, route)
