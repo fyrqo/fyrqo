@@ -124,6 +124,46 @@ test('SSE POSTs need the session token: the public conn.id alone runs nothing', 
   expect(ran).toBe(1)
 })
 
+test('an SSE client too far behind is disconnected; one that reads keeps up', async () => {
+  const chunk = 'x'.repeat(20_000)
+  const feed: ChannelModule = {
+    join: (conn: Conn) => void conn.join('all'),
+    // 10 frames of 20 kB to everyone: 200 kB a call.
+    blast: (conn: Conn) => {
+      for (let i = 0; i < 10; i++) conn.to('all').emit('chunk', chunk)
+    },
+  }
+  const serve = (request: Request) =>
+    serveChannel({
+      name: 'feed',
+      mod: feed,
+      request,
+      url: new URL(request.url),
+      locals: {},
+      defaults,
+    })
+  const slow = await serve(new Request('http://x/_fyrqo/ch/feed'))
+  const fast = await serve(new Request('http://x/_fyrqo/ch/feed'))
+  const fastFrames = sseReader(fast)
+  const [hello] = await fastFrames(1)
+  const { id, token } = hello as { id: string; token: string }
+  // 8 calls: 1.6 MB to each client. The fast one reads after each; the slow one never does.
+  for (let i = 0; i < 8; i++) {
+    const res = await serve(
+      new Request(`http://x/_fyrqo/ch/feed?sid=${id}`, {
+        method: 'POST',
+        headers: { [CHANNEL_TOKEN_HEADER]: token },
+        body: '{"t":"emit","e":"blast","d":null}',
+      }),
+    )
+    expect(res.status).toBe(204)
+    await Bun.sleep(5)
+    expect((await fastFrames(10)).length).toBe(10)
+  }
+  const reader = (slow.body as ReadableStream<Uint8Array>).getReader()
+  await expect(reader.read()).rejects.toThrow('too far behind')
+})
+
 test('SSE + POST: hello, presence, events, RPC, validation errors', async () => {
   const res = await handler(new Request('http://x/_fyrqo/ch/chat'))
   expect(res.headers.get('content-type')).toBe('text/event-stream')

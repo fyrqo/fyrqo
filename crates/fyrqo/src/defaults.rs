@@ -158,6 +158,7 @@ pub const PWA_SCOPE: &str = "/";
 pub const PWA_START_URL: &str = "/";
 pub const REALTIME_HEARTBEAT: u64 = 25_000;
 pub const REALTIME_MAX_MESSAGE_BYTES: u64 = 65_536;
+pub const REALTIME_MAX_QUEUED_BYTES: u64 = 1_048_576;
 pub const REALTIME_TRANSPORTS: &[&str] = &["websocket", "sse"];
 pub const REDIRECT_STATUS: u64 = 303;
 pub const REFERRER_POLICY: &str = "strict-origin-when-cross-origin";

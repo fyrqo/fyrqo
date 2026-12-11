@@ -49,6 +49,7 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).
 - **Rooms on connect:** `connect('chat', { room: 'lobby' })` joins `lobby` before your `join` runs.
 - **Transports:** WebSocket, falling back to SSE + POST through any proxy. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat` and `maxMessageBytes` are [options](/docs/config).
+- **Slow clients:** a connection with more than 1 MiB of frames waiting to be sent (a stalled tab, a bad network) is closed instead of growing the server's memory. The client reconnects and `join` runs again; events sent while it was away are not replayed, so send state that matters again on `join`.
 - **Security:** cross-site connections are refused (403), like cross-site forms. `conn.id` is not a secret, so you can show it to others (as `from` above): over SSE, the client's POSTs carry a separate token that only it received, in its `hello` frame, and the server takes frames only with that token, only for SSE sessions, and only when `sse` is among `realtime.transports`.
 
 | Host | WebSocket | SSE |
