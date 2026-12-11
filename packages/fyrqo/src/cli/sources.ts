@@ -36,10 +36,14 @@ export function parseJsonc(text: string): unknown {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
 }
 
-/** The effective `compilerOptions` of a tsconfig, following `extends` (paths and packages). */
-export function compilerOptions(file: string, seen = new Set<string>()): Record<string, unknown> {
-  if (seen.has(file)) throw new Error(`[fyrqo] tsconfig extends itself: ${file}`)
-  seen.add(file)
+/**
+ * The effective `compilerOptions` of a tsconfig, following `extends` (paths and packages).
+ * `chain` holds the files being followed down to this one, not every file read: two presets may
+ * share a base, and only a file that leads back to itself is a cycle.
+ */
+export function compilerOptions(file: string, chain = new Set<string>()): Record<string, unknown> {
+  if (chain.has(file)) throw new Error(`[fyrqo] tsconfig extends itself: ${file}`)
+  chain.add(file)
   const json = parseJsonc(readFileSync(file, 'utf8')) as {
     extends?: string | string[]
     compilerOptions?: Record<string, unknown>
@@ -53,8 +57,9 @@ export function compilerOptions(file: string, seen = new Set<string>()): Record<
         ? resolve(dirname(file), base)
         : Bun.resolveSync(base, dirname(file))
     if (!path.endsWith('.json') && !existsSync(path)) path += '.json'
-    merged = { ...merged, ...compilerOptions(path, seen) }
+    merged = { ...merged, ...compilerOptions(path, chain) }
   }
+  chain.delete(file)
   return { ...merged, ...json.compilerOptions }
 }
 
