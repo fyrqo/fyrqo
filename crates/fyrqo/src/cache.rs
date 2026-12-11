@@ -68,6 +68,16 @@ impl CacheStore for MemoryCache {
     }
 }
 
+/// Whether a `Cache-Control` value forbids sharing the response (`private`, `no-store`; RFC 9111 §5.2.2).
+pub fn not_shared(cache_control: Option<&str>) -> bool {
+    cache_control.is_some_and(|cc| {
+        cc.split(',').any(|d| {
+            let name = d.split('=').next().unwrap_or("").trim();
+            name.eq_ignore_ascii_case("private") || name.eq_ignore_ascii_case("no-store")
+        })
+    })
+}
+
 /// The cache key of a URL: host, path and query, so one host can't poison another's pages.
 pub fn cache_key(url: &crate::Url) -> String {
     format!("{}{}{}", url.host, url.pathname, url.search)

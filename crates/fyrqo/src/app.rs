@@ -996,9 +996,12 @@ impl Inner {
             return Ok(with_headers(r, &Self::out_headers(ctx)));
         }
         if let Some(page) = &route.page {
-            if let Some(seconds) =
-                page.revalidate.filter(|_| !self.dev() && get && ctx.header("x-fyrqo-prerender") != Some("1"))
-            {
+            if let Some(seconds) = page.revalidate.filter(|_| {
+                !self.dev()
+                    && get
+                    && ctx.header("x-fyrqo-prerender") != Some("1")
+                    && !crate::cache::not_shared(page.cache.as_deref())
+            }) {
                 return self.from_cache(route, ctx, seconds).await;
             }
             return self.render_page(route, ctx, HeaderMap::new()).await;
@@ -1501,10 +1504,22 @@ impl Inner {
             fresh.kv = ctx.kv.clone();
             fresh.db = ctx.db.clone();
             fresh.files = ctx.files.clone();
+            // The request's public routing inputs, as TS keeps them: its locale and typed query.
+            fresh.locale.clone_from(&ctx.locale);
+            fresh.resolution.clone_from(&ctx.resolution);
+            fresh.search = ctx.search.clone();
             let fresh = Arc::new(fresh).with_params(ctx.params.clone());
             let res = this.render_page(&route, &fresh, HeaderMap::new()).await;
             let out = match res {
-                Ok(r) if r.status() == StatusCode::OK && !r.headers().contains_key(header::SET_COOKIE) => {
+                // Only successful, non-personal pages are shared between visitors: no cookie, and no
+                // `private` or `no-store` from the page or its loaders.
+                Ok(r)
+                    if r.status() == StatusCode::OK
+                        && !r.headers().contains_key(header::SET_COOKIE)
+                        && !crate::cache::not_shared(
+                            r.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
+                        ) =>
+                {
                     let headers: Vec<(String, String)> = r
                         .headers()
                         .iter()

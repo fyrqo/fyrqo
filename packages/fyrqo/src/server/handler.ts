@@ -45,6 +45,7 @@ import {
   type CacheStore,
   cacheKey,
   isrStore,
+  notShared,
   registerStore,
   waitUntil,
 } from './cache.ts'
@@ -618,8 +619,14 @@ export function createHandler(app: App): Handler {
           headers,
           route.loading,
         )
-        // Only successful, non-personal pages are shared between visitors.
-        if (res.status !== 200 || res.headers.has('set-cookie')) return null
+        // Only successful, non-personal pages are shared between visitors: no cookie, and no
+        // `private` or `no-store` from the page or its loaders.
+        if (
+          res.status !== 200 ||
+          res.headers.has('set-cookie') ||
+          notShared(res.headers.get('cache-control'))
+        )
+          return null
         const entry: CacheEntry = {
           body: await res.text(),
           status: res.status,
@@ -1098,7 +1105,8 @@ export function createHandler(app: App): Handler {
         revalidate !== undefined &&
         !dev &&
         (request.method === 'GET' || request.method === 'HEAD') &&
-        request.headers.get('x-fyrqo-prerender') !== '1'
+        request.headers.get('x-fyrqo-prerender') !== '1' &&
+        !notShared(route.page.cache)
       )
         return await fromCache(route, ctx, revalidate, headers)
       if (route.page)

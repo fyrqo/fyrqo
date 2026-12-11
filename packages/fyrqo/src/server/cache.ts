@@ -29,6 +29,15 @@ export interface CacheStore {
   keys?(): Iterable<string> | Promise<Iterable<string>>
 }
 
+/** Whether a `Cache-Control` value forbids sharing the response (`private`, `no-store`; RFC 9111 §5.2.2). */
+export function notShared(cacheControl: string | null | undefined): boolean {
+  if (!cacheControl) return false
+  return cacheControl.split(',').some((d) => {
+    const name = d.split('=', 1)[0]?.trim().toLowerCase()
+    return name === 'private' || name === 'no-store'
+  })
+}
+
 /** An in-memory store holding up to `max` pages, least recently used dropped first. */
 export function memoryCache(max: number = ISR_MAX_ENTRIES): CacheStore {
   const map = new Map<string, CacheEntry>()

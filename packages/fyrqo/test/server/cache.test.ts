@@ -221,6 +221,48 @@ test('the hosts revalidatePath remembers are bounded, and the latest still reval
   expect((await at(last)).headers.get('x-fyrqo-cache')).toBe('MISS')
 })
 
+test('ISR never shares a page marked private or no-store', async () => {
+  let renders = 0
+  const routes: RouteDef[] = [
+    {
+      id: '/me',
+      pattern: '/me',
+      layouts: [],
+      page: {
+        revalidate: 60,
+        // A loader marks its render private (a per-visitor page under `revalidate`).
+        loader: (ctx) => {
+          ctx.setHeader('cache-control', 'Private, max-age=0')
+          return ++renders
+        },
+        default: (p) => new SSRNode(`<p>${String(p.data)}</p>`) as never,
+      },
+    },
+    {
+      id: '/fixed',
+      pattern: '/fixed',
+      layouts: [],
+      page: {
+        revalidate: 60,
+        cache: 'no-store',
+        default: () => new SSRNode('<p>fixed</p>') as never,
+      },
+    },
+  ]
+  const handler = createHandler({ routes, manifest })
+  const at = (path: string) =>
+    handler(new Request(`http://site.example${path}`, { headers: { accept: 'text/html' } }))
+  const first = await at('/me')
+  const second = await at('/me')
+  expect(first.headers.get('x-fyrqo-cache')).toBeNull()
+  expect(second.headers.get('x-fyrqo-cache')).toBeNull()
+  expect(second.headers.get('cache-control')).toBe('Private, max-age=0')
+  expect(await body(first)).not.toBe(await body(second))
+  const fixed = await at('/fixed')
+  expect(fixed.headers.get('x-fyrqo-cache')).toBeNull()
+  expect(fixed.headers.get('cache-control')).toBe('no-store')
+})
+
 test('memoryCache drops the least recently used page past its limit', () => {
   const store = memoryCache(2)
   const entry = (body: string) => ({ body, status: 200, headers: [], time: 0 })

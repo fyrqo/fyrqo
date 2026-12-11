@@ -97,6 +97,7 @@ What's never cached, so ISR can't leak one visitor's page to another:
 
 - responses that aren't `200` (errors, redirects, not found)
 - responses that set a cookie
+- responses marked `private` or `no-store`: a page's `export const cache`, or a loader's `ctx.setHeader('cache-control', 'private')`. That visitor gets their own render, with the directive kept
 - `POST` and other non-`GET` requests
 - anything in `fyrqo dev`
 

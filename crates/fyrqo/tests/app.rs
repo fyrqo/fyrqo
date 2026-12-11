@@ -451,7 +451,12 @@ fn a_forwarded_websocket_upgrade_keeps_its_socket_and_no_body() {
 
 /// `i18n` and preferences, as `packages/fyrqo/test/server/i18n.test.ts` checks the TS handler.
 fn translated() -> App {
-    let options: AppOptions = serde_json::from_value(serde_json::json!({
+    translated_with(translated_options())
+}
+
+/// The i18n and preference options of [`translated`].
+fn translated_options() -> AppOptions {
+    serde_json::from_value(serde_json::json!({
         "i18n": {
             "source": "en",
             "locales": [
@@ -474,7 +479,10 @@ fn translated() -> App {
             "script": "SET()"
         }
     }))
-    .unwrap();
+    .unwrap()
+}
+
+fn translated_with(options: AppOptions) -> App {
     let mut home = Route::new("/");
     let mut p = PageModule::new(Arc::new(|r: fyrqo::Render, _props| {
         Box::pin(async move {
@@ -543,6 +551,69 @@ fn i18n_locales_render_and_route() {
     assert_eq!(send(&a, req("GET", "/fr", &[HTML], "")).0, 404);
     let (_, _, body) = send(&a, req("GET", "/es/api/where", &[], ""));
     assert_eq!(body, "{\"locale\":\"es\"}");
+}
+
+#[test]
+fn isr_regenerates_with_the_locale_and_typed_search_of_the_request() {
+    let mut r = Route::new("/news");
+    let mut p = page(|props| {
+        format!("{}:{}", props.get("data").to_js_string(), props.get("search").get("page").to_js_string())
+    });
+    p.revalidate = Some(60.0);
+    p.search = true;
+    r.page = Some(p);
+    let search: fyrqo::schema::Operation = serde_json::from_value(serde_json::json!({
+        "query": { "type": "object", "properties": { "page": { "type": "integer" } } }
+    }))
+    .unwrap();
+    let a = App::builder()
+        .options(translated_options())
+        .route(r)
+        .loader("/news", |ctx| async move { Ok(ctx.locale.clone()) })
+        .operations(HashMap::from([("SEARCH /news".to_string(), search)]))
+        .build()
+        .unwrap();
+    for state in ["MISS", "HIT"] {
+        let (status, h, body) = send(&a, req("GET", "/es/news?page=2", &[HTML], ""));
+        assert_eq!((status, h["x-fyrqo-cache"].to_str().unwrap()), (200, state));
+        assert!(body.contains("<html lang=\"es\""), "{body}");
+        assert!(body.contains("es:2"), "{state}: {body}");
+    }
+}
+
+#[test]
+fn isr_never_shares_a_page_marked_private_or_no_store() {
+    let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    // A loader marks its render private (a per-visitor page under `revalidate`).
+    let mut r = Route::new("/me");
+    let mut p = page(|props| format!("n{}", props.get("data").to_js_string()));
+    p.revalidate = Some(60.0);
+    r.page = Some(p);
+    // The page itself says no-store.
+    let mut fixed = Route::new("/fixed");
+    let mut p = page(|_| "fixed".into());
+    p.revalidate = Some(60.0);
+    p.cache = Some("no-store".into());
+    fixed.page = Some(p);
+    let c = counter.clone();
+    let a = App::builder()
+        .route(r)
+        .route(fixed)
+        .loader("/me", move |ctx| {
+            ctx.set_header("cache-control", "Private, max-age=0");
+            let n = c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move { Ok(n) }
+        })
+        .build()
+        .unwrap();
+    let (_, h1, b1) = send(&a, req("GET", "/me", &[HTML], ""));
+    let (_, h2, b2) = send(&a, req("GET", "/me", &[HTML], ""));
+    assert!(h1.get("x-fyrqo-cache").is_none() && h2.get("x-fyrqo-cache").is_none());
+    assert_eq!(h2["cache-control"], "Private, max-age=0");
+    assert_ne!(b1, b2);
+    let (_, h, _) = send(&a, req("GET", "/fixed", &[HTML], ""));
+    assert!(h.get("x-fyrqo-cache").is_none());
+    assert_eq!(h["cache-control"], "no-store");
 }
 
 #[test]
