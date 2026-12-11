@@ -184,10 +184,10 @@ impl Value {
         }
     }
 
-    /// Object entries in insertion order (empty for anything else).
+    /// Object entries in the order JavaScript enumerates them (empty for anything else).
     pub fn entries(&self) -> Vec<(String, Value)> {
         match self {
-            Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            Value::Object(o) => own_properties(o).map(|(k, v)| (k.clone(), v.clone())).collect(),
             _ => Vec::new(),
         }
     }
@@ -227,7 +227,7 @@ impl Value {
             Value::String(s) | Value::Html(s) => serde_json::Value::String(s.to_string()),
             Value::Array(a) => serde_json::Value::Array(a.iter().map(Value::to_json_value).collect()),
             Value::Object(o) => serde_json::Value::Object(
-                o.iter()
+                own_properties(o)
                     .filter(|(_, v)| !matches!(v, Value::Undefined))
                     .map(|(k, v)| (k.clone(), v.to_json_value()))
                     .collect(),
@@ -235,6 +235,32 @@ impl Value {
             Value::Promise(_) => serde_json::Value::Object(serde_json::Map::new()),
         }
     }
+}
+
+/// A key that is an array index: a canonical integer below 2^32 - 1.
+fn array_index(key: &str) -> Option<u32> {
+    let b = key.as_bytes();
+    let canonical = b.first().is_some_and(u8::is_ascii_digit) && (b.len() == 1 || b[0] != b'0') && b.len() <= 10;
+    if !canonical || !b.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    key.parse().ok().filter(|&index| index != u32::MAX)
+}
+
+/// An object's own properties in the order JavaScript enumerates them (OrdinaryOwnPropertyKeys): array
+/// indices first, ascending, then the other keys in the order they were added. `Object.keys`, `values` and
+/// `entries`, spread, rest and `JSON.stringify` all read an object in this order, so a table keyed by
+/// numeric ids lists them the same on both runtimes.
+pub fn own_properties(o: &Object) -> impl Iterator<Item = (&String, &Value)> {
+    // Most objects have no index among their keys: nothing is allocated, and they are read as stored.
+    let mut indices: Vec<(u32, usize)> =
+        o.keys().enumerate().filter_map(|(at, key)| array_index(key).map(|index| (index, at))).collect();
+    indices.sort_unstable();
+    let sorted = !indices.is_empty();
+    indices
+        .into_iter()
+        .filter_map(|(_, at)| o.get_index(at))
+        .chain(o.iter().filter(move |(key, _)| !sorted || array_index(key).is_none()))
 }
 
 fn index_of_key(key: &str) -> Option<usize> {
@@ -386,7 +412,7 @@ fn write_json(out: &mut String, v: &Value) {
         Value::Object(o) => {
             out.push('{');
             let mut first = true;
-            for (k, item) in o.iter() {
+            for (k, item) in own_properties(o) {
                 if matches!(item, Value::Undefined) {
                     continue;
                 }
@@ -1041,7 +1067,7 @@ impl Serialize for Value {
             }
             Value::Object(o) => {
                 let mut map = s.serialize_map(None)?;
-                for (k, v) in o.iter().filter(|(_, v)| !matches!(v, Value::Undefined)) {
+                for (k, v) in own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined)) {
                     map.serialize_entry(k, v)?;
                 }
                 map.end()
@@ -1347,6 +1373,56 @@ mod tests {
         assert_eq!(string_to_number(" 0x1F "), 31.0);
         assert!(string_to_number("12px").is_nan());
         assert_eq!(string_to_number(""), 0.0);
+    }
+
+    #[test]
+    fn objects_enumerate_in_js_order() {
+        // Array indices first, ascending; then the other keys as they were added. An index is a
+        // canonical integer below 2^32 - 1: "01", "-1", "1.5" and "4294967295" are ordinary keys.
+        let o = Value::object(
+            [
+                ("10", "ten"),
+                ("2", "two"),
+                ("title", "T"),
+                ("1", "one"),
+                ("01", "padded"),
+                ("-1", "negative"),
+                ("4294967295", "past"),
+                ("4294967294", "last"),
+                ("1.5", "fraction"),
+            ]
+            .map(|(k, v)| (k, Value::str(v))),
+        );
+        let keys = r#"["1","2","10","4294967294","title","01","-1","4294967295","1.5"]"#;
+        let json = concat!(
+            r#"{"1":"one","2":"two","10":"ten","4294967294":"last","title":"T","#,
+            r#""01":"padded","-1":"negative","4294967295":"past","1.5":"fraction"}"#
+        );
+        assert_eq!(o.keys().to_json().unwrap(), keys);
+        assert_eq!(
+            o.values().to_json().unwrap(),
+            r#"["one","two","ten","last","T","padded","negative","past","fraction"]"#
+        );
+        assert_eq!(entries(&o).slice(&0.into(), &2.into()).to_json().unwrap(), r#"[["1","one"],["2","two"]]"#);
+        assert_eq!(o.to_json().unwrap(), json);
+        assert_eq!(stringify(&o), json);
+        assert_eq!(serde_json::to_string(&o).unwrap(), json);
+        assert_eq!(serde_json::to_string(&o.to_json_value()).unwrap(), json);
+        // Spread and rest copy in that order, and are read in it.
+        let spread =
+            merge(vec![Value::object([("z", Value::from(0))]), o.clone(), Value::object([("0", Value::Null)])]);
+        assert_eq!(
+            spread.keys().to_json().unwrap(),
+            r#"["0","1","2","10","4294967294","z","title","01","-1","4294967295","1.5"]"#
+        );
+        assert_eq!(
+            omit(&o, &["title", "2"]).keys().to_json().unwrap(),
+            r#"["1","10","4294967294","01","-1","4294967295","1.5"]"#
+        );
+        assert_eq!(parse(r#"{"b":1,"7":2,"3":3}"#).unwrap().to_json().unwrap(), r#"{"3":3,"7":2,"b":1}"#);
+        // Without an index among the keys, the order is the insertion order.
+        let plain = Value::object([("b", Value::from(1)), ("a", Value::from(2))]);
+        assert_eq!(plain.keys().to_json().unwrap(), r#"["b","a"]"#);
     }
 
     #[test]

@@ -77,10 +77,11 @@ pub fn attr(name: &str, value: &Value) -> String {
             Value::str(items.iter().filter(|v| v.truthy()).map(Value::to_js_string).collect::<Vec<_>>().join(" "))
         }
         ("class", Value::Object(o)) => {
-            Value::str(o.iter().filter(|(_, v)| v.truthy()).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(" "))
+            let names = crate::js::own_properties(o).filter(|(_, v)| v.truthy()).map(|(k, _)| k.as_str());
+            Value::str(names.collect::<Vec<_>>().join(" "))
         }
         ("style", Value::Object(o)) => Value::str(
-            o.iter()
+            crate::js::own_properties(o)
                 .filter(|(_, v)| !v.is_nullish() && !matches!(v, Value::Bool(false)))
                 .map(|(k, v)| format!("{}:{}", kebab(k), v.to_js_string()))
                 .collect::<Vec<_>>()

@@ -12,6 +12,7 @@ export async function GET() {
     rounding: rounding(),
     whitespace: whitespace(),
     replacements: replacements(),
+    keyOrder: keyOrder(),
   })
 }
 
@@ -184,4 +185,35 @@ function replacements() {
     s.replaceAll('', '-'),
     ''.replaceAll('', '[$&]'),
   ]
+}
+
+/**
+ * An object is read with its integer keys first, ascending, then the others in the order they were written:
+ * by `Object.keys`, `values` and `entries`, by spread and rest, and in JSON.
+ */
+function keyOrder() {
+  const byId = {
+    10: 'ten',
+    2: 'two',
+    title: 'T',
+    1: 'one',
+    // Not array indices: these keep their place among the names.
+    '01': 'padded',
+    '-1': 'negative',
+    4294967295: 'past the last index',
+    4294967294: 'the last index',
+    '1.5': 'fraction',
+  }
+  const { title, ...rest } = byId
+  return {
+    keys: Object.keys(byId),
+    values: Object.values(byId),
+    entries: Object.entries(byId),
+    json: JSON.stringify(byId),
+    whole: byId,
+    spread: Object.keys({ z: 0, ...byId, 0: 'zero' }),
+    rest: [title, Object.keys(rest)],
+    parsed: Object.keys(JSON.parse('{"b":1,"7":2,"3":3}')),
+    names: Object.keys({ b: 1, a: 2 }),
+  }
 }
