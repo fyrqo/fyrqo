@@ -138,6 +138,8 @@ export function Editor() {
 
 Guards registered by an island are removed when the island leaves the page.
 
+Nothing leaves the screen while a guard is asked. `data-nav` and `navigation.state` show progress, and a [`+loading` page](/docs/loading-states) takes the page's place only after every guard has agreed. A guard that answers `false`, however late, leaves the page, its islands and what was typed into them exactly as they were.
+
 | Function | What it does |
 | --- | --- |
 | `navigate(href, { replace?, keepScroll? })` | Navigate from code. In document mode it's a normal page load |

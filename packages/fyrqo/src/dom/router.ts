@@ -72,6 +72,7 @@ let controller: AbortController | null = null
 let current = new URL(location.href)
 let trickle: ReturnType<typeof setInterval> | undefined
 let reveal: ReturnType<typeof setTimeout> | undefined
+let skeleton: ReturnType<typeof setTimeout> | undefined
 
 const keyOf = (url: URL): string => url.pathname + url.search
 
@@ -138,6 +139,7 @@ function restoreContent(): void {
 
 function start(kind: 'loading' | 'submitting', to: URL): void {
   clearTimeout(reveal)
+  clearTimeout(skeleton)
   clearInterval(trickle)
   shared.state.value = kind
   shared.to.value = to
@@ -147,9 +149,9 @@ function start(kind: 'loading' | 'submitting', to: URL): void {
     () => setProgress(shared.progress.value + (0.85 - shared.progress.value) * 0.08),
     200,
   )
+  // Progress only. The page stays whole while the guards are asked: see `go`.
   reveal = setTimeout(() => {
     root.dataset.nav = kind
-    if (kind === 'loading') showLoading(to)
   }, SHOW_AFTER)
 }
 
@@ -157,6 +159,7 @@ function finish(swapped = false): void {
   if (swapped) stashed = null
   else restoreContent()
   clearTimeout(reveal)
+  clearTimeout(skeleton)
   clearInterval(trickle)
   setProgress(1)
   shared.state.value = 'idle'
@@ -326,6 +329,9 @@ async function go(href: string, options: GoOptions): Promise<void> {
       emit('navigate-cancel', nav)
       return
     }
+    // Only now may a `+loading` page take the place of what is on screen. Taking a page out disposes its
+    // islands, and a guard that says no (an editor with unsaved changes) must find it as the visitor left it.
+    if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
     const page = options.form
       ? load(to, { method: options.form.method, body: options.form.body }, ctl.signal)
       : (takePrefetched(to) ?? load(to, {}, ctl.signal))

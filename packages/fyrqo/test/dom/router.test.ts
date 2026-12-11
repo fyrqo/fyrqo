@@ -285,8 +285,11 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Slow page')
     expect(document.querySelector('fyrqo-outlet')?.hasAttribute('data-loading')).toBe(false)
     expect(document.documentElement.dataset.nav).toBeUndefined()
+  })
 
-    // A slow guard shows the skeleton too; cancelling puts the page back.
+  test('+loading: nothing leaves the page while a guard is asked; it shows once the guard agrees', async () => {
+    const outlet = document.querySelector('fyrqo-outlet') as Element
+    const heading = outlet.querySelector('h1')
     let allow = (_v: boolean): void => {}
     const off = beforeNavigate(() => new Promise<boolean>((r) => (allow = r)))
     const cancelled = new Promise((r) =>
@@ -294,11 +297,35 @@ describe('client router', () => {
     )
     void navigate('/a')
     await Bun.sleep(20)
-    expect(document.querySelector('.skeleton')).not.toBeNull()
+    // Long after `showAfter` (0 here): progress shows, and the page is still the one the guard protects.
+    expect(document.documentElement.dataset.nav).toBe('loading')
+    expect(document.querySelector('.skeleton')).toBeNull()
+    expect(outlet.querySelector('h1')).toBe(heading)
     allow(false)
     await cancelled
+    expect(outlet.querySelector('h1')).toBe(heading)
+    expect(outlet.hasAttribute('data-loading')).toBe(false)
+    expect(document.documentElement.dataset.nav).toBeUndefined()
+
+    // The guard agrees: from then on the skeleton may take the page's place.
+    let release = (): void => {}
+    gate = new Promise((r) => {
+      release = r
+    })
+    const done = ended()
+    void navigate('/a')
+    await Bun.sleep(20)
+    expect(document.querySelector('.skeleton')).toBeNull()
+    allow(true)
+    await Bun.sleep(20)
+    expect(document.querySelector('.skeleton')?.textContent).toBe('Loading…')
+    release()
+    gate = null
+    await done
     off()
-    expect(document.querySelector('h1')?.textContent).toBe('Slow page')
+    expect(document.querySelector('.skeleton')).toBeNull()
+    expect(document.querySelector('h1')?.textContent).toBe('A, updated')
+    await navigate('/slow')
   })
 
   test('prefetch on hover: the click reuses the prefetched page', async () => {
