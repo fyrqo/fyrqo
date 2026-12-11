@@ -198,6 +198,11 @@ function setupPersistence(
   const pick = (): Data => Object.fromEntries(persisted.map(([k, s]) => [k, s.peek()]))
   let applyingRemote = false
   let channel: BroadcastChannel | null = null
+  // Writes and removals in order: a slow write can't bring the copy back after a removal.
+  let last: Promise<unknown> = Promise.resolve()
+  const run = (op: () => unknown): void => {
+    last = last.then(op, op)
+  }
 
   const allowed = new Set(persisted.map(([k]) => k))
   const applyRemote = (data: Data): void => {
@@ -234,20 +239,28 @@ function setupPersistence(
       const data = pick()
       clearTimeout(timer)
       timer = setTimeout(() => {
-        if (!ok) return void driver.remove(key)
-        void driver.set(key, { v: version, d: data } satisfies Envelope)
+        if (!ok) return run(() => driver.remove(key))
+        run(() => driver.set(key, { v: version, d: data } satisfies Envelope))
         channel?.postMessage(data)
       }, opts.debounce ?? 0)
     })
     // Other tabs (BroadcastChannel: every browser since 2022).
     if (opts.sync !== false && typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(key)
-      channel.onmessage = (e: MessageEvent<Data>) => applyRemote(e.data)
+      // Only while consent holds, as for this tab's own copy.
+      channel.onmessage = (e: MessageEvent<Data>) => {
+        if (on()) applyRemote(e.data)
+      }
     }
   }
 
   let loaded = false
   const apply = (raw: unknown): void => {
+    // Consent withdrawn while an async read was on its way: the read is dropped, and so is the copy.
+    if (!on()) {
+      run(() => driver.remove(key))
+      return
+    }
     try {
       const data = unwrap(raw)
       if (data) applyRemote(data)
