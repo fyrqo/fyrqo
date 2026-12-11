@@ -219,6 +219,7 @@ fn hooks_see_every_request_and_can_short_circuit() {
     r.page = Some(page(|_| "home".into()));
     let a = App::builder()
         .route(r)
+        .api(Method::GET, "/api/me", |_ctx| async move { Ok(json(&HashMap::from([("me", "ada")]))) })
         .hooks(Arc::new(|ctx, next| {
             Box::pin(async move {
                 if ctx.header("authorization").is_none() && ctx.url.pathname == "/private" {
@@ -235,6 +236,10 @@ fn hooks_see_every_request_and_can_short_circuit() {
     let (status, h, _) = send(&a, req("GET", "/", &[HTML], ""));
     assert_eq!(status, 200);
     assert_eq!(h["x-frame-options"], "DENY");
+    assert_eq!(h["set-cookie"], "seen=1");
+    // An endpoint's answer carries the hook's headers too (a rotated session cookie).
+    let (status, h, _) = send(&a, req("GET", "/api/me", &[], ""));
+    assert_eq!(status, 200);
     assert_eq!(h["set-cookie"], "seen=1");
     let (status, h, _) = send(&a, req("GET", "/private", &[HTML], ""));
     assert_eq!(status, 303);

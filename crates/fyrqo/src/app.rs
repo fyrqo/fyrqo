@@ -982,17 +982,18 @@ impl Inner {
                 if let Some(op) = self.operations.get(&format!("{method} {}", route.pattern)) {
                     let (input, issues) = crate::schema::read_input(op, ctx).await;
                     if !issues.is_empty() {
-                        return Ok(crate::schema::invalid(&issues));
+                        return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
                     }
                     let _ = ctx.input.set(input);
                 }
-                return f(ctx.clone()).await;
+                // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
+                return f(ctx.clone()).await.map(|r| with_headers(r, &Self::out_headers(ctx)));
             }
             let allow: Vec<&str> =
                 ENDPOINT_METHODS.iter().copied().filter(|m| endpoint.handlers.contains_key(*m)).collect();
             let mut r = text("Method Not Allowed", 405);
             set_header(r.headers_mut(), "allow", &allow.join(", "));
-            return Ok(r);
+            return Ok(with_headers(r, &Self::out_headers(ctx)));
         }
         if let Some(page) = &route.page {
             if let Some(seconds) =

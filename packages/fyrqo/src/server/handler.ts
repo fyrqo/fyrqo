@@ -1084,7 +1084,8 @@ export function createHandler(app: App): Handler {
         // without CORS. Refuse cross-site form submissions to endpoints too.
         if (isForm(request) && crossSite(ctx, trusted))
           return new Response('Cross-site form submission', { status: 403 })
-        return await callEndpoint(route.endpoint, ctx)
+        // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
+        return withHeaders(await callEndpoint(route.endpoint, ctx), headers)
       }
       const revalidate = route.page?.revalidate
       if (
