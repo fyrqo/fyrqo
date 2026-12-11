@@ -67,3 +67,23 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
       )
   }
 })
+
+test('two prerendered routes that write the same file fail the build, naming both', async () => {
+  const dir = mkdtempSync(join(root, 'clash-'))
+  const client = join(dir, 'client')
+  mkdirSync(client)
+  writeFileSync(join(client, 'about.html'), 'from public/')
+  const clash = `[
+    { id: '/', pattern: '/', layouts: [], page: { prerender: true } },
+    { id: '/index', pattern: '/index', layouts: [], page: { prerender: true } },
+    { id: '/about', pattern: '/about', layouts: [], page: { prerender: true } },
+    { id: '/fine', pattern: '/fine', layouts: [], page: { prerender: true } },
+  ]`
+  const run = prerenderPages(entry(dir, clash), client, () => {})
+  await expect(run).rejects.toThrow('index.html: /, /index')
+  await expect(prerenderPages(entry(dir, clash), client, () => {})).rejects.toThrow(
+    'about.html: public/about.html, /about',
+  )
+  // Nothing was written: the check runs before the first page.
+  expect(readFileSync(join(client, 'about.html'), 'utf8')).toBe('from public/')
+})

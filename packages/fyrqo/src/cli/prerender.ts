@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { renderNative } from '#adapters/utils'
+import { checkOutputFiles, renderNative } from '#adapters/utils'
 import { prefixRootPage, type StaticPage, sitemap, staticPages } from '#i18n/static'
 import { buildPath, fileFor, type RouteDef } from '#router'
 import type { I18nOptions } from '#spec'
@@ -77,9 +77,17 @@ export async function prerenderPages(
     `${serverEntry}?t=${Date.now()}`
   )) as ServerEntry
   const i18n = options?.i18n
-  const paths = (await prerenderList(routes, log)).map((p) => p.path)
+  const pages = await prerenderList(routes, log)
+  const paths = pages.map((p) => p.path)
   // Translated: once per locale.
-  const files = paths.flatMap((path) => pageFiles(i18n, path))
+  const files = pages.flatMap((p) =>
+    pageFiles(i18n, p.path).map((f) => ({
+      ...f,
+      owner: f.url === p.route ? p.route : `${p.route} (${f.url})`,
+    })),
+  )
+  // Before writing anything: a file two routes (or a route and `public/`) would both write.
+  checkOutputFiles(files, clientDir)
   if (native)
     await renderNative(
       native.binary,

@@ -220,3 +220,33 @@ export async function renderNative(
   const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
   if (code !== 0) throw new Error(`Rust render failed (exit ${code}):\n${err}`)
 }
+
+/** A file a build writes, and the input it comes from: a route, an extra path, the 404 page. */
+export interface OutputFile {
+  file: string
+  owner: string
+}
+
+/**
+ * Fails when two inputs would write the same file (`/` and `/index` both write `index.html`), or
+ * one would overwrite a file already in `dir` (from `public/`), naming every clash in one message
+ * before anything is written.
+ */
+export function checkOutputFiles(files: readonly OutputFile[], dir?: string): void {
+  const owners = new Map<string, Set<string>>()
+  for (const { file, owner } of files) {
+    let set = owners.get(file)
+    if (!set) {
+      set = new Set(dir && existsSync(join(dir, file)) ? [`public/${file}`] : [])
+      owners.set(file, set)
+    }
+    set.add(owner)
+  }
+  const clashes = [...owners].filter(([, o]) => o.size > 1)
+  if (clashes.length === 0) return
+  throw new Error(
+    `These would write the same file, so all but one would be lost:\n${clashes
+      .map(([file, o]) => `  ${file}: ${[...o].join(', ')}`)
+      .join('\n')}\nRename a route (or the file in public/) so each URL has a file of its own.`,
+  )
+}

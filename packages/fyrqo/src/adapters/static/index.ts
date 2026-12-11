@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import {
+  checkOutputFiles,
   type HeadersContext,
   type NativeRenderJob,
   renderNative,
@@ -30,7 +31,10 @@ interface ContextLike extends HeadersContext {
   log: (message: string) => void
 }
 
-type Job = NativeRenderJob
+interface Job extends NativeRenderJob {
+  /** What the file comes from, for build errors: a route, an extra path, the 404 page. */
+  owner: string
+}
 
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>
@@ -66,20 +70,24 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       const i18n = app?.i18n
       const origin = options.origin ?? 'http://localhost'
 
-      const jobs: { path: string; isPage: boolean }[] = []
+      const jobs: { path: string; isPage: boolean; owner: string }[] = []
       for (const route of routes) {
         const dynamic = route.pattern.includes('[')
+        const owner = route.pattern
         if (route.page) {
-          if (!dynamic) jobs.push({ path: route.pattern, isPage: true })
+          if (!dynamic) jobs.push({ path: route.pattern, isPage: true, owner })
           else if (route.page.entries) {
-            for (const params of await route.page.entries())
-              jobs.push({ path: buildPath(route.pattern, params), isPage: true })
+            for (const params of await route.page.entries()) {
+              const path = buildPath(route.pattern, params)
+              jobs.push({ path, isPage: true, owner: `${owner} (${path})` })
+            }
           } else ctx.log(`skipped ${route.pattern}: dynamic page without entries()`)
         } else if (route.endpoint?.GET && !dynamic) {
-          jobs.push({ path: route.pattern, isPage: false })
+          jobs.push({ path: route.pattern, isPage: false, owner })
         }
       }
-      for (const path of options.paths ?? []) jobs.push({ path, isPage: true })
+      for (const path of options.paths ?? [])
+        jobs.push({ path, isPage: true, owner: `paths: ${path}` })
 
       // Translated: every page once per locale (RFC 0007 §6).
       const all: Job[] = jobs.flatMap((j) =>
@@ -88,11 +96,20 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
               path: p.url,
               file: p.file,
               page: true,
+              owner: p.url === j.path ? j.owner : `${j.owner} (${p.url})`,
               ...(p.headers ? { headers: p.headers } : {}),
             }))
-          : [{ path: j.path, file: fileFor(j.path, j.isPage), page: j.isPage }],
+          : [{ path: j.path, file: fileFor(j.path, j.isPage), page: j.isPage, owner: j.owner }],
       )
-      all.push({ path: '/__fyrqo_404__', file: '404.html', page: true, anyStatus: true })
+      all.push({
+        path: '/__fyrqo_404__',
+        file: '404.html',
+        page: true,
+        anyStatus: true,
+        owner: 'the 404 page',
+      })
+      // Before writing anything: a file two inputs (or an input and `public/`) would both write.
+      checkOutputFiles(all, out)
       if (ctx.rust) await renderNative(ctx.rust.binary, ctx.outDir, out, all)
       else
         for (const job of all) {
