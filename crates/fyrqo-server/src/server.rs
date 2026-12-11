@@ -237,7 +237,7 @@ impl Server {
             .uri
             .authority()
             .map(|a| a.to_string())
-            .or_else(|| parts.headers.get(header::HOST).and_then(|h| h.to_str().ok()).map(str::to_string))
+            .or_else(|| parts.headers.get(header::HOST).map(|h| h.to_str().unwrap_or_default().to_string()))
             .unwrap_or_else(|| "localhost".into());
         if self.trust != Trust::None {
             let fwd = read_forwarded(&parts.headers);
@@ -250,7 +250,17 @@ impl Server {
             }
         }
         let path_and_query = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
-        if let Ok(uri) = format!("{scheme}://{host}{path_and_query}").parse() {
+        // Built part by part, never parsed from a string: the path always comes from the request
+        // line, whatever `Host` or a forwarded host holds.
+        let uri = http::Uri::builder()
+            .scheme(scheme.as_str())
+            .authority(host.as_str())
+            .path_and_query(path_and_query.as_str())
+            .build()
+            .ok()
+            .filter(|_| valid_host(&host));
+        let bad_host = uri.is_none();
+        if let Some(uri) = uri {
             parts.uri = uri;
         }
         let path = parts.uri.path().to_string();
@@ -268,6 +278,9 @@ impl Server {
                 None => uuid::Uuid::new_v4().to_string(),
             }
         });
+        if bad_host {
+            return (fyrqo::text("Bad Request: invalid Host header", 400), id, ip, log_path);
+        }
         if let Some(hp) = &self.health_path
             && path == *hp
             && (parts.method == http::Method::GET || parts.method == http::Method::HEAD)

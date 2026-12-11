@@ -418,6 +418,7 @@ export type ServerFrame =
   | {
       t: 'hello'
       id: string
+      token?: string
     }
   | {
       t: 'emit'

@@ -57,12 +57,34 @@ describe('compressor', () => {
     expect((await c.compress(req('br'), res(null))).body).toBeNull()
   })
   test('hashed assets compress once at max quality and are cached', async () => {
-    const one = await c.compress(req('br', '/_fyrqo/x.js'), res(big, 'text/javascript'))
-    const two = await c.compress(
-      req('br', '/_fyrqo/x.js'),
-      res('ignored because cached', 'text/javascript'),
-    )
+    const asset = (body: string): Response => res(body, 'text/javascript', { etag: '"v1"' })
+    const one = await c.compress(req('br', '/_fyrqo/x.js'), asset(big))
+    const two = await c.compress(req('br', '/_fyrqo/x.js'), asset('ignored because cached'))
     expect(new Uint8Array(await two.arrayBuffer())).toEqual(new Uint8Array(await one.arrayBuffer()))
+  })
+  test('the cache holds only shareable GET 200s, keyed by their ETag', async () => {
+    const fresh = compressor()
+    const unzip = async (r: Response): Promise<string> =>
+      gunzipSync(Buffer.from(await r.arrayBuffer())).toString()
+    const page = (body: string, status: number, extra: Record<string, string> = {}): Response =>
+      new Response(body, { status, headers: { 'content-type': 'text/html', ...extra } })
+    const asset = `console.log(1)${'/*pad*/'.repeat(200)}`
+    const notFound = `<h1>Not found</h1>${'x'.repeat(2000)}`
+    // Neither a POST's 404, nor a GET's, nor a private or cookie-setting 200 is kept for the path.
+    await fresh.compress(req('gzip', '/_fyrqo/app.js', 'POST'), page(notFound, 404))
+    await fresh.compress(req('gzip', '/_fyrqo/app.js'), page(notFound, 404))
+    for (const extra of [
+      { etag: '"a"', 'set-cookie': 'session=alice' },
+      { etag: '"a"', 'cache-control': 'private, max-age=60' },
+      { etag: '"a"', 'cache-control': 'no-store' },
+      {},
+    ])
+      await fresh.compress(req('gzip', '/_fyrqo/app.js'), page(`alice ${notFound}`, 200, extra))
+    const real = res(asset, 'text/javascript', { etag: '"a"' })
+    expect(await unzip(await fresh.compress(req('gzip', '/_fyrqo/app.js'), real))).toBe(asset)
+    // A new build of the file (another ETag) is never answered with the old bytes.
+    const next = res(`${asset}2`, 'text/javascript', { etag: '"b"' })
+    expect(await unzip(await fresh.compress(req('gzip', '/_fyrqo/app.js'), next))).toBe(`${asset}2`)
   })
   test('options: encodings, threshold, types, cache size', async () => {
     const gzOnly = compressor({
@@ -81,9 +103,10 @@ describe('compressor', () => {
         'content-encoding',
       ),
     ).toBeNull()
-    await gzOnly.compress(req('gzip', '/_fyrqo/a.txt'), res(big, 'text/plain'))
-    await gzOnly.compress(req('gzip', '/_fyrqo/b.txt'), res(big, 'text/plain'))
-    const again = await gzOnly.compress(req('gzip', '/_fyrqo/a.txt'), res('fresh', 'text/plain'))
+    const tagged = (body: string): Response => res(body, 'text/plain', { etag: '"t"' })
+    await gzOnly.compress(req('gzip', '/_fyrqo/a.txt'), tagged(big))
+    await gzOnly.compress(req('gzip', '/_fyrqo/b.txt'), tagged(big))
+    const again = await gzOnly.compress(req('gzip', '/_fyrqo/a.txt'), tagged('fresh'))
     expect(gunzipSync(Buffer.from(await again.arrayBuffer())).toString()).toBe('fresh')
   })
   test('streamed pages are compressed chunk by chunk, not buffered', async () => {

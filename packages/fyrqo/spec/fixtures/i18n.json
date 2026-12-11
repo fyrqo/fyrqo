@@ -181,6 +181,43 @@
       }
     },
     {
+      "name": "prefix-except-source: the source's redirect stays on this site when the rest starts with //",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source"
+      },
+      "request": {
+        "url": "http://localhost/en//evil.example/x?y=1"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "//evil.example/x",
+        "redirect": "/evil.example/x?y=1",
+        "status": 308
+      }
+    },
+    {
       "name": "prefix-except-source: root, detected from the header",
       "options": {
         "source": "en",

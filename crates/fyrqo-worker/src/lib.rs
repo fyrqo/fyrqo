@@ -136,8 +136,31 @@ thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
 }
 
+/// `crypto.getRandomValues`: the CSPRNG behind channel session ids and tokens on Workers.
+fn web_crypto_fill(buf: &mut [u8]) -> bool {
+    use worker::js_sys::{Function, Reflect, Uint8Array, global};
+    use worker::wasm_bindgen::{JsCast, JsValue};
+    let Ok(crypto) = Reflect::get(&global(), &JsValue::from_str("crypto")) else { return false };
+    let Some(get) =
+        Reflect::get(&crypto, &JsValue::from_str("getRandomValues")).ok().and_then(|f| f.dyn_into::<Function>().ok())
+    else {
+        return false;
+    };
+    // getRandomValues takes at most 65536 bytes at a time.
+    for chunk in buf.chunks_mut(65_536) {
+        let Ok(len) = u32::try_from(chunk.len()) else { return false };
+        let array = Uint8Array::new_with_length(len);
+        if get.call1(&crypto, &array).is_err() {
+            return false;
+        }
+        array.copy_to(chunk);
+    }
+    true
+}
+
 /// Builds the app from the generated routes and the embedded build data.
 pub fn build(builder: AppBuilder, build: &Build, env: &worker::Env) -> Result<App, String> {
+    fyrqo::random::set_source(web_crypto_fill);
     let manifest = fyrqo::ClientManifest::from_json(build.manifest).map_err(|e| format!("manifest.json: {e}"))?;
     let options = fyrqo::AppOptions::from_json(build.options).map_err(|e| format!("options.json: {e}"))?;
     let mut builder = with_data(builder, options.data.clone().unwrap_or_default(), env)?;

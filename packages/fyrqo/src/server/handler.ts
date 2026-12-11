@@ -923,8 +923,10 @@ export function createHandler(app: App): Handler {
     bindings = (platform as { env?: Record<string, unknown> } | undefined)?.env ?? bindings
     const url = new URL(request.url)
     if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
-      url.pathname = url.pathname.replace(/\/+$/, '')
-      return redirect(url.toString(), 308)
+      // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
+      // protocol-relative `Location`, so leading slashes collapse to one.
+      const path = `/${url.pathname.replace(/^[/\\]+/, '').replace(/\/+$/, '')}`
+      return redirect(path + url.search, 308)
     }
     const headers = new Headers()
     // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.

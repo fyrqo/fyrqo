@@ -339,6 +339,7 @@ dependencies = [
  "futures-executor",
  "futures-util",
  "fyrqo-macros",
+ "getrandom",
  "http",
  "http-body",
  "indexmap",

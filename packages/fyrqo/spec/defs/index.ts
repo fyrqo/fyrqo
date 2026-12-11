@@ -669,7 +669,12 @@ const ClientFrame = s
 
 const ServerFrame = s
   .union([
-    s.object({ t: s.literal('hello'), id: s.string() }),
+    s.object({
+      t: s.literal('hello'),
+      id: s.string(),
+      // SSE sessions only: the secret its POSTs carry (`x-fyrqo-channel-token`).
+      token: s.string().optional(),
+    }),
     s.object({ t: s.literal('emit'), e: s.string(), d: s.unknown() }),
     s.object({ t: s.literal('rpc'), id: nonNeg(), d: s.unknown() }),
     s.object({ t: s.literal('error'), id: nonNeg().optional(), problem: Problem }),

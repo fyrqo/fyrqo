@@ -1,0 +1,159 @@
+//! Requests that try to reach past what they name: another path through `Host`, another
+//! response's body through the compression cache, another site through a redirect, another
+//! client's channel session through its public id.
+
+use futures_util::StreamExt;
+use fyrqo::{App, AppOptions, Body, PageModule, Request, Response, Route, Value};
+use fyrqo_server::{ServeOptions, Server};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn page(text: &'static str) -> PageModule {
+    PageModule::new(Arc::new(move |_r, _p| Box::pin(async move { Ok(Value::html(text.to_string())) })))
+}
+
+fn app() -> App {
+    let mut admin = Route::new("/admin");
+    admin.page = Some(page("ADMIN-PAGE"));
+    let mut public = Route::new("/public");
+    public.page = Some(page("PUBLIC-PAGE"));
+    let not_found: &'static str = Box::leak(format!("<h1>Not found</h1>{}", "x".repeat(2000)).into_boxed_str());
+    App::builder().route(admin).route(public).not_found(page(not_found)).build().unwrap()
+}
+
+fn server(app: App, options: serde_json::Value) -> Server {
+    Server::new(Arc::new(app), ServeOptions::from_json(&options.to_string()).unwrap())
+}
+
+fn request(method: &str, target: &str, headers: &[(&str, &str)]) -> Request {
+    let mut b = http::Request::builder().method(method).uri(target);
+    for (k, v) in headers {
+        b = b.header(*k, *v);
+    }
+    b.body(Body::Empty).unwrap()
+}
+
+async fn text(r: Response) -> String {
+    String::from_utf8_lossy(&r.into_body().bytes(None).await.unwrap()).into_owned()
+}
+
+#[tokio::test]
+async fn host_and_forwarded_host_never_change_the_path() {
+    let s = server(app(), serde_json::json!({ "trustProxy": true }));
+    let html = ("accept", "text/html");
+    for host in ["x/admin?", "[::1]/admin?", "a@b", "x y"] {
+        let r = s.fetch(request("GET", "/public", &[("host", host), html]), None).await;
+        assert_eq!(r.status(), 400, "Host: {host}");
+    }
+    // A forwarded host that is not a host is ignored: the request's own Host stays.
+    let r = s
+        .fetch(request("GET", "/public", &[("host", "ok.test"), ("x-forwarded-host", "[::1]/admin?"), html]), None)
+        .await;
+    assert_eq!(r.status(), 200);
+    assert!(text(r).await.contains("PUBLIC-PAGE"));
+    let r = s.fetch(request("GET", "/public", &[("host", "ok.test:8080"), html]), None).await;
+    assert!(text(r).await.contains("PUBLIC-PAGE"));
+}
+
+#[tokio::test]
+async fn hyper_hands_a_bad_host_to_the_server_which_refuses_it() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let running = fyrqo_server::serve(
+        Arc::new(app()),
+        ServeOptions::default(),
+        vec!["--port".into(), "0".into(), "--host".into(), "127.0.0.1".into()],
+    )
+    .await
+    .unwrap();
+    let mut sock = tokio::net::TcpStream::connect(running.addr).await.unwrap();
+    sock.write_all(b"GET /public HTTP/1.1\r\nHost: x/admin?\r\nAccept: text/html\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(3), sock.read_to_end(&mut out)).await;
+    let out = String::from_utf8_lossy(&out);
+    assert!(out.starts_with("HTTP/1.1 400"), "{out}");
+    assert!(!out.contains("ADMIN-PAGE"));
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_post_to_a_hashed_asset_path_cannot_replace_the_asset() {
+    let dir = std::env::temp_dir().join(format!("fyrqo-security-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("_fyrqo")).unwrap();
+    let asset = format!("console.log('real asset');{}", "/*pad*/".repeat(200));
+    std::fs::write(dir.join("_fyrqo/app-abc.js"), &asset).unwrap();
+    let s = server(app(), serde_json::json!({ "static": { "dir": dir.to_string_lossy() } }));
+    let headers = [("host", "ok.test"), ("accept", "text/html"), ("accept-encoding", "gzip")];
+    let posted = s.fetch(request("POST", "/_fyrqo/app-abc.js", &headers), None).await;
+    assert_eq!(posted.status(), 404);
+    let r = s.fetch(request("GET", "/_fyrqo/app-abc.js", &headers), None).await;
+    assert_eq!(r.status(), 200);
+    assert!(r.headers()["content-type"].to_str().unwrap().contains("javascript"));
+    let gz = r.into_body().bytes(None).await.unwrap();
+    let mut body = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&gz[..]), &mut body).unwrap();
+    assert_eq!(body, asset);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn the_trailing_slash_redirect_stays_on_this_site() {
+    let s = server(app(), serde_json::json!({}));
+    for (target, to) in [("//evil.example/a/", "/evil.example/a"), ("/public/?x=1", "/public?x=1"), ("///", "/")] {
+        let r = s.fetch(request("GET", target, &[("host", "ok.test"), ("accept", "text/html")]), None).await;
+        assert_eq!((r.status().as_u16(), r.headers()["location"].to_str().unwrap()), (308, to), "{target}");
+    }
+}
+
+fn channel_app(ran: Arc<AtomicUsize>, transports: &[&str]) -> App {
+    let bank = fyrqo::realtime::Channel::new("bank").handler(
+        "act",
+        fyrqo::realtime::handler_fn(move |_conn, _| {
+            let ran = ran.clone();
+            async move {
+                ran.fetch_add(1, Ordering::SeqCst);
+                Ok(Value::Undefined)
+            }
+        }),
+    );
+    let options: AppOptions =
+        serde_json::from_value(serde_json::json!({ "realtime": { "transports": transports } })).unwrap();
+    App::builder().channel(bank).options(options).build().unwrap()
+}
+
+#[tokio::test]
+async fn channel_posts_need_the_session_token_not_just_its_id() {
+    let ran = Arc::new(AtomicUsize::new(0));
+    let s = server(channel_app(ran.clone(), &["websocket", "sse"]), serde_json::json!({ "compression": false }));
+    let res =
+        s.fetch(request("GET", "/_fyrqo/ch/bank", &[("host", "ok.test"), ("accept", "text/event-stream")]), None).await;
+    assert_eq!(res.status(), 200);
+    let Body::Stream(mut stream) = res.into_body() else { panic!("an SSE stream") };
+    let first = String::from_utf8(stream.next().await.unwrap().unwrap().to_vec()).unwrap();
+    let hello: serde_json::Value = serde_json::from_str(first.trim().strip_prefix("data: ").unwrap()).unwrap();
+    let (id, token) = (hello["id"].as_str().unwrap().to_string(), hello["token"].as_str().unwrap().to_string());
+    assert_eq!(token.len(), 64);
+    assert!(token.bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_ne!(id, token);
+    let post = |token: Option<&str>| {
+        let mut h = vec![("host", "ok.test")];
+        if let Some(t) = token {
+            h.push(("x-fyrqo-channel-token", t));
+        }
+        let mut r = request("POST", &format!("/_fyrqo/ch/bank?sid={id}"), &h);
+        *r.body_mut() = Body::from(r#"{"t":"emit","e":"act","d":null}"#.to_string());
+        r
+    };
+    let flipped = format!("{}{}", &token[..63], if token.ends_with('0') { '1' } else { '0' });
+    for t in [None, Some(id.as_str()), Some(flipped.as_str()), Some("")] {
+        assert_eq!(s.fetch(post(t), None).await.status(), 404, "{t:?}");
+    }
+    assert_eq!(ran.load(Ordering::SeqCst), 0);
+    assert_eq!(s.fetch(post(Some(&token)), None).await.status(), 204);
+    assert_eq!(ran.load(Ordering::SeqCst), 1);
+
+    // Without SSE among the transports, no POST is taken.
+    let ws_only = server(channel_app(ran.clone(), &["websocket"]), serde_json::json!({}));
+    assert_eq!(ws_only.fetch(post(Some(&token)), None).await.status(), 400);
+}

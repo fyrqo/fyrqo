@@ -26,6 +26,7 @@ pub mod image;
 pub mod js;
 pub mod options;
 pub mod platform;
+pub mod random;
 pub mod realtime;
 pub mod render;
 pub mod response;

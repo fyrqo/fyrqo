@@ -222,10 +222,12 @@ pub fn resolve(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>) -> Resolution
         let (code, stripped) = split_prefix(o, path);
         if let Some(code) = code {
             // The source's own prefix is not its URL: send it to the canonical one.
+            // Leading slashes collapse to one: `/en//evil.example` must not send anyone to the
+            // protocol-relative `//evil.example`.
             if o.routing == I18nRouting::PrefixExceptSource && code == o.source {
                 return Resolution {
                     locale: code.to_string(),
-                    redirect: Some(format!("{stripped}{}", url.search)),
+                    redirect: Some(format!("{}{}", crate::url::local_path(&stripped), url.search)),
                     path: stripped,
                     status: Some(308),
                     ..Resolution::default()

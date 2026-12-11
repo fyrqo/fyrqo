@@ -8,7 +8,7 @@ import {
 } from '#config/defaults'
 import { type Compressor, compressor } from './compress.ts'
 import { type Files, nodeFiles } from './files.ts'
-import { clientAddress, readForwarded } from './proxy.ts'
+import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
 import type { AppLike, ExecutionContext, LogEntry, Platform, ServeOptions } from './types.ts'
 import { isUpgraded, type UpgradeWebSocket } from './websocket.ts'
@@ -137,7 +137,7 @@ export function createServer(
       const fwd = readForwarded(request.headers)
       ip = clientAddress(fwd, remote, trust)
       if (fwd.proto === 'http' || fwd.proto === 'https') url.protocol = `${fwd.proto}:`
-      if (fwd.host && /^[\w.-]+(:\d+)?$|^\[[\da-f:.]+\](:\d+)?$/i.test(fwd.host)) {
+      if (fwd.host && validHost(fwd.host)) {
         url.host = fwd.host
         // The URL host setter keeps the old port when the new host has none.
         if (!/:\d+$/.test(fwd.host)) url.port = ''
@@ -238,6 +238,12 @@ export function createServer(
       const started = performance.now()
       inflight++
       try {
+        // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve.
+        if (!URL.canParse(request.url))
+          return new Response('Bad Request: invalid Host header', {
+            status: 400,
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          })
         const {
           response: raw,
           id,

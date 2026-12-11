@@ -872,12 +872,10 @@ impl Inner {
     async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
         let p = &ctx.url.pathname;
         if p.len() > 1 && p.ends_with('/') {
-            let mut url = ctx.url.clone();
-            url.pathname = p.trim_end_matches('/').to_string();
-            if url.pathname.is_empty() {
-                url.pathname = "/".into();
-            }
-            return redirect(&url.href(), 308);
+            // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
+            // protocol-relative `Location`.
+            let path = crate::url::local_path(p.trim_end_matches('/'));
+            return redirect(&format!("{path}{}", ctx.url.search), 308);
         }
         let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
         match hook(ctx.clone(), Next { app: self.clone() }).await {

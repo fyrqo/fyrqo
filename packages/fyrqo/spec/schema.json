@@ -1111,6 +1111,9 @@
             },
             "id": {
               "type": "string"
+            },
+            "token": {
+              "type": "string"
             }
           },
           "required": ["t", "id"]

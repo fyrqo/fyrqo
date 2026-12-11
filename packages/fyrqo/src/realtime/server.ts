@@ -4,11 +4,13 @@
  * broadcast and presence live in an in-memory hub per process.
  */
 
+import { CHANNEL_TOKEN_BYTES } from '#config/defaults'
 import { validate } from '#openapi'
 import type { Platform } from '#router'
 import type { RealtimeOptions } from '#spec'
 import type { Contract } from './channel.ts'
 import {
+  CHANNEL_TOKEN_HEADER,
   type ClientFrame,
   type Problem,
   parseFrame,
@@ -18,7 +20,10 @@ import {
 
 /** What a channel handler receives: this connection, its rooms, and the request it came from. */
 export interface Conn {
-  /** Unique per connection. Every connection is also in the room `conn:<id>`. */
+  /**
+   * Unique per connection. Every connection is also in the room `conn:<id>`. Not a secret: it may
+   * be shown to others (the SSE transport authorizes its POSTs with a separate token).
+   */
   readonly id: string
   /** `ctx.locals` from hooks (`hooks.ts` runs before a channel connects). */
   readonly locals: Record<string, unknown>
@@ -65,6 +70,8 @@ export class Session {
   private sink: ((text: string) => void) | null = null
   private queue: Promise<void> = Promise.resolve()
   closed = false
+  /** SSE sessions: the secret their POSTs must carry, sent only to this client in `hello`. */
+  token: string | null = null
   /** Runs after each frame is handled (the Durable Object host saves the connection's state). */
   afterFrame: (() => void) | null = null
   constructor(
@@ -235,14 +242,28 @@ export class Hub {
 }
 
 const hubs = new Map<string, Hub>()
-let counter = 0
+
+/** Hex of `bytes` bytes from the platform's CSPRNG. */
+function randomHex(bytes: number): string {
+  let out = ''
+  for (const b of crypto.getRandomValues(new Uint8Array(bytes)))
+    out += b.toString(16).padStart(2, '0')
+  return out
+}
+
+/** Compares two strings in time that depends only on their lengths. */
+function sameSecret(a: string, b: string): boolean {
+  let diff = a.length ^ b.length
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1))
+  return diff === 0
+}
 
 /** The room a connection asked for (`connect(name, { room })`), joined before `join` runs. */
 export const ROOM_PARAM = 'room'
 
 /**
  * @internal Opens a session: joins `conn:<id>` and the requested room, then runs `join`; a thrown
- * HTTP error refuses the connection.
+ * HTTP error refuses the connection. `sse`: the session gets a token for its POSTs.
  */
 export async function open(
   name: string,
@@ -251,15 +272,16 @@ export async function open(
   url: URL,
   platform: Platform,
   hub: Hub = hubFor(name),
+  sse = false,
 ): Promise<Session | Response> {
-  const id =
-    globalThis.crypto?.randomUUID?.() ?? `c${Date.now().toString(36)}${(counter++).toString(36)}`
+  const id = crypto.randomUUID()
   const s = new Session(id, hub, mod, locals, url, platform)
+  if (sse) s.token = randomHex(CHANNEL_TOKEN_BYTES)
   hub.sessions.set(id, s)
   hub.join(s, `conn:${id}`)
   const room = url.searchParams.get(ROOM_PARAM)
   if (room && !room.startsWith('conn:')) hub.join(s, room)
-  s.send({ t: 'hello', id })
+  s.send(s.token ? { t: 'hello', id, token: s.token } : { t: 'hello', id })
   try {
     await mod.join?.(s.conn())
   } catch (e) {
@@ -327,11 +349,14 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
   const max = r.options?.maxMessageBytes ?? r.defaults.maxMessageBytes
   const heartbeat = r.options?.heartbeat ?? r.defaults.heartbeat
   const method = r.request.method
-  // A frame for an SSE session.
+  // A frame for an SSE session, from the client that opened it: the session's id is no secret
+  // (handlers may share `conn.id`), its token is (only that client got it, in `hello`).
   if (method === 'POST') {
+    if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
     const sid = r.url.searchParams.get('sid') ?? ''
     const s = (r.hub ?? hubs.get(r.name))?.sessions.get(sid)
-    if (!s) return problemResponse(404, 'Unknown session')
+    const token = r.request.headers.get(CHANNEL_TOKEN_HEADER) ?? ''
+    if (!s?.token || !sameSecret(token, s.token)) return problemResponse(404, 'Unknown session')
     const text = await r.request.text()
     for (const line of text.split('\n')) if (line.trim()) s.receive(line, max)
     return new Response(null, { status: 204 })
@@ -374,7 +399,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     return response
   }
   if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
-  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform, r.hub)
+  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform, r.hub, true)
   if (opened instanceof Response) return opened
   const s = opened
   const enc = new TextEncoder()

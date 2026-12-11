@@ -24,6 +24,10 @@ regex-lite.workspace = true
 ryu-js.workspace = true
 fyrqo-macros.workspace = true
 
+# Session ids and tokens from the OS's CSPRNG (Wasm hosts register theirs: `random::set_source`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom.workspace = true
+
 [dev-dependencies]
 serde = { workspace = true, features = ["derive"] }
 futures-executor = "0.3"

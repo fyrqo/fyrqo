@@ -2,10 +2,12 @@
  * The realtime wire protocol: JSON frames, the same over every transport and on both runtimes.
  *
  * client → server: `{ t: 'emit', e, d }`, `{ t: 'rpc', id, m, d }`, `{ t: 'ping' }`
- * server → client: `{ t: 'hello', id }`, `{ t: 'emit', e, d }`, `{ t: 'rpc', id, d }`,
+ * server → client: `{ t: 'hello', id, token? }` (`token`: SSE only, for its POSTs), `{ t: 'emit', e, d }`, `{ t: 'rpc', id, d }`,
  *                  `{ t: 'error', id?, problem }` (RFC 9457 body), `{ t: 'pong' }`
  */
 import type { ClientFrame, Issue, Problem } from '#spec'
+
+export { CHANNEL_TOKEN_HEADER } from '#config/defaults'
 
 export type { ClientFrame, Problem, ServerFrame } from '#spec'
 

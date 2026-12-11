@@ -10,6 +10,14 @@ export interface Forwarded {
 
 const unquote = (v: string): string => v.replace(/^"(.*)"$/, '$1')
 
+/**
+ * Whether a `Host` or forwarded host is one: a name or IPv4 address, or a bracketed IPv6 address,
+ * with an optional port, and nothing else (no path, user info or spaces).
+ */
+export function validHost(host: string): boolean {
+  return /^[\w.-]+(:\d{1,5})?$|^\[[\da-f:.]+\](:\d{1,5})?$/i.test(host)
+}
+
 /** Strips the port and the IPv6 brackets: `"[2001:db8::1]:4711"` → `2001:db8::1`. */
 function address(value: string): string {
   const v = unquote(value.trim())
