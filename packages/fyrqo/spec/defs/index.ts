@@ -614,6 +614,12 @@ const ServeOptions = s
       .record(s.string())
       .default({})
       .describe("Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`."),
+    requiredEnv: s
+      .array(s.string())
+      .default([])
+      .describe(
+        'Environment variables the app cannot run without (`env.server` in `fyrqo.config.ts`, those marked `required`). The server refuses to start while one is unset or empty, and names every one that is.',
+      ),
   })
   .named('ServeOptions')
   .describe(
