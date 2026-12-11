@@ -1043,7 +1043,12 @@ export function createHandler(app: App): Handler {
     } catch (e) {
       // `/blog/%E0`: a malformed escape in a param is the client's error (400), as in Rust.
       if (!(e instanceof URIError)) throw e
-      return fromThrown(error(400, 'Malformed URL'), { ...base, params: {}, search: {} }, headers, null)
+      return fromThrown(
+        error(400, 'Malformed URL'),
+        { ...base, params: {}, search: {} },
+        headers,
+        null,
+      )
     }
     // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
     const unknownLocale =

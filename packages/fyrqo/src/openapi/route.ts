@@ -153,7 +153,12 @@ async function readBody(
     // Own properties, also for a field named `__proto__` (assignment would set the prototype).
     for (const [k, v] of form)
       if (typeof v === 'string')
-        Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true })
+        Object.defineProperty(out, k, {
+          value: v,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
     return { value: out, strings: true }
   }
   const text = await request.text()

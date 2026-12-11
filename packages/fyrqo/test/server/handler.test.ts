@@ -241,7 +241,7 @@ describe('handler', () => {
     expect(await res.text()).toContain('custom missing')
   })
 
-  test('headers a hook sets reach an endpoint\'s answer too, without replacing its own', async () => {
+  test("headers a hook sets reach an endpoint's answer too, without replacing its own", async () => {
     const handler = createHandler({
       routes: [
         {
