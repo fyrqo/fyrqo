@@ -214,7 +214,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `routes.checkIds` | `"error" \| "warn" \| false` | `"error"` | `PageProps<'/x'>`, `LayoutProps<'/x'>` or `RequestContext<'/x'>` in a route file naming another route: fail the build, warn, or `false`. |
 | `routes.invalidSearch` | `"defaults" \| "400"` | `"defaults"` | A query string that fails the route's `search` schema: drop the bad keys and apply defaults, or answer 400. |
 | `srcDir` | `string` | `"src"` | Source directory. |
-| `outDir` | `string` | `"dist"` | Build output directory. |
+| `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
 | `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and images referenced from CSS under this many bytes stay inline. |

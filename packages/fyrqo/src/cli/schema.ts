@@ -905,7 +905,10 @@ export const configSpec: Spec = {
       },
     },
     srcDir: str('Source directory.', d.SRC_DIR),
-    outDir: str('Build output directory.', d.OUT_DIR),
+    outDir: str(
+      'Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir.',
+      d.OUT_DIR,
+    ),
     publicDir: str('Files copied to the output as-is.', d.PUBLIC_DIR),
     inlineCssLimit: num(
       'CSS at or under this many bytes is inlined into `<head>`.',

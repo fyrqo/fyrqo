@@ -106,6 +106,18 @@ impl SqliteKv {
             .map_err(err)?;
         Ok(SqliteKv { db })
     }
+
+    /// Deletes `key` only while it still holds the expired row a read saw (`expires`): a refresh
+    /// written since then keeps its new value.
+    async fn drop_expired(&self, key: String, expires: Option<f64>) -> Result<()> {
+        self.db
+            .with(move |c| {
+                c.prepare_cached("DELETE FROM fyrqo_kv WHERE key = ? AND expires = ?")?
+                    .execute(rusqlite::params![key, expires])
+            })
+            .await?;
+        Ok(())
+    }
 }
 
 impl KvStore for SqliteKv {
@@ -126,7 +138,7 @@ impl KvStore for SqliteKv {
                 .await?;
             match row {
                 Some((_, e)) if expired(e) => {
-                    self.delete(&key).await?;
+                    self.drop_expired(key, e).await?;
                     Ok(Value::Null)
                 }
                 Some((v, _)) => decode(&v),
@@ -153,5 +165,34 @@ impl KvStore for SqliteKv {
             self.db.with(move |c| c.prepare_cached("DELETE FROM fyrqo_kv WHERE key = ?")?.execute([key])).await?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_expired_read_never_erases_a_refresh_written_before_its_cleanup() {
+        fyrqo::platform::set_current(std::sync::Arc::new(fyrqo::platform::TestPlatform::default()));
+        let kv = SqliteKv::open(":memory:").unwrap();
+        kv.set("k", &Value::from("old"), Some(0.001)).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        let seen: Option<f64> = kv
+            .db
+            .with(|c| c.query_row("SELECT expires FROM fyrqo_kv WHERE key = 'k'", [], |r| r.get(0)))
+            .await
+            .unwrap();
+        assert!(expired(seen));
+        // The refresh lands between the read and its cleanup.
+        kv.set("k", &Value::from("fresh"), None).await.unwrap();
+        kv.drop_expired("k".into(), seen).await.unwrap();
+        assert_eq!(kv.get("k").await.unwrap().as_str(), Some("fresh"));
+        // With nothing written in between, the cleanup does delete.
+        kv.set("gone", &Value::from(1), Some(0.001)).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        assert!(matches!(kv.get("gone").await.unwrap(), Value::Null));
+        let left: i64 = kv.db.with(|c| c.query_row("SELECT count(*) FROM fyrqo_kv", [], |r| r.get(0))).await.unwrap();
+        assert_eq!(left, 1);
     }
 }

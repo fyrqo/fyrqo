@@ -65,6 +65,19 @@ fn radix36(mut n: u64) -> String {
 }
 
 /// `W/"size-mtime"` in base 36, exactly like `@fyrqo/serve`.
+/// RFC 9110 §13.1.5: `If-Range` holds for a strong ETag equal to this file's (a weak one never
+/// does), or for a date equal to its `Last-Modified`.
+pub fn if_range_holds(value: &str, tag: &str, mtime_ms: u64) -> bool {
+    let v = value.trim();
+    if v.starts_with("W/") {
+        return false;
+    }
+    if v.starts_with('"') {
+        return !tag.starts_with("W/") && v == tag;
+    }
+    parse_http_date(v).is_some_and(|secs| secs == mtime_ms / 1000)
+}
+
 pub fn file_etag(size: u64, mtime_ms: u64) -> String {
     format!("W/\"{}-{}\"", radix36(size), radix36(mtime_ms))
 }
@@ -266,10 +279,12 @@ async fn respond(
     if ranges {
         set(&mut h, "accept-ranges", "bytes");
     }
-    let range_header = if ranges { get("range") } else { None };
+    // Ranges are for GET only (RFC 9110 §14.2): HEAD describes the whole file.
+    let range_header = if ranges && method == Method::GET { get("range") } else { None };
+    // If-Range: only honour the range when the client's copy is this version.
     let if_range = get("if-range");
     let range = match range_header {
-        Some(r) if if_range.is_none_or(|ir| ir == tag) => parse_range(r, size),
+        Some(r) if if_range.is_none_or(|ir| if_range_holds(ir, &tag, mtime)) => parse_range(r, size),
         _ => Ok(None),
     };
     let Ok(range) = range else {
@@ -311,6 +326,18 @@ async fn file_body(path: PathBuf, start: u64, len: u64) -> Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn if_range_compares_strongly_or_by_exact_date() {
+        let tag = file_etag(10, 1_700_000_000_123);
+        assert!(!if_range_holds(&tag, &tag, 1_700_000_000_123));
+        assert!(!if_range_holds("\"abc\"", &tag, 1_700_000_000_123));
+        assert!(if_range_holds("\"abc\"", "\"abc\"", 0));
+        let lm = http_date(1_700_000_000);
+        assert!(if_range_holds(&lm, &tag, 1_700_000_000_123));
+        assert!(!if_range_holds(&http_date(1_699_999_999), &tag, 1_700_000_000_123));
+        assert!(!if_range_holds("yesterday", &tag, 1_700_000_000_123));
+    }
+
     #[test]
     fn helpers_match_the_ts_server() {
         assert_eq!(file_etag(10, 1000), "W/\"a-rs\"");

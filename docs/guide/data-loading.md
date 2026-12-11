@@ -51,7 +51,7 @@ import { publicProduct } from '../../../lib/products.ts'
 export const GET = async ({ params }) => json(await publicProduct(params.id))
 ```
 
-Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON.
+Browsers asking for HTML get the page; `fetch('/products/42')` gets the JSON. Both answers carry `Vary: Accept`, so a CDN or browser cache keeps them apart.
 
 ## Actions (forms)
 

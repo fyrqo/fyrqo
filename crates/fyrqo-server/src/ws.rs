@@ -58,7 +58,11 @@ pub fn finish_upgrade(mut response: Response, key: Option<HeaderValue>, on_upgra
                     Some(Ok(Message::Close(_)) | Err(_)) | None => break,
                 },
                 out = outgoing.next() => match out {
-                    Some(text) => if tx.send(Message::text(text)).await.is_err() { break },
+                    Some(text) => {
+                        let bytes = text.len();
+                        if tx.send(Message::text(text)).await.is_err() { break }
+                        session.delivered(bytes);
+                    }
                     None => break,
                 },
             }

@@ -88,20 +88,44 @@ function overlap(a: string, b: string): boolean {
   return x.startsWith(y) || y.startsWith(x)
 }
 
+/** The rules for files a host serves itself: long-lived caching for hashed build files, then the build's. */
+function staticRules(ctx: HeadersContext): HeaderRule[] {
+  return [
+    {
+      path: `${ctx.immutable?.prefix ?? ASSETS_PREFIX}*`,
+      set: { 'Cache-Control': ctx.immutable?.cacheControl ?? CACHE_IMMUTABLE },
+    },
+    ...(ctx.headers ?? [securityRule(undefined, 'production', [])]),
+  ]
+}
+
+/**
+ * The same rules as Vercel routes (Build Output API): one `{ src, headers, continue }` per rule
+ * that sets something, in order, so a later rule wins. Vercel routes can't take a header away, so
+ * `remove` has no equivalent here.
+ */
+export function headerRoutes(
+  ctx: HeadersContext = {},
+): { src: string; headers: Record<string, string>; continue: true }[] {
+  const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return staticRules(ctx)
+    .filter((rule) => Object.keys(rule.set ?? {}).length > 0)
+    .map((rule) => ({
+      src: rule.path.endsWith('*')
+        ? `^${literal(rule.path.slice(0, -1))}.*$`
+        : `^${literal(rule.path)}$`,
+      headers: { ...rule.set },
+      continue: true,
+    }))
+}
+
 /**
  * The `_headers` file Cloudflare (Pages, Workers assets) and Netlify read: long-lived caching for hashed build files,
  * then the build's rules. Hosts join the values of a header two rules set, so a rule takes a header back (`! Name`)
  * before setting it when an earlier rule could have set it too: the last rule wins, as on the servers.
  */
 export function headersFile(ctx: HeadersContext = {}): string {
-  const prefix = ctx.immutable?.prefix ?? ASSETS_PREFIX
-  const rules: HeaderRule[] = [
-    {
-      path: `${prefix}*`,
-      set: { 'Cache-Control': ctx.immutable?.cacheControl ?? CACHE_IMMUTABLE },
-    },
-    ...(ctx.headers ?? [securityRule(undefined, 'production', [])]),
-  ]
+  const rules = staticRules(ctx)
   const lines: string[] = []
   rules.forEach((rule, i) => {
     const before = rules.slice(0, i).filter((r) => overlap(r.path, rule.path))

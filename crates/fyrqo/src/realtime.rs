@@ -11,7 +11,7 @@ use futures_util::StreamExt;
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A channel handler: `(conn, data) -> value` (the value is the reply for RPCs).
@@ -76,7 +76,8 @@ pub type FrameSink = Box<dyn Fn(String)>;
 
 enum Sink {
     Buffer(Vec<String>),
-    Open(UnboundedSender<String>),
+    /// A queue, and for network clients the bytes waiting in it (bounded: [`Session::delivered`]).
+    Open(UnboundedSender<String>, Option<Arc<AtomicUsize>>),
     Func(FrameSink),
 }
 
@@ -298,6 +299,14 @@ fn http_parts(e: &crate::Error) -> Option<(u16, String)> {
     }
 }
 
+/// Takes `bytes` off a queue's count (never below zero).
+fn release(queued: &AtomicUsize, bytes: usize) {
+    let mut n = queued.load(Ordering::SeqCst);
+    while let Err(now) = queued.compare_exchange_weak(n, n.saturating_sub(bytes), Ordering::SeqCst, Ordering::SeqCst) {
+        n = now;
+    }
+}
+
 impl Session {
     fn send(&self, text: String) {
         if self.closed.load(Ordering::SeqCst) {
@@ -306,7 +315,16 @@ impl Session {
         if let Ok(mut sink) = self.sink.lock() {
             match &mut *sink {
                 Sink::Buffer(b) => b.push(text),
-                Sink::Open(tx) => {
+                Sink::Open(tx, queued) => {
+                    // A client that can't keep up: disconnected (the queue ends), not buffered
+                    // without end. It reconnects.
+                    if let Some(q) = queued {
+                        let limit = usize::try_from(crate::defaults::REALTIME_MAX_QUEUED_BYTES).unwrap_or(usize::MAX);
+                        if q.fetch_add(text.len(), Ordering::SeqCst) + text.len() > limit {
+                            tx.close_channel();
+                            return;
+                        }
+                    }
                     let _ = tx.unbounded_send(text);
                 }
                 Sink::Func(f) => f(text),
@@ -314,14 +332,26 @@ impl Session {
         }
     }
 
-    fn attach(&self, tx: UnboundedSender<String>) {
+    fn attach(&self, tx: UnboundedSender<String>, queued: Option<Arc<AtomicUsize>>) {
         if let Ok(mut sink) = self.sink.lock() {
             if let Sink::Buffer(b) = &mut *sink {
                 for t in b.drain(..) {
+                    if let Some(q) = &queued {
+                        q.fetch_add(t.len(), Ordering::SeqCst);
+                    }
                     let _ = tx.unbounded_send(t);
                 }
             }
-            *sink = Sink::Open(tx);
+            *sink = Sink::Open(tx, queued);
+        }
+    }
+
+    /// A frame of `bytes` left the queue for the network: room for more.
+    pub fn delivered(&self, bytes: usize) {
+        if let Ok(sink) = self.sink.lock()
+            && let Sink::Open(_, Some(q)) = &*sink
+        {
+            release(q, bytes);
         }
     }
 
@@ -527,7 +557,8 @@ pub async fn connect(
 ) -> std::result::Result<(Arc<Session>, UnboundedReceiver<String>), Response> {
     let s = open(channel, locals, url, now_ms).await?;
     let (tx, rx) = unbounded();
-    s.attach(tx);
+    // In process: nothing slow in between, so no limit.
+    s.attach(tx, None);
     Ok((s, rx))
 }
 
@@ -712,7 +743,8 @@ pub async fn serve_in(
                 Err(r) => return r,
             };
             let (tx, rx) = unbounded();
-            s.attach(tx);
+            // The host reports each frame it sends (`Session::delivered`).
+            s.attach(tx, Some(Arc::new(AtomicUsize::new(0))));
             let mut r = http::Response::new(crate::Body::Empty);
             *r.status_mut() = http::StatusCode::SWITCHING_PROTOCOLS;
             r.extensions_mut().insert(WsUpgrade(Arc::new(WsSession {
@@ -733,18 +765,29 @@ pub async fn serve_in(
         Err(r) => return r,
     };
     let (tx, rx) = unbounded();
-    s.attach(tx);
+    let queued = Arc::new(AtomicUsize::new(0));
+    s.attach(tx, Some(queued.clone()));
     let platform = ctx.platform.clone();
     let guard = CloseOnDrop { session: s, platform: platform.clone() };
-    let frames = rx.map(|t| Ok::<Bytes, crate::body::BoxError>(Bytes::from(format!("data: {t}\n\n"))));
+    // Frames leave the queue as the body is read; when it ends (the session closed, or the client
+    // fell too far behind), so does the response.
+    let frames = rx
+        .map(move |t| {
+            release(&queued, t.len());
+            Some(Ok::<Bytes, crate::body::BoxError>(Bytes::from(format!("data: {t}\n\n"))))
+        })
+        .chain(futures_util::stream::once(async { None }));
     let beats = futures_util::stream::unfold(platform, move |p| async move {
         p.sleep(heartbeat).await;
-        Some((Ok::<Bytes, crate::body::BoxError>(Bytes::from_static(b": ping\n\n")), p))
+        Some((Some(Ok::<Bytes, crate::body::BoxError>(Bytes::from_static(b": ping\n\n"))), p))
     });
-    let stream = futures_util::stream::select(frames, beats).map(move |x| {
-        let _keep = &guard;
-        x
-    });
+    let stream = futures_util::stream::select(frames, beats)
+        .take_while(|x| std::future::ready(x.is_some()))
+        .filter_map(std::future::ready)
+        .map(move |x| {
+            let _keep = &guard;
+            x
+        });
     let mut r = http::Response::new(crate::Body::stream(stream));
     let h = r.headers_mut();
     h.insert(http::header::CONTENT_TYPE, http::HeaderValue::from_static("text/event-stream"));

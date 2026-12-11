@@ -255,6 +255,8 @@ export const CHANNEL_PREFIX = '/_fyrqo/ch/'
 export const REALTIME_HEARTBEAT = 25_000
 /** Largest accepted channel message, in bytes. */
 export const REALTIME_MAX_MESSAGE_BYTES = 65_536
+/** Bytes of outgoing frames one realtime connection may have waiting: a client further behind is disconnected (it reconnects). */
+export const REALTIME_MAX_QUEUED_BYTES = 1_048_576
 export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
 /**
  * The header an SSE client's POSTs carry its session's token in (from its `hello` frame): only the

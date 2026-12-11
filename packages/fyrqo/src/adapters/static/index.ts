@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { type HeadersContext, writeHeaders } from '#adapters/utils'
 import { prefixRootPage, sitemap, staticPages } from '#i18n/static'
 import type { RouteDef } from '#router'
@@ -71,6 +71,12 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
     runtimes: ['ts', 'rust'],
     async build(ctx) {
       const out = join(ctx.outDir, options.dir ?? 'static')
+      // Emptied first: it must be a folder of its own inside outDir.
+      const rel = relative(ctx.outDir, out)
+      if (rel === '' || rel.startsWith('..') || isAbsolute(rel))
+        throw new Error(
+          `[fyrqo] static adapter: dir "${options.dir}" must be a folder inside outDir`,
+        )
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
       const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry

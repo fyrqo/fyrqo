@@ -118,13 +118,30 @@ for (const [name, files] of [
       expect(bad?.status).toBe(416)
       expect(bad?.headers.get('content-range')).toBe('bytes */10')
       expect((await serve(get('/data.bin', { range: 'bytes=0-1,4-5' })))?.status).toBe(200)
-      const tag = (await serve(get('/data.bin')))?.headers.get('etag') as string
+      const whole = await serve(get('/data.bin'))
+      const tag = whole?.headers.get('etag') as string
+      const modified = whole?.headers.get('last-modified') as string
+      // File ETags are weak: If-Range compares strongly, so they never resume a download.
+      expect(tag.startsWith('W/')).toBe(true)
       expect((await serve(get('/data.bin', { range: 'bytes=0-1', 'if-range': tag })))?.status).toBe(
-        206,
+        200,
       )
       expect(
         (await serve(get('/data.bin', { range: 'bytes=0-1', 'if-range': '"old"' })))?.status,
       ).toBe(200)
+      // The date validator does, when it is exactly the file's Last-Modified.
+      const resumed = await serve(get('/data.bin', { range: 'bytes=0-1', 'if-range': modified }))
+      expect(resumed?.status).toBe(206)
+      expect(await resumed?.text()).toBe('01')
+      const older = 'Thu, 01 Jan 1970 00:00:00 GMT'
+      expect(
+        (await serve(get('/data.bin', { range: 'bytes=0-1', 'if-range': older })))?.status,
+      ).toBe(200)
+      // HEAD with a Range describes the whole file.
+      const head = await serve(get('/data.bin', { range: 'bytes=0-1' }, 'HEAD'))
+      expect(head?.status).toBe(200)
+      expect(head?.headers.get('content-length')).toBe('10')
+      expect(head?.headers.get('content-range')).toBeNull()
     })
     test('HEAD has headers and no body', async () => {
       const head = await serve(get('/about', {}, 'HEAD'))

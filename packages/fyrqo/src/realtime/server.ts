@@ -4,7 +4,7 @@
  * broadcast and presence live in an in-memory hub per process.
  */
 
-import { CHANNEL_TOKEN_BYTES } from '#config/defaults'
+import { CHANNEL_TOKEN_BYTES, REALTIME_MAX_QUEUED_BYTES } from '#config/defaults'
 import { validate } from '#openapi'
 import type { Platform } from '#router'
 import type { RealtimeOptions } from '#spec'
@@ -395,7 +395,16 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
       s.receive(typeof e.data === 'string' ? e.data : '', max),
     )
     socket.addEventListener('close', () => void s.hub.close(s))
-    s.attach((text) => socket.send(text))
+    s.attach((text) => {
+      // A client that can't keep up (hosts that report what's still unsent): disconnected, not
+      // buffered without end. It reconnects.
+      const behind = 'bufferedAmount' in socket ? socket.bufferedAmount : undefined
+      if (typeof behind === 'number' && behind > REALTIME_MAX_QUEUED_BYTES) {
+        socket.close(1013, 'Too far behind')
+        return
+      }
+      socket.send(text)
+    })
     return response
   }
   if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
@@ -404,28 +413,33 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
   const s = opened
   const enc = new TextEncoder()
   let timer: ReturnType<typeof setInterval> | undefined
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      s.attach((text) => {
-        try {
-          controller.enqueue(enc.encode(`data: ${text}\n\n`))
-        } catch {
-          // The client went away.
+  const body = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        const push = (chunk: Uint8Array): void => {
+          try {
+            controller.enqueue(chunk)
+            // A client that can't keep up: disconnected, not buffered without end. It reconnects.
+            if ((controller.desiredSize ?? 0) < 0) {
+              clearInterval(timer)
+              controller.error(new Error('realtime: client too far behind'))
+              void s.hub.close(s)
+            }
+          } catch {
+            // The client went away.
+            clearInterval(timer)
+          }
         }
-      })
-      timer = setInterval(() => {
-        try {
-          controller.enqueue(enc.encode(': ping\n\n'))
-        } catch {
-          clearInterval(timer)
-        }
-      }, heartbeat)
+        s.attach((text) => push(enc.encode(`data: ${text}\n\n`)))
+        timer = setInterval(() => push(enc.encode(': ping\n\n')), heartbeat)
+      },
+      cancel() {
+        clearInterval(timer)
+        void s.hub.close(s)
+      },
     },
-    cancel() {
-      clearInterval(timer)
-      void s.hub.close(s)
-    },
-  })
+    { highWaterMark: REALTIME_MAX_QUEUED_BYTES, size: (chunk) => chunk?.byteLength ?? 0 },
+  )
   return new Response(body, {
     headers: {
       'content-type': 'text/event-stream',

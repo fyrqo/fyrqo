@@ -141,6 +141,36 @@ const checks: Check[] = [
     },
   ],
   [
+    'If-Range: a weak ETag sends the whole file, the Last-Modified date resumes',
+    async (b) => {
+      const whole = await fetch(`${b}/file.txt`)
+      const tag = whole.headers.get('etag') ?? ''
+      const lm = whole.headers.get('last-modified') ?? ''
+      const weak = await fetch(`${b}/file.txt`, {
+        headers: { range: 'bytes=3-4', 'if-range': tag },
+      })
+      const dated = await fetch(`${b}/file.txt`, {
+        headers: { range: 'bytes=3-4', 'if-range': lm },
+      })
+      return ok(
+        weak.status === 200 && (await weak.text()).length === 10 && dated.status === 206,
+        `${weak.status} ${dated.status}`,
+      )
+    },
+  ],
+  [
+    'HEAD with a Range describes the whole file',
+    async (b) => {
+      const r = await fetch(`${b}/file.txt`, { method: 'HEAD', headers: { range: 'bytes=3-4' } })
+      return ok(
+        r.status === 200 &&
+          r.headers.get('content-length') === '10' &&
+          r.headers.get('content-range') === null,
+        r.status,
+      )
+    },
+  ],
+  [
     'HEAD has headers, no body',
     async (b) => {
       const r = await fetch(`${b}/file.txt`, { method: 'HEAD' })

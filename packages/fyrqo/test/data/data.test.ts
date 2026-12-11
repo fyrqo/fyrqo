@@ -26,6 +26,21 @@ for (const [name, make] of [
   })
 }
 
+test('reading an expired sqlite key never erases a refresh written meanwhile', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-kv-'))
+  const file = join(dir, 'kv.db')
+  const reader = sqliteKv(file)
+  const writer = sqliteKv(file)
+  for (let i = 0; i < 10; i++) {
+    const key = `k${i}`
+    await writer.set(key, 'old', { ttl: 0.001 })
+    await Bun.sleep(5)
+    // The read sees the expired row; the refresh lands before or after its cleanup.
+    await Promise.all([reader.get(key), writer.set(key, 'fresh')])
+    expect(await reader.get(key)).toBe('fresh')
+  }
+})
+
 test('sqlite database: run and query', async () => {
   const db = sqlite()
   await db.run('CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT, score REAL, draft INTEGER)')

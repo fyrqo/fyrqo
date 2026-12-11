@@ -157,3 +157,62 @@ async fn channel_posts_need_the_session_token_not_just_its_id() {
     let ws_only = server(channel_app(ran.clone(), &["websocket"]), serde_json::json!({}));
     assert_eq!(ws_only.fetch(post(Some(&token)), None).await.status(), 400);
 }
+
+/// The first SSE frame of a stream (`hello`): the session's id and token.
+async fn hello<S, B, E>(stream: &mut S) -> (String, String)
+where
+    S: futures_util::Stream<Item = Result<B, E>> + Unpin,
+    B: AsRef<[u8]>,
+    E: std::fmt::Debug,
+{
+    let first = String::from_utf8(stream.next().await.unwrap().unwrap().as_ref().to_vec()).unwrap();
+    let hello: serde_json::Value = serde_json::from_str(first.trim().strip_prefix("data: ").unwrap()).unwrap();
+    (hello["id"].as_str().unwrap().to_string(), hello["token"].as_str().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn an_sse_client_too_far_behind_is_disconnected_and_one_that_reads_keeps_up() {
+    let chunk = Value::str("x".repeat(20_000));
+    let feed = fyrqo::realtime::Channel::new("feed").handler(
+        "blast",
+        fyrqo::realtime::handler_fn(move |conn, _| {
+            // 10 frames of 20 kB to everyone: 200 kB a call.
+            for _ in 0..10 {
+                conn.broadcast(&Value::str("chunk"), &chunk);
+            }
+            async { Ok(Value::Undefined) }
+        }),
+    );
+    let s = server(App::builder().channel(feed).build().unwrap(), serde_json::json!({ "compression": false }));
+    let open =
+        || s.fetch(request("GET", "/_fyrqo/ch/feed", &[("host", "ok.test"), ("accept", "text/event-stream")]), None);
+    let Body::Stream(mut slow) = open().await.into_body() else { panic!("an SSE stream") };
+    let Body::Stream(mut fast) = open().await.into_body() else { panic!("an SSE stream") };
+    hello(&mut slow).await;
+    let (id, token) = hello(&mut fast).await;
+    // 8 calls: 1.6 MB to each client. The fast one reads after each; the slow one never does.
+    for _ in 0..8 {
+        let mut r = request(
+            "POST",
+            &format!("/_fyrqo/ch/feed?sid={id}"),
+            &[("host", "ok.test"), ("x-fyrqo-channel-token", &token)],
+        );
+        *r.body_mut() = Body::from(r#"{"t":"emit","e":"blast","d":null}"#.to_string());
+        assert_eq!(s.fetch(r, None).await.status(), 204);
+        let mut frames = 0;
+        while frames < 10 {
+            let bytes = fast.next().await.unwrap().unwrap();
+            frames += String::from_utf8_lossy(&bytes).matches("data: ").count();
+        }
+    }
+    // The slow stream gets what was queued up to the limit, then ends.
+    let mut received = 0;
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Some(Ok(bytes)) = slow.next().await {
+            received += bytes.len();
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the slow stream ended");
+    assert!(received <= 1_048_576 + 30_000, "{received}");
+}
