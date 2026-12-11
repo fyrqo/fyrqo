@@ -11,6 +11,7 @@ export async function GET() {
     args: args(),
     rounding: rounding(),
     whitespace: whitespace(),
+    replacements: replacements(),
   })
 }
 
@@ -161,4 +162,26 @@ function whitespace() {
     parseInt: [`${mark}42px`, '\u008542', '\u3000-7'].map((s) => parseInt(s, 10)),
     number: [`${mark}7\u2029`, '\u00857', ' \t8\u202f', mark].map((s) => Number(s)),
   }
+}
+
+/** `replaceAll` fills in the replacement patterns: `$&`, `$$`, `` $` `` and `$'`. */
+function replacements() {
+  const s = 'ada'
+  return [
+    s.replaceAll('a', 'X'),
+    s.replaceAll('a', '[$&]'),
+    s.replaceAll('a', '$$'),
+    s.replaceAll('a', '$$$&$'),
+    s.replaceAll('d', "<$`|$'>"),
+    s.replaceAll('a', "$'"),
+    'aaa'.replaceAll('aa', '$`|'),
+    // A string pattern has no capture groups: these stay as they are written.
+    s.replaceAll('a', '$1'),
+    s.replaceAll('a', '$0$<n>$'),
+    'x.y.z'.replaceAll('.', '$&$&'),
+    s.replaceAll('z', '$&'),
+    // An empty pattern matches between every two characters, and at both ends.
+    s.replaceAll('', '-'),
+    ''.replaceAll('', '[$&]'),
+  ]
 }

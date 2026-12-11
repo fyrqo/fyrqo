@@ -731,8 +731,24 @@ impl Value {
         }
         Value::array(s.split(&*sep).take(limit).map(Value::from).collect())
     }
+    /// `replaceAll(pattern, replacement)` with a string pattern: every occurrence, found by UTF-16 position
+    /// as in JS (an empty pattern matches between every two code units), with the replacement patterns
+    /// `$$`, `$&`, `` $` `` and `$'` filled in.
     pub fn replace_all(&self, from: &Value, to: &Value) -> Value {
-        Value::str(self.to_js_string().replace(&*from.to_js_string(), &to.to_js_string()))
+        let (s, from, to) = (utf16(&self.to_js_string()), utf16(&from.to_js_string()), utf16(&to.to_js_string()));
+        let step = from.len().max(1);
+        let mut out = Vec::with_capacity(s.len());
+        let mut copied = 0;
+        let mut found = find16(&s, &from, 0);
+        while let Some(at) = found {
+            let end = at + from.len();
+            out.extend_from_slice(&s[copied..at]);
+            substitute(&mut out, &to, &s, at, end);
+            copied = end;
+            found = if at + step > s.len() { None } else { find16(&s, &from, at + step) };
+        }
+        out.extend_from_slice(&s[copied..]);
+        Value::str(String::from_utf16_lossy(&out))
     }
     pub fn pad_start(&self, len: &Value, fill: &Value) -> Value {
         pad(self, len, fill, true)
@@ -759,6 +775,32 @@ impl Value {
     }
     pub fn values(&self) -> Value {
         Value::array(self.entries().into_iter().map(|(_, v)| v).collect())
+    }
+}
+
+/// GetSubstitution for a string pattern: appends `template` with `$$` as `$`, `$&` as the match
+/// (`s[start..end]`), `` $` `` as what precedes it and `$'` as what follows. A string pattern captures
+/// nothing, so `$1`…`$99` and `$<name>` stay as they are written, as in JS.
+fn substitute(out: &mut Vec<u16>, template: &[u16], s: &[u16], start: usize, end: usize) {
+    let mut i = 0;
+    while let Some(&unit) = template.get(i) {
+        let filled: Option<&[u16]> = match (unit, template.get(i + 1)) {
+            (0x24, Some(0x24)) => Some(&[0x24]),
+            (0x24, Some(0x26)) => Some(&s[start..end]),
+            (0x24, Some(0x60)) => Some(&s[..start]),
+            (0x24, Some(0x27)) => Some(&s[end..]),
+            _ => None,
+        };
+        match filled {
+            Some(text) => {
+                out.extend_from_slice(text);
+                i += 2;
+            }
+            None => {
+                out.push(unit);
+                i += 1;
+            }
+        }
     }
 }
 
@@ -1305,6 +1347,28 @@ mod tests {
         assert_eq!(string_to_number(" 0x1F "), 31.0);
         assert!(string_to_number("12px").is_nan());
         assert_eq!(string_to_number(""), 0.0);
+    }
+
+    #[test]
+    fn replace_all_substitutes_like_js() {
+        let all = |s: &str, from: &str, to: &str| Value::str(s).replace_all(&from.into(), &to.into()).to_js_string();
+        assert_eq!(all("ada", "a", "X"), "XdX");
+        assert_eq!(all("ada", "a", "[$&]"), "[a]d[a]");
+        assert_eq!(all("ada", "a", "$$"), "$d$");
+        assert_eq!(all("ada", "a", "$$$&$"), "$a$d$a$");
+        assert_eq!(all("ada", "d", "<$`|$'>"), "a<a|a>a");
+        assert_eq!(all("ada", "a", "$'"), "dad");
+        assert_eq!(all("aaa", "aa", "$`|"), "|a");
+        // A string pattern has no capture groups: `$1`, `$0` and `$<name>` are text.
+        assert_eq!(all("ada", "a", "$1"), "$1d$1");
+        assert_eq!(all("ada", "a", "$0$<n>$"), "$0$<n>$d$0$<n>$");
+        assert_eq!(all("x.y.z", ".", "$&$&"), "x..y..z");
+        assert_eq!(all("ada", "z", "$&"), "ada");
+        // An empty pattern matches between every two UTF-16 code units, and at both ends.
+        assert_eq!(all("ada", "", "-"), "-a-d-a-");
+        assert_eq!(all("", "", "[$&]"), "[]");
+        assert_eq!(all("a😀", "", "-").encode_utf16().count(), 7);
+        assert_eq!(all("😀a😀", "😀", "$&$&"), "😀😀a😀😀");
     }
 
     #[test]
