@@ -88,6 +88,14 @@ export function channelsNamespace(env: unknown, binding: string): ChannelsNamesp
 }
 
 /**
+ * JSON with every character outside printable ASCII written as a `\uXXXX` escape, so it fits in a header
+ * (`{ user: '李雷' }` made `Headers.set` throw). `JSON.parse` reads it back unchanged; outside strings JSON has no such
+ * characters. The Rust worker writes the same (`ascii_json`).
+ */
+export const asciiJson = (json: string): string =>
+  json.replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+
+/**
  * Sends a channel request to its room's object, with `ctx.locals` from the hooks. The header is
  * always replaced, so a client can never set it.
  */
@@ -109,7 +117,7 @@ export function forwardChannel(
     return Promise.resolve(problemResponse(500, 'Channel locals are not serializable'))
   }
   const headers = new Headers(request.headers)
-  headers.set(LOCALS_HEADER, json)
+  headers.set(LOCALS_HEADER, asciiJson(json))
   const room = url.searchParams.get('room') ?? ''
   const stub = ns.get(ns.idFromName(roomObjectName(name, room)))
   // A copy: the response of a stub has immutable headers, and the handler adds its own.

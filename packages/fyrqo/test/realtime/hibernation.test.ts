@@ -9,6 +9,7 @@ import {
   type ChannelsState,
   channelsObject,
   forwardChannel,
+  asciiJson,
   LOCALS_HEADER,
   roomObjectName,
 } from '../../src/realtime/cloudflare.ts'
@@ -198,6 +199,19 @@ test('a hibernated object rebuilds its hub from the attachments: rooms, data, lo
   await woken.webSocketClose(a, 1000, 'bye')
   await woken.webSocketMessage(b, rpc(4, 'enter', 'lobby'))
   expect(b.frames().at(-1)).toEqual({ t: 'rpc', id: 4, d: [{ user: 'bob' }] })
+})
+
+test('locals in any script reach the room object: the header carries them as ASCII JSON', async () => {
+  const user = '李雷 Zoë 😀\u007f'
+  const header = asciiJson(JSON.stringify({ user }))
+  expect(header).toMatch(/^[\x20-\x7e]*$/)
+  expect(JSON.parse(header)).toEqual({ user })
+  // The same spelling as the Rust worker's ascii_json: UTF-16 units, lower-case hex.
+  expect(asciiJson('"李😀"')).toBe('"\\u674e\\ud83d\\ude00"')
+  const world = namespace()
+  const a = await connect(world, '', { user })
+  await world.object(roomObjectName('chat', '')).webSocketMessage(a, rpc(1, 'enter', 'lobby'))
+  expect(a.frames().at(-1)).toEqual({ t: 'rpc', id: 1, d: [{ user }] })
 })
 
 test('state past the 16 KiB attachment limit gets an error frame and is not saved', async () => {
