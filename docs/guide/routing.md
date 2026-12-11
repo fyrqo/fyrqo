@@ -30,7 +30,7 @@ src/routes/
 └─ feed.xml/+server.ts          →  /feed.xml
 ```
 
-When several routes match, static segments win over `[params]`, params over `[[optional]]` ones, and those over `[...rest]`. A missing optional segment is left out of `params` (`params.lang` is `undefined` at `/about`).
+When several routes match, static segments win over `[params]`, params over `[[optional]]` ones, and those over `[...rest]`. An optional or rest segment that matches nothing loses to the route without it: with both `catalog/+page.tsx` and `catalog/[...path]/+page.tsx`, `/catalog` is the index page and `/catalog/a/b` the catch-all. A missing optional segment is left out of `params` (`params.lang` is `undefined` at `/about`).
 
 To run code for every request (auth, headers, redirects), see [Middleware](/docs/middleware).
 

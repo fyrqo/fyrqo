@@ -28,6 +28,11 @@ export const patterns = [
   '/[org]/[repo]',
   '/[org]/settings',
   '/shop/[[category]]/[item]',
+  '/catalog/[...path]',
+  '/catalog',
+  '/books/[[edition]]',
+  '/books',
+  '/record/[id]',
 ]
 
 export const paths = [
@@ -55,6 +60,12 @@ export const paths = [
   '/shop/shoes/red',
   '/shop/red',
   '/nope/nope/nope',
+  '/catalog',
+  '/catalog/',
+  '/catalog/a/b',
+  '/books',
+  '/books/2',
+  '/record/north%2Fsouth',
   '/blog/%E0%A4%A',
 ]
 

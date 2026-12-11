@@ -13,7 +13,16 @@ fn matches_like_the_ts_router() {
     let f = fixtures();
     let patterns: Vec<String> =
         f["patterns"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()).collect();
-    let matcher = Matcher::new(patterns.iter().map(|p| (p.clone(), p.clone())));
+    // The same answers whatever order the routes are declared in.
+    for matcher in [
+        Matcher::new(patterns.iter().map(|p| (p.clone(), p.clone()))),
+        Matcher::new(patterns.iter().rev().map(|p| (p.clone(), p.clone()))),
+    ] {
+        check_matches(&f, &matcher);
+    }
+}
+
+fn check_matches(f: &Value, matcher: &Matcher<String>) {
     for case in f["matches"].as_array().unwrap() {
         let path = case["path"].as_str().unwrap();
         let got = matcher.find(path);

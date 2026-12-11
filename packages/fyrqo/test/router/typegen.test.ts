@@ -47,6 +47,11 @@ describe('patternParams', () => {
         { name: 'category', kind: 'optional' },
         { name: 'item', kind: 'required' },
       ],
+      '/catalog/[...path]': [{ name: 'path', kind: 'rest' }],
+      '/catalog': [],
+      '/books/[[edition]]': [{ name: 'edition', kind: 'optional' }],
+      '/books': [],
+      '/record/[id]': [{ name: 'id', kind: 'required' }],
     })
   })
 })

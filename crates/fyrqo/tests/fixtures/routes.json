@@ -13,7 +13,12 @@
     "/a.b/[x]",
     "/[org]/[repo]",
     "/[org]/settings",
-    "/shop/[[category]]/[item]"
+    "/shop/[[category]]/[item]",
+    "/catalog/[...path]",
+    "/catalog",
+    "/books/[[edition]]",
+    "/books",
+    "/record/[id]"
   ],
   "matches": [
     {
@@ -175,6 +180,42 @@
       "path": "/nope/nope/nope",
       "route": null,
       "params": null
+    },
+    {
+      "path": "/catalog",
+      "route": "/catalog",
+      "params": {}
+    },
+    {
+      "path": "/catalog/",
+      "route": "/catalog",
+      "params": {}
+    },
+    {
+      "path": "/catalog/a/b",
+      "route": "/catalog/[...path]",
+      "params": {
+        "path": "a/b"
+      }
+    },
+    {
+      "path": "/books",
+      "route": "/books",
+      "params": {}
+    },
+    {
+      "path": "/books/2",
+      "route": "/books/[[edition]]",
+      "params": {
+        "edition": "2"
+      }
+    },
+    {
+      "path": "/record/north%2Fsouth",
+      "route": "/record/[id]",
+      "params": {
+        "id": "north/south"
+      }
     },
     {
       "path": "/blog/%E0%A4%A",
