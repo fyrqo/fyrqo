@@ -8,7 +8,7 @@
 ## Summary
 
 The page should update only what really changed, whatever the data came from: a fetch, the server, storage or
-another tab. Lists should keep their rows, and async state should handle the cases real apps hit. Eight parts:
+another tab. Lists should keep their rows, and async state should handle the cases real apps hit. Nine parts:
 1. equality options for signals and computeds;
 2. `reconcile()`, which keeps the old objects for equal data, applied automatically wherever data arrives from
    outside;
@@ -18,7 +18,8 @@ another tab. Lists should keep their rows, and async state should handle the cas
 6. a full async data layer: resources and mutations;
 7. typed serialization for the server handoff and storage;
 8. the store lifecycle: defaults and baselines, reset and revert, dirty tracking, undo and redo, validation,
-   expiry, and keyed instances.
+   expiry, and keyed instances;
+9. who can read and write a store: read-only APIs, route-scoped stores, and providers.
 
 ## Motivation
 
@@ -250,6 +251,54 @@ settings.$commit()                   // the current state becomes the baseline
 - **Not planned:** encrypting saved data in the browser. The key would have to be in the page too, so it would only
   give a false sense of security. Secrets belong on the server.
 
+### 9. Who can read and write a store
+
+Keep it simple: the store's own code decides. There are no access-control lists.
+
+**Read-only by design.** What `setup` returns is the store's API. Return read-only values and the functions allowed
+to change them:
+
+```ts
+export const cartStore = defineStore('cart', () => {
+  const items = signal<Item[]>([])
+  const add = (item: Item) => upsert(items, item, { key: 'id' })
+  return { items: readonly(items), total: computed(() => sum(items.value)), add }
+}, { writable: false })
+
+const cart = useStore(cartStore)
+cart.add(item)        // allowed
+cart.items.value = [] // type error: items is read-only
+cart.$patch({})       // type error: writable: false hides $patch and $reset
+```
+
+- `readonly(signal)` returns the same signal typed as `ReadonlySignal`. It's free at run time (an identity
+  function).
+- `writable: false` removes `$patch`, `$reset` and `$revert` from the store's type, so only its functions change it.
+  The default stays `true`, so existing stores keep working.
+
+**Only on some routes.**
+
+```ts
+defineStore('checkout', setup, { routes: ['/checkout/**'] })
+```
+
+- The state lives while the URL matches. Leaving those routes (by client navigation) disposes it and clears its
+  saved copy, so a checkout wizard starts clean next time.
+- In development, `useStore` outside those routes is an error that names the store, the route and where it was
+  called. In production builds the check is removed: it guards against mistakes, not attackers.
+
+**Only in part of the page.** `provideStore(def)` in a layout or component gives the components below it their own
+instance, and keyed instances (part 8) give one per key: one per editor, one per list widget. `useStore` without a
+provider uses the global instance, as today.
+
+**What this is not.** Browser code can't keep a secret from the person using the browser: devtools can read any
+store. Real protection is on the server:
+- guards on routes (RFC 0018);
+- loaders that send only what the user may see;
+- server-only code (RFC 0015).
+
+The docs say so where the options are described.
+
 ## Edge cases covered (each gets a test)
 
 - **Races and lifetimes:** a response for an old source value arriving after the new one (dropped, and its
@@ -275,6 +324,11 @@ settings.$commit()                   // the current state becomes the baseline
   - the guard with a client navigation and with a reload;
   - `schema` rejecting the server snapshot (the defaults are kept, and development shows the error);
   - `maxAge` with a clock change (a write time in the future counts as expired).
+- **Access:**
+  - a route-scoped store used on a page outside its routes (development error; nothing in production);
+  - leaving and coming back to its routes (a fresh instance, the saved copy cleared);
+  - a provider nested in a provider of the same store (the nearest wins);
+  - `writable: false` with `persist` and cross-tab sync, which still apply their data.
 - **Graph and SSR:**
   - a cycle between computeds (a clear error naming them, not a stack overflow);
   - nothing tracked or fetched during SSR;
@@ -315,6 +369,7 @@ Each part ships separately, with tests, docs and size measured:
 4. The serializer (TS and Rust, spec, parity tests).
 5. Store lifecycle: `$revert`, `$commit`, `$dirty`, `$changes`, `guard`, history, `$subscribe`, `select`,
    keyed instances, `$dispose`, `schema`, `maxAge`, and the development registry.
+6. Access: `readonly`, `writable: false`, `routes`, `provideStore`.
 
 ## Unresolved questions
 
