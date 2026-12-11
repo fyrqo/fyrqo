@@ -27,7 +27,7 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - strings: `slice`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`
 - with their optional arguments: `parseInt(s, radix)`, `split(sep, limit)`, `includes`/`indexOf`/`startsWith` from a position, `endsWith` up to one, `concat(a, b, …)`. An argument the Rust build can't pass on (`JSON.stringify(v, null, 2)`, `n.toString(16)`, a callback's `thisArg`) is a compile error, never ignored
 - JSX, components, `For`, `Show`, `Suspense`, `Await`, `ErrorBoundary`, `defer`
-- `ctx.params`, `ctx.search`, `ctx.url`, `ctx.request.json()`, cookies, headers, `ctx.kv`, `ctx.db`, `fetch`, `href()`
+- `ctx.params`, `ctx.search`, `ctx.url`, `ctx.request.json()`, cookies, headers, `ctx.kv`, `ctx.db`, `href()`
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`
 
 Anything else is a compile error with a code frame and a way out:
@@ -39,6 +39,13 @@ src/routes/+page.tsx:4:10: Date arithmetic is not portable: use `fyrqo/fmt` help
 ```
 
 Islands (browser code) are never restricted.
+
+**Outbound HTTP.** `fetch()` in a loader, an action or an endpoint is not portable yet: the Rust runtime has no HTTP client of its own, so the build stops at the call. Two things work today:
+
+- make the request in a [`rust:` function](#calling-rust-from-ts), with the HTTP crate you choose, and `await` it from the loader;
+- or set `portable: false` in `fyrqo.config.ts`. The app then runs on the TS runtime only, where `fetch` is the platform's.
+
+An island's `fetch` runs in the browser and is not affected.
 
 ## Calling Rust from TS
 

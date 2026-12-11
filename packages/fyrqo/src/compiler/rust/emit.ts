@@ -800,11 +800,12 @@ export class Emitter {
         return `fyrqo::Value::str(fyrqo::router::encode_uri_component(&${a[0] ?? U}.to_js_string()))`
       case 'setTimeout':
       case 'setInterval':
-      case 'fetch':
         return this.fail(
           e,
-          `\`${name}\` is not portable here. Use \`ctx.fetch\` in loaders, or a \`rust:\` function.`,
+          `\`${name}\` is not portable: wait with \`await sleep(ms)\` from \`fyrqo/server\`, or do the work in a \`rust:\` function.`,
         )
+      case 'fetch':
+        return this.fail(e, HINT.fetch)
       default:
         return this.fail(e, `\`${name}()\` is not available in portable code. ${HINT.npm}`)
     }

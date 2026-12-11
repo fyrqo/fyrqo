@@ -438,7 +438,10 @@ export default function P(props) { return <p>{props.data.n}</p> }`)
 test('non-portable calls name the way out', () => {
   fails('export function loader() { return Math.random() }', /Math.random/)
   fails('export function loader() { return performance.mark("x") }', /performance.mark/)
-  fails('export function loader() { return setTimeout(1) }', /ctx.fetch/)
+  fails(
+    'export function loader() { return setTimeout(1) }',
+    /`setTimeout` is not portable: wait with `await sleep\(ms\)` from `fyrqo\/server`/,
+  )
   fails('export function loader() { return structuredClone(1) }', /not available in portable code/)
   fails(
     "import { error } from 'fyrqo/server'\nexport function loader() { const e = error(404); return 1 }",
@@ -717,4 +720,20 @@ test('what the Rust build cannot iterate stops the build', () => {
   fails(loader(`${form} for (const [k, v] of form) console.log(k, v)`), fields)
   fails(loader(`${form} return [...form]`), fields)
   fails(loader(`${form} const [first] = form; return first`), fields)
+})
+
+test('a loader that calls fetch is told what works today', () => {
+  // The message used to recommend `ctx.fetch`, which no runtime has: following it was a type error.
+  const e = fails(
+    `export async function loader() {
+  const res = await fetch('https://api.example.test/rates')
+  return { rates: await res.text() }
+}
+export default function P() { return <p /> }`,
+    /`fetch` is not portable yet: the Rust runtime has no HTTP client/,
+  )
+  expect(e.message).toContain('Make the request in a `rust:` function')
+  expect(e.message).toContain('set `portable: false` for an app that runs on the TS runtime only')
+  expect(e.message).not.toContain('ctx.fetch')
+  expect(e.line).toBe(2)
 })
