@@ -54,7 +54,7 @@ const FINDINGS: { script: (loader: string) => string; pages: string[]; finding: 
 /** The script elements of `html` that are code, whole: every one whose type is not a data block. */
 function scripts(html: string): string[] {
   const found: string[] = []
-  for (const m of html.matchAll(/<script\b([^>]*)>[\s\S]*?<\/script>/gi)) {
+  for (const m of html.matchAll(/<script\b([^>]*)>[\s\S]*?<\/script\b[^>]*>/gi)) {
     const type = /\btype="([^"]*)"/.exec(m[1] ?? '')?.[1] ?? ''
     if (!(type in DATA_BLOCKS)) found.push(m[0])
   }
