@@ -224,7 +224,8 @@ describe('form fields', () => {
 
 test("`open` is the visitor's while the server sends the same, and the server's once it changes", () => {
   for (const tag of ['details', 'dialog']) {
-    const page = (open: boolean): string => `<${tag}${open ? ' open' : ''}><p>more</p></${tag}>`
+    const page = (open: boolean, attrs = ''): string =>
+      `<${tag}${open ? ' open' : ''}${attrs}><p>more</p></${tag}>`
     const body = live(page(false))
     const el = body.firstElementChild as Element
     // The page as the server sent it (the router notes it when it starts, a morph when it ends).
@@ -247,7 +248,7 @@ test("`open` is the visitor's while the server sends the same, and the server's 
     morph(body, parse(page(false)))
     expect(el.hasAttribute('open')).toBe(false)
     // Every other attribute follows the server as before.
-    morph(body, parse(page(false).replace('>', ' class="wide">')))
+    morph(body, parse(page(false, ' class="wide"')))
     expect(el.getAttribute('class')).toBe('wide')
   }
 })
