@@ -215,6 +215,26 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Saved!')
   })
 
+  test('a text/plain form (or submitter) is left to the browser', () => {
+    document
+      .querySelector('fyrqo-outlet')
+      ?.insertAdjacentHTML(
+        'beforeend',
+        '<form id="t" method="post" action="/note" enctype="text/plain"><input name="a" value="1"><button>Send</button></form>' +
+          '<form id="b" method="post" action="/note"><input name="a" value="1"><button formenctype="text/plain">Send</button></form>',
+      )
+    for (const id of ['t', 'b']) {
+      const form = document.getElementById(id) as HTMLFormElement
+      const event = new SubmitEvent('submit', {
+        bubbles: true,
+        cancelable: true,
+        submitter: form.querySelector('button'),
+      })
+      form.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(false)
+    }
+  })
+
   test('back/forward: popstate renders the entry, restoring its scroll', async () => {
     pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
     await navigate('/b')

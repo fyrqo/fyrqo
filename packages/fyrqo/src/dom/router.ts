@@ -428,6 +428,9 @@ window.addEventListener('submit', (e) => {
   if (method === 'dialog' || (target && target !== '_self')) return
   const action = new URL(submitter?.getAttribute('formaction') ?? form.action, location.href)
   if (action.origin !== location.origin) return
+  const enctype = submitter?.getAttribute('formenctype') ?? form.enctype
+  // text/plain: left to the browser, whose encoding a fetch can't reproduce.
+  if (method !== 'get' && enctype === 'text/plain') return
   const data = new FormData(form, submitter)
   e.preventDefault()
   if (method === 'get') {
@@ -435,9 +438,10 @@ window.addEventListener('submit', (e) => {
     void go(action.href, { type: 'form' })
     return
   }
-  const multipart =
-    (submitter?.getAttribute('formenctype') ?? form.enctype) === 'multipart/form-data'
-  const body = multipart ? data : new URLSearchParams(data as unknown as Record<string, string>)
+  const body =
+    enctype === 'multipart/form-data'
+      ? data
+      : new URLSearchParams(data as unknown as Record<string, string>)
   void go(action.href, { type: 'form', form: { method: method.toUpperCase(), body } })
 })
 
