@@ -24,6 +24,7 @@ pub mod html;
 pub mod i18n;
 pub mod image;
 pub mod js;
+pub mod multipart;
 pub mod options;
 pub mod platform;
 pub mod random;

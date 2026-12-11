@@ -266,8 +266,14 @@ impl Ctx {
     pub async fn json_value(&self) -> Result<Value> {
         Ok(Value::from(self.json::<serde_json::Value>().await?))
     }
-    /// An urlencoded form body as name/value pairs.
+    /// A form body as name/value pairs: urlencoded, or the text fields of `multipart/form-data`
+    /// (file parts skipped, as `route()` bodies do in TS). A broken multipart body is a 400.
     pub async fn form(&self) -> Result<Vec<(String, String)>> {
+        if let Some(boundary) = self.header("content-type").and_then(crate::multipart::boundary) {
+            let bytes = self.bytes().await?;
+            return crate::multipart::text_fields(&bytes, &boundary)
+                .ok_or_else(|| crate::error(400, "Invalid multipart form"));
+        }
         Ok(crate::url::query_pairs(&self.text().await?))
     }
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
