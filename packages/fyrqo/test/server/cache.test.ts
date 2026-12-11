@@ -481,3 +481,128 @@ test('isr.store cloudflare-kv: pages in Workers KV, shared between handlers, wit
     createHandler({ routes, manifest, options: { isr: { store: { driver: 'd1' } } } }),
   ).toThrow('isr.store: unsupported driver "d1"')
 })
+
+/** A page under `revalidate` that shows who the hooks say is asking, behind hooks that read a session cookie. */
+function sessionApp(optOut: 'cache-control' | 'set-cookie' | 'after' | null) {
+  let renders = 0
+  const routes: RouteDef[] = [
+    {
+      id: '/account',
+      pattern: '/account',
+      layouts: [],
+      page: {
+        revalidate: 60,
+        loader: (ctx) => {
+          renders++
+          const who = (ctx.locals as { user?: string }).user ?? 'nobody'
+          return `${who} cookie:${ctx.request.headers.get('cookie') ?? 'none'}`
+        },
+        default: (p) => new SSRNode(`<p>${String(p.data)}</p>`) as never,
+      },
+    },
+  ]
+  const handler = createHandler({
+    routes,
+    manifest,
+    hooks: {
+      handle: async ({ ctx, resolve }) => {
+        const user = /user=(\w+)/.exec(ctx.request.headers.get('cookie') ?? '')?.[1]
+        if (user) {
+          ;(ctx.locals as { user?: string }).user = user
+          if (optOut === 'cache-control') ctx.setHeader('cache-control', 'private, no-store')
+          if (optOut === 'set-cookie') ctx.setHeader('set-cookie', `user=${user}; Max-Age=60`)
+        }
+        const response = await resolve(ctx)
+        if (user && optOut === 'after') response.headers.set('cache-control', 'private')
+        return response
+      },
+    },
+  })
+  const as = (user?: string): Promise<Response> =>
+    handler(
+      new Request('http://localhost/account', {
+        headers: { accept: 'text/html', ...(user ? { cookie: `user=${user}` } : {}) },
+      }),
+    )
+  return { as, renders: () => renders }
+}
+
+describe('what a cached page is rendered from', () => {
+  test('the render that is stored has no cookie and none of the hooks’ locals', async () => {
+    const { as } = sessionApp(null)
+    // Ada misses the cache: the copy made for everyone must not be her page.
+    const ada = await as('ada')
+    expect(ada.headers.get('x-fyrqo-cache')).toBe('MISS')
+    expect(await body(ada)).toBe('nobody cookie:none')
+    const bea = await as('bea')
+    expect(bea.headers.get('x-fyrqo-cache')).toBe('HIT')
+    expect(await body(bea)).toBe('nobody cookie:none')
+  })
+
+  test('a copy refreshed behind a visitor is not their page either', async () => {
+    let renders = 0
+    const routes: RouteDef[] = [
+      {
+        id: '/account',
+        pattern: '/account',
+        layouts: [],
+        page: {
+          revalidate: 0.05,
+          loader: (ctx) => `${++renders} ${(ctx.locals as { user?: string }).user ?? 'nobody'}`,
+          default: (p) => new SSRNode(`<p>${String(p.data)}</p>`) as never,
+        },
+      },
+    ]
+    const handler = createHandler({
+      routes,
+      manifest,
+      hooks: {
+        handle: ({ ctx, resolve }) => {
+          ;(ctx.locals as { user?: string }).user = 'ada'
+          return resolve(ctx)
+        },
+      },
+    })
+    expect(await body(await handler(get('/account')))).toBe('1 nobody')
+    await Bun.sleep(60)
+    expect((await handler(get('/account'))).headers.get('x-fyrqo-cache')).toBe('STALE')
+    await Bun.sleep(20)
+    expect(await body(await handler(get('/account')))).toBe('2 nobody')
+  })
+})
+
+describe('hooks decide before the lookup whether a request is served from the shared cache', () => {
+  for (const header of ['cache-control', 'set-cookie'] as const)
+    test(`${header} set before resolve: that request gets its own render, with or without a cached copy`, async () => {
+      const { as, renders } = sessionApp(header)
+      // No copy yet: a request the hooks took out does not make one.
+      const early = await as('ada')
+      expect(early.headers.get('x-fyrqo-cache')).toBeNull()
+      expect(await body(early)).toBe('ada cookie:user=ada')
+      const miss = await as()
+      expect(miss.headers.get('x-fyrqo-cache')).toBe('MISS')
+      expect(await body(miss)).toBe('nobody cookie:none')
+      // A copy exists: the request the hooks took out is not answered from it, and keeps the hooks' header.
+      const own = await as('ada')
+      expect(own.headers.get('x-fyrqo-cache')).toBeNull()
+      expect(await body(own)).toBe('ada cookie:user=ada')
+      if (header === 'cache-control')
+        expect(own.headers.get('cache-control')).toBe('private, no-store')
+      else expect(own.headers.get('set-cookie')).toBe('user=ada; Max-Age=60')
+      // And it left the shared copy as it was.
+      const hit = await as()
+      expect(hit.headers.get('x-fyrqo-cache')).toBe('HIT')
+      expect(await body(hit)).toBe('nobody cookie:none')
+      expect(renders()).toBe(3)
+    })
+
+  test('a header set after resolve is too late to choose: the shared copy was already read', async () => {
+    const { as } = sessionApp('after')
+    expect((await as()).headers.get('x-fyrqo-cache')).toBe('MISS')
+    const late = await as('ada')
+    expect(late.headers.get('x-fyrqo-cache')).toBe('HIT')
+    expect(await body(late)).toBe('nobody cookie:none')
+    // The hook still decides what caches in front of the app may do with this answer.
+    expect(late.headers.get('cache-control')).toBe('private')
+  })
+})

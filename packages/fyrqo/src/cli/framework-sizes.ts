@@ -43,7 +43,9 @@ export const BUDGETS = {
   // that answer instead of asking again with a GET (finding 35, +132 B; only a type that cannot run a script
   // is opened from the copy held, the rest is downloaded, +58 B), and completion reports the final URL after a
   // redirect (finding 56, +11 B).
-  router: 5.18 * 1024,
+  // 5.18 KB until prefetched pages were bounded (audit finding 09, +101 B): each is let go by its own timer when
+  // it expires, the oldest go past 32 pages or 8 MB, and a request nothing waits for is stopped.
+  router: 5.28 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

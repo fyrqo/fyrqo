@@ -1,5 +1,5 @@
-import { afterAll, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { staticAdapter } from '../../../src/adapters/static/index.ts'
@@ -76,4 +76,70 @@ test('domain-based locales: every host’s pages, and a sitemap of them', async 
   const map = await Bun.file(join(out, 'sitemap.xml')).text()
   expect(map).toContain('<loc>https://acme.dev/pricing</loc>')
   expect(map).toContain('<loc>https://acme.es/pricing</loc>')
+})
+
+describe('prefix locales: the page at / that opens the source locale', () => {
+  const i18n = {
+    source: 'en',
+    locales: [
+      { code: 'en', name: 'English', dir: 'ltr' },
+      { code: 'es', name: 'Español', dir: 'ltr' },
+    ],
+    routing: 'prefix',
+    queryParam: 'lang',
+    detect: ['url'],
+    cookie: false,
+    catalogs: {},
+  }
+  /** A built app with prefix locales and these routes. */
+  const localized = (routes: string): ReturnType<typeof app> => {
+    const ctx = app(routes)
+    writeFileSync(
+      ctx.serverEntry,
+      `${readFileSync(ctx.serverEntry, 'utf8')}\nexport const options = { i18n: ${JSON.stringify(i18n)} }\n`,
+    )
+    return ctx
+  }
+  const home = `{ id: '/', pattern: '/', layouts: [], page: {} }`
+  const chooser = '<!doctype html><title>Choose a language</title>'
+
+  test('is written when nothing else is at index.html', async () => {
+    const ctx = localized(`[${home}]`)
+    await staticAdapter().build({ ...ctx, log: () => {} })
+    const out = join(ctx.outDir, 'static')
+    expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain('content="0;url=/en"')
+    expect(readFileSync(join(out, 'en.html'), 'utf8')).toBe('/en')
+  })
+
+  test('never replaces an authored public/index.html: the build stops and names both', async () => {
+    const ctx = localized(`[${home}]`)
+    writeFileSync(join(ctx.clientDir, 'index.html'), chooser)
+    const build = staticAdapter().build({ ...ctx, log: () => {} })
+    await expect(build).rejects.toThrow(
+      "index.html: public/index.html, the page that opens /en from / (i18n routing 'prefix')",
+    )
+    // Before a page is rendered, and the authored file is still what the output holds.
+    const out = join(ctx.outDir, 'static')
+    expect(existsSync(join(out, 'en.html'))).toBe(false)
+    expect(readFileSync(join(out, 'index.html'), 'utf8')).toBe(chooser)
+  })
+
+  test('nor a route that writes index.html', async () => {
+    const ctx = localized(
+      `[${home}, { id: '/index.html', pattern: '/index.html', layouts: [], endpoint: { GET: () => new Response('') } }]`,
+    )
+    const build = staticAdapter().build({ ...ctx, log: () => {} })
+    await expect(build).rejects.toThrow(
+      "index.html: /index.html, the page that opens /en from / (i18n routing 'prefix')",
+    )
+  })
+
+  test('is not written, and reserves nothing, without a home page in the source locale', async () => {
+    const ctx = localized(`[{ id: '/about', pattern: '/about', layouts: [], page: {} }]`)
+    writeFileSync(join(ctx.clientDir, 'index.html'), chooser)
+    await staticAdapter().build({ ...ctx, log: () => {} })
+    const out = join(ctx.outDir, 'static')
+    expect(readFileSync(join(out, 'index.html'), 'utf8')).toBe(chooser)
+    expect(existsSync(join(out, 'en', 'about.html'))).toBe(true)
+  })
 })

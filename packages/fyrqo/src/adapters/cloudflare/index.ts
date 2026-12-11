@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { type AdapterContext, bundle, writeHeaders } from '#adapters/utils'
+import { outputFolder } from '#adapters/utils/paths'
 import { fileRules, routesReach } from '#adapters/utils/rules'
 import {
   ASSETS_PREFIX,
@@ -238,7 +239,12 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
     serverOnly: [workerModule],
     async build(ctx) {
       const target = options.target ?? CLOUDFLARE_TARGET
-      const out = join(ctx.outDir, options.dir ?? CLOUDFLARE_DIR)
+      // Emptied before it is written: it must be a folder of its own inside outDir.
+      const out = outputFolder(
+        ctx.outDir,
+        options.dir ?? CLOUDFLARE_DIR,
+        'fyrqo/adapters/cloudflare',
+      )
       const app = readAppConfig(ctx.root, { config: options.config, env: env() })
       const source = app ? relative(ctx.root, app.file) : 'wrangler config'
       const rust = ctx.backend?.runtime === 'rust'

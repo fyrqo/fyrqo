@@ -1,5 +1,13 @@
-import { afterAll, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { afterAll, describe, expect, test } from 'bun:test'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { prerenderPages } from '../../src/cli/prerender.ts'
@@ -113,4 +121,57 @@ test('domain-based locales: the sitemap lists every host’s pages', async () =>
   const map = readFileSync(join(client, 'sitemap.xml'), 'utf8')
   expect(map).toContain('<loc>https://acme.dev/pricing</loc>')
   expect(map).toContain('<loc>https://acme.es/pricing</loc>')
+})
+
+describe('prefix locales: the page at / that opens the source locale', () => {
+  const i18n = JSON.stringify({
+    source: 'en',
+    locales: [
+      { code: 'en', name: 'English', dir: 'ltr' },
+      { code: 'es', name: 'Español', dir: 'ltr' },
+    ],
+    routing: 'prefix',
+    queryParam: 'lang',
+    detect: ['url'],
+    cookie: false,
+    catalogs: {},
+  })
+  const home = `[{ id: '/', pattern: '/', layouts: [], page: { prerender: true } }]`
+  const chooser = '<!doctype html><title>Choose a language</title>'
+
+  test('is written next to the prerendered pages', async () => {
+    const dir = mkdtempSync(join(root, 'prefix-'))
+    const client = join(dir, 'client')
+    mkdirSync(client)
+    const written = await prerenderPages(entry(dir, home, `{ i18n: ${i18n} }`), client, () => {})
+    expect(written).toEqual(['/en', '/es'])
+    expect(readFileSync(join(client, 'index.html'), 'utf8')).toContain('content="0;url=/en"')
+  })
+
+  for (const runtime of ['ts', 'rust'] as const)
+    test(`never replaces an authored public/index.html (${runtime}): the build stops and names both`, async () => {
+      const dir = mkdtempSync(join(root, `prefix-${runtime}-`))
+      const client = join(dir, 'client')
+      mkdirSync(client)
+      writeFileSync(join(client, 'index.html'), chooser)
+      const native = runtime === 'rust' ? { binary: fakeBinary(dir), outDir: dir } : undefined
+      const run = prerenderPages(entry(dir, home, `{ i18n: ${i18n} }`), client, () => {}, native)
+      await expect(run).rejects.toThrow(
+        "index.html: public/index.html, the page that opens /en from / (i18n routing 'prefix')",
+      )
+      // Before a page is rendered, and the authored file is as it was.
+      expect(existsSync(join(client, 'en.html'))).toBe(false)
+      expect(readFileSync(join(client, 'index.html'), 'utf8')).toBe(chooser)
+    })
+
+  test('reserves nothing when the source locale has no prerendered home page', async () => {
+    const dir = mkdtempSync(join(root, 'prefix-free-'))
+    const client = join(dir, 'client')
+    mkdirSync(client)
+    writeFileSync(join(client, 'index.html'), chooser)
+    const about = `[{ id: '/about', pattern: '/about', layouts: [], page: { prerender: true } }]`
+    await prerenderPages(entry(dir, about, `{ i18n: ${i18n} }`), client, () => {})
+    expect(readFileSync(join(client, 'index.html'), 'utf8')).toBe(chooser)
+    expect(existsSync(join(client, 'en', 'about.html'))).toBe(true)
+  })
 })

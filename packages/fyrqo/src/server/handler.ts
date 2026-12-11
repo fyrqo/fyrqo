@@ -664,10 +664,13 @@ export function createHandler(app: App): Handler {
         const request = new Request(ctx.request.url, {
           headers: { accept: 'text/html', 'x-fyrqo-prerender': '1' },
         })
+        // The copy is for everyone, so nothing of the visitor who caused it gets in: the request has no
+        // cookie or other header of theirs, and `locals` is empty (the hooks filled it for that visitor).
+        // What remains is what the cache key names: the URL, its params and typed query, and the locale.
         const res = await renderPage(
           route.page as PageModule,
           route.layouts,
-          { ...ctx, request, setHeader: (k, v) => headers.set(k, v) },
+          { ...ctx, request, locals: {}, setHeader: (k, v) => headers.set(k, v) },
           headers,
           route.loading,
         )
@@ -1169,7 +1172,11 @@ export function createHandler(app: App): Handler {
         !dev &&
         (request.method === 'GET' || request.method === 'HEAD') &&
         request.headers.get('x-fyrqo-prerender') !== '1' &&
-        !notShared(route.page.cache)
+        !notShared(route.page.cache) &&
+        // Decided before the lookup: hooks that marked this request's answer personal (a cookie, `private`,
+        // `no-store`) get a render of its own, whatever copy the cache holds.
+        !headers.has('set-cookie') &&
+        !notShared(headers.get('cache-control'))
       )
         return answer(await fromCache(route, ctx, revalidate, headers))
       if (route.page)

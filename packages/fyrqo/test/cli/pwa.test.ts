@@ -64,8 +64,8 @@ test('the worker embeds the same rules, falls back to the network, and survives 
   expect(() => new Function(sw)).not.toThrow()
   expect(sw).toContain('const LOADS = { html: /')
   // A cache read that throws is a miss; a failed precache fetch is skipped, not fatal.
-  expect(sw).toContain('caches.match(request, options).catch(() => undefined)')
-  expect(sw).toContain('await fetch(path).catch(() => undefined)')
+  expect(sw).toContain('.then((cache) => cache.match(request))\n    .catch(() => undefined)')
+  expect(sw).toContain('await fetch(request).catch(() => undefined)')
   expect(sw).not.toContain('addAll')
   // Files a page loads from public/ have a copy offline; the app's fetch() calls do not.
   expect(sw).toContain(
@@ -88,7 +88,9 @@ test('install skips a precache page marked no-store, as the network path does', 
   }
   const caches = {
     open: async () => ({
-      put: async (request: string) => void stored.push(request),
+      put: async (request: string | Request) =>
+        void stored.push(typeof request === 'string' ? request : new URL(request.url).pathname),
+      delete: async () => false,
     }),
   }
   // Same-origin responses, as a worker's fetch() gives them.
@@ -97,7 +99,11 @@ test('install skips a precache page marked no-store, as the network path does', 
     Object.defineProperty(r, 'type', { value: 'basic' })
     return r
   }
-  const fetch = async (path: string) => page(path === '/' ? 'private, no-store' : 'no-cache')
+  // A page is asked for as a page (a request with `Accept: text/html`).
+  const fetch = async (input: string | Request) => {
+    const path = typeof input === 'string' ? input : new URL(input.url).pathname
+    return page(path === '/' ? 'private, no-store' : 'no-cache')
+  }
   new Function('self', 'caches', 'fetch', sw)(self, caches, fetch)
   let installed: Promise<unknown> = Promise.resolve()
   listeners.get('install')?.({ waitUntil: (p: Promise<unknown>) => (installed = p) })

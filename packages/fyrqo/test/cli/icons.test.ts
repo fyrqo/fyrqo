@@ -181,6 +181,9 @@ test('pwa: manifest from the config, a service worker listing the build files, o
   writePwa(pwa, icons, client, false)
   const cacheOf = (text: string) => /const CACHE = "([^"]+)"/.exec(text)?.[1]
   expect(cacheOf(readFileSync(join(client, 'sw.js'), 'utf8'))).not.toBe(cacheOf(sw))
+  // So does a worker with other rules (a Fyrqo that keeps less): its code is part of the name, not the files alone.
+  const files = [['/_fyrqo/island-abc.js'], ['/', '/offline'], '/offline']
+  expect(cacheOf(sw)).not.toBe(`fyrqo-${Bun.hash(JSON.stringify(files)).toString(36)}`)
   // Dev: the manifest, but no worker.
   rmSync(join(client, 'sw.js'))
   expect(writePwa(pwa, icons, client, true)).not.toContain('<script>')

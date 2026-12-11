@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   checkOutputFiles,
   type HeadersContext,
@@ -7,7 +7,8 @@ import {
   renderNative,
   writeHeaders,
 } from '#adapters/utils'
-import { prefixRootPage, sitemap, staticPages } from '#i18n/static'
+import { outputFolder } from '#adapters/utils/paths'
+import { prefixRoot, sitemap, staticPages } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor } from '#router'
 
@@ -57,13 +58,8 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
     serverTarget: 'node',
     runtimes: ['ts', 'rust'],
     async build(ctx) {
-      const out = join(ctx.outDir, options.dir ?? 'static')
       // Emptied first: it must be a folder of its own inside outDir.
-      const rel = relative(ctx.outDir, out)
-      if (rel === '' || rel.startsWith('..') || isAbsolute(rel))
-        throw new Error(
-          `[fyrqo] static adapter: dir "${options.dir}" must be a folder inside outDir`,
-        )
+      const out = outputFolder(ctx.outDir, options.dir ?? 'static', 'static adapter')
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
       const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry
@@ -108,8 +104,16 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
         anyStatus: true,
         owner: 'the 404 page',
       })
+      // Pages written as files: link preview images (`og`) are drawn from them; with i18n, the
+      // prefix root page and the sitemap list them.
+      const written = all
+        .filter((j) => j.page && j.path.startsWith('/') && !j.anyStatus)
+        .filter((j) => j.file === fileFor(j.path.split('?')[0] as string, true))
+        .map((j) => j.path)
+      // A file of the build's own, planned with the pages: nothing of the app's is replaced by it unseen.
+      const root = i18n && prefixRoot(i18n, written)
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
-      checkOutputFiles(all, out)
+      checkOutputFiles(root ? [...all, root] : all, out)
       if (ctx.rust) await renderNative(ctx.rust.binary, ctx.outDir, out, all)
       else
         for (const job of all) {
@@ -129,16 +133,9 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
           mkdirSync(dirname(file), { recursive: true })
           writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
         }
-      // Pages written as files: link preview images (`og`) are drawn from them; with i18n, the
-      // prefix root page and the sitemap list them.
-      const written = all
-        .filter((j) => j.page && j.path.startsWith('/') && !j.anyStatus)
-        .filter((j) => j.file === fileFor(j.path.split('?')[0] as string, true))
-        .map((j) => j.path)
       if (ctx.previews) await ctx.previews(out, written)
       if (i18n) {
-        const root = prefixRootPage(i18n, written)
-        if (root) writeFileSync(join(out, 'index.html'), root)
+        if (root) writeFileSync(join(out, root.file), root.html)
         // Route paths, not files: domain pages have absolute URLs and host folders.
         const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
         const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)

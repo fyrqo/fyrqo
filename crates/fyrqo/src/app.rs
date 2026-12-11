@@ -1043,6 +1043,9 @@ impl Inner {
                     && get
                     && ctx.header("x-fyrqo-prerender") != Some("1")
                     && !crate::cache::not_shared(page.cache.as_deref())
+                    // Decided before the lookup: hooks that marked this request's answer personal (a cookie,
+                    // `private`, `no-store`) get a render of its own, whatever copy the cache holds.
+                    && !Self::personal(&Self::out_headers(ctx))
             }) {
                 return self.from_cache(route, ctx, seconds).await.map(answer);
             }
@@ -1053,6 +1056,12 @@ impl Inner {
 
     fn out_headers(ctx: &Ctx) -> HeaderMap {
         ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default()
+    }
+
+    /// Whether response headers say the answer is one visitor's: it sets a cookie, or is `private` or `no-store`.
+    fn personal(headers: &HeaderMap) -> bool {
+        headers.contains_key(header::SET_COOKIE)
+            || crate::cache::not_shared(headers.get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()))
     }
 
     async fn render_page(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, _h: HeaderMap) -> Result<Response> {
@@ -1513,7 +1522,8 @@ impl Inner {
             }
             set_header(headers, "x-fyrqo-cache", state);
             #[allow(clippy::cast_possible_truncation)]
-            set_header(headers, "age", &(((now - entry.time) / 1000.0).floor() as i64).to_string());
+            // A copy rendered for this request is newer than `now`: its age is 0, never negative.
+            set_header(headers, "age", &(((now - entry.time) / 1000.0).floor().max(0.0) as i64).to_string());
             let cc = page.cache.clone().unwrap_or_else(|| {
                 let s_maxage = crate::js::number_to_string(seconds);
                 if serve_stale {
@@ -1562,6 +1572,8 @@ impl Inner {
             let mut parts = http::Request::new(()).into_parts().0;
             parts.headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
             parts.headers.insert("x-fyrqo-prerender", HeaderValue::from_static("1"));
+            // The copy is for everyone, so nothing of the visitor who caused it gets in: a new context has no
+            // cookie or other header of theirs, and no `locals` (the hooks filled those for that visitor).
             let mut fresh = Ctx::new(parts, ctx.url.clone(), Body::Empty, ctx.platform.clone());
             fresh.store = ctx.store.clone();
             fresh.regenerating.clone_from(&ctx.regenerating);

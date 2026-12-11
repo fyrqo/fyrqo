@@ -90,6 +90,30 @@ test('the adapter bundles the embedded app: client files, server JSON, app.rs', 
   expect(logs.join('\n')).toContain('fyrqo tauri init')
 })
 
+test('the embedded app is only written to a folder of its own inside outDir', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-tauri-dir-'))
+  const outDir = join(root, 'dist')
+  mkdirSync(join(outDir, 'client'), { recursive: true })
+  mkdirSync(join(outDir, 'server'), { recursive: true })
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, 'src', 'keep.txt'), 'mine')
+  writeFileSync(join(root, 'app.rs'), '// routes')
+  for (const dir of ['../src', '..', '.']) {
+    const build = tauri({ dir }).build({
+      root,
+      outDir,
+      clientDir: join(outDir, 'client'),
+      serverEntry: '',
+      backend: { runtime: 'rust' },
+      rust: { binary: join(outDir, 'server', 'app'), appRs: join(root, 'app.rs') },
+      log: () => {},
+    })
+    await expect(build).rejects.toThrow(`dir "${dir}" must be a folder inside outDir`)
+  }
+  expect(existsSync(join(root, 'src', 'keep.txt'))).toBe(true)
+  expect(existsSync(join(outDir, 'client'))).toBe(true)
+})
+
 test('init writes a valid placeholder icon (Tauri needs one to compile)', async () => {
   const { tauriInit } = await import('../../../src/targets/tauri/init.ts')
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-tauri-init-'))

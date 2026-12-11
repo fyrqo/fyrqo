@@ -9,7 +9,12 @@
  * Without JavaScript, or when anything unexpected happens (a non-HTML response, a new build,
  * a network failure), it falls back to a normal page load.
  */
-import { NAV_PREFETCH_TTL, NAV_SHOW_AFTER } from '#config/defaults'
+import {
+  NAV_PREFETCH_MAX_BYTES,
+  NAV_PREFETCH_MAX_ENTRIES,
+  NAV_PREFETCH_TTL,
+  NAV_SHOW_AFTER,
+} from '#config/defaults'
 import { mergeHead, morph, remember, served } from './morph.ts'
 import {
   closeLayers,
@@ -74,7 +79,18 @@ const meta = (doc: Document): Config => {
 const config = meta(document)
 const SHOW_AFTER = config.showAfter ?? NAV_SHOW_AFTER
 const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
-const prefetched = new Map<string, { at: number; page: Promise<Loaded> }>()
+interface Prefetched {
+  page: Promise<Loaded>
+  /** Bytes its HTML takes once loaded: two a character. */
+  size: number
+  /** Stops its request. */
+  stop: AbortController
+  /** Lets it go when it expires. */
+  timer: ReturnType<typeof setTimeout>
+}
+/** Pages fetched ahead, oldest first, and the bytes they hold together. */
+const prefetched = new Map<string, Prefetched>()
+let prefetchedBytes = 0
 let controller: AbortController | null = null
 let current = new URL(location.href)
 /** The index of the entry whose page is on screen: where a refused Back or Forward returns to. */
@@ -211,27 +227,54 @@ async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<
   return { url: res.url || url.href, status: res.status, type, html, noStore, res }
 }
 
-function prefetch(url: URL): void {
-  const key = keyOf(url)
-  const now = Date.now()
-  // Expired pages go: hovering over many links doesn't keep every page.
-  for (const [k, v] of prefetched) if (now - v.at >= PREFETCH_TTL) prefetched.delete(k)
-  if (prefetched.has(key)) return
-  const page = load(url, {})
-  // A `no-store` page is used only by a navigation already waiting for it.
-  page.then(
-    (p) => p.noStore && prefetched.delete(key),
-    () => prefetched.delete(key),
-  )
-  prefetched.set(key, { at: now, page })
+/** Lets go of a prefetched page. Unless a navigation `took` it, its request stops too: nothing waits for it. */
+function drop(key: string, took?: boolean): Promise<Loaded> | undefined {
+  const hit = prefetched.get(key)
+  if (!hit) return
+  prefetched.delete(key)
+  prefetchedBytes -= hit.size
+  clearTimeout(hit.timer)
+  if (!took) hit.stop.abort()
+  return hit.page
 }
 
-function takePrefetched(url: URL): Promise<Loaded> | undefined {
-  const key = keyOf(url)
-  const hit = prefetched.get(key)
-  prefetched.delete(key)
-  return hit && Date.now() - hit.at < PREFETCH_TTL ? hit.page : undefined
+/** Keeps what is held within its limits: the oldest pages go first. */
+function trim(): void {
+  for (const key of prefetched.keys()) {
+    if (prefetched.size <= NAV_PREFETCH_MAX_ENTRIES && prefetchedBytes <= NAV_PREFETCH_MAX_BYTES)
+      break
+    drop(key)
+  }
 }
+
+function prefetch(url: URL): void {
+  const key = keyOf(url)
+  if (prefetched.has(key)) return
+  const stop = new AbortController()
+  const hit: Prefetched = {
+    page: load(url, {}, stop.signal),
+    size: 0,
+    stop,
+    // Expired pages go when they expire: hovering over many links doesn't keep every page until the next hover.
+    timer: setTimeout(() => drop(key), PREFETCH_TTL),
+  }
+  prefetched.set(key, hit)
+  // Once it has answered: counted by its size, or let go when it failed or is `no-store` (such a page is used only
+  // by a navigation already waiting for it). Not if it went meanwhile (expired, pushed out, taken).
+  const settle = (p?: Loaded): void => {
+    if (prefetched.get(key) !== hit) return
+    if (!p || p.noStore) drop(key)
+    else {
+      prefetchedBytes += hit.size = p.html.length * 2
+      trim()
+    }
+  }
+  hit.page.then(settle, () => settle())
+  trim()
+}
+
+/** A page fetched ahead for `url`, handed over to the navigation: no longer held, expired or stopped here. */
+const takePrefetched = (url: URL): Promise<Loaded> | undefined => drop(keyOf(url), true)
 
 /* ---------------------------------------------------------------- render */
 
@@ -527,7 +570,7 @@ window.addEventListener('submit', (e) => {
     return
   }
   // A post can change the session (signing in or out): pages fetched before it may be stale.
-  prefetched.clear()
+  for (const key of prefetched.keys()) drop(key)
   void go(action.href, {
     type: 'form',
     form: {

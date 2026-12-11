@@ -305,7 +305,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `channelsDir` | `string` | `"channels"` | The folder of the realtime channels, in `srcDir`. |
 | `hooksFile` | `string` | `"hooks"` | The middleware module in `srcDir`, without its extension (`.ts` or `.js`). |
 | `workDir` | `string` | `".fyrqo"` | Fyrqo's work folder: generated types (`types/`), generated Rust, caches and the dev server's files. Git-ignored. Change it together with the `include` of your tsconfig. |
-| `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir. |
+| `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
 | `assetsPrefix` | `string` | `"/_fyrqo/"` | URL prefix of the files the build writes (island code, CSS, fonts, images, catalog chunks), and their folder in the client output. Starts and ends with `/`. |
 | `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |
@@ -402,6 +402,7 @@ These can't be changed, and this is why.
 | `CLOUDFLARE_COMPATIBILITY_FLAGS` | `["nodejs_compat"]` | The output needs `nodejs_compat` (streaming islands). Your own flags are kept beside it. |
 | `CLOUDFLARE_NOT_FOUND_HANDLING` | `"none"` | A missing file must reach the Worker, which renders your `+404` page. |
 | `CLOUDFLARE_ROUTE_RULES_MAX` | `100` | Cloudflare's own limit on route rules. |
+| `VERCEL_STATIC_HEADERS` | `["accept-ranges","access-control-allow-origin","age","cac…` | What Vercel's CDN sends with a static file on its own. The build stops when `headers` removes one of them from a static file, since a Vercel route cannot. |
 | `CLOUDFLARE_CHANNELS_CLASS` | `"FyrqoChannels"` | Renaming a Durable Object class needs a migration, so the name is stable. |
 | `CLOUDFLARE_CHANNELS_BINDING` | `"FYRQO_CHANNELS"` | The binding of the Durable Object class above. |
 | `CHANNEL_PREFIX` | `"/_fyrqo/ch/"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
@@ -424,5 +425,7 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 | Default | Value | Planned option |
 | --- | --- | --- |
 | `I18N_UNLOCALIZED` | `["/api","/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
+| `NAV_PREFETCH_MAX_ENTRIES` | `32` | `navigation.prefetchMaxEntries` (needs an RFC) |
+| `NAV_PREFETCH_MAX_BYTES` | `8000000` | `navigation.prefetchMaxBytes` (needs an RFC) |
 
 <!-- defaults:end -->

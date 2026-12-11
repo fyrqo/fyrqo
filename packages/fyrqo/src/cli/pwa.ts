@@ -207,11 +207,28 @@ const loads = (text, kind, from) => {
   return out
 }
 
-const put = (cache, request, response) => cache.put(request, response).catch(() => undefined)
+// A copy that was reached through a redirect is stored as a plain answer: a browser refuses a redirected one for
+// a visit, and offline the page would not open.
+const put = (cache, request, response) =>
+  cache.put(request, response.redirected ? new Response(response.body, response) : response).catch(() => undefined)
 
-// One rule at install and afterwards: a page the app marked no-store is never kept.
-const storable = (response) =>
-  response.ok && response.type === 'basic' && !/no-store/i.test(response.headers.get('cache-control') || '')
+// One rule at install and afterwards: a page the app marked personal (no-store or private) is never kept.
+const personal = (response) =>
+  (response.headers.get('cache-control') || '')
+    .split(',')
+    .some((d) => /^(no-store|private)$/i.test(d.split('=')[0].trim()))
+const storable = (response) => response.ok && response.type === 'basic' && !personal(response)
+
+// A URL that turned personal loses the copies stored before, whatever request each was stored for.
+const forget = (cache, request) => cache.delete(request, { ignoreVary: true }).catch(() => undefined)
+
+// A page as the worker and the client router ask for it. A browser's visit lists more types in Accept, and wants
+// the same representation: the page.
+const asPage = (request) => {
+  const headers = new Headers(typeof request === 'string' ? undefined : request.headers)
+  headers.set('accept', 'text/html')
+  return new Request(typeof request === 'string' ? new URL(request, self.location.origin) : request.url, { headers })
+}
 
 async function precache() {
   const cache = await caches.open(CACHE)
@@ -221,12 +238,15 @@ async function precache() {
     const next = []
     await Promise.all(
       wave.filter((p) => !seen.has(p) && seen.add(p)).map(async (path) => {
-        // One missing file must not leave the whole app without its worker.
-        const response = await fetch(path).catch(() => undefined)
-        if (!response || !storable(response)) return
         const kind = STATIC_FILE.test(path) ? '' : !path.startsWith(ASSETS) ? 'html' : path.endsWith('.js') ? 'js' : path.endsWith('.css') ? 'css' : ''
+        // A page is asked for as a page: a URL that answers by Accept must not store its other representation.
+        const request = kind === 'html' ? asPage(path) : path
+        // One missing file must not leave the whole app without its worker.
+        const response = await fetch(request).catch(() => undefined)
+        if (response && response.ok && personal(response)) await forget(cache, request)
+        if (!response || !storable(response)) return
         if (kind) next.push(...loads(await response.clone().text(), kind, path))
-        await put(cache, path, response)
+        await put(cache, request, response)
       }),
     )
     wave = next
@@ -252,12 +272,19 @@ const keep = (request, response) => {
   if (storable(response)) {
     const copy = response.clone()
     caches.open(CACHE).then((cache) => put(cache, request, copy), () => undefined)
+  } else if (response.ok && personal(response)) {
+    caches.open(CACHE).then((cache) => forget(cache, request), () => undefined)
   }
   return response
 }
 
-// A cache that cannot answer (storage error, eviction) is a miss, never a failed request.
-const cached = (request, options) => caches.match(request, options).catch(() => undefined)
+// Read from this app's cache only (the origin may hold another app's, or an older build's), and by the stored
+// response's Vary. A cache that cannot answer (storage error, eviction) is a miss, never a failed request.
+const cached = (request) =>
+  caches
+    .open(CACHE)
+    .then((cache) => cache.match(request))
+    .catch(() => undefined)
 
 self.addEventListener('fetch', (event) => {
   const request = event.request
@@ -277,8 +304,9 @@ self.addEventListener('fetch', (event) => {
     fetch(request)
       .then((r) => keep(request, r))
       .catch(() =>
-        cached(request, { ignoreVary: true })
-          .then((hit) => hit || (page && FALLBACK && cached(FALLBACK)))
+        cached(request)
+          .then((hit) => hit || (page && cached(asPage(request))))
+          .then((hit) => hit || (page && FALLBACK && cached(asPage(FALLBACK))))
           .then((hit) => hit || Response.error()),
       ),
   )
@@ -326,17 +354,20 @@ export function writePwa(
         ...(pwa.offline.fallback ? [pwa.offline.fallback] : []),
       ]),
     ]
-    // The build's files name its cache: a new build gets a new one, and the old one goes when it activates.
-    const cache = `${pwa.offline.cachePrefix}${Bun.hash(JSON.stringify([assets, precache, pwa.offline.fallback])).toString(36)}`
+    const options = {
+      cachePrefix: pwa.offline.cachePrefix,
+      precache,
+      ...(pwa.offline.fallback ? { fallback: pwa.offline.fallback } : {}),
+      assetsPrefix,
+    }
+    // The build's files name its cache: a new build gets a new one, and the old one goes when it activates. So
+    // does the worker's own code: one that keeps less than the worker before it (a page marked `private`) must not
+    // go on reading what that one stored.
+    const rules = serviceWorker({ ...options, cache: '' })
+    const cache = `${pwa.offline.cachePrefix}${Bun.hash(JSON.stringify([assets, precache, pwa.offline.fallback, rules])).toString(36)}`
     writeFileSync(
       join(clientDir, pwa.offline.path.replace(/^\//, '')),
-      serviceWorker({
-        cache,
-        cachePrefix: pwa.offline.cachePrefix,
-        precache,
-        ...(pwa.offline.fallback ? { fallback: pwa.offline.fallback } : {}),
-        assetsPrefix,
-      }),
+      serviceWorker({ ...options, cache }),
     )
     head += registerScript(pwa.offline.path, pwa.offline.scope)
   }

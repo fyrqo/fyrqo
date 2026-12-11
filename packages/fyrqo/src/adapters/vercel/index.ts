@@ -1,6 +1,8 @@
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AdapterContext, bundle, headerRoutes, remotePattern } from '#adapters/utils'
+import { unremovable } from '#adapters/utils/rules'
+import { VERCEL_STATIC_HEADERS } from '#config/defaults'
 
 export interface VercelAdapterOptions {
   /** Edge regions, e.g. `['iad1']`. Default: Vercel's default. */
@@ -14,6 +16,40 @@ export default function (request, context) {
 }
 `
 
+/** The URLs the CDN serves from `dir`: every file by its path, a prerendered page by the page's (`/about`). */
+function staticUrls(dir: string, prerendered: readonly string[]): string[] {
+  const pages = new Map(
+    prerendered.map((p) => [p === '/' ? 'index.html' : `${p.slice(1)}.html`, p]),
+  )
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) =>
+      join(entry.parentPath, entry.name)
+        .slice(dir.length + 1)
+        .replaceAll('\\', '/'),
+    )
+    .sort()
+    .map((file) => pages.get(file) ?? `/${file}`)
+}
+
+/**
+ * Stops the build for a header rule the CDN cannot follow: a removal of a header Vercel adds to static files
+ * itself, where a static file is. Left in, the file would keep Vercel's value while the function's own
+ * responses lose the header.
+ */
+function checkRemovals(ctx: AdapterContext): void {
+  const urls = staticUrls(ctx.clientDir, ctx.prerendered ?? [])
+  const shown = 5
+  const lines = unremovable(ctx, urls, VERCEL_STATIC_HEADERS).map(
+    (r) =>
+      `headers[${JSON.stringify(r.path)}] removes ${r.header}, which Vercel adds to the static files it serves and a route cannot take away: ${r.urls.slice(0, shown).join(', ')}${r.urls.length > shown ? ` and ${r.urls.length - shown} more` : ''}`,
+  )
+  if (lines.length > 0)
+    throw new Error(
+      `fyrqo/adapters/vercel: ${lines.join('\n')}\nSet the header to the value you want there instead of removing it, or narrow the rule to URLs the function answers.`,
+    )
+}
+
 /** Writes `.vercel/output` (Build Output API v3): static files on the CDN, the app as an edge function. */
 export function vercelAdapter(options: VercelAdapterOptions = {}): {
   name: string
@@ -24,6 +60,9 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
     name: 'fyrqo/adapters/vercel',
     serverTarget: 'browser',
     async build(ctx) {
+      // Before anything is written: a configuration the CDN's rules cannot express is an error, not a difference
+      // between a static file and the function found after the deploy.
+      checkRemovals(ctx)
       const output = join(ctx.root, '.vercel', 'output')
       rmSync(output, { recursive: true, force: true })
       cpSync(ctx.clientDir, join(output, 'static'), { recursive: true })

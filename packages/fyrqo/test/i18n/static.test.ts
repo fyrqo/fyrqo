@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { I18nOptions } from '#spec'
-import { prefixRootPage, sitemap, staticPages } from '../../src/i18n/static.ts'
+import { prefixRoot, sitemap, staticPages } from '../../src/i18n/static.ts'
 
 const plural = { categories: ['one', 'other'], expr: 'n == 1 ? 0 : 1' }
 
@@ -21,11 +21,11 @@ const options = (routing: I18nOptions['routing'], site?: string): I18nOptions =>
 
 describe('static output', () => {
   test('prefix routing: a root page that opens the source’s', () => {
-    expect(prefixRootPage(options('prefix'), ['/en', '/es'])).toContain(
+    expect(prefixRoot(options('prefix'), ['/en', '/es'])?.html).toContain(
       '<meta http-equiv="refresh" content="0;url=/en">',
     )
-    expect(prefixRootPage(options('prefix'), ['/es'])).toBeUndefined()
-    expect(prefixRootPage(options('prefix-except-source'), ['/', '/es'])).toBeUndefined()
+    expect(prefixRoot(options('prefix'), ['/es'])).toBeUndefined()
+    expect(prefixRoot(options('prefix-except-source'), ['/', '/es'])).toBeUndefined()
   })
 
   test('sitemap: every page in every locale, with alternates', () => {

@@ -1,8 +1,8 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { ASSETS_PREFIX, CACHE_IMMUTABLE } from '#config/defaults'
-import { type HeaderRule, pathMatches, securityRule } from '#config/headers'
-import { fileRules } from './rules.ts'
+import { ASSETS_PREFIX } from '#config/defaults'
+import type { HeaderRule } from '#config/headers'
+import { fileRules, overlap, staticRules } from './rules.ts'
 
 export interface AdapterContext extends HeadersContext {
   root: string
@@ -85,44 +85,39 @@ export interface HeadersContext {
   immutable?: { prefix: string; cacheControl: string }
 }
 
-/** Could one path match both rules? */
-function overlap(a: string, b: string): boolean {
-  if (!a.endsWith('*')) return pathMatches(b, a)
-  if (!b.endsWith('*')) return pathMatches(a, b)
-  const x = a.slice(0, -1)
-  const y = b.slice(0, -1)
-  return x.startsWith(y) || y.startsWith(x)
-}
-
-/** The rules for files a host serves itself: long-lived caching for hashed build files, then the build's. */
-function staticRules(ctx: HeadersContext): HeaderRule[] {
-  return [
-    {
-      path: `${ctx.immutable?.prefix ?? ASSETS_PREFIX}*`,
-      set: { 'Cache-Control': ctx.immutable?.cacheControl ?? CACHE_IMMUTABLE },
-    },
-    ...(ctx.headers ?? [securityRule(undefined, 'production', [])]),
-  ]
-}
-
 /**
- * The same rules as Vercel routes (Build Output API): one `{ src, headers, continue }` per rule
- * that sets something, in order, so a later rule wins. Vercel routes can't take a header away, so
- * `remove` has no equivalent here.
+ * The same rules as Vercel routes (Build Output API): `{ src, headers, continue }` for what each rule sets, in
+ * order, so a later rule wins. A Vercel route can't take a header away, so a removal is written into the rules
+ * before it: one that sets the header steps aside (a negative lookahead in its `src`) for the paths of a later
+ * rule that removes it, and the header is never set there. The first route is always the hashed build files'.
  */
 export function headerRoutes(
   ctx: HeadersContext = {},
 ): { src: string; headers: Record<string, string>; continue: true }[] {
   const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return staticRules(ctx)
-    .filter((rule) => Object.keys(rule.set ?? {}).length > 0)
-    .map((rule) => ({
-      src: rule.path.endsWith('*')
-        ? `^${literal(rule.path.slice(0, -1))}.*$`
-        : `^${literal(rule.path)}$`,
-      headers: { ...rule.set },
-      continue: true,
+  const pattern = (path: string): string =>
+    path.endsWith('*') ? `${literal(path.slice(0, -1))}.*` : literal(path)
+  const rules = staticRules(ctx)
+  const removes = (rule: HeaderRule, name: string): boolean =>
+    (rule.remove ?? []).some((n) => n.toLowerCase() === name.toLowerCase())
+  return rules.flatMap((rule, i) => {
+    // What the rule sets, by the later rules that remove it where both match.
+    const groups = new Map<string, Record<string, string>>()
+    for (const [name, value] of Object.entries(rule.set ?? {})) {
+      const removed = rules
+        .slice(i + 1)
+        .filter((later) => overlap(later.path, rule.path) && removes(later, name))
+      // A rule's own removal comes after what it sets: nothing to write.
+      if (removes(rule, name)) continue
+      const except = [...new Set(removed.map((later) => pattern(later.path)))].join('|')
+      groups.set(except, { ...groups.get(except), [name]: value })
+    }
+    return [...groups].map(([except, headers]) => ({
+      src: `^${except && `(?!(?:${except})$)`}${pattern(rule.path)}$`,
+      headers,
+      continue: true as const,
     }))
+  })
 }
 
 /**

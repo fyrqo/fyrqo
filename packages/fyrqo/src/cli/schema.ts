@@ -1085,7 +1085,7 @@ export const configSpec: Spec = {
       d.WORK_DIR,
     ),
     outDir: str(
-      'Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir.',
+      'Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir, publicDir, the Rust crate or anything else the build reads. Symlinks are followed before it is judged.',
       d.OUT_DIR,
     ),
     publicDir: str('Files copied to the output as-is.', d.PUBLIC_DIR),

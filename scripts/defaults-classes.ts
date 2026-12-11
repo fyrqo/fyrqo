@@ -76,6 +76,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A missing file must reach the Worker, which renders your `+404` page.',
   ),
   CLOUDFLARE_ROUTE_RULES_MAX: fixed("Cloudflare's own limit on route rules."),
+  VERCEL_STATIC_HEADERS: fixed(
+    "What Vercel's CDN sends with a static file on its own. The build stops when `headers` removes one of them from a static file, since a Vercel route cannot.",
+  ),
   CLOUDFLARE_CHANNELS_CLASS: fixed(
     'Renaming a Durable Object class needs a migration, so the name is stable.',
   ),
@@ -105,4 +108,8 @@ export const CLASSES: Record<string, DefaultClass> = {
   I18N_UNLOCALIZED: planned(
     '`i18n.unlocalized`, and endpoint folders found by the build (RFC 0019)',
   ),
+  // The client router's bounds on prefetched pages (audit finding 09). They are fixed numbers until an RFC adds
+  // the options: a public option is not added by a bug fix.
+  NAV_PREFETCH_MAX_ENTRIES: planned('`navigation.prefetchMaxEntries` (needs an RFC)'),
+  NAV_PREFETCH_MAX_BYTES: planned('`navigation.prefetchMaxBytes` (needs an RFC)'),
 }

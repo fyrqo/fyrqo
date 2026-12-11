@@ -138,6 +138,8 @@ pub const LANG: &str = "en";
 pub const MASKABLE_PADDING: f64 = 0.1;
 pub const MODE: &str = "app";
 pub const NAV_PREFETCH: &str = "hover";
+pub const NAV_PREFETCH_MAX_BYTES: u64 = 8_000_000;
+pub const NAV_PREFETCH_MAX_ENTRIES: u64 = 32;
 pub const NAV_PREFETCH_TTL: u64 = 30_000;
 pub const NAV_SHOW_AFTER: u64 = 120;
 pub const NAV_VIEW_TRANSITION: bool = true;
@@ -201,6 +203,15 @@ pub const TAURI_ICNS_SIZES: &[u64] = &[16, 32, 64, 128, 256, 512, 1024];
 pub const TAURI_ICO_SIZES: &[u64] = &[16, 24, 32, 48, 64, 256];
 pub const TAURI_ICON_SIZES: &[u64] = &[32, 128, 256, 512];
 pub const TSCONFIG: &str = "tsconfig.json";
+pub const VERCEL_STATIC_HEADERS: &[&str] = &[
+    "accept-ranges",
+    "access-control-allow-origin",
+    "age",
+    "cache-control",
+    "content-disposition",
+    "etag",
+    "last-modified",
+];
 pub const VIEW_TRANSITIONS: bool = true;
 pub const VIEWPORT: &str = "width=device-width, initial-scale=1";
 pub const WORK_DIR: &str = ".fyrqo";

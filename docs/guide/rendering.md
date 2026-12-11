@@ -95,6 +95,17 @@ export async function POST() {
 
 Change the data first, then call `revalidatePath`. A render of the page that was already on its way read the data as it was: the visitor it was for gets that page, but it is not put in the cache, and the next request renders the page again. The server that runs `revalidatePath` knows its own renders only: with a store shared between instances (Workers KV), a render that another instance began before the call can still store its copy, which then lives until `revalidate`.
 
+**What a cached page is made from.** The copy is for everyone, so it is rendered for no one in particular. Its loaders (the page's and the layouts' around it) get:
+
+| | In the render that is stored |
+| --- | --- |
+| `ctx.url`, `ctx.params`, `ctx.search`, `ctx.locale` | The request's: they are what names the copy (host, path, query string, locale) |
+| `ctx.request` | A `GET` for the same URL with no cookie, no `Authorization` and no other header of the visitor's |
+| `ctx.locals` | Empty. What the hooks put there was for the visitor who happened to miss the cache |
+| `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.platform` | As in any request |
+
+So a page under `revalidate` can depend on its URL and on data everyone may see, and on nothing else. A loader that needs `ctx.locals` (a database client the hooks open, say) fails in that render: the page is then not cached, and every request renders it again. Create such things where the loader can reach them without the hooks.
+
 What's never cached, so ISR can't leak one visitor's page to another:
 
 - responses that aren't `200` (errors, redirects, not found)
@@ -102,6 +113,22 @@ What's never cached, so ISR can't leak one visitor's page to another:
 - responses marked `private` or `no-store`: a page's `export const cache`, or a loader's `ctx.setHeader('cache-control', 'private')`. That visitor gets their own render, with the directive kept
 - `POST` and other non-`GET` requests
 - anything in `fyrqo dev`
+
+**Taking one request out.** Whether a request is answered from the shared copy is decided before the cache is read, from what the hooks have set by then. A request whose hooks called `ctx.setHeader('cache-control', 'private')` (or `no-store`) or set a cookie before `resolve(ctx)` is rendered for that visitor alone, with their `ctx.locals`: it is not answered from the cache and its page is not stored. Everyone else keeps getting the shared copy:
+
+```ts title="src/hooks.ts"
+import type { Handle } from 'fyrqo/server'
+import { userFromSession } from './lib/auth.ts'
+
+export const handle: Handle = async ({ ctx, resolve }) => {
+  ctx.locals.user = await userFromSession(ctx.request)
+  // Signed in: this visitor's pages are their own, also where a page has `revalidate`.
+  if (ctx.locals.user) ctx.setHeader('cache-control', 'private, no-store')
+  return resolve(ctx)
+}
+```
+
+A header changed on the response after `resolve(ctx)` comes too late for that choice: the body is already the shared copy, and only what caches in front of the app do with the answer changes. Other headers the hooks set with `ctx.setHeader` are not added to a cached copy.
 
 Each query string is its own cache entry (`/news?page=2`).
 
@@ -116,7 +143,7 @@ export default defineConfig({
 Entries live under `isr:` (`isr.store.prefix`: two apps that share one namespace need a prefix each) and expire once they are too old to serve even stale. KV is eventually consistent: after a `revalidatePath`, another location may serve the old page for up to a minute. For anything else, pass your own `CacheStore` as `app.cache`.
 
 > [!WARNING]
-> Everyone gets the same cached copy. Don't use `revalidate` on a page whose loader, or the loader of a layout around it, reads cookies, an `Authorization` header or `locals.user`: the page is rendered with the `locals` of the request that missed the cache, so the first visitor's page would be shown to everybody. Keep personal pages on plain SSR, or move what is personal into an island that fetches it.
+> Everyone gets the same cached copy. A page under `revalidate` whose loader, or the loader of a layout around it, reads cookies, an `Authorization` header or `locals.user` finds none of them in the render that is stored, so it shows the signed-out page to everybody, signed in or not. Keep personal pages on plain SSR, take signed-in requests out in the hooks (above), or move what is personal into an island that fetches it.
 
 ### Where the cache lives
 
