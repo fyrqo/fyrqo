@@ -70,7 +70,7 @@ export function toTime(value: number | string): number {
   )
   if (zone && zone !== 'Z') {
     const sign = zone[0] === '-' ? -1 : 1
-    const digits = zone.slice(1).replace(':', '')
+    const digits = zone.slice(1).replaceAll(':', '')
     t -= sign * (Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2))) * 60_000
   }
   return t

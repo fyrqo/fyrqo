@@ -147,7 +147,10 @@ async function main(): Promise<number> {
       join(root, p.dir),
       true,
     )
-    const tarball = join(tarballs, `${p.name.replace('@', '').replace('/', '-')}-${p.version}.tgz`)
+    const tarball = join(
+      tarballs,
+      `${p.name.replaceAll('@', '').replaceAll('/', '-')}-${p.version}.tgz`,
+    )
     if (packed.code !== 0) {
       console.error(`Packing ${p.name} failed:\n${packed.out}`)
       return 1

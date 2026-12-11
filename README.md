@@ -211,6 +211,7 @@ bun run lint && bun run typecheck && bun run test   # unit tests
 bun run e2e                                         # browser + adapter tests (needs Chrome)
 bun run size                                        # framework size budgets
 bun run gen                                         # regenerate spec types, Rust defaults, config docs
+bun run preflight                                   # what CI runs on a pull request, before the push
 ```
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and [ARCHITECTURE.md](docs/ARCHITECTURE.md) before opening a PR.

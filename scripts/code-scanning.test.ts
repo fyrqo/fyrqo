@@ -1,0 +1,143 @@
+/**
+ * What the code scanning on a pull request refuses, refused here first: a finding there costs a CI round trip,
+ * a failure here costs a second. Read from the syntax tree (as `scripts/types.test.ts` does), over every
+ * TypeScript file of the repository, tests included: the scanner reads those too.
+ *
+ * - `text.replace('*', …)`: a string pattern replaces the first occurrence only. For a single mark (`*`, `>`,
+ *   a quote, a slash) that is rarely what was meant, and it is reported as an incomplete sanitization
+ *   (`js/incomplete-sanitization`). Write `replaceAll`, or a regular expression when one occurrence is the point.
+ * - `value % n` on bytes from `crypto.getRandomValues` favours the low results unless `n` divides 256
+ *   (`js/biased-cryptographic-random`). Mask the bits and draw again, or use `crypto.randomUUID()`.
+ */
+import { expect, test } from 'bun:test'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseSync } from 'oxc-parser'
+
+const ROOT = join(import.meta.dir, '..')
+const DIRS = ['packages', 'scripts', 'e2e', 'examples']
+
+interface SyntaxNode {
+  type: string
+  start: number
+  [key: string]: unknown
+}
+
+const isNode = (value: unknown): value is SyntaxNode =>
+  typeof value === 'object' && value !== null && 'type' in value && 'start' in value
+
+const named = (node: unknown, name: string): boolean =>
+  isNode(node) && node.type === 'Identifier' && node.name === name
+
+/** The text of a string written in the source (quoted, or a template without `${}`); `undefined` for anything else. */
+function textOf(node: unknown): string | undefined {
+  if (!isNode(node)) return undefined
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node.type !== 'TemplateLiteral' || !Array.isArray(node.expressions)) return undefined
+  if (node.expressions.length > 0 || !Array.isArray(node.quasis)) return undefined
+  const [only] = node.quasis
+  const value = isNode(only) ? only.value : undefined
+  return typeof value === 'object' &&
+    value !== null &&
+    'cooked' in value &&
+    typeof value.cooked === 'string'
+    ? value.cooked
+    : undefined
+}
+
+/**
+ * One character that is not a letter or a digit (`*`, `>`, `"`, `/`): what escaping and sanitizing replace, and
+ * what the scanner reports. A longer text (`'__ENTRY__'`, a line of a fixture) names one known place.
+ */
+const isMark = (text: string | undefined): boolean =>
+  text !== undefined && /^[^\p{L}\p{N}\s]$/u.test(text)
+
+type Finding = 'replace of one mark, first occurrence only' | 'remainder of a random byte'
+
+function findings(file: string, source: string): [Finding, number][] {
+  const found: [Finding, number][] = []
+  // How many of the functions around the place being read draw random bytes.
+  let drawing = 0
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    if (!isNode(value)) return
+    if (value.type === 'CallExpression' && Array.isArray(value.arguments)) {
+      const callee = value.callee
+      if (
+        isNode(callee) &&
+        callee.type === 'MemberExpression' &&
+        named(callee.property, 'replace') &&
+        value.arguments.length === 2 &&
+        isMark(textOf(value.arguments[0]))
+      )
+        found.push(['replace of one mark, first occurrence only', value.start])
+    }
+    // Only in a function that draws random bytes: a remainder elsewhere is arithmetic.
+    if (drawing > 0 && value.type === 'BinaryExpression' && value.operator === '%') {
+      const n = value.right
+      const fair =
+        isNode(n) && n.type === 'Literal' && typeof n.value === 'number' && 256 % n.value === 0
+      if (!fair) found.push(['remainder of a random byte', value.start])
+    }
+    const draws =
+      /Function/.test(value.type) &&
+      typeof value.end === 'number' &&
+      source.slice(value.start, value.end).includes('getRandomValues(')
+    if (draws) drawing++
+    for (const key of Object.keys(value)) visit(value[key])
+    if (draws) drawing--
+  }
+  visit(parseSync(file, source).program)
+  return found
+}
+
+test('nothing the code scanning refuses is in the sources', () => {
+  const at: string[] = []
+  for (const dir of DIRS) {
+    const base = join(ROOT, dir)
+    const files = readdirSync(base, { recursive: true })
+      .map(String)
+      .filter(
+        (f) =>
+          /\.tsx?$/.test(f) &&
+          !f.endsWith('.d.ts') &&
+          // This file: it holds one of each as a string, to test itself with.
+          f !== 'code-scanning.test.ts' &&
+          !/(^|\/)(node_modules|dist|\.fyrqo|target)\//.test(f),
+      )
+    for (const f of files) {
+      const source = readFileSync(join(base, f), 'utf8')
+      for (const [kind, offset] of findings(join(base, f), source))
+        at.push(`${dir}/${f}:${source.slice(0, offset).split('\n').length}: ${kind}`)
+    }
+  }
+  expect(at, 'see the top of scripts/code-scanning.test.ts for what to write instead').toEqual([])
+})
+
+test('the check sees what it is for', () => {
+  const kinds = (source: string): Finding[] => findings('x.ts', source).map(([kind]) => kind)
+  expect(kinds("export const a = (s: string) => s.replace('*', 'x')")).toEqual([
+    'replace of one mark, first occurrence only',
+  ])
+  expect(kinds('export const a = (s: string) => s.replace(`>`, "x")')).toEqual([
+    'replace of one mark, first occurrence only',
+  ])
+  // A longer text names one known place: that is a replacement of that place, not an escape.
+  expect(kinds("export const a = (s: string) => s.replace('__ENTRY__', 'x')")).toEqual([])
+  expect(
+    kinds("export const a = (s: string) => s.replace(/\\*/, 'x').replaceAll('*', 'x')"),
+  ).toEqual([])
+  expect(
+    kinds(
+      'export const a = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b % 31)',
+    ),
+  ).toEqual(['remainder of a random byte'])
+  expect(
+    kinds(
+      'export const a = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b % 16)',
+    ),
+  ).toEqual([])
+})

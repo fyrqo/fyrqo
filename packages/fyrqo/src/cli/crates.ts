@@ -523,7 +523,7 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
         namespace: 'fyrqo-rust',
       }))
       if (loader.kind === 'wasm')
-        build.onResolve({ filter: new RegExp(`${WASM_FILE.replace('.', '\\.')}$`) }, (args) => ({
+        build.onResolve({ filter: new RegExp(`${WASM_FILE.replaceAll('.', '\\.')}$`) }, (args) => ({
           path: args.path,
           external: true,
         }))

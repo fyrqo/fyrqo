@@ -37,10 +37,11 @@ Never edit these by hand; change the source and run `bun run gen` (CI runs `bun 
 | `crates/fyrqo/src/defaults.rs` | `packages/fyrqo/src/config/defaults.ts` |
 | the options table in `docs/guide/config.md` | the config schema, `packages/fyrqo/src/cli/schema.ts` |
 | the API reference in `docs/guide` (between `<!-- api:start … -->` and `<!-- api:end -->`; all of `docs/guide/api.md`) | the JSDoc and signatures of the package's exports, read from its declarations by `scripts/gen-api-docs.ts` |
+| `packages/fyrqo/README.md` (what the npm page shows) | the root `README.md`, by `scripts/gen-readme.ts`: links made absolute, the part about the checkout left out |
 
 ## Before you open a PR
 
-- [ ] `bun run lint && bun run typecheck && bun run test && bun run size` all pass
+- [ ] `bun run preflight` ends with `PREFLIGHT OK` (what CI's main job runs: generated files, lint, typecheck, tests with coverage, sizes; `--rust` and `--e2e` add those jobs). The pre-push hook runs it
 - [ ] New behaviour has tests. Bug fixes include a test that failed before the fix
 - [ ] Public API changes have an accepted [RFC](docs/rfcs/README.md)
 - [ ] A changeset: `bun run changeset` (skip for docs, tests or internal refactors)

@@ -10,3 +10,8 @@ commit-msg:
   commands:
     conventional:
       run: bun scripts/check-commit-msg.ts {1}
+# What CI's main job runs (about two minutes): a push that would fail there stops here. `--no-verify` skips it.
+pre-push:
+  commands:
+    preflight:
+      run: bun run preflight
