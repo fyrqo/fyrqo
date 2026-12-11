@@ -143,3 +143,30 @@ test('islands hydrate; a client-only page renders', async () => {
   expect(isMounted(loaded.island)).toBe('hydrate')
   expect(isMounted(only.island)).toBe('render')
 })
+
+const mounts = (el: Element): number => mounted.filter((m) => m.el === el).length
+
+test('an island removed while its module loads never mounts off the page', async () => {
+  const { island } = connect(' data-s="load">')
+  island.remove()
+  await settle()
+  expect(mounts(island)).toBe(0)
+})
+
+test('an island removed and put back hydrates again; a same-turn move keeps its mount', async () => {
+  const { island } = connect(' data-s="load">')
+  await settle()
+  expect(mounts(island)).toBe(1)
+  // Moved within the same turn: still the same mount.
+  const host = island.parentElement as HTMLElement
+  island.remove()
+  host.append(island)
+  await settle()
+  expect(mounts(island)).toBe(1)
+  // Removed for good, then put back: disposed, then hydrated again.
+  island.remove()
+  await settle()
+  host.append(island)
+  await settle()
+  expect(mounts(island)).toBe(2)
+})
