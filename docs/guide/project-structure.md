@@ -16,6 +16,7 @@ my-app/
 │  │  └─ +404.tsx
 │  ├─ components/        # any .tsx; islands are detected automatically
 │  ├─ stores/            # global stores (defineStore)
+│  ├─ server/            # optional: server-only modules, which islands can't import (so are *.server.ts files)
 │  ├─ hooks.ts           # optional middleware: export const handle (runs for every request)
 │  └─ app.css            # global stylesheet (inlined when small)
 ├─ public/               # copied as-is: favicon, robots.txt, images
@@ -41,4 +42,5 @@ dist/
 | `fyrqo` | Components and reactivity: `signal`, `computed`, `effect`, `For`, `Show`, `onMount`, types |
 | `fyrqo/store` | Global state: `defineStore`, `useStore`, `persisted`, `searchParam`, `resource` |
 | `fyrqo/server` | Loaders, actions and endpoints: `redirect`, `error`, `json` |
+| `fyrqo/server-only` | `import 'fyrqo/server-only'` marks a module the browser build must never include ([Server and browser code](/docs/server-and-browser-code)) |
 | `fyrqo/config` | `defineConfig` for `fyrqo.config.ts` |

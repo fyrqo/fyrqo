@@ -2,7 +2,7 @@
 title: OpenAPI & validation
 description: Describe endpoints once with s.* schemas: validated input, RFC 9457 problems, an OpenAPI 3.2 document, a reference page and a typed client, on both runtimes.
 section: Data & server
-order: 9
+order: 10
 ---
 
 # OpenAPI & validation

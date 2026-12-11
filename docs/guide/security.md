@@ -2,7 +2,7 @@
 title: Headers & security
 description: Response headers by path and security headers, including a Content Security Policy Fyrqo writes itself, from fyrqo.config.ts, the same on every host and both runtimes.
 section: Data & server
-order: 12
+order: 13
 ---
 
 # Headers & security

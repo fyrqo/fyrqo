@@ -59,7 +59,7 @@ JSX inside an island is placed when it is inserted. While an island hydrates, a 
 
 ## Props
 
-Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets. Functions and `children` are dropped, with a warning in dev, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
+Island props are serialized to JSON in the HTML, so they must be JSON values, and anyone can read them: pass only what the island needs, never secrets (props over 16 KB get a warning in dev; [Server and browser code](/docs/server-and-browser-code) lists everything the browser receives). Functions and `children` are dropped, with a warning in dev, functions nested in objects included (`data.item.format`): pass data such as an id, and import the function in the island. For shared state between islands, use a [store](/docs/state-management) instead of passing callbacks.
 
 ## Behaviour islands
 

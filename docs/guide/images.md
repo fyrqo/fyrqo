@@ -2,7 +2,7 @@
 title: Images
 description: Responsive images from the build — AVIF and WebP at several widths, srcset and sizes, no layout shift, and fetch priority for the LCP image.
 section: Data & server
-order: 13
+order: 14
 ---
 
 # Images

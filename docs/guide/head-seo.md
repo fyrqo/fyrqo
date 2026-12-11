@@ -2,7 +2,7 @@
 title: Head & SEO
 description: Titles, descriptions, Open Graph and link tags per page and layout. Server-rendered HTML that every crawler can read.
 section: Data & server
-order: 6
+order: 7
 ---
 
 # Head & SEO
