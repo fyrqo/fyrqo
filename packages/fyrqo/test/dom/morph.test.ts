@@ -222,6 +222,36 @@ describe('form fields', () => {
   })
 })
 
+test("`open` is the visitor's while the server sends the same, and the server's once it changes", () => {
+  for (const tag of ['details', 'dialog']) {
+    const page = (open: boolean): string => `<${tag}${open ? ' open' : ''}><p>more</p></${tag}>`
+    const body = live(page(false))
+    const el = body.firstElementChild as Element
+    // The page as the server sent it (the router notes it when it starts, a morph when it ends).
+    morph(body, parse(page(false)))
+    // Opened by the visitor; sent closed again.
+    el.setAttribute('open', '')
+    morph(body, parse(page(false)))
+    expect(body.firstElementChild).toBe(el)
+    expect(el.hasAttribute('open')).toBe(true)
+    // Closed by the visitor; sent open now, where it was sent closed.
+    el.removeAttribute('open')
+    morph(body, parse(page(true)))
+    expect(el.hasAttribute('open')).toBe(true)
+    // Closed by the visitor; still sent open.
+    el.removeAttribute('open')
+    morph(body, parse(page(true)))
+    expect(el.hasAttribute('open')).toBe(false)
+    // Opened by the visitor; sent closed now, where it was sent open.
+    el.setAttribute('open', '')
+    morph(body, parse(page(false)))
+    expect(el.hasAttribute('open')).toBe(false)
+    // Every other attribute follows the server as before.
+    morph(body, parse(page(false).replace('>', ' class="wide">')))
+    expect(el.getAttribute('class')).toBe('wide')
+  }
+})
+
 test('mergeHead puts kept and new tags in the next page order, reusing kept nodes', () => {
   document.head.innerHTML =
     '<meta charset="utf-8"><style>p{color:red}</style><style>p{color:blue}</style><meta name="old">'

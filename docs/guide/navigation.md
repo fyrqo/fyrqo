@@ -64,6 +64,8 @@ If anything unexpected happens (a non-HTML response, a network failure, a new de
 
 A form that sends different records to one address, with nothing in its markup to tell them apart, needs an `id` that names the record (`<form id={`note-${note.id}`}>`): elements with different ids are never taken for each other. To keep a field whatever the server sends, put `data-persist` on it.
 
+**An open `<details>` stays open while the server sends the same.** `open` is where the server writes its default and where the visitor's click lands, so the router remembers what the server last sent. A `<details>` in a shared layout that the visitor opened stays open from page to page, and one they closed stays closed, for as long as the server sends the same `open` (or none) as before; once the server sends the other, it follows the server. A `<dialog open>` the server sends (a notice) is treated the same way: dismissed, it stays dismissed. A dialog or popover the visitor opened is an overlay of the page being left, and [navigation closes it](#mobile-and-the-back-button).
+
 **Prefetched pages are short-lived.** A page prefetched on hover is reused for `prefetchTtl` (30 s by default) and dropped once that has passed. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
 
 ### Opting out

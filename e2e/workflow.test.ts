@@ -264,3 +264,81 @@ test('what was typed and chosen in the shared layout stays from page to page', a
   expect(await page.inputValue('#units')).toBe('imperial')
   await page.close()
 })
+
+/** Serves `path` with its HTML changed by `change`, as if the server had rendered it differently. */
+async function rewrite(page: Page, path: string, change: (html: string) => string): Promise<void> {
+  await page.unroute(`**${path}`)
+  await page.route(`**${path}`, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    await route.fulfill({ response, body: change(await response.text()) })
+  })
+}
+
+test('a disclosure the visitor opened stays open from page to page, until the server says otherwise', async () => {
+  const page = await open('/records/1')
+  const isOpen = (): Promise<boolean | undefined> =>
+    page.evaluate(() => document.querySelector<HTMLDetailsElement>('.filters')?.open)
+  const sendOpen = (html: string): string =>
+    html.replace('<details class="filters">', '<details class="filters" open>')
+  await page.click('.filters summary')
+  await page.evaluate(() => Reflect.set(document.querySelector('.filters') ?? {}, 'e2eKept', 1))
+  // The server sends it closed on both pages: it has not changed its mind, so the visitor's choice stays.
+  await follow(page, '#to-2')
+  expect(await isOpen()).toBe(true)
+  expect(
+    await page.evaluate(() => Reflect.get(document.querySelector('.filters') ?? {}, 'e2eKept')),
+  ).toBe(1)
+  // Closed by the visitor, then sent open by the server (it was closed before): the server's.
+  await page.click('.filters summary')
+  await rewrite(page, '/records/3', sendOpen)
+  await follow(page, '#to-3')
+  expect(await isOpen()).toBe(true)
+  // Closed by the visitor again, and the server still sends it open: the visitor's.
+  await page.click('.filters summary')
+  await rewrite(page, '/records/1', sendOpen)
+  await follow(page, '#to-1')
+  expect(await isOpen()).toBe(false)
+  // Opened by the visitor, and the server sends it closed (it was open before): the server's.
+  await page.click('.filters summary')
+  await follow(page, '#to-2')
+  expect(await isOpen()).toBe(false)
+  await page.close()
+})
+
+test('a dialog the server sends open is left as the visitor has it; one the visitor opened is closed', async () => {
+  const page = await open('/records/1')
+  const isOpen = (): Promise<boolean | undefined> =>
+    page.evaluate(() => document.querySelector<HTMLDialogElement>('.notice')?.open)
+  await page.evaluate(() => {
+    document
+      .querySelector('.notice')
+      ?.addEventListener('close', () =>
+        Reflect.set(window, 'closes', (Reflect.get(window, 'closes') ?? 0) + 1),
+      )
+  })
+  const closes = (): Promise<unknown> => page.evaluate(() => Reflect.get(window, 'closes') ?? 0)
+  // Untouched, and sent open again: it stays open, and is not closed and opened again on the way.
+  await follow(page, '#to-2')
+  await page.waitForTimeout(100)
+  expect([await isOpen(), await closes()]).toEqual([true, 0])
+  // Dismissed: it stays dismissed while the server sends the same.
+  await page.click('.notice button')
+  await follow(page, '#to-3')
+  expect([await isOpen(), await closes()]).toEqual([false, 1])
+  // The server stops sending it open, then sends it open again: the second is news.
+  await rewrite(page, '/records/1', (html) => html.replace('class="notice" open', 'class="notice"'))
+  await follow(page, '#to-1')
+  expect(await isOpen()).toBe(false)
+  await follow(page, '#to-2')
+  expect(await isOpen()).toBe(true)
+  // A dialog the visitor opened is an overlay of the page being left: navigation closes it, as before.
+  await rewrite(page, '/records/3', (html) => html.replace('class="notice" open', 'class="notice"'))
+  await follow(page, '#to-3')
+  expect(await isOpen()).toBe(false)
+  await page.evaluate(() => document.querySelector<HTMLDialogElement>('.notice')?.show())
+  await rewrite(page, '/records/1', (html) => html.replace('class="notice" open', 'class="notice"'))
+  await follow(page, '#to-1')
+  expect(await isOpen()).toBe(false)
+  await page.close()
+})

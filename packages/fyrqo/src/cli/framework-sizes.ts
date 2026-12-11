@@ -35,8 +35,9 @@ export const BUDGETS = {
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
   // the `+loading` page waits for the guards (finding 47, +15 B), and a field shows the record the server sent
-  // instead of the one typed into before (finding 48, +276 B).
-  router: 4.61 * 1024,
+  // instead of the one typed into before (finding 48, +276 B), and an opened `<details>` stays open
+  // (finding 53, +59 B).
+  router: 4.67 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

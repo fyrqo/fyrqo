@@ -10,7 +10,7 @@
  * a network failure), it falls back to a normal page load.
  */
 import { NAV_PREFETCH_TTL, NAV_SHOW_AFTER } from '#config/defaults'
-import { mergeHead, morph, remember } from './morph.ts'
+import { mergeHead, morph, remember, served } from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -233,9 +233,11 @@ function swap(next: Document): void {
     t.nextElementSibling?.remove() // its `<fyrqo-swap>`
     t.remove()
   }
-  // Overlays belong to the page being left.
-  for (const el of document.querySelectorAll(':popover-open')) (el as HTMLElement).hidePopover()
-  for (const el of document.querySelectorAll('dialog[open]')) (el as HTMLDialogElement).close()
+  // Overlays belong to the page being left. A dialog the server sent open is not one: it is part of the page,
+  // and the morph decides whether it stays open.
+  for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) el.hidePopover()
+  for (const el of document.querySelectorAll<HTMLDialogElement>('dialog[open]'))
+    if (!served.get(el)) el.close()
   mergeHead(next)
   // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
   for (const a of ['lang', 'dir']) {
@@ -555,7 +557,7 @@ if (config.prefetch !== 'none' && !saveData) {
   }
 }
 
-// What the server sent for this page's forms, before the visitor changes anything.
+// What the server sent for this page's forms, disclosures and dialogs, before the visitor changes anything.
 remember()
 history.scrollRestoration = 'manual'
 history.replaceState({ ...(history.state as object), fyrqo: 1 }, '')

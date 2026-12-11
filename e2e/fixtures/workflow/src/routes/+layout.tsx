@@ -15,8 +15,18 @@ export default function Layout(props: LayoutProps) {
           <option>metric</option>
           <option>imperial</option>
         </select>
+        <details class="filters">
+          <summary>Filters</summary>
+          <p>Only open invoices</p>
+        </details>
       </header>
       <main>{props.children}</main>
+      {/* Sent open on every page, in the flow of the page so it covers nothing. */}
+      <dialog class="notice" open style="position: static">
+        <form method="dialog">
+          <button type="submit">Got it</button>
+        </form>
+      </dialog>
     </>
   )
 }

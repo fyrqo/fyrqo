@@ -6,9 +6,9 @@
  * export and props; an island whose inputs did not change is never re-rendered.
  * Elements marked `data-persist` are always kept, and their children are left alone.
  *
- * What the visitor typed or chose in a field is theirs for as long as the server sends the same thing for it.
- * Once the server sends something else (another default, a form that goes to another record), the field shows
- * what the server sent.
+ * What the visitor typed or chose in a field, and a `<details>` or `<dialog>` they opened or closed, is theirs
+ * for as long as the server sends the same thing for it. Once the server sends something else (another default,
+ * a form that goes to another record, `open` where there was none), the element shows what the server sent.
  */
 
 const ISLAND = 'FYRQO-ISLAND'
@@ -17,18 +17,25 @@ const ISLAND_ATTRS = ['data-c', 'data-e', 'data-p', 'data-s']
 const isElement = (n: Node): n is Element => n.nodeType === 1
 
 /** Elements the morph must know the server's last word about: the live element cannot say (see `served`). */
-const TRACKED = 'form'
+const TRACKED = 'details,dialog,form'
 
 /**
- * What the server last sent for a `<form>`: where it goes, and the hidden fields it carries. The element itself
- * cannot say where it went: a form without an `action` goes to whatever page is current.
+ * What the server last sent for a `<details>` or `<dialog>` (`open` or nothing) and for a `<form>` (where it
+ * goes, and the hidden fields it carries). The element itself cannot say: its `open` is the visitor's by now,
+ * and a form without an `action` goes to whatever page is current.
  * @internal
  */
 export const served = new WeakMap<Element, string>()
 
 const said = (el: Element): string =>
-  new URL(el.getAttribute('action') ?? '', location.href).href +
-  [...el.querySelectorAll<HTMLInputElement>('[type=hidden]')].map((h) => `\n${h.name}=${h.value}`)
+  el.tagName === 'FORM'
+    ? new URL(el.getAttribute('action') ?? '', location.href).href +
+      [...el.querySelectorAll<HTMLInputElement>('[type=hidden]')].map(
+        (h) => `\n${h.name}=${h.value}`,
+      )
+    : el.hasAttribute('open')
+      ? 'open'
+      : ''
 
 /**
  * Notes what the server sent for the elements new to the page, while they still are as it sent them.
@@ -82,10 +89,12 @@ function adopt(node: Node): Node {
   return copy
 }
 
-function syncAttributes(a: Element, b: Element): void {
-  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name)
+/** Makes `a`'s attributes those of `b`, apart from the one named `skip`. */
+function syncAttributes(a: Element, b: Element, skip = ''): void {
+  for (const { name } of [...a.attributes])
+    if (name !== skip && !b.hasAttribute(name)) a.removeAttribute(name)
   for (const { name, value } of b.attributes)
-    if (a.getAttribute(name) !== value) a.setAttribute(name, value)
+    if (name !== skip && a.getAttribute(name) !== value) a.setAttribute(name, value)
 }
 
 function update(a: Node, b: Node): Node {
@@ -96,15 +105,19 @@ function update(a: Node, b: Node): Node {
   // Same island, same inputs: leave the live component alone. Same for `data-persist`.
   if (a.tagName === ISLAND || a.hasAttribute('data-persist')) return a
   const outer = another
+  let skip = ''
   if (a.matches(TRACKED)) {
     const now = said(b)
-    another = (served.get(a) ?? said(a)) !== now
+    const same = (served.get(a) ?? said(a)) === now
     served.set(a, now)
+    if (a.tagName === 'FORM') another = !same
+    // `open` is the visitor's while the server sends what it sent before, and the server's once it changes.
+    else if (same) skip = 'open'
   }
   // Form fields: the attributes (and a textarea's text) are the default. What the visitor typed or chose stays
   // unless the server changed the default, or the form: the value on screen would be sent for another record.
   const reset = another || field(a) !== field(b)
-  syncAttributes(a, b)
+  syncAttributes(a, b, skip)
   morphChildren(a, b)
   another = outer
   if (reset) {
