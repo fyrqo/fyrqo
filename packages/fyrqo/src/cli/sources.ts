@@ -63,7 +63,7 @@ export function compilerOptions(file: string, chain = new Set<string>()): Record
   return { ...merged, ...json.compilerOptions }
 }
 
-function walk(dir: string, found: string[]): void {
+function walk(dir: string, found: string[], skip?: string): void {
   let entries: import('node:fs').Dirent[]
   try {
     entries = readdirSync(dir, { withFileTypes: true })
@@ -73,23 +73,27 @@ function walk(dir: string, found: string[]): void {
   for (const e of entries) {
     if (e.name === 'node_modules' || e.name.startsWith('.')) continue
     const path = join(dir, e.name)
-    if (e.isDirectory()) walk(path, found)
+    // Fyrqo's own files (`workDir`), whatever the folder is called: a build writes JavaScript there.
+    if (path === skip) continue
+    if (e.isDirectory()) walk(path, found, skip)
     else if ((JS_EXTENSIONS as readonly string[]).some((x) => e.name.endsWith(x))) found.push(path)
   }
 }
 
 /**
  * Fyrqo apps are TypeScript (and Rust): plain JavaScript sources are refused and the tsconfig
- * must be strict. Returns the problems, one per line; empty when everything is fine.
+ * must be strict. Returns the problems, one per line; empty when everything is fine. `workDir`
+ * (resolved) is not the app's sources, also when it is a folder of `srcDir`.
  */
 export function checkSources(
   root: string,
   srcDir: string,
   options: TypeScriptOptions = {},
+  workDir?: string,
 ): string[] {
   const problems: string[] = []
   const js: string[] = []
-  walk(srcDir, js)
+  walk(srcDir, js, workDir)
   for (const f of js)
     problems.push(
       `${relative(root, f)}: plain JavaScript is not supported; rename it to .ts or .tsx`,
@@ -110,7 +114,13 @@ export function checkSources(
   return problems
 }
 
-export function assertSources(root: string, srcDir: string, options: TypeScriptOptions = {}): void {
-  const problems = checkSources(root, srcDir, options)
+/** Throws with every problem `checkSources` finds. */
+export function assertSources(
+  root: string,
+  srcDir: string,
+  options: TypeScriptOptions = {},
+  workDir?: string,
+): void {
+  const problems = checkSources(root, srcDir, options, workDir)
   if (problems.length) throw new Error(`[fyrqo] TypeScript only:\n  ${problems.join('\n  ')}`)
 }

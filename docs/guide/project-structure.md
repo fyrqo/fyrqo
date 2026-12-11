@@ -89,7 +89,7 @@ Two files of your own name the folder too, so change them with it:
 - `tsconfig.json`: the `include` entry for the generated declarations (`.fyrqo/types`).
 - `.gitignore`.
 
-It can't be inside `outDir`, which every build empties. An app with a Rust crate also tells Cargo where the folder is: see [Typed routes in Rust](/docs/rust-backend#typed-routes-in-rust).
+It can't be inside `outDir`, which every build empties. It can be inside `srcDir` (`src/generated`, say), under any name: its files are Fyrqo's own, so the check that refuses plain JavaScript in the app skips the folder, and `fyrqo dev` doesn't rebuild when a build writes to it. An app with a Rust crate also tells Cargo where the folder is: see [Typed routes in Rust](/docs/rust-backend#typed-routes-in-rust).
 
 ## Build output
 

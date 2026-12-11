@@ -3,7 +3,7 @@
  * fixing the file brings everything back.
  */
 import { afterAll, expect, test } from 'bun:test'
-import { cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -60,4 +60,46 @@ test('favicon and static files keep loading through a build error', async () => 
   writeFileSync(file, good)
   await until(async () => (await page()).status === 200)
   expect(await icon()).toEqual([200, 'image/svg+xml'])
+})
+
+test("a work folder inside the sources: an edit rebuilds once, and the build's own files never do", async () => {
+  // `workDir` under `srcDir` with an ordinary name: each build writes JavaScript into a watched folder.
+  const inSrc = mkdtempSync(join(tmpdir(), 'fyrqo-dev-'))
+  cpSync(join(root, 'packages', 'create-fyrqo', 'template'), inSrc, { recursive: true })
+  writeFileSync(join(inSrc, 'package.json'), '{"type":"module","private":true}')
+  symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(inSrc, 'node_modules'), 'dir')
+  writeFileSync(
+    join(inSrc, 'fyrqo.config.ts'),
+    "export default { workDir: 'src/generated-work', app: { navigation: 'client' } }",
+  )
+  const at = `http://localhost:${port + 1}`
+  const server = Bun.spawn(
+    ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port + 1)],
+    { cwd: inSrc, stdout: 'ignore', stderr: 'ignore' },
+  )
+  try {
+    const html = async () => (await fetch(`${at}/`, { headers: { accept: 'text/html' } })).text()
+    await until(async () => (await html()).includes('Welcome to Fyrqo'))
+    // The generations built so far: one folder each, the previous one removed after the next.
+    const generation = (): number =>
+      Math.max(
+        ...readdirSync(join(inSrc, 'src', 'generated-work', 'dev', String(server.pid))).map(
+          (name) => Number(name) || 0,
+        ),
+      )
+    // The first build wrote into `src/`: a watcher that took it for an edit would build again, for ever.
+    await Bun.sleep(1500)
+    expect(generation()).toBe(1)
+
+    // The second build finds the first one's JavaScript in `src/`, and is not stopped by it.
+    const file = join(inSrc, 'src', 'routes', '+page.tsx')
+    writeFileSync(file, (await Bun.file(file).text()).replace('Welcome to Fyrqo', 'Edited once'))
+    await until(async () => (await html()).includes('Edited once'))
+    await Bun.sleep(1500)
+    expect(generation()).toBe(2)
+    expect((await fetch(`${at}/`, { headers: { accept: 'text/html' } })).status).toBe(200)
+  } finally {
+    server.kill()
+    rmSync(inSrc, { recursive: true, force: true })
+  }
 })

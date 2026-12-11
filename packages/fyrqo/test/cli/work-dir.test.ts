@@ -1,9 +1,11 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { build } from '../../src/cli/build.ts'
 import { loadConfig } from '../../src/cli/config.ts'
+import { isAppChange } from '../../src/cli/dev.ts'
 import { cargoEnv, workerSizeWarning } from '../../src/cli/rust.ts'
-import { buildApp, island, PAGE, projects } from './fixtures/app.ts'
+import { buildApp, buildError, island, PAGE, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
@@ -84,6 +86,48 @@ describe('workDir: the folder Fyrqo writes its generated files and caches to', (
     expect(islands.some((f) => /^Cart-.+\.js$/.test(f))).toBe(true)
     expect(existsSync(join(result.clientDir, '_fyrqo', 'src', '.gen'))).toBe(false)
   }, 60_000)
+
+  test('a work folder inside the sources, under any name, is not read as sources by the next build', async () => {
+    // What `fyrqo dev` does: each generation is built into `<workDir>/dev/<pid>/<n>`.
+    const root = app(
+      "export default { workDir: 'src/generated-work', app: { navigation: 'client' } }",
+    )
+    const config = await loadConfig(root, 'dev')
+    const session = join(config.workDir, 'dev', '1')
+    for (const generation of ['1', '2']) {
+      const result = await build(config, { dev: true, outDir: join(session, generation), env: {} })
+      expect(existsSync(result.serverEntry)).toBe(true)
+    }
+    // A production build after them finds the same generated files, and passes too.
+    await buildApp(root)
+    // Plain JavaScript beside the work folder is still refused, and so is a folder that only shares its name.
+    const other = create({
+      'fyrqo.config.ts': "export default { workDir: 'src/generated-work' }",
+      'src/routes/+page.tsx': PAGE,
+      'src/components/Cart.tsx': island(),
+      'src/lib/generated-work/old.js': '',
+      'src/generated-work-2/old.js': '',
+    })
+    const message = await buildError(other)
+    expect(message).toContain('src/lib/generated-work/old.js: plain JavaScript is not supported')
+    expect(message).toContain('src/generated-work-2/old.js: plain JavaScript is not supported')
+  }, 120_000)
+
+  test("the dev watcher takes a change in the work folder for Fyrqo's own, not the app's", () => {
+    const src = join('/app', 'src')
+    const work = join(src, 'generated-work')
+    // As `fs.watch` names files: relative to the watched folder.
+    expect(isAppChange(work, src, join('routes', '+page.tsx'))).toBe(true)
+    expect(
+      isAppChange(work, src, join('generated-work', 'dev', '7', '1', 'server', 'app.js')),
+    ).toBe(false)
+    expect(isAppChange(work, src, 'generated-work')).toBe(false)
+    // A folder that only starts with the same name is the app's, and so is an unnamed change.
+    expect(isAppChange(work, src, join('generated-work-2', 'a.ts'))).toBe(true)
+    expect(isAppChange(work, src, null)).toBe(true)
+    // The default work folder is beside the sources: nothing under them is in it.
+    expect(isAppChange(join('/app', '.fyrqo'), src, join('lib', 'a.ts'))).toBe(true)
+  })
 })
 
 test('a Rust Worker over the size limit gets a warning; `maxGzip` on the adapter moves the limit', () => {
