@@ -434,3 +434,54 @@ test('refusing a step of two entries, one of them an in-page anchor, walks back 
   expect(page.url()).toBe(`${origin}/records/1#received`)
   await page.close()
 })
+
+/** Scrolls the page to `top` and gives the browser the time to call the scroll finished. */
+async function read(page: Page, top: number): Promise<void> {
+  await page.evaluate((y) => scrollTo({ top: y, behavior: 'instant' }), top)
+  await page.waitForTimeout(300)
+}
+const scrolled = (page: Page): Promise<number> => page.evaluate(() => Math.round(scrollY))
+/** Follows a link without bringing it into view first (a click on it would scroll the page). */
+async function followInPlace(page: Page, selector: string): Promise<void> {
+  const done = settled(page)
+  await page.evaluate((s) => document.querySelector<HTMLAnchorElement>(s)?.click(), selector)
+  expect(await done).toBe('end')
+}
+
+test('back and forward both return to where the visitor was reading', async () => {
+  const page = await open('/records/1')
+  await mark(page)
+  await read(page, 660)
+  await followInPlace(page, '#to-2')
+  expect(await scrolled(page)).toBe(0)
+  await read(page, 1470)
+  expect(await traverse(page, 'back')).toBe('end')
+  expect([await where(page), await scrolled(page)]).toEqual(['/records/1 Record 1', 660])
+  expect(await traverse(page, 'forward')).toBe('end')
+  expect([await where(page), await scrolled(page)]).toEqual(['/records/2 Record 2', 1470])
+  // And again, from other positions: an entry keeps the last one it was left at.
+  await read(page, 900)
+  expect(await traverse(page, 'back')).toBe('end')
+  expect(await scrolled(page)).toBe(660)
+  await read(page, 120)
+  expect(await traverse(page, 'forward')).toBe('end')
+  expect(await scrolled(page)).toBe(900)
+  expect(await traverse(page, 'back')).toBe('end')
+  expect(await scrolled(page)).toBe(120)
+  expect(await marked(page)).toBe(true)
+  await page.close()
+})
+
+test('a page loaded again opens where it was left', async () => {
+  const page = await open('/records/1')
+  await followInPlace(page, '#to-2')
+  await read(page, 1470)
+  await page.reload()
+  await page.waitForFunction(() => history.state?.fyrqo === 1)
+  await page.waitForTimeout(100)
+  expect([await where(page), await scrolled(page)]).toEqual(['/records/2 Record 2', 1470])
+  // Back is a step within the same history: record 1, at its own position (the top).
+  expect(await traverse(page, 'back')).toBe('end')
+  expect([await where(page), await scrolled(page)]).toEqual(['/records/1 Record 1', 0])
+  await page.close()
+})

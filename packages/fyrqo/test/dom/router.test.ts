@@ -305,6 +305,33 @@ describe('client router', () => {
     await navigate('/a')
   })
 
+  test('the entry on screen keeps the reading position, except while a navigation runs', async () => {
+    const position = (): unknown => history.state.fyrqoScroll
+    const scrollBy = async (top: number): Promise<void> => {
+      Object.defineProperty(window, 'scrollY', { value: top, configurable: true })
+      // The browser's word that scrolling has ended, or (without it) a scroll and a moment of rest.
+      dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
+      await Bun.sleep(130)
+    }
+    await scrollBy(660)
+    expect(position()).toEqual([0, 660])
+    // Back or Forward is under way (a guard is being asked): the current entry is the next page's already.
+    let answer = (_v: boolean): void => {}
+    const off = beforeNavigate(() => new Promise<boolean>((r) => (answer = r)))
+    const cancelled = new Promise((r) =>
+      document.addEventListener('fyrqo:navigate-cancel', r, { once: true }),
+    )
+    void navigate('/b')
+    await scrollBy(1470)
+    expect(position()).toEqual([0, 660])
+    answer(false)
+    await cancelled
+    off()
+    dispatchEvent(new Event('pagehide'))
+    expect(position()).toEqual([0, 1470])
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
+  })
+
   test('refresh() re-fetches the current page in place; errors render the error page', async () => {
     pages['/a'] = { html: doc_('Page A', '<h1>A, updated</h1>') }
     await refresh()

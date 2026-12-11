@@ -534,6 +534,27 @@ document.addEventListener(
   true,
 )
 
+// The entry on screen keeps its reading position up to date: Back and Forward leave a page without a word,
+// and the entry current by then is the next page's. Not while a navigation runs: after Back or Forward the
+// current entry is already the next page's, with the page being left still on screen.
+const noteScroll = (): void => {
+  if (!controller) saveScroll()
+}
+if ('onscrollend' in window) addEventListener('scrollend', noteScroll)
+else {
+  // Without `scrollend` (Safari before 26.2): once the scrolling has rested for a moment.
+  let rest: ReturnType<typeof setTimeout> | undefined
+  addEventListener(
+    'scroll',
+    () => {
+      clearTimeout(rest)
+      rest = setTimeout(noteScroll, 100)
+    },
+    { passive: true },
+  )
+}
+addEventListener('pagehide', noteScroll)
+
 // Restored from the back/forward cache: nothing is loading any more.
 addEventListener('pageshow', (e) => {
   if ((e as PageTransitionEvent).persisted && shared.state.value !== 'idle') finish()
@@ -585,3 +606,6 @@ if (config.prefetch !== 'none' && !saveData) {
 remember()
 history.scrollRestoration = 'manual'
 history.replaceState({ ...entry(), fyrqo: 1, fyrqoIndex: at }, '')
+// Loaded again (a reload, or Back from another site): the entry says where the visitor was, and the browser
+// does not restore it, having been told not to.
+scroll(current, entry().fyrqoScroll, true)

@@ -95,6 +95,8 @@ export default function RecordPage(props: PageProps<Data> & { form?: { received:
         <button type="submit">Save</button>
       </form>
       {props.form ? <pre id="received">{JSON.stringify(props.form.received)}</pre> : null}
+      {/* Something to read: the page is several screens long. */}
+      <div style="block-size: 3000px" />
     </>
   )
 }
