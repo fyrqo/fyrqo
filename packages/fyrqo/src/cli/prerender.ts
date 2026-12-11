@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { renderNative } from '#adapters/utils'
 import { prefixRootPage, type StaticPage, sitemap, staticPages } from '#i18n/static'
 import { buildPath, fileFor, type RouteDef } from '#router'
 import type { I18nOptions } from '#spec'
@@ -15,22 +16,22 @@ export function pageFiles(i18n: I18nOptions | undefined, path: string): StaticPa
   return i18n ? staticPages(i18n, path) : [{ url: path, file: fileFor(path) }]
 }
 
+/** A page to prerender: its URL path, and the route it comes from. */
+export interface PrerenderPage {
+  path: string
+  route: string
+}
+
 /**
- * Renders pages that `export const prerender = true` to HTML files in `clientDir`, next to the
- * other static files: `/about` → `about.html`. Hosts serve them without running the server;
- * the server still renders them if a host doesn't. Pages with `revalidate` are left to ISR.
- * Returns the URL paths written.
+ * The pages of the routes that `export const prerender = true`: a static pattern as it is, a
+ * dynamic one once per `entries()` item. Both runtimes prerender this list. Pages with an
+ * `action` or `revalidate` are left to the server.
  */
-export async function prerenderPages(
-  serverEntry: string,
-  clientDir: string,
+export async function prerenderList(
+  routes: readonly RouteDef[],
   log: (message: string) => void,
-): Promise<string[]> {
-  const { handler, routes, options } = (await import(
-    `${serverEntry}?t=${Date.now()}`
-  )) as ServerEntry
-  const i18n = options?.i18n
-  const paths: string[] = []
+): Promise<PrerenderPage[]> {
+  const pages: PrerenderPage[] = []
   for (const route of routes) {
     const page = route.page
     if (!page?.prerender) continue
@@ -44,15 +45,55 @@ export async function prerenderPages(
       log(`prerender: ${route.pattern} has \`revalidate\`, so it's regenerated at runtime instead`)
       continue
     }
-    if (!route.pattern.includes('[')) paths.push(route.pattern)
+    if (!route.pattern.includes('[')) pages.push({ path: route.pattern, route: route.pattern })
     else if (page.entries)
-      for (const p of await page.entries()) paths.push(buildPath(route.pattern, p))
+      for (const p of await page.entries())
+        pages.push({ path: buildPath(route.pattern, p), route: route.pattern })
     else log(`prerender: skipped ${route.pattern}: a dynamic page needs \`entries()\``)
   }
-  const written: string[] = []
-  for (const path of paths) {
-    // Translated: once per locale.
-    for (const page of pageFiles(i18n, path)) {
+  return pages
+}
+
+/** The Rust build's binary: it renders the pages instead of the TS handler. */
+export interface NativeRenderer {
+  binary: string
+  /** The build's `outDir` (`FYRQO_DIST`). */
+  outDir: string
+}
+
+/**
+ * Renders pages that `export const prerender = true` to HTML files in `clientDir`, next to the
+ * other static files: `/about` → `about.html`. Hosts serve them without running the server;
+ * the server still renders them if a host doesn't. Pages with `revalidate` are left to ISR.
+ * `native`: the Rust build renders the same pages with its binary. Returns the URL paths written.
+ */
+export async function prerenderPages(
+  serverEntry: string,
+  clientDir: string,
+  log: (message: string) => void,
+  native?: NativeRenderer,
+): Promise<string[]> {
+  const { handler, routes, options } = (await import(
+    `${serverEntry}?t=${Date.now()}`
+  )) as ServerEntry
+  const i18n = options?.i18n
+  const paths = (await prerenderList(routes, log)).map((p) => p.path)
+  // Translated: once per locale.
+  const files = paths.flatMap((path) => pageFiles(i18n, path))
+  if (native)
+    await renderNative(
+      native.binary,
+      native.outDir,
+      clientDir,
+      files.map((f) => ({
+        path: f.url,
+        file: f.file,
+        page: true,
+        ...(f.headers ? { headers: f.headers } : {}),
+      })),
+    )
+  else
+    for (const page of files) {
       const url = page.url.startsWith('http') ? page.url : `http://localhost${page.url}`
       const res = await handler(
         new Request(url, {
@@ -63,14 +104,14 @@ export async function prerenderPages(
       const file = join(clientDir, page.file)
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, await res.text())
-      if (page.url.startsWith('/') && page.file === fileFor(page.url.split('?')[0] as string))
-        written.push(page.url)
     }
-  }
+  const written = files
+    .filter((p) => p.url.startsWith('/') && p.file === fileFor(p.url.split('?')[0] as string))
+    .map((p) => p.url)
   const n = paths.length
   if (n > 0)
     log(
-      `prerendered ${n} page${n === 1 ? '' : 's'}${i18n ? ` in ${i18n.locales.length} locales` : ''}`,
+      `prerendered ${n} page${n === 1 ? '' : 's'}${i18n ? ` in ${i18n.locales.length} locales` : ''}${native ? ' (Rust)' : ''}`,
     )
   return written
 }

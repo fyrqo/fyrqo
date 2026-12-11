@@ -1,6 +1,11 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
-import { type HeadersContext, writeHeaders } from '#adapters/utils'
+import {
+  type HeadersContext,
+  type NativeRenderJob,
+  renderNative,
+  writeHeaders,
+} from '#adapters/utils'
 import { prefixRootPage, sitemap, staticPages } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor } from '#router'
@@ -25,29 +30,7 @@ interface ContextLike extends HeadersContext {
   log: (message: string) => void
 }
 
-interface Job {
-  /** Root-relative, or absolute (`i18n` with `domain` routing: the locale's host). */
-  path: string
-  file: string
-  page: boolean
-  anyStatus?: boolean
-  /** Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`). */
-  headers?: Record<string, string>
-}
-
-/** Renders jobs with the Rust binary (`app render <dir>`, jobs as JSON on stdin). */
-async function renderRust(binary: string, outDir: string, out: string, jobs: Job[]): Promise<void> {
-  const proc = Bun.spawn([binary, 'render', out], {
-    env: { ...process.env, FYRQO_DIST: outDir },
-    stdin: new Blob([
-      JSON.stringify(jobs.map(({ anyStatus, ...j }) => ({ ...j, any_status: !!anyStatus }))),
-    ]),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
-  if (code !== 0) throw new Error(`Rust render failed (exit ${code}):\n${err}`)
-}
+type Job = NativeRenderJob
 
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>
@@ -110,7 +93,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
           : [{ path: j.path, file: fileFor(j.path, j.isPage), page: j.isPage }],
       )
       all.push({ path: '/__fyrqo_404__', file: '404.html', page: true, anyStatus: true })
-      if (ctx.rust) await renderRust(ctx.rust.binary, ctx.outDir, out, all)
+      if (ctx.rust) await renderNative(ctx.rust.binary, ctx.outDir, out, all)
       else
         for (const job of all) {
           const res = await handler(

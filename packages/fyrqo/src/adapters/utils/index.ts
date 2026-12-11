@@ -188,3 +188,35 @@ export function staticPathRules(
   walk(dir, '')
   return [...new Set(rules)].slice(0, limit)
 }
+
+/** A page or file for a native render: the URL, and the file it is written to (under `out`). */
+export interface NativeRenderJob {
+  /** Root-relative, or absolute (`i18n` with `domain` routing: the locale's host). */
+  path: string
+  file: string
+  page: boolean
+  /** Any status is fine (the 404 page). */
+  anyStatus?: boolean
+  /** Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`). */
+  headers?: Record<string, string>
+}
+
+/** Renders jobs with the app's native binary (`app render <dir>`, the jobs as JSON on stdin). */
+export async function renderNative(
+  binary: string,
+  outDir: string,
+  out: string,
+  jobs: readonly NativeRenderJob[],
+): Promise<void> {
+  const proc = Bun.spawn([binary, 'render', out], {
+    env: { ...process.env, FYRQO_DIST: outDir },
+    // Bytes, not a `Blob`: a DOM shim in the same process (tests) may have replaced `Blob`.
+    stdin: new TextEncoder().encode(
+      JSON.stringify(jobs.map(({ anyStatus, ...j }) => ({ ...j, any_status: !!anyStatus }))),
+    ),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
+  if (code !== 0) throw new Error(`Rust render failed (exit ${code}):\n${err}`)
+}
