@@ -517,7 +517,9 @@ const StaticOptions = s
     immutablePrefix: s
       .string()
       .optional()
-      .describe('URL prefix of hashed, never-changing assets. Default `/_fyrqo/`.'),
+      .describe(
+        "URL prefix of hashed, never-changing assets. Default `/_fyrqo/`; the build writes the app's `assetsPrefix` here when it is another.",
+      ),
     immutableCacheControl: s
       .string()
       .optional()

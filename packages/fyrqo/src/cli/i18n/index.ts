@@ -376,8 +376,8 @@ export function importClosure(entry: string, root: string): string[] {
 }
 
 /**
- * One catalog chunk per island and locale: the translations of the messages its code uses.
- * Islands without text in a locale (or rendered in the source) get none.
+ * One catalog chunk per island and locale: the translations of the messages its code uses, served under `prefix`
+ * (the `i18n/` folder of `assetsPrefix`). Islands without text in a locale (or rendered in the source) get none.
  */
 export function writeIslandChunks(
   clientDir: string,
@@ -386,6 +386,7 @@ export function writeIslandChunks(
   used: Map<string, Set<string>>,
   ids: Map<string, number>,
   catalogs: Record<string, (Entry | null)[]>,
+  prefix: string = I18N_CHUNK_PREFIX,
 ): Record<string, Record<string, string>> {
   const out: Record<string, Record<string, string>> = {}
   for (const [id, file] of islands) {
@@ -402,7 +403,7 @@ export function writeIslandChunks(
       const body = entries.map(([n, v]) => `${n}:${JSON.stringify(v)}`).join(',')
       const code = `const c=globalThis.__fyrqo_i18n??={};Object.assign(c[${JSON.stringify(locale)}]??={},{${body}});export{}\n`
       const hash = Bun.hash(code).toString(36).slice(0, 8)
-      const url = `${I18N_CHUNK_PREFIX}${locale}/${name}-${hash}.js`
+      const url = `${prefix}${locale}/${name}-${hash}.js`
       const path = join(clientDir, url)
       mkdirSync(dirname(path), { recursive: true })
       writeFileSync(path, code)

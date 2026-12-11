@@ -162,7 +162,9 @@ export const serverSpec: Spec = {
       type: 'object',
       doc: "Static files (the build's client folder).",
       keys: {
-        immutablePrefix: str('URL prefix of hashed assets.', d.ASSETS_PREFIX),
+        immutablePrefix: str(
+          'URL prefix of the files cached for good (`immutableCacheControl`). Default: `assetsPrefix`.',
+        ),
         immutableCacheControl: str('`cache-control` for hashed assets.', d.CACHE_IMMUTABLE),
         cacheControl: str('`cache-control` for other files.', d.CACHE_REVALIDATE),
         htmlExtension: bool('Serve `/about` from `about.html`.', true),
@@ -1065,6 +1067,10 @@ export const configSpec: Spec = {
       d.OUT_DIR,
     ),
     publicDir: str('Files copied to the output as-is.', d.PUBLIC_DIR),
+    assetsPrefix: str(
+      'URL prefix of the files the build writes (island code, CSS, fonts, images, catalog chunks), and their folder in the client output. Starts and ends with `/`.',
+      d.ASSETS_PREFIX,
+    ),
     inlineCssLimit: num(
       'CSS at or under this many bytes is inlined into `<head>`.',
       d.INLINE_CSS_LIMIT,

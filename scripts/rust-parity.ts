@@ -5,6 +5,8 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { CACHE_IMMUTABLE } from '../packages/fyrqo/src/config/defaults.ts'
+import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
 const skipBuild = process.argv.includes('--no-build')
@@ -251,8 +253,40 @@ for (const c of cases) {
 
 console.error = logError
 
+await buildFiles()
 if (basic) await basicOnly()
 if (translated) await i18nOnly()
+
+/**
+ * The build's files: the Rust server serves every URL the manifest names, cached for good, wherever the app's
+ * `assetsPrefix` put them (examples/i18n keeps them under `/assets/`, the others under the default).
+ */
+async function buildFiles(): Promise<void> {
+  const manifest: ClientManifest = JSON.parse(
+    readFileSync(join(dist, 'server', 'manifest.json'), 'utf8'),
+  )
+  const urls = [
+    ...Object.values(manifest.islands),
+    ...(manifest.css && 'href' in manifest.css ? [manifest.css.href] : []),
+    ...(manifest.router ? [manifest.router] : []),
+    ...(manifest.loading ? [manifest.loading] : []),
+    ...Object.values(manifest.i18n ?? {}).flatMap((byLocale) => Object.values(byLocale)),
+  ]
+  const cached = config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE
+  const problems: string[] = []
+  for (const url of urls) {
+    if (!url.startsWith(config.assetsPrefix)) problems.push(`${url}: not under assetsPrefix`)
+    const res = await fetch(`${origin}${url}`)
+    await res.arrayBuffer()
+    const cache = res.headers.get('cache-control')
+    if (res.status !== 200) problems.push(`${url}: status ${res.status}`)
+    else if (cache !== cached) problems.push(`${url}: cache-control ${cache}`)
+  }
+  console.log(
+    `${problems.length ? '✗' : '✓'} ${urls.length} build files under ${config.assetsPrefix}, served by Rust and cached for good${problems.length ? `\n  ${problems.join('\n  ')}` : ''}`,
+  )
+  if (problems.length) failed++
+}
 
 /** The pages the binary prerendered, one file per locale, match the TS render of each. */
 async function i18nOnly(): Promise<void> {

@@ -243,7 +243,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           ctx.clientDir,
           CLOUDFLARE_ROUTE_RULES_MAX - 10,
           ctx.prerendered,
-          ctx.immutable?.prefix,
+          ctx.assetsPrefix,
         )
         if (rust) {
           if (app)

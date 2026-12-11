@@ -143,7 +143,7 @@ export const BUDGET_CLIENT_JS = 30
 export const BUDGET_CSS = 20
 
 // Static assets and caching
-/** URL prefix of hashed build assets. */
+/** URL prefix of the files the build writes: island code, CSS, fonts, images and catalog chunks (`assetsPrefix`). */
 export const ASSETS_PREFIX = '/_fyrqo/'
 export const CACHE_IMMUTABLE = 'public, max-age=31536000, immutable'
 export const CACHE_REVALIDATE = 'public, max-age=0, must-revalidate'
@@ -323,7 +323,7 @@ export const IMAGE_PRIORITY_MIN_WIDTH = 200
 export const IMAGE_LOADER = 'none'
 /** Encoded images not used by a build for this many days are deleted from the cache. */
 export const IMAGE_CACHE_MAX_AGE_DAYS = 30
-/** Where encoded images are served (under `ASSETS_PREFIX`, so they are immutable everywhere). */
+/** Where encoded images are served: the `img/` folder of `assetsPrefix`, so they are immutable everywhere. */
 export const IMAGE_PREFIX = `${ASSETS_PREFIX}img/`
 /** Largest source accepted, in pixels (decompression bombs, and memory on small machines). */
 export const IMAGE_MAX_PIXELS = 40_000_000
@@ -377,7 +377,7 @@ export const I18N_SWITCH = 'swap' as const
 export const I18N_FUZZY_MATCH = 0.6
 /** Width `.po` lines are wrapped at, as gettext's own tools do. */
 export const I18N_PO_WIDTH = 79
-/** Where islands' per-locale catalog chunks are served (hashed, so immutable). */
+/** Where islands' per-locale catalog chunks are served: the `i18n/` folder of `assetsPrefix` (hashed, so immutable). */
 export const I18N_CHUNK_PREFIX = `${ASSETS_PREFIX}i18n/`
 /** Languages written right to left, for runtimes without `Intl.Locale#getTextInfo`. */
 export const I18N_RTL = [
@@ -408,7 +408,11 @@ export const I18N_CRAWLERS = [
   'lighthouse',
   'preview',
 ]
-/** Links to these paths, and to files (a last segment with an extension), keep their URL in every locale. */
+/**
+ * Links to these paths, and to files (a last segment with an extension), keep their URL in every locale. Build
+ * files are files, so they need no entry wherever `assetsPrefix` puts them: `/_fyrqo` is here for the paths
+ * without an extension, the realtime channels and the health check.
+ */
 export const I18N_UNLOCALIZED = ['/api', '/_fyrqo']
 /** Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. */
 export const I18N_REDIRECT_STATUS = 302

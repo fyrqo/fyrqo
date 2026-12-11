@@ -14,6 +14,8 @@ export interface AdapterContext extends HeadersContext {
   srcDir?: string
   /** Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. */
   workDir?: string
+  /** URL prefix of the files the build wrote (`assetsPrefix` in the config). Default `/_fyrqo/`. */
+  assetsPrefix?: string
   /** `images`: the runtime loader and what it may ask for. */
   images?: { loader: string; widths: number[]; quality: number; remote: string[] }
   log: (message: string) => void
@@ -77,7 +79,7 @@ export async function bundle(
 export interface HeadersContext {
   /** The build's rules: `security` (with the CSP hashes) and `headers` from the config. Default: the default security headers. */
   headers?: readonly HeaderRule[]
-  /** Hashed build files: their URL prefix and `Cache-Control` (`server.static` in the config). */
+  /** Files cached for good: their URL prefix (`assetsPrefix`, unless `server.static` names another) and `Cache-Control`. */
   immutable?: { prefix: string; cacheControl: string }
 }
 
