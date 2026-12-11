@@ -48,7 +48,7 @@ insert(el, () => count.value) // only this text node updates
 - `class` also accepts an object: `class={{ active: isActive.value }}`.
 - `value`, `checked`, `innerHTML` and `textContent` are set as DOM properties.
 - `ref={(el) => …}` receives the element.
-- `{...props}` spreads attributes and events.
+- `{...props}` spreads attributes and events. Event handlers are functions (`onClick`); a key like `onclick: "…"` and a name no attribute can have (with a space, a quote, `<>/=`) are left out, so props from data can't add script or break the tag.
 
 Expressions that read reactive state (calls, member access) are wrapped automatically. Writing `{count.value}` keeps the text in sync, and you can also pass a signal directly: `{count}`.
 

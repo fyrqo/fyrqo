@@ -103,7 +103,7 @@ pub fn attr(name: &str, value: &Value) -> String {
 pub fn spread(props: &Value) -> String {
     let mut out = String::new();
     for (key, v) in props.entries() {
-        if key == "children" || key == "ref" || key.starts_with("client:") || is_event(&key) {
+        if key == "children" || key == "ref" || key.starts_with("client:") || not_attribute(&key) {
             continue;
         }
         out.push_str(&attr(if key == "htmlFor" { "for" } else { &key }, &v));
@@ -111,9 +111,13 @@ pub fn spread(props: &Value) -> String {
     out
 }
 
-fn is_event(key: &str) -> bool {
+/// Keys a spread never writes (`NOT_ATTRIBUTE` in TS): events in any case (`onclick: "…"` from
+/// data would be script, dropped as React does), and names with a space, quote, `<>/=` or control.
+fn not_attribute(key: &str) -> bool {
     let b = key.as_bytes();
-    b.len() > 2 && b[0] == b'o' && b[1] == b'n' && b[2].is_ascii_uppercase()
+    b.is_empty()
+        || (b.len() > 2 && b[..2].eq_ignore_ascii_case(b"on"))
+        || key.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '/' | '=') || c.is_control())
 }
 
 /// `<name a="b">` with escaped attribute values.
@@ -193,6 +197,17 @@ mod tests {
         let props =
             Value::object([("htmlFor", "x".into()), ("onClick", 1.into()), ("children", 1.into()), ("id", "i".into())]);
         assert_eq!(spread(&props), " for=\"x\" id=\"i\"");
+        // Props from data: an `onclick` string and names that would end the tag (as ssrSpread).
+        let hostile = Value::object([
+            ("title", "t".into()),
+            ("onclick", "alert(1)".into()),
+            ("OnMouseOver", "x".into()),
+            ("\"><script>", 1.into()),
+            ("a b", 1.into()),
+            ("", 1.into()),
+            ("on", "y".into()),
+        ]);
+        assert_eq!(spread(&hostile), " title=\"t\" on=\"y\"");
         assert_eq!(esc(&Value::array(vec![Value::html("<b>"), "<".into(), Value::Null, 0.into()])), "<b>&lt;0");
     }
 

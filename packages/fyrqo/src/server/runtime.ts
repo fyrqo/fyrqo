@@ -109,11 +109,18 @@ export function ssrAttr(name: string, value: unknown): string {
   return ` ${name}="${escapeHtml(String(v))}"`
 }
 
-/** Renders a props object as attributes, skipping events, refs and children. */
+/**
+ * Keys a spread never writes as attributes: events in any case (`onClick` is a handler, and `onclick: "…"` from data
+ * would be script, so it is dropped as React does), and names HTML has no attribute for (space, quotes, `<>/=`,
+ * controls), which would break out of the tag.
+ */
+const NOT_ATTRIBUTE = /^on.|[\s"'<>/=\p{Cc}]|^$/iu
+
+/** Renders a props object as attributes, skipping events, refs, children and names that aren't attributes. */
 export function ssrSpread(props: Record<string, unknown>): string {
   let out = ''
   for (const key of Object.keys(props)) {
-    if (key === 'children' || key === 'ref' || key.startsWith('client:') || /^on[A-Z]/.test(key))
+    if (key === 'children' || key === 'ref' || key.startsWith('client:') || NOT_ATTRIBUTE.test(key))
       continue
     out += ssrAttr(key === 'htmlFor' ? 'for' : key, props[key])
   }

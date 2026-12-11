@@ -165,6 +165,12 @@ describe('runtime primitives', () => {
     expect(ref as Element | null).toBe(el)
   })
 
+  test('spread sets no handler from a string and skips names no attribute has', () => {
+    const el = document.createElement('div')
+    spread(el, { title: 't', onclick: 'alert(1)', '"><b>': 1, 'a b': 1 })
+    expect(el.outerHTML).toBe('<div title="t"></div>')
+  })
+
   test('render replaces content and disposes', () => {
     const el = document.createElement('div')
     el.innerHTML = '<span>ssr</span>'
