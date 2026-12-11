@@ -9,8 +9,13 @@
 export const SRC_DIR = 'src'
 export const OUT_DIR = 'dist'
 export const PUBLIC_DIR = 'public'
-/** Generated declarations (`routes.d.ts`, `assets.d.ts`, `rust.d.ts`…), relative to the app root. */
-export const TYPES_DIR = '.fyrqo/types'
+/**
+ * Fyrqo's work folder, relative to the app root: generated declarations (`types/`), the generated Rust (`rust/`),
+ * caches and the dev server's files. Git-ignored. The names inside are fixed; the folder moves as a whole.
+ */
+export const WORK_DIR = '.fyrqo'
+/** The variable that tells Fyrqo's Rust macros where the work folder is, when it is not `.fyrqo`. */
+export const ENV_WORK_DIR = 'FYRQO_WORK_DIR'
 
 // Typed routes (`routes` in the config)
 /** Write `.fyrqo/types/routes.d.ts`, and `.fyrqo/rust/routes.rs` when the app has a crate. */
@@ -30,8 +35,6 @@ export const RUST_TARGET_DIR = '~/.cache/fyrqo/cargo-target'
 export const RUST_BINARY = 'app'
 /** Build the Rust runtime with optimizations (`cargo build --release`). */
 export const RUST_RELEASE = true
-/** Directory (under the project root) where the generated Rust crate is written. */
-export const RUST_GEN_DIR = '.fyrqo/rust'
 /** Base image of the Dockerfile adapter-rust writes (glibc, no shell). */
 export const RUST_DOCKER_IMAGE = 'gcr.io/distroless/cc-debian12'
 /** The `worker` crate (workers-rs) the Cloudflare Rust Worker is built with, and its features. */
@@ -316,8 +319,6 @@ export const IMAGE_LOADER = 'none'
 export const IMAGE_CACHE_MAX_AGE_DAYS = 30
 /** Where encoded images are served (under `ASSETS_PREFIX`, so they are immutable everywhere). */
 export const IMAGE_PREFIX = `${ASSETS_PREFIX}img/`
-/** Encoded images, kept across builds (relative to the project root). */
-export const IMAGE_CACHE_DIR = '.fyrqo/cache/images'
 /** Largest source accepted, in pixels (decompression bombs, and memory on small machines). */
 export const IMAGE_MAX_PIXELS = 40_000_000
 

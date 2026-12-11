@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH } from '#config/defaults'
+import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH, WORK_DIR } from '#config/defaults'
 import { missingPackages } from '#config/packages'
 import { fileFor } from '#router'
 import { loadResvg } from './icons.ts'
@@ -366,6 +366,8 @@ export function previewTags(
  */
 export async function generatePreviews(opts: {
   root: string
+  /** Fyrqo's work folder (`workDir`), where drawn images are cached. Default `<root>/.fyrqo`. */
+  workDir?: string
   clientDir: string
   paths: string[]
   options: OgOptions
@@ -374,7 +376,7 @@ export async function generatePreviews(opts: {
   const { root, clientDir, paths, options: o, log } = opts
   const width = o.width ?? OG_WIDTH
   const height = o.height ?? OG_HEIGHT
-  const cacheDir = join(root, '.fyrqo', 'cache', 'og')
+  const cacheDir = join(opts.workDir ?? join(root, WORK_DIR), 'cache', 'og')
   mkdirSync(cacheDir, { recursive: true })
   const logo = o.logo ? dataUrl(resolve(root, o.logo)) : undefined
   const custom = await appTemplate(root, resolve(root, o.template ?? OG_TEMPLATE), cacheDir)

@@ -362,7 +362,7 @@ test('bindings that are not portable are errors that say what to do', () => {
   )
   failsBound(
     `return json(await ctx.platform.env.NOPE.get('a'))`,
-    '`platform.env.NOPE` is not a binding in `.fyrqo/cloudflare/bindings.json`',
+    '`platform.env.NOPE` is not a binding `fyrqo sync` found',
   )
   failsBound(`return json(await ctx.files.get('a'))`, 'Read a file with')
 })

@@ -12,6 +12,8 @@ export interface AdapterContext extends HeadersContext {
   prerendered?: string[]
   /** The app's sources (`src` by default). */
   srcDir?: string
+  /** Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. */
+  workDir?: string
   /** `images`: the runtime loader and what it may ask for. */
   images?: { loader: string; widths: number[]; quality: number; remote: string[] }
   log: (message: string) => void

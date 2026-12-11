@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { ENV_WORK_DIR, WORK_DIR } from '../packages/fyrqo/src/config/defaults.ts'
 import { CLASSES } from './defaults-classes.ts'
 import { generate } from './gen-defaults.ts'
 
@@ -25,7 +26,7 @@ const names = [...defaultsSource.matchAll(/^export const ([A-Z0-9_]+)\b/gm)].fla
 )
 const isOption = (name: string): boolean => new RegExp(`\\bd\\.${name}\\b`).test(schemaSource)
 /** Defaults that should be options and are not yet. Only lower this. */
-const PLANNED = 22
+const PLANNED = 20
 
 test('every default is a config option, set where it is used, or fixed with a reason', () => {
   const unclassified = names.filter((n) => !isOption(n) && CLASSES[n] === undefined)
@@ -62,4 +63,14 @@ test('every default is used: a default nothing reads is a second copy somewhere 
   expect(unused, 'used nowhere: remove it, or use it where the value is written by hand').toEqual(
     [],
   )
+})
+
+test('the Rust macros look for the work folder under the same name and variable', () => {
+  // A proc-macro crate cannot depend on the `fyrqo` crate, where the generated defaults are.
+  const macros = readFileSync(
+    join(import.meta.dir, '..', 'crates', 'fyrqo-macros', 'src', 'routes.rs'),
+    'utf8',
+  )
+  expect(macros).toContain(`const WORK_DIR: &str = ${JSON.stringify(WORK_DIR)};`)
+  expect(macros).toContain(`const ENV_WORK_DIR: &str = ${JSON.stringify(ENV_WORK_DIR)};`)
 })

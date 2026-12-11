@@ -649,7 +649,9 @@ export const configSpec: Spec = {
         },
         release: bool('Optimized build (`cargo build --release`).', d.RUST_RELEASE),
         binary: str('Name of the server binary written to `dist/server`.', d.RUST_BINARY),
-        genDir: str('Where the generated crate is written, relative to the root.', d.RUST_GEN_DIR),
+        genDir: str(
+          'Where the generated crate is written, relative to the root. Default: `rust` in `workDir`.',
+        ),
         fyrqo: {
           type: 'string',
           doc: 'Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo.',
@@ -958,6 +960,10 @@ export const configSpec: Spec = {
       },
     },
     srcDir: str('Source directory.', d.SRC_DIR),
+    workDir: str(
+      "Fyrqo's work folder: generated types (`types/`), generated Rust, caches and the dev server's files. Git-ignored. Change it together with the `include` of your tsconfig.",
+      d.WORK_DIR,
+    ),
     outDir: str(
       'Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir.',
       d.OUT_DIR,

@@ -22,6 +22,7 @@ import {
   REALTIME_MAX_MESSAGE_BYTES,
   REALTIME_TRANSPORTS,
   SRC_DIR,
+  WORK_DIR,
   WORKER_ENTRY,
 } from '#config/defaults'
 import {
@@ -101,10 +102,14 @@ async function channelNames(serverEntry: string): Promise<string[]> {
  * The module `src/worker.ts` is bundled from next to a Rust Worker: the app's `data` options for
  * `platformContext`, then the file's own exports.
  */
-function rustUserModule(root: string, outDir: string, file: string): string {
+/** The app's work folder: what the CLI passes, or the default one of a context made by hand. */
+const workDir = (ctx: { root: string; workDir?: string }): string =>
+  ctx.workDir ?? join(ctx.root, WORK_DIR)
+
+function rustUserModule(workDir: string, outDir: string, file: string): string {
   const runtime = JSON.stringify(Bun.resolveSync('#adapters/cloudflare/runtime', import.meta.dir))
   const optionsFile = join(outDir, 'server', 'options.json')
-  const module = join(root, '.fyrqo', 'cloudflare', 'rust-worker.ts')
+  const module = join(workDir, 'cloudflare', 'rust-worker.ts')
   mkdirSync(dirname(module), { recursive: true })
   writeFileSync(
     module,
@@ -227,7 +232,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         )
         if (rust) {
           if (app)
-            writeRustBindings(ctx.root, app, devVarsFiles(dirname(app.file), app.env), source)
+            writeRustBindings(workDir(ctx), app, devVarsFiles(dirname(app.file), app.env), source)
           await ctx.rust?.worker?.(out)
         } else await bundle(ctx, entry, out, '_worker.js', 'browser', ['cloudflare:*'])
         writeHeaders(out, ctx)
@@ -250,14 +255,14 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         cpSync(ctx.clientDir, assets, { recursive: true })
         if (rust) {
           if (app)
-            writeRustBindings(ctx.root, app, devVarsFiles(dirname(app.file), app.env), source)
+            writeRustBindings(workDir(ctx), app, devVarsFiles(dirname(app.file), app.env), source)
           // The Rust build writes `_worker.js/` (the Pages layout); Workers take it as `worker/`.
           const built = await ctx.rust?.worker?.(out, {
             ...(user
               ? {
                   user: {
                     file: relative(ctx.root, user),
-                    module: rustUserModule(ctx.root, ctx.outDir, user),
+                    module: rustUserModule(workDir(ctx), ctx.outDir, user),
                     ...exports,
                   },
                 }
@@ -318,7 +323,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       const app = readAppConfig(ctx.root, { config: options.config, env: env() })
       if (app)
         writeRustBindings(
-          ctx.root,
+          workDir(ctx),
           app,
           devVarsFiles(dirname(app.file), app.env),
           relative(ctx.root, app.file),

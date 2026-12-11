@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { TYPES_DIR } from '#config/defaults'
 import { routesRs, routeTypes, scanRoutes } from '#router/scan'
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'svg']
@@ -29,27 +28,27 @@ export function writeIfChanged(file: string, text: string): boolean {
 }
 
 /** Writes the app's generated declarations that do not depend on Rust or OpenAPI. */
-export function writeAppTypes(root: string): void {
-  writeIfChanged(join(root, TYPES_DIR, 'assets.d.ts'), ASSETS_DTS)
+export function writeAppTypes(workDir: string): void {
+  writeIfChanged(join(workDir, 'types', 'assets.d.ts'), ASSETS_DTS)
 }
 
 /**
- * `.fyrqo/types/routes.d.ts`: route ids, params, and the modules `PageProps<'/x'>` reads its
+ * `types/routes.d.ts` in the work folder: route ids, params, and the modules `PageProps<'/x'>` reads its
  * types from. Rewritten only when route files or channels are added, removed or renamed. With
- * `rust` (the app has a crate), `.fyrqo/rust/routes.rs` too, for `fyrqo::routes!()`.
+ * `rust` (the app has a crate), `rust/routes.rs` too, for `fyrqo::routes!()`.
  */
 export async function writeRouteTypes(
-  root: string,
+  workDir: string,
   srcDir: string,
   channels: { name: string; file: string }[],
   rust = false,
 ): Promise<{ routes: number; written: boolean }> {
   const routesDir = join(srcDir, 'routes')
-  const outDir = join(root, TYPES_DIR)
+  const outDir = join(workDir, 'types')
   const scan = existsSync(routesDir)
     ? await scanRoutes(routesDir)
     : { routes: [], fallbacks: [], loading: [] }
   const text = routeTypes(scan, { routesDir, outDir, channels })
-  if (rust) writeIfChanged(join(root, '.fyrqo', 'rust', 'routes.rs'), routesRs(scan))
+  if (rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))
   return { routes: scan.routes.length, written: writeIfChanged(join(outDir, 'routes.d.ts'), text) }
 }

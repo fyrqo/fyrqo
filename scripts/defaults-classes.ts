@@ -54,6 +54,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),
   ENV_PORT: fixed('The variable hosts set for the port to listen on.'),
+  ENV_WORK_DIR: fixed(
+    "The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it.",
+  ),
   ENV_HOST: fixed('The variable hosts set for the address to listen on.'),
   JS_EXTENSIONS: fixed('Fyrqo compiles TypeScript only, so that every app is typed.'),
   RUST_WORKER_CRATE: fixed('The version of workers-rs the generated Worker code is written for.'),
@@ -94,8 +97,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
 
   // Should be changeable, and are not yet (RFC 0020, step 2)
-  TYPES_DIR: planned('`workDir` (the `.fyrqo` folder)'),
-  IMAGE_CACHE_DIR: planned('`workDir`'),
   WORKER_ENTRY: planned('`cloudflare({ worker })`'),
   CLOUDFLARE_WORKER_MAX_GZIP: planned('`cloudflare({ maxGzip })` (paid plans allow more)'),
   ISR_KV_PREFIX: planned('`app.isr.cache.prefix`'),

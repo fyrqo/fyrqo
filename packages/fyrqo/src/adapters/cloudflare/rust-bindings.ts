@@ -200,16 +200,16 @@ const writeIfChanged = (file: string, text: string): void => {
   writeFileSync(file, text)
 }
 
-/** Writes `.fyrqo/rust/bindings.rs` and `.fyrqo/cloudflare/bindings.json` for the app's config. */
+/** Writes `rust/bindings.rs` and `cloudflare/bindings.json` in the work folder for the app's config. */
 export function writeRustBindings(
-  root: string,
+  workDir: string,
   app: AppConfig,
   secretFiles: string[],
   source: string,
 ): Binding[] {
   const secretNames = secretFiles.flatMap((f) => dotenvKeys(readFileSync(f, 'utf8')))
   const bindings = collectBindings(app.config, secretNames)
-  writeIfChanged(join(root, '.fyrqo', 'rust', 'bindings.rs'), bindingsRs(bindings, source))
-  writeIfChanged(join(root, '.fyrqo', 'cloudflare', 'bindings.json'), bindingsJson(bindings))
+  writeIfChanged(join(workDir, 'rust', 'bindings.rs'), bindingsRs(bindings, source))
+  writeIfChanged(join(workDir, 'cloudflare', 'bindings.json'), bindingsJson(bindings))
   return bindings
 }

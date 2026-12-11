@@ -8,7 +8,7 @@ describe('writeAppTypes', () => {
   test('declares CSS imports in .fyrqo/types, and leaves an unchanged file alone', () => {
     const root = mkdtempSync(join(tmpdir(), 'fyrqo-types-'))
     try {
-      writeAppTypes(root)
+      writeAppTypes(join(root, '.fyrqo'))
       const file = join(root, '.fyrqo', 'types', 'assets.d.ts')
       expect(readFileSync(file, 'utf8')).toBe(ASSETS_DTS)
       expect(ASSETS_DTS).toContain("declare module '*.css'")
@@ -16,8 +16,11 @@ describe('writeAppTypes', () => {
         expect(ASSETS_DTS).toContain(`declare module '*.${ext}' {
   const image: import('fyrqo/image').ImageSource`)
       const before = statSync(file).mtimeMs
-      writeAppTypes(root)
+      writeAppTypes(join(root, '.fyrqo'))
       expect(statSync(file).mtimeMs).toBe(before)
+      // The work folder is the app's choice (`workDir`): the types go where it is.
+      writeAppTypes(join(root, 'generated'))
+      expect(readFileSync(join(root, 'generated', 'types', 'assets.d.ts'), 'utf8')).toBe(ASSETS_DTS)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

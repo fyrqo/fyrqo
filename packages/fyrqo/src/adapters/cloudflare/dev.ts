@@ -5,7 +5,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { CLOUDFLARE_CONFIG_FILES, SRC_DIR, WORKER_ENTRY } from '#config/defaults'
+import { CLOUDFLARE_CONFIG_FILES, SRC_DIR, WORK_DIR, WORKER_ENTRY } from '#config/defaults'
 import { installCommand, installDocs } from '#config/packages'
 import { findConfigFile, readAppConfig, rebasePaths } from './config.ts'
 import {
@@ -26,8 +26,10 @@ export interface DevPlatformContext {
   srcDir?: string
   /** The app's `data` options, for `platformContext` in `src/worker.ts`. */
   data?: unknown
-  /** A folder of this dev session for generated files. Default `.fyrqo/dev/cloudflare`. */
+  /** Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. */
   workDir?: string
+  /** A folder of this dev session for generated files. Default `dev/cloudflare` in the work folder. */
+  sessionDir?: string
   log: (message: string) => void
 }
 
@@ -102,7 +104,8 @@ export async function startDevPlatform(
   }
   const started = performance.now()
   const configDir = dirname(file)
-  const workDir = ctx.workDir ?? join(ctx.root, '.fyrqo', 'dev', 'cloudflare')
+  const workDir =
+    ctx.sessionDir ?? join(ctx.workDir ?? join(ctx.root, WORK_DIR), 'dev', 'cloudflare')
   // Wrangler's own location (`.wrangler/state`, as `wrangler d1 migrations apply --local` uses),
   // or the app's folder; with `false`, a folder of this session, so the platform Worker shares it.
   const persistTo =

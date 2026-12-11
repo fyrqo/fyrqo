@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { basename, join, relative, resolve } from 'node:path'
-import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT, TYPES_DIR } from '#config/defaults'
+import { basename, join, relative, resolve, sep } from 'node:path'
+import { ASSETS_PREFIX, CACHE_IMMUTABLE, DEV_PORT } from '#config/defaults'
 import { FEATURE_PACKAGES } from '#config/packages'
 import { add } from './add.ts'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
@@ -67,38 +67,46 @@ export async function run(args: string[]): Promise<void> {
   if (command === 'sync') {
     const config = await loadConfig(root, 'dev', overrides)
     const crates = findCrates(root, config.backend.crate)
-    writeAppTypes(root)
+    // Files are named as the app sees them: relative to its root, in its work folder.
+    const shown = (...path: string[]): string =>
+      relative(root, join(config.workDir, ...path))
+        .split(sep)
+        .join('/')
+    writeAppTypes(config.workDir)
     if (config.routes.types) {
       const r = await writeRouteTypes(
-        root,
+        config.workDir,
         config.srcDir,
         channelFiles(config.srcDir),
         crates.length > 0,
       )
-      console.log(`  .fyrqo/types/routes.d.ts: ${r.routes} route${r.routes === 1 ? '' : 's'}`)
-      if (crates.length) console.log('  .fyrqo/rust/routes.rs: for fyrqo::routes!()')
+      console.log(
+        `  ${shown('types', 'routes.d.ts')}: ${r.routes} route${r.routes === 1 ? '' : 's'}`,
+      )
+      if (crates.length) console.log(`  ${shown('rust', 'routes.rs')}: for fyrqo::routes!()`)
     }
-    writeRustTypes(root, crates)
+    writeRustTypes(config.workDir, crates)
     // `import.meta.env.FYRQO_PUBLIC_X`: the public variables the config declares.
-    writeEnvTypes(root, config.env)
+    writeEnvTypes(config.workDir, config.env)
     const declared = Object.keys(config.env.public).length
     if (declared > 0)
       console.log(
-        `  .fyrqo/types/env.d.ts: ${declared} public variable${declared === 1 ? '' : 's'}`,
+        `  ${shown('types', 'env.d.ts')}: ${declared} public variable${declared === 1 ? '' : 's'}`,
       )
     if (config.i18n) {
       // `ctx.locale` and `Locale`: the configured locales.
-      mkdirSync(join(root, TYPES_DIR), { recursive: true })
-      writeFileSync(join(root, TYPES_DIR, 'i18n.d.ts'), localeTypes(config.i18n))
-      console.log(`  .fyrqo/types/i18n.d.ts: ${config.i18n.locales.length} locales`)
+      mkdirSync(join(config.workDir, 'types'), { recursive: true })
+      writeFileSync(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(config.i18n))
+      console.log(`  ${shown('types', 'i18n.d.ts')}: ${config.i18n.locales.length} locales`)
     }
     const n = crates.reduce((a, c) => a + c.exports.length, 0)
     console.log(
-      `  .fyrqo/types/rust.d.ts: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
+      `  ${shown('types', 'rust.d.ts')}: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
     )
     await config.adapter?.types?.({
       root,
       srcDir: config.srcDir,
+      workDir: config.workDir,
       log: (m) => console.log(`  ${m}`),
     })
     return
@@ -215,7 +223,14 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     const og = config.og
     const previews = og
       ? async (dir: string, paths: string[]) => {
-          await generatePreviews({ root, clientDir: dir, paths, options: og, log })
+          await generatePreviews({
+            root,
+            workDir: config.workDir,
+            clientDir: dir,
+            paths,
+            options: og,
+            log,
+          })
         }
       : undefined
     if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
@@ -233,6 +248,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
         : {}),
       root,
       outDir: config.outDir,
+      workDir: config.workDir,
       clientDir: result.clientDir,
       srcDir: config.srcDir,
       serverEntry: result.serverEntry,

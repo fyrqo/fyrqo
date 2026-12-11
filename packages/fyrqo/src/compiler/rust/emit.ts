@@ -1239,7 +1239,7 @@ export class Emitter {
     if (!kind)
       this.fail(
         env.at,
-        `\`platform.env.${env.name}\` is not a binding in \`.fyrqo/cloudflare/bindings.json\`: add it to wrangler.jsonc and run \`fyrqo sync\`.`,
+        `\`platform.env.${env.name}\` is not a binding \`fyrqo sync\` found: add it to wrangler.jsonc and run \`fyrqo sync\`.`,
       )
     return kind
   }

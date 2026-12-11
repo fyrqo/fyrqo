@@ -21,9 +21,9 @@ import { compileRustApp, PortableError } from '#compiler/rust'
 import {
   CLOUDFLARE_CHANNELS_CLASS,
   CLOUDFLARE_WORKER_MAX_GZIP,
+  ENV_WORK_DIR,
   RUST_WORKER_CRATE,
   RUST_WORKER_FEATURES,
-  TYPES_DIR,
 } from '#config/defaults'
 import pkg from '../../package.json' with { type: 'json' }
 import type { ResolvedConfig } from './config.ts'
@@ -119,6 +119,12 @@ export function cargoBin(): string {
   return Bun.which('cargo') ?? (existsSync(home) ? home : 'cargo')
 }
 
+/** What every cargo build of the app gets: where to build, and where Fyrqo's macros find the generated Rust. */
+export const cargoEnv = (config: ResolvedConfig): Record<string, string> => ({
+  CARGO_TARGET_DIR: config.rust.targetDir,
+  [ENV_WORK_DIR]: config.workDir,
+})
+
 async function run(cmd: string[], env: Record<string, string>, label: string): Promise<string> {
   const proc = Bun.spawn(cmd, { env: { ...process.env, ...env }, stdout: 'pipe', stderr: 'pipe' })
   const [out, err, code] = await Promise.all([
@@ -134,8 +140,8 @@ async function run(cmd: string[], env: Record<string, string>, label: string): P
  * The Cloudflare bindings `fyrqo sync` recorded (`.fyrqo/cloudflare/bindings.json`, name → kind),
  * so compiled `platform.env.X` calls know what X is.
  */
-export function cloudflareBindings(root: string): Record<string, string> | undefined {
-  const file = join(root, '.fyrqo', 'cloudflare', 'bindings.json')
+export function cloudflareBindings(workDir: string): Record<string, string> | undefined {
+  const file = join(workDir, 'cloudflare', 'bindings.json')
   if (!existsSync(file)) return undefined
   const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'))
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
@@ -176,7 +182,7 @@ export async function writeRustCrate(
   env: BuildEnv = process.env,
 ): Promise<string> {
   const crates = findCrates(config.root, config.backend.crate)
-  const bindings = cloudflareBindings(config.root)
+  const bindings = cloudflareBindings(config.workDir)
   const app = await compileRustApp({
     root: config.root,
     srcDir: config.srcDir,
@@ -208,7 +214,7 @@ export async function buildRust(
   log(`rust: cargo build${release ? ' --release' : ''} (${jobs} jobs)`)
   const args = [cargoBin(), 'build', '--manifest-path', join(dir, 'Cargo.toml'), '-j', String(jobs)]
   if (release) args.push('--release')
-  await run(args, { CARGO_TARGET_DIR: targetDir }, 'cargo build')
+  await run(args, cargoEnv(config), 'cargo build')
   const exe = process.platform === 'win32' ? `${binary}.exe` : binary
   const built = join(targetDir, release ? 'release' : 'debug', exe)
   const out = join(config.outDir, 'server', exe)
@@ -239,7 +245,7 @@ export async function checkPortable(
 ): Promise<string | null> {
   if (!config.portable) return null
   try {
-    const bindings = cloudflareBindings(config.root)
+    const bindings = cloudflareBindings(config.workDir)
     await compileRustApp({
       root: config.root,
       srcDir: config.srcDir,
@@ -263,9 +269,9 @@ function writeFiles(dir: string, files: Record<string, string>): void {
   }
 }
 
-/** Writes `.fyrqo/types/rust.d.ts`: types for `rust:` imports. */
-export function writeRustTypes(root: string, crates: CrateInfo[]): void {
-  writeFiles(join(root, TYPES_DIR), { 'rust.d.ts': rustDts(crates) })
+/** Writes `types/rust.d.ts` in the work folder: types for `rust:` imports. */
+export function writeRustTypes(workDir: string, crates: CrateInfo[]): void {
+  writeFiles(join(workDir, 'types'), { 'rust.d.ts': rustDts(crates) })
 }
 
 /**
@@ -278,14 +284,14 @@ export async function buildAddon(
   out: string,
   options: { release: boolean; log?: (m: string) => void },
 ): Promise<string> {
-  const dir = join(config.root, '.fyrqo', 'addon')
+  const dir = join(config.workDir, 'addon')
   writeFiles(dir, addonCrate(crates, fyrqoDep('fyrqo', localCrates(config.rust.fyrqo))))
   const { targetDir, jobs } = config.rust
   const n = crates.reduce((a, c) => a + c.exports.length, 0)
   options.log?.(`rust: building the addon (${n} exported function${n === 1 ? '' : 's'})`)
   const args = [cargoBin(), 'build', '--manifest-path', join(dir, 'Cargo.toml'), '-j', String(jobs)]
   if (options.release) args.push('--release')
-  await run(args, { CARGO_TARGET_DIR: targetDir }, 'cargo build (addon)')
+  await run(args, cargoEnv(config), 'cargo build (addon)')
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(cdylibFile(targetDir, 'fyrqo-addon', options.release), out)
   return out
@@ -298,7 +304,7 @@ export async function buildWasm(
   out: string,
   log?: (m: string) => void,
 ): Promise<string> {
-  const dir = join(config.root, '.fyrqo', 'wasm')
+  const dir = join(config.workDir, 'wasm')
   writeFiles(dir, wasmCrate(crates, fyrqoDep('fyrqo', localCrates(config.rust.fyrqo))))
   const { targetDir, jobs } = config.rust
   log?.('rust: building the Wasm module for the edge')
@@ -315,7 +321,7 @@ export async function buildWasm(
     '--target',
     target,
   ]
-  await run(args, { CARGO_TARGET_DIR: targetDir }, 'cargo build (wasm)')
+  await run(args, cargoEnv(config), 'cargo build (wasm)')
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(join(targetDir, target, 'release', 'fyrqo_wasm.wasm'), out)
   return out
@@ -635,7 +641,7 @@ export async function buildWorker(
       '--target',
       target,
     ],
-    { CARGO_TARGET_DIR: targetDir },
+    cargoEnv(config),
     'cargo build (worker)',
   )
   const wanted = lockedVersion(readFileSync(join(dir, 'Cargo.lock'), 'utf8'), 'wasm-bindgen')

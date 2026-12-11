@@ -132,6 +132,13 @@ App::builder()
 
 `page_loader` returns a `fyrqo::Data` type; `page_action` is the same for form posts.
 
+`fyrqo::routes!()` and `fyrqo_worker::bindings!()` look for the nearest `.fyrqo` folder above the crate. If the app moves it ([`workDir`](/docs/project-structure#the-work-folder)), tell Cargo where it is. The Fyrqo CLI sets `FYRQO_WORK_DIR` for its own builds; this file sets it for `cargo check` and your editor:
+
+```toml title=".cargo/config.toml"
+[env]
+FYRQO_WORK_DIR = { value = "node_modules/.fyrqo", relative = true }
+```
+
 ## Build options
 
 `rust.jobs` (default: half the CPU cores) keeps memory low; `rust.targetDir` shares compiled crates between projects. See [Configuration](/docs/config).
