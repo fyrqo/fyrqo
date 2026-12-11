@@ -37,7 +37,7 @@ export const AREAS = {
   'adapters/node': {},
   'adapters/rust': {},
   'adapters/static': {},
-  'adapters/utils': {},
+  'adapters/utils': { rules: 'rules.ts' },
   'adapters/vercel': {},
   'targets/tauri': { client: 'client.ts', init: 'init.ts' },
 } satisfies Record<string, Record<string, string>>

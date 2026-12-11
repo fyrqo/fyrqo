@@ -24,6 +24,8 @@ pub struct Ctx {
     pub(crate) out_headers: Mutex<HeaderMap>,
     /// The page cache, for `revalidatePath()` in endpoints and actions.
     pub store: Option<Arc<dyn crate::cache::CacheStore>>,
+    /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
+    pub(crate) regenerating: Option<crate::app::Regenerating>,
     /// `ctx.kv`.
     pub kv: Option<Arc<dyn crate::data::KvStore>>,
     /// `ctx.db`.
@@ -55,6 +57,7 @@ impl Ctx {
             extensions: Mutex::new(parts.extensions),
             out_headers: Mutex::new(HeaderMap::new()),
             store: None,
+            regenerating: None,
             kv: None,
             db: None,
             files: None,
@@ -79,6 +82,7 @@ impl Ctx {
             extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
             out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
             store: self.store.clone(),
+            regenerating: self.regenerating.clone(),
             kv: self.kv.clone(),
             db: self.db.clone(),
             files: self.files.clone(),
@@ -146,8 +150,16 @@ impl Ctx {
             l.insert(name.to_string(), value);
         }
     }
-    /// Drops a cached page (and its query variants): `revalidatePath('/news')`.
+    /// Drops a cached page (and its query variants): `revalidatePath('/news')`. A render of the page that is on
+    /// its way read the data before this call, and is not cached.
     pub async fn revalidate_path(&self, path: &str) {
+        // First, before anything is awaited: from here on that render no longer stores its result, and a
+        // request starts a render of its own.
+        if let Some(renders) = &self.regenerating
+            && let Ok(mut renders) = renders.lock()
+        {
+            renders.retain(|key, _| !crate::cache::cached_path(key, path));
+        }
         if let Some(store) = &self.store {
             crate::cache::revalidate_path(store.as_ref(), path).await;
         }

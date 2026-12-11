@@ -194,7 +194,8 @@ test("Pages: today's single directory, plus wrangler.json (not uploaded)", async
     'wrangler.json',
   ])
   expect(readFileSync(join(out, '.assetsignore'), 'utf8')).toContain('wrangler.json\n')
-  expect(json(join(out, '_routes.json')).exclude).toEqual(['/_fyrqo/*', '/about', '/favicon.svg'])
+  // Files before prerendered pages: over Cloudflare's limit, a page left out is still rendered by the Function.
+  expect(json(join(out, '_routes.json')).exclude).toEqual(['/_fyrqo/*', '/favicon.svg', '/about'])
   expect(json(join(out, 'wrangler.json'))).toEqual({
     name: 'shop',
     pages_build_output_dir: '.',
@@ -206,6 +207,161 @@ test("Pages: today's single directory, plus wrangler.json (not uploaded)", async
     configPath: '../../dist/pages/wrangler.json',
   })
   expect(logs[0]).toBe('cloudflare: dist/pages (Pages, from wrangler.toml)')
+})
+
+/** Who answers `url` on Pages: an excluded URL never reaches the Function (exclusions win over `include`). */
+function answers(exclude: readonly string[], url: string): 'files' | 'function' {
+  const excluded = exclude.some((rule) =>
+    rule.endsWith('/*') ? url.startsWith(rule.slice(0, -1)) : rule === url,
+  )
+  return excluded ? 'files' : 'function'
+}
+
+/** What the last `pagesExclude` build logged. */
+let pagesLogs: string[] = []
+
+/** A Pages build of an app with these routes and client files; `_routes.json`'s exclusions. */
+async function pagesExclude(
+  routes: string[],
+  files: string[],
+  extra: Record<string, unknown> = {},
+  options = '{}',
+): Promise<string[]> {
+  const a = app()
+  writeFileSync(
+    a.serverEntry,
+    `export const routes = ${JSON.stringify(routes.map((pattern) => ({ pattern })))}
+export const options = ${options}
+export async function handler() { return new Response('ok') }
+`,
+  )
+  for (const file of files) {
+    mkdirSync(join(a.clientDir, file, '..'), { recursive: true })
+    writeFileSync(join(a.clientDir, file), '')
+  }
+  pagesLogs = await run(a, { target: 'pages' }, extra)
+  const exclude = json(join(a.outDir, 'cloudflare', '_routes.json')).exclude
+  return Array.isArray(exclude) ? exclude.map(String) : []
+}
+
+test('Pages: a nested assets prefix excludes its own folder, not the routes beside it', async () => {
+  // The audit's app: the build's files under /brand/assets/, and a page the server renders at /brand/profile.
+  const exclude = await pagesExclude(
+    ['/', '/brand/profile'],
+    ['brand/assets/fyrqo-router-abc.js', 'brand/assets/src/components/Cart-abc.js'],
+    { assetsPrefix: '/brand/assets/' },
+  )
+  expect(exclude).toContain('/brand/assets/*')
+  expect(exclude).not.toContain('/brand/*')
+  expect(answers(exclude, '/brand/profile')).toBe('function')
+  expect(answers(exclude, '/brand/assets/fyrqo-router-abc.js')).toBe('files')
+  expect(answers(exclude, '/brand/assets/src/components/Cart-abc.js')).toBe('files')
+})
+
+test("Pages: a folder of files is the CDN's as a whole only when no route can match a URL in it", async () => {
+  const routes = [
+    '/',
+    '/blog/[slug]',
+    '/docs/[...path]',
+    '/shop/[[category]]/items',
+    '/api/users',
+    '/[team]/settings/[tab]',
+  ]
+  const files = [
+    'about.html',
+    'blog/cover.png',
+    'blog/media/a.png',
+    'docs/img/a.png',
+    'shop/items/a.png',
+    'shop/sale/items/b.png',
+    'api/schema.json',
+    'images/a.png',
+    'images/deep/b.png',
+    'acme/settings/logo.png',
+    'acme/other/logo.png',
+    'fonts/a.woff2',
+  ]
+  const exclude = await pagesExclude(routes, files)
+  // No route reaches these: one rule for the folder.
+  for (const rule of ['/images/deep/*', '/blog/media/*', '/acme/other/*', '/shop/sale/items/*'])
+    expect(exclude).toContain(rule)
+  // A route reaches into these: their files one by one, and nothing wider.
+  for (const rule of [
+    '/blog/*',
+    '/docs/*',
+    '/docs/img/*',
+    '/shop/*',
+    '/shop/items/*',
+    '/shop/sale/*',
+    '/api/*',
+    '/acme/*',
+    '/acme/settings/*',
+    // `/[team]/settings/[tab]` matches under any first folder.
+    '/images/*',
+    '/fonts/*',
+  ])
+    expect(exclude).not.toContain(rule)
+  for (const file of files.filter((f) => f !== 'about.html'))
+    expect([file, answers(exclude, `/${file}`)]).toEqual([file, 'files'])
+  // Every URL a route matches reaches the Function, whatever files sit beside it.
+  for (const url of [
+    '/blog/hello',
+    '/docs/img/guide',
+    '/docs/a/b/c',
+    '/shop/items',
+    '/shop/sale/items',
+    '/api/users',
+    '/acme/settings/billing',
+    '/images/settings/billing',
+    '/fonts/settings/x',
+  ])
+    expect([url, answers(exclude, url)]).toEqual([url, 'function'])
+})
+
+test("Pages: with locales in the URL, a locale's folder is as open as the routes under its prefix", async () => {
+  const exclude = await pagesExclude(
+    ['/', '/brand/profile'],
+    ['es/brand/assets/a.png', 'es/media/b.png', 'brand/assets/a.png', 'media/b.png'],
+    {},
+    JSON.stringify({ i18n: { locales: [{ code: 'en' }, { code: 'es' }] } }),
+  )
+  expect(exclude).toEqual(
+    expect.arrayContaining(['/es/brand/assets/*', '/es/media/*', '/brand/assets/*', '/media/*']),
+  )
+  for (const url of ['/es/brand/profile', '/brand/profile', '/es/brand', '/es'])
+    expect([url, answers(exclude, url)]).toEqual([url, 'function'])
+})
+
+test('Pages: over the rule limit, pages lose their rule before files, and a folder too large to list is one rule, with a warning', async () => {
+  const numbered = (n: number, name: (i: number) => string): string[] =>
+    Array.from({ length: n }, (_, i) => name(i))
+  // 120 prerendered pages and three files: every file keeps its rule.
+  const pages = numbered(120, (i) => `/p${i}`)
+  const many = await pagesExclude(
+    ['/', '/blog/[slug]'],
+    ['robots.txt', 'blog/cover.png', ...pages.map((p) => `${p.slice(1)}.html`)],
+    { prerendered: pages },
+  )
+  expect(many).toHaveLength(90)
+  // The fixture's `about.html` is no prerendered page here: a file like the others.
+  const fileRules = ['/_fyrqo/*', '/favicon.svg', '/robots.txt', '/blog/cover.png', '/about.html']
+  expect(many.slice(0, 5).sort()).toEqual([...fileRules].sort())
+  expect(many.slice(5)).toEqual(pages.slice(0, 85))
+  expect(pagesLogs.filter((line) => line.includes('warning'))).toEqual([])
+
+  // 120 files beside `/blog/[slug]`, and 3 beside `/shop/[id]`: only the folder that can't be listed is closed.
+  const large = await pagesExclude(
+    ['/', '/blog/[slug]', '/shop/[id]'],
+    [...numbered(120, (i) => `blog/${i}.png`), ...numbered(3, (i) => `shop/${i}.png`)],
+  )
+  expect(large).toContain('/blog/*')
+  expect(large).not.toContain('/shop/*')
+  expect(answers(large, '/shop/42')).toBe('function')
+  for (const file of ['/blog/0.png', '/blog/119.png', '/shop/2.png'])
+    expect([file, answers(large, file)]).toEqual([file, 'files'])
+  expect(pagesLogs.filter((line) => line.includes('warning'))).toEqual([
+    'cloudflare: warning: /blog/ has more files than _routes.json can list one by one (90 rules), so Pages serves the whole folder as files: no route is reached under /blog/. Keep files and routes in folders of their own, or use the Workers target.',
+  ])
 })
 
 test('Rust runtime: the Wasm Worker goes in worker/, with the crate and src/worker.ts entries', async () => {

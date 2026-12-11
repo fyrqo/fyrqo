@@ -296,3 +296,51 @@ test('revalidatePath drops the cached copy of a translated page in every locale'
     expect(fresh[1]).not.toBe(first[1])
   }
 })
+
+test('a translated page rendered before revalidatePath is not cached after it, in any locale', async () => {
+  for (const routing of ['prefix-except-source', 'query'] as const) {
+    let edition = 1
+    const paused: (() => void)[] = []
+    const catalog: PageModule = {
+      revalidate: 300,
+      loader: async () => {
+        const read = edition
+        await new Promise<void>((resume) => paused.push(resume))
+        return read
+      },
+      default: (p) => new SSRNode(`<p>edition ${p.data as number}</p>`) as never,
+    }
+    const h = createHandler({
+      routes: [{ id: '/catalog', pattern: '/catalog', layouts: [], page: catalog }],
+      manifest,
+      options: { i18n: options(routing) },
+      i18n: resolve,
+    })
+    const es = routing === 'query' ? '/catalog?lang=es' : '/es/catalog'
+    // In an object: an async function that returned the response itself would wait for it.
+    const ask = async (path: string): Promise<{ response: Promise<Response> }> => {
+      const response = h(get(path))
+      await Bun.sleep(5)
+      return { response }
+    }
+    const state = async (res: Response) => [
+      res.headers.get('x-fyrqo-cache'),
+      (await res.text()).match(/edition \d+/)?.[0],
+    ]
+    // Both locales' renders have read edition 1 when the publisher invalidates the page by its own path.
+    const early = [await ask('/catalog'), await ask(es)]
+    expect(paused.length).toBe(2)
+    edition = 2
+    await revalidatePath('/catalog')
+    for (const resume of paused.splice(0)) resume()
+    for (const { response } of early)
+      expect(await state(await response)).toEqual(['MISS', 'edition 1'])
+    for (const path of ['/catalog', es]) {
+      const next = await ask(path)
+      for (const resume of paused.splice(0)) resume()
+      expect([path, ...(await state(await next.response))]).toEqual([path, 'MISS', 'edition 2'])
+      const again = await ask(path)
+      expect([path, ...(await state(await again.response))]).toEqual([path, 'HIT', 'edition 2'])
+    }
+  }
+})

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadConfig } from '../../src/cli/config.ts'
 import {
+  appEnv,
   dotenvNames,
   envTypes,
   findSecrets,
@@ -14,7 +15,7 @@ import {
   writeEnvTypes,
 } from '../../src/cli/env.ts'
 import { checkPortable, writeRustCrate } from '../../src/cli/rust.ts'
-import { buildApp, buildError, island, PAGE, projects } from './fixtures/app.ts'
+import { buildApp, buildError, island, PAGE, projects, TSCONFIG } from './fixtures/app.ts'
 
 const { create, remove } = projects()
 afterAll(remove)
@@ -403,5 +404,123 @@ describe('required server variables', () => {
     expect(readFileSync(join(root, 'dist', 'server', 'entry.js'), 'utf8')).toContain(
       '"requiredEnv":["DATABASE_URL","STRIPE_KEY"]',
     )
+  })
+})
+
+describe("--root: the `.env` files read are the app's, wherever the command is run", () => {
+  const cli = join(import.meta.dir, '..', '..', 'bin', 'fyrqo.ts')
+  /** A workspace folder with the app in `app/`: its `.env` holds a public label the build requires. */
+  const workspace = (files: Record<string, string> = {}): string =>
+    create({
+      'app/tsconfig.json': TSCONFIG,
+      'app/fyrqo.config.ts':
+        'export default { env: { public: { FYRQO_PUBLIC_LABEL: { required: true } } } }',
+      'app/src/routes/+page.tsx':
+        "export default () => <p>{import.meta.env.FYRQO_PUBLIC_LABEL}/{import.meta.env.FYRQO_PUBLIC_EXTRA ?? 'none'}</p>",
+      'app/.env': 'FYRQO_PUBLIC_LABEL=FyrqoCedar\n',
+      ...files,
+    })
+  /** The variables of this test run, without any a fixture sets, and without the test runner's `NODE_ENV=test` (Bun skips `.env.local` under it). */
+  const clean = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !/^(FYRQO_PUBLIC_|STRIPE_|NODE_ENV$)/.test(name),
+    ),
+  )
+  /** `fyrqo build` run in `cwd`: its exit code and errors, and the page the built server renders. */
+  const built = async (
+    root: string,
+    cwd: string,
+    args: string[],
+    env: Record<string, string> = {},
+  ): Promise<{ code: number; stderr: string; page: string }> => {
+    const run = Bun.spawnSync([process.execPath, cli, 'build', ...args], {
+      cwd,
+      env: { ...clean, ...env },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    let page = ''
+    if (run.exitCode === 0) {
+      // In a process of its own: this one keeps the modules of the build before.
+      const entry = join(root, 'app', 'dist', 'server', 'entry.js')
+      const html = Bun.spawnSync(
+        [
+          process.execPath,
+          '-e',
+          `const server = await import(${JSON.stringify(entry)})
+const response = await server.default.fetch(new Request('http://localhost/', { headers: { accept: 'text/html' } }))
+process.stdout.write(await response.text())`,
+        ],
+        { cwd: root, env: clean, stdout: 'pipe', stderr: 'pipe' },
+      ).stdout.toString()
+      page = /<p>(.*?)<\/p>/.exec(html)?.[1] ?? html
+    }
+    return { code: run.exitCode, stderr: run.stderr.toString(), page }
+  }
+  const ok = (page: string) => ({ code: 0, stderr: '', page })
+
+  test('a build from the parent folder with --root is the build from the app folder', async () => {
+    const root = workspace()
+    const app = join(root, 'app')
+    expect(await built(root, app, [])).toEqual(ok('FyrqoCedar/none'))
+    expect(await built(root, root, ['--root', 'app'])).toEqual(ok('FyrqoCedar/none'))
+    expect(await built(root, root, ['--root', app])).toEqual(ok('FyrqoCedar/none'))
+  }, 120_000)
+
+  test('a variable set in the environment wins over the file, from either folder', async () => {
+    const root = workspace()
+    const env = { FYRQO_PUBLIC_LABEL: 'FromTheShell' }
+    expect(await built(root, join(root, 'app'), [], env)).toEqual(ok('FromTheShell/none'))
+    expect(await built(root, root, ['--root', 'app'], env)).toEqual(ok('FromTheShell/none'))
+  }, 120_000)
+
+  test("the `.env` files of the folder the command runs in are not the app's", async () => {
+    const root = workspace({
+      '.env': 'FYRQO_PUBLIC_LABEL=Workspace\nFYRQO_PUBLIC_EXTRA=workspace-only\n',
+      'app/.env.local': 'FYRQO_PUBLIC_EXTRA=app-local\n',
+    })
+    const expected = ok('FyrqoCedar/app-local')
+    expect(await built(root, join(root, 'app'), [])).toEqual(expected)
+    expect(await built(root, root, ['--root', 'app'])).toEqual(expected)
+    // The environment itself still wins, also when a file of that folder names the variable too.
+    const env = { FYRQO_PUBLIC_LABEL: 'FromTheShell' }
+    expect(await built(root, root, ['--root', 'app'], env)).toEqual(ok('FromTheShell/app-local'))
+  }, 120_000)
+
+  test("a secret of the app's .env file is searched for in the browser build from the parent folder too", async () => {
+    const root = workspace({
+      'app/.env': 'FYRQO_PUBLIC_LABEL=FyrqoCedar\nSTRIPE_KEY=sk_live_1234567890abcdef\n',
+      'app/src/routes/+page.tsx': PAGE,
+      'app/src/components/Cart.tsx': island('', "export const key = 'sk_live_1234567890abcdef'"),
+    })
+    for (const [cwd, args] of [
+      [join(root, 'app'), []],
+      [root, ['--root', 'app']],
+    ] as const) {
+      const run = await built(root, cwd, [...args])
+      expect(run.code).toBe(1)
+      expect(run.stderr).toContain('The value of STRIPE_KEY, a server variable, is in the browser')
+    }
+  }, 120_000)
+
+  test('appEnv: what changes in the environment, and nothing when the app is the current folder', () => {
+    const root = workspace({
+      '.env': 'SHARED=workspace\nONLY_HERE=1\nKEPT=same\n',
+      'app/.env': 'SHARED=app\nAPP_ONLY=$SHARED-2\n',
+    })
+    const app = join(root, 'app')
+    expect(appEnv(app, app, {})).toBeUndefined()
+    expect(appEnv(join(root, 'missing'), root, {})).toBeUndefined()
+    // As Bun leaves it for a process started in `root`: its files' variables are set.
+    const started = { PATH: '/bin', SHARED: 'workspace', ONLY_HERE: '1', KEPT: 'from the shell' }
+    expect(appEnv(app, root, started)).toEqual({
+      remove: ['SHARED', 'ONLY_HERE'],
+      set: { SHARED: 'app', APP_ONLY: 'app-2' },
+    })
+    // Set in the environment itself (another value than the file's): it stays, and wins.
+    expect(appEnv(app, root, { ...started, SHARED: 'shell' })).toEqual({
+      remove: ['ONLY_HERE'],
+      set: { APP_ONLY: 'shell-2' },
+    })
   })
 })

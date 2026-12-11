@@ -5,7 +5,8 @@ import { type BuildResult, build } from '../../../src/cli/build.ts'
 import { loadConfig } from '../../../src/cli/config.ts'
 import type { BuildEnv } from '../../../src/cli/env.ts'
 
-const TSCONFIG = JSON.stringify({
+/** The strict tsconfig every fixture app has. */
+export const TSCONFIG = JSON.stringify({
   compilerOptions: {
     strict: true,
     exactOptionalPropertyTypes: true,

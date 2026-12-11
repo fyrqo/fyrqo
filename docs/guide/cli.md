@@ -33,7 +33,7 @@ fyrqo <command> [options]
 | `--mode <app\|api>` | Serve pages and API, or only the API (env `FYRQO_MODE`) |
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
 | `--strict-port` | Fail if the port is taken, instead of moving to the next free one |
-| `--root <dir>` | Project root (default: current directory) |
+| `--root <dir>` | Project root (default: current directory). Its [`.env` files](/docs/server-and-browser-code#env-files) are the ones read, not those of the folder the command is run from |
 | `--cf-env <name>` | Cloudflare: the Wrangler environment to build, sync or dev for (env `CLOUDFLARE_ENV`) |
 | `-v`, `--version` | Prints the version |
 | `-h`, `--help` | Prints usage |

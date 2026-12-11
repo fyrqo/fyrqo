@@ -482,6 +482,160 @@ fn isr_serves_stale_by_default_and_never_past_stale_while_revalidate() {
     assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
+/// A catalog page (`revalidate` of five minutes) whose loader reads the edition, then waits for the gate; and
+/// `POST /api/publish`, which awaits `revalidate_path("/catalog")`.
+struct Catalog {
+    app: App,
+    edition: Arc<std::sync::atomic::AtomicU32>,
+    open: Arc<std::sync::atomic::AtomicBool>,
+    loaders: Arc<std::sync::atomic::AtomicU32>,
+}
+
+fn catalog(options: AppOptions) -> Catalog {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+    let mut r = Route::new("/catalog");
+    let mut p = page(|props| format!("edition {}", props.get("data").to_js_string()));
+    p.revalidate = Some(300.0);
+    r.page = Some(p);
+    let (edition, open, loaders) =
+        (Arc::new(AtomicU32::new(1)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
+    let (e, o, l) = (edition.clone(), open.clone(), loaders.clone());
+    let app = App::builder()
+        .options(options)
+        .route(r)
+        .loader("/catalog", move |_| {
+            let (edition, open, loaders) = (e.clone(), o.clone(), l.clone());
+            async move {
+                let read = edition.load(SeqCst);
+                loaders.fetch_add(1, SeqCst);
+                futures_util::future::poll_fn(|cx| {
+                    if open.load(SeqCst) {
+                        return std::task::Poll::Ready(());
+                    }
+                    cx.waker().wake_by_ref();
+                    std::task::Poll::Pending
+                })
+                .await;
+                Ok(read)
+            }
+        })
+        .api(Method::POST, "/api/publish", |ctx| async move {
+            ctx.revalidate_path("/catalog").await;
+            Ok(json(&true))
+        })
+        .api(Method::POST, "/api/elsewhere", |ctx| async move {
+            ctx.revalidate_path("/catalogue").await;
+            Ok(json(&true))
+        })
+        .build()
+        .unwrap();
+    Catalog { app, edition, open, loaders }
+}
+
+impl Catalog {
+    /// A request, as a future the test polls itself.
+    fn ask(&self, path: &str) -> fyrqo::BoxFuture<'_, (String, String)> {
+        let r = req("GET", path, &[HTML], "");
+        Box::pin(async move {
+            let res: Response = self.app.fetch(r, platform(&[])).await;
+            let state = res.headers().get("x-fyrqo-cache").map_or("", |v| v.to_str().unwrap()).to_string();
+            let body = String::from_utf8(res.into_body().bytes(None).await.unwrap().to_vec()).unwrap();
+            let at = body.find("edition ").unwrap_or_else(|| panic!("{body}"));
+            (state, body[at..at + 9].to_string())
+        })
+    }
+    /// The publisher changes the catalog and waits for the invalidation to complete.
+    async fn publish(&self, edition: u32) {
+        self.edition.store(edition, std::sync::atomic::Ordering::SeqCst);
+        let res = self.app.fetch(req("POST", "/api/publish", &[], ""), platform(&[])).await;
+        assert_eq!(res.status().as_u16(), 200);
+    }
+    fn loaders(&self) -> u32 {
+        self.loaders.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn release(&self) {
+        self.open.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Polls a request once: its answer, or `None` while its loader waits.
+async fn started<T>(request: &mut fyrqo::BoxFuture<'_, T>) -> Option<T> {
+    futures_util::future::poll_fn(|cx| {
+        std::task::Poll::Ready(match request.as_mut().poll(cx) {
+            std::task::Poll::Ready(v) => Some(v),
+            std::task::Poll::Pending => None,
+        })
+    })
+    .await
+}
+
+fn answer(state: &str, body: &str) -> (String, String) {
+    (state.to_string(), body.to_string())
+}
+
+#[test]
+fn isr_a_render_that_began_before_revalidate_path_is_not_cached_after_it() {
+    // The page, a query-string variant of it, and its copy in another locale: all invalidated by its own path.
+    for (path, options) in [
+        ("/catalog", AppOptions::default()),
+        ("/catalog?page=2", AppOptions::default()),
+        ("/catalog", translated_options()),
+        ("/es/catalog", translated_options()),
+        ("/es/catalog?page=2", translated_options()),
+    ] {
+        let c = catalog(options);
+        block_on(async {
+            let mut early = c.ask(path);
+            assert!(started(&mut early).await.is_none());
+            assert_eq!(c.loaders(), 1);
+            c.publish(2).await;
+            c.release();
+            // Its own visitor asked before the publish: the page as it was read.
+            assert_eq!(early.await, answer("MISS", "edition 1"), "{path}");
+            // Nothing was stored: the next visitor gets the published edition, and that one is kept.
+            assert_eq!(c.ask(path).await, answer("MISS", "edition 2"), "{path}");
+            assert_eq!(c.ask(path).await, answer("HIT", "edition 2"), "{path}");
+            assert_eq!(c.loaders(), 2);
+        });
+    }
+}
+
+#[test]
+fn isr_a_request_after_revalidate_path_does_not_wait_for_a_render_that_began_before_it() {
+    let c = catalog(AppOptions::default());
+    block_on(async {
+        let mut early = c.ask("/catalog");
+        assert!(started(&mut early).await.is_none());
+        c.publish(2).await;
+        // The first render is still on its way: this request must not be answered with what it read.
+        let mut late = c.ask("/catalog");
+        assert!(started(&mut late).await.is_none());
+        assert_eq!(c.loaders(), 2);
+        c.release();
+        assert_eq!(early.await, answer("MISS", "edition 1"));
+        assert_eq!(late.await, answer("MISS", "edition 2"));
+        assert_eq!(c.ask("/catalog").await, answer("HIT", "edition 2"));
+    });
+}
+
+#[test]
+fn isr_another_paths_invalidation_leaves_a_render_alone() {
+    let c = catalog(AppOptions::default());
+    block_on(async {
+        let mut early = c.ask("/catalog?page=3");
+        assert!(started(&mut early).await.is_none());
+        let res = c.app.fetch(req("POST", "/api/elsewhere", &[], ""), platform(&[])).await;
+        assert_eq!(res.status().as_u16(), 200);
+        c.release();
+        assert_eq!(early.await, answer("MISS", "edition 1"));
+        assert_eq!(c.ask("/catalog?page=3").await, answer("HIT", "edition 1"));
+        // After the invalidation completed, a render that ends is the newest: it is stored.
+        c.publish(2).await;
+        assert_eq!(c.ask("/catalog?page=3").await, answer("MISS", "edition 2"));
+        assert_eq!(c.ask("/catalog?page=3").await, answer("HIT", "edition 2"));
+    });
+}
+
 /// A host that forwards channels elsewhere (Cloudflare's Durable Object) and gets a 101 back.
 struct Forwarding;
 

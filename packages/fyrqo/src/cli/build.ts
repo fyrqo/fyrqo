@@ -404,7 +404,7 @@ export async function build(
   config: ResolvedConfig,
   options: BuildOptions = {},
 ): Promise<BuildResult> {
-  assertSources(config.root, config.srcDir, config.typescript)
+  assertSources(config.root, config.srcDir, config.typescript, config.workDir)
   writeAppTypes(config.workDir)
   // Public variables are part of the build: both bundles inline them, so a required one must be set now.
   const buildEnv = options.env ?? process.env

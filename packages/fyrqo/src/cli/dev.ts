@@ -1,5 +1,5 @@
 import { type FSWatcher, rmSync, watch } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import type { HeaderRule } from '#config/headers'
 import { isUpgraded, serveStatic } from '#serve'
 import { bunFiles, bunUpgrader, bunWebSocket } from '#serve/bun'
@@ -20,6 +20,17 @@ import { buildAddon, checkPortable } from './rust.ts'
 import { removeStaleSessions } from './sessions.ts'
 
 type Handler = (request: Request, platform?: unknown) => Promise<Response>
+
+/**
+ * Whether a change the watcher of `dir` reports is the app's. A file in `workDir` is Fyrqo's own:
+ * each build writes there, so when the folder is inside a watched one (`workDir: 'src/generated'`)
+ * rebuilding for it would never end.
+ */
+export function isAppChange(workDir: string, dir: string, file: string | null): boolean {
+  if (!file) return true
+  const inWork = relative(workDir, join(dir, file))
+  return inWork.startsWith('..') || isAbsolute(inWork)
+}
 
 /** Starts the dev server: rebuilds on change and live-reloads open pages. */
 export async function dev(
@@ -266,7 +277,9 @@ export async function dev(
   }
   for (const dir of [config.srcDir, config.publicDir]) {
     try {
-      watch(dir, { recursive: true }, (_event, file) => schedule(file))
+      watch(dir, { recursive: true }, (_event, file) => {
+        if (isAppChange(config.workDir, dir, file)) schedule(file)
+      })
     } catch {
       // Directory missing: nothing to watch.
     }

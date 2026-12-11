@@ -93,6 +93,8 @@ export async function POST() {
 }
 ```
 
+Change the data first, then call `revalidatePath`. A render of the page that was already on its way read the data as it was: the visitor it was for gets that page, but it is not put in the cache, and the next request renders the page again. The server that runs `revalidatePath` knows its own renders only: with a store shared between instances (Workers KV), a render that another instance began before the call can still store its copy, which then lives until `revalidate`.
+
 What's never cached, so ISR can't leak one visitor's page to another:
 
 - responses that aren't `200` (errors, redirects, not found)

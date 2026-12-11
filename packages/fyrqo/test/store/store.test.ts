@@ -287,18 +287,170 @@ describe('persistence', () => {
     const id = uid('sync')
     const store = useStore(counter(id, { persist: { storage: 'memory' } }))
     const otherTab = new BroadcastChannel(`fyrqo:${id}`)
-    const received: unknown[] = []
+    const received: { t: number; d: unknown }[] = []
     otherTab.onmessage = (e) => received.push(e.data)
     store.inc()
     await tick(20)
-    expect(received).toEqual([{ count: 1, label: 'x' }])
-    otherTab.postMessage({ count: 10, label: 'remote' })
+    // The fields that changed, and when: not the ones this tab left alone.
+    expect(received.map((m) => m.d)).toEqual([{ count: 1 }])
+    const t = received[0]?.t ?? 0
+    expect(t).toBeGreaterThan(Date.now() - 1000)
+    otherTab.postMessage({ t: t + 1, d: { count: 10, label: 'remote', double: 1, nope: 1 } })
     await tick(20)
     expect(store.count.value).toBe(10)
     expect(store.label.value).toBe('remote')
+    // A change older than the one this tab has is not applied, and nothing else on the channel is.
+    otherTab.postMessage({ t: t - 1, d: { count: 3 } })
+    otherTab.postMessage({ count: 4, label: 'old format' })
     await tick(20)
+    expect(store.$snapshot()).toEqual({ count: 10, label: 'remote' })
     expect(received.length).toBe(1)
     otherTab.close()
+  })
+})
+
+// Two tabs are two stores under one storage key: each has its own state, and they share the storage
+// and the channel, as two documents of one origin do.
+const prefs = (key: string, debounce: number) =>
+  defineStore(uid('tab'), () => ({ units: signal('metric'), language: signal('en') }), {
+    persist: { key, debounce },
+  })
+const saved = (key: string): unknown => JSON.parse(localStorage.getItem(key) ?? 'null')?.d
+
+describe('persistence: edits that cross', () => {
+  test('an edit made while an async read is on its way is kept, merged and saved', async () => {
+    const id = uid('draft')
+    let resolve: (v: unknown) => void = () => {}
+    const writes: unknown[] = []
+    const store = useStore(
+      defineStore(id, () => ({ title: signal(''), region: signal('none') }), {
+        persist: {
+          storage: {
+            get: () => new Promise((r) => (resolve = r)),
+            set: (_k, v) => void writes.push(v),
+            remove: () => {},
+          },
+          sync: false,
+        },
+      }),
+    )
+    store.title.value = 'Today'
+    // Nothing is written before the saved copy has been read: the write would replace it.
+    await tick()
+    expect(writes).toEqual([])
+    resolve({ v: 1, d: { title: 'Yesterday', region: 'eu' } })
+    await store.$ready
+    expect(store.$snapshot()).toEqual({ title: 'Today', region: 'eu' })
+    await tick()
+    expect(writes).toEqual([{ v: 1, d: { title: 'Today', region: 'eu' } }])
+  })
+
+  test('a field set back to its first value during the read still wins over the saved one', async () => {
+    let resolve: (v: unknown) => void = () => {}
+    const store = useStore(
+      defineStore(uid('back'), () => ({ title: signal('') }), {
+        persist: {
+          storage: {
+            get: () => new Promise((r) => (resolve = r)),
+            set: () => {},
+            remove: () => {},
+          },
+          sync: false,
+        },
+      }),
+    )
+    store.title.value = 'Today'
+    store.title.value = ''
+    resolve({ v: 1, d: { title: 'Yesterday' } })
+    await store.$ready
+    expect(store.title.value).toBe('')
+  })
+
+  test("another tab's change that arrives during the read is newer than the saved copy", async () => {
+    const id = uid('remote')
+    let resolve: (v: unknown) => void = () => {}
+    const store = useStore(
+      defineStore(id, () => ({ title: signal(''), region: signal('none') }), {
+        persist: {
+          storage: {
+            get: () => new Promise((r) => (resolve = r)),
+            set: () => {},
+            remove: () => {},
+          },
+        },
+      }),
+    )
+    const otherTab = new BroadcastChannel(`fyrqo:${id}`)
+    otherTab.postMessage({ t: Date.now(), d: { title: 'Elsewhere' } })
+    await tick(20)
+    resolve({ v: 1, d: { title: 'Yesterday', region: 'eu' } })
+    await store.$ready
+    expect(store.$snapshot()).toEqual({ title: 'Elsewhere', region: 'eu' })
+    otherTab.close()
+  })
+
+  test('two tabs change different fields inside the write delay: both changes reach both and the storage', async () => {
+    const key = uid('prefs')
+    const a = useStore(prefs(key, 30))
+    const b = useStore(prefs(key, 30))
+    a.units.value = 'imperial'
+    await tick(10)
+    b.language.value = 'fr'
+    await tick(120)
+    expect(a.$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
+    expect(b.$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
+    expect(saved(key)).toEqual({ units: 'imperial', language: 'fr' })
+    // A reload reads what both tabs show.
+    expect(useStore(prefs(key, 30)).$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
+  })
+
+  test('two tabs write different fields at the same moment: nothing is lost', async () => {
+    const key = uid('prefs')
+    const a = useStore(prefs(key, 0))
+    const b = useStore(prefs(key, 0))
+    // Both writes leave before either tab hears of the other's.
+    a.units.value = 'imperial'
+    b.language.value = 'fr'
+    await tick(60)
+    expect(a.$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
+    expect(b.$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
+    expect(saved(key)).toEqual({ units: 'imperial', language: 'fr' })
+    expect(useStore(prefs(key, 0)).$snapshot()).toEqual({ units: 'imperial', language: 'fr' })
+  })
+
+  test('two tabs change the same field: one value wins in both, in storage and after a reload', async () => {
+    for (const [debounce, gap] of [
+      [0, 0],
+      [30, 10],
+    ] as const) {
+      const key = uid('prefs')
+      const a = useStore(prefs(key, debounce))
+      const b = useStore(prefs(key, debounce))
+      a.units.value = 'imperial'
+      if (gap) await tick(gap)
+      b.units.value = 'nautical'
+      await tick(120)
+      const winner = a.units.value
+      expect(['imperial', 'nautical']).toContain(winner)
+      expect(b.units.value).toBe(winner)
+      expect(saved(key)).toEqual({ units: winner, language: 'en' })
+      expect(useStore(prefs(key, debounce)).units.value).toBe(winner)
+    }
+  })
+
+  test('three tabs at once: every tab and the storage end with all three changes', async () => {
+    const key = uid('trio')
+    const def = () =>
+      defineStore(uid('tab'), () => ({ a: signal(0), b: signal(0), c: signal(0) }), {
+        persist: { key },
+      })
+    const tabs = [useStore(def()), useStore(def()), useStore(def())] as const
+    tabs[0].a.value = 1
+    tabs[1].b.value = 2
+    tabs[2].c.value = 3
+    await tick(60)
+    for (const tab of tabs) expect(tab.$snapshot()).toEqual({ a: 1, b: 2, c: 3 })
+    expect(saved(key)).toEqual({ a: 1, b: 2, c: 3 })
   })
 })
 

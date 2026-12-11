@@ -20,6 +20,12 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
+/// Pages regenerating right now, by cache key: each render with its number, one render per page however many
+/// requests arrive. The request context shares it, so `revalidate_path` takes a page's render out: that render
+/// began before the change and is not stored, and the next request renders anew. A page is in it only while
+/// it renders, so it is as large as the renders running at once, never as the traffic so far.
+pub(crate) type Regenerating = Arc<Mutex<HashMap<String, (u64, Shared<BoxFuture<'static, Option<CacheEntry>>>)>>>;
+
 macro_rules! shared_fn {
     ($(#[$m:meta])* $name:ident = $($sig:tt)*) => {
         $(#[$m])*
@@ -189,7 +195,9 @@ struct Inner {
     operations: HashMap<String, crate::schema::Operation>,
     /// `src/channels/<name>.ts`, by name.
     channels: HashMap<String, Arc<crate::realtime::Channel>>,
-    regenerating: Mutex<HashMap<String, Shared<BoxFuture<'static, Option<CacheEntry>>>>>,
+    regenerating: Regenerating,
+    /// Numbers the renders in `regenerating`.
+    renders: std::sync::atomic::AtomicU64,
     /// `images` as a JS value, for `<Image>` (`fyrqo::image`).
     image_options: Arc<Value>,
     /// `i18n`: catalogs and locale rules, read once.
@@ -517,7 +525,8 @@ impl AppBuilder {
                         })
                         .collect()
                 },
-                regenerating: Mutex::new(HashMap::new()),
+                regenerating: Arc::new(Mutex::new(HashMap::new())),
+                renders: std::sync::atomic::AtomicU64::new(0),
             }),
         })
     }
@@ -803,6 +812,7 @@ impl App {
             None => ctx.locale = inner.options.lang.clone().unwrap_or_else(|| d::LANG.to_string()),
         }
         ctx.store = Some(inner.store.clone());
+        ctx.regenerating = Some(inner.regenerating.clone());
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
         ctx.files = inner.files.clone();
@@ -1542,9 +1552,10 @@ impl Inner {
         ctx: Arc<Ctx>,
     ) -> Shared<BoxFuture<'static, Option<CacheEntry>>> {
         let mut map = self.regenerating.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(r) = map.get(&key) {
+        if let Some((_, r)) = map.get(&key) {
             return r.clone();
         }
+        let id = self.renders.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let this = self.clone();
         let k = key.clone();
         let fut: BoxFuture<'static, Option<CacheEntry>> = Box::pin(async move {
@@ -1553,6 +1564,7 @@ impl Inner {
             parts.headers.insert("x-fyrqo-prerender", HeaderValue::from_static("1"));
             let mut fresh = Ctx::new(parts, ctx.url.clone(), Body::Empty, ctx.platform.clone());
             fresh.store = ctx.store.clone();
+            fresh.regenerating.clone_from(&ctx.regenerating);
             fresh.kv = ctx.kv.clone();
             fresh.db = ctx.db.clone();
             fresh.files = ctx.files.clone();
@@ -1583,7 +1595,16 @@ impl Inner {
                     match body {
                         Some(body) => {
                             let entry = CacheEntry { body, status, headers, time: fresh.platform.now_ms() };
-                            this.store.set(&k, entry.clone()).await;
+                            // Invalidated while it rendered: its visitors asked before the change and get
+                            // this copy, the cache does not.
+                            if this.renders_still(&k, id) {
+                                this.store.set(&k, entry.clone()).await;
+                                // An invalidation between that check and the write (another thread, or a
+                                // store that answers later) deleted first: what it dropped does not come back.
+                                if !this.renders_still(&k, id) {
+                                    this.store.delete(&k).await;
+                                }
+                            }
                             Some(entry)
                         }
                         None => None,
@@ -1591,14 +1612,22 @@ impl Inner {
                 }
                 _ => None,
             };
-            if let Ok(mut m) = this.regenerating.lock() {
+            // Not the render a later request started for the same page after an invalidation.
+            if let Ok(mut m) = this.regenerating.lock()
+                && m.get(&k).is_some_and(|(n, _)| *n == id)
+            {
                 m.remove(&k);
             }
             out
         });
         let shared = fut.shared();
-        map.insert(key, shared.clone());
+        map.insert(key, (id, shared.clone()));
         shared
+    }
+
+    /// Whether render `id` is still the one on its way for `key`: `revalidate_path` has not taken it out.
+    fn renders_still(&self, key: &str, id: u64) -> bool {
+        self.regenerating.lock().is_ok_and(|m| m.get(key).is_some_and(|(n, _)| *n == id))
     }
 }
 

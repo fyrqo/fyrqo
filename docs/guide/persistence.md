@@ -97,9 +97,18 @@ return (
 )
 ```
 
+A field changed before the read arrives is kept: when the saved copy comes in, the fields edited meanwhile keep their new value, the others take the saved one, and the result is saved. Nothing is written before the read has arrived, so an early edit can't replace the saved copy with defaults.
+
 ## Cross-tab sync
 
-With `sync` (on by default), every write is broadcast over a `BroadcastChannel` named after the storage key. Other tabs apply it in one batch and **don't write it back**, so there are no loops. Turn it off with `sync: false`.
+With `sync` (on by default), every write tells the other tabs which fields changed, over a `BroadcastChannel` named after the storage key. Other tabs apply them in one batch and **don't send them back**, so there are no loops. Turn it off with `sync: false`.
+
+Two tabs can change the store at the same moment (inside one `debounce` delay, for instance):
+
+- **Different fields**: both changes are kept, in both tabs and in storage. A tab only sends the fields it changed, so it can't undo a change to a field it never touched.
+- **The same field**: the later write wins, and it is the same one in every tab and in storage, whatever order the tabs hear of the two changes in.
+
+Tabs that run different versions of the app during a deploy may not understand each other's messages; they ignore them and agree again once reloaded.
 
 Try it: open the [showcase](/showcase) in two tabs and add something to the cart.
 

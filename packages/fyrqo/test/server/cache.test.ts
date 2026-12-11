@@ -163,6 +163,126 @@ describe('incremental regeneration', () => {
   })
 })
 
+describe('a render that began before revalidatePath', () => {
+  /** A catalog page: its loader reads the edition, then waits to be released. */
+  function catalog(cache?: CacheStore) {
+    let edition = 1
+    const paused: (() => void)[] = []
+    const routes: RouteDef[] = [
+      {
+        id: '/catalog',
+        pattern: '/catalog',
+        layouts: [],
+        page: {
+          revalidate: 300,
+          loader: async () => {
+            const read = edition
+            await new Promise<void>((resume) => paused.push(resume))
+            return read
+          },
+          default: (p) => new SSRNode(`<p>edition ${p.data as number}</p>`) as never,
+        },
+      },
+    ]
+    const handler = createHandler({ routes, manifest, options: cache ? { cache } : {} })
+    return {
+      /** Starts a request; resolves once its loader has read the edition (or it was answered). */
+      async ask(path: string): Promise<{ response: Promise<Response>; loaders: number }> {
+        const response = handler(get(path))
+        await Bun.sleep(5)
+        return { response, loaders: paused.length }
+      },
+      /** The publisher changes the catalog and waits for the invalidation to complete. */
+      async publish(next: number): Promise<void> {
+        edition = next
+        await revalidatePath('/catalog')
+      },
+      release(): void {
+        for (const resume of paused.splice(0)) resume()
+      },
+    }
+  }
+  const state = async (res: Response): Promise<[string | null, string]> => [
+    res.headers.get('x-fyrqo-cache'),
+    await body(res),
+  ]
+
+  for (const path of ['/catalog', '/catalog?page=2'])
+    test(`does not put its result in the cache after it: ${path}`, async () => {
+      const app = catalog()
+      const early = await app.ask(path)
+      expect(early.loaders).toBe(1)
+      await app.publish(2)
+      app.release()
+      // Its own visitor asked before the publish: the page as it was read.
+      expect(await state(await early.response)).toEqual(['MISS', 'edition 1'])
+      // Nothing was stored: the next visitor gets the published edition, and that one is kept.
+      const next = await app.ask(path)
+      expect(next.loaders).toBe(1)
+      app.release()
+      expect(await state(await next.response)).toEqual(['MISS', 'edition 2'])
+      expect(await state(await (await app.ask(path)).response)).toEqual(['HIT', 'edition 2'])
+    })
+
+  test('a store that writes late does not bring back what revalidatePath dropped meanwhile', async () => {
+    const kept = new Map<string, CacheEntry>()
+    const app = catalog({
+      get: (key) => kept.get(key),
+      // As a remote store may: the write lands after a delete that was sent later.
+      set: async (key, entry) => {
+        await Bun.sleep(20)
+        kept.set(key, entry)
+      },
+      delete: (key) => void kept.delete(key),
+      keys: () => kept.keys(),
+    })
+    const early = await app.ask('/catalog')
+    app.release()
+    await Bun.sleep(5) // rendered: the write is on its way
+    await app.publish(2)
+    expect(await state(await early.response)).toEqual(['MISS', 'edition 1'])
+    expect([...kept.keys()]).toEqual([])
+    const next = await app.ask('/catalog')
+    app.release()
+    expect(await state(await next.response)).toEqual(['MISS', 'edition 2'])
+  })
+
+  test('a request after it does not wait for that render: it starts its own', async () => {
+    const app = catalog()
+    const early = await app.ask('/catalog')
+    await app.publish(2)
+    // The first render is still on its way: this request must not be answered with what it read.
+    const late = await app.ask('/catalog')
+    expect(late.loaders).toBe(2)
+    app.release()
+    expect(await state(await early.response)).toEqual(['MISS', 'edition 1'])
+    expect(await state(await late.response)).toEqual(['MISS', 'edition 2'])
+    expect(await state(await (await app.ask('/catalog')).response)).toEqual(['HIT', 'edition 2'])
+  })
+
+  test('another path’s invalidation, or one that completed before the render began, leaves a render alone', async () => {
+    const app = catalog()
+    const first = await app.ask('/catalog')
+    app.release()
+    await first.response
+    // Another path's invalidation leaves this page's render alone: it is stored.
+    const other = await app.ask('/catalog?page=3')
+    await revalidatePath('/elsewhere')
+    app.release()
+    await other.response
+    expect(await state(await (await app.ask('/catalog?page=3')).response)).toEqual([
+      'HIT',
+      'edition 1',
+    ])
+    // After the invalidation completed, a render that ends is the newest: it is stored.
+    await app.publish(2)
+    const after = await app.ask('/catalog')
+    app.release()
+    expect(await state(await after.response)).toEqual(['MISS', 'edition 2'])
+    expect(await state(await (await app.ask('/catalog')).response)).toEqual(['HIT', 'edition 2'])
+  })
+})
+
 test('each host has its own cached copy, and revalidatePath clears them all', async () => {
   let renders = 0
   const routes: RouteDef[] = [

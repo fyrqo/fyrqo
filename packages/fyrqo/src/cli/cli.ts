@@ -8,7 +8,7 @@ import { build, channelFiles, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
-import { writeEnvTypes } from './env.ts'
+import { appEnv, writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
@@ -47,6 +47,12 @@ function flag(args: string[], name: string): string | undefined {
 export async function run(args: string[]): Promise<void> {
   const [command] = args
   const root = resolve(flag(args, '--root') ?? process.cwd())
+  // Bun read the `.env` files of the folder the command was started in: with `--root` the app's are elsewhere.
+  const env = appEnv(root, process.cwd(), process.env)
+  if (env) {
+    for (const name of env.remove) delete process.env[name]
+    Object.assign(process.env, env.set)
+  }
   const portArg = flag(args, '--port')
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')

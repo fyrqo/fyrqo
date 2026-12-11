@@ -37,6 +37,42 @@ test('follows extends chains', () => {
   expect(() => compilerOptions(join(root, 'loop.json'))).toThrow('extends itself')
 })
 
+test('two presets that extend the same base are not a cycle', () => {
+  // An app preset and an organization preset over one base: TypeScript accepts it (5.0, `extends` as a list).
+  write('shared/base.json', '{ "compilerOptions": { "strict": true, "target": "ES2022" } }')
+  write(
+    'shared/app.json',
+    '{ "extends": "./base.json", "compilerOptions": { "exactOptionalPropertyTypes": true } }',
+  )
+  write(
+    'shared/org.json',
+    '{ "extends": "./base.json", "compilerOptions": { "target": "ESNext" } }',
+  )
+  write('shared/tsconfig.json', '{ "extends": ["./app.json", "./org.json"] }')
+  expect(compilerOptions(join(root, 'shared', 'tsconfig.json'))).toEqual({
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    target: 'ESNext',
+  })
+  // The same preset named twice, and a base reached at two depths, are fine too.
+  write('shared/twice.json', '{ "extends": ["./app.json", "./app.json", "./base.json"] }')
+  expect(compilerOptions(join(root, 'shared', 'twice.json'))).toMatchObject({ strict: true })
+  mkdirSync(join(root, 'shared', 'src'), { recursive: true })
+  expect(checkSources(join(root, 'shared'), join(root, 'shared', 'src'))).toEqual([])
+})
+
+test('a real cycle is still refused, whichever file it is entered from', () => {
+  write('cycle/a.json', '{ "extends": "./b.json" }')
+  write('cycle/b.json', '{ "extends": ["./base.json", "./c.json"] }')
+  write('cycle/c.json', '{ "extends": "./a.json" }')
+  write('cycle/base.json', '{ "compilerOptions": { "strict": true } }')
+  write('cycle/tsconfig.json', '{ "extends": ["./base.json", "./a.json"] }')
+  for (const file of ['a.json', 'b.json', 'c.json', 'tsconfig.json'])
+    expect(() => compilerOptions(join(root, 'cycle', file))).toThrow(
+      /tsconfig extends itself: .*cycle.(a|b|c)\.json/,
+    )
+})
+
 test('a strict TS app passes; plain JS and loose configs are refused', () => {
   write('src/routes/+page.tsx', 'export default () => null')
   expect(checkSources(root, join(root, 'src'))).toEqual([])

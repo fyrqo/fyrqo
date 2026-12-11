@@ -642,9 +642,12 @@ export function createHandler(app: App): Handler {
   const serveStale = app.options?.isr?.serveStale ?? ISR_SERVE_STALE
   /** Seconds past `revalidate` a copy may still be served: none when stale copies aren't served. */
   const staleFor = serveStale ? swr : 0
-  registerStore(store)
-  /** Pages regenerating right now: one render per page, however many requests arrive. */
+  /**
+   * Pages regenerating right now: one render per page, however many requests arrive. `revalidatePath` takes a
+   * page's render out: it began before the change, so it is not stored, and the next request renders anew.
+   */
   const regenerating = new Map<string, Promise<CacheEntry | null>>()
+  registerStore(store, regenerating)
 
   /** Renders a page to a cache entry, or `null` if it must not be cached. */
   async function regenerate(
@@ -682,10 +685,18 @@ export function createHandler(app: App): Handler {
           headers: [...res.headers].filter(([k]) => k !== 'cache-control'),
           time: Date.now(),
         }
+        // Invalidated while it rendered: its visitors asked before the change and get this copy, the cache
+        // does not. Checked in the same step as the write, so no invalidation fits between the two.
+        if (regenerating.get(key) !== running) return entry
         // Kept while it can still be served: fresh, then (with `serveStale`) stale while it regenerates.
         await store.set(key, entry, { ttl: seconds + staleFor })
+        // Invalidated while a store that answers later was writing: what it dropped does not come back.
+        if (regenerating.get(key) !== running) await store.delete(key)
         return entry
-      })().finally(() => regenerating.delete(key))
+      })().finally(() => {
+        // Not the render a later request started for the same page after an invalidation.
+        if (regenerating.get(key) === running) regenerating.delete(key)
+      })
       regenerating.set(key, running)
     }
     return running

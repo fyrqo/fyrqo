@@ -1114,7 +1114,8 @@ function redirect(location: string, status?: 301 | 302 | 303 | 307 | 308): Respo
 #### `revalidatePath`
 
 Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next
-request renders it fresh. Call it after changing data, from an action or an endpoint.
+request renders it fresh. Call it after changing data, from an action or an endpoint: a render of the page
+that is on its way when it is called read the data before, and is not cached.
 
 ```ts
 function revalidatePath(path: string): Promise<void>
@@ -4121,7 +4122,8 @@ function renderNative(binary: string, outDir: string, out: string, jobs: readonl
 #### `staticPathRules`
 
 Path rules for static files in `dir`, e.g. `/favicon.svg`, `/images/*`, plus prerendered
-pages by their URL (`/about`, not `/about.html`).
+pages by their URL (`/about`, not `/about.html`). It knows the prerendered pages, not the app's
+routes: a folder without one is a rule as a whole, also when a route matches a URL inside it.
 
 ```ts
 function staticPathRules(dir: string, limit?: number, prerendered?: string[], assetsPrefix?: string): string[]

@@ -36,10 +36,14 @@ export function parseJsonc(text: string): unknown {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'))
 }
 
-/** The effective `compilerOptions` of a tsconfig, following `extends` (paths and packages). */
-export function compilerOptions(file: string, seen = new Set<string>()): Record<string, unknown> {
-  if (seen.has(file)) throw new Error(`[fyrqo] tsconfig extends itself: ${file}`)
-  seen.add(file)
+/**
+ * The effective `compilerOptions` of a tsconfig, following `extends` (paths and packages).
+ * `chain` holds the files being followed down to this one, not every file read: two presets may
+ * share a base, and only a file that leads back to itself is a cycle.
+ */
+export function compilerOptions(file: string, chain = new Set<string>()): Record<string, unknown> {
+  if (chain.has(file)) throw new Error(`[fyrqo] tsconfig extends itself: ${file}`)
+  chain.add(file)
   const json = parseJsonc(readFileSync(file, 'utf8')) as {
     extends?: string | string[]
     compilerOptions?: Record<string, unknown>
@@ -53,12 +57,13 @@ export function compilerOptions(file: string, seen = new Set<string>()): Record<
         ? resolve(dirname(file), base)
         : Bun.resolveSync(base, dirname(file))
     if (!path.endsWith('.json') && !existsSync(path)) path += '.json'
-    merged = { ...merged, ...compilerOptions(path, seen) }
+    merged = { ...merged, ...compilerOptions(path, chain) }
   }
+  chain.delete(file)
   return { ...merged, ...json.compilerOptions }
 }
 
-function walk(dir: string, found: string[]): void {
+function walk(dir: string, found: string[], skip?: string): void {
   let entries: import('node:fs').Dirent[]
   try {
     entries = readdirSync(dir, { withFileTypes: true })
@@ -68,23 +73,27 @@ function walk(dir: string, found: string[]): void {
   for (const e of entries) {
     if (e.name === 'node_modules' || e.name.startsWith('.')) continue
     const path = join(dir, e.name)
-    if (e.isDirectory()) walk(path, found)
+    // Fyrqo's own files (`workDir`), whatever the folder is called: a build writes JavaScript there.
+    if (path === skip) continue
+    if (e.isDirectory()) walk(path, found, skip)
     else if ((JS_EXTENSIONS as readonly string[]).some((x) => e.name.endsWith(x))) found.push(path)
   }
 }
 
 /**
  * Fyrqo apps are TypeScript (and Rust): plain JavaScript sources are refused and the tsconfig
- * must be strict. Returns the problems, one per line; empty when everything is fine.
+ * must be strict. Returns the problems, one per line; empty when everything is fine. `workDir`
+ * (resolved) is not the app's sources, also when it is a folder of `srcDir`.
  */
 export function checkSources(
   root: string,
   srcDir: string,
   options: TypeScriptOptions = {},
+  workDir?: string,
 ): string[] {
   const problems: string[] = []
   const js: string[] = []
-  walk(srcDir, js)
+  walk(srcDir, js, workDir)
   for (const f of js)
     problems.push(
       `${relative(root, f)}: plain JavaScript is not supported; rename it to .ts or .tsx`,
@@ -105,7 +114,13 @@ export function checkSources(
   return problems
 }
 
-export function assertSources(root: string, srcDir: string, options: TypeScriptOptions = {}): void {
-  const problems = checkSources(root, srcDir, options)
+/** Throws with every problem `checkSources` finds. */
+export function assertSources(
+  root: string,
+  srcDir: string,
+  options: TypeScriptOptions = {},
+  workDir?: string,
+): void {
+  const problems = checkSources(root, srcDir, options, workDir)
   if (problems.length) throw new Error(`[fyrqo] TypeScript only:\n  ${problems.join('\n  ')}`)
 }
