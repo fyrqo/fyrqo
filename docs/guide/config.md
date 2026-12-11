@@ -215,6 +215,14 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `routes.types` | `boolean` | `true` | Write `.fyrqo/types/routes.d.ts` (and `.fyrqo/rust/routes.rs` with a crate). |
 | `routes.checkIds` | `"error" \| "warn" \| false` | `"error"` | `PageProps<'/x'>`, `LayoutProps<'/x'>` or `RequestContext<'/x'>` in a route file naming another route: fail the build, warn, or `false`. |
 | `routes.invalidSearch` | `"defaults" \| "400"` | `"defaults"` | A query string that fails the route's `search` schema: drop the bad keys and apply defaults, or answer 400. |
+| `env` | `object` | — | Environment variables: which ones browser code may read, and which ones the server needs. |
+| `env.publicPrefix` | `string` | `"FYRQO_PUBLIC_"` | Variables whose name starts with this are public: `import.meta.env.<name>` is inlined into browser code at build time. Every other variable stays on the server. |
+| `env.public` | `object of object` | — | The public variables the app reads (`{ FYRQO_PUBLIC_API_URL: { required: true } }`). `fyrqo sync` types them, and the build fails when a `required` one is not set. |
+| `env.server` | `object of object` | — | The variables only the server reads (`{ DATABASE_URL: { required: true } }`). The server refuses to start, on both runtimes, when a `required` one is not set. |
+| `env.scan` | `boolean` | `true` | Search the browser build for the values of server variables (those in `env.server` and in the app's `.env` files) and fail the build on a match. |
+| `env.scanMinLength` | `number` | `8` | The scan skips server variables whose value is shorter than this many characters: a short value is found by chance. |
+| `serverOnly` | `object` | — | Server-only modules: the build fails, with the import chain, when island code reaches one. |
+| `serverOnly.dirs` | `string[]` | `["src/server"]` | Folders (relative to the project root) whose modules are server-only, besides `*.server.ts` files and modules that import `fyrqo/server-only`. |
 | `srcDir` | `string` | `"src"` | Source directory. |
 | `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |

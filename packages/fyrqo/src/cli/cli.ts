@@ -8,6 +8,7 @@ import { build, channelFiles, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
+import { writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
@@ -78,6 +79,13 @@ export async function run(args: string[]): Promise<void> {
       if (crates.length) console.log('  .fyrqo/rust/routes.rs: for fyrqo::routes!()')
     }
     writeRustTypes(root, crates)
+    // `import.meta.env.FYRQO_PUBLIC_X`: the public variables the config declares.
+    writeEnvTypes(root, config.env)
+    const declared = Object.keys(config.env.public).length
+    if (declared > 0)
+      console.log(
+        `  .fyrqo/types/env.d.ts: ${declared} public variable${declared === 1 ? '' : 's'}`,
+      )
     if (config.i18n) {
       // `ctx.locale` and `Locale`: the configured locales.
       mkdirSync(join(root, TYPES_DIR), { recursive: true })

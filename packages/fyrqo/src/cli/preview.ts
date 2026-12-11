@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createServer, type ServeOptions } from '#serve'
 import { bunFiles, serveBun } from '#serve/bun'
 import { type ConfigOverrides, loadConfig } from './config.ts'
+import { requiredServerEnv } from './env.ts'
 import { listen, movedNote } from './listen.ts'
 
 /** Serves the production build locally, with the same server and options as production. */
@@ -20,6 +21,8 @@ export async function preview(
     host: 'localhost',
     shutdown: { ...config.server.shutdown, signals: false },
     env: { FYRQO_MODE: config.backend.mode },
+    // As in production: the server does not start without its required variables.
+    requiredEnv: requiredServerEnv(config.env),
   }
   // The header rules the build resolved (`security`, with the CSP hashes, and `headers`), as production has them.
   const serveJson = join(config.outDir, 'server', 'serve.json')

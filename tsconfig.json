@@ -31,6 +31,7 @@
     "paths": {
       "fyrqo": ["./packages/fyrqo/src/cli/index.ts"],
       "fyrqo/server": ["./packages/fyrqo/src/cli/server.ts"],
+      "fyrqo/server-only": ["./packages/fyrqo/src/cli/server-only.ts"],
       "fyrqo/config": ["./packages/fyrqo/src/cli/config.ts"],
       "fyrqo/jsx-runtime": ["./packages/fyrqo/src/cli/jsx-runtime.ts"],
       "fyrqo/jsx-dev-runtime": ["./packages/fyrqo/src/cli/jsx-runtime.ts"],

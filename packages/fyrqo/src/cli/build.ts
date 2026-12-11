@@ -28,6 +28,7 @@ import type { RouteDef } from '#router'
 import { type BoundaryFile, importPath, scanRoutes } from '#router/scan'
 import type { Builtin, ClientManifest } from '#server'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
+import { builtinGuard, serverOnlyMessage, serverOnlyReaches } from './boundary.ts'
 import type { ResolvedConfig } from './config.ts'
 import {
   ADDON_FILE,
@@ -40,6 +41,17 @@ import {
   workerClientGuard,
 } from './crates.ts'
 import { extractDataUrls, latinFonts } from './css-assets.ts'
+import {
+  assertPublicEnv,
+  type BuildEnv,
+  findSecrets,
+  publicEnv,
+  requiredServerEnv,
+  secrets,
+  secretsMessage,
+  serverEnvMessage,
+  writeEnvTypes,
+} from './env.ts'
 import { resolveHeaderRules } from './headers.ts'
 import {
   appI18nOptions,
@@ -144,6 +156,8 @@ export interface BuildOptions {
   addon?: string
   /** Dev: the image pipeline, kept across rebuilds (it serves `/_fyrqo/img/` on demand). */
   images?: ImagePipeline
+  /** The environment the build reads variables from. Default: `process.env`. */
+  env?: BuildEnv
 }
 
 export interface BuildResult {
@@ -161,6 +175,12 @@ export interface BuildResult {
 }
 
 const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
+
+/** Stops a build that breaks the line between server and browser code, leaving no browser files behind. */
+function refuse(clientDir: string, message: string): never {
+  rmSync(clientDir, { recursive: true, force: true })
+  throw new Error(message)
+}
 
 function fail(label: string, logs: readonly { message: string }[]): never {
   // One message per problem: a missing package fails each import of it the same way.
@@ -364,6 +384,11 @@ export async function build(
 ): Promise<BuildResult> {
   assertSources(config.root, config.srcDir, config.typescript)
   writeAppTypes(config.root)
+  // Public variables are part of the build: both bundles inline them, so a required one must be set now.
+  const buildEnv = options.env ?? process.env
+  writeEnvTypes(config.root, config.env)
+  assertPublicEnv(config.env, buildEnv)
+  const env = publicEnv(config.env, buildEnv)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
     await writeRouteTypes(
@@ -450,6 +475,7 @@ export async function build(
       fyrqoPlugin({
         mode: 'ssr',
         root: config.root,
+        env,
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
         routes: { dir: join(config.srcDir, 'routes'), checkIds: config.routes.checkIds },
         onIslands: (file, id) => islands.set(id, file),
@@ -474,7 +500,11 @@ export async function build(
   }
   let routerUrl: string | undefined
   let routerMoved: [string, string] | undefined
+  /** Text files of the browser build: searched for the values of server variables. */
+  const browserFiles: { file: string; text: string }[] = []
   if (islands.size > 0 || routerEntry) {
+    /** Variables only the server has, read by modules of the browser build. */
+    const serverEnv = new Map<string, string[]>()
     const client = await Bun.build({
       entrypoints: [...islands.values(), ...(routerEntry ? [routerEntry] : [])],
       root: config.root,
@@ -484,6 +514,8 @@ export async function build(
       splitting: true,
       minify: !dev,
       sourcemap: dev ? 'inline' : 'none',
+      // The import graph as the bundler resolved it: what the server-only check walks.
+      metafile: true,
       naming: {
         entry: `${ASSET_DIR}/[dir]/[name]-[hash].[ext]`,
         chunk: `${ASSET_DIR}/c-[hash].[ext]`,
@@ -500,9 +532,12 @@ export async function build(
         images.plugin(),
         rustClientGuard(),
         workerClientGuard(join(config.srcDir, WORKER_ENTRY)),
+        builtinGuard(),
         fyrqoPlugin({
           mode: 'dom',
           root: config.root,
+          env,
+          onServerEnv: (file, reads) => serverEnv.set(file, reads),
           ...(i18nCompile
             ? {
                 i18n: i18nCompile,
@@ -515,6 +550,30 @@ export async function build(
       throw: false,
     })
     if (!client.success) fail('Client build', client.logs)
+    if (!client.metafile)
+      refuse(
+        clientDir,
+        '[fyrqo] The bundler returned no import graph, so server-only modules cannot be checked. Update Bun.',
+      )
+    const reaches = serverOnlyReaches(client.metafile, [...islands.values()], {
+      root: config.root,
+      dirs: config.serverOnly.dirs,
+    })
+    if (reaches.length > 0) refuse(clientDir, serverOnlyMessage(reaches))
+    if (serverEnv.size > 0)
+      refuse(
+        clientDir,
+        serverEnvMessage(
+          [...serverEnv].map(([file, reads]) => ({
+            file: relative(config.root, file).split('\\').join('/'),
+            reads,
+          })),
+          config.env.publicPrefix,
+        ),
+      )
+    for (const o of client.outputs)
+      if (/\.(js|css|json|map|html|svg|txt)$/.test(o.path))
+        browserFiles.push({ file: relative(clientDir, o.path), text: await o.text() })
     for (const [id, file] of islands) {
       const rel = relative(config.root, file).replace(/\.[jt]sx?$/, '')
       const out = client.outputs.find(
@@ -592,6 +651,7 @@ export async function build(
         config.cssAssetInlineLimit,
       )
       writeFileSync(out.path, text)
+      browserFiles.push({ file: relative(clientDir, out.path), text })
       fonts = latinFonts(text, config.fontPreloads)
       cssBytes = brotli(text)
       if (text.length <= config.inlineCssLimit && !text.includes('url(')) {
@@ -601,6 +661,13 @@ export async function build(
         css = { href: `/${relative(clientDir, out.path).split('\\').join('/')}` }
       }
     }
+  }
+
+  // A server variable's value in a browser file is a leak the import check could not see (a copied constant,
+  // an imported JSON file): the build stops, naming the variable and the file, never the value.
+  if (config.env.scan) {
+    const leaked = findSecrets(browserFiles, secrets(config.env, config.root, buildEnv))
+    if (leaked.length > 0) refuse(clientDir, secretsMessage(leaked, config.env.publicPrefix))
   }
 
   // 5. Manifest and the entry adapters import.
@@ -702,7 +769,13 @@ export async function build(
   )
   const appOptions = { ...baseOptions, headers }
   // Files get the same rules; the host adds `dir` when it starts.
-  const serveOptions = { ...config.server, static: { ...config.server.static, headers } }
+  const requiredEnv = requiredServerEnv(config.env)
+  const serveOptions = {
+    ...config.server,
+    static: { ...config.server.static, headers },
+    // Checked when the server starts, on both runtimes.
+    ...(requiredEnv.length > 0 ? { requiredEnv } : {}),
+  }
   // The same values as JSON, for the Rust runtime (and any other host).
   writeFileSync(join(serverDir, 'manifest.json'), JSON.stringify(manifest))
   writeFileSync(join(serverDir, 'options.json'), JSON.stringify(appOptions))

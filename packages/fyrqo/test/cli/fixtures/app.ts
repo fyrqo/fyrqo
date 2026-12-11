@@ -1,0 +1,68 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { type BuildResult, build } from '../../../src/cli/build.ts'
+import { loadConfig } from '../../../src/cli/config.ts'
+import type { BuildEnv } from '../../../src/cli/env.ts'
+
+const TSCONFIG = JSON.stringify({
+  compilerOptions: {
+    strict: true,
+    exactOptionalPropertyTypes: true,
+    jsx: 'preserve',
+    jsxImportSource: 'fyrqo',
+  },
+})
+
+/** A component that needs client JavaScript (it binds an event), with `imports` and `body` before it. */
+export const island = (imports = '', body = ''): string => `${imports}
+${body}
+export function Cart() {
+  return <button onClick={() => {}}>Add</button>
+}
+`
+
+/** A page that renders the island in `src/components/Cart.tsx`. */
+export const PAGE = `import { Cart } from '../components/Cart.tsx'
+export default function Home() {
+  return <Cart />
+}
+`
+
+/** Temp projects for build tests: `create` writes one, `remove` deletes them all. */
+export function projects(): {
+  create: (files: Record<string, string>) => string
+  remove: () => void
+} {
+  const roots: string[] = []
+  return {
+    create(files) {
+      // The real path: Bun names modules by it, and the tests compare paths.
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'fyrqo-app-')))
+      roots.push(root)
+      for (const [file, text] of Object.entries({ 'tsconfig.json': TSCONFIG, ...files })) {
+        mkdirSync(dirname(join(root, file)), { recursive: true })
+        writeFileSync(join(root, file), text)
+      }
+      return root
+    },
+    remove() {
+      for (const root of roots) rmSync(root, { recursive: true, force: true })
+    },
+  }
+}
+
+/** Builds the project at `root` as `fyrqo build` does, with `env` as its environment. */
+export async function buildApp(root: string, env: BuildEnv = {}): Promise<BuildResult> {
+  return build(await loadConfig(root, 'production'), { env })
+}
+
+/** The message a build of `root` fails with, or `''` when it succeeds. */
+export async function buildError(root: string, env: BuildEnv = {}): Promise<string> {
+  try {
+    await buildApp(root, env)
+    return ''
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
+}

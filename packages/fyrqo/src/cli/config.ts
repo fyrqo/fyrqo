@@ -10,6 +10,7 @@ import type { OpenApiOptions } from '#openapi'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
 import type { DepEquivalent } from './add.ts'
+import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import type { OgOptions } from './og.ts'
@@ -226,6 +227,13 @@ export interface FyrqoConfig {
   i18n?: I18nConfig
   /** Where reader preferences (`preference()` from `fyrqo/store`) are kept. */
   preferences?: { cookie?: string; maxAge?: number }
+  /**
+   * Environment variables (RFC 0015). A variable stays on the server unless its name starts with `publicPrefix`
+   * (`FYRQO_PUBLIC_`): those are read as `import.meta.env.FYRQO_PUBLIC_X` anywhere, inlined at build time.
+   */
+  env?: EnvConfig
+  /** Server-only modules (RFC 0015): the build fails, with the import chain, when island code reaches one. */
+  serverOnly?: ServerOnlyConfig
   srcDir?: string
   outDir?: string
   publicDir?: string
@@ -247,6 +255,14 @@ export interface FyrqoConfig {
   port?: number
   /** How many ports dev/preview try when the port is taken. */
   portAttempts?: number
+}
+
+export interface ServerOnlyConfig {
+  /**
+   * Folders, relative to the project root, whose modules are server-only. Default `['src/server']`. A file named
+   * `*.server.ts` and a module that imports `fyrqo/server-only` are server-only wherever they are.
+   */
+  dirs?: string[]
 }
 
 export interface RoutesConfig {
@@ -389,6 +405,9 @@ export interface ResolvedConfig {
   images: ResolvedImages
   i18n?: ResolvedI18n
   preferences: { cookie: string; maxAge: number }
+  env: ResolvedEnv
+  /** Folders whose modules are server-only (absolute). */
+  serverOnly: { dirs: string[] }
   routes: Required<Omit<RoutesConfig, 'invalidSearch'>>
   srcDir: string
   outDir: string
@@ -688,6 +707,12 @@ export async function loadConfig(
     preferences: {
       cookie: config.preferences?.cookie ?? d.PREFERENCES_COOKIE,
       maxAge: config.preferences?.maxAge ?? d.PREFERENCES_MAX_AGE,
+    },
+    env: resolveEnvConfig(config.env),
+    serverOnly: {
+      dirs: (config.serverOnly?.dirs ?? [join(config.srcDir ?? d.SRC_DIR, d.SERVER_ONLY_DIR)]).map(
+        (dir) => resolve(root, dir),
+      ),
     },
     routes: {
       types: config.routes?.types ?? d.ROUTE_TYPES,

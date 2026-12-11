@@ -914,6 +914,49 @@ export const configSpec: Spec = {
         },
       },
     },
+    env: {
+      type: 'object',
+      doc: 'Environment variables: which ones browser code may read, and which ones the server needs.',
+      keys: {
+        publicPrefix: str(
+          'Variables whose name starts with this are public: `import.meta.env.<name>` is inlined into browser code at build time. Every other variable stays on the server.',
+          d.ENV_PUBLIC_PREFIX,
+        ),
+        public: {
+          type: 'record',
+          of: { type: 'object', keys: { required: bool('It must be set at build time.', false) } },
+          doc: 'The public variables the app reads (`{ FYRQO_PUBLIC_API_URL: { required: true } }`). `fyrqo sync` types them, and the build fails when a `required` one is not set.',
+        },
+        server: {
+          type: 'record',
+          of: {
+            type: 'object',
+            keys: { required: bool('It must be set when the server starts.', false) },
+          },
+          doc: 'The variables only the server reads (`{ DATABASE_URL: { required: true } }`). The server refuses to start, on both runtimes, when a `required` one is not set.',
+        },
+        scan: bool(
+          "Search the browser build for the values of server variables (those in `env.server` and in the app's `.env` files) and fail the build on a match.",
+          d.ENV_SCAN,
+        ),
+        scanMinLength: num(
+          'The scan skips server variables whose value is shorter than this many characters: a short value is found by chance.',
+          d.ENV_SCAN_MIN_LENGTH,
+        ),
+      },
+    },
+    serverOnly: {
+      type: 'object',
+      doc: 'Server-only modules: the build fails, with the import chain, when island code reaches one.',
+      keys: {
+        dirs: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Folders (relative to the project root) whose modules are server-only, besides `*.server.ts` files and modules that import `fyrqo/server-only`.',
+          default: [`${d.SRC_DIR}/${d.SERVER_ONLY_DIR}`],
+        },
+      },
+    },
     srcDir: str('Source directory.', d.SRC_DIR),
     outDir: str(
       'Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir.',

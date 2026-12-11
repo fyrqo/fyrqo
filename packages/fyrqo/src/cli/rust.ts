@@ -16,7 +16,7 @@ import {
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { localize } from '#compiler'
+import { inlineEnvSource, localize } from '#compiler'
 import { compileRustApp, PortableError } from '#compiler/rust'
 import {
   CLOUDFLARE_CHANNELS_CLASS,
@@ -36,6 +36,7 @@ import {
   rustDts,
   wasmCrate,
 } from './crates.ts'
+import { type BuildEnv, publicEnv } from './env.ts'
 import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
 import { prerenderPages } from './prerender.ts'
@@ -144,19 +145,26 @@ export function cloudflareBindings(root: string): Record<string, string> | undef
 }
 
 /**
- * With `i18n`: messages compiled to lookups as the TS build compiles them (the same extraction,
- * so the same ids), which the Rust translator turns into `fyrqo::i18n` calls.
+ * What the TS build does to a module's source before it compiles it, done to the Rust app's too, so both
+ * runtimes render the same HTML:
+ * - public environment variables are inlined (their values at build time);
+ * - with `i18n`, messages are compiled to lookups (the same extraction, so the same ids), which the Rust
+ *   translator turns into `fyrqo::i18n` calls.
  */
-function i18nTransform(config: ResolvedConfig): {
-  transform?: (file: string, source: string) => string
+function sourceTransform(
+  config: ResolvedConfig,
+  buildEnv: BuildEnv,
+): {
+  transform: (file: string, source: string) => string
 } {
+  const env = publicEnv(config.env, buildEnv)
   const i18n = config.i18n
-  if (!i18n) return {}
-  const options = localizeOptions(config, i18n, extract(config, i18n).ids)
+  const options = i18n ? localizeOptions(config, i18n, extract(config, i18n).ids) : undefined
   return {
     transform: (file, source) => {
-      const o = options(file)
-      return o ? localize(source, file, o).code : source
+      const code = inlineEnvSource(file, source, env).code
+      const o = options?.(file)
+      return o ? localize(code, file, o).code : code
     },
   }
 }
@@ -165,6 +173,7 @@ function i18nTransform(config: ResolvedConfig): {
 export async function writeRustCrate(
   config: ResolvedConfig,
   log: (message: string) => void,
+  env: BuildEnv = process.env,
 ): Promise<string> {
   const crates = findCrates(config.root, config.backend.crate)
   const bindings = cloudflareBindings(config.root)
@@ -173,7 +182,7 @@ export async function writeRustCrate(
     srcDir: config.srcDir,
     crates,
     ...(bindings ? { bindings } : {}),
-    ...i18nTransform(config),
+    ...sourceTransform(config, env),
     // The same `ImageSource` the TS build gave each import (a pure function of file and config).
     image: (file) => describeImage(file, readFileSync(file), config.images).source,
   })
@@ -224,7 +233,10 @@ export async function buildRust(
  * `portable: true`: checks that the server-side TS translates to Rust (no cargo involved).
  * Returns the problem with a code frame, or `null`.
  */
-export async function checkPortable(config: ResolvedConfig): Promise<string | null> {
+export async function checkPortable(
+  config: ResolvedConfig,
+  env: BuildEnv = process.env,
+): Promise<string | null> {
   if (!config.portable) return null
   try {
     const bindings = cloudflareBindings(config.root)
@@ -233,7 +245,7 @@ export async function checkPortable(config: ResolvedConfig): Promise<string | nu
       srcDir: config.srcDir,
       crates: findCrates(config.root, config.backend.crate),
       ...(bindings ? { bindings } : {}),
-      ...i18nTransform(config),
+      ...sourceTransform(config, env),
     })
     return null
   } catch (e) {
