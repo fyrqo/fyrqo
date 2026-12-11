@@ -60,6 +60,10 @@ If anything unexpected happens (a non-HTML response, a network failure, a new de
 
 **Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place. A loader that sets its own policy header with `ctx.setHeader` needs `data-reload` on the links to that page.
 
+**Fields keep what was typed while the server sends the same form.** The morph keeps an `<input>`, `<textarea>` or `<select>` it finds again, and with it what the visitor typed or chose, for as long as the server sends the same thing for it: the same default (the `value`, `checked` or `selected` attribute, a textarea's text), name and type, in a form that goes to the same address with the same hidden fields. So [`refresh()`](#guards-and-hooks) and a form posted back to its own page keep a draft, and a search box in the header keeps its text from page to page. When any of it differs, the field shows what the server sent. A form without an `action` goes to the page it is on, so the form on `/records/2` never holds what was typed on `/records/1`, and a file chosen there is dropped. A `<select>` whose list of options changed shows the server's choice. Custom elements are left to their own attributes.
+
+A form that sends different records to one address, with nothing in its markup to tell them apart, needs an `id` that names the record (`<form id={`note-${note.id}`}>`): elements with different ids are never taken for each other. To keep a field whatever the server sends, put `data-persist` on it.
+
 **Prefetched pages are short-lived.** A page prefetched on hover is reused for `prefetchTtl` (30 s by default) and dropped once that has passed. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
 
 ### Opting out

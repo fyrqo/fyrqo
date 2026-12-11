@@ -10,7 +10,7 @@
  * a network failure), it falls back to a normal page load.
  */
 import { NAV_PREFETCH_TTL, NAV_SHOW_AFTER } from '#config/defaults'
-import { mergeHead, morph } from './morph.ts'
+import { mergeHead, morph, remember } from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -555,5 +555,7 @@ if (config.prefetch !== 'none' && !saveData) {
   }
 }
 
+// What the server sent for this page's forms, before the visitor changes anything.
+remember()
 history.scrollRestoration = 'manual'
 history.replaceState({ ...(history.state as object), fyrqo: 1 }, '')

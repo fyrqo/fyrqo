@@ -124,3 +124,143 @@ test('a guard that takes its time and says no leaves the draft and its island as
   expect(await page.$('.skeleton')).toBeNull()
   await page.close()
 })
+
+/** Clicks `selector` and waits for the navigation it starts to end. */
+async function follow(page: Page, selector: string): Promise<void> {
+  const done = settled(page)
+  await page.click(selector)
+  expect(await done).toBe('end')
+}
+
+/** A value kept on `window`: it survives client navigation and not a document load. */
+const mark = (page: Page) => page.evaluate(() => Reflect.set(window, 'e2eMark', 1))
+const marked = (page: Page) => page.evaluate(() => Reflect.get(window, 'e2eMark') === 1)
+
+/** Re-fetches the page in place, as `refresh()` from `fyrqo/navigation` does. */
+async function refresh(page: Page): Promise<void> {
+  const done = settled(page)
+  await page.evaluate(() => {
+    const shared: { go?: (href: string, options: object) => unknown } = Reflect.get(
+      globalThis,
+      Symbol.for('fyrqo.navigation'),
+    )
+    shared.go?.(location.href, { replace: true, keepScroll: true, type: 'code' })
+  })
+  expect(await done).toBe('end')
+}
+
+/** Edits every field of the record form: none is left at what the server sent. */
+async function edit(page: Page): Promise<void> {
+  await page.fill('[name=name]', 'Ada draft')
+  await page.fill('[name=nick]', 'draft nick')
+  await page.fill('[name=notes]', 'draft note')
+  await page.fill('[name=memo]', 'draft memo')
+  await page.check('[name=subscribed]')
+  await page.uncheck('[name=subscribed]')
+  await page.uncheck('[name=news]')
+  await page.selectOption('[name=plan]', 'team')
+  await page.selectOption('[name=tags]', ['c'])
+  await page.check('[name=tier][value=max]')
+  await page.setInputFiles('[name=proof]', {
+    name: 'invoice.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('total 20'),
+  })
+}
+
+/** Saves the record form and returns what its action was asked to save. */
+async function save(page: Page): Promise<unknown> {
+  const done = settled(page)
+  await page.click('form[method=post] button')
+  expect(await done).toBe('end')
+  return JSON.parse((await page.textContent('#received')) ?? 'null')
+}
+
+const DRAFT = {
+  name: 'Ada draft',
+  nick: 'draft nick',
+  notes: 'draft note',
+  memo: 'draft memo',
+  subscribed: false,
+  news: false,
+  plan: 'team',
+  tags: ['c'],
+  tier: 'max',
+  proof: 'invoice.txt',
+}
+
+test('saving a second record sends that record, not the edits made to the first', async () => {
+  const page = await open('/records/1')
+  await mark(page)
+  await edit(page)
+  await follow(page, '#to-2')
+  expect(await page.textContent('h1')).toBe('Record 2')
+  expect(await page.inputValue('[name=name]')).toBe('Bea')
+  expect(await save(page)).toEqual({
+    name: 'Bea',
+    nick: '',
+    notes: 'Bea',
+    memo: '',
+    subscribed: true,
+    news: true,
+    plan: 'pro',
+    tags: ['b', 'c'],
+    tier: 'plus',
+    proof: '',
+  })
+  expect(new URL(page.url()).pathname).toBe('/records/2')
+  expect(await marked(page)).toBe(true)
+  await page.close()
+})
+
+test('a record whose defaults are those of the one just edited still gets its own', async () => {
+  // Records 1 and 3 share every default but the name: only where the form goes tells them apart.
+  const page = await open('/records/1')
+  await edit(page)
+  await follow(page, '#to-3')
+  expect(await save(page)).toEqual({
+    name: 'Cy',
+    nick: '',
+    notes: 'Cy',
+    memo: '',
+    subscribed: false,
+    news: true,
+    plan: 'free',
+    tags: ['a'],
+    tier: 'basic',
+    proof: '',
+  })
+  await page.close()
+})
+
+test('refreshing the same record keeps the draft; a default the server changed is taken', async () => {
+  const page = await open('/records/1')
+  await mark(page)
+  await edit(page)
+  await refresh(page)
+  expect(await marked(page)).toBe(true)
+  expect(await page.inputValue('[name=name]')).toBe('Ada draft')
+  // Someone else renamed the record meanwhile: the name is the server's, every other edit stays.
+  await page.route('**/records/1', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const html = (await response.text()).replace('value="Ada"', 'value="Ada Lovelace"')
+    await route.fulfill({ response, body: html })
+  })
+  await refresh(page)
+  expect(await page.inputValue('[name=name]')).toBe('Ada Lovelace')
+  await page.unroute('**/records/1')
+  expect(await save(page)).toEqual({ ...DRAFT, name: 'Ada Lovelace' })
+  await page.close()
+})
+
+test('what was typed and chosen in the shared layout stays from page to page', async () => {
+  const page = await open('/records/1')
+  await page.fill('header [name=q]', 'invoices')
+  await page.selectOption('#units', 'imperial')
+  await follow(page, '#to-2')
+  await follow(page, '#to-3')
+  expect(await page.inputValue('header [name=q]')).toBe('invoices')
+  expect(await page.inputValue('#units')).toBe('imperial')
+  await page.close()
+})

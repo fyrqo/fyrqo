@@ -97,6 +97,131 @@ describe('morph', () => {
   })
 })
 
+describe('form fields', () => {
+  /** A record's form as the server sends it: `action` names the record unless the page itself does. */
+  const record = (name: string, extra = '', action = ''): string =>
+    `<form${action ? ` action="${action}"` : ''} method="post">${extra}<input name="name" value="${name}"><input name="nick"><textarea name="notes">${name}</textarea><textarea name="memo"></textarea><input type="checkbox" name="news" checked><select name="plan"><option value="free">free</option><option value="pro" selected>pro</option><option value="team">team</option></select><input type="radio" name="tier" value="basic" checked><input type="radio" name="tier" value="max"></form>`
+  const field = <T extends Element>(body: Element, selector: string): T => {
+    const el = body.querySelector<T>(selector)
+    if (!el) throw new Error(`no ${selector}`)
+    return el
+  }
+  /** What the visitor did to every field. */
+  const edit = (body: Element): void => {
+    field<HTMLInputElement>(body, '[name=name]').value = 'Ada draft'
+    field<HTMLInputElement>(body, '[name=nick]').value = 'draft nick'
+    field<HTMLTextAreaElement>(body, '[name=notes]').value = 'draft note'
+    field<HTMLTextAreaElement>(body, '[name=memo]').value = 'draft memo'
+    field<HTMLInputElement>(body, '[name=news]').checked = false
+    field<HTMLSelectElement>(body, '[name=plan]').value = 'team'
+    field<HTMLInputElement>(body, '[value=max]').checked = true
+  }
+  const values = (body: Element): unknown[] => [
+    field<HTMLInputElement>(body, '[name=name]').value,
+    field<HTMLInputElement>(body, '[name=nick]').value,
+    field<HTMLTextAreaElement>(body, '[name=notes]').value,
+    field<HTMLTextAreaElement>(body, '[name=memo]').value,
+    field<HTMLInputElement>(body, '[name=news]').checked,
+    field<HTMLSelectElement>(body, '[name=plan]').value,
+    field<HTMLInputElement>(body, '[value=max]').checked,
+  ]
+  const DRAFT = ['Ada draft', 'draft nick', 'draft note', 'draft memo', false, 'team', true]
+
+  test('the same form again (a refresh) keeps every edit, and the elements', () => {
+    const body = live(record('Ada', '', '/records/1'))
+    const name = body.querySelector('[name=name]')
+    edit(body)
+    morph(body, parse(record('Ada', '', '/records/1')))
+    expect(values(body)).toEqual(DRAFT)
+    expect(body.querySelector('[name=name]')).toBe(name)
+  })
+
+  test('a field whose default the server changed takes it; the other edits stay', () => {
+    const body = live(record('Ada', '', '/records/1'))
+    edit(body)
+    morph(body, parse(record('Ada Lovelace', '', '/records/1')))
+    expect(values(body)).toEqual([
+      'Ada Lovelace',
+      'draft nick',
+      'Ada Lovelace',
+      'draft memo',
+      false,
+      'team',
+      true,
+    ])
+    // A changed default of a checkbox, a select and a radio group.
+    morph(
+      body,
+      parse(
+        record('Ada Lovelace', '', '/records/1')
+          .replace(' checked><select', '><select')
+          .replace('"pro" selected', '"pro"')
+          .replace('"free"', '"free" selected')
+          .replace('"basic" checked', '"basic"')
+          .replace('"max"', '"max" checked'),
+      ),
+    )
+    edit(body)
+    field<HTMLInputElement>(body, '[name=news]').checked = true
+    field<HTMLInputElement>(body, '[value=basic]').checked = true
+    morph(body, parse(record('Ada Lovelace', '', '/records/1')))
+    expect(values(body).slice(4)).toEqual([true, 'pro', false])
+  })
+
+  test('a form that goes to another record shows that record, whatever was typed', () => {
+    // The same defaults in the fields the visitor edited: only the `action` says it is another record.
+    const body = live(record('Ada', '', '/records/1'))
+    edit(body)
+    morph(body, parse(record('Ada', '', '/records/3')))
+    expect(values(body)).toEqual(['Ada', '', 'Ada', '', true, 'pro', false])
+  })
+
+  test('so does a form that carries another record in a hidden field', () => {
+    const body = live(record('Ada', '<input type="hidden" name="id" value="1">', '/save'))
+    edit(body)
+    morph(body, parse(record('Ada', '<input type="hidden" name="id" value="1">', '/save')))
+    expect(values(body)).toEqual(DRAFT)
+    morph(body, parse(record('Ada', '<input type="hidden" name="id" value="3">', '/save')))
+    expect(values(body)).toEqual(['Ada', '', 'Ada', '', true, 'pro', false])
+    expect(field<HTMLInputElement>(body, '[name=id]').value).toBe('3')
+  })
+
+  test('a field under another name or of another type is another field', () => {
+    const body = live('<input name="a" value="1"><input name="file" value="2">')
+    const [a, file] = body.querySelectorAll('input')
+    if (!a || !file) throw new Error('no inputs')
+    a.value = 'typed'
+    file.value = 'typed'
+    morph(body, parse('<input name="b" value="1"><input type="file" name="file">'))
+    expect(body.querySelector('[name=b]')).toBe(a)
+    expect(a.value).toBe('1')
+    expect(body.querySelector('[name=file]')).toBe(file)
+    expect(file.value).toBe('')
+  })
+
+  test('a multiple select keeps what was chosen, and takes the default once its options change', () => {
+    const tags = (selected: string[], values = ['a', 'b', 'c']): string =>
+      `<select name="tags" multiple>${values.map((v) => `<option value="${v}"${selected.includes(v) ? ' selected' : ''}>${v}</option>`).join('')}</select>`
+    const chosen = (body: Element): string[] =>
+      [...field<HTMLSelectElement>(body, 'select').selectedOptions].map((o) => o.value)
+    const choose = (body: Element): void => {
+      for (const o of field<HTMLSelectElement>(body, 'select').options) o.selected = o.value !== 'a'
+    }
+    const body = live(tags(['a']))
+    choose(body)
+    morph(body, parse(tags(['a'])))
+    expect(chosen(body)).toEqual(['b', 'c'])
+    // Another default: the server's.
+    morph(body, parse(tags(['a', 'b'])))
+    expect(chosen(body)).toEqual(['a', 'b'])
+    // Another list of options (one was added before the others): what was chosen sat at a place, and the
+    // option at that place is another one now. The server's default is the only choice known to be meant.
+    choose(body)
+    morph(body, parse(tags(['a', 'b'], ['new', 'a', 'b', 'c'])))
+    expect(chosen(body)).toEqual(['a', 'b'])
+  })
+})
+
 test('mergeHead puts kept and new tags in the next page order, reusing kept nodes', () => {
   document.head.innerHTML =
     '<meta charset="utf-8"><style>p{color:red}</style><style>p{color:blue}</style><meta name="old">'
