@@ -233,9 +233,67 @@ export const POST = route(
 - **Both runtimes:** hooks written in portable TS compile to Rust like handlers. In a Rust crate they're
   `#[fyrqo::before]` and `#[fyrqo::after]`.
 
-### 6. Both runtimes
+### 6. Route rules: cache, rate limits, headers and limits, global or per route
 
-Everything above that runs at request time, hooks included, is in the spec and works on both runtimes, with parity tests: base
+Today:
+- headers are set by path in the config (`headers`) or per request (`setHeader`);
+- a page sets its `Cache-Control` with `export const cache = '…'`;
+- ISR, ETag and 304 are built in;
+- rate limits are planned (RFC 0018).
+
+These become one model, with the same keys at every level:
+
+```ts
+// fyrqo.config.ts: global and by path ('**' matches any depth)
+rules: {
+  '/**':          { headers: { 'X-Robots-Tag': 'noindex' } },
+  '/api/**':      { rateLimit: { limit: 100, window: '1m', key: 'ip' }, cache: { noStore: true } },
+  '/blog/**':     { cache: { public: true, sMaxAge: '5m', staleWhileRevalidate: '1d', tags: ['blog'] } },
+  '/uploads/**':  { bodyLimit: '50mb', timeout: '2m' },
+}
+
+// any +layout.tsx, +page.tsx or +server.ts: for that route (a layout covers everything below it)
+export const rules = { cache: { private: true, maxAge: '1m' }, rateLimit: { limit: 5, window: '1m', key: 'user' } }
+
+// one method
+export const POST = route({ body: Order, rules: { rateLimit: { limit: 10, window: '1m' } } }, handler)
+```
+
+- **Keys:**
+  - `cache`, `rateLimit` and `headers`;
+  - `cors`, `bodyLimit` and `timeout`;
+  - `revalidate` and `prerender`, which are the existing exports.
+
+  `export const cache` and the `headers` config keep working as shorthands for the same thing.
+- **Precedence:** config path rules (in order), then layouts (outside in), then the route, then the method. The
+  most specific wins per key, and `null` turns a key off at any level. What a handler sets on its response still
+  wins over all of them, as `headers` documents today.
+- **Cache:**
+  - typed options (`public`, `private`, `noStore`, `maxAge`, `sMaxAge`, `staleWhileRevalidate`, `staleIfError`,
+    `immutable`, `vary`) produce `Cache-Control`, plus `CDN-Cache-Control` (RFC 9213) when `cdn` differs. Raw
+    strings are still accepted.
+  - **Server-side response cache:** `cache.server: { ttl, key: (ctx) => …, store }` keeps whole responses for
+    pages and endpoints, not only ISR pages. The store is memory (bounded, RFC 0017), `ctx.kv`, Workers KV, the
+    Cache API, Redis/Valkey, or the app's own. Personal responses (`private`, cookies set, `Authorization`) are
+    never stored unless the key says how to separate users.
+  - **Tags:** `tags` label cached responses. `invalidateTag('blog')` clears them in the server cache, and in the
+    CDN through the host's purge API where there is one (Cloudflare cache tags, Vercel, Netlify, Fastly
+    surrogate keys).
+- **Rate limits:** the RFC 0018 design, under this model.
+  - `key`: `'ip'`, `'user'`, `'session'`, a header, or a function.
+  - `store`: memory, `ctx.kv`, Durable Objects, Cloudflare's rate-limiting binding, Redis/Valkey, or the app's
+    own.
+  - `skip(ctx)`.
+  - It answers `429` with the `RateLimit` and `Retry-After` headers.
+- **Visible:** `fyrqo routes` prints the effective rules of every route (where each value came from), and the
+  OpenAPI document shows rate limits and cache headers per operation.
+- **Static hosts:** path rules that can be static (headers, cache) also go into `_headers` and the host's config,
+  as `headers` does today. Rules that need a server (rate limits, the server cache) are a build error on the
+  static adapter, naming the rule.
+
+### 7. Both runtimes
+
+Everything above that runs at request time, hooks and rules included, is in the spec and works on both runtimes, with parity tests: base
 prefix, versions, deprecation headers, uploads, ranges, pagination, webhook verification and response validation.
 Build-time parts are written once in TypeScript: services, type generation, the diff and the contract package.
 
@@ -262,14 +320,16 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
 
 1. The i18n fix (unlocalized paths from the build), and `api.base`.
 2. Before and after hooks (global, layout, route, method), typed `locals`, `background` and `ctx.defer`.
-3. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
-4. `clients` from OpenAPI documents, and `fyrqo api diff`.
-5. `services`: config, build, dev, the isolation check and generated service types.
-6. Uploads, ranges, pagination and typed streams.
-7. Security schemes, versions and deprecation headers.
-8. Webhooks.
-9. `testClient`.
-10. The contract package (`--contract`).
+3. Route rules: the model and precedence, typed `cache`, the server response cache with stores, tags and
+   `invalidateTag`, rate limits, `fyrqo routes`.
+4. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
+5. `clients` from OpenAPI documents, and `fyrqo api diff`.
+6. `services`: config, build, dev, the isolation check and generated service types.
+7. Uploads, ranges, pagination and typed streams.
+8. Security schemes, versions and deprecation headers.
+9. Webhooks.
+10. `testClient`.
+11. The contract package (`--contract`).
 
 Each step covers both runtimes where it applies, with docs and examples in a new "APIs and services" section. That
 section includes one example repository per topology, each tested in CI.
