@@ -13,12 +13,7 @@ import { brotliCompressSync } from 'node:zlib'
 import type { BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { fyrqoPlugin } from '#compiler'
-import {
-  ASSETS_PREFIX,
-  PREFERENCES_GUARD_TIMEOUT,
-  PREFERENCES_STORAGE_KEY,
-  WORKER_ENTRY,
-} from '#config/defaults'
+import { ASSETS_PREFIX, WORKER_ENTRY } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import { missingPackages } from '#config/packages'
 import { apiDts, openapiDocument, operationSchemas } from '#openapi'
@@ -436,7 +431,11 @@ export async function build(
   const i18nDefine = {
     ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n)) } : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
-    __FYRQO_PREFERENCES__: JSON.stringify(config.preferences),
+    __FYRQO_PREFERENCES__: JSON.stringify([
+      config.preferences.cookie,
+      config.preferences.maxAge,
+      config.preferences.storageKey,
+    ]),
   }
   const i18nCompile = i18n && extraction ? localizeOptions(config, i18n, extraction.ids) : undefined
   /** Messages each client file uses: an island's catalog chunk covers its own code's. */
@@ -757,7 +756,7 @@ export async function build(
             catalogs,
             headIds(extraction.messages),
             i18n.routing === 'query' || i18n.routing === 'none'
-              ? staticLocaleScript(i18n, PREFERENCES_GUARD_TIMEOUT)
+              ? staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
           ),
         }
@@ -765,9 +764,10 @@ export async function build(
     ...(preferences.length > 0
       ? {
           preferences: {
-            ...config.preferences,
+            cookie: config.preferences.cookie,
+            maxAge: config.preferences.maxAge,
             declared: preferences,
-            script: preferenceScript(preferences, PREFERENCES_STORAGE_KEY),
+            script: preferenceScript(preferences, config.preferences.storageKey),
           },
         }
       : {}),

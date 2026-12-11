@@ -49,6 +49,8 @@ export interface ImagesConfig {
   public?: string[]
   /** Encoder workers. Default: half the CPU cores. */
   jobs?: number
+  /** Largest source accepted, in pixels (width × height): larger ones fail the build. Default 40 000 000. */
+  maxPixels?: number
   cache?: { maxAgeDays?: number }
 }
 
@@ -66,6 +68,7 @@ export interface ResolvedImages {
   remote: string[]
   public: string[]
   jobs: number
+  maxPixels: number
   maxAgeDays: number
   /** Absolute. */
   cacheDir: string
@@ -125,13 +128,15 @@ export function sourceWidths(width: number, widths: number[]): number[] {
 export function describeImage(
   file: string,
   bytes: Uint8Array,
-  images: Pick<ResolvedImages, 'widths' | 'formats' | 'quality' | 'avifSpeed' | 'root'>,
+  images: Pick<ResolvedImages, 'widths' | 'formats' | 'quality' | 'avifSpeed' | 'root'> &
+    Partial<Pick<ResolvedImages, 'maxPixels'>>,
   codec: () => Pick<Codec, 'version'> = () => jsquash(images.root),
 ): { source: ImageSource; outputs: Map<string, Output> } {
   const p = probe(bytes, file)
-  if (p.width * p.height > IMAGE_MAX_PIXELS)
+  const maxPixels = images.maxPixels ?? IMAGE_MAX_PIXELS
+  if (p.width * p.height > maxPixels)
     throw new Error(
-      `[fyrqo] ${file}: ${p.width}×${p.height} is more than ${IMAGE_MAX_PIXELS.toLocaleString('en')} pixels. Resize it before adding it.`,
+      `[fyrqo] ${file}: ${p.width}×${p.height} is more than ${maxPixels.toLocaleString('en')} pixels (\`images.maxPixels\`). Resize it before adding it.`,
     )
   const name =
     basename(file, extname(file))

@@ -44,7 +44,11 @@ const navigation: Spec = {
     {
       type: 'object',
       keys: {
-        mode: { type: 'enum', values: ['client'] },
+        mode: {
+          type: 'enum',
+          values: ['client'],
+          doc: 'The object form is client navigation: its other keys tune it.',
+        },
         prefetch: {
           type: 'enum',
           values: ['hover', 'viewport', 'none'],
@@ -177,13 +181,28 @@ export const serverSpec: Spec = {
             brotliQuality: {
               type: 'object',
               keys: {
-                dynamic: num('', d.BROTLI_QUALITY),
-                static: num('', d.BROTLI_QUALITY_STATIC),
+                dynamic: num(
+                  'Brotli quality (0 to 11) for a response compressed as it is sent.',
+                  d.BROTLI_QUALITY,
+                ),
+                static: num(
+                  'Brotli quality for a hashed asset: compressed once, then kept.',
+                  d.BROTLI_QUALITY_STATIC,
+                ),
               },
             },
             gzipLevel: {
               type: 'object',
-              keys: { dynamic: num('', d.GZIP_LEVEL), static: num('', d.GZIP_LEVEL_STATIC) },
+              keys: {
+                dynamic: num(
+                  'Gzip level (1 to 9) for a response compressed as it is sent.',
+                  d.GZIP_LEVEL,
+                ),
+                static: num(
+                  'Gzip level for a hashed asset: compressed once, then kept.',
+                  d.GZIP_LEVEL_STATIC,
+                ),
+              },
             },
             cacheEntries: num('Hashed assets kept compressed in memory.', d.COMPRESS_CACHE_ENTRIES),
           },
@@ -228,7 +247,16 @@ export const serverSpec: Spec = {
       type: 'union',
       of: [
         perStage({ type: 'boolean' }, ''),
-        { type: 'object', keys: { format: { type: 'enum', values: ['json', 'text'] } } },
+        {
+          type: 'object',
+          keys: {
+            format: {
+              type: 'enum',
+              values: ['json', 'text'],
+              doc: 'How a request is written: one JSON object per line (when not set), or plain text.',
+            },
+          },
+        },
       ],
       doc: 'Access logs. Off by default.',
       default: false,
@@ -310,6 +338,10 @@ export const configSpec: Spec = {
               'Space around the Apple touch icon, per side, as a share of its size.',
               d.APPLE_TOUCH_PADDING,
             ),
+            prefix: str(
+              'URL folder the icons are served from (`favicon.ico` stays at the root, where browsers look for it).',
+              d.ICONS_PREFIX,
+            ),
           },
         },
       ],
@@ -351,6 +383,10 @@ export const configSpec: Spec = {
             },
             width: { type: 'number', doc: 'Image width.', default: d.OG_WIDTH },
             height: { type: 'number', doc: 'Image height.', default: d.OG_HEIGHT },
+            dir: str(
+              'Folder of the images in the output: the image of `/docs/routing` is served at `/og/docs/routing.png`.',
+              d.OG_DIR,
+            ),
           },
         },
       ],
@@ -397,6 +433,10 @@ export const configSpec: Spec = {
                       of: { type: 'string' },
                       doc: 'Pages fetched at install, to open offline before a visit. Default: the start URL.',
                     },
+                    cachePrefix: str(
+                      "Name prefix of the service worker's caches. A new build deletes older caches with it, so two apps on one origin need a prefix each.",
+                      d.SERVICE_WORKER_CACHE,
+                    ),
                   },
                 },
               ],
@@ -481,9 +521,13 @@ export const configSpec: Spec = {
         jobs: num(
           'Encoder workers (each holds its codecs in memory). Default: half the CPU cores.',
         ),
+        maxPixels: num(
+          'Largest source image accepted, in pixels (width × height). A larger one fails the build: it guards against decompression bombs and running out of memory.',
+          d.IMAGE_MAX_PIXELS,
+        ),
         cache: {
           type: 'object',
-          doc: 'The encoded-image cache, `.fyrqo/cache/images`.',
+          doc: 'The encoded-image cache, `cache/images` in `workDir`.',
           keys: {
             maxAgeDays: num(
               'Cached files no build used for this many days are deleted.',
@@ -854,6 +898,10 @@ export const configSpec: Spec = {
           doc: 'Whether `fuzzy` translations (made for an older source text) are shown.',
           default: d.I18N_FUZZY,
         },
+        fuzzyMatch: num(
+          'How alike an old and a new source text must be (0 to 1) for `fyrqo i18n extract` to keep the old translation, marked `fuzzy`. `1` never carries one over.',
+          d.I18N_FUZZY_MATCH,
+        ),
         dir: str('Where catalogs live.', d.I18N_DIR),
         format: {
           type: 'enum',
@@ -892,6 +940,14 @@ export const configSpec: Spec = {
       keys: {
         cookie: str('The one cookie every preference is kept in.', d.PREFERENCES_COOKIE),
         maxAge: num('Seconds the cookie is kept.', d.PREFERENCES_MAX_AGE),
+        storageKey: str(
+          '`localStorage` key the preferences are mirrored to, for static hosting. Two apps on one origin need a key each.',
+          d.PREFERENCES_STORAGE_KEY,
+        ),
+        guardTimeout: num(
+          "Milliseconds a prerendered page stays hidden at most while the head script swaps it for the reader's locale.",
+          d.PREFERENCES_GUARD_TIMEOUT,
+        ),
       },
     },
     routes: {

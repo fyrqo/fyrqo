@@ -105,18 +105,11 @@ export const CLASSES: Record<string, DefaultClass> = {
   ISLAND_IDLE_TIMEOUT: planned('`app.islands.idleTimeout`'),
   ISLAND_IDLE_FALLBACK: planned('`app.islands.idleFallback`'),
   REALTIME_MAX_QUEUED_BYTES: planned('`realtime.maxQueuedBytes`'),
-  ICONS_PREFIX: planned('`icon.prefix`'),
   IMAGE_PREFIX: planned('`image.prefix`'),
-  IMAGE_MAX_PIXELS: planned('`image.maxPixels`'),
-  SERVICE_WORKER_CACHE: planned('`pwa.cachePrefix` (two apps on one origin)'),
-  OG_DIR: planned('`og.dir`'),
-  I18N_FUZZY_MATCH: planned('`i18n.fuzzyMatch`'),
   I18N_CHUNK_PREFIX: planned('`i18n.chunkPrefix`'),
   I18N_CRAWLERS: planned('`i18n.crawlers`'),
   I18N_UNLOCALIZED: planned(
     '`i18n.unlocalized`, and endpoint folders found by the build (RFC 0019)',
   ),
   I18N_REDIRECT_STATUS: planned('`i18n.redirectStatus`'),
-  PREFERENCES_STORAGE_KEY: planned('`preferences.storageKey` (two apps on one origin)'),
-  PREFERENCES_GUARD_TIMEOUT: planned('`preferences.guardTimeout`'),
 }

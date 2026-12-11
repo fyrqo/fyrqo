@@ -273,7 +273,12 @@ const splitRef = (r: string): [string, number] => {
  * one's takes its translation as `fuzzy` (that old entry becomes obsolete); vanished messages become
  * obsolete. A human translation (no `ai`, no `fuzzy`) is never changed.
  */
-export function mergeCatalog(file: PoFile, messages: SourceMessage[], nplurals: number): PoFile {
+export function mergeCatalog(
+  file: PoFile,
+  messages: SourceMessage[],
+  nplurals: number,
+  fuzzyMatch: number = I18N_FUZZY_MATCH,
+): PoFile {
   const old = new Map(file.entries.map((e) => [entryKey(e), e]))
   const wanted = new Set(messages.map((m) => m.key))
   // Entries whose message is gone: candidates for a changed text.
@@ -305,7 +310,7 @@ export function mergeCatalog(file: PoFile, messages: SourceMessage[], nplurals: 
       continue
     }
     let best: PoEntry | undefined
-    let score = I18N_FUZZY_MATCH
+    let score = fuzzyMatch
     for (const g of gone) {
       if (taken.has(g) || (g.msgctxt ?? '') !== (m.context ?? '')) continue
       const s = similarity(g.msgid, m.msgid)

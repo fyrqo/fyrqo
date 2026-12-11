@@ -158,13 +158,23 @@ export function assertValid(value: unknown, spec: Spec, what: string): void {
   throw new Error(`[fyrqo] Invalid ${what}:\n${lines}`)
 }
 
-/** Flattens a schema into `[path, spec]` rows, for generated docs. */
+/** The object whose keys an option has: itself, or the object form of `true | { … }` and of a per-stage value. */
+function keyed(spec: Spec): Extract<Spec, { type: 'object' }> | undefined {
+  if (spec.type === 'object') return spec
+  if (spec.type === 'env') return keyed(spec.of)
+  if (spec.type === 'union') return spec.of.map(keyed).find((s) => s !== undefined)
+  return undefined
+}
+
+/**
+ * Flattens a schema into `[path, spec]` rows, for generated docs. An option that is an object in one of its forms
+ * (`og: true | { … }`) gets a row of its own and one per key.
+ */
 export function entries(spec: Spec, path = ''): [string, Spec][] {
-  if (spec.type !== 'object') return [[path, spec]]
-  return Object.entries(spec.keys).flatMap(([k, s]) => {
+  const object = keyed(spec)
+  if (!object) return [[path, spec]]
+  return Object.entries(object.keys).flatMap(([k, s]): [string, Spec][] => {
     const at = path ? `${path}.${k}` : k
-    return s.type === 'object'
-      ? [[at, s] as [string, Spec], ...entries(s, at)]
-      : [[at, s] as [string, Spec]]
+    return keyed(s) ? [[at, s], ...entries(s, at)] : [[at, s]]
   })
 }

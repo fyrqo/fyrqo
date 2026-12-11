@@ -158,3 +158,21 @@ test('the options table in the docs matches the config schema', async () => {
   // Stale: run `bun scripts/gen-config-docs.ts`.
   expect(withOptions(md)).toBe(md)
 })
+
+test('every option has a row in the docs table, with a description', async () => {
+  const { optionsTable } = await import('../../src/cli/config-docs.ts')
+  const rows = optionsTable()
+    .split('\n')
+    .slice(2)
+    .map((row) => row.split(' | '))
+  // Options inside `true | { … }` forms too (they had no rows once).
+  const names = rows.map((cells) => cells[0])
+  for (const option of [
+    'og.dir',
+    'icon.prefix',
+    'pwa.offline.cachePrefix',
+    'app.navigation.prefetch',
+  ])
+    expect(names).toContain(`| \`${option}\``)
+  expect(rows.filter((cells) => (cells.at(-1) ?? '').replace('|', '').trim() === '')).toEqual([])
+})

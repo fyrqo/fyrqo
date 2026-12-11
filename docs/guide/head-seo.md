@@ -66,7 +66,7 @@ export default defineConfig({
 
 The build writes `/og/<path>.png` (1200 × 630) for each page and adds `og:image`, `og:title`, `og:description`,
 `og:url` and `twitter:card` (`summary_large_image`) to its HTML, leaving out any tag the page sets itself. A page with
-its own `og:image` keeps it. Images are cached in `.fyrqo/cache/og`, so a build redraws only pages whose title or
+its own `og:image` keeps it. `og.dir` names the folder (`og`). Images are cached in `.fyrqo/cache/og`, so a build redraws only pages whose title or
 description changed.
 
 For your own design, add `src/og.tsx`. It is an ordinary component, laid out with flexbox (the CSS subset

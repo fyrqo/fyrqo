@@ -49,6 +49,8 @@ Give an **SVG** (best: it is drawn sharp at every size) or a square **PNG of at 
 | `/icons/icon-192-maskable.png`, `/icons/icon-512-maskable.png` | Android home screens, which crop icons to their own shape |
 | Tauri's icons | [desktop and mobile apps](/docs/apps#icons) |
 
+`icon.prefix` moves the folder (`prefix: '/brand/icons/'`); `favicon.ico` stays at the root, where browsers look for it.
+
 Every page gets the `<link rel="icon">` and `<link rel="apple-touch-icon">` tags. A tag your `app.head` already has
 (your own favicon, say) is kept, and the generated one is left out. A file of yours in `public/` with the same path
 replaces the generated one.
@@ -119,7 +121,9 @@ registers it after the page has loaded, so it costs nothing on the way to the fi
 - **Personal pages are never kept.** A page answered with `Cache-Control: no-store` (a signed-in dashboard, say) is not stored, at install or later, so it can't outlive a sign-out in the cache. Mark such pages `no-store` (`export const cache = 'private, no-store'`).
 - **`fallback`**: a page shown offline for a page never visited. Make it a normal route, e.g.
   `src/routes/offline/+page.tsx`.
-- **Each build has its own cache.** A new build's worker takes over at once and deletes the older caches.
+- **Each build has its own cache.** A new build's worker takes over at once and deletes the older caches: those
+  whose name starts with `offline.cachePrefix` (`fyrqo-`). Two apps on one origin (`/shop` and `/docs`) share the
+  origin's caches, so give each its own prefix, or each deletes the other's.
 - Requests to other origins and requests other than `GET` (forms, API calls) are left to the network.
 - **Not in dev**: the worker would serve old builds from its cache while you edit. `fyrqo dev` writes the manifest
   only. Try offline with `fyrqo preview`.

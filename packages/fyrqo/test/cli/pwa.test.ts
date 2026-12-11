@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test'
 import { scriptJson } from '../../src/cli/inline-script.ts'
-import { registerScript, serviceWorker, swLoads } from '../../src/cli/pwa.ts'
+import {
+  type PwaConfig,
+  registerScript,
+  resolvePwa,
+  serviceWorker,
+  swLoads,
+} from '../../src/cli/pwa.ts'
 
 test('the worker precaches what a page loads: build files named in its HTML', () => {
   const html =
@@ -97,6 +103,35 @@ test('install skips a precache page marked no-store, as the network path does', 
   listeners.get('install')?.({ waitUntil: (p: Promise<unknown>) => (installed = p) })
   await installed
   expect(stored).toEqual(['/about'])
+})
+
+test('activation deletes only the older caches with its own prefix (`pwa.offline.cachePrefix`)', async () => {
+  // Two apps on one origin (`/shop` and `/docs`): each has its prefix, so neither deletes the other's cache.
+  const activate = async (options: { cache: string; cachePrefix?: string }): Promise<string[]> => {
+    const sw = serviceWorker({ ...options, precache: [], assetsPrefix: '/_fyrqo/' })
+    const deleted: string[] = []
+    const listeners = new Map<string, (e: unknown) => void>()
+    const self = {
+      location: { origin: 'https://app.test' },
+      addEventListener: (type: string, f: (e: unknown) => void) => listeners.set(type, f),
+      clients: { claim: () => Promise.resolve() },
+    }
+    const caches = {
+      keys: async () => ['fyrqo-old', 'fyrqo-1', 'shop-old', 'shop-1', 'docs-1'],
+      delete: async (key: string) => deleted.push(key) > 0,
+    }
+    new Function('self', 'caches', sw)(self, caches)
+    let activated: Promise<unknown> = Promise.resolve()
+    listeners.get('activate')?.({ waitUntil: (p: Promise<unknown>) => (activated = p) })
+    await activated
+    return deleted
+  }
+  expect(await activate({ cache: 'fyrqo-1' })).toEqual(['fyrqo-old'])
+  expect(await activate({ cache: 'shop-1', cachePrefix: 'shop-' })).toEqual(['shop-old'])
+  // The option reaches the worker from the config, with `fyrqo-` as its default.
+  const offline = (pwa: PwaConfig) => resolvePwa(pwa, { name: 'Shop' })?.offline
+  expect(offline({})).toMatchObject({ cachePrefix: 'fyrqo-' })
+  expect(offline({ offline: { cachePrefix: 'shop-' } })).toMatchObject({ cachePrefix: 'shop-' })
 })
 
 test('a registration that fails (the page left before it settled) is not an uncaught error', async () => {

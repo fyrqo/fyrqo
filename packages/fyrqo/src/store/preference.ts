@@ -28,13 +28,16 @@ export function declaredPreferences(): PreferenceDeclaration[] {
   return [...(g[REGISTRY]?.values() ?? [])]
 }
 
-declare const __FYRQO_PREFERENCES__: { cookie: string; maxAge: number } | undefined
-/** The cookie the build configured (`preferences` in the config). */
-const cookie: { cookie: string; maxAge: number } = (() => {
+/** Where preferences are kept in the browser: the cookie, its age in seconds, the `localStorage` key. */
+type Kept = [cookie: string, maxAge: number, storageKey: string]
+declare const __FYRQO_PREFERENCES__: Kept
+const DEFAULTS: Kept = [PREFERENCES_COOKIE, PREFERENCES_MAX_AGE, PREFERENCES_STORAGE_KEY]
+/** What the build configured (`preferences` in the config); the defaults where no build defined it (tests). */
+const [COOKIE, MAX_AGE, STORAGE_KEY]: Kept = (() => {
   try {
-    return __FYRQO_PREFERENCES__ ?? { cookie: PREFERENCES_COOKIE, maxAge: PREFERENCES_MAX_AGE }
+    return __FYRQO_PREFERENCES__
   } catch {
-    return { cookie: PREFERENCES_COOKIE, maxAge: PREFERENCES_MAX_AGE }
+    return DEFAULTS
   }
 })()
 
@@ -42,10 +45,7 @@ const browser = (): boolean => typeof document !== 'undefined' && !currentScope(
 
 function saved(): Record<string, string> {
   try {
-    return JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}') as Record<
-      string,
-      string
-    >
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, string>
   } catch {
     return {}
   }
@@ -71,13 +71,13 @@ class PreferenceSignal<V extends string> extends Signal<V> {
     document.documentElement.setAttribute(d.attribute, next)
     const all = { ...saved(), [d.name]: next }
     try {
-      localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(all))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(all))
     } catch {
       // storage off (private mode): the cookie still keeps it
     }
     const value = new URLSearchParams(all).toString()
     // biome-ignore lint/suspicious/noDocumentCookie: one small cookie, read by the server
-    document.cookie = `${cookie.cookie}=${encodeURIComponent(value)};path=/;max-age=${cookie.maxAge};samesite=lax`
+    document.cookie = `${COOKIE}=${encodeURIComponent(value)};path=/;max-age=${MAX_AGE};samesite=lax`
   }
 }
 
@@ -112,7 +112,7 @@ export function preference<V extends string>(
     const initial = own(html) ? html : saved()[name]
     if (own(initial)) setRaw(s, initial)
     addEventListener('storage', (e: Event) => {
-      if ((e as StorageEvent).key !== PREFERENCES_STORAGE_KEY) return
+      if ((e as StorageEvent).key !== STORAGE_KEY) return
       const v = saved()[name]
       if (own(v) && v !== s.peek()) {
         setRaw(s, v)
