@@ -997,7 +997,9 @@ export function createHandler(app: App): Handler {
     const { request, url } = base
     // Realtime channels: after hooks (auth, `ctx.locals`), before routes.
     if (app.channels && url.pathname.startsWith(CHANNEL_PREFIX)) {
-      const name = decodeURIComponent(url.pathname.slice(CHANNEL_PREFIX.length))
+      const raw = url.pathname.slice(CHANNEL_PREFIX.length)
+      // A malformed escape names no channel (as in Rust); the route match below answers 400.
+      const name = decodedOr(raw)
       const mod = Object.hasOwn(app.channels, name) ? app.channels[name] : undefined
       if (mod) {
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
@@ -1035,7 +1037,14 @@ export function createHandler(app: App): Handler {
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
     const api = modeFor(base.platform) === 'api'
-    const found = match(loc ? loc.path : url.pathname)
+    let found: ReturnType<typeof match>
+    try {
+      found = match(loc ? loc.path : url.pathname)
+    } catch (e) {
+      // `/blog/%E0`: a malformed escape in a param is the client's error (400), as in Rust.
+      if (!(e instanceof URIError)) throw e
+      return fromThrown(error(400, 'Malformed URL'), { ...base, params: {}, search: {} }, headers, null)
+    }
     // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
     const unknownLocale =
       loc?.notFound && found?.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
@@ -1103,8 +1112,19 @@ export function createHandler(app: App): Handler {
     } catch (e) {
       if (e instanceof Response) return e
       console.error('[fyrqo]', e)
-      return plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
+      // Still with the security headers: an error page is a page.
+      const failed = plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
+      return headerRules.length > 0 ? withHeaderRules(request, failed, headerRules) : failed
     }
+  }
+}
+
+/** `decodeURIComponent(s)`, or `s` itself when its escapes are malformed. */
+function decodedOr(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
   }
 }
 

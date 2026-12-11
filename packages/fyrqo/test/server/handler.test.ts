@@ -240,6 +240,18 @@ describe('handler', () => {
     expect(res.status).toBe(404)
     expect(await res.text()).toContain('custom missing')
   })
+
+  test('a malformed escape in the path is a 400 with the security headers, not a 500', async () => {
+    const page: PageModule = { default: (p) => `post ${(p.params as { slug: string }).slug}` }
+    const handler = createHandler({
+      routes: [{ id: '/blog/[slug]', pattern: '/blog/[slug]', page, layouts: [] }],
+      manifest,
+    })
+    const bad = await handler(get('/blog/%E0'))
+    expect(bad.status).toBe(400)
+    expect(bad.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(await (await handler(get('/blog/caf%C3%A9'))).text()).toContain('post café')
+  })
 })
 
 test('loaders, hooks and channels all see the platform the host passed', async () => {
