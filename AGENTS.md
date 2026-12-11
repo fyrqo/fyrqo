@@ -36,7 +36,7 @@ bun install
 bun run lint          # biome check .   (bun run format to fix)
 bun run typecheck     # fyrqo sync for the examples, then tsc -p tsconfig.json --noEmit
 bun run test          # unit tests: bun test packages scripts
-bun run preflight     # what CI runs on a PR, before the push (--rust, --e2e add those jobs)
+bun run preflight     # what CI runs on a PR, before the push (--rust, --e2e, --codeql add those jobs)
 bun run size          # client runtime size budgets
 bun run gen           # regenerate generated files; CI runs bun run gen:check
 bun run e2e           # real-browser and adapter tests (Chrome; CHROME_PATH)
@@ -45,7 +45,8 @@ cargo test --workspace && bun run e2e:rust   # Rust side and TS ↔ Rust parity
 
 Before a push: `bun run preflight` ends with `PREFLIGHT OK`. It runs what CI's main job runs (generated files, lint,
 typecheck, tests with coverage, sizes); add `--rust` after a Rust change and `--e2e` after a change the browser
-tests cover. The pre-push hook runs it too.
+tests cover, and `--codeql` to run GitHub's code scanning itself (needs the CodeQL CLI, see `scripts/codeql.ts`).
+The pre-push hook runs the plain one.
 Run one area's tests with `bun test packages/fyrqo/test/<area>`. Builds and Rust compiles are memory-hungry:
 run them one at a time.
 
