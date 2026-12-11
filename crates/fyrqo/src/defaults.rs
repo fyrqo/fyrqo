@@ -118,6 +118,7 @@ pub const INLINE_CSS_LIMIT: u64 = 14_000;
 pub const INVALID_SEARCH: &str = "defaults";
 pub const ISLAND_IDLE_FALLBACK: u64 = 200;
 pub const ISLAND_IDLE_TIMEOUT: u64 = 2_000;
+pub const ISLAND_PROPS_WARN_BYTES: u64 = 16_384;
 pub const ISLAND_VISIBLE_MARGIN: &str = "200px";
 pub const ISR_KV_PREFIX: &str = "isr:";
 pub const ISR_MAX_ENTRIES: u64 = 500;

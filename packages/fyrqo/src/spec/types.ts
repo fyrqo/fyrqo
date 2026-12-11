@@ -18,6 +18,8 @@ export interface AppOptions {
   trustedOrigins?: string[]
   /** Incremental static regeneration settings. */
   isr?: IsrOptions
+  /** Islands: the size of props that gets a warning in dev. */
+  islands?: IslandOptions
   /** `app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time. */
   mode?: Mode
   /** Cross-origin access for browsers on other origins. Off unless set. */
@@ -269,6 +271,12 @@ export interface ImageSource {
   format: 'jpeg' | 'png' | 'webp' | 'avif' | 'gif' | 'svg'
   /** Encoded files: format → width → URL, modern formats first and the source format last. Empty for SVG and GIF (served as they are). */
   files?: Record<string, Record<string, string>>
+}
+
+/** Islands: the size of props that gets a warning in dev. */
+export interface IslandOptions {
+  /** Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384. */
+  propsWarn?: number
 }
 
 /** Incremental static regeneration settings. */

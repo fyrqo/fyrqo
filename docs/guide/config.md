@@ -64,6 +64,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
 | `app.trustedOrigins` | `string[]` | — | Other origins allowed to submit forms here. |
 | `app.cache` | `any` | — | Where ISR pages are cached (`CacheStore`). Default: in memory. |
+| `app.islands` | `object` | — | Islands. |
+| `app.islands.propsWarn` | `number` | `16384` | Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never. |
 | `app.isr` | `object` | — | Incremental static regeneration. |
 | `app.isr.maxEntries` | `number` | `500` | Pages kept by the default in-memory cache. |
 | `app.isr.serveStale` | `boolean` | `true` | Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render. |

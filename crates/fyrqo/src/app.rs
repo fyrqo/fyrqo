@@ -1157,6 +1157,7 @@ impl Inner {
         let prerender = ctx.header("x-fyrqo-prerender") == Some("1");
         let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender);
         let render = Render::new(self.manifest.clone(), self.dev(), !prerender)
+            .with_props_warn(self.options.islands.as_ref().and_then(|i| i.props_warn))
             .with_image_options(self.image_options.clone())
             .with_page(page, prefs);
         let outlet = self.options.client_navigation().is_some();

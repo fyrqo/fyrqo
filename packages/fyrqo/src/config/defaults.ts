@@ -415,3 +415,7 @@ export const PREFERENCES_MAX_AGE = 31_536_000
 export const PREFERENCES_STORAGE_KEY = 'fyrqo:prefs'
 /** Milliseconds a prerendered page stays hidden at most while the head script swaps it for the chosen locale's file. */
 export const PREFERENCES_GUARD_TIMEOUT = 300
+
+// Server and browser code (RFC 0015)
+/** An island whose props serialize to more than this many bytes gets a warning in dev: they are in the page's HTML. */
+export const ISLAND_PROPS_WARN_BYTES = 16 * 1024

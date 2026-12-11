@@ -80,6 +80,16 @@ export const appSpec: Spec = {
       doc: 'Other origins allowed to submit forms here.',
     },
     cache: { type: 'any', doc: 'Where ISR pages are cached (`CacheStore`). Default: in memory.' },
+    islands: {
+      type: 'object',
+      doc: 'Islands.',
+      keys: {
+        propsWarn: num(
+          "Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never.",
+          d.ISLAND_PROPS_WARN_BYTES,
+        ),
+      },
+    },
     isr: {
       type: 'object',
       doc: 'Incremental static regeneration.',
