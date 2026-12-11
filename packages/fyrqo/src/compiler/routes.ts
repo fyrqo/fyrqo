@@ -138,6 +138,94 @@ function staticValue(n: AnyNode): { value: unknown } | undefined {
   return undefined
 }
 
+/** The string an `href(...)` call with literal arguments returns, or `undefined` to leave it. */
+function inlined(n: AnyNode): string | undefined {
+  const args = asNodes(n.arguments).map(staticValue)
+  if (args.length === 0 || args.some((a) => !a)) return undefined
+  const [route, params, options] = args.map((a) => a?.value)
+  if (typeof route !== 'string') return undefined
+  try {
+    const call = href as (r: string, p?: unknown, o?: unknown) => string
+    return JSON.stringify(call(route, params, options))
+  } catch {
+    // A missing param: leave the call, which throws the same error at run time.
+    return undefined
+  }
+}
+
+const asNode = (v: unknown): AnyNode | undefined => (isNode(v) ? v : undefined)
+const asNodes = (v: unknown): AnyNode[] => (Array.isArray(v) ? v.filter(isNode) : [])
+/** The name of an `Identifier` node. */
+const nameOf = (v: unknown): string | undefined => {
+  const n = asNode(v)
+  return n?.type === 'Identifier' && typeof n.name === 'string' ? n.name : undefined
+}
+
+/** The names a binding pattern declares: `a`, `{ a, b: [c] }`, `...rest`, `a = 1`. */
+function patternNames(v: unknown, out: string[]): string[] {
+  const p = asNode(v)
+  if (!p) return out
+  const name = nameOf(p)
+  if (name) out.push(name)
+  else if (p.type === 'ObjectPattern')
+    for (const prop of asNodes(p.properties))
+      patternNames(prop.type === 'RestElement' ? prop.argument : prop.value, out)
+  else if (p.type === 'ArrayPattern') for (const el of asNodes(p.elements)) patternNames(el, out)
+  else if (p.type === 'RestElement') patternNames(p.argument, out)
+  else if (p.type === 'AssignmentPattern') patternNames(p.left, out)
+  else if (p.type === 'TSParameterProperty') patternNames(p.parameter, out)
+  return out
+}
+
+/** `let`/`const`/`class`/`function` declarations made directly in a statement list. */
+function lexicalNames(body: AnyNode[], out: string[]): void {
+  for (const stmt of body) {
+    if (stmt.type === 'VariableDeclaration' && stmt.kind !== 'var')
+      for (const d of asNodes(stmt.declarations)) patternNames(d.id, out)
+    else if (stmt.type === 'FunctionDeclaration' || stmt.type === 'ClassDeclaration') {
+      const name = nameOf(stmt.id)
+      if (name) out.push(name)
+    }
+  }
+}
+
+const FUNCTIONS = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'])
+
+/** `var` declarations anywhere in a function body, outside nested functions (they hoist). */
+function varNames(node: AnyNode, out: string[]): void {
+  visit(node, (child) => {
+    if (FUNCTIONS.has(child.type)) return false
+    if (child.type === 'VariableDeclaration' && child.kind === 'var')
+      for (const d of asNodes(child.declarations)) patternNames(d.id, out)
+    return undefined
+  })
+}
+
+/** The names a node binds for its own subtree: a function's, block's, loop's or catch's scope. */
+function scopeNames(node: AnyNode): string[] {
+  const out: string[] = []
+  if (FUNCTIONS.has(node.type)) {
+    // A function expression's own name is visible inside it only.
+    const own = node.type === 'FunctionExpression' ? nameOf(node.id) : undefined
+    if (own) out.push(own)
+    for (const p of asNodes(node.params)) patternNames(p, out)
+    const body = asNode(node.body)
+    if (body?.type === 'BlockStatement') varNames(body, out)
+  } else if (node.type === 'BlockStatement' || node.type === 'StaticBlock')
+    lexicalNames(asNodes(node.body), out)
+  else if (node.type === 'SwitchStatement')
+    for (const c of asNodes(node.cases)) lexicalNames(asNodes(c.consequent), out)
+  else if (node.type === 'CatchClause') patternNames(node.param, out)
+  else if (node.type === 'ForStatement') lexicalNames(asNodes([node.init]), out)
+  else if (node.type === 'ForInStatement' || node.type === 'ForOfStatement')
+    lexicalNames(asNodes([node.left]), out)
+  else if (node.type === 'ClassExpression') {
+    const own = nameOf(node.id)
+    if (own) out.push(own)
+  }
+  return out
+}
+
 /**
  * Replaces `href('/about')`, `href('/blog/[slug]', { slug: 'a' })` and other calls whose
  * arguments are all literals with the string they return, so static links cost nothing.
@@ -155,22 +243,23 @@ export function inlineHref(source: string, program: Program): string {
   }
   if (locals.size === 0) return source
   const edits: { start: number; end: number; text: string }[] = []
-  visit(program as unknown as AnyNode, (n) => {
-    if (n.type !== 'CallExpression') return undefined
-    const callee = n.callee as AnyNode
-    if (callee.type !== 'Identifier' || !locals.has(callee.name as string)) return undefined
-    const args = (n.arguments as AnyNode[]).map(staticValue)
-    if (args.length === 0 || args.some((a) => !a)) return undefined
-    const [route, params, options] = args.map((a) => a?.value)
-    if (typeof route !== 'string') return undefined
-    try {
-      const call = href as (r: string, p?: unknown, o?: unknown) => string
-      edits.push({ start: n.start, end: n.end, text: JSON.stringify(call(route, params, options)) })
-    } catch {
-      // A missing param: leave the call, which throws the same error at run time.
+  // Walks with the import names a nested binding shadows (a parameter, a local, a catch binding):
+  // a call through one of those is someone else's function, never the framework's `href`.
+  const walk = (node: AnyNode, shadowed: ReadonlySet<string>): void => {
+    const declared = scopeNames(node).filter((name) => locals.has(name) && !shadowed.has(name))
+    const inner = declared.length ? new Set([...shadowed, ...declared]) : shadowed
+    const callee = node.type === 'CallExpression' ? nameOf(node.callee) : undefined
+    const text = callee && locals.has(callee) && !inner.has(callee) ? inlined(node) : undefined
+    if (text !== undefined) {
+      edits.push({ start: node.start, end: node.end, text })
+      return
     }
-    return false
-  })
+    visit(node, (child) => {
+      walk(child, inner)
+      return false
+    })
+  }
+  walk(program as unknown as AnyNode, new Set())
   let out = source
   for (const e of edits.sort((a, b) => b.start - a.start))
     out = out.slice(0, e.start) + e.text + out.slice(e.end)

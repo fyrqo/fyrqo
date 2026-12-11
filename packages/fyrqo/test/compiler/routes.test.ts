@@ -36,6 +36,50 @@ export const c = href('/about')`
     expect(out).toContain("link('/blog/[slug]')")
     expect(out).toContain("href('/about')")
   })
+
+  test('a local binding that shadows the import is not the framework href', () => {
+    const src = `import { href } from 'fyrqo'
+import { href as link } from 'fyrqo'
+const localize = (href: (p: string) => string) => href('/about')
+function block() {
+  {
+    const href = (p: string) => \`/fr\${p}\`
+    return href('/about')
+  }
+}
+function hoisted() {
+  if (true) {
+    var href = (p: string) => \`/de\${p}\`
+  }
+  return href('/about')
+}
+const caught = () => {
+  try {
+    throw 0
+  } catch (href) {
+    return href('/about')
+  }
+}
+const named = function href(p: string): string {
+  return p ? href('') : '/x'
+}
+export const out = [localize((p) => \`/fr\${p}\`), block(), hoisted(), caught(), named('/a')]
+export const plain = href('/about')
+export const alias = link('/about')
+export const inBlock = () => {
+  {
+    return href('/about')
+  }
+}`
+    for (const out of [ssr(src).code, dom(src).code]) {
+      // Each shadowed call is left as written.
+      expect(out.match(/href\('\/about'\)/g)?.length).toBe(4)
+      expect(out).toContain("href('')")
+      expect(out).toContain('export const plain = "/about"')
+      expect(out).toContain('export const alias = "/about"')
+      expect(out).toMatch(/return "\/about"/)
+    }
+  })
 })
 
 describe('route id check', () => {
