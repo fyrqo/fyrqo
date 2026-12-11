@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles, renderNative } from '#adapters/utils'
-import { prefixRootPage, type StaticPage, sitemap, staticPages } from '#i18n/static'
+import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
 import { buildPath, fileFor, type RouteDef } from '#router'
 import type { I18nOptions } from '#spec'
 
@@ -86,8 +86,13 @@ export async function prerenderPages(
       owner: f.url === p.route ? p.route : `${p.route} (${f.url})`,
     })),
   )
+  const written = files
+    .filter((p) => p.url.startsWith('/') && p.file === fileFor(p.url.split('?')[0] as string))
+    .map((p) => p.url)
+  // A file of the build's own, planned with the pages: nothing of the app's is replaced by it unseen.
+  const root = i18n && prefixRoot(i18n, written)
   // Before writing anything: a file two routes (or a route and `public/`) would both write.
-  checkOutputFiles(files, clientDir)
+  checkOutputFiles(root ? [...files, root] : files, clientDir)
   if (native)
     await renderNative(
       native.binary,
@@ -113,9 +118,6 @@ export async function prerenderPages(
       mkdirSync(dirname(file), { recursive: true })
       writeFileSync(file, await res.text())
     }
-  const written = files
-    .filter((p) => p.url.startsWith('/') && p.file === fileFor(p.url.split('?')[0] as string))
-    .map((p) => p.url)
   const n = paths.length
   if (n > 0)
     log(
@@ -123,7 +125,7 @@ export async function prerenderPages(
     )
   if (i18n) {
     // The sitemap lists route paths: domain pages have absolute URLs and host folders instead.
-    if (writeLocaleFiles(clientDir, i18n, written, paths).sitemap)
+    if (writeLocaleFiles(clientDir, i18n, root, paths).sitemap)
       log('sitemap.xml with alternates in every locale')
     else if (!i18n.site && n > 0)
       log('i18n: no `site`, so prerendered pages have root-relative alternate links and no sitemap')
@@ -132,17 +134,16 @@ export async function prerenderPages(
 }
 
 /**
- * The `prefix` root page and the sitemap of a translated site, next to its pages. `written`: the
- * root-relative pages written; `paths`: the route paths prerendered, before localizing.
+ * The `prefix` root page and the sitemap of a translated site, next to its pages. `root`: the root page the
+ * build planned, if any; `paths`: the route paths prerendered, before localizing.
  */
 export function writeLocaleFiles(
   dir: string,
   i18n: I18nOptions,
-  written: readonly string[],
+  root: PrefixRoot | undefined,
   paths: readonly string[],
 ): { sitemap: boolean } {
-  const root = prefixRootPage(i18n, written)
-  if (root) writeFileSync(join(dir, 'index.html'), root)
+  if (root) writeFileSync(join(dir, root.file), root.html)
   // An app's own `public/sitemap.xml` wins.
   const map = existsSync(join(dir, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)
   if (map) writeFileSync(join(dir, 'sitemap.xml'), map)
