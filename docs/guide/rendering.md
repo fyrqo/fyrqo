@@ -88,7 +88,7 @@ import { json, revalidatePath } from 'fyrqo/server'
 
 export async function POST() {
   await db.stories.publish()
-  await revalidatePath('/news') // also drops /news?page=2 and other query strings
+  await revalidatePath('/news') // also drops /news?page=2, other query strings and /es/news
   return json({ ok: true })
 }
 ```

@@ -73,12 +73,39 @@ pub fn cache_key(url: &crate::Url) -> String {
     format!("{}{}{}", url.host, url.pathname, url.search)
 }
 
-/// Drops `path` (and its query-string variants) from a store, for every host.
+/// Drops `path` (and its query-string variants) from a store, for every host and locale.
 pub async fn revalidate_path(store: &dyn CacheStore, path: &str) {
     for key in store.keys().await {
-        let rest = key.find('/').map_or(key.as_str(), |at| &key[at..]);
-        if rest == path || rest.starts_with(&format!("{path}?")) {
+        if cached_path(&key, path) {
             store.delete(&key).await;
         }
+    }
+}
+
+/// Whether a cache key (`host + path + query`, then `#<locale>` for a translated page) holds
+/// `path` or one of its query-string variants, in any locale: `/es/blog#es` holds `/blog`.
+pub fn cached_path(key: &str, path: &str) -> bool {
+    let rest = key.find('/').map_or(key, |at| &key[at..]);
+    // A URL's path and query never hold `#`, so what follows it is the locale.
+    let (url, locale) = rest.split_once('#').map_or((rest, None), |(u, l)| (u, Some(l)));
+    let holds = |p: &str| url == p || url.strip_prefix(p).is_some_and(|q| q.starts_with('?'));
+    holds(path) || locale.is_some_and(|l| holds(&if path == "/" { format!("/{l}") } else { format!("/{l}{path}") }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cached_path;
+
+    #[test]
+    fn a_key_holds_its_path_its_query_variants_and_its_locale_copies() {
+        assert!(cached_path("localhost/blog", "/blog"));
+        assert!(cached_path("localhost/blog?page=2", "/blog"));
+        assert!(!cached_path("localhost/blogroll", "/blog"));
+        assert!(cached_path("localhost/blog#en", "/blog"));
+        assert!(cached_path("localhost/es/blog#es", "/blog"));
+        assert!(cached_path("localhost/es/blog?page=2#es", "/blog"));
+        assert!(cached_path("localhost/es#es", "/"));
+        assert!(!cached_path("localhost/es/blog#fr", "/blog"));
+        assert!(!cached_path("localhost/es/blog", "/blog"));
     }
 }

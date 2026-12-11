@@ -6,7 +6,8 @@ import * as resolve from '#i18n/resolve'
 import type { LayoutModule, PageModule, RouteDef } from '#router'
 import type { I18nLocale, I18nOptions, I18nRouting, PreferencesOptions } from '#spec'
 import type { App } from '../../src/server/index.ts'
-import { createHandler } from '../../src/server/index.ts'
+import { createHandler, revalidatePath } from '../../src/server/index.ts'
+import { SSRNode } from '../../src/server/runtime.ts'
 
 let seq = 0
 const out = join(import.meta.dir, '.compiled-i18n')
@@ -268,4 +269,30 @@ describe('preferences', () => {
     expect(html).toContain('<html lang="en" data-text-size="normal" data-density="comfy">')
     expect(html).toContain('initial-scale=1"><script>SET_PREFS()</script><title>')
   })
+})
+
+test('revalidatePath drops the cached copy of a translated page in every locale', async () => {
+  let renders = 0
+  const counted: PageModule = {
+    revalidate: 3600,
+    loader: () => ++renders,
+    default: (p) => new SSRNode(`<p>render ${p.data as number}</p>`) as never,
+  }
+  for (const routing of ['prefix-except-source', 'query'] as const) {
+    const h = createHandler({
+      routes: [{ id: '/blog', pattern: '/blog', layouts: [], page: counted }],
+      manifest,
+      options: { i18n: options(routing) },
+      i18n: resolve,
+    })
+    const es = routing === 'query' ? '/blog?lang=es' : '/es/blog'
+    const render = async (path: string) =>
+      (await (await h(get(path))).text()).match(/render (\d+)/)?.[1]
+    const first = [await render('/blog'), await render(es)]
+    expect([await render('/blog'), await render(es)]).toEqual(first) // both cached
+    await revalidatePath('/blog')
+    const fresh = [await render('/blog'), await render(es)]
+    expect(fresh[0]).not.toBe(first[0])
+    expect(fresh[1]).not.toBe(first[1])
+  }
 })
