@@ -16,10 +16,25 @@ export interface Change {
 const CHANGESET = /^\.changeset\/(?!README)[^/]+\.md$/
 const NO_DOCS = /<!--\s*docs:\s*none,\s*\S[^>]*-->/
 
-/** The bump levels a changeset's frontmatter asks for: `"fyrqo": minor` → `['minor']`. */
+/**
+ * The bump levels a changeset's frontmatter asks for: `"fyrqo": minor` → `['minor']`. Parsed as YAML,
+ * as Changesets parses it, so quoted levels (`'minor'`) and trailing comments count too. Frontmatter
+ * that isn't a map of package names to levels is reported as `invalid`: never silently a patch.
+ */
 export function bumps(changeset: string): string[] {
-  const front = /^---\n([\s\S]*?)\n---/.exec(changeset)?.[1] ?? ''
-  return [...front.matchAll(/:\s*(major|minor|patch)\s*$/gm)].map((m) => m[1] ?? '')
+  const front = /^---\r?\n([\s\S]*?)\r?\n?---/.exec(changeset)?.[1]
+  if (front === undefined) return []
+  let data: unknown
+  try {
+    data = Bun.YAML.parse(front)
+  } catch {
+    return ['invalid']
+  }
+  if (data === null || data === undefined) return []
+  if (typeof data !== 'object' || Array.isArray(data)) return ['invalid']
+  return Object.values(data).map((v) =>
+    v === 'major' || v === 'minor' || v === 'patch' || v === 'none' ? v : 'invalid',
+  )
 }
 
 /** The changesets this change adds that announce a feature without touching docs/guide. */
@@ -29,7 +44,7 @@ export function undocumented(changes: Change[], read: (path: string) => string):
     .filter((c) => c.status.startsWith('A') && CHANGESET.test(c.path))
     .filter((c) => {
       const text = read(c.path)
-      return bumps(text).some((b) => b !== 'patch') && !NO_DOCS.test(text)
+      return bumps(text).some((b) => b !== 'patch' && b !== 'none') && !NO_DOCS.test(text)
     })
     .map((c) => c.path)
 }
