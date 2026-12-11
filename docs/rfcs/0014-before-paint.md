@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
 ## Summary
@@ -204,7 +204,8 @@ Additive; nothing breaks. www.fyrqo.com moves its no-flash script to `reflect` p
    A changeset.
 7. Migrate www.fyrqo.com; Prismora adds its module, and its elements read the attributes first (see 3).
 
-## Unresolved questions
+## Decided
 
-- The name: `beforePaint` (chosen for saying when it runs) or `boot`?
-- Should `ready()` also run after each client navigation by default, or stay once per document?
+- **The name** is `beforePaint`.
+- **`ready()`** runs once per page load. After an in-app navigation, a module listens for the router's navigation
+  event if it needs to run again.
