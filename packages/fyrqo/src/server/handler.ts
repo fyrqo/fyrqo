@@ -527,6 +527,16 @@ function streamResponse(
     for (const id of Object.keys(fresh)) sent.add(id)
     return Object.keys(fresh).length > 0 ? stateScript(fresh, first) : ''
   }
+  let loader = false
+  /**
+   * The island loader, once, after the first HTML that holds an island: a page without one sends no code for them.
+   * `async`: islands wake up without waiting for the rest of the stream.
+   */
+  const wake = (): string => {
+    if (loader || ctx.islands.length === 0) return ''
+    loader = true
+    return loaderScript(app, true)
+  }
   let open = true
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -534,14 +544,13 @@ function streamResponse(
       const write = (html: string): void => {
         if (open) controller.enqueue(encoder.encode(html))
       }
-      // `async`: islands in the shell wake up without waiting for the rest of the stream.
       write(
-        `${documentStart(app, head, ctx.islands, true, extras, path)}${stream.shell}${newState(true)}${loaderScript(app, true)}`,
+        `${documentStart(app, head, ctx.islands, true, extras, path)}${stream.shell}${newState(true)}${wake()}`,
       )
       try {
         for await (const chunk of stream.chunks) {
           if (!open) break
-          write(chunk + newState(false))
+          write(chunk + newState(false) + wake())
         }
       } catch (e) {
         console.error('[fyrqo] streaming failed:', e)

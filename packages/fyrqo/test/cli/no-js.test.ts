@@ -24,8 +24,8 @@ const DATA_BLOCKS: Record<string, string> = {
 /**
  * The scripts that are code on a page without islands: each with the feature that sends it, why it has to, the
  * pages it is on and its size. The test compares whole elements, so a script that changes, grows, appears on
- * another page or stops being sent fails until this list says so. A script that is not here is a finding: it
- * goes to `FINDINGS`, where a test keeps it open, not here.
+ * another page or stops being sent fails until this list says so. A script that is not here is a finding to fix,
+ * not one to add.
  */
 const EXCEPTIONS: { script: string; bytes: number; pages: string[]; reason: string }[] = [
   {
@@ -34,20 +34,6 @@ const EXCEPTIONS: { script: string; bytes: number; pages: string[]; reason: stri
     pages: ['/report', '/es/report'],
     reason:
       'Streaming (`<Suspense>`, `defer`): a region that finishes after the first bytes arrives later in the same response, and HTML alone cannot move it into the place of its fallback. This element does that, once per streamed page; a page that waits for nothing does not get it.',
-  },
-]
-
-/**
- * Findings: scripts these pages send although nothing on them needs it. They are not allowed. They are written
- * down so the check of every other script stays exact, and the last test of this file fails as soon as one is
- * fixed, which is when its entry goes.
- */
-const FINDINGS: { script: (loader: string) => string; pages: string[]; finding: string }[] = [
-  {
-    script: (loader) => `<script type="module" async>${loader}</script>`,
-    pages: ['/report', '/es/report'],
-    finding:
-      'A streamed page gets the island loader whether or not it has an island, on both runtimes (`streamResponse` in src/server/handler.ts, `loader_script(…, true)` in crates/fyrqo/src/app.rs): an island may be in a region that has not arrived when the shell is sent. This app has no island at all, so the loader has nothing to load.',
   },
 ]
 
@@ -205,18 +191,9 @@ test('server-side features send no JavaScript: pages without islands have no scr
   expect(pages['/report']).toContain('<p>Counting</p>')
   expect(pages['/report']).toContain('<p>Total 42</p>')
 
-  // Every script that is code, on every page: the exceptions, the findings, and nothing else.
+  // Every script that is code, on every page: the exceptions and nothing else. The island loader is on none.
   for (const [page, html] of Object.entries(pages)) {
-    const allowed = EXCEPTIONS.filter((e) => e.pages.includes(page)).map((e) => e.script)
-    const open = FINDINGS.filter((f) => f.pages.includes(page)).map((f) => f.script(loader))
-    expect({ page, scripts: scripts(html) }).toEqual({ page, scripts: [...allowed, ...open] })
-  }
-}, 90_000)
-
-// Fails today, which is what `failing` expects: see FINDINGS. When it passes, Bun reports it, and the entries go.
-test.failing('no finding is left: these pages send only the scripts that have a reason', async () => {
-  const { pages } = await fixture()
-  for (const [page, html] of Object.entries(pages)) {
+    expect({ page, loader: html.includes(loader) }).toEqual({ page, loader: false })
     const allowed = EXCEPTIONS.filter((e) => e.pages.includes(page)).map((e) => e.script)
     expect({ page, scripts: scripts(html) }).toEqual({ page, scripts: allowed })
   }
