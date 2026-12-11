@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { PageModule, RouteDef } from '#router'
+import { ISR_MAX_HOSTS } from '../../src/config/defaults.ts'
+import type { CacheEntry, CacheStore } from '../../src/server/cache.ts'
 import { createHandler, memoryCache, revalidatePath } from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
 
@@ -191,6 +193,32 @@ test('each host has its own cached copy, and revalidatePath clears them all', as
   expect((await at('site.example')).headers.get('x-fyrqo-cache')).toBe('MISS')
   expect((await at('evil.example')).headers.get('x-fyrqo-cache')).toBe('MISS')
   expect(renders).toBe(4)
+})
+
+test('the hosts revalidatePath remembers are bounded, and the latest still revalidate', async () => {
+  // A store without keys(): revalidatePath reaches it only through the hosts it remembers.
+  const map = new Map<string, CacheEntry>()
+  const cache: CacheStore = {
+    get: (k) => map.get(k),
+    set: (k, e) => void map.set(k, e),
+    delete: (k) => void map.delete(k),
+  }
+  const routes: RouteDef[] = [
+    {
+      id: '/home',
+      pattern: '/home',
+      layouts: [],
+      page: { revalidate: 3600, default: () => new SSRNode('<p>home</p>') as never },
+    },
+  ]
+  const handler = createHandler({ routes, manifest, options: { cache } })
+  const at = (host: string) =>
+    handler(new Request(`http://${host}/home`, { headers: { accept: 'text/html' } }))
+  for (let i = 0; i < ISR_MAX_HOSTS + 50; i++) await at(`h${i}.example`)
+  const last = `h${ISR_MAX_HOSTS + 49}.example`
+  expect((await at(last)).headers.get('x-fyrqo-cache')).toBe('HIT')
+  await revalidatePath('/home')
+  expect((await at(last)).headers.get('x-fyrqo-cache')).toBe('MISS')
 })
 
 test('memoryCache drops the least recently used page past its limit', () => {

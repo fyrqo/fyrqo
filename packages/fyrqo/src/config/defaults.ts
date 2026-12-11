@@ -163,6 +163,8 @@ export const ISLAND_IDLE_FALLBACK = 200
 
 // ISR
 export const ISR_MAX_ENTRIES = 500
+/** Hosts `revalidatePath` remembers for cache stores without `keys()`; the oldest is forgotten first. */
+export const ISR_MAX_HOSTS = 256
 /** Seconds a stale ISR page may be served while it regenerates (CDN `stale-while-revalidate`). */
 export const ISR_STALE_WHILE_REVALIDATE = 86_400
 /**
