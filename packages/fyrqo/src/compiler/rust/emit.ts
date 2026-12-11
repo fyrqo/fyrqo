@@ -388,6 +388,11 @@ export class Emitter {
         return this.fail(e, 'Comma expressions are not portable.')
       case 'ClassExpression':
         return this.fail(e, `Classes are not portable. ${HINT.class}`)
+      case 'MetaProperty':
+        return this.fail(
+          e,
+          '`import.meta` is not portable, except `import.meta.env.DEV` and the public variables (`import.meta.env.<prefix>NAME`), which the build inlines.',
+        )
       default:
         return this.fail(e, `\`${e.type}\` is not portable.`)
     }
@@ -414,8 +419,13 @@ export class Emitter {
       if (name === 'undefined') return 'fyrqo::Value::Undefined'
       if (name === 'NaN') return 'fyrqo::Value::Number(f64::NAN)'
       if (name === 'Infinity') return 'fyrqo::Value::Number(f64::INFINITY)'
-      if (name === 'window' || name === 'document' || name === 'globalThis' || name === 'process')
+      if (name === 'window' || name === 'document' || name === 'globalThis')
         this.fail(e, `\`${name}\` doesn't exist on the server.`)
+      if (name === 'process')
+        this.fail(
+          e,
+          '`process` is not portable: the Rust runtime has no Node globals. Read a server variable as `ctx.platform.env.NAME`.',
+        )
       return this.fail(e, `\`${name}\` is not defined in portable code.`)
     }
     switch (b.kind) {
@@ -553,6 +563,19 @@ export class Emitter {
     const obj = unwrapTs(e.object)
     if (!e.computed) {
       const prop = e.property.name as string
+      // `process.env.NAME`: the host's on the TS runtime; `process.env.NODE_ENV` never gets here (inlined).
+      if (
+        obj.type === 'MemberExpression' &&
+        !obj.computed &&
+        obj.property.name === 'env' &&
+        unwrapTs(obj.object).type === 'Identifier' &&
+        unwrapTs(obj.object).name === 'process' &&
+        !scope.get('process')
+      )
+        this.fail(
+          e,
+          `\`process.env.${prop}\` is not portable: read a server variable as \`ctx.platform.env.${prop}\`, which is the host's environment on the TS runtime too.`,
+        )
       if (obj.type === 'Identifier') {
         const b = scope.get(obj.name)
         if (b?.kind === 'signal' && prop === 'value') return `${b.rust}.clone()`

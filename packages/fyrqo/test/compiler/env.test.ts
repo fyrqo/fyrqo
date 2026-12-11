@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import {
+  builtInEnv,
   compile,
   envReads,
   fyrqoPlugin,
@@ -50,6 +51,26 @@ const whole = process.env, dynamic = import.meta.env[a], other = config.env.E, t
       'import.meta.env.MODE',
       'process.env.FYRQO_PUBLIC_API',
     ])
+  })
+
+  test('with a stage, DEV and NODE_ENV become what the bundle defines for it', () => {
+    // The Rust translator has no bundler to define them: the same transform resolves them, from the
+    // same values, so a page that branches on one is the same page on both runtimes.
+    const code =
+      'const a = [import.meta.env.DEV, process.env.NODE_ENV, import.meta.env["DEV"], process.env.STRIPE_KEY]'
+    const at = (dev: boolean): { code: string; serverOnly: string[] } =>
+      inlineEnv(code, parseSync('x.ts', code, { lang: 'ts' }).program, { ...env, dev })
+    expect(at(false).code).toBe('const a = [false, "production", false, process.env.STRIPE_KEY]')
+    expect(at(true).code).toBe('const a = [true, "development", true, process.env.STRIPE_KEY]')
+    expect(at(false).serverOnly).toEqual(['process.env.STRIPE_KEY'])
+    expect(builtInEnv(false)).toEqual({
+      'import.meta.env.DEV': 'false',
+      'process.env.NODE_ENV': '"production"',
+    })
+    expect(builtInEnv(true)).toEqual({
+      'import.meta.env.DEV': 'true',
+      'process.env.NODE_ENV': '"development"',
+    })
   })
 
   test('a module that reads no variable is not parsed', () => {

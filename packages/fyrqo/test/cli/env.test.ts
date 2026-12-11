@@ -219,6 +219,61 @@ describe('public variables on the Rust runtime', () => {
   })
 })
 
+describe('the build flags in portable code', () => {
+  // The guide: `import.meta.env.DEV` and `process.env.NODE_ENV` stay available everywhere.
+  const files = {
+    'src/routes/+page.tsx': `export function loader() {
+  return { stage: process.env.NODE_ENV, dev: import.meta.env.DEV }
+}
+
+export default function Home(props: { data: ReturnType<typeof loader> }) {
+  return (
+    <p>
+      {import.meta.env.DEV ? 'the dev server' : 'a build'} in {process.env.NODE_ENV} {props.data.stage}
+    </p>
+  )
+}
+`,
+  }
+
+  test('a page that reads them is portable, in a build and in dev', async () => {
+    const config = await loadConfig(create(files))
+    expect(await checkPortable(config, {})).toBeNull()
+    expect(await checkPortable(config, {}, true)).toBeNull()
+  })
+
+  test('the generated Rust has the values the production bundle defines', async () => {
+    const dir = await writeRustCrate(await loadConfig(create(files)), () => {}, {})
+    const rust = readFileSync(join(dir, 'src', 'app.rs'), 'utf8')
+    expect(rust).toContain('fyrqo::Value::str("production")')
+    expect(rust).toContain('if fyrqo::Value::Bool(false).truthy()')
+    expect(rust).not.toContain('development')
+  })
+
+  test('the TS bundle of the same build has the same values', async () => {
+    const root = create(files)
+    await buildApp(root)
+    const server = textOf(join(root, 'dist', 'server'))
+    expect(server).toContain('production')
+    expect(server).not.toContain('import.meta.env.DEV')
+    expect(server).not.toContain('process.env.NODE_ENV')
+  })
+
+  test('any other read of them names the way that is portable', async () => {
+    const page = (read: string): Record<string, string> => ({
+      'src/routes/+page.tsx': `export function loader() {\n  return { v: ${read} }\n}\nexport default function Home() {\n  return <p />\n}\n`,
+    })
+    const problem = async (read: string): Promise<string> =>
+      (await checkPortable(await loadConfig(create(page(read))), {})) ?? ''
+    expect(await problem('process.env.DATABASE_URL')).toContain(
+      '`process.env.DATABASE_URL` is not portable: read a server variable as `ctx.platform.env.DATABASE_URL`',
+    )
+    expect(await problem('import.meta.env.MODE')).toContain(
+      '`import.meta` is not portable, except `import.meta.env.DEV` and the public variables',
+    )
+  })
+})
+
 describe('server variables in browser code', () => {
   test('reading one fails the build, naming the variable and the file', async () => {
     const root = create({

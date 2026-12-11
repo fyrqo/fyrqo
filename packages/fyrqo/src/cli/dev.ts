@@ -171,7 +171,7 @@ export async function dev(
       devHeaders = await resolveHeaderRules(config, manifest as ClientManifest, devOptions, 'dev')
       handler = createApp(manifest, { ...devOptions, headers: devHeaders })
       clientDir = result.clientDir
-      buildError = rustError ?? (await checkPortable(config))
+      buildError = rustError ?? (await checkPortable(config, process.env, true))
       // Modules are loaded; the previous generation's files are no longer needed.
       rmSync(join(session, String(generation - 1)), { recursive: true, force: true })
       if (buildError) console.error(`\x1b[31m✗\x1b[0m ${buildError}`)
