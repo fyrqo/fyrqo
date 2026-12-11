@@ -334,6 +334,50 @@ The docs say so where the options are described.
   - nothing tracked or fetched during SSR;
   - hydration with reconciled data (no update when it's equal).
 
+## Docs
+
+The state docs stay easy to start with, and complete for those who need everything. Each page has three layers, in
+this order:
+
+1. **Start with "which tool do I use?"** A table at the top of [State management](/docs/state-management):
+
+   | You need | Use |
+   | --- | --- |
+   | State inside one component | `signal`, `computed` |
+   | State shared across islands and pages | `defineStore` / `useStore` |
+   | One saved value (a draft, a toggle) | `persisted` |
+   | A setting that changes how the page looks before it paints | `preference`, or `persist.reflect` |
+   | State someone can share or bookmark | `searchParam` |
+   | Data from an API | `resource`, and `mutation` to change it |
+   | Server data shown on first render | the route's `loader`, passed as props or used as `initial` |
+
+2. **Scenarios, each with a complete example** (code that runs as shown, tested in CI by extracting it):
+   - a cart: the server owns it, it updates optimistically, and the rollback is automatic;
+   - theme and density with no flash;
+   - a form with "unsaved changes", revert and undo;
+   - a multi-step checkout scoped to its routes;
+   - filters kept in the URL;
+   - a list that refetches without losing focus;
+   - two editors on one page;
+   - a draft saved per tab that expires;
+   - a store only its own functions can change;
+   - saved data from an old version (migrate).
+
+   Each scenario says why it is done that way, and the mistake it avoids.
+
+3. **An API reference at the end of the page.** Every export the page uses, with:
+   - its signature;
+   - an options table (type, default, what it does);
+   - its edge cases in one line each.
+
+   It's generated from the TypeScript types and JSDoc, the way `config.md` is generated from the schema, and
+   `bun run gen:check` fails when it drifts. The page never goes stale, and readers who only want the guide stop
+   before it.
+
+The same layout (which tool, scenarios, generated reference) applies to every guide page that documents an API, not
+only state. The existing pages get the generated reference as the first step, and that includes the exports that
+aren't documented today: `memoryStorage`, `webStorage` and `indexedDBStorage`, and the full `resource` options.
+
 ## Cost
 
 - Core runtime: `equals` only, a few dozen bytes (budget re-measured; a raise needs its reason recorded in
@@ -370,6 +414,8 @@ Each part ships separately, with tests, docs and size measured:
 5. Store lifecycle: `$revert`, `$commit`, `$dirty`, `$changes`, `guard`, history, `$subscribe`, `select`,
    keyed instances, `$dispose`, `schema`, `maxAge`, and the development registry.
 6. Access: `readonly`, `writable: false`, `routes`, `provideStore`.
+
+Docs land with each step (see Docs). The generated API reference comes first, before step 1.
 
 ## Unresolved questions
 
