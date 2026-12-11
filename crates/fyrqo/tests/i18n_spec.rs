@@ -144,3 +144,21 @@ fn tokens() {
         ]
     );
 }
+
+/// The source-prefix redirect never leaves the site, whether the rest of the path starts with
+/// slashes or backslashes (which browsers read as slashes in a `Location`).
+#[test]
+fn source_prefix_redirect_stays_on_this_site() {
+    let v = vectors();
+    let o = options(&v["resolve"][4]["options"]);
+    for (target, to) in [
+        ("/en//evil.example/x?y=1", "/evil.example/x?y=1"),
+        ("/en/\\evil.example", "/evil.example"),
+        ("/en/\\/evil.example", "/evil.example"),
+        ("/en///", "/"),
+    ] {
+        let url = Url::new("http", "localhost", target);
+        let r = i18n::resolve(&o, &url, LocaleRequest { cookie: None, accept_language: None, user_agent: None });
+        assert_eq!((r.redirect.as_deref(), r.status), (Some(to), Some(308)), "{target}");
+    }
+}

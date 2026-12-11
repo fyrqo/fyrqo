@@ -1,5 +1,5 @@
 /**
- * Locale resolution (RFC 0007 §5), specified once: `packages/fyrqo/spec/fixtures/i18n-resolve.json`
+ * Locale resolution (RFC 0007 §5), specified once: `packages/fyrqo/spec/fixtures/i18n.json`
  * holds the test vectors both runtimes are checked against (`fyrqo::i18n::resolve` in Rust).
  *
  * A URL that names a locale always wins. Detection (cookie, then `Accept-Language`, in `detect`
@@ -118,8 +118,12 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
     const [code, stripped] = splitPrefix(linkOptions(o), path)
     if (code) {
       // The source's own prefix is not its URL: send it to the canonical one.
-      if (o.routing === 'prefix-except-source' && code === o.source)
-        return { locale: code, path: stripped, redirect: stripped + url.search, status: 308 }
+      // Leading slashes collapse to one: `/en//evil.example` must not send anyone to
+      // the protocol-relative `//evil.example`.
+      if (o.routing === 'prefix-except-source' && code === o.source) {
+        const to = `/${stripped.replace(/^[/\\]+/, '')}${url.search}`
+        return { locale: code, path: stripped, redirect: to, status: 308 }
+      }
       return { locale: code, path: stripped }
     }
     const first = path.split('/')[1] ?? ''
