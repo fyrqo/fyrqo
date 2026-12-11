@@ -6,11 +6,10 @@
 name: Release
 
 on:
-  # After CI passes on main, for that commit: nothing is published from a commit CI hasn't fully checked (Rust, e2e,
-  # parity). A cancelled or failed CI run releases nothing; the next green run on main does.
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  # Every push to main, but the release itself waits for CI on that commit (the `verified` job): nothing is published
+  # from a commit CI hasn't fully checked (Rust, e2e, parity). Not `workflow_run` after CI: crates.io trusted
+  # publishing refuses that trigger.
+  push:
     branches: [main]
   # Run by hand once, after the first one-package release (RFC 0010): the last release of each package that moved
   # into fyrqo, which re-exports its new import path. Their trusted publishers name this workflow, so it is here.
@@ -28,10 +27,40 @@ permissions:
   contents: read
 
 jobs:
+  # Waits for CI's run on this commit. Passed: release, if main is still at this commit (otherwise the newer push's
+  # run releases). Cancelled (a newer push superseded it): nothing to do. Failed: this run fails too.
+  verified:
+    if: github.repository == 'fyrqo/fyrqo' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read # CI's runs
+    outputs:
+      go: ${{ steps.ci.outputs.go }}
+    steps:
+      - id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          for _ in $(seq 1 110); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&per_page=1" \
+              --jq '.workflow_runs[0] // {} | "\(.status) \(.conclusion)"')
+            case "$run" in
+              "completed success") break ;;
+              "completed cancelled") echo "CI on $SHA was cancelled (superseded): no release"; exit 0 ;;
+              completed*) echo "::error::CI on $SHA: $run"; exit 1 ;;
+            esac
+            sleep 60
+          done
+          [ "$run" = "completed success" ] || { echo "::error::CI on $SHA did not finish in time"; exit 1; }
+          main=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$main" = "$SHA" ]; then echo "go=true" >> "$GITHUB_OUTPUT"
+          else echo "main is past $SHA: the newer push's run releases"; fi
+
   release:
-    if: >-
-      github.repository == 'fyrqo/fyrqo' && github.event_name == 'workflow_run' &&
-      github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    needs: verified
+    if: needs.verified.outputs.go == 'true'
     runs-on: ubuntu-latest
     outputs:
       published: ${{ steps.changesets.outputs.published }}
@@ -42,32 +71,17 @@ jobs:
     environment: npm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-      # Changesets works on the branch, so the checkout is main; it must still be the commit CI passed. If main has
-      # moved on, this run stops and the newer commit's CI run releases.
-      - id: current
-        env:
-          CHECKED: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          if [ "$(git rev-parse HEAD)" = "$CHECKED" ]; then echo "yes=true" >> "$GITHUB_OUTPUT"
-          else echo "main is past $CHECKED: its own CI run releases"; fi
-      - if: steps.current.outputs.yes
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
-      - if: steps.current.outputs.yes
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24 # npm 11.5+ for trusted publishing
           registry-url: https://registry.npmjs.org
       # `bun run version` also moves the crates to the new version (Cargo.lock included).
-      - if: steps.current.outputs.yes
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      - if: steps.current.outputs.yes
-        run: bun install --frozen-lockfile
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - run: bun install --frozen-lockfile
       - id: changesets
-        if: steps.current.outputs.yes
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           version-script: bun run version
@@ -95,12 +109,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      # Which crates at this version are missing from crates.io, if fyrqo at this version is on npm.
+      # Which crates at this version are missing from crates.io, once fyrqo at this version is published: by this
+      # run (npm accepted it; the registry can take minutes to serve a new version), or by an earlier one.
       - id: missing
+        env:
+          PUBLISHED: ${{ needs.release.outputs.published }}
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "fyrqo") | .version')
-          npm=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/fyrqo/$version")
-          if [ "$npm" != 200 ]; then echo "fyrqo@$version is not on npm yet: no crates"; exit 0; fi
+          if [ "$PUBLISHED" != true ]; then
+            npm=$(curl -s -o /dev/null -w '%{http_code}' -H 'cache-control: no-cache' --retry 3 "https://registry.npmjs.org/fyrqo/$version")
+            if [ "$npm" != 200 ]; then echo "fyrqo@$version is not on npm yet: no crates"; exit 0; fi
+          fi
           missing=""
           for crate in fyrqo-macros fyrqo fyrqo-server fyrqo-worker fyrqo-tauri; do
             status=$(curl -s -o /dev/null -w '%{http_code}' -A 'fyrqo-release (github.com/fyrqo/fyrqo)' "https://crates.io/api/v1/crates/$crate/$version")
