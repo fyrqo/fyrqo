@@ -596,3 +596,35 @@ test('try: the catch handler runs before the finalizer, and a finalizer return w
     }`)
   expect(fin.indexOf('"finally"')).toBeLessThan(fin.search(/match __try\d+ \{ Ok\(Some/))
 })
+
+test('switch: cases are selected before fall-through, a middle default only when none match', () => {
+  const code = emit(`export function loader(ctx) {
+  const v = ctx.url.searchParams.get('v')
+  let out = ''
+  switch (v) {
+    case 'a':
+      out += 'a;'
+    case 'b':
+      out += 'b;'
+      break
+    default:
+      out += 'default;'
+    case 'c':
+      if (out === '') {
+        out += 'c;'
+        break
+      }
+      out += 'after;'
+  }
+  return { out }
+}
+export default function P() { return <p /> }`)
+  // Every case test is tried before the default; then the bodies run from the selected case on.
+  const select = code.search(/let __case\d+: usize =/)
+  expect(select).toBeGreaterThan(-1)
+  for (const t of ['"a"', '"b"', '"c"']) expect(code.indexOf(t)).toBeGreaterThan(select)
+  expect(code.indexOf('"c"')).toBeLessThan(code.indexOf('"a;"'))
+  expect(code).toMatch(/if __case\d+ <= 3 \{/)
+  // A `break` nested in an `if` leaves the switch.
+  expect(code.match(/break '__switch\d+;/g)?.length).toBe(2)
+})

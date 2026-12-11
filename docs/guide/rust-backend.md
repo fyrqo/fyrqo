@@ -20,7 +20,7 @@ Pages marked `prerender` are rendered by the binary at build time. The binary se
 
 The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway:
 
-- `const`/`let`, `if`, `for…of`, `switch`, `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
+- `const`/`let`, `if`, `for…of`, `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
 - objects, arrays, destructuring, spread, template literals, optional chaining, `??`
 - array callbacks: `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `flatMap`
 - strings: `slice`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`

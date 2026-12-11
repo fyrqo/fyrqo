@@ -250,6 +250,8 @@ export interface EmitContext {
 /** Compiles expressions and statements of one function. */
 export class Emitter {
   private n = 0
+  /** The labels a `break` leaves: a switch's, or `null` where a `break` can't reach one. */
+  private breaks: (string | null)[] = []
   constructor(
     readonly ctx: EmitContext,
     readonly fn: FnState,
@@ -1177,7 +1179,7 @@ export class Emitter {
       bind += this.bindPattern(params[0], `${item}.clone()`, inner)
       if (params[1]) bind += this.bindPattern(params[1], `fyrqo::Value::from(${i})`, inner)
     }
-    const body = this.fnBodyValue(cb, inner, [], true)
+    const body = this.unbreakable(() => this.fnBodyValue(cb, inner, [], true))
     const recv = this.expr(obj, scope)
     const loop = (inside: string): string =>
       `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
@@ -1280,6 +1282,16 @@ export class Emitter {
 
   /* ------------------------------------------------------------ statements */
 
+  /** Emits code a `break` can't leave (a loop body, a closure): it fails there instead. */
+  private unbreakable<T>(emit: () => T): T {
+    this.breaks.push(null)
+    try {
+      return emit()
+    } finally {
+      this.breaks.pop()
+    }
+  }
+
   block(stmts: Node[], scope: Scope): string {
     return stmts.map((s) => this.stmt(s, scope)).join('\n')
   }
@@ -1312,7 +1324,8 @@ export class Emitter {
       this.fn.ret.push({ kind: 'try', response })
       let body: string
       try {
-        body = emit()
+        // The block is a closure: a `break` inside can't leave an enclosing switch.
+        body = this.unbreakable(emit)
       } finally {
         this.fn.ret.pop()
       }
@@ -1418,7 +1431,8 @@ export class Emitter {
         const decl = s.left.type === 'VariableDeclaration' ? s.left.declarations[0].id : s.left
         const bind = this.bindPattern(decl, `${item}.clone()`, inner)
         const arr = this.uid('__arr')
-        return `{ let ${arr} = ${this.expr(s.right, scope)}; for ${item} in ${arr}.items().iter() { ${bind} ${this.stmtBlock(s.body, inner)} } }`
+        const body = this.unbreakable(() => this.stmtBlock(s.body, inner))
+        return `{ let ${arr} = ${this.expr(s.right, scope)}; for ${item} in ${arr}.items().iter() { ${bind} ${body} } }`
       }
       case 'ThrowStatement':
         return this.throwStmt(unwrapTs(s.argument), scope)
@@ -1434,8 +1448,11 @@ export class Emitter {
         return this.switchStmt(s, scope)
       case 'TryStatement':
         return this.tryStmt(s, scope)
-      case 'BreakStatement':
-        return this.fail(s, '`break` is only portable inside `switch`.')
+      case 'BreakStatement': {
+        const label = this.breaks[this.breaks.length - 1]
+        if (s.label || !label) return this.fail(s, '`break` is only portable inside `switch`.')
+        return `break '${label};`
+      }
       default:
         return this.fail(s, `\`${s.type}\` is not portable.`)
     }
@@ -1446,18 +1463,34 @@ export class Emitter {
     return `{ ${this.stmt(s, scope.child())} }`
   }
 
+  /**
+   * `switch` in ECMAScript order: the case tests run in order (the default is skipped), the
+   * default is taken only when none matches, then the bodies run from the selected case on
+   * (fall-through) until a `break`.
+   */
   private switchStmt(s: Node, scope: Scope): string {
     const d = this.uid('__sw')
     const label = this.uid('__switch')
-    let out = `'${label}: { let ${d} = ${this.expr(s.discriminant, scope)}; let mut __fall = false;`
-    for (const c of s.consequent as Node[]) {
-      const body = (c.consequent as Node[])
-        .map((st) => (st.type === 'BreakStatement' ? `break '${label};` : this.stmt(st, scope)))
-        .join('\n')
-      const test = c.test ? `fyrqo::js::strict_eq(&${d}, &${this.expr(c.test, scope)})` : 'true'
-      out += ` if __fall || ${test} { __fall = true; ${body} }`
+    const at = this.uid('__case')
+    const cases = s.cases as Node[]
+    const fallback = cases.findIndex((c) => !c.test)
+    let select = ''
+    cases.forEach((c, i) => {
+      if (c.test)
+        select += `if fyrqo::js::strict_eq(&${d}, &${this.expr(c.test, scope)}) { ${i}usize } else `
+    })
+    select += `{ ${fallback === -1 ? cases.length : fallback}usize }`
+    let out = `'${label}: { let ${d} = ${this.expr(s.discriminant, scope)}; let ${at}: usize = ${select};`
+    this.breaks.push(label)
+    try {
+      cases.forEach((c, i) => {
+        const body = this.block(c.consequent as Node[], scope.child())
+        out += ` if ${at} ${i === 0 ? '==' : '<='} ${i} { ${body} }`
+      })
+    } finally {
+      this.breaks.pop()
     }
-    return `${out} let _ = __fall; }`
+    return `${out} }`
   }
 
   private throwStmt(arg: Node, scope: Scope): string {
