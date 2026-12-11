@@ -18,7 +18,7 @@ At build time, all CSS is bundled and minified. If the result is **14 KB or less
 CSS imported from npm packages works too:
 
 ```ts
-import '@prismora/css/foundation.css'
+import '@prismora/elements/css/foundation.css'
 import '@fontsource-variable/inter/index.css'
 ```
 
@@ -41,7 +41,7 @@ This site is built with [Prismora](https://www.prismora.design), a design system
 Prismora themes come from one seed colour. This site's theme is generated at build time:
 
 ```ts title="scripts/build-theme.ts"
-import { buildThemeCss, defineTheme } from '@prismora/theme'
+import { buildThemeCss, defineTheme } from '@prismora/elements/theme'
 
 const css = buildThemeCss(defineTheme({ seed: '#FF6A00', secondary: '#FF2D75', radius: 'soft' }))
 ```
