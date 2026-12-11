@@ -11,7 +11,7 @@ Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
 
 | | `document` (default) | `client` |
 | --- | --- | --- |
-| JavaScript | 0 KB | about 3 KB, loaded once |
+| JavaScript | 0 KB | about 5 KB, loaded once |
 | A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |
 | Islands and global stores | Start fresh on each page (stores reload from storage) | **Stay live** across pages |
 | Loading state you can style | No | `navigation.state`, `data-nav`, `+loading` pages |
@@ -49,7 +49,7 @@ export default defineConfig({
 })
 ```
 
-`navigation: 'client'` is the short form. A small router (about 4.3 KB, compressed) then handles same-origin links and forms:
+`navigation: 'client'` is the short form. A small router (about 5.1 KB, compressed) then handles same-origin links and forms:
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
