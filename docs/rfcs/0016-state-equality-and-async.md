@@ -8,7 +8,7 @@
 ## Summary
 
 The page should update only what really changed, whatever the data came from: a fetch, the server, storage or
-another tab. Lists should keep their rows, and async state should handle the cases real apps hit. Nine parts:
+another tab. Lists should keep their rows, and async state should handle the cases real apps hit. Ten parts:
 1. equality options for signals and computeds;
 2. `reconcile()`, which keeps the old objects for equal data, applied automatically wherever data arrives from
    outside;
@@ -19,7 +19,8 @@ another tab. Lists should keep their rows, and async state should handle the cas
 7. typed serialization for the server handoff and storage;
 8. the store lifecycle: defaults and baselines, reset and revert, dirty tracking, undo and redo, validation,
    expiry, and keyed instances;
-9. who can read and write a store: read-only APIs, route-scoped stores, and providers.
+9. who can read and write a store: read-only APIs, route-scoped stores, and providers;
+10. the same stores on the server, in request, session or app scope.
 
 ## Motivation
 
@@ -299,6 +300,52 @@ store. Real protection is on the server:
 
 The docs say so where the options are described.
 
+### 10. The same stores on the server: request, session and app scopes
+
+Today a store on the server lives per request only while a page renders. Outside rendering (in hooks, endpoints,
+actions) each `useStore` call creates a fresh instance, so a hook and a loader can't share state. Stores become
+usable everywhere on the server, with an explicit scope:
+
+```ts
+defineStore('cart', setup)                                    // scope: 'request' (default)
+defineStore('wizard', setup, { scope: 'session' })            // per signed-in user or visitor
+defineStore('flags', setup, { scope: 'app', handoff: false }) // one per server instance, shared by all requests
+```
+
+| Scope | One instance per | Sent to the browser | Typical use |
+| --- | --- | --- | --- |
+| `request` (default) | Request: the same one in hooks, loaders, actions, endpoints and rendering | Yes, when used in rendering | Data assembled for this response |
+| `session` | Session (RFC 0018's store). Loaded on first use, saved at the end of the request if it changed (`$dirty`) | Yes, when used in rendering | Multi-step flows, per-user preferences kept on the server |
+| `app` | Server instance, shared by every request and user | Never by default | Caches, feature flags, configuration loaded at start, counters |
+
+- **`useStore(def)` is the same call in an island, a loader, an endpoint or a hook.** The scope decides which
+  instance it gets.
+- **Safety:**
+  - `app` state is never handed to the browser unless `handoff` says which fields may go, because it's shared by
+    every user.
+  - Using an `app` store in rendering without `handoff` is a development warning.
+- **`handoff`:** for any scope, `true`, `false`, or a list of fields. It controls what goes into `fyrqo-state`,
+  so server-only fields such as tokens never reach the HTML.
+- **Server-only and browser-only stores:**
+  - a store in a `*.server.ts` file (RFC 0015) is server-only, and its code never reaches the browser;
+  - `scope: 'browser'` means no server instance: the server renders the defaults.
+- **Across instances:** `app` state lives in one process or isolate. That's documented plainly: on Workers it's
+  per isolate, and with three servers there are three copies. For state shared by every instance, `sync` takes an
+  adapter: `ctx.kv`, the pub/sub adapter (Redis/Valkey, on the roadmap), Durable Objects, or the app's own.
+- **Concurrent requests:** signal writes are synchronous, so a single update can't interleave with another.
+  `$queue(async (s) => …)` runs async read-modify-write steps on one instance one at a time, for `app` and
+  `session` stores.
+- **Route scoping (part 9)** applies on the server too: `routes` limits where a store may be used, as a
+  development check.
+- **Memory (RFC 0017):**
+  - `request` instances are freed when the response ends;
+  - `session` instances are cached only for the request;
+  - `app` stores are the app's own data, but `history` and resource caches inside them stay bounded.
+
+  The leak tests cover all three.
+- **Both runtimes:** stores written in portable TS compile to Rust with the same scopes. An `app` store is shared
+  state behind a lock, and `session` uses the same session format.
+
 ## Edge cases covered (each gets a test)
 
 - **Races and lifetimes:** a response for an old source value arriving after the new one (dropped, and its
@@ -329,6 +376,14 @@ The docs say so where the options are described.
   - leaving and coming back to its routes (a fresh instance, the saved copy cleared);
   - a provider nested in a provider of the same store (the nearest wins);
   - `writable: false` with `persist` and cross-tab sync, which still apply their data.
+- **Server scopes:**
+  - a hook, a loader and an endpoint in one request share the `request` instance;
+  - two users never see each other's `request` or `session` state, including under concurrent requests;
+  - an `app` store in rendering without `handoff` (warning, nothing serialized);
+  - a `session` store changed in an action and then a redirect (saved);
+  - a `session` store when the session expires (back to the defaults);
+  - `$queue` with a throwing step (the next step still runs);
+  - an `app` store across a graceful restart (starts from `setup` again).
 - **Graph and SSR:**
   - a cycle between computeds (a clear error naming them, not a stack overflow);
   - nothing tracked or fetched during SSR;
@@ -414,6 +469,8 @@ Each part ships separately, with tests, docs and size measured:
 5. Store lifecycle: `$revert`, `$commit`, `$dirty`, `$changes`, `guard`, history, `$subscribe`, `select`,
    keyed instances, `$dispose`, `schema`, `maxAge`, and the development registry.
 6. Access: `readonly`, `writable: false`, `routes`, `provideStore`.
+7. Server scopes: `request` everywhere on the server, then `session`, `app`, `handoff`, `$queue` and `sync`, on both
+   runtimes.
 
 Docs land with each step (see Docs). The generated API reference comes first, before step 1.
 
