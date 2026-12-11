@@ -29,7 +29,9 @@ export const BUDGETS = {
   store: 1.75 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load.
   'store-full': 2.6 * 1024,
-  router: 4.25 * 1024,
+  // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
+  // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
+  router: 4.35 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

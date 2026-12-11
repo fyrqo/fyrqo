@@ -49,7 +49,7 @@ export default defineConfig({
 })
 ```
 
-`navigation: 'client'` is the short form. A small router (about 3 KB) then handles same-origin links and forms:
+`navigation: 'client'` is the short form. A small router (about 4.3 KB, compressed) then handles same-origin links and forms:
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
@@ -60,7 +60,7 @@ If anything unexpected happens (a non-HTML response, a network failure, a new de
 
 **Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place. A loader that sets its own policy header with `ctx.setHeader` needs `data-reload` on the links to that page.
 
-**Prefetched pages are short-lived.** A page prefetched on hover is reused for `prefetchTtl` (30 s by default), and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
+**Prefetched pages are short-lived.** A page prefetched on hover is reused for `prefetchTtl` (30 s by default) and dropped once that has passed. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
 
 ### Opting out
 

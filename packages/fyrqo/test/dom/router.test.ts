@@ -13,6 +13,7 @@ interface Page {
   status?: number
   type?: string
   url?: string
+  cacheControl?: string
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
@@ -76,7 +77,10 @@ beforeAll(async () => {
     return {
       url: page.url ? new URL(page.url, location.href).href : url.href,
       status: page.status ?? 200,
-      headers: new Headers({ 'content-type': page.type ?? 'text/html; charset=utf-8' }),
+      headers: new Headers({
+        'content-type': page.type ?? 'text/html; charset=utf-8',
+        ...(page.cacheControl ? { 'cache-control': page.cacheControl } : {}),
+      }),
       body: new Response(page.html).body,
       json: async () => JSON.parse(page.html),
     } as unknown as Response
@@ -311,6 +315,25 @@ describe('client router', () => {
     await done
     expect(requests.length).toBe(before + 1)
     expect(document.querySelector('h1')?.textContent).toBe('B again')
+  })
+
+  test('a prefetched no-store page is not reused: the click fetches it again', async () => {
+    pages['/fresh'] = { html: doc_('Fresh', '<h1>Fresh 1</h1>'), cacheControl: 'private, no-store' }
+    document
+      .querySelector('fyrqo-outlet')
+      ?.insertAdjacentHTML('beforeend', '<a id="to-fresh" href="/fresh">Fresh</a>')
+    const fetches = () => requests.filter((r) => r.path === '/fresh').length
+    document
+      .getElementById('to-fresh')
+      ?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    await Bun.sleep(90)
+    expect(fetches()).toBe(1)
+    pages['/fresh'] = { html: doc_('Fresh', '<h1>Fresh 2</h1>'), cacheControl: 'no-store' }
+    const done = ended()
+    ;(document.getElementById('to-fresh') as HTMLAnchorElement).click()
+    await done
+    expect(fetches()).toBe(2)
+    expect(document.querySelector('h1')?.textContent).toBe('Fresh 2')
   })
 
   test('a form post drops prefetched pages: they may belong to the session before it', async () => {
