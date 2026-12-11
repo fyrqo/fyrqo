@@ -24,6 +24,7 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - objects, arrays, destructuring, spread, template literals, optional chaining, `??`
 - array callbacks: `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `flatMap`
 - strings: `slice`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`
+- with their optional arguments: `parseInt(s, radix)`, `split(sep, limit)`, `includes`/`indexOf`/`startsWith` from a position, `endsWith` up to one, `concat(a, b, …)`. An argument the Rust build can't pass on (`JSON.stringify(v, null, 2)`, `n.toString(16)`, a callback's `thisArg`) is a compile error, never ignored
 - JSX, components, `For`, `Show`, `Suspense`, `Await`, `ErrorBoundary`, `defer`
 - `ctx.params`, `ctx.search`, `ctx.url`, `ctx.request.json()`, cookies, headers, `ctx.kv`, `ctx.db`, `fetch`, `href()`
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`

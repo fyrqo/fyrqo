@@ -5,7 +5,7 @@ import { json } from 'fyrqo/server'
  * this response from the TS handler and the native binary.
  */
 export async function GET() {
-  return json({ tryOrder: tryOrder(), switches: switches() })
+  return json({ tryOrder: tryOrder(), switches: switches(), args: args() })
 }
 
 /** `try`/`catch`/`finally` run in ECMAScript order: the handler before the finalizer. */
@@ -73,4 +73,22 @@ function pick(v: string | number) {
       out += 'after-default;'
   }
   return out
+}
+
+/** The optional arguments of built-ins: a radix, a limit, a start position. */
+function args() {
+  const s = 'red,green,blue'
+  const xs = [1, 2, 3]
+  const [bits, hex, prefixed, last] = ['101', 'ff', '0x1F', 'z']
+  // biome-ignore lint/correctness/useParseIntRadix: the `0x` prefix without a radix is a case here
+  const fromPrefix = parseInt(prefixed)
+  return {
+    radix: [parseInt(bits, 2), Number.parseInt(hex, 16), fromPrefix, parseInt(last, 36)],
+    split: s.split(',', 2),
+    includes: [s.includes('red', 1), xs.includes(3, -1)],
+    startsWith: s.startsWith('green', 4),
+    endsWith: s.endsWith('red', 3),
+    indexOf: [s.indexOf('e', 2), xs.indexOf(1, 1)],
+    concat: xs.concat([4], 5),
+  }
 }

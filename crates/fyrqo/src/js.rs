@@ -520,6 +520,52 @@ fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
+/// A string position, as `includes`/`startsWith`/`indexOf` use: ToIntegerOrInfinity, clamped to
+/// `0..=len`; `undefined` is `default`.
+fn position(v: &Value, len: usize, default: usize) -> usize {
+    if matches!(v, Value::Undefined) {
+        return default;
+    }
+    let n = v.to_number();
+    let n = if n.is_nan() { 0.0 } else { n.trunc() };
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        n.clamp(0.0, len as f64) as usize
+    }
+}
+
+/// The first UTF-16 index at or after `from` where `needle` occurs.
+fn find16(hay: &[u16], needle: &[u16], from: usize) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(from);
+    }
+    hay.get(from..)?.windows(needle.len()).position(|w| w == needle).map(|i| i + from)
+}
+
+/// ECMAScript ToUint32.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn to_uint32(n: f64) -> u32 {
+    if !n.is_finite() {
+        return 0;
+    }
+    n.trunc().rem_euclid(4_294_967_296.0) as u32
+}
+
+/// ECMAScript ToInt32.
+#[allow(clippy::cast_possible_wrap)]
+fn to_int32(n: f64) -> i32 {
+    to_uint32(n) as i32
+}
+
+/// Whitespace as ECMAScript trims it (WhiteSpace and LineTerminator).
+fn is_js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
+    )
+}
+
 /// Relative index, as `slice`/`at` use: negative counts from the end, clamped to `0..=len`.
 fn relative(v: &Value, len: usize, default: usize) -> usize {
     if v.is_nullish() {
@@ -578,27 +624,49 @@ impl Value {
     }
     /// `includes` on arrays (SameValueZero) and strings.
     pub fn includes(&self, needle: &Value) -> bool {
+        self.includes_from(needle, &Value::Undefined)
+    }
+    /// `includes(needle, from)`: arrays start at `from` (negative counts from the end), strings
+    /// at the UTF-16 position `from`.
+    pub fn includes_from(&self, needle: &Value, from: &Value) -> bool {
         match self {
-            Value::Array(a) => a.iter().any(|v| match (v, needle) {
+            Value::Array(a) => a[relative(from, a.len(), 0)..].iter().any(|v| match (v, needle) {
                 (Value::Number(x), Value::Number(y)) => x == y || (x.is_nan() && y.is_nan()),
                 _ => strict_eq(v, needle),
             }),
-            Value::String(s) => s.contains(&*needle.to_js_string()),
+            Value::String(s) => {
+                let u = utf16(s);
+                find16(&u, &utf16(&needle.to_js_string()), position(from, u.len(), 0)).is_some()
+            }
             _ => false,
         }
     }
     /// `indexOf` on arrays (strict equality) and strings (UTF-16 index).
     pub fn index_of(&self, needle: &Value) -> Value {
-        match self {
-            Value::Array(a) => Value::Number(a.iter().position(|v| strict_eq(v, needle)).map_or(-1.0, |i| i as f64)),
-            Value::String(s) => {
-                let n = needle.to_js_string();
-                Value::Number(s.find(&*n).map_or(-1.0, |byte| s[..byte].encode_utf16().count() as f64))
-            }
-            _ => Value::Number(-1.0),
-        }
+        self.index_of_from(needle, &Value::Undefined)
     }
+    /// `indexOf(needle, from)`: arrays start at `from` (negative counts from the end), strings
+    /// at the UTF-16 position `from`.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn index_of_from(&self, needle: &Value, from: &Value) -> Value {
+        let found = match self {
+            Value::Array(a) => {
+                let start = relative(from, a.len(), 0);
+                a[start..].iter().position(|v| strict_eq(v, needle)).map(|i| i + start)
+            }
+            Value::String(s) => {
+                let u = utf16(s);
+                find16(&u, &utf16(&needle.to_js_string()), position(from, u.len(), 0))
+            }
+            _ => None,
+        };
+        Value::Number(found.map_or(-1.0, |i| i as f64))
+    }
+    /// `concat`: arrays append the items of array arguments; strings append the text.
     pub fn concat(&self, other: &Value) -> Value {
+        if let Value::String(s) = self {
+            return Value::str(format!("{s}{}", other.to_js_string()));
+        }
         let mut v = self.items().to_vec();
         match other {
             Value::Array(b) => v.extend(b.iter().cloned()),
@@ -623,19 +691,39 @@ impl Value {
     pub fn starts_with(&self, p: &Value) -> bool {
         self.to_js_string().starts_with(&*p.to_js_string())
     }
+    /// `startsWith(p, position)`: whether `p` is at the UTF-16 position.
+    pub fn starts_with_at(&self, p: &Value, pos: &Value) -> bool {
+        let (u, p) = (utf16(&self.to_js_string()), utf16(&p.to_js_string()));
+        u[position(pos, u.len(), 0)..].starts_with(&p)
+    }
     pub fn ends_with(&self, p: &Value) -> bool {
         self.to_js_string().ends_with(&*p.to_js_string())
     }
+    /// `endsWith(p, endPosition)`: whether `p` ends at the UTF-16 position.
+    pub fn ends_with_at(&self, p: &Value, end: &Value) -> bool {
+        let (u, p) = (utf16(&self.to_js_string()), utf16(&p.to_js_string()));
+        u[..position(end, u.len(), u.len())].ends_with(&p)
+    }
     pub fn split(&self, sep: &Value) -> Value {
+        self.split_limit(sep, &Value::Undefined)
+    }
+    /// `split(sep, limit)`: at most `limit` pieces (ToUint32; `undefined` is no limit).
+    pub fn split_limit(&self, sep: &Value, limit: &Value) -> Value {
+        let limit = if matches!(limit, Value::Undefined) { usize::MAX } else { to_uint32(limit.to_number()) as usize };
         let s = self.to_js_string();
+        if limit == 0 {
+            return Value::array(Vec::new());
+        }
         if matches!(sep, Value::Undefined) {
             return Value::array(vec![Value::str(s)]);
         }
         let sep = sep.to_js_string();
         if sep.is_empty() {
-            return Value::array(s.encode_utf16().map(|u| Value::str(String::from_utf16_lossy(&[u]))).collect());
+            return Value::array(
+                s.encode_utf16().take(limit).map(|u| Value::str(String::from_utf16_lossy(&[u]))).collect(),
+            );
         }
-        Value::array(s.split(&*sep).map(Value::from).collect())
+        Value::array(s.split(&*sep).take(limit).map(Value::from).collect())
     }
     pub fn replace_all(&self, from: &Value, to: &Value) -> Value {
         Value::str(self.to_js_string().replace(&*from.to_js_string(), &to.to_js_string()))
@@ -792,20 +880,47 @@ pub fn is_array(v: &Value) -> bool {
 pub fn is_integer(v: &Value) -> bool {
     matches!(v, Value::Number(n) if n.is_finite() && n.fract() == 0.0)
 }
-/// `parseInt(v, 10)`.
+/// `parseInt(v)`: decimal, or hexadecimal after `0x`.
 pub fn parse_int(v: &Value) -> Value {
+    parse_int_radix(v, &Value::Undefined)
+}
+/// `parseInt(v, radix)`: radix 2–36; `0` or `undefined` means 10, or 16 after a `0x` prefix.
+pub fn parse_int_radix(v: &Value, radix: &Value) -> Value {
     let s = v.to_js_string();
-    let t = s.trim_start();
-    let (sign, digits) = match t.as_bytes().first() {
+    let t = s.trim_start_matches(is_js_space);
+    let (sign, t) = match t.as_bytes().first() {
         Some(b'-') => (-1.0, &t[1..]),
         Some(b'+') => (1.0, &t[1..]),
         _ => (1.0, t),
     };
-    let end = digits.bytes().take_while(u8::is_ascii_digit).count();
+    let mut r = if matches!(radix, Value::Undefined) { 0 } else { to_int32(radix.to_number()) };
+    let strip_prefix = r == 0 || r == 16;
+    if r == 0 {
+        r = 10;
+    } else if !(2..=36).contains(&r) {
+        return Value::Number(f64::NAN);
+    }
+    let t = match t.get(..2) {
+        Some("0x" | "0X") if strip_prefix => {
+            r = 16;
+            &t[2..]
+        }
+        _ => t,
+    };
+    #[allow(clippy::cast_sign_loss)]
+    let r = r as u32;
+    let end = t.chars().take_while(|c| c.is_digit(r)).count();
     if end == 0 {
         return Value::Number(f64::NAN);
     }
-    Value::Number(sign * digits[..end].parse::<f64>().unwrap_or(f64::NAN))
+    // The digits are ASCII, so `end` is a byte offset too.
+    let digits = &t[..end];
+    let n = if r == 10 {
+        digits.parse::<f64>().unwrap_or(f64::NAN)
+    } else {
+        digits.chars().filter_map(|c| c.to_digit(r)).fold(0.0, |acc, d| acc * f64::from(r) + f64::from(d))
+    };
+    Value::Number(sign * n)
 }
 /// `parseFloat(v)`.
 pub fn parse_float(v: &Value) -> Value {
@@ -1172,10 +1287,50 @@ mod tests {
         assert_eq!(Value::from(1234.5678).to_fixed(&2.into()).to_js_string(), "1234.57");
         assert_eq!(Value::str("5").pad_start(&3.into(), &"0".into()).to_js_string(), "005");
         assert_eq!(parse_int(&"42px".into()).to_js_string(), "42");
+        assert_eq!(parse_int(&" 0x1F".into()).to_js_string(), "31");
+        assert_eq!(parse_int(&"\u{feff}-7".into()).to_js_string(), "-7");
         assert_eq!(parse_float(&"3.5e2x".into()).to_js_string(), "350");
         assert_eq!(string_to_number(" 0x1F "), 31.0);
         assert!(string_to_number("12px").is_nan());
         assert_eq!(string_to_number(""), 0.0);
+    }
+
+    #[test]
+    fn optional_arguments_follow_js() {
+        let radix = |s: &str, r: Value| parse_int_radix(&s.into(), &r).to_js_string();
+        assert_eq!(radix("101", 2.into()), "5");
+        assert_eq!(radix("ff", 16.into()), "255");
+        assert_eq!(radix("0xff", 16.into()), "255");
+        assert_eq!(radix("0xff", 10.into()), "0");
+        assert_eq!(radix("z", 36.into()), "35");
+        assert_eq!(radix("12", 0.into()), "12");
+        assert_eq!(radix("12", 1.into()), "NaN");
+        assert_eq!(radix("12", 37.into()), "NaN");
+        assert_eq!(radix("-10", 8.into()), "-8");
+        assert_eq!(radix("19", 8.into()), "1");
+        assert_eq!(radix("10", Value::Number(f64::NAN)), "10");
+
+        let s = Value::str("red,green,blue");
+        assert_eq!(s.split_limit(&",".into(), &2.into()).to_json().unwrap(), r#"["red","green"]"#);
+        assert_eq!(s.split_limit(&",".into(), &0.into()).to_json().unwrap(), "[]");
+        assert_eq!(s.split_limit(&",".into(), &(-1).into()).to_json().unwrap(), r#"["red","green","blue"]"#);
+        assert_eq!(Value::str("abc").split_limit(&"".into(), &2.into()).to_json().unwrap(), r#"["a","b"]"#);
+        assert!(!s.includes_from(&"red".into(), &1.into()));
+        assert!(s.includes_from(&"blue".into(), &(-5).into()));
+        assert!(s.starts_with_at(&"green".into(), &4.into()));
+        assert!(!s.starts_with_at(&"red".into(), &99.into()));
+        assert!(s.ends_with_at(&"red".into(), &3.into()));
+        assert!(!s.ends_with_at(&"blue".into(), &3.into()));
+        assert_eq!(s.index_of_from(&"e".into(), &2.into()).to_js_string(), "6");
+        assert_eq!(s.index_of_from(&"".into(), &99.into()).to_js_string(), "14");
+        assert_eq!(Value::str("😀ab").index_of_from(&"b".into(), &1.into()).to_js_string(), "3");
+
+        let a = Value::from(vec![1, 2, 3]);
+        assert!(!a.includes_from(&1.into(), &1.into()));
+        assert!(a.includes_from(&3.into(), &(-1).into()));
+        assert_eq!(a.index_of_from(&3.into(), &(-1).into()).to_js_string(), "2");
+        assert_eq!(a.index_of_from(&1.into(), &(-1).into()).to_js_string(), "-1");
+        assert_eq!(Value::str("a").concat(&"b".into()).to_js_string(), "ab");
     }
 
     #[test]
