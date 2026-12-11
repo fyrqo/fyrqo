@@ -106,17 +106,18 @@ export function createMatcher(routes: readonly RouteDef[]): (pathname: string) =
   }
 }
 
-/** Fills a pattern with params: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a`. */
+/** Fills a pattern with params: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a`; `/docs/[...path]` + `{ path: 'a/b' }` → `/docs/a/b`. */
 export function buildPath(pattern: string, params: Params): string {
   const path = pattern
     .replace(/\/\[\[(\w+)\]\]/g, (_m, key: string) => {
       const value = params[key]
       return value ? `/${encodeURIComponent(value)}` : ''
     })
-    .replace(/\[(?:\.\.\.)?(\w+)\]/g, (_m, key: string) => {
+    .replace(/\[(\.\.\.)?(\w+)\]/g, (_m, rest: string | undefined, key: string) => {
       const value = params[key]
       if (value === undefined) throw new Error(`Missing param "${key}" for ${pattern}`)
-      return value.split('/').map(encodeURIComponent).join('/')
+      // `[id]` is one segment, so its slashes are data (`%2F`); `[...rest]` keeps its separators.
+      return rest ? value.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(value)
     })
   // A loop, not `/\/+$/`: that rescans a run of `/` from each one, and a `[...rest]` value can hold a long run.
   let end = path.length

@@ -182,10 +182,15 @@ pub fn build_path(pattern: &str, params: &Params) -> Result<String, String> {
                     out.push_str(&encode_uri_component(v));
                 }
             }
-            (Some(key), _, _) => {
+            (Some(key), s, _) => {
                 let v = params.get(key).ok_or_else(|| format!("Missing param \"{key}\" for {pattern}"))?;
                 out.push('/');
-                out.push_str(&v.split('/').map(encode_uri_component).collect::<Vec<_>>().join("/"));
+                // `[id]` is one segment, so its slashes are data (`%2F`); `[...rest]` keeps its separators.
+                if (s - 1.0).abs() < f64::EPSILON {
+                    out.push_str(&v.split('/').map(encode_uri_component).collect::<Vec<_>>().join("/"));
+                } else {
+                    out.push_str(&encode_uri_component(v));
+                }
             }
             (None, _, _) => {
                 out.push('/');

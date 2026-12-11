@@ -85,6 +85,25 @@ describe('matching', () => {
     expect(alone('/books')?.params).toEqual({})
   })
 
+  test('a built path matches back to the same params', () => {
+    const routes = [def('/record/[id]'), def('/[[lang]]/about'), def('/docs/[...rest]')]
+    const match = createMatcher(routes)
+    const cases: [string, Record<string, string>][] = [
+      ['/record/[id]', { id: 'north/south' }],
+      ['/record/[id]', { id: 'a b?#%' }],
+      ['/[[lang]]/about', { lang: 'x/y' }],
+      ['/docs/[...rest]', { rest: 'a/b c/%' }],
+    ]
+    for (const [pattern, params] of cases) {
+      const path = buildPath(pattern, params)
+      expect(match(path)?.route.pattern).toBe(pattern)
+      expect(match(path)?.params).toEqual(params)
+    }
+    // One segment for a single param; a catch-all keeps its separators.
+    expect(buildPath('/record/[id]', { id: 'north/south' })).toBe('/record/north%2Fsouth')
+    expect(buildPath('/docs/[...rest]', { rest: 'a/b' })).toBe('/docs/a/b')
+  })
+
   test('buildPath fills params', () => {
     expect(buildPath('/blog/[slug]', { slug: 'a b' })).toBe('/blog/a%20b')
     expect(buildPath('/docs/[...rest]', { rest: 'x/y' })).toBe('/docs/x/y')

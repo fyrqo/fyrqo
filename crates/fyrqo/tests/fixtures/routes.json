@@ -238,6 +238,20 @@
       "path": "/docs/a/b%20c"
     },
     {
+      "pattern": "/record/[id]",
+      "params": {
+        "id": "north/south"
+      },
+      "path": "/record/north%2Fsouth"
+    },
+    {
+      "pattern": "/[[lang]]/pricing",
+      "params": {
+        "lang": "x/y"
+      },
+      "path": "/x%2Fy/pricing"
+    },
+    {
       "pattern": "/[[lang]]/pricing",
       "params": {},
       "path": "/pricing"
@@ -374,6 +388,14 @@
         }
       },
       "href": "/docs/a/b?q=%C3%A9"
+    },
+    {
+      "pattern": "/record/[id]",
+      "params": {
+        "id": "north/south"
+      },
+      "options": {},
+      "href": "/record/north%2Fsouth"
     },
     {
       "pattern": "/[[lang]]/pricing",

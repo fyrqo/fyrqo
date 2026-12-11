@@ -86,6 +86,8 @@ export function cases() {
   const builds = [
     ['/blog/[slug]', { slug: 'a b' }],
     ['/docs/[...path]', { path: 'a/b c' }],
+    ['/record/[id]', { id: 'north/south' }],
+    ['/[[lang]]/pricing', { lang: 'x/y' }],
     ['/[[lang]]/pricing', {}],
     ['/[[lang]]/pricing', { lang: 'fr' }],
     ['/', {}],
@@ -120,6 +122,7 @@ export function cases() {
     ['/blog/[slug]', { slug: 'a b' }, { search: { page: 2 }, hash: 'top' }],
     ['/about', {}, { hash: '#x' }],
     ['/docs/[...path]', { path: 'a/b' }, { search: { q: 'é' } }],
+    ['/record/[id]', { id: 'north/south' }, {}],
     ['/[[lang]]/pricing', {}, {}],
   ].map(([pattern, params, options]) => ({
     pattern,
