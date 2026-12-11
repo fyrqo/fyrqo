@@ -49,7 +49,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - **0.7**: [translation](/docs/i18n), phase 1; one package (`fyrqo`), installing 13 packages; `fyrqo migrate`
 - **0.8**: ISR `serveStale`, adapters at `fyrqo/adapters/<name>`, and fixes from a full audit
 
-## Proposed (RFCs open for review)
+## Accepted, being built
 
 | RFC | What it adds |
 | --- | --- |
@@ -62,6 +62,8 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | 0020 Principles enforced | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export |
 | 0021 Schemas from any source | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes |
 | 0022 Project setup | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects |
+| 0023 Data drivers and jobs | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host |
+| 0024 Testing kit | `fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types |
 
 ## Next for runtimes
 

@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
 ## Summary
@@ -93,6 +93,10 @@ ctx.session.get('userId'); ctx.session.set('userId', id); await ctx.session.rege
   - **Both runtimes,** with the same format, checked by a parity test.
 - Defaults live in `defaults.ts`.
 
+**Stores for all of this.** Sessions, rate limits, idempotency keys and the response cache each take a `store`:
+any `KvStore` or `Database` from `data`, or a driver object. RFC 0023 makes the drivers pluggable (Redis/Valkey,
+Postgres, the app's own).
+
 ### 3. Authentication and authorization
 
 Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't become an identity provider.
@@ -150,6 +154,8 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 - **Error reporting hook:** `handleError(error, ctx)` in `src/hooks.ts`, for Sentry or the bank's own system. It
   covers every server path: loaders, actions, endpoints, rendering, realtime. Today errors become error pages but
   can't be reported.
+- **Source maps for error reports:** `build.sourcemap: 'hidden'` writes source maps next to the build without
+  linking them from the served files, so an error reporter can read stacks and visitors can't fetch them.
 - **Health:** the existing health path is documented as the liveness check. A `ready` check (after start-up and
   any `init` hook) is added for Kubernetes readiness.
 
@@ -261,7 +267,7 @@ In order of what reviews ask first:
 
 Each part lands in TS and Rust, with docs, tests and changesets, and within RFC 0017's performance contract.
 
-## Unresolved questions
+## Decided
 
-- **Session store default:** should it be the encrypted cookie (no infrastructure, 4 KB limit) or `ctx.kv`?
-- **A third-party security audit and penetration test before 1.0:** it costs money, but banks ask for the report.
+- **Sessions** default to the encrypted cookie. A store is opt-in.
+- **A third-party security audit** is decided at 1.0 by the maintainer. Nothing is planned before then.
