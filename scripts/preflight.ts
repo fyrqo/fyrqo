@@ -5,6 +5,7 @@
  *   bun run preflight            CI's main job: generated files, lint, types, tests with coverage, sizes
  *   bun run preflight --rust     and the Rust job (fmt, clippy, tests, wasm32) with the TS ↔ Rust parity run
  *   bun run preflight --e2e      and the browser and adapter tests (Chrome; CHROME_PATH)
+ *   bun run preflight --codeql   and GitHub's code scanning (`scripts/codeql.ts`; needs the CodeQL CLI)
  *
  * Every step runs, also after one has failed, and the list at the end names the failures. Each step's output is
  * in `.preflight/<step>.log`. `PREFLIGHT_WRAP` is put in front of every command (a memory limit, a lock).
@@ -72,6 +73,7 @@ if (flags.has('--rust'))
     { name: 'parity', cmd: ['bun', 'run', 'e2e:rust'] },
   )
 if (flags.has('--e2e')) steps.push({ name: 'e2e', cmd: ['bun', 'run', 'e2e'] })
+if (flags.has('--codeql')) steps.push({ name: 'codeql', cmd: ['bun', 'scripts/codeql.ts'] })
 
 mkdirSync(LOGS, { recursive: true })
 const failed: string[] = []
