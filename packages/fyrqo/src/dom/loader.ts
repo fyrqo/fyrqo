@@ -114,46 +114,51 @@ function capture(e: Event): void {
   )
 }
 
-for (const type of [...REPLAY, ...INTENT]) document.addEventListener(type, capture, true)
+// Once per document. A page morphed into the next one can be handed this script a second time (a host
+// that adds a script of its own before it moves it): a second copy would listen again with an empty record
+// of what is live, and hydrate islands that already are, each one drawing into the same elements.
+if (!customElements.get(ISLAND)) {
+  for (const type of [...REPLAY, ...INTENT]) document.addEventListener(type, capture, true)
 
-const observer = new IntersectionObserver(
-  (entries) => {
-    for (const entry of entries) {
-      // No box at all (`display: none`, such as a custom element hidden until it is defined, which
-      // only the island defines): it can never intersect, so it hydrates when idle instead.
-      if (!entry.isIntersecting && entry.target.getClientRects().length) continue
-      const island = entry.target.parentElement?.closest(ISLAND) as HTMLElement | null
-      if (!island) continue
-      for (const child of island.children) observer.unobserve(child)
-      idle(() => hydrate(island))
-    }
-  },
-  { rootMargin: ISLAND_VISIBLE_MARGIN },
-)
-
-customElements.define(
-  ISLAND,
-  class extends HTMLElement {
-    connectedCallback(): void {
-      const strategy = this.dataset.s
-      if (strategy === 'load') hydrate(this)
-      else if (strategy === 'idle') idle(() => hydrate(this))
-      else if (strategy !== 'interaction') {
-        // An island is `display: contents` and has no box of its own: watch what it rendered.
-        if (this.children.length === 0) idle(() => hydrate(this))
-        else for (const child of this.children) observer.observe(child)
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        // No box at all (`display: none`, such as a custom element hidden until it is defined, which
+        // only the island defines): it can never intersect, so it hydrates when idle instead.
+        if (!entry.isIntersecting && entry.target.getClientRects().length) continue
+        const island = entry.target.parentElement?.closest(ISLAND) as HTMLElement | null
+        if (!island) continue
+        for (const child of island.children) observer.unobserve(child)
+        idle(() => hydrate(island))
       }
-    }
-    disconnectedCallback(): void {
-      // Removed for good (not just moved): dispose its effects, guards and listeners.
-      queueMicrotask(() => {
-        if (this.isConnected) return
-        disposers.get(this)?.()
-        disposers.delete(this)
-        // Put back later, it hydrates again; a load still on its way mounts nothing.
-        pending.delete(this)
-        live.delete(this)
-      })
-    }
-  },
-)
+    },
+    { rootMargin: ISLAND_VISIBLE_MARGIN },
+  )
+
+  customElements.define(
+    ISLAND,
+    class extends HTMLElement {
+      connectedCallback(): void {
+        const strategy = this.dataset.s
+        if (strategy === 'load') hydrate(this)
+        else if (strategy === 'idle') idle(() => hydrate(this))
+        else if (strategy !== 'interaction') {
+          // An island is `display: contents` and has no box of its own: watch what it rendered.
+          if (this.children.length === 0) idle(() => hydrate(this))
+          else for (const child of this.children) observer.observe(child)
+        }
+      }
+      disconnectedCallback(): void {
+        // Removed for good (not just moved): dispose its effects, guards and listeners.
+        queueMicrotask(() => {
+          if (this.isConnected) return
+          disposers.get(this)?.()
+          disposers.delete(this)
+          // Put back later, it hydrates again; a load still on its way mounts nothing.
+          pending.delete(this)
+          live.delete(this)
+        })
+      }
+    },
+  )
+}

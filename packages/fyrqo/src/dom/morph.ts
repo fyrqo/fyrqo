@@ -55,12 +55,6 @@ function update(a: Node, b: Node): Node {
   // Same island, same inputs: leave the live component alone. Same for `data-persist`.
   if (a.tagName === ISLAND || a.hasAttribute('data-persist')) return a
   const e = b as Element
-  if (a.tagName === 'SCRIPT') {
-    if (a.textContent === e.textContent && a.getAttribute('src') === e.getAttribute('src')) return a
-    const fresh = adopt(e)
-    a.replaceWith(fresh)
-    return fresh
-  }
   syncAttributes(a, e)
   // Form fields: the attribute is the default; keep what the user typed unless the server changed it.
   morphChildren(a, e)
@@ -78,7 +72,19 @@ export function morphChildren(parent: Node, next: Node): void {
   for (const b of [...next.childNodes]) {
     let match: Node | undefined
     const id = isElement(b) ? b.id : ''
-    if (id) {
+    if (isElement(b) && b.tagName === 'SCRIPT') {
+      // By what it is, wherever it was: a script that only moved (another one was put before it) must not
+      // run a second time, and one that is new or changed is added, so it runs.
+      // (Its text and `src` say what it is; its nonce is new with every page.)
+      match = old.find(
+        (o) =>
+          !used.has(o) &&
+          isElement(o) &&
+          o.tagName === 'SCRIPT' &&
+          o.textContent === b.textContent &&
+          o.getAttribute('src') === b.getAttribute('src'),
+      )
+    } else if (id) {
       const candidate = byId.get(id)
       if (candidate && !used.has(candidate) && compatible(candidate, b)) match = candidate
     } else {

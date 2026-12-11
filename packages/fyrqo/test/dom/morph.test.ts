@@ -75,6 +75,22 @@ describe('morph', () => {
     const script = body.querySelector('script')
     morph(body, parse('<p id="b">B</p><p id="a">A!</p><script>window.__ran = 2</script>'))
     expect(body.querySelector('script')).not.toBe(script)
+    // A script another one is put before has run already: it stays the element it is, and only the new one is
+    // added (a host that adds a script of its own to some pages, before the island loader).
+    const ran = body.querySelector('script')
+    morph(
+      body,
+      parse(
+        '<p id="b">B</p><p id="a">A!</p><script src="/host.js"></script><script>window.__ran = 2</script>',
+      ),
+    )
+    const scripts = [...body.querySelectorAll('script')]
+    expect(scripts.map((s) => s.getAttribute('src') ?? '')).toEqual(['/host.js', ''])
+    expect(scripts[1] === ran).toBe(true)
+    // And it stays when the other one goes again.
+    morph(body, parse('<p id="b">B</p><p id="a">A!</p><script>window.__ran = 2</script>'))
+    expect(body.querySelectorAll('script').length).toBe(1)
+    expect(body.querySelector('script')).toBe(ran)
     // Different element types are replaced, text and comments updated in place.
     morph(body, parse('<section>s</section><!--c-->text'))
     expect(body.innerHTML).toBe('<section>s</section><!--c-->text')
