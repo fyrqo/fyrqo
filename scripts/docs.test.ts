@@ -5,6 +5,7 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { BUDGETS } from '../packages/fyrqo/src/cli/framework-sizes.ts'
 import { HELP } from '../packages/fyrqo/src/cli/help.ts'
 
 const root = join(import.meta.dir, '..')
@@ -55,5 +56,28 @@ test('every command and option of `fyrqo --help` is in docs/guide/cli.md', () =>
     ...names.filter((n) => !cliDoc.includes(`\`${n}`)),
     ...flags.filter((f) => !cliDoc.includes(f)),
   ]
+  expect(missing).toEqual([])
+})
+
+test('the sizes the README and the guide quote are the budgets the size check enforces', () => {
+  const kb = (bytes: number): number => Number((bytes / 1024).toFixed(2))
+  const router = Math.round(kb(BUDGETS.router))
+  // Where a size is quoted, and the sentence it is quoted in: a budget that moves fails here until the
+  // sentence says the new number.
+  const quoted: [file: string, text: string][] = [
+    ['README.md', `is **${kb(BUDGETS.runtime)} KB brotli**`],
+    ['README.md', `under **${kb(BUDGETS.loader)} KB**`],
+    ['README.md', `client navigation (${router} KB)`],
+    ['README.md', `opt-in ${router} KB client router`],
+    [
+      'docs/guide/contributing.md',
+      `the runtime must stay under ${kb(BUDGETS.runtime)} KB brotli, the loader under ${kb(BUDGETS.loader)} KB, the store under ${kb(BUDGETS.store)} KB and the client router under ${kb(BUDGETS.router)} KB`,
+    ],
+    ['docs/guide/navigation.md', `about ${router} KB, loaded once`],
+    ['docs/guide/navigation.md', `(about ${router} KB, compressed)`],
+  ]
+  const missing = quoted.filter(
+    ([file, text]) => !readFileSync(join(root, file), 'utf8').includes(text),
+  )
   expect(missing).toEqual([])
 })
