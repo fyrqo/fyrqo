@@ -691,7 +691,7 @@ export function createHandler(app: App): Handler {
     // The host is part of the key: a request with a forged `Host` header can't fill the cache
     // with a page whose links point elsewhere and have it served to everyone.
     // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
-    const key = cacheKey(ctx.url, i18n ? ctx.locale : undefined)
+    const key = cacheKey(ctx.url, i18n ? ctx.locale : undefined, app.options?.isr?.maxHosts)
     const page = route.page as PageModule
     const send = (entry: CacheEntry, state: 'HIT' | 'STALE' | 'MISS'): Response => {
       const headers = new Headers(entry.headers)

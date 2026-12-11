@@ -796,11 +796,35 @@
           "description": "Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400."
         },
         "store": {
-          "$ref": "#/$defs/DriverOptions",
+          "$ref": "#/$defs/IsrStore",
           "description": "Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers)."
+        },
+        "maxHosts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256."
         }
       },
       "description": "Incremental static regeneration settings."
+    },
+    "IsrStore": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/Driver"
+        },
+        "binding": {
+          "type": "string",
+          "description": "Workers KV binding name (`cloudflare-kv`)."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Key prefix of the cached pages in a shared store (`cloudflare-kv`). Default `isr:`. Two apps that share one namespace need a prefix each."
+        }
+      },
+      "required": ["driver"],
+      "description": "Where ISR pages are cached."
     },
     "Issue": {
       "type": "object",

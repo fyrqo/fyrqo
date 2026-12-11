@@ -534,7 +534,22 @@ pub struct IsrOptions {
     pub stale_while_revalidate: Option<u64>,
     /// Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub store: Option<DriverOptions>,
+    pub store: Option<IsrStore>,
+    /// Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256.
+    #[serde(rename = "maxHosts", default, skip_serializing_if = "Option::is_none")]
+    pub max_hosts: Option<u64>,
+}
+
+/// Where ISR pages are cached.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct IsrStore {
+    pub driver: Driver,
+    /// Workers KV binding name (`cloudflare-kv`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+    /// Key prefix of the cached pages in a shared store (`cloudflare-kv`). Default `isr:`. Two apps that share one namespace need a prefix each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
