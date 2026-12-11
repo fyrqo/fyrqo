@@ -329,6 +329,14 @@ defineStore('flags', setup, { scope: 'app', handoff: false }) // one per server 
 - **Server-only and browser-only stores:**
   - a store in a `*.server.ts` file (RFC 0015) is server-only, and its code never reaches the browser;
   - `scope: 'browser'` means no server instance: the server renders the defaults.
+- **Saving on the server:** `session` and `app` stores take `persist` like browser stores, with a server driver
+  chosen by the app:
+  - `ctx.kv` or any binding: `persist: { storage: kvStorage('STATE') }` for Workers KV;
+  - D1 or SQLite through `ctx.db`;
+  - Durable Objects, Redis/Valkey, or the app's own `StorageDriver`.
+
+  Without `persist` they live in memory only. The default is the per-request store; whether anything is global or
+  saved is the app's choice.
 - **Across instances:** `app` state lives in one process or isolate. That's documented plainly: on Workers it's
   per isolate, and with three servers there are three copies. For state shared by every instance, `sync` takes an
   adapter: `ctx.kv`, the pub/sub adapter (Redis/Valkey, on the roadmap), Durable Objects, or the app's own.
