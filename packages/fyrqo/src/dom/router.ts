@@ -54,7 +54,12 @@ interface HistoryState {
   fyrqo?: 1
   fyrqoScroll?: [number, number]
   fyrqoLayer?: number
+  /** Where the entry is in history, counted from the first one this document was given. */
+  fyrqoIndex?: number
 }
+
+/** The current entry's state: ours, with whatever the page put there. */
+const entry = (): HistoryState => history.state ?? {}
 
 const root = document.documentElement
 const meta = (doc: Document): Config => {
@@ -70,6 +75,8 @@ const PREFETCH_TTL = config.prefetchTtl ?? NAV_PREFETCH_TTL
 const prefetched = new Map<string, { at: number; page: Promise<Loaded> }>()
 let controller: AbortController | null = null
 let current = new URL(location.href)
+/** The index of the entry whose page is on screen: where a refused Back or Forward returns to. */
+let at = entry().fyrqoIndex ?? 0
 let trickle: ReturnType<typeof setInterval> | undefined
 let reveal: ReturnType<typeof setTimeout> | undefined
 let skeleton: ReturnType<typeof setTimeout> | undefined
@@ -297,7 +304,7 @@ function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): vo
 }
 
 function saveScroll(): void {
-  history.replaceState({ ...(history.state as object), fyrqoScroll: [scrollX, scrollY] }, '')
+  history.replaceState({ ...entry(), fyrqoScroll: [scrollX, scrollY] }, '')
 }
 
 /* ---------------------------------------------------------------- navigate */
@@ -325,8 +332,14 @@ async function go(href: string, options: GoOptions): Promise<void> {
     }
     if (ctl.signal.aborted) return
     if (cancelled) {
-      // Back/forward already moved the URL: put it back.
-      if (options.pop) history.pushState(null, '', from)
+      if (options.pop) {
+        // Back/forward already moved to another entry: walk back to the one on screen, as many entries as it
+        // moved. No entry is added, so history keeps its order; that walk arrives at the page on screen, which
+        // starts nothing and asks no guard. (An entry not ours has no index: the URL is put back as before.)
+        const steps = at - (options.pop.state?.fyrqoIndex ?? at)
+        if (steps) history.go(steps)
+        else history.pushState(null, '', from)
+      }
       finish()
       emit('navigate-cancel', nav)
       return
@@ -353,17 +366,21 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const final = new URL(loaded.url)
     if (!final.hash) final.hash = to.hash
     // Close overlays that own history entries without stepping back (we replace their entry).
-    const onLayer = !!(history.state as HistoryState | null)?.fyrqoLayer
+    const here = entry()
     closeLayers(null)
     if (!options.pop) {
       saveScroll()
-      const state: HistoryState = { fyrqo: 1 }
       const sameUrl = keyOf(final) === keyOf(from)
       // A form posted back to the same URL, or an overlay's entry: replace instead of stacking.
-      const replace = options.replace || (options.form && sameUrl) || onLayer
+      const replace = options.replace || (options.form && sameUrl) || !!here.fyrqoLayer
+      const state: HistoryState = {
+        fyrqo: 1,
+        fyrqoIndex: (here.fyrqoIndex ?? at) + (replace ? 0 : 1),
+      }
       if (replace) history.replaceState(state, '', final)
       else history.pushState(state, '', final)
     }
+    at = entry().fyrqoIndex ?? at
     current = new URL(location.href)
     const run = (): void => {
       swap(next)
@@ -464,23 +481,30 @@ window.addEventListener('submit', (e) => {
   void go(action.href, { type: 'form', form: { method: method.toUpperCase(), body } })
 })
 
-addEventListener('popstate', (e) => {
-  const state = (e as PopStateEvent).state as HistoryState | null
+window.addEventListener('popstate', (e) => {
+  const state: HistoryState | null = e.state
   // Back closed an overlay (dialog, menu): stay on this page.
-  if (closeLayers(state)) return
+  const closed = closeLayers(state)
   const url = new URL(location.href)
-  if (keyOf(url) === keyOf(current)) {
-    current = url
+  const same = keyOf(url) === keyOf(current)
+  if (same) current = url
+  if (closed || same) {
+    // Another entry of the page on screen (an overlay's, a #hash, or the way back from a refused step).
+    at = state?.fyrqoIndex ?? at
     return
   }
   void go(url.href, {
     type: 'pop',
     pop: {
       state,
-      uaTransition: !!(e as PopStateEvent & { hasUAVisualTransition?: boolean })
-        .hasUAVisualTransition,
+      uaTransition: e.hasUAVisualTransition,
     },
   })
+})
+
+// A link to a #hash of this page: the browser adds the entry. Give it its place, so a step over it is counted.
+addEventListener('hashchange', () => {
+  if (!history.state) history.replaceState({ fyrqo: 1, fyrqoIndex: ++at }, '')
 })
 
 // Popovers and dialogs get a history entry while open, so the back button (Android back,
@@ -560,4 +584,4 @@ if (config.prefetch !== 'none' && !saveData) {
 // What the server sent for this page's forms, disclosures and dialogs, before the visitor changes anything.
 remember()
 history.scrollRestoration = 'manual'
-history.replaceState({ ...(history.state as object), fyrqo: 1 }, '')
+history.replaceState({ ...entry(), fyrqo: 1, fyrqoIndex: at }, '')

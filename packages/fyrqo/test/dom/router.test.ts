@@ -250,6 +250,61 @@ describe('client router', () => {
     expect(document.title).toBe('Page A')
   })
 
+  test('a refused back/forward walks back by traversal: no entry is added, no guard asked twice', async () => {
+    // /a, /b, then /third: the entries know their place.
+    pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
+    pages['/third'] = { html: doc_('Third', '<h1>Third</h1>') }
+    await navigate('/a')
+    const a: { fyrqoIndex: number } = history.state
+    await navigate('/b')
+    const b: { fyrqoIndex: number } = history.state
+    expect(b.fyrqoIndex).toBe(a.fyrqoIndex + 1)
+    await navigate('/third')
+    const third: { fyrqoIndex: number } = history.state
+    expect(third.fyrqoIndex).toBe(b.fyrqoIndex + 1)
+    // Replacing an entry keeps its place.
+    await refresh()
+    expect(history.state.fyrqoIndex).toBe(third.fyrqoIndex)
+
+    const walked: number[] = []
+    const go = history.go
+    history.go = (delta?: number) => {
+      walked.push(delta ?? 0)
+    }
+    let asked = 0
+    const off = beforeNavigate(() => {
+      asked++
+      return false
+    })
+    const length = history.length
+    const before = requests.length
+    /** What the browser does for Back/Forward: the entry is current, then `popstate`. */
+    const pop = async (state: object, path: string): Promise<void> => {
+      const cancelled = new Promise((r) =>
+        document.addEventListener('fyrqo:navigate-cancel', r, { once: true }),
+      )
+      history.replaceState(state, '', path)
+      dispatchEvent(new PopStateEvent('popstate', { state }))
+      await cancelled
+    }
+    // Back by one (to /b), refused: forward by one. Back by two (to /a): forward by two.
+    await pop(b, '/b')
+    await pop(a, '/a')
+    expect(walked).toEqual([1, 2])
+    expect(asked).toBe(2)
+    expect(history.length).toBe(length)
+    expect(requests.length).toBe(before)
+    // The walk back arrives at the page on screen: nothing starts, no guard is asked.
+    history.replaceState(third, '', '/third')
+    dispatchEvent(new PopStateEvent('popstate', { state: third }))
+    expect(asked).toBe(2)
+    expect(navigation.state.value).toBe('idle')
+    off()
+    history.go = go
+    expect(document.querySelector('h1')?.textContent).toBe('Third')
+    await navigate('/a')
+  })
+
   test('refresh() re-fetches the current page in place; errors render the error page', async () => {
     pages['/a'] = { html: doc_('Page A', '<h1>A, updated</h1>') }
     await refresh()

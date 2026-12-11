@@ -342,3 +342,95 @@ test('a dialog the server sends open is left as the visitor has it; one the visi
   expect(await isOpen()).toBe(false)
   await page.close()
 })
+
+/** Adds a guard that refuses every navigation and counts how often it was asked (`window.asked`). */
+const refuse = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const shared: { before: Set<() => boolean> } = Reflect.get(
+      globalThis,
+      Symbol.for('fyrqo.navigation'),
+    )
+    const guard = (): boolean => {
+      Reflect.set(window, 'asked', (Reflect.get(window, 'asked') ?? 0) + 1)
+      return false
+    }
+    Reflect.set(window, 'allow', () => shared.before.delete(guard))
+    shared.before.add(guard)
+  })
+const allow = (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    const release: () => void = Reflect.get(window, 'allow')
+    release()
+  })
+
+/** Goes back or forward with the browser's own history, and waits for the navigation to end or be refused. */
+async function traverse(page: Page, direction: 'back' | 'forward'): Promise<string> {
+  const done = settled(page)
+  await page.evaluate((d) => history[d](), direction)
+  const how = await done
+  // A refused step is undone by one more traversal: let it arrive.
+  await page.waitForTimeout(150)
+  return how
+}
+
+const where = async (page: Page): Promise<string> =>
+  `${new URL(page.url()).pathname} ${await page.textContent('h1')}`
+
+for (const refused of ['forward', 'back'] as const) {
+  test(`refusing ${refused} leaves history in its order`, async () => {
+    const page = await open('/records/1')
+    await follow(page, '#to-2')
+    await follow(page, '#to-3')
+    expect(await traverse(page, 'back')).toBe('end')
+    expect(await where(page)).toBe('/records/2 Record 2')
+    const entries = await page.evaluate(() => history.length)
+
+    await refuse(page)
+    expect(await traverse(page, refused)).toBe('cancel')
+    expect(await where(page)).toBe('/records/2 Record 2')
+    // Asked once: stepping back to the page on screen is not a navigation of its own.
+    expect(await page.evaluate(() => Reflect.get(window, 'asked'))).toBe(1)
+    expect(await page.evaluate(() => history.length)).toBe(entries)
+    await allow(page)
+
+    // 1, 2 and 3 are where they were, in both directions.
+    expect(await traverse(page, 'forward')).toBe('end')
+    expect(await where(page)).toBe('/records/3 Record 3')
+    expect(await traverse(page, 'back')).toBe('end')
+    expect(await where(page)).toBe('/records/2 Record 2')
+    expect(await traverse(page, 'back')).toBe('end')
+    expect(await where(page)).toBe('/records/1 Record 1')
+    expect(await traverse(page, 'forward')).toBe('end')
+    expect(await where(page)).toBe('/records/2 Record 2')
+    expect(await page.evaluate(() => history.length)).toBe(entries)
+    await page.close()
+  })
+}
+
+test('refusing a step of two entries, one of them an in-page anchor, walks back two', async () => {
+  const page = await open('/records/1')
+  // An entry the browser adds itself (a #hash), between record 1 and record 2.
+  await page.evaluate(() => {
+    const a = document.createElement('a')
+    a.href = '#received'
+    a.id = 'anchor'
+    a.textContent = 'anchor'
+    document.querySelector('.records')?.append(a)
+  })
+  await page.click('#anchor')
+  await follow(page, '#to-2')
+  await follow(page, '#to-3')
+  await refuse(page)
+  // Two entries back in one step (the history menu): refused, so two entries forward again.
+  const done = settled(page)
+  await page.evaluate(() => history.go(-2))
+  expect(await done).toBe('cancel')
+  await page.waitForTimeout(150)
+  expect(await where(page)).toBe('/records/3 Record 3')
+  await allow(page)
+  expect(await traverse(page, 'back')).toBe('end')
+  expect(await where(page)).toBe('/records/2 Record 2')
+  expect(await traverse(page, 'back')).toBe('end')
+  expect(page.url()).toBe(`${origin}/records/1#received`)
+  await page.close()
+})

@@ -128,7 +128,9 @@ export function historyLayer(onBack: () => void): () => void {
   let pushed = false
   const push = () => {
     pushed = true
-    history.pushState({ ...(history.state as object), fyrqoLayer: depth }, '')
+    const state: { fyrqoIndex?: number } | null = history.state
+    // One entry further than the page's: the client router counts entries to walk back over a refused step.
+    history.pushState({ ...state, fyrqoLayer: depth, fyrqoIndex: (state?.fyrqoIndex ?? 0) + 1 }, '')
   }
   // A layer that just closed is still stepping back (a menu item that opens a dialog): pushing
   // now would put this entry below where that step lands, and the step would close this layer.
