@@ -78,7 +78,7 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 | `error(status, message?)` | Create an `HttpError` to throw: renders the nearest `+error` page |
 | `notFound(message?)` | A 404 `HttpError`: renders the nearest `+404` page |
 | `defer(promise)` | A loader value the page doesn't wait for: show it with `<Await>` ([Streaming](/docs/streaming)) |
-| `revalidatePath(path)` | Drop a cached `revalidate` page (and its query strings) so the next visit renders it ([ISR](/docs/rendering#isr-incremental-regeneration)) |
+| `revalidatePath(path)` | Drop a cached `revalidate` page (and its query strings, in every locale) so the next visit renders it ([ISR](/docs/rendering#isr-incremental-regeneration)) |
 | `memoryCache(max?)` | The default in-memory ISR store; `CacheStore` is the type for your own |
 | `HttpError` | The error class |
 | `createHandler(app)` | Build a `(Request, platform?) => Promise<Response>` handler (used by adapters) |

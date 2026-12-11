@@ -284,7 +284,8 @@ export function spread(el: HTMLElement, props: Record<string, unknown>): void {
       ;(props.ref as (el: Element) => void)(el)
     } else if (/^on[A-Z]/.test(key)) {
       on(el, key.slice(2).toLowerCase(), props[key] as EventListener)
-    } else if (!key.startsWith('client:')) {
+    } else if (!key.startsWith('client:') && !/^on.|[\s"'<>/=\p{Cc}]|^$/iu.test(key)) {
+      // Not `onclick: "…"` (script from data) nor a name no attribute has, as on the server (ssrSpread).
       const name = key === 'className' ? 'class' : key === 'htmlFor' ? 'for' : key
       const value = () => props[key]
       if (name === 'style') style(el, value)

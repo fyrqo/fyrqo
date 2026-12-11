@@ -36,6 +36,9 @@ export const calls: Call[] = [
   ['toTime', '2026-12-08T10:30:15.123456-05:30'],
   ['toTime', '2026-02-31'],
   ['toTime', 'not a date'],
+  // A zone with a non-ASCII character: invalid, never a crash (Rust sliced it by bytes).
+  ['toTime', '2024-01-01T10:00+1é1'],
+  ['date', '2024-01-01T10:00+é111'],
   ['date', '2026-12-08'],
   ['date', '2026-12-08T10:30:15Z', 'DD MMM YYYY, HH:mm:ss'],
   ['date', '2026-12-08', 'ddd D MMMM YYYY'],

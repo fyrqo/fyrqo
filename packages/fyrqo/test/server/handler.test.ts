@@ -48,6 +48,18 @@ describe('ssr runtime', () => {
     expect(ssrSpread({ id: 'x', onClick: () => {}, children: 'c', className: 'k' })).toBe(
       ' id="x" class="k"',
     )
+    // Props from data: an `onclick` string and names that would end the tag are not attributes.
+    expect(
+      ssrSpread({
+        title: 't',
+        onclick: 'alert(1)',
+        OnMouseOver: 'x',
+        '"><script>': 1,
+        'a b': 1,
+        '': 1,
+        on: 'y',
+      }),
+    ).toBe(' title="t" on="y"')
     expect(raw('<b>')).toBe('<b>')
     expect(raw(null)).toBe('')
     expect(`${new SSRNode('<i>')}`).toBe('<i>')

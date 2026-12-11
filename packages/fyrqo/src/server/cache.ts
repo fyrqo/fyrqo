@@ -79,26 +79,50 @@ export function registerStore(store: CacheStore): void {
   stores.add(store)
 }
 
-/** The cache key of a URL: host, path and query string. */
-export function cacheKey(url: URL): string {
+/** Locales pages were cached for: a translated page's key ends in `#<locale>`. */
+const locales = new Set<string>()
+
+/** The cache key of a URL: host, path and query string, and `#<locale>` for a translated app. */
+export function cacheKey(url: URL, locale?: string): string {
   hosts.add(url.host)
-  return url.host + url.pathname + url.search
+  const key = url.host + url.pathname + url.search
+  if (locale === undefined) return key
+  locales.add(locale)
+  return `${key}#${locale}`
 }
 
 /**
- * Drops the cached copy of `path` (and its query-string variants) for every host, so the next
+ * Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next
  * request renders it fresh. Call it after changing data, from an action or an endpoint.
  */
 export async function revalidatePath(path: string): Promise<void> {
   for (const store of stores) {
-    for (const host of hosts) await store.delete(host + path)
-    if (!store.keys) continue
-    for (const key of [...(await store.keys())]) {
-      const at = key.indexOf('/')
-      const rest = at === -1 ? key : key.slice(at)
-      if (rest === path || rest.startsWith(`${path}?`)) await store.delete(key)
+    for (const host of hosts) {
+      await store.delete(host + path)
+      for (const locale of locales) {
+        await store.delete(`${host}${path}#${locale}`)
+        await store.delete(`${host}${localized(path, locale)}#${locale}`)
+      }
     }
+    if (!store.keys) continue
+    for (const key of [...(await store.keys())]) if (cachedPath(key, path)) await store.delete(key)
   }
+}
+
+/** `path` under a locale's prefix: `/blog` → `/es/blog`, `/` → `/es`. */
+const localized = (path: string, locale: string): string =>
+  path === '/' ? `/${locale}` : `/${locale}${path}`
+
+/**
+ * Whether a cache key (`host + path + query`, then `#<locale>` for a translated page) holds `path` or one of its
+ * query-string variants, in any locale: `/es/blog#es` holds `/blog`.
+ */
+export function cachedPath(key: string, path: string): boolean {
+  const at = key.indexOf('/')
+  // A URL's path and query never hold `#`, so what follows it is the locale.
+  const [url = '', locale] = (at === -1 ? key : key.slice(at)).split('#')
+  const holds = (p: string) => url === p || url.startsWith(`${p}?`)
+  return holds(path) || (locale !== undefined && holds(localized(path, locale)))
 }
 
 /** Runs `task` after the response, keeping serverless platforms alive until it's done. */

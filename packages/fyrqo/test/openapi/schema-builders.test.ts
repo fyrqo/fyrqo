@@ -69,3 +69,15 @@ test('builders validate what they describe', () => {
   expect(s.object({ a: s.string() }).strict().parse({ a: 'x' })).toEqual({ a: 'x' })
   expect(() => s.object({ a: s.string() }).strict().parse({ a: 'x', b: 1 })).toThrow()
 })
+
+test('a "__proto__" key in the input is an ordinary key, never the result\'s prototype', () => {
+  const user = s.object({ name: s.string(), role: s.enum(['user', 'viewer']).optional() })
+  // As a body arrives: JSON.parse makes "__proto__" an own property.
+  const body = JSON.parse('{"name":"a","__proto__":{"role":"admin"}}')
+  const out = user.parse(body) as Record<string, unknown>
+  expect(out.role).toBeUndefined()
+  expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+  // Kept as data where unknown keys are kept, as the Rust runtime does.
+  expect(Object.hasOwn(out, '__proto__')).toBe(true)
+  expect(() => user.strict().parse(body)).toThrow()
+})
