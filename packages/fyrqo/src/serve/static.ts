@@ -50,6 +50,18 @@ export function fileEtag(size: number, mtimeMs: number): string {
   return `W/"${size.toString(36)}-${Math.floor(mtimeMs).toString(36)}"`
 }
 
+/**
+ * RFC 9110 §13.1.5: `If-Range` holds for a strong ETag equal to this file's (a weak one never
+ * does), or for a date equal to its `Last-Modified`.
+ */
+export function ifRangeHolds(value: string, tag: string, mtimeMs: number): boolean {
+  const v = value.trim()
+  if (v.startsWith('W/')) return false
+  if (v.startsWith('"')) return !tag.startsWith('W/') && v === tag
+  const date = Date.parse(v)
+  return !Number.isNaN(date) && Math.floor(date / 1000) === Math.floor(mtimeMs / 1000)
+}
+
 /** RFC 9110 §13.1.2: weak comparison of `If-None-Match` against an ETag. */
 export function noneMatch(header: string, tag: string): boolean {
   const bare = tag.replace(/^W\//, '')
@@ -157,11 +169,14 @@ function respond(
 
   const ranges = options.ranges !== false
   if (ranges) headers.set('accept-ranges', 'bytes')
-  const rangeHeader = ranges ? request.headers.get('range') : null
+  // Ranges are for GET only (RFC 9110 §14.2): HEAD describes the whole file.
+  const rangeHeader = ranges && request.method === 'GET' ? request.headers.get('range') : null
   // If-Range: only honour the range when the client's copy is this version.
   const ifRange = request.headers.get('if-range')
   const range =
-    rangeHeader && (!ifRange || ifRange === tag) ? parseRange(rangeHeader, info.size) : null
+    rangeHeader && (ifRange === null || ifRangeHolds(ifRange, tag, info.mtimeMs))
+      ? parseRange(rangeHeader, info.size)
+      : null
   if (range === 'invalid') {
     headers.set('content-range', `bytes */${info.size}`)
     return new Response(null, { status: 416, headers })
