@@ -139,9 +139,9 @@ ${fields.join('\n')}
 `
 }
 
-/** Writes `.fyrqo/types/env.d.ts`, or removes it when no public variable is declared any more. */
-export function writeEnvTypes(root: string, config: ResolvedEnv): boolean {
-  const file = join(root, d.TYPES_DIR, 'env.d.ts')
+/** Writes `types/env.d.ts` in the work folder, or removes it when no public variable is declared any more. */
+export function writeEnvTypes(workDir: string, config: ResolvedEnv): boolean {
+  const file = join(workDir, 'types', 'env.d.ts')
   const text = envTypes(config)
   if (text !== undefined) return writeIfChanged(file, text)
   rmSync(file, { force: true })

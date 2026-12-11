@@ -38,7 +38,7 @@ export async function dev(
   let buildError: string | null = null
   let generation = 0
   // Each dev server builds into its own folder, so several can run side by side with `fyrqo build`.
-  const devRoot = join(root, '.fyrqo', 'dev')
+  const devRoot = join(config.workDir, 'dev')
   const session = join(devRoot, String(process.pid))
   removeStaleSessions(devRoot)
   const cleanup = (): void => rmSync(session, { recursive: true, force: true })
@@ -61,7 +61,7 @@ export async function dev(
     const adapter = config.adapter
     const log = (m: string): void => console.log(`  ${m}`)
     try {
-      await adapter?.types?.({ root, srcDir: config.srcDir, log })
+      await adapter?.types?.({ root, srcDir: config.srcDir, workDir: config.workDir, log })
     } catch (e) {
       console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -71,7 +71,8 @@ export async function dev(
         root,
         srcDir: config.srcDir,
         ...(config.app.data ? { data: config.app.data } : {}),
-        workDir: join(session, 'platform'),
+        workDir: config.workDir,
+        sessionDir: join(session, 'platform'),
         log,
       })
     } catch (e) {

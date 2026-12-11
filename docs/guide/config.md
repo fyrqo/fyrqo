@@ -153,7 +153,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `rust.jobs` | `number` | — | Parallel compile jobs. Default: half the CPU cores (keeps memory use low). |
 | `rust.release` | `boolean` | `true` | Optimized build (`cargo build --release`). |
 | `rust.binary` | `string` | `"app"` | Name of the server binary written to `dist/server`. |
-| `rust.genDir` | `string` | `".fyrqo/rust"` | Where the generated crate is written, relative to the root. |
+| `rust.genDir` | `string` | — | Where the generated crate is written, relative to the root. Default: `rust` in `workDir`. |
 | `rust.fyrqo` | `string` | — | Path to a local checkout of the `fyrqo` crates (instead of crates.io). Found automatically inside the Fyrqo repo. |
 | `typescript` | `object` | — | TypeScript checks. |
 | `typescript.tsconfig` | `string` | `"tsconfig.json"` | The tsconfig to check. |
@@ -224,6 +224,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `serverOnly` | `object` | — | Server-only modules: the build fails, with the import chain, when island code reaches one. |
 | `serverOnly.dirs` | `string[]` | `["src/server"]` | Folders (relative to the project root) whose modules are server-only, besides `*.server.ts` files and modules that import `fyrqo/server-only`. |
 | `srcDir` | `string` | `"src"` | Source directory. |
+| `workDir` | `string` | `".fyrqo"` | Fyrqo's work folder: generated types (`types/`), generated Rust, caches and the dev server's files. Git-ignored. Change it together with the `include` of your tsconfig. |
 | `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |
 | `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |
@@ -276,6 +277,7 @@ These can't be changed, and this is why.
 | `ENV_RUNTIME` | `"FYRQO_RUNTIME"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_STAGE` | `"FYRQO_ENV"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
+| `ENV_WORK_DIR` | `"FYRQO_WORK_DIR"` | The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it. |
 | `ENV_HOST` | `"HOST"` | The variable hosts set for the address to listen on. |
 | `JS_EXTENSIONS` | `[".js",".jsx",".mjs",".cjs"]` | Fyrqo compiles TypeScript only, so that every app is typed. |
 | `RUST_WORKER_CRATE` | `"0.9"` | The version of workers-rs the generated Worker code is written for. |
@@ -305,8 +307,6 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 
 | Default | Value | Planned option |
 | --- | --- | --- |
-| `TYPES_DIR` | `".fyrqo/types"` | `workDir` (the `.fyrqo` folder) |
-| `IMAGE_CACHE_DIR` | `".fyrqo/cache/images"` | `workDir` |
 | `WORKER_ENTRY` | `"worker.ts"` | `cloudflare({ worker })` |
 | `CLOUDFLARE_WORKER_MAX_GZIP` | `3145728` | `cloudflare({ maxGzip })` (paid plans allow more) |
 | `ISR_KV_PREFIX` | `"isr:"` | `app.isr.cache.prefix` |

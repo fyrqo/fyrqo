@@ -125,9 +125,7 @@ pub fn bindings(input: TokenStream) -> TokenStream {
             .to_compile_error()
             .into();
     }
-    let start = std::env::var("CARGO_MANIFEST_DIR").map(std::path::PathBuf::from).unwrap_or_default();
-    let found = start.ancestors().map(|d| d.join(".fyrqo").join("rust").join("bindings.rs")).find(|p| p.is_file());
-    match found.and_then(|p| p.to_str().map(str::to_string)) {
+    match routes::generated("bindings.rs") {
         Some(path) => quote!(include!(#path);).into(),
         None => quote!(::std::compile_error!(
             "fyrqo_worker::bindings!: .fyrqo/rust/bindings.rs not found; run `fyrqo sync` (it is written from wrangler.jsonc)"

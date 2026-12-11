@@ -26,6 +26,25 @@ my-app/
 └─ tsconfig.json         # "jsx": "preserve", "jsxImportSource": "fyrqo"
 ```
 
+## The work folder
+
+`.fyrqo/` holds what Fyrqo generates and caches for the app: the declarations (`types/`), the generated Rust (`rust/`), the image and preview-image caches (`cache/`), and the dev server's files (`dev/`). It's git-ignored, and safe to delete: `fyrqo sync` writes the declarations again.
+
+`workDir` in the config moves it as a whole:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  workDir: 'node_modules/.fyrqo',
+})
+```
+
+Two files of your own name the folder too, so change them with it:
+
+- `tsconfig.json`: the `include` entry for the generated declarations (`.fyrqo/types`).
+- `.gitignore`.
+
+It can't be inside `outDir`, which every build empties. An app with a Rust crate also tells Cargo where the folder is: see [Typed routes in Rust](/docs/rust-backend#typed-routes-in-rust).
+
 ## Build output
 
 ```bash

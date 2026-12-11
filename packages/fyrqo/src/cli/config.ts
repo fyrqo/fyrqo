@@ -30,6 +30,8 @@ export interface AdapterContext {
   clientDir: string
   /** The app's sources (`srcDir`), for adapters that read files there (Cloudflare's `src/worker.ts`). */
   srcDir?: string
+  /** Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. */
+  workDir?: string
   /** ES module exporting `handler: (Request, platform?) => Promise<Response>` and `routes`. */
   serverEntry: string
   /** URL paths prerendered to HTML files in `clientDir` (`/about` → `about.html`). */
@@ -110,8 +112,10 @@ export interface AdapterToolContext {
   srcDir: string
   /** The app's `data` options (`ctx.kv`, `ctx.db`). */
   data?: DataOptions
-  /** A folder of this dev session for generated files (dev only). */
+  /** Fyrqo's work folder (`workDir`, `.fyrqo` by default), absolute: generated files and caches go here. */
   workDir?: string
+  /** A folder of this dev session for generated files (dev only). */
+  sessionDir?: string
   log: (message: string) => void
 }
 
@@ -144,7 +148,7 @@ export interface RustOptions {
   release?: boolean
   /** Server binary name in `dist/server`. Default `app`. */
   binary?: string
-  /** Generated crate directory, relative to the root. Default `.fyrqo/rust`. */
+  /** Generated crate directory, relative to the root. Default `rust` in `workDir`. */
   genDir?: string
   /** A local checkout of the `fyrqo` crates (instead of crates.io). */
   fyrqo?: string
@@ -237,6 +241,11 @@ export interface FyrqoConfig {
   srcDir?: string
   outDir?: string
   publicDir?: string
+  /**
+   * Fyrqo's work folder, relative to the root: generated types (`types/`), generated Rust, caches and the dev
+   * server's files. Default `.fyrqo`. Your tsconfig's `include` and `.gitignore` name it too.
+   */
+  workDir?: string
   /** CSS at or under this many bytes is inlined into `<head>`. */
   inlineCssLimit?: number
   /** Fonts and images referenced from CSS under this many bytes stay inline as data URLs. */
@@ -412,6 +421,8 @@ export interface ResolvedConfig {
   srcDir: string
   outDir: string
   publicDir: string
+  /** Fyrqo's work folder (absolute). */
+  workDir: string
   inlineCssLimit: number
   cssAssetInlineLimit: number
   fontPreloads: number
@@ -570,7 +581,11 @@ function resolveDataPaths(root: string, data: DataOptions): DataOptions {
 }
 
 /** `images`: every option resolved, defaults from `defaults.ts`. */
-export function resolveImages(root: string, i: ImagesConfig = {}): ResolvedImages {
+export function resolveImages(
+  root: string,
+  i: ImagesConfig = {},
+  workDir: string = join(root, d.WORK_DIR),
+): ResolvedImages {
   return {
     widths: i.widths ?? d.IMAGE_WIDTHS,
     densities: i.densities ?? d.IMAGE_DENSITIES,
@@ -591,7 +606,7 @@ export function resolveImages(root: string, i: ImagesConfig = {}): ResolvedImage
     public: i.public ?? [],
     jobs: i.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
     maxAgeDays: i.cache?.maxAgeDays ?? d.IMAGE_CACHE_MAX_AGE_DAYS,
-    cacheDir: join(root, d.IMAGE_CACHE_DIR),
+    cacheDir: join(workDir, 'cache', 'images'),
     root,
   }
 }
@@ -619,7 +634,7 @@ function within(parent: string, child: string): boolean {
  */
 function checkOutDir(
   root: string,
-  dirs: { outDir: string; srcDir: string; publicDir: string },
+  dirs: { outDir: string; srcDir: string; publicDir: string; workDir: string },
 ): void {
   const out = join(root, dirs.outDir)
   const fail = (why: string): never => {
@@ -628,7 +643,7 @@ function checkOutDir(
     )
   }
   if (within(out, root)) fail('is the project folder or contains it')
-  for (const name of ['srcDir', 'publicDir'] as const) {
+  for (const name of ['srcDir', 'publicDir', 'workDir'] as const) {
     const dir = join(root, dirs[name])
     if (within(out, dir) || within(dir, out)) fail(`overlaps ${name} "${dirs[name]}"`)
   }
@@ -659,7 +674,9 @@ export async function loadConfig(
     outDir: config.outDir ?? d.OUT_DIR,
     srcDir: config.srcDir ?? d.SRC_DIR,
     publicDir: config.publicDir ?? d.PUBLIC_DIR,
+    workDir: config.workDir ?? d.WORK_DIR,
   })
+  const workDir = join(root, config.workDir ?? d.WORK_DIR)
   const cors = config.backend?.cors ?? false
   const icon = resolveIcon(config.icon, root)
   const pwa = config.pwa
@@ -686,7 +703,7 @@ export async function loadConfig(
       jobs: config.rust?.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
       release: config.rust?.release ?? d.RUST_RELEASE,
       binary: config.rust?.binary ?? d.RUST_BINARY,
-      genDir: join(root, config.rust?.genDir ?? d.RUST_GEN_DIR),
+      genDir: config.rust?.genDir ? join(root, config.rust.genDir) : join(workDir, 'rust'),
       ...(config.rust?.fyrqo ? { fyrqo: config.rust.fyrqo } : {}),
     },
     app: {
@@ -701,7 +718,7 @@ export async function loadConfig(
     security: config.security ?? {},
     ...(icon ? { icon } : {}),
     ...(pwa ? { pwa } : {}),
-    images: resolveImages(root, config.images),
+    images: resolveImages(root, config.images, workDir),
     ...(config.og ? { og: config.og === true ? {} : config.og } : {}),
     ...(config.i18n ? { i18n: resolveI18n(root, config.i18n) } : {}),
     preferences: {
@@ -721,6 +738,7 @@ export async function loadConfig(
     srcDir: join(root, config.srcDir ?? d.SRC_DIR),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),
+    workDir,
     inlineCssLimit: config.inlineCssLimit ?? d.INLINE_CSS_LIMIT,
     cssAssetInlineLimit: config.cssAssetInlineLimit ?? d.CSS_ASSET_INLINE_LIMIT,
     fontPreloads: config.fontPreloads ?? d.FONT_PRELOADS,

@@ -4,10 +4,11 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import type { BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
@@ -16,7 +17,6 @@ import {
   ASSETS_PREFIX,
   PREFERENCES_GUARD_TIMEOUT,
   PREFERENCES_STORAGE_KEY,
-  TYPES_DIR,
   WORKER_ENTRY,
 } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
@@ -88,7 +88,7 @@ async function prepareRust(
   const crates = findCrates(config.root, config.backend.crate)
   if (!crates.some((c) => c.exports.length > 0))
     return { crates, loader: { kind: 'stub', reason: 'No #[fyrqo::export] functions found.' } }
-  writeRustTypes(config.root, crates)
+  writeRustTypes(config.workDir, crates)
   if (options.dev)
     return {
       crates,
@@ -323,8 +323,8 @@ async function apiArtifacts(
   const builtins: Builtin[] = []
   if (api.openapiPath)
     builtins.push({ path: api.openapiPath, type: 'application/json', body: json })
-  mkdirSync(join(config.root, TYPES_DIR), { recursive: true })
-  writeFileSync(join(config.root, TYPES_DIR, 'api.d.ts'), apiDts(doc))
+  mkdirSync(join(config.workDir, 'types'), { recursive: true })
+  writeFileSync(join(config.workDir, 'types', 'api.d.ts'), apiDts(doc))
   if (api.output) {
     mkdirSync(dirname(api.output), { recursive: true })
     writeFileSync(api.output, `${JSON.stringify(doc, null, 2)}\n`)
@@ -383,16 +383,16 @@ export async function build(
   options: BuildOptions = {},
 ): Promise<BuildResult> {
   assertSources(config.root, config.srcDir, config.typescript)
-  writeAppTypes(config.root)
+  writeAppTypes(config.workDir)
   // Public variables are part of the build: both bundles inline them, so a required one must be set now.
   const buildEnv = options.env ?? process.env
-  writeEnvTypes(config.root, config.env)
+  writeEnvTypes(config.workDir, config.env)
   assertPublicEnv(config.env, buildEnv)
   const env = publicEnv(config.env, buildEnv)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
     await writeRouteTypes(
-      config.root,
+      config.workDir,
       config.srcDir,
       channelFiles(config.srcDir),
       findCrates(config.root, config.backend.crate).length > 0,
@@ -402,7 +402,7 @@ export async function build(
   // Dev builds keep their generated entries next to their output, so a dev server and a
   // production build (or two dev servers) never write the same files.
   const genDir =
-    options.outDir && dev ? join(outDir, 'generated') : join(config.root, '.fyrqo', 'generated')
+    options.outDir && dev ? join(outDir, 'generated') : join(config.workDir, 'generated')
   const serverDir = join(outDir, 'server')
   const clientDir = join(outDir, 'client')
   rmSync(outDir, { recursive: true, force: true })
@@ -430,8 +430,8 @@ export async function build(
       throw new Error(
         `[fyrqo] i18n: untranslated messages (missing: 'error'): ${missing.map(([l, n]) => `${l} ${n}`).join(', ')}. See \`fyrqo i18n status\`.`,
       )
-    mkdirSync(join(config.root, TYPES_DIR), { recursive: true })
-    writeFileSync(join(config.root, TYPES_DIR, 'i18n.d.ts'), localeTypes(i18n))
+    mkdirSync(join(config.workDir, 'types'), { recursive: true })
+    writeFileSync(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
     ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n)) } : {}),
@@ -608,7 +608,19 @@ export async function build(
         brotli: brotli(new Uint8Array(bytes)),
       })
     }
-    if (routerMoved) rmSync(join(clientDir, ASSET_DIR, '.fyrqo'), { recursive: true, force: true })
+    // Bun named the router's folder after its source (the generated entries in the work folder): remove what is
+    // left of it under the assets, and the parents that emptied.
+    const mirrored = relative(config.root, genDir)
+    if (routerMoved && !mirrored.startsWith('..') && !isAbsolute(mirrored)) {
+      const assets = join(clientDir, ASSET_DIR)
+      rmSync(join(assets, mirrored), { recursive: true, force: true })
+      for (
+        let dir = dirname(join(assets, mirrored));
+        dir !== assets && existsSync(dir) && readdirSync(dir).length === 0;
+        dir = dirname(dir)
+      )
+        rmdirSync(dir)
+    }
   }
 
   // 3. Island loader, inlined into pages that use islands.
@@ -722,7 +734,7 @@ export async function build(
     const icons = await webIcons(
       config.icon,
       clientDir,
-      join(config.root, '.fyrqo', 'cache', 'icons'),
+      join(config.workDir, 'cache', 'icons'),
       config.root,
     )
     generated += icons.head

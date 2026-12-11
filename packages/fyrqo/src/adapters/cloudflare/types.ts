@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { SRC_DIR, WORKER_ENTRY } from '#config/defaults'
+import { SRC_DIR, WORK_DIR, WORKER_ENTRY } from '#config/defaults'
 import { installCommand, installDocs } from '#config/packages'
 import { findConfigFile, parseConfig, rebasePaths } from './config.ts'
 import { scanWorker } from './worker.ts'
@@ -18,6 +18,8 @@ export interface TypesContext {
   root: string
   /** The app's sources, where `src/worker.ts` lives. Default `<root>/src`. */
   srcDir?: string
+  /** Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. */
+  workDir?: string
   log: (message: string) => void
 }
 
@@ -207,7 +209,8 @@ export async function writeCloudflareTypes(
   ctx: TypesContext,
   options: { config?: string | undefined; env?: string | undefined },
 ): Promise<void> {
-  const out = join(ctx.root, '.fyrqo', 'types', 'cloudflare.d.ts')
+  const workDir = ctx.workDir ?? join(ctx.root, WORK_DIR)
+  const out = join(workDir, 'types', 'cloudflare.d.ts')
   const wrangler = findPackage('wrangler', ctx.root)
   const workersTypes = findPackage('@cloudflare/workers-types', ctx.root)
   const file = findConfigFile(ctx.root, options.config)
@@ -217,7 +220,7 @@ export async function writeCloudflareTypes(
     writeIfChanged(out, fallbackDts(!!workersTypes))
     return
   }
-  const work = join(ctx.root, '.fyrqo', 'cloudflare')
+  const work = join(workDir, 'cloudflare')
   const envDts = join(work, 'env.d.ts')
   const stamp = join(work, 'types.hash')
   const hash = createHash('sha256')

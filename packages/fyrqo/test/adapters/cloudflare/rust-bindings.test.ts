@@ -19,7 +19,7 @@ test('bindings.rs and bindings.json for every binding kind (snapshot)', () => {
   writeFileSync(join(root, '.dev.vars'), 'SESSION_SECRET=dev\nexport TOKEN="x"\n# NOT_ME=1\n')
   const app = readAppConfig(root, {})
   if (!app) throw new Error('no config')
-  writeRustBindings(root, app, [join(root, '.dev.vars')], 'wrangler.jsonc')
+  writeRustBindings(join(root, '.fyrqo'), app, [join(root, '.dev.vars')], 'wrangler.jsonc')
   expect(readFileSync(join(root, '.fyrqo', 'rust', 'bindings.rs'), 'utf8')).toMatchSnapshot()
   expect(
     JSON.parse(readFileSync(join(root, '.fyrqo', 'cloudflare', 'bindings.json'), 'utf8')),

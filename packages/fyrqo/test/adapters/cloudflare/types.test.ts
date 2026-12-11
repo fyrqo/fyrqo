@@ -104,4 +104,8 @@ test('without wrangler: a fallback that still compiles, and one warning per proc
   expect(readFileSync(join(root, '.fyrqo', 'types', 'cloudflare.d.ts'), 'utf8')).toBe(
     fallbackDts(false),
   )
+  // The app's work folder (`workDir`), when the CLI names one.
+  const workDir = join(root, 'var', 'fyrqo')
+  await writeCloudflareTypes({ root, workDir, log: () => {} }, {})
+  expect(readFileSync(join(workDir, 'types', 'cloudflare.d.ts'), 'utf8')).toBe(fallbackDts(false))
 })

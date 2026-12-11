@@ -136,12 +136,12 @@ interface ImportMetaEnv {
 `)
     const root = create({})
     const file = join(root, '.fyrqo', 'types', 'env.d.ts')
-    expect(writeEnvTypes(root, config)).toBe(true)
+    expect(writeEnvTypes(join(root, '.fyrqo'), config)).toBe(true)
     expect(readFileSync(file, 'utf8')).toContain('readonly FYRQO_PUBLIC_API_URL: string')
     // Unchanged: left alone, so the TypeScript server does not check again.
-    expect(writeEnvTypes(root, config)).toBe(false)
+    expect(writeEnvTypes(join(root, '.fyrqo'), config)).toBe(false)
     // Nothing declared any more: no stale types.
-    expect(writeEnvTypes(root, resolveEnvConfig())).toBe(false)
+    expect(writeEnvTypes(join(root, '.fyrqo'), resolveEnvConfig())).toBe(false)
     expect(existsSync(file)).toBe(false)
   })
 
