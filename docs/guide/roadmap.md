@@ -61,6 +61,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | 0019 APIs and end-to-end types | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client |
 | 0020 Principles enforced | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export |
 | 0021 Schemas from any source | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes |
+| 0022 Project setup | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects |
 
 ## Next for runtimes
 
