@@ -19,8 +19,9 @@ import { platformWorkerEntry, type WorkerExports } from './worker.ts'
 /** `fyrqo dev` forwards this to the platform Worker's `scheduled` handler (`?cron=` picks the cron). */
 export const DEV_SCHEDULED_PATH = '/_fyrqo/dev/scheduled'
 
-export const NEEDS_NODE =
-  'cloudflare: src/worker.ts runs in dev with `wrangler dev`, which needs Node.js on PATH (it does not run under Bun); Durable Objects, queues and crons are off until then'
+/** What dev says when the Worker's own module (`worker`, as shown to the user) can't run: no Node.js. */
+export const needsNode = (worker: string): string =>
+  `cloudflare: ${worker} runs in dev with \`wrangler dev\`, which needs Node.js on PATH (it does not run under Bun); Durable Objects, queues and crons are off until then`
 
 /** A running platform Worker. */
 export interface PlatformWorker {
@@ -193,7 +194,7 @@ export async function startPlatformWorker(options: {
     if (proc.exitCode !== null || Date.now() > deadline) {
       await stop()
       throw new Error(
-        `cloudflare: wrangler dev for src/worker.ts ${proc.exitCode !== null ? `exited (${proc.exitCode})` : 'did not start in 60 s'}:\n${early.slice(-20).join('\n')}`,
+        `cloudflare: wrangler dev for ${relative(options.root, options.userWorker)} ${proc.exitCode !== null ? `exited (${proc.exitCode})` : 'did not start in 60 s'}:\n${early.slice(-20).join('\n')}`,
       )
     }
     try {

@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
-import { CLOUDFLARE_CHANNELS_CLASS } from '#config/defaults'
+import { CLOUDFLARE_CHANNELS_CLASS, SRC_DIR, WORKER_ENTRY } from '#config/defaults'
 import { type WranglerConfig, WranglerConfigError } from './config.ts'
 
 /** The Worker handlers `src/worker.ts` may export besides Fyrqo's `fetch`. */
@@ -25,11 +25,14 @@ interface Node {
   [key: string]: unknown
 }
 
+/** The Worker's own module as messages name it, where the caller did not say (`src/worker.ts`). */
+const DEFAULT_WORKER = `${SRC_DIR}/${WORKER_ENTRY}`
+
 export const isHandler = (name: string): name is HandlerName =>
   (HANDLERS as readonly string[]).includes(name)
 
 /** Reads the exports of `src/worker.ts`; throws on exports Fyrqo can't combine with its own. */
-export function scanWorker(source: string, file = 'src/worker.ts'): WorkerExports {
+export function scanWorker(source: string, file: string = DEFAULT_WORKER): WorkerExports {
   const parsed = parseSync(file, source, { lang: 'ts', sourceType: 'module' })
   const fatal = parsed.errors.filter((e) => e.severity === 'Error')
   if (fatal.length > 0) throw new WranglerConfigError(`${file}: ${fatal[0]?.message}`)
@@ -178,6 +181,7 @@ export function checkWorkerConfig(
   config: WranglerConfig,
   exports: WorkerExports,
   source = 'wrangler config',
+  worker: string = DEFAULT_WORKER,
 ): void {
   const classes = new Set([...exports.classes, CLOUDFLARE_CHANNELS_CLASS])
   const fail = (message: string): never => {
@@ -187,17 +191,17 @@ export function checkWorkerConfig(
   for (const b of records(dos))
     if (!b.script_name && typeof b.class_name === 'string' && !classes.has(b.class_name))
       fail(
-        `durable_objects binding "${String(b.name)}" uses class ${b.class_name}, which src/worker.ts does not export`,
+        `durable_objects binding "${String(b.name)}" uses class ${b.class_name}, which ${worker} does not export`,
       )
   for (const w of records(config.workflows))
     if (!w.script_name && typeof w.class_name === 'string' && !classes.has(w.class_name))
       fail(
-        `workflow "${String(w.name ?? w.binding)}" uses class ${w.class_name}, which src/worker.ts does not export`,
+        `workflow "${String(w.name ?? w.binding)}" uses class ${w.class_name}, which ${worker} does not export`,
       )
   const crons = (config.triggers as { crons?: unknown } | undefined)?.crons
   if (Array.isArray(crons) && crons.length > 0 && !exports.handlers.includes('scheduled'))
-    fail('triggers.crons is set, but src/worker.ts has no `scheduled` export to run them')
+    fail(`triggers.crons is set, but ${worker} has no \`scheduled\` export to run them`)
   const consumers = (config.queues as { consumers?: unknown } | undefined)?.consumers
   if (records(consumers).length > 0 && !exports.handlers.includes('queue'))
-    fail('queues.consumers is set, but src/worker.ts has no `queue` export to receive the batches')
+    fail(`queues.consumers is set, but ${worker} has no \`queue\` export to receive the batches`)
 }

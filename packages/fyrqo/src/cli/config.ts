@@ -68,6 +68,8 @@ export interface AdapterContext {
       options?: {
         user?: { file: string; module: string; classes: string[]; handlers: string[] }
         channels?: boolean
+        /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */
+        maxGzip?: number
       },
     ) => Promise<{
       worker: string
@@ -100,6 +102,11 @@ export interface Adapter {
   /** Runtimes this adapter can deploy. Default `['ts']`. */
   runtimes?: Runtime[]
   build: (ctx: AdapterContext) => Promise<void>
+  /**
+   * Files of the host, relative to `srcDir`, that run only on the server (Cloudflare: the Worker's own module,
+   * with its bindings and secrets). A browser bundle that imports one fails the build.
+   */
+  serverOnly?: readonly string[]
   /** `fyrqo sync` and `fyrqo dev`: write the host's declarations into `.fyrqo/types` (Cloudflare: `Platform` from the bindings). */
   types?: (ctx: AdapterToolContext) => Promise<void>
   /** `fyrqo dev`: what the host would pass as `platform` (Cloudflare: local bindings). Kept across rebuilds. */

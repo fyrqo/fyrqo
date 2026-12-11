@@ -13,7 +13,7 @@ import { brotliCompressSync } from 'node:zlib'
 import type { BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { fyrqoPlugin } from '#compiler'
-import { ASSETS_PREFIX, WORKER_ENTRY } from '#config/defaults'
+import { ASSETS_PREFIX } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import { missingPackages } from '#config/packages'
 import { apiDts, openapiDocument, operationSchemas } from '#openapi'
@@ -530,7 +530,10 @@ export async function build(
         frameworkResolver(config.root),
         images.plugin(),
         rustClientGuard(),
-        workerClientGuard(join(config.srcDir, WORKER_ENTRY)),
+        workerClientGuard(
+          (config.adapter?.serverOnly ?? []).map((f) => join(config.srcDir, f)),
+          config.root,
+        ),
         builtinGuard(),
         fyrqoPlugin({
           mode: 'dom',

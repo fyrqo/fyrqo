@@ -71,6 +71,16 @@ export interface CloudflareAdapterOptions {
    * in the isolate that took the request, as on Pages (rooms then span only that isolate).
    */
   realtime?: 'durable-object' | 'isolate'
+  /**
+   * The Worker's own module, relative to `srcDir`: queue, cron, email and tail handlers and Durable Object
+   * classes. Default `worker.ts`. Browser code can't import it.
+   */
+  worker?: string
+  /**
+   * Rust Workers: the gzip size in bytes over which the build warns. Default 3 MiB, the free plan's limit for a
+   * Worker; paid plans allow 10 MiB (`10 * 1024 * 1024`).
+   */
+  maxGzip?: number
   /** `fyrqo dev`: local bindings through Wrangler's `getPlatformProxy()`. */
   dev?: {
     /** Keep local KV, D1, R2… data in `.wrangler/state` (shared with `wrangler dev`), or in this folder. `false`: in memory. Default `true`. */
@@ -87,6 +97,7 @@ interface RustContext {
       options?: {
         user?: { file: string; module: string; classes: string[]; handlers: string[] }
         channels?: boolean
+        maxGzip?: number
       },
     ) => Promise<{ bytes: number; classes: string[]; handlers: string[] }>
   }
@@ -180,15 +191,19 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
   name: string
   serverTarget: 'browser'
   runtimes: ['ts', 'rust']
+  serverOnly: string[]
   build: (ctx: AdapterContext & RustContext) => Promise<void>
   types: (ctx: TypesContext) => Promise<void>
   devPlatform: (ctx: DevPlatformContext) => Promise<DevPlatformHandle | undefined>
 } {
   const env = (): string | undefined => options.env ?? (process.env.CLOUDFLARE_ENV || undefined)
+  const workerModule = options.worker ?? WORKER_ENTRY
+  const maxGzip = options.maxGzip === undefined ? {} : { maxGzip: options.maxGzip }
   return {
     name: 'fyrqo/adapters/cloudflare',
     serverTarget: 'browser',
     runtimes: ['ts', 'rust'],
+    serverOnly: [workerModule],
     async build(ctx) {
       const target = options.target ?? CLOUDFLARE_TARGET
       const out = join(ctx.outDir, options.dir ?? CLOUDFLARE_DIR)
@@ -199,8 +214,8 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         throw new Error(
           'fyrqo/adapters/cloudflare: the Rust Worker needs `fyrqo build --runtime rust`.',
         )
-      // src/worker.ts: queue, cron, email and tail handlers and Durable Object classes.
-      const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), WORKER_ENTRY)
+      // The Worker's own module (`src/worker.ts`): queue, cron, email and tail handlers and Durable Object classes.
+      const workerFile = join(ctx.srcDir ?? join(ctx.root, SRC_DIR), workerModule)
       const user = existsSync(workerFile) ? workerFile : undefined
       let exports: WorkerExports = user
         ? scanWorker(readFileSync(user, 'utf8'), relative(ctx.root, user))
@@ -216,7 +231,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         (await channelNames(ctx.serverEntry)).length > 0
       if (channelsDo && exports.classes.includes(CLOUDFLARE_CHANNELS_CLASS))
         throw new Error(
-          `fyrqo/adapters/cloudflare: src/worker.ts exports ${CLOUDFLARE_CHANNELS_CLASS}, which is Fyrqo's channels class`,
+          `fyrqo/adapters/cloudflare: ${relative(ctx.root, workerFile)} exports ${CLOUDFLARE_CHANNELS_CLASS}, which is Fyrqo's channels class`,
         )
       const entry = workerEntry(user, exports, channelsDo ? channelsClass() : '')
       rmSync(out, { recursive: true, force: true })
@@ -233,7 +248,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         if (rust) {
           if (app)
             writeRustBindings(workDir(ctx), app, devVarsFiles(dirname(app.file), app.env), source)
-          await ctx.rust?.worker?.(out)
+          await ctx.rust?.worker?.(out, maxGzip)
         } else await bundle(ctx, entry, out, '_worker.js', 'browser', ['cloudflare:*'])
         writeHeaders(out, ctx)
         writeFileSync(
@@ -268,6 +283,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
                 }
               : {}),
             channels: channelsDo,
+            ...maxGzip,
           })
           renameSync(join(out, '_worker.js'), worker)
           // The Rust crate's classes and handlers count for the config checks too.
@@ -293,7 +309,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           const added = addChannelsObject(merged.config)
           merged = { config: added.config, notes: [...merged.notes, ...added.notes] }
         }
-        checkWorkerConfig(merged.config, exports, source)
+        checkWorkerConfig(merged.config, exports, source, relative(ctx.root, workerFile))
       }
       const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config
       mkdirSync(out, { recursive: true })
@@ -318,7 +334,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         ctx.log('  bindings: add a wrangler.jsonc (KV, D1, R2, vars…); Fyrqo fills in the rest')
     },
     async types(ctx) {
-      await writeCloudflareTypes(ctx, { config: options.config, env: env() })
+      await writeCloudflareTypes(ctx, { config: options.config, env: env(), worker: workerModule })
       // The Rust side of the same bindings: bindings.rs and bindings.json.
       const app = readAppConfig(ctx.root, { config: options.config, env: env() })
       if (app)
@@ -333,6 +349,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       startDevPlatform(ctx, {
         config: options.config,
         env: env(),
+        worker: workerModule,
         persist: options.dev?.persist ?? CLOUDFLARE_DEV_PERSIST,
       }),
   }

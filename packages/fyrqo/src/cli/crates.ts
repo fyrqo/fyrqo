@@ -562,20 +562,25 @@ export function rustClientGuard(): BunPlugin {
 }
 
 /**
- * Browser bundles can't import `src/worker.ts` (Cloudflare queue, cron and Durable Object code):
- * it runs in the Worker, with its bindings and secrets.
+ * Browser bundles can't import a file the host runs only on the server (an adapter's `serverOnly`; Cloudflare's
+ * `src/worker.ts`, with its queue, cron and Durable Object code): it has the host's bindings and secrets.
+ * `files` are absolute; `root` is what messages show them relative to.
  */
-export function workerClientGuard(workerFile: string): BunPlugin {
-  const target = workerFile.replace(/\.ts$/, '')
+export function workerClientGuard(files: readonly string[], root: string): BunPlugin {
+  const bare = (file: string): string => file.replace(/\.[cm]?[jt]sx?$/, '')
+  const targets = new Map(files.map((f) => [bare(f), relative(root, f)]))
+  // Only imports that end in one of the files' names reach the callback.
+  const names = [...targets.keys()].map((f) => basename(f).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   return {
     name: 'fyrqo:worker-client',
     setup(build) {
-      build.onResolve({ filter: /worker(\.ts)?$/ }, (args) => {
+      if (names.length === 0) return
+      build.onResolve({ filter: new RegExp(`(${names.join('|')})(\\.[cm]?[jt]sx?)?$`) }, (args) => {
         if (!args.path.startsWith('.') && !isAbsolute(args.path)) return undefined
-        const resolved = resolve(dirname(args.importer), args.path).replace(/\.ts$/, '')
-        if (resolved === target)
+        const shown = targets.get(bare(resolve(dirname(args.importer), args.path)))
+        if (shown)
           throw new Error(
-            `${args.importer}: src/worker.ts runs in the Cloudflare Worker; islands can't import it. Use it from a loader or endpoint and pass the result as props.`,
+            `${args.importer}: ${shown} runs only on the server (in the Cloudflare Worker); islands can't import it. Use it from a loader or endpoint and pass the result as props.`,
           )
         return undefined
       })

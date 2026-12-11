@@ -90,4 +90,13 @@ test('checkWorkerConfig: classes, crons and queue consumers need src/worker.ts e
       { classes: [], handlers: [] },
     ),
   ).toThrow('no `queue` export')
+  // The adapter's `worker` option moves the file: messages name the one in use.
+  expect(() =>
+    checkWorkerConfig(
+      { triggers: { crons: ['0 3 * * *'] } },
+      exports,
+      'wrangler.jsonc',
+      'src/cf/entry.ts',
+    ),
+  ).toThrow('wrangler.jsonc: triggers.crons is set, but src/cf/entry.ts has no `scheduled` export')
 })

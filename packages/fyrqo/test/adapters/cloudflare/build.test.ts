@@ -344,3 +344,50 @@ test('channels: the FyrqoChannels Durable Object, its binding and its declaratio
   const isolate = json(join(a.outDir, 'cloudflare', 'wrangler.json'))
   expect(JSON.stringify(isolate)).not.toContain('FyrqoChannels')
 })
+
+test('`worker` names the Worker module: built from there, named in messages, and kept out of browser code', async () => {
+  const a = app({ 'wrangler.json': '{ "name": "x", "triggers": { "crons": ["* * * * *"] } }' })
+  mkdirSync(join(a.root, 'src', 'cf'), { recursive: true })
+  // A `src/worker.ts` that is not the Worker module any more: an ordinary file.
+  writeFileSync(join(a.root, 'src', 'worker.ts'), 'export class Ignored {}\n')
+  writeFileSync(join(a.root, 'src', 'cf', 'entry.ts'), 'export class Counter {}\n')
+  const options = { worker: 'cf/entry.ts' }
+  await expect(run(a, options)).rejects.toThrow(
+    `triggers.crons is set, but ${join('src', 'cf', 'entry.ts')} has no \`scheduled\``,
+  )
+  writeFileSync(
+    join(a.root, 'src', 'cf', 'entry.ts'),
+    'export class Counter {}\nexport async function scheduled() {}\n',
+  )
+  await run(a, options)
+  const worker = (await import(join(a.outDir, 'cloudflare', 'worker', 'index.js'))) as {
+    Counter?: unknown
+    Ignored?: unknown
+    default: { scheduled?: unknown }
+  }
+  expect(typeof worker.Counter).toBe('function')
+  expect(typeof worker.default.scheduled).toBe('function')
+  expect(worker.Ignored).toBeUndefined()
+  // What `fyrqo build` guards against imports from islands.
+  expect(cloudflareAdapter(options).serverOnly).toEqual(['cf/entry.ts'])
+  expect(cloudflareAdapter().serverOnly).toEqual(['worker.ts'])
+})
+
+test('`maxGzip` reaches the Rust Worker build, on Workers and on Pages', async () => {
+  const given: (number | undefined)[] = []
+  const rust = {
+    backend: { runtime: 'rust' },
+    rust: {
+      worker: async (out: string, options?: { maxGzip?: number }) => {
+        given.push(options?.maxGzip)
+        mkdirSync(join(out, '_worker.js'), { recursive: true })
+        writeFileSync(join(out, '_worker.js', 'index.js'), 'export default {}')
+        return { bytes: 0, classes: [], handlers: [] }
+      },
+    },
+  }
+  await run(app(), { maxGzip: 10 * 1024 * 1024 }, rust)
+  await run(app(), { maxGzip: 10 * 1024 * 1024, target: 'pages' }, rust)
+  await run(app(), {}, rust)
+  expect(given).toEqual([10 * 1024 * 1024, 10 * 1024 * 1024, undefined])
+})

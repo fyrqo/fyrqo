@@ -324,6 +324,8 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CLOUDFLARE_RUN_WORKER_FIRST` | `false` | `cloudflare({ runWorkerFirst })` |
 | `CLOUDFLARE_REALTIME` | `"durable-object"` | `cloudflare({ realtime })` |
 | `CLOUDFLARE_DEV_PERSIST` | `true` | `cloudflare({ dev: { persist } })` |
+| `WORKER_ENTRY` | `"worker.ts"` | `cloudflare({ worker })` |
+| `CLOUDFLARE_WORKER_MAX_GZIP` | `3145728` | `cloudflare({ maxGzip })` (paid plans allow more) |
 | `CLOUDFLARE_COMPATIBILITY_DATE` | `"2026-12-01"` | `compatibility_date` in your Wrangler config (a newer date is kept) |
 | `CLOUDFLARE_ASSETS_BINDING` | `"ASSETS"` | `assets.binding` in your Wrangler config |
 | `CLOUDFLARE_HTML_HANDLING` | `"drop-trailing-slash"` | `assets.html_handling` in your Wrangler config |
@@ -376,8 +378,6 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 
 | Default | Value | Planned option |
 | --- | --- | --- |
-| `WORKER_ENTRY` | `"worker.ts"` | `cloudflare({ worker })` |
-| `CLOUDFLARE_WORKER_MAX_GZIP` | `3145728` | `cloudflare({ maxGzip })` (paid plans allow more) |
 | `ISR_KV_PREFIX` | `"isr:"` | `app.isr.cache.prefix` |
 | `ISR_MAX_HOSTS` | `256` | `app.isr.maxHosts` |
 | `ISLAND_VISIBLE_MARGIN` | `"200px"` | `app.islands.visibleMargin` |
