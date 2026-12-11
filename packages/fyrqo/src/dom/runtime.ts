@@ -239,17 +239,20 @@ export function prop(el: Element, name: string, value: Value): void {
 export function style(el: HTMLElement | SVGElement, value: Value): void {
   let prev: Record<string, unknown> = {}
   const set = (v: Value): void => {
+    let next: Record<string, unknown> = {}
     if (v == null || typeof v === 'string') {
-      el.style.cssText = (v as string | null) ?? ''
-      prev = {}
-      return
-    }
-    const next = v as Record<string, unknown>
-    for (const key in prev) if (!(key in next)) el.style.removeProperty(kebab(key))
-    for (const key in next) {
-      const val = next[key]
-      if (val == null || val === false) el.style.removeProperty(kebab(key))
-      else el.style.setProperty(kebab(key), String(val))
+      // Unchanged text is not written again (hydration sets every binding once): writing it is a change to the
+      // element all the same, which a MutationObserver reports and the browser recalculates styles for.
+      const text = v || ''
+      if ((el.getAttribute('style') || '') !== text) el.style.cssText = text
+    } else {
+      next = v as Record<string, unknown>
+      // An empty value removes the property (CSSOM `setProperty`).
+      for (const key in prev) if (!(key in next)) el.style.setProperty(kebab(key), '')
+      for (const key in next) {
+        const val = next[key]
+        el.style.setProperty(kebab(key), val == null || val === false ? '' : String(val))
+      }
     }
     prev = next
   }

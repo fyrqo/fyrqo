@@ -235,6 +235,41 @@ export function Todos(props: { todos: string[] }) {
     expect(lis.map((li) => li.className)).toEqual(['', 'done'])
   })
 
+  test('a style the server already wrote is not written again', async () => {
+    const source = `import { signal } from 'fyrqo'
+export function Icon(props: { attrs: Record<string, string>; css: string }) {
+  const css = signal(props.css)
+  ;(globalThis as Record<string, unknown>).iconCss = (next: string) => (css.value = next)
+  return <p><svg {...props.attrs} /><b style={css.value}>x</b><i style="margin: 0">y</i></p>
+}`
+    const props = {
+      attrs: { viewBox: '0 0 2 2', style: 'width: 1em; height: 1em' },
+      css: 'color: red',
+    }
+    const { el, Comp, html } = await serve(source, 'Icon', props)
+    expect(html).toContain('style="width: 1em; height: 1em"')
+    expect(html).toContain('style="color: red"')
+    const written: string[] = []
+    const observer = new MutationObserver((records) => {
+      for (const r of records) written.push(`${r.target.nodeName.toLowerCase()} ${r.attributeName}`)
+    })
+    observer.observe(el, { attributes: true, subtree: true })
+    hydrate(() => Comp(props), el)
+    await Promise.resolve()
+    for (const r of observer.takeRecords())
+      written.push(`${r.target.nodeName.toLowerCase()} ${r.attributeName}`)
+    expect(written).toEqual([])
+    expect(el.innerHTML).toBe(html)
+
+    // A style that changes is still written.
+    const set = (globalThis as Record<string, unknown>).iconCss
+    if (typeof set !== 'function') throw new Error('the island did not start')
+    set('color: blue')
+    await Promise.resolve()
+    observer.disconnect()
+    expect(el.querySelector('b')?.getAttribute('style')).toContain('blue')
+  })
+
   test('server text that differs is patched in place, without a fallback', async () => {
     const source = `export function Clock(props: { t: string }) {
   'use island'
