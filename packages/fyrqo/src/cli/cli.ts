@@ -76,8 +76,8 @@ export async function run(args: string[]): Promise<void> {
     if (config.routes.types) {
       const r = await writeRouteTypes(
         config.workDir,
-        config.srcDir,
-        channelFiles(config.srcDir),
+        config.routesDir,
+        channelFiles(config.channelsDir),
         crates.length > 0,
       )
       console.log(
@@ -139,7 +139,7 @@ export async function run(args: string[]): Promise<void> {
       return
     }
     const config = await loadConfig(root, 'dev', overrides)
-    const changed = await migrateTypedRoutes(root, config.srcDir)
+    const changed = await migrateTypedRoutes(root, config.routesDir)
     for (const f of changed) console.log(`  ${f}`)
     console.log(`  ${changed.length} route file${changed.length === 1 ? '' : 's'} migrated`)
     return

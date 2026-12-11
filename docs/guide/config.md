@@ -296,6 +296,9 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `serverOnly` | `object` | — | Server-only modules: the build fails, with the import chain, when island code reaches one. |
 | `serverOnly.dirs` | `string[]` | `["src/server"]` | Folders (relative to the project root) whose modules are server-only, besides `*.server.ts` files and modules that import `fyrqo/server-only`. |
 | `srcDir` | `string` | `"src"` | Source directory. |
+| `routesDir` | `string` | `"routes"` | The folder of the route files, in `srcDir`. |
+| `channelsDir` | `string` | `"channels"` | The folder of the realtime channels, in `srcDir`. |
+| `hooksFile` | `string` | `"hooks"` | The middleware module in `srcDir`, without its extension (`.ts` or `.js`). |
 | `workDir` | `string` | `".fyrqo"` | Fyrqo's work folder: generated types (`types/`), generated Rust, caches and the dev server's files. Git-ignored. Change it together with the `include` of your tsconfig. |
 | `outDir` | `string` | `"dist"` | Build output directory, emptied by each build: a folder of its own, not the project or a folder holding srcDir or publicDir. |
 | `publicDir` | `string` | `"public"` | Files copied to the output as-is. |

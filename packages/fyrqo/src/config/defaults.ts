@@ -9,6 +9,12 @@
 export const SRC_DIR = 'src'
 export const OUT_DIR = 'dist'
 export const PUBLIC_DIR = 'public'
+/** Route files (`+page.tsx`, `+server.ts`, …), a folder in `srcDir`. */
+export const ROUTES_DIR = 'routes'
+/** Realtime channels, one module each, a folder in `srcDir`. */
+export const CHANNELS_DIR = 'channels'
+/** The middleware module in `srcDir`, without its extension (`hooks.ts` or `hooks.js`). */
+export const HOOKS_FILE = 'hooks'
 /**
  * Fyrqo's work folder, relative to the app root: generated declarations (`types/`), the generated Rust (`rust/`),
  * caches and the dev server's files. Git-ignored. The names inside are fixed; the folder moves as a whole.

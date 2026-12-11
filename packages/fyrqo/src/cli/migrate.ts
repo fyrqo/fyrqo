@@ -24,9 +24,8 @@ export function migrateRouteFile(
   return out === source ? undefined : out
 }
 
-/** Rewrites every `+page`/`+layout` file under `srcDir/routes`; returns the changed files. */
-export async function migrateTypedRoutes(root: string, srcDir: string): Promise<string[]> {
-  const routesDir = join(srcDir, 'routes')
+/** Rewrites every `+page`/`+layout` file under `routesDir`; returns the changed files. */
+export async function migrateTypedRoutes(root: string, routesDir: string): Promise<string[]> {
   if (!existsSync(routesDir)) return []
   const changed: string[] = []
   for await (const f of new Bun.Glob('**/+{page,layout}.{tsx,ts,jsx,js}').scan({

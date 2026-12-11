@@ -196,7 +196,7 @@ export function exportsSearch(file: string): boolean {
 async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise<string> {
   // Translated: locale resolution and links, which the handler is given (apps without `i18n` bundle none).
   const i18n = config.i18n ? "import * as i18n from '@fyrqo/i18n/resolve'" : ''
-  const scan = await scanRoutes(join(config.srcDir, 'routes'))
+  const scan = await scanRoutes(config.routesDir)
   const imports: string[] = []
   const names = new Map<string, string>()
   const name = (file: string): string => {
@@ -226,10 +226,8 @@ async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise
   const fallbacks = scan.fallbacks.map(
     (f) => `  { ${boundaries(f, [`pattern: ${JSON.stringify(f.pattern)}`]).join(', ')} }`,
   )
-  // Middleware: `handle` from src/hooks.ts (or .js).
-  const hooks = ['hooks.ts', 'hooks.js']
-    .map((f) => join(config.srcDir, f))
-    .find((f) => existsSync(f))
+  // Middleware: `handle` from src/hooks.ts (or .js), or the module `hooksFile` names.
+  const hooks = ['.ts', '.js'].map((ext) => config.hooksFile + ext).find((f) => existsSync(f))
   if (hooks) imports.push(`import * as hooks from ${JSON.stringify(importPath(genDir, hooks))}`)
   // `search` schemas are parsed with @fyrqo/openapi's validator, passed in so the server has no
   // schema dependency (and apps without `search` don't bundle it).
@@ -238,7 +236,7 @@ async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise
   )
   if (search) imports.push("import { parseSearch } from '@fyrqo/openapi'")
   // Realtime: src/channels/<name>.ts.
-  const channels = channelFiles(config.srcDir)
+  const channels = channelFiles(config.channelsDir)
   for (const [i, c] of channels.entries())
     imports.push(`import * as ch${i} from ${JSON.stringify(importPath(genDir, c.file))}`)
   const channelMap = channels.map((c, i) => `${JSON.stringify(c.name)}: ch${i}`).join(', ')
@@ -337,9 +335,8 @@ async function apiArtifacts(
   return { builtins }
 }
 
-/** `src/channels/<name>.ts`: one realtime channel each. */
-export function channelFiles(srcDir: string): { name: string; file: string }[] {
-  const dir = join(srcDir, 'channels')
+/** `src/channels/<name>.ts` (the modules in `dir`, the app's `channelsDir`): one realtime channel each. */
+export function channelFiles(dir: string): { name: string; file: string }[] {
   if (!existsSync(dir)) return []
   return readdirSync(dir)
     .filter((f) => /^[a-z0-9][\w-]*\.ts$/i.test(f) && !f.endsWith('.d.ts') && !f.includes('.test.'))
@@ -421,8 +418,8 @@ export async function build(
   if (config.routes.types)
     await writeRouteTypes(
       config.workDir,
-      config.srcDir,
-      channelFiles(config.srcDir),
+      config.routesDir,
+      channelFiles(config.channelsDir),
       findCrates(config.root, config.backend.crate).length > 0,
     )
   const dev = options.dev ?? false
@@ -509,7 +506,7 @@ export async function build(
         root: config.root,
         env,
         ...(i18nCompile ? { i18n: i18nCompile } : {}),
-        routes: { dir: join(config.srcDir, 'routes'), checkIds: config.routes.checkIds },
+        routes: { dir: config.routesDir, checkIds: config.routes.checkIds },
         onIslands: (file, id) => islands.set(id, file),
         onCss: (file) => {
           if (!cssFiles.includes(file)) cssFiles.push(file)

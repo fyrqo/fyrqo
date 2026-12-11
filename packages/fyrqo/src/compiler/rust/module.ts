@@ -114,11 +114,20 @@ function runtimePair(init: Node | null): string | undefined {
   return undefined
 }
 
-export function moduleKind(file: string): ModuleKind {
+/**
+ * What a file is to the app. Route files are known by their name. The middleware module and the channels are known
+ * by where the app keeps them (`at`); without it, by the default names (`hooks.ts`, `src/channels/`).
+ */
+export function moduleKind(file: string, at?: { hooks: string; channels: string }): ModuleKind {
   // Windows paths use backslashes: every check below sees / only.
-  const path = file.split('\\').join('/')
+  const posix = (p: string): string => p.split('\\').join('/')
+  const path = posix(file)
   const m = ROUTE_FILE.exec(path)
   if (!m) {
+    if (at) {
+      if (path === posix(at.hooks)) return 'hooks'
+      return path.slice(0, path.lastIndexOf('/')) === posix(at.channels) ? 'channel' : 'module'
+    }
     if (/(^|\/)hooks\.ts$/.test(path)) return 'hooks'
     if (/(^|\/)src\/channels\/[^/]+\.ts$/.test(path)) return 'channel'
     return 'module'
@@ -155,12 +164,16 @@ const literalOf = (n: Node | null | undefined): unknown => {
   return undefined
 }
 
-export function scanModule(file: string, id: string, source: string): ModuleScan {
+export function scanModule(
+  file: string,
+  id: string,
+  source: string,
+  kind: ModuleKind = moduleKind(file),
+): ModuleScan {
   const parsed = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
   const fatal = parsed.errors.filter((e) => e.severity === 'Error')
   if (fatal.length > 0) throw new PortableError(fatal[0]?.message ?? 'parse error', file, source, 0)
   const program = parsed.program as unknown as Node
-  const kind = moduleKind(file)
   const scan: ModuleScan = {
     file,
     id,

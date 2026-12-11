@@ -1050,6 +1050,12 @@ export const configSpec: Spec = {
       },
     },
     srcDir: str('Source directory.', d.SRC_DIR),
+    routesDir: str('The folder of the route files, in `srcDir`.', d.ROUTES_DIR),
+    channelsDir: str('The folder of the realtime channels, in `srcDir`.', d.CHANNELS_DIR),
+    hooksFile: str(
+      'The middleware module in `srcDir`, without its extension (`.ts` or `.js`).',
+      d.HOOKS_FILE,
+    ),
     workDir: str(
       "Fyrqo's work folder: generated types (`types/`), generated Rust, caches and the dev server's files. Git-ignored. Change it together with the `include` of your tsconfig.",
       d.WORK_DIR,
