@@ -31,7 +31,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - **Realtime channels** over WebSocket and SSE, with RPC, rooms, presence and WebRTC signalling
 - **`ctx.kv` / `ctx.db`** on SQLite, Workers KV and D1
 
-## 0.1: Cloudflare ✅
+## 0.4: Cloudflare ✅
 
 - **Your `wrangler.jsonc`**, with typed `ctx.platform.env`, every binding running locally in `fyrqo dev`, and `wrangler deploy` with no flags ([Cloudflare](/docs/cloudflare))
 - **Channels on Durable Objects**, one per room, with hibernation, on both runtimes
@@ -39,33 +39,58 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - **Queues, crons and Durable Objects** from `src/worker.ts`, or from attributes in the Rust crate
 - **Portable bindings**: `ctx.platform.env.KV`, `DB`, `FILES` and `JOBS` calls compile to Rust
 
+## 0.2–0.8 ✅
+
+- **0.2**: response headers and security options, the same on every host and both runtimes
+- **0.3**: app icons and PWA from the config; islands adopt the server's HTML instead of rendering again
+- **0.4**: [Cloudflare](/docs/cloudflare) in full (see above)
+- **0.5**: typed routes and `href()`; `#[derive(fyrqo::Data)]` gives Rust types their TypeScript type and JSON Schema
+- **0.6**: [responsive images](/docs/images) on both runtimes; link preview images
+- **0.7**: [translation](/docs/i18n), phase 1; one package (`fyrqo`), installing 13 packages; `fyrqo migrate`
+- **0.8**: ISR `serveStale`, adapters at `fyrqo/adapters/<name>`, and fixes from a full audit
+
+## Accepted, being built
+
+| RFC | What it adds |
+| --- | --- |
+| 0014 Before paint | Your own small scripts that run before the first paint, stores reflected to `<html>` with no script to write, and whether the server's or the browser's data shows first |
+| 0015 Server-only code | `*.server.ts`, `src/server/` and `fyrqo/server-only` can't reach the browser (the build fails); only `FYRQO_PUBLIC_` environment variables do |
+| 0016 State | The same stores in the browser and on the server (request, session or app scope), updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo |
+| 0017 Performance contract | Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes |
+| 0018 Enterprise readiness | Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy |
+| 0019 APIs and end-to-end types | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client |
+| 0020 Principles enforced | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export |
+| 0021 Schemas from any source | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes |
+| 0022 Project setup | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects |
+| 0023 Data drivers and jobs | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host |
+| 0024 Testing kit | `fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types |
+
 ## Next for runtimes
 
 - Pub/sub adapters (Redis/Valkey) for rooms across server instances
 - WebTransport, and a server-side WebRTC peer on the Rust runtime
-- `#[derive(fyrqo::Schema)]` and `#[fyrqo::api]` for Rust-first endpoints; AsyncAPI for channels
+- `#[fyrqo::api]` for Rust-first endpoints; AsyncAPI for channels
 
-## 0.2–0.4: Hosting and DX
+## Hosting and DX
 
 - Stable status for every adapter after real deployments
 - Vercel's native ISR cache out of the box
 - Island children (static slots)
-- Font fallbacks, and the Cloudflare Images loader for `<Image>` ([Images](/docs/images) are in: AVIF/WebP srcsets from the build, on both runtimes)
-- Typed routes and typed loader data
+- Font fallbacks, and the Cloudflare Images loader for `<Image>`
+- Translation, the later phases of RFC 0007
 - State-preserving HMR and source-mapped stacks in dev
 - A Vite plugin for Node-only toolchains
 
-## 0.5–0.8: App targets
+## App targets
 
-| Target | Plan |
-| --- | --- |
-| **PWA** | Manifest and an offline-first service worker for hashed assets |
-| **Browser extensions** | MV3 popup, options, side panel, content scripts; Chrome, Edge, Firefox, Safari |
+- **Browser extensions**: MV3 popup, options, side panel, content scripts; Chrome, Edge, Firefox, Safari
+- **Tauri**: desktop builds in CI, and Android and iOS builds
 
-Desktop and mobile apps (Tauri 2) shipped in 0.1; see [Apps](/docs/apps). The other targets exist in the repository as documented placeholders (`@fyrqo/target-*`), so their APIs can be designed in the open.
+PWAs shipped in 0.3, and desktop and mobile apps (Tauri 2) in 0.1; see [PWA](/docs/pwa) and [Apps](/docs/apps).
 
 ## 1.0
 
-- VS Code extension and a devtools signal inspector
-- Reproducible public benchmarks
-- A stability policy: 18 months of LTS per major version
+- A VS Code extension and a devtools panel for signals and stores
+- Reproducible public benchmarks, written by CI (RFC 0017)
+- A third-party security audit
+- The stability policy: 18 months of LTS per major version, with security fixes (RFC 0018)
