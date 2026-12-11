@@ -22,6 +22,8 @@ let server: ReturnType<typeof Bun.serve> | undefined
 let browser: Browser
 let origin = ''
 let clientDir = ''
+/** `Cache-Control` the server gives `/about` from now on, when set (the page became personal). */
+let aboutPolicy: string | undefined
 
 beforeAll(async () => {
   const svg = join(temp, 'icon.svg')
@@ -46,10 +48,12 @@ beforeAll(async () => {
   server = Bun.serve({
     port: 0,
     async fetch(request) {
-      return (
+      const response =
         (await serveStatic(request, { dir: clientDir, headers: result.headers }, bunFiles)) ??
-        handler(request)
-      )
+        (await handler(request))
+      if (aboutPolicy && new URL(request.url).pathname === '/about')
+        response.headers.set('cache-control', aboutPolicy)
+      return response
     },
   })
   origin = `http://localhost:${server.port}`
@@ -57,6 +61,15 @@ beforeAll(async () => {
     executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   })
 })
+
+/** Waits for something the worker does behind an answer (it stores and deletes without making the page wait). */
+async function until(check: () => Promise<boolean>): Promise<boolean> {
+  for (let i = 0; i < 50; i++) {
+    if (await check()) return true
+    await Bun.sleep(100)
+  }
+  return false
+}
 
 afterAll(async () => {
   await browser?.close()
@@ -141,5 +154,54 @@ test('installs the service worker without CSP errors, then opens offline', async
   // Offline, everything the page loads came from the cache: build files and public/ (its icon).
   expect(failed).toEqual([])
   expect(errors.filter((e) => /Content Security Policy/i.test(e))).toEqual([])
+  await context.close()
+})
+
+test('offline, a page comes from this app’s cache only, and a page that turned private is forgotten', async () => {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await page.goto(origin)
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
+  await page.reload()
+  const stored = (): Promise<string[]> =>
+    page.evaluate(async () => {
+      const name = (await caches.keys()).find((k) => k.startsWith('fyrqo-')) ?? ''
+      return (await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname)
+    })
+  // Another cache on the origin (another app's, say) holds a page this app never stored.
+  await page.evaluate(async () => {
+    const other = await caches.open('docs-1')
+    await other.put(
+      '/only-elsewhere',
+      new Response('<h1>elsewhere</h1>', { headers: { 'content-type': 'text/html' } }),
+    )
+  })
+  // Visited online: kept for offline.
+  await page.goto(`${origin}/about`)
+  expect(await until(async () => (await stored()).includes('/about'))).toBe(true)
+  // The page turns personal: the answer is shown, and the copy from before goes.
+  aboutPolicy = 'private, max-age=0'
+  await page.goto(`${origin}/about`)
+  expect(await until(async () => !(await stored()).includes('/about'))).toBe(true)
+  await context.setOffline(true)
+  // A tab of its own for each visit: after a failed one the browser is still putting up its error page, and
+  // a visit begun in that tab meanwhile is interrupted by it.
+  const offline = async (path: string): Promise<string> => {
+    const tab = await context.newPage()
+    try {
+      await tab.goto(origin + path)
+      return (await tab.textContent('h1')) ?? ''
+    } catch {
+      return 'NO ANSWER'
+    } finally {
+      await tab.close()
+    }
+  }
+  expect(await offline('/about')).toBe('NO ANSWER')
+  expect(await offline('/only-elsewhere')).toBe('NO ANSWER')
+  // What this app stored still opens.
+  expect(await offline('/')).toBe('Hello from Fyrqo')
+  await context.setOffline(false)
+  aboutPolicy = undefined
   await context.close()
 })

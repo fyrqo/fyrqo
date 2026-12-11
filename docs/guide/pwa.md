@@ -118,7 +118,8 @@ registers it after the page has loaded, so it costs nothing on the way to the fi
 - **Pages** come from the network, so they are always current. The last copy of each page visited is kept, and it is
   shown when the network is not there.
 - **`precache`**: pages fetched at install, so they open offline before a first visit. Default: the start URL.
-- **Personal pages are never kept.** A page answered with `Cache-Control: no-store` (a signed-in dashboard, say) is not stored, at install or later, so it can't outlive a sign-out in the cache. Mark such pages `no-store` (`export const cache = 'private, no-store'`).
+- **Personal pages are never kept.** A page answered with `Cache-Control: no-store` or `private` (a signed-in dashboard, say) is not stored, at install or later, so it can't outlive a sign-out in the cache. Mark such pages with either (`export const cache = 'private, no-store'`). When a URL that was stored starts to answer that way, the copies from before are deleted as that answer arrives.
+- **A copy answers only the request it was stored for.** The worker reads its own cache and no other on the origin, and follows the stored response's `Vary`: a URL that answers by `Accept` (a page and an endpoint at one address) or by a header of your own never shows one representation in place of another. A visit, the client router and the worker's own `precache` all ask for a page with `Accept: text/html`, and count as the same request for it.
 - **`fallback`**: a page shown offline for a page never visited. Make it a normal route, e.g.
   `src/routes/offline/+page.tsx`.
 - **Each build has its own cache.** A new build's worker takes over at once and deletes the older caches: those
