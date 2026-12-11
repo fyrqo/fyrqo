@@ -36,13 +36,13 @@ const KINDS: Escape[] = [
 /** How many of each escape a source tree has today. Only ever lower these. */
 const BUDGETS: Record<string, Record<Escape, number>> = {
   // Named casts by area when this was measured (2026-12-11): compiler 280 (oxc's syntax tree types), cli 113,
-  // dom 67, adapters 54, openapi 48, api-docs 44, server 40, realtime 36, serve 30, core 29, store 20.
+  // dom 66, adapters 54, openapi 48, api-docs 44, server 40, realtime 36, serve 30, core 29, store 20.
   'packages/fyrqo/src': {
     any: 4,
     'as unknown as': 37,
     'as never': 14,
     'as any': 0,
-    'cast to a named type': 812,
+    'cast to a named type': 811,
     'non-null assertion': 0,
     'suppressed error': 0,
   },
