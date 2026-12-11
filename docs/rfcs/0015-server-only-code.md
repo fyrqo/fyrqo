@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
 ## Summary
@@ -85,6 +85,13 @@ a server-only module, the build fails and prints the whole chain:
 - **Rust runtime:** public values are inlined at build time, so the HTML both runtimes send is identical. Server
   variables are checked at start by `fyrqo-server`, against the same declaration (a spec field).
 
+### Secret scan
+
+The import check can't see every route a secret might take (a value copied into a constant, or a JSON file imported
+by an island). So after the browser build, Fyrqo searches the output for the values of the environment variables
+that aren't public (those set at build time, 8 characters or longer). A match fails the build, naming the variable
+and the file, never printing the value. `env.scan: false` turns it off.
+
 ### 3. What the browser receives, in one place
 
 The docs get one page, "Server and browser code", that says exactly what reaches the browser:
@@ -130,9 +137,7 @@ data is in every page's HTML.
 4. The development warning for island props size.
 5. Docs: the "Server and browser code" page, `config.md` (generated), and the changeset.
 
-## Unresolved questions
+## Decided
 
-- Should `src/server/` be the folder, or `src/lib/server/` like SvelteKit? (`src/server/` is shorter, and Fyrqo
-  apps have no other use for it.)
-- Is the prefix `FYRQO_PUBLIC_` too long? Alternatives: `PUBLIC_`, which is shared with other tools and so could
-  expose a variable meant for something else.
+- **The folder** is `src/server/` by default, and `serverOnly.dirs` changes it.
+- **The prefix** is `FYRQO_PUBLIC_` by default, and `env.publicPrefix` changes it.
