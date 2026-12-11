@@ -62,7 +62,9 @@ run them one at a time.
   `order`) places a page in the site's nav and in llms.txt. A feature and its docs change together.
 - **Both runtimes**: a behaviour change lands in TS, Rust, docs and parity tests in one PR.
 - **Code**: strict TS (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), no `any`
-  (use `unknown` and narrow), named exports (defaults only for route modules and config files),
+  (use `unknown` and narrow), no new casts or non-null assertions (`scripts/types.test.ts` counts them from the
+  syntax tree: a count that rises fails, and one that falls must be lowered there), named exports (defaults only
+  for route modules and config files),
   ESM only, tree-shakeable. Server code stays web-standard (no Node or Bun APIs). No new runtime
   dependencies in `core`, `dom` or `server`. Comments explain why; public functions get a one-line JSDoc.
 - **Size is a feature**: client code changes report `bun run size` before/after.
