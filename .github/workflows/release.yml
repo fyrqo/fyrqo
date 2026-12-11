@@ -95,12 +95,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-      # Which crates at this version are missing from crates.io, if fyrqo at this version is on npm.
+      # Which crates at this version are missing from crates.io, once fyrqo at this version is published: by this
+      # run (npm accepted it; the registry can take minutes to serve a new version), or by an earlier one.
       - id: missing
+        env:
+          PUBLISHED: ${{ needs.release.outputs.published }}
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "fyrqo") | .version')
-          npm=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/fyrqo/$version")
-          if [ "$npm" != 200 ]; then echo "fyrqo@$version is not on npm yet: no crates"; exit 0; fi
+          if [ "$PUBLISHED" != true ]; then
+            npm=$(curl -s -o /dev/null -w '%{http_code}' -H 'cache-control: no-cache' --retry 3 "https://registry.npmjs.org/fyrqo/$version")
+            if [ "$npm" != 200 ]; then echo "fyrqo@$version is not on npm yet: no crates"; exit 0; fi
+          fi
           missing=""
           for crate in fyrqo-macros fyrqo fyrqo-server fyrqo-worker fyrqo-tauri; do
             status=$(curl -s -o /dev/null -w '%{http_code}' -A 'fyrqo-release (github.com/fyrqo/fyrqo)' "https://crates.io/api/v1/crates/$crate/$version")
