@@ -76,6 +76,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'A missing file must reach the Worker, which renders your `+404` page.',
   ),
   CLOUDFLARE_ROUTE_RULES_MAX: fixed("Cloudflare's own limit on route rules."),
+  VERCEL_STATIC_HEADERS: fixed(
+    "What Vercel's CDN sends with a static file on its own. The build stops when `headers` removes one of them from a static file, since a Vercel route cannot.",
+  ),
   CLOUDFLARE_CHANNELS_CLASS: fixed(
     'Renaming a Durable Object class needs a migration, so the name is stable.',
   ),

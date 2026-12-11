@@ -402,6 +402,7 @@ These can't be changed, and this is why.
 | `CLOUDFLARE_COMPATIBILITY_FLAGS` | `["nodejs_compat"]` | The output needs `nodejs_compat` (streaming islands). Your own flags are kept beside it. |
 | `CLOUDFLARE_NOT_FOUND_HANDLING` | `"none"` | A missing file must reach the Worker, which renders your `+404` page. |
 | `CLOUDFLARE_ROUTE_RULES_MAX` | `100` | Cloudflare's own limit on route rules. |
+| `VERCEL_STATIC_HEADERS` | `["accept-ranges","access-control-allow-origin","age","cac…` | What Vercel's CDN sends with a static file on its own. The build stops when `headers` removes one of them from a static file, since a Vercel route cannot. |
 | `CLOUDFLARE_CHANNELS_CLASS` | `"FyrqoChannels"` | Renaming a Durable Object class needs a migration, so the name is stable. |
 | `CLOUDFLARE_CHANNELS_BINDING` | `"FYRQO_CHANNELS"` | The binding of the Durable Object class above. |
 | `CHANNEL_PREFIX` | `"/_fyrqo/ch/"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |

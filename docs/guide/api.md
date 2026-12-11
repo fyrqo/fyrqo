@@ -4069,9 +4069,10 @@ function checkOutputFiles(files: readonly OutputFile[], dir?: string): void
 
 #### `headerRoutes`
 
-The same rules as Vercel routes (Build Output API): one `{ src, headers, continue }` per rule
-that sets something, in order, so a later rule wins. Vercel routes can't take a header away, so
-`remove` has no equivalent here.
+The same rules as Vercel routes (Build Output API): `{ src, headers, continue }` for what each rule sets, in
+order, so a later rule wins. A Vercel route can't take a header away, so a removal is written into the rules
+before it: one that sets the header steps aside (a negative lookahead in its `src`) for the paths of a later
+rule that removes it, and the header is never set there. The first route is always the hashed build files'.
 
 ```ts
 function headerRoutes(ctx?: HeadersContext): {

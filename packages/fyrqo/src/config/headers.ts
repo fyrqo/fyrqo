@@ -63,6 +63,23 @@ export function policyKey(rules: readonly HeaderRule[], path: string): string {
 }
 
 /**
+ * What the rules that match `path` say about each header, by its name in lower case: the value of the last rule
+ * that sets it, or `null` when the last rule to name it removes it.
+ */
+export function resolveHeaders(
+  rules: readonly HeaderRule[],
+  path: string,
+): Map<string, string | null> {
+  const out = new Map<string, string | null>()
+  for (const rule of rules) {
+    if (!pathMatches(rule.path, path)) continue
+    for (const [name, value] of Object.entries(rule.set ?? {})) out.set(name.toLowerCase(), value)
+    for (const name of rule.remove ?? []) out.set(name.toLowerCase(), null)
+  }
+  return out
+}
+
+/**
  * Applies the rules that match `path` to `headers`, in order; a later rule wins for a header. A header is set when the
  * response lacks it or when the framework set it as a default (`defaults`); headers the app set itself are kept.
  * Removing always applies.
@@ -73,13 +90,7 @@ export function applyHeaderRules(
   rules: readonly HeaderRule[],
   defaults?: ReadonlySet<string>,
 ): void {
-  const out = new Map<string, string | null>()
-  for (const rule of rules) {
-    if (!pathMatches(rule.path, path)) continue
-    for (const [name, value] of Object.entries(rule.set ?? {})) out.set(name.toLowerCase(), value)
-    for (const name of rule.remove ?? []) out.set(name.toLowerCase(), null)
-  }
-  for (const [name, value] of out) {
+  for (const [name, value] of resolveHeaders(rules, path)) {
     if (value === null) headers.delete(name)
     else if (!headers.has(name) || defaults?.has(name)) headers.set(name, value)
   }

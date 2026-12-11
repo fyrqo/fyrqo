@@ -68,6 +68,19 @@ export const CLOUDFLARE_HTML_HANDLING = 'drop-trailing-slash'
 export const CLOUDFLARE_NOT_FOUND_HANDLING = 'none'
 /** Cloudflare's limit on `run_worker_first` patterns and `_routes.json` rules. */
 export const CLOUDFLARE_ROUTE_RULES_MAX = 100
+/**
+ * Headers Vercel's CDN adds to a static file itself (not to a function's response). Its routes can set a header
+ * and cannot take one away, so the `headers` config cannot remove these from static files.
+ */
+export const VERCEL_STATIC_HEADERS = [
+  'accept-ranges',
+  'access-control-allow-origin',
+  'age',
+  'cache-control',
+  'content-disposition',
+  'etag',
+  'last-modified',
+]
 /** Realtime channels on Workers: in a Durable Object (rooms span isolates) or per isolate. */
 export const CLOUDFLARE_REALTIME = 'durable-object' as const
 /** The Durable Object class and binding that host channels (a stable name: renaming a class needs a migration). */
