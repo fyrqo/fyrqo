@@ -28,7 +28,7 @@ export default function Home() {
 
 ## What you get
 
-| | |
+| Feature | What it means |
 | --- | --- |
 | **0 KB by default** | Static pages ship no JavaScript at all. |
 | **Inferred islands** | No directives needed: the compiler finds the interactive components. |

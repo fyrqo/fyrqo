@@ -58,7 +58,7 @@ export default function PostPage({ data }: PageProps<'/blog/[slug]'>) {
 
 A page module can export:
 
-| Export | |
+| Export | What it does |
 | --- | --- |
 | `default` | The page component: receives `{ data, params, url, form }`, and `search` when the page exports one |
 | `search` | A schema for the query string: `ctx.search` and `props.search`, parsed and typed ([Search params](#search-params)) |
@@ -92,7 +92,7 @@ Layouts nest from the routes root down. They can also export `loader` and `head`
 
 `fyrqo dev`, `fyrqo build` and `fyrqo sync` write `.fyrqo/types/routes.d.ts`: every route id with its params, and the page, layout and endpoint modules behind it. Types take a route id and read the rest from the files:
 
-| Type | |
+| Type | What it is |
 | --- | --- |
 | `PageProps<'/blog/[slug]'>` | `data` from the page's `loader`, `form` from its `action`, `params`, `search` |
 | `LayoutProps<'/blog'>` | `data` from the layout's `loader`, its `params` and `children` |

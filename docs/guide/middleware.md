@@ -38,7 +38,7 @@ export const loader = ({ locals }: RequestContext) => ({ name: (locals.user as U
 
 ## What `handle` can do
 
-| | |
+| To | Do this |
 | --- | --- |
 | Continue | `return resolve(ctx)` |
 | Answer itself | `return new Response('Too many requests', { status: 429 })` |

@@ -29,7 +29,9 @@ export function optionsTable(): string {
       const type = s.type === 'object' ? 'object' : describe(s)
       return `| \`${path}\` | ${cell(`\`${type}\``)} | ${cell(defaultOf(s))} | ${cell(s.doc ?? '')} |`
     })
-  return ['| Option | Type | Default | |', '| --- | --- | --- | --- |', ...rows].join('\n')
+  return ['| Option | Type | Default | Description |', '| --- | --- | --- | --- |', ...rows].join(
+    '\n',
+  )
 }
 
 /** `markdown` with the generated block replaced (or appended). */

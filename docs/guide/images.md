@@ -56,7 +56,7 @@ The same `<Image>` renders the same bytes on the [Rust runtime](/docs/rust-backe
 
 ## Props
 
-| Prop | Type | |
+| Prop | Type | What it does |
 | --- | --- | --- |
 | `src` | imported image, or a string | An import, a path listed in `images.public`, or any URL (see [String sources](#string-sources)) |
 | `alt` | `string` | Required. `''` for a decorative image |

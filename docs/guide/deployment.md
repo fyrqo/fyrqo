@@ -102,7 +102,7 @@ export function myHost(): Adapter {
 }
 ```
 
-| `fyrqo/adapters/utils` | |
+| Helper (`fyrqo/adapters/utils`) | What it does |
 | --- | --- |
 | `bundle(ctx, code, outdir, naming, target)` | Writes a wrapper entry around the server build and bundles both into one file |
 | `writeHeaders(out, ctx?)`, `headersFile(ctx?)` | The `_headers` file Cloudflare and Netlify read: long-lived caching for hashed files and the build's header rules, keeping the app's own |

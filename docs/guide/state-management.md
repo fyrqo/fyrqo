@@ -74,7 +74,7 @@ When the store is created in the browser, it starts from those values, so the is
 
 `useStore` returns your setup's object plus a few `$` helpers:
 
-| Member | |
+| Member | What it does |
 | --- | --- |
 | `$id` | The store id |
 | `$snapshot()` | Plain values of all writable signals |

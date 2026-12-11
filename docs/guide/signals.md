@@ -24,7 +24,7 @@ batch(() => {
 }) // effects run once: total: 75
 ```
 
-| API | |
+| API | What it does |
 | --- | --- |
 | `signal(v)` | Writable value: `.value`, `.peek()`, `.update(fn)` |
 | `computed(fn)` | Derived, lazy, cached value |

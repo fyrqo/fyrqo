@@ -32,7 +32,7 @@ export default function ErrorPage({ status, message, stack }: ErrorProps) {
 
 `ErrorProps`:
 
-| Prop | |
+| Prop | What it does |
 | --- | --- |
 | `status` | HTTP status, e.g. `404`, `403`, `500` |
 | `message` | Safe to show. The text you passed to `error()`, or a generic message for crashes |
