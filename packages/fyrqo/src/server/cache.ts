@@ -83,11 +83,21 @@ export function isrStore(
 
 /** Every app's store, so `revalidatePath` reaches them all. */
 const stores = new Set<CacheStore>()
+/**
+ * Every app's renders on their way into its store, by cache key: `revalidatePath` reaches them too. A map holds
+ * a page only while it renders, so it is as large as the renders running at once, never as the traffic so far.
+ */
+const rendering = new Set<Map<string, unknown>>()
 /** Hosts pages were cached for: keys are `host + path`, so one host can't poison another's. */
 const hosts = new Set<string>()
 
-export function registerStore(store: CacheStore): void {
+/**
+ * Registers an app's store and its renders on their way (cache key → the render). A render stores its result
+ * only while it is still the one `renders` holds for its key: `revalidatePath` takes it out.
+ */
+export function registerStore(store: CacheStore, renders: Map<string, unknown>): void {
   stores.add(store)
+  rendering.add(renders)
 }
 
 /** Locales pages were cached for: a translated page's key ends in `#<locale>`. */
@@ -115,9 +125,14 @@ export function cacheKey(url: URL, locale?: string, maxHosts: number = ISR_MAX_H
 
 /**
  * Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next
- * request renders it fresh. Call it after changing data, from an action or an endpoint.
+ * request renders it fresh. Call it after changing data, from an action or an endpoint: a render of the page
+ * that is on its way when it is called read the data before, and is not cached.
  */
 export async function revalidatePath(path: string): Promise<void> {
+  // First, before anything is awaited: a render that began before this call read the page as it was. Taken out
+  // here, it no longer stores its result, and a request from now on starts a render of its own.
+  for (const renders of rendering)
+    for (const key of [...renders.keys()]) if (cachedPath(key, path)) renders.delete(key)
   for (const store of stores) {
     for (const host of hosts) {
       await store.delete(host + path)

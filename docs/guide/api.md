@@ -1114,7 +1114,8 @@ function redirect(location: string, status?: 301 | 302 | 303 | 307 | 308): Respo
 #### `revalidatePath`
 
 Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next
-request renders it fresh. Call it after changing data, from an action or an endpoint.
+request renders it fresh. Call it after changing data, from an action or an endpoint: a render of the page
+that is on its way when it is called read the data before, and is not cached.
 
 ```ts
 function revalidatePath(path: string): Promise<void>
