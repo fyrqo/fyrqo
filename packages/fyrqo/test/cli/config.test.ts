@@ -174,5 +174,5 @@ test('every option has a row in the docs table, with a description', async () =>
     'app.navigation.prefetch',
   ])
     expect(names).toContain(`| \`${option}\``)
-  expect(rows.filter((cells) => (cells.at(-1) ?? '').replace('|', '').trim() === '')).toEqual([])
+  expect(rows.filter((cells) => (cells.at(-1) ?? '').replaceAll('|', '').trim() === '')).toEqual([])
 })
