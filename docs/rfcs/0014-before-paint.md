@@ -11,7 +11,8 @@ Apps and libraries write small typed modules that run in `<head>` before the fir
 browser knows (storage, cookies, media queries) and put it on the page (`<html>` attributes, CSS variables, a value
 for the runtime) so the first frame is already right. The build bundles each one into a minified inline script,
 checks its size, hashes it into the CSP, and both runtimes write it into every page. A persisted store can
-declare which fields to reflect, and the build writes that script for it.
+declare which fields to reflect, and the build writes that script for it. A store also declares who owns its state
+(the server or the device), which decides what its first render shows.
 
 ## Motivation
 
@@ -131,7 +132,36 @@ UI libraries follow the same rule. Prismora's elements read the attributes the t
 in their first render (`pm-theme-switch` starts from `<html data-mode>`), so upgrading changes nothing you can see.
 That part is Prismora's work; Fyrqo provides the hook.
 
-### 4. `preference()` stays
+### 4. Which state a store starts from: the server's or the browser's
+
+Today a persisted store applies the server's snapshot (`fyrqo-state`), then its saved copy, so the browser always
+wins. That's right for state the device owns, and wrong for state the server owns: a cart or a profile kept in the
+database would show the stale copy from the last visit over the fresh one the server just rendered. So who owns
+the state becomes a declared choice:
+
+```ts
+defineStore('prefs', setup, { persist: { source: 'storage' } })  // the default: the device owns it
+defineStore('cart', setup, { persist: { source: 'server' } })    // the server owns it; storage is a cache
+defineStore('notes', setup, {
+  persist: { source: (server, saved) => (saved.updatedAt > server.updatedAt ? saved : server) },
+})
+```
+
+| `source` | First render in the browser | Real-world use |
+| --- | --- | --- |
+| `'storage'` (default, today's behaviour) | The saved copy, else the server's snapshot | Theme, layout, dismissed banners, unsent drafts |
+| `'server'` | The server's snapshot when the page has one, and it overwrites the saved copy. Without one (a prerendered page, offline) the saved copy shows until fresh data arrives | Cart, profile, anything in the database |
+| `(server, saved) => data` | What the function returns, given both (`undefined` when one is missing) | Newest-wins sync across devices, merging a guest cart into a signed-in one |
+
+- In development, when a store's first browser state differs from what the server rendered into an island, the
+  console says so once: the island will change after it starts. It names the store and the fields, and suggests
+  `source: 'server'`, `reflect`, or a before-paint module.
+- `resource()` gets the same idea for API data:
+  - `initial` (for example from the page's loader) takes precedence over its `cacheKey` copy, which may be older.
+  - `staleTime` (milliseconds) skips the refetch on start while `initial` is that fresh, so a page rendered with
+    the data doesn't fetch it again at once.
+
+### 5. `preference()` stays
 
 It's still the way to get a value the server must know (a cookie, rendered into the first HTML of a dynamic
 page). Its generated prerender script becomes one of these before-paint scripts internally. Its behaviour is
@@ -167,6 +197,7 @@ Additive; nothing breaks. www.fyrqo.com moves its no-flash script to `reflect` p
 3. Both runtimes write the scripts. Tests in `test/server` and the Rust app tests, and a TS ↔ Rust parity
    example.
 4. `persist.reflect` in `defineStore` (build detection, generated script, runtime sync) and `bootValue`.
+   `persist.source` (with the development warning), and `resource()`'s `initial` precedence and `staleTime`.
 5. A browser e2e on a prerendered page with a saved state. The first frame has the attributes (checked with no
    JavaScript run after the head), the CSP allows the scripts, and in-place navigation keeps the attributes.
 6. Docs: a "Before first paint" section in `persistence.md`, `config.md` (generated), and the API reference.
