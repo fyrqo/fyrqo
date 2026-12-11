@@ -28,7 +28,7 @@ Measured on `main` today:
 | Principle | Measured | Problem |
 | --- | --- | --- |
 | Configurable | 180 defaults in `defaults.ts`; 66 aren't config options | Some are set through adapter or function options (fine), but some are hardcoded behaviour: `I18N_UNLOCALIZED` fixes `/api` |
-| Typed | Budgets in `scripts/types.test.ts`: 4 `any`, 37 `as unknown as`, 15 `as never`, 0 suppressed errors | Non-null assertions and plain casts aren't counted; a count that falls doesn't lower its budget; no date for 0 |
+| Typed | Budgets in `scripts/types.test.ts`: 4 `any`, 37 `as unknown as`, 14 `as never`, 0 suppressed errors | Casts to a named type aren't counted, and there are 814 of them (280 in the compiler); a count that falls doesn't lower its budget; no date for 0 |
 | No JS | Size budgets per bundle | No check that a feature without islands adds no script to a page |
 | Memory and speed | Lighthouse, size | See RFC 0017 |
 
@@ -81,8 +81,10 @@ RFC 0017 is the contract: bounded caches, leak tests, benchmarks against `main` 
   - a failure when a count is below its budget, so a gain must be written down and can't be spent later;
   - the same budgets for `packages/create-fyrqo/src` and `scripts`.
 - **Target: 0 escapes by 1.0:**
-  - **Compiler:** the 17 `as unknown as` in the compiler come from oxc's AST types. One typed adapter module
-    (`compiler/ast.ts`) replaces them with type guards.
+  - **Compiler:** 280 of the 814 named casts and 17 of the `as unknown as` are in the compiler, from oxc's AST
+    types. One typed adapter module (`compiler/ast.ts`) with type guards replaces them.
+  - **Then area by area,** largest first: cli (113), dom (67), adapters (54), openapi (48), api-docs (44),
+    server (40), realtime (36), serve (30), core (29), store (20). Each area's PR lowers the budget.
   - **DOM runtime:** its casts become guards (`isElement`, `hasShadowHost`).
   - **Public types:** the `any` in public type positions (`ElementType` props, the untyped client) become
     `unknown` with overloads, or get a type test showing why `any` is required.
