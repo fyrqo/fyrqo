@@ -283,7 +283,6 @@ describe('streaming responses', () => {
     expect(first).toContain('<main><h1>Report</h1><fyrqo-suspense id="fq1"><p>Loading rows…</p>')
     expect(first).toContain('customElements.define("fyrqo-swap"')
     expect(first).toContain('fyrqo-suspense{display:contents}')
-    expect(first).toContain('<script type="module" async>console.log("loader")</script>')
     expect(first).not.toContain('</html>')
     let rest = ''
     for (;;) {
@@ -298,6 +297,67 @@ describe('streaming responses', () => {
       '<script type="application/json" data-fyrqo-state>{"report":{"count":2}}</script>',
     )
     expect(rest.endsWith('</body></html>')).toBe(true)
+    // No island on the page: no code for islands (RFC 0020).
+    expect(first + rest).not.toContain('console.log("loader")')
+  })
+
+  test('the island loader is sent once, after the first HTML that holds an island', async () => {
+    const LOADER = '<script type="module" async>console.log("loader")</script>'
+    const Like = island('/like.tsx', 'Like', (p: { n: number }) => html(`<button>${p.n}</button>`))
+    // Through `c`, as compiled pages call components: it gives each call its place in the tree.
+    const region = (n: Promise<number>) =>
+      c(Suspense, {
+        fallback: html('<p>…</p>') as never,
+        get children() {
+          return c(Await<number>, {
+            value: n,
+            children: (v) => c(Like, { n: v }) as never,
+          }) as never
+        },
+      })
+    const streamed = createHandler({
+      routes: [
+        // An island in the shell, and another in a region.
+        {
+          id: '/shell',
+          pattern: '/shell',
+          page: { default: () => join(c(Like, { n: 1 }), region(later(2, 10))) as never },
+          layouts: [],
+        },
+        // Islands in two regions only.
+        {
+          id: '/late',
+          pattern: '/late',
+          page: {
+            default: () =>
+              join(html('<h1>Late</h1>'), region(later(1, 10)), region(later(2, 30))) as never,
+          },
+          layouts: [],
+        },
+      ],
+      manifest: { islands: { '/like.tsx': '/_fyrqo/like.js' }, loader: 'console.log("loader")' },
+    })
+    const parts = async (path: string): Promise<string[]> => {
+      const reader = ((await streamed(get(path))).body as ReadableStream<Uint8Array>).getReader()
+      const decoder = new TextDecoder()
+      const out: string[] = []
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) return out
+        out.push(decoder.decode(value))
+      }
+    }
+
+    const shell = await parts('/shell')
+    expect(shell[0]?.endsWith(LOADER)).toBe(true)
+    expect(shell.join('').split(LOADER).length).toBe(2)
+
+    const late = await parts('/late')
+    expect(late[0]).not.toContain(LOADER)
+    // Right after the first region, which brought the first island.
+    expect(late[1]).toContain('data-p="{&quot;n&quot;:1}"')
+    expect(late[1]?.endsWith(`<fyrqo-swap></fyrqo-swap>${LOADER}`)).toBe(true)
+    expect(late.join('').split(LOADER).length).toBe(2)
   })
 
   test('prerender requests get complete HTML, no streaming', async () => {

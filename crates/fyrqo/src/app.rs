@@ -1291,10 +1291,13 @@ impl Inner {
         extras: Option<&PageExtras>,
         path: &str,
     ) -> Response {
+        // The island loader goes out once, after the first HTML that holds an island: a page without one sends no
+        // code for them. `async`: islands wake up without waiting for the rest of the stream.
+        let mut loader = Some(loader_script(&self.manifest, true));
         let first = format!(
             "{}{shell}{}",
             document_start(&self.options, &self.manifest, head, islands, true, extras, path),
-            loader_script(&self.manifest, true)
+            if islands.is_empty() { String::new() } else { loader.take().unwrap_or_default() }
         );
         let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();
         let wrap = move |platform: Arc<dyn Platform>,
@@ -1322,9 +1325,11 @@ impl Inner {
             render: Render,
             platform: Arc<dyn Platform>,
             first: Option<String>,
+            /// The island loader, until it is sent.
+            loader: Option<String>,
             done: bool,
         }
-        let state = S { running, render, platform, first: Some(first), done: false };
+        let state = S { running, render, platform, first: Some(first), loader, done: false };
         let stream = futures_util::stream::unfold(state, move |mut s| async move {
             if let Some(f) = s.first.take() {
                 return Some((Ok::<Bytes, crate::body::BoxError>(Bytes::from(f)), s));
@@ -1342,8 +1347,12 @@ impl Inner {
                     s.running.push(wrap(s.platform.clone(), nid, fut));
                 }
                 if let Some(h) = html {
+                    let wake = if s.render.islands().is_empty() { None } else { s.loader.take() };
                     return Some((
-                        Ok(Bytes::from(format!("<template data-fq=\"{id}\">{h}</template><fyrqo-swap></fyrqo-swap>"))),
+                        Ok(Bytes::from(format!(
+                            "<template data-fq=\"{id}\">{h}</template><fyrqo-swap></fyrqo-swap>{}",
+                            wake.unwrap_or_default()
+                        ))),
                         s,
                     ));
                 }

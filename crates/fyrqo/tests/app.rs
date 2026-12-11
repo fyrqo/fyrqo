@@ -319,6 +319,8 @@ fn streaming_suspense_sends_the_shell_then_regions() {
         let first = next_chunk(&mut body).await.unwrap();
         assert!(first.contains("<h1>shell</h1><fyrqo-suspense id=\"fq1\"><p>loading</p></fyrqo-suspense>"), "{first}");
         assert!(first.contains(fyrqo::html::SWAP_SCRIPT));
+        // No island on the page: no code for islands.
+        assert!(!first.contains("<script type=\"module\""), "{first}");
         tx();
         let second = next_chunk(&mut body).await.unwrap();
         assert_eq!(second, "<template data-fq=\"1\"><p>done</p></template><fyrqo-swap></fyrqo-swap>");
