@@ -13,6 +13,7 @@ export async function GET() {
     whitespace: whitespace(),
     replacements: replacements(),
     keyOrder: keyOrder(),
+    iteration: iteration(),
   })
 }
 
@@ -215,5 +216,36 @@ function keyOrder() {
     rest: [title, Object.keys(rest)],
     parsed: Object.keys(JSON.parse('{"b":1,"7":2,"3":3}')),
     names: Object.keys({ b: 1, a: 2 }),
+  }
+}
+
+/**
+ * `for…of`, array spread and array destructuring read a string by code point, as they read an array by item.
+ * The array methods `keys`, `values` and `entries` are not `Object.keys` and its siblings: their indices are
+ * numbers.
+ */
+function iteration() {
+  const label = 'A😀B'
+  let chars = ''
+  let count = 0
+  for (const ch of label) {
+    chars += `${ch}|`
+    count++
+  }
+  const [first, second, ...others] = label
+  const xs = ['x', 'y']
+  let indexed = ''
+  for (const [i, x] of xs.entries()) indexed += `${i + 1}${x};`
+  for (const i of xs.keys()) indexed += i + 1
+  for (const x of xs.values()) indexed += x
+  return {
+    chars,
+    count,
+    spread: [...label],
+    destructured: [first, second, others],
+    indexed,
+    methods: [[...xs.keys()], [...xs.values()], [...xs.entries()]],
+    ofArray: [Object.keys(xs), Object.values(xs), Object.entries(xs)],
+    ofString: [Object.keys('ab'), Object.values('ab'), Object.entries('ab')],
   }
 }

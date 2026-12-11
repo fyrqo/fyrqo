@@ -796,12 +796,28 @@ impl Value {
         }
         Value::str(to_fixed(n, d))
     }
+    /// `Object.keys(v)`: an object's keys; the indices of an array or a string, as strings.
     pub fn keys(&self) -> Value {
-        Value::array(self.entries().into_iter().map(|(k, _)| Value::str(k)).collect())
+        let indices = |len: usize| Value::array((0..len).map(|i| Value::str(i.to_string())).collect());
+        match self {
+            Value::Array(a) => indices(a.len()),
+            Value::String(s) => indices(s.encode_utf16().count()),
+            _ => Value::array(self.entries().into_iter().map(|(k, _)| Value::str(k)).collect()),
+        }
     }
+    /// `Object.values(v)`: an object's values; the items of an array, the UTF-16 units of a string.
     pub fn values(&self) -> Value {
-        Value::array(self.entries().into_iter().map(|(_, v)| v).collect())
+        match self {
+            Value::Array(a) => Value::array(a.to_vec()),
+            Value::String(s) => Value::array(units(s)),
+            _ => Value::array(self.entries().into_iter().map(|(_, v)| v).collect()),
+        }
     }
+}
+
+/// A string's UTF-16 code units, each as a string: what indexing it gives (`s[0]`, `Object.values(s)`).
+fn units(s: &str) -> Vec<Value> {
+    s.encode_utf16().map(|unit| Value::str(String::from_utf16_lossy(&[unit]))).collect()
 }
 
 /// GetSubstitution for a string pattern: appends `template` with `$$` as `$`, `$&` as the match
@@ -1085,6 +1101,22 @@ pub enum Item {
     Many(Value),
 }
 
+/// What `for…of`, array spread and array destructuring read from `v`, as an array: the items of an array,
+/// or the code points of a string. Nothing else in a `Value` is iterable: as in JavaScript it is a
+/// TypeError, never a loop that runs zero times.
+pub fn iterable(v: &Value) -> crate::Result<Value> {
+    match v {
+        Value::Array(_) => Ok(v.clone()),
+        Value::String(s) => Ok(Value::array(s.chars().map(|c| Value::str(c.to_string())).collect())),
+        Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
+            Err(crate::other(format!("TypeError: {} is not iterable", v.to_js_string())))
+        }
+        Value::Object(_) | Value::Html(_) | Value::Promise(_) => {
+            Err(crate::other("TypeError: an object is not iterable (loop over Object.keys, values or entries)"))
+        }
+    }
+}
+
 /// `[a, ...b, c]`.
 pub fn spread_array(items: Vec<Item>) -> Value {
     let mut out = Vec::new();
@@ -1129,14 +1161,39 @@ pub fn omit(v: &Value, keys: &[&str]) -> Value {
     Value::object(v.entries().into_iter().filter(|(k, _)| !keys.contains(&k.as_str())))
 }
 
-/// `Object.entries(v)` / `array.entries()`: `[key, value]` pairs.
+/// `Object.entries(v)`: `[key, value]` pairs; the keys of an array or a string are its indices, as strings.
+pub fn object_entries(v: &Value) -> Value {
+    let pair = |(key, value): (Value, Value)| Value::array(vec![key, value]);
+    match v {
+        Value::Array(_) | Value::String(_) => {
+            Value::array(v.keys().items().iter().cloned().zip(v.values().items().iter().cloned()).map(pair).collect())
+        }
+        _ => Value::array(v.entries().into_iter().map(|(k, x)| pair((Value::str(k), x))).collect()),
+    }
+}
+
+/// `v.entries()`: an array's `[index, item]` pairs, the index a number; the fields of what stands in for a
+/// FormData or Headers (an object).
 pub fn entries(v: &Value) -> Value {
     match v {
         Value::Array(a) => {
             Value::array(a.iter().enumerate().map(|(i, x)| Value::array(vec![Value::from(i), x.clone()])).collect())
         }
-        _ => Value::array(v.entries().into_iter().map(|(k, x)| Value::array(vec![Value::str(k), x])).collect()),
+        _ => object_entries(v),
     }
+}
+
+/// `v.keys()`: an array's indices, as numbers; an object's keys otherwise.
+pub fn keys(v: &Value) -> Value {
+    match v {
+        Value::Array(a) => Value::array((0..a.len()).map(Value::from).collect()),
+        _ => v.keys(),
+    }
+}
+
+/// `v.values()`: an array's items; an object's values otherwise.
+pub fn values(v: &Value) -> Value {
+    v.values()
 }
 
 /// `await v`: a deferred value's result, or `v` itself.
@@ -1586,6 +1643,36 @@ mod tests {
         ]);
         assert_eq!(arr.to_json().unwrap(), "[0,1,2]");
         assert_eq!(entries(&a).to_json().unwrap(), r#"[["x",1],["y",2]]"#);
+    }
+
+    #[test]
+    fn iteration_follows_js() {
+        let json = |v: Value| v.to_json().unwrap();
+        // A string is iterated by code point (`s[1]` and `split('')` go by UTF-16 unit).
+        assert_eq!(json(iterable(&"A😀B".into()).unwrap()), r#"["A","😀","B"]"#);
+        assert_eq!(json(iterable(&"".into()).unwrap()), "[]");
+        let xs = Value::from(vec!["x", "y"]);
+        assert_eq!(json(iterable(&xs).unwrap()), r#"["x","y"]"#);
+        // Not iterable: an error, as in JavaScript, where it was a loop that ran zero times.
+        let object = Value::object([("a", Value::from(1))]);
+        for v in [Value::Undefined, Value::Null, Value::from(5), Value::from(true), object.clone()] {
+            let e = iterable(&v).unwrap_err().to_string();
+            assert!(e.contains("is not iterable"), "{e}");
+        }
+        // `Object.keys(xs)` gives indices as strings, `xs.keys()` as numbers.
+        assert_eq!(json(xs.keys()), r#"["0","1"]"#);
+        assert_eq!(json(keys(&xs)), "[0,1]");
+        assert_eq!(json(xs.values()), r#"["x","y"]"#);
+        assert_eq!(json(values(&xs)), r#"["x","y"]"#);
+        assert_eq!(json(object_entries(&xs)), r#"[["0","x"],["1","y"]]"#);
+        assert_eq!(json(entries(&xs)), r#"[[0,"x"],[1,"y"]]"#);
+        assert_eq!(json(Value::str("ab").keys()), r#"["0","1"]"#);
+        assert_eq!(json(Value::str("ab").values()), r#"["a","b"]"#);
+        assert_eq!(json(object_entries(&"ab".into())), r#"[["0","a"],["1","b"]]"#);
+        assert_eq!(json(keys(&object)), r#"["a"]"#);
+        assert_eq!(json(values(&object)), "[1]");
+        assert_eq!(json(entries(&object)), r#"[["a",1]]"#);
+        assert_eq!(json(Value::from(1).keys()), "[]");
     }
 
     #[test]

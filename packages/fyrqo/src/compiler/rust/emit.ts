@@ -20,7 +20,14 @@ export type Node = { type: string; start: number; end: number } & Record<string,
 
 /** What a name refers to. */
 export type Binding =
-  | { kind: 'value'; rust: string; mutable?: boolean; error?: string }
+  | {
+      kind: 'value'
+      rust: string
+      mutable?: boolean
+      error?: string
+      /** Holds `await ctx.request.formData()`: an object of fields in Rust, which nothing iterates. */
+      form?: boolean
+    }
   | { kind: 'signal'; rust: string }
   | { kind: 'component'; path: string }
   | { kind: 'fn'; path: string; async: boolean; params: number }
@@ -461,6 +468,10 @@ export class Emitter {
     if (a === 'request' && k === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
     if (a === 'request' && k === 'url') return `fyrqo::Value::str(${c}.url.href())`
     if (path.length === 1 && a) return `${c}.to_value().get(${rustStr(a)})`
+    // Iterable in JavaScript, with `has`, `getAll` and `size`; a read of anything but one name would be
+    // `undefined` here, and a loop over it would run zero times.
+    if (a === 'url' && k === 'searchParams')
+      this.fail(e, 'Only `ctx.url.searchParams.get(name)` is portable.')
     if (a === 'url' && k && path.length === 2)
       return `${c}.to_value().get("url").get(${rustStr(k)})`
     return undefined
@@ -675,8 +686,8 @@ export class Emitter {
       }
       if (method === 'entries' || method === 'keys' || method === 'values') {
         this.arity(e, 0, `.${method}()`)
-        if (method === 'entries') return `fyrqo::js::entries(&${this.expr(obj, scope)})`
-        return `${this.expr(obj, scope)}.${method}()`
+        // The methods, not `Object.keys(v)`: an array's indices are numbers here and strings there.
+        return `fyrqo::js::${method}(&${this.expr(obj, scope)})`
       }
       // Report a non-portable receiver (a regex, an npm value...) before the method.
       this.expr(obj, scope)
@@ -712,7 +723,8 @@ export class Emitter {
       return `fyrqo::Value::Bool(fyrqo::js::is_array(&${a(1)[0] ?? U}))`
     if (obj === 'Object' && (method === 'keys' || method === 'values'))
       return `${a(1)[0] ?? U}.${method}()`
-    if (obj === 'Object' && method === 'entries') return `fyrqo::js::entries(&${a(1)[0] ?? U})`
+    if (obj === 'Object' && method === 'entries')
+      return `fyrqo::js::object_entries(&${a(1)[0] ?? U})`
     if (obj === 'JSON' && method === 'stringify')
       return `${a(1)[0] ?? U}.to_json().map_or(fyrqo::Value::Undefined, fyrqo::Value::str)`
     if (obj === 'JSON' && method === 'parse')
@@ -997,12 +1009,62 @@ export class Emitter {
       }
       if (el.type === 'SpreadElement') {
         spread = true
-        parts.push(`fyrqo::js::Item::Many(${this.expr(el.argument, scope)})`)
+        parts.push(`fyrqo::js::Item::Many(${this.iterable(el.argument, scope)})`)
       } else parts.push(`fyrqo::js::Item::One(${this.expr(el, scope)})`)
     }
     if (!spread)
       return `fyrqo::Value::array(vec![${parts.map((p) => p.slice('fyrqo::js::Item::One('.length, -1)).join(', ')}])`
     return `fyrqo::js::spread_array(vec![${parts.join(', ')}])`
+  }
+
+  /**
+   * Stops the build on a value the Rust build knows it cannot iterate. The types are not known here, so
+   * the rest is checked when the code runs (`fyrqo::js::iterable` throws, as JavaScript does).
+   */
+  private checkIterable(node: Node, scope: Scope): void {
+    const e = unwrapTs(node)
+    if (e.type === 'ObjectExpression')
+      this.fail(
+        e,
+        'An object is not iterable: loop over `Object.keys(…)`, `Object.values(…)` or `Object.entries(…)`.',
+      )
+    const value = literal(e)
+    if (value && typeof value.value !== 'string')
+      this.fail(e, `\`${value.value}\` is not iterable.`)
+    if (e.type !== 'Identifier') return
+    const b = scope.get(e.name)
+    if (!b && e.name === 'undefined') this.fail(e, '`undefined` is not iterable.')
+    if (b?.kind === 'value' && b.form)
+      this.fail(
+        e,
+        `A form's fields are read by name in portable code: \`${e.name}.get(name)\`. Iterating a FormData is not portable.`,
+      )
+  }
+
+  /**
+   * What `for…of` and array spread read from a value: an array's items, or a string's code points. Never
+   * `items()`, which is empty for a string: the loop would run zero times.
+   */
+  private iterable(node: Node, scope: Scope): string {
+    this.checkIterable(node, scope)
+    return `fyrqo::js::iterable(&${this.expr(node, scope)})?`
+  }
+
+  /** `await ctx.request.formData()`: the Rust name of its `ctx`. */
+  private formRead(node: Node, scope: Scope): string | undefined {
+    const e = unwrapTs(node)
+    if (e.type !== 'AwaitExpression') return undefined
+    const call = unwrapTs(e.argument)
+    if (call.type !== 'CallExpression') return undefined
+    const callee = unwrapTs(call.callee)
+    if (callee.type !== 'MemberExpression' || callee.computed) return undefined
+    if (callee.property.name !== 'formData') return undefined
+    const req = unwrapTs(callee.object)
+    if (req.type !== 'MemberExpression' || req.computed || req.property.name !== 'request')
+      return undefined
+    const root = unwrapTs(req.object)
+    const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+    return b?.kind === 'ctx' ? b.rust : undefined
   }
 
   private awaitExpr(e: Node, scope: Scope): string {
@@ -1358,7 +1420,8 @@ export class Emitter {
     }
     if (pat.type === 'ArrayPattern') {
       const t = this.uid('__a')
-      let out = `let ${t} = ${value};`
+      // Destructuring iterates: a string gives its code points, and what is not iterable throws.
+      let out = `let ${t} = fyrqo::js::iterable(&${value})?;`
       ;(pat.elements as (Node | null)[]).forEach((el, i) => {
         if (!el) return
         if (el.type === 'RestElement')
@@ -1488,7 +1551,12 @@ export class Emitter {
                 return `let mut ${rust} = __next.resolve(${c}.clone()).await;`
               }
             }
-            return this.bindPattern(d.id, this.expr(init, scope), scope, s.kind !== 'const')
+            if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
+            const bound = this.bindPattern(d.id, this.expr(init, scope), scope, s.kind !== 'const')
+            const b = d.id.type === 'Identifier' ? scope.get(d.id.name) : undefined
+            if (b?.kind === 'value' && this.formRead(init, scope))
+              scope.set(d.id.name, { ...b, form: true })
+            return bound
           })
           .join('\n')
       case 'ReturnStatement': {
@@ -1527,7 +1595,7 @@ export class Emitter {
         const bind = this.bindPattern(decl, `${item}.clone()`, inner)
         const arr = this.uid('__arr')
         const body = this.unbreakable(() => this.stmtBlock(s.body, inner))
-        return `{ let ${arr} = ${this.expr(s.right, scope)}; for ${item} in ${arr}.items().iter() { ${bind} ${body} } }`
+        return `{ let ${arr} = ${this.iterable(s.right, scope)}; for ${item} in ${arr}.items().iter() { ${bind} ${body} } }`
       }
       case 'ThrowStatement':
         return this.throwStmt(unwrapTs(s.argument), scope)

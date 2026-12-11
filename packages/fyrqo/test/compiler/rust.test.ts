@@ -426,7 +426,7 @@ export default function P(props) { return <p>{props.data.n}</p> }`)
     'fyrqo::js::parse_float(&',
     'fyrqo::js::is_integer(&',
     'fyrqo::js::is_array(&',
-    'fyrqo::js::entries(&',
+    'fyrqo::js::object_entries(&',
     '.to_json()',
     'fyrqo::js::parse(&',
     'encode_uri_component(',
@@ -655,4 +655,66 @@ export default function P() { return <p /> }`)
   fails('export function loader() { return [1].map((x) => x, null) }', /takes one argument/)
   fails('export function loader() { return Math.round(1, 2) }', /Math.round\(\)` takes one/)
   fails("export function loader() { return 'a'.trim(1) }", /takes no arguments/)
+})
+
+test('for…of, array spread and array destructuring read what JavaScript iterates', () => {
+  // A string is iterated by code point and an array by item, so none of them assumes an array.
+  const code = emit(`export function loader() {
+  let chars = ''
+  for (const ch of 'A😀B') chars += ch
+  const [first, ...rest] = chars
+  return { chars, first, rest, all: [...chars, ...rest] }
+}
+export default function P() { return <p /> }`)
+  expect(code.match(/fyrqo::js::iterable\(&/g)).toHaveLength(4)
+  expect(code).toMatch(
+    /let (__arr\d+) = fyrqo::js::iterable\(&.*\)\?; for __it\d+ in \1\.items\(\)/,
+  )
+  expect(code).toMatch(/let (__a\d+) = fyrqo::js::iterable\(&.*\)\?;.*\1\.get\("0"\)/)
+  expect(code).toContain('fyrqo::js::Item::Many(fyrqo::js::iterable(&')
+})
+
+test('an array method that returns an iterator is not an object helper', () => {
+  // `xs.keys()` gives indices as numbers and `Object.keys(xs)` as strings; only arrays have the first.
+  const code = emit(`export function loader(ctx) {
+  const xs = ['a', 'b']
+  let out = ''
+  for (const i of xs.keys()) out += i
+  for (const x of xs.values()) out += x
+  for (const [i, x] of xs.entries()) out += i + x
+  return { out, keys: Object.keys(xs), values: Object.values(ctx.locals), entries: Object.entries(xs) }
+}
+export default function P() { return <p /> }`)
+  for (const call of ['keys', 'values', 'entries']) expect(code).toContain(`fyrqo::js::${call}(&`)
+  expect(code).toContain('fyrqo::js::object_entries(&')
+  expect(code.match(/\.keys\(\)/g)).toHaveLength(1)
+  expect(code.match(/\.values\(\)/g)).toHaveLength(1)
+})
+
+test('what the Rust build cannot iterate stops the build', () => {
+  const loader = (body: string): string =>
+    `export async function loader(ctx) { ${body} }\nexport default function P() { return <p /> }`
+  fails(
+    loader('for (const x of { a: 1 }) console.log(x)'),
+    /An object is not iterable.*Object\.entries/,
+  )
+  fails(loader('return [...{ a: 1 }]'), /An object is not iterable/)
+  fails(loader('const [a] = { a: 1 }; return a'), /An object is not iterable/)
+  fails(loader('for (const x of 5) console.log(x)'), /`5` is not iterable/)
+  fails(loader('return [...null]'), /`null` is not iterable/)
+  fails(loader('for (const x of new Set([1])) console.log(x)'), /`new Set\(\)` is not portable/)
+  fails(loader('for (const x of new Map()) console.log(x)'), /`new Map\(\)` is not portable/)
+  fails(loader('return Array.from("ab")'), /`Array` is not defined in portable code/)
+  fails(loader('for await (const x of [1]) console.log(x)'), /`for await` is not portable/)
+  fails(loader('for (const k in { a: 1 }) console.log(k)'), /`ForInStatement` is not portable/)
+  // URLSearchParams and FormData are iterable in JavaScript; here only `get(name)` reads them.
+  const only = /Only `ctx\.url\.searchParams\.get\(name\)` is portable/
+  fails(loader('for (const [k, v] of ctx.url.searchParams) console.log(k, v)'), only)
+  fails(loader('return [...ctx.url.searchParams]'), only)
+  fails(loader('return ctx.url.searchParams.has("q")'), only)
+  const form = 'const form = await ctx.request.formData();'
+  const fields = /A form's fields are read by name in portable code: `form\.get\(name\)`/
+  fails(loader(`${form} for (const [k, v] of form) console.log(k, v)`), fields)
+  fails(loader(`${form} return [...form]`), fields)
+  fails(loader(`${form} const [first] = form; return first`), fields)
 })
