@@ -1,6 +1,6 @@
 import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type AdapterContext, bundle, remotePattern } from '#adapters/utils'
+import { type AdapterContext, bundle, headerRoutes, remotePattern } from '#adapters/utils'
 
 export interface VercelAdapterOptions {
   /** Edge regions, e.g. `['iad1']`. Default: Vercel's default. */
@@ -65,13 +65,14 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
                 ]),
             ),
             routes: [
-              {
-                src: '^/_fyrqo/(.*)$',
-                headers: { 'cache-control': 'public, max-age=31536000, immutable' },
-                continue: true,
-              },
+              // Hashed build files: cached for good, before anything else.
+              ...headerRoutes(ctx).slice(0, 1),
               { handle: 'filesystem' },
               { src: '^/(.*)$', dest: '/render' },
+              // Files served from the CDN (public files, prerendered pages) get the app's header
+              // rules too, as the function's responses do: `security`, `headers`, `server.static`.
+              { handle: 'hit' },
+              ...headerRoutes(ctx).slice(1),
             ],
           },
           null,

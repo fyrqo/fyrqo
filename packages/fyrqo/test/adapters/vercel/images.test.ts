@@ -36,3 +36,47 @@ test("images.loader 'vercel' configures Vercel's image optimization", async () =
   await build({ loader: 'none', widths: [640], quality: 75, remote: [] })
   expect(config().images).toBeUndefined()
 })
+
+test('files served from the CDN get the header rules the function applies', async () => {
+  const outDir = join(root, 'dist')
+  const clientDir = join(outDir, 'client')
+  mkdirSync(clientDir, { recursive: true })
+  const serverEntry = join(outDir, 'server.js')
+  writeFileSync(serverEntry, 'export const handler = () => new Response("ok")\n')
+  await vercelAdapter().build({
+    root,
+    outDir,
+    clientDir,
+    serverEntry,
+    prerendered: ['/pricing'],
+    immutable: { prefix: '/assets.v2/', cacheControl: 'public, max-age=600' },
+    headers: [
+      { path: '/*', set: { 'X-Robots-Tag': 'noindex' } },
+      {
+        path: '/pricing',
+        set: { 'Content-Security-Policy': "default-src 'self'" },
+        remove: ['X-Old'],
+      },
+    ],
+    log: () => {},
+  })
+  const { routes } = JSON.parse(
+    readFileSync(join(root, '.vercel', 'output', 'config.json'), 'utf8'),
+  ) as { routes: Record<string, unknown>[] }
+  expect(routes).toEqual([
+    {
+      src: '^/assets\\.v2/.*$',
+      headers: { 'Cache-Control': 'public, max-age=600' },
+      continue: true,
+    },
+    { handle: 'filesystem' },
+    { src: '^/(.*)$', dest: '/render' },
+    { handle: 'hit' },
+    { src: '^/.*$', headers: { 'X-Robots-Tag': 'noindex' }, continue: true },
+    {
+      src: '^/pricing$',
+      headers: { 'Content-Security-Policy': "default-src 'self'" },
+      continue: true,
+    },
+  ])
+})
