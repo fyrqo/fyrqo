@@ -8,7 +8,7 @@
 ## Summary
 
 The page should update only what really changed, whatever the data came from: a fetch, the server, storage or
-another tab. Lists should keep their rows, and async state should handle the cases real apps hit. Seven parts:
+another tab. Lists should keep their rows, and async state should handle the cases real apps hit. Eight parts:
 1. equality options for signals and computeds;
 2. `reconcile()`, which keeps the old objects for equal data, applied automatically wherever data arrives from
    outside;
@@ -16,7 +16,9 @@ another tab. Lists should keep their rows, and async state should handle the cas
 4. fine-grained nested state;
 5. nested updates (one key, merges, array operations) in either a mutable or an immutable style;
 6. a full async data layer: resources and mutations;
-7. typed serialization for the server handoff and storage.
+7. typed serialization for the server handoff and storage;
+8. the store lifecycle: defaults and baselines, reset and revert, dirty tracking, undo and redo, validation,
+   expiry, and keyed instances.
 
 ## Motivation
 
@@ -193,6 +195,60 @@ const product = resource(
 - A value it can't serialize (a function, a class instance without `toJSON`) is an error in development that
   names the store and the field. It's never silently dropped.
 
+### 8. Store lifecycle: initial state, baselines, changes, history
+
+"Initial state" means two different things in apps, and both are needed:
+
+| Name | What it is | Typical use |
+| --- | --- | --- |
+| **defaults** | What `setup` returns: the values the store is created with | "Clear filters", sign-out |
+| **baseline** | The last state known to be saved: the server's snapshot or the saved copy when the store starts, then whatever `$commit()` marks | "Discard changes", "unsaved changes" warnings, a form's dirty state |
+
+```ts
+const settings = useStore(settingsStore)
+
+settings.$reset()                    // back to defaults (today's behaviour, unchanged)
+settings.$reset(['filters'])         // only these fields
+settings.$revert()                   // back to the baseline
+settings.$revert(['email'])          // one field
+settings.$dirty                      // signal: anything differs from the baseline (deep, via reconcile)
+settings.$changes()                  // { email: { from, to }, 'address.city': { from, to } }: what and where
+settings.$isDirty('email')
+await api.save(settings.$snapshot())
+settings.$commit()                   // the current state becomes the baseline
+```
+
+- **Defaults** are remembered as created, so `$reset` is exact even after merges, migrations or loads.
+- **The baseline** is set once the store has its starting data (server snapshot or saved copy, after `source`
+  decides), and by `$commit()`. Reconciled, equal data never makes a store dirty.
+- **Unsaved-changes guard**, opt-in: `guard: 'dirty'` asks before leaving the page while `$dirty` is true. It
+  covers both a client navigation (the router's cancelable `fyrqo:navigate-start`) and closing or reloading the
+  tab (`beforeunload`).
+- **History:**
+  - `history: { limit: 50, fields?, groupMs: 300 }` gives `$undo()`, `$redo()`, `$canUndo` and `$canRedo`. Rapid
+    changes within `groupMs` are one step (typing), and `$batch(fn)` makes anything one step.
+  - History is in memory and never persisted.
+  - `$commit()` keeps it; `$reset()` and `$revert()` are undoable steps themselves.
+- **Subscribe outside components:** `$subscribe((state, changes) => …, { fields? })` returns an unsubscribe. It's
+  for analytics, logging and syncing to non-reactive code.
+- **Selectors:** `select(store, (s) => s.items.length, { equals })` is a computed that updates only when its
+  result changes.
+- **Instances:** stores are global by default (one per page; one per request on the server, as today).
+  `useStore(def, { key: 'editor-2' })` gives an independent instance per key, for two editors or a list of
+  widgets. `$dispose()` ends one: it stops its effects, persistence and cross-tab sync, and frees it.
+- **Validation:** `schema` (any Standard Schema validator: Zod, Valibot, ArkType…) checks data arriving from
+  outside: the server snapshot, storage and other tabs. Invalid saved data is dropped (and reported in
+  development) instead of breaking the page. That covers a corrupted `localStorage` and old data a migration
+  missed.
+- **Expiry:** `persist.maxAge` (ms) drops saved data older than that, for drafts and caches. The age is measured
+  from the write time, which is stored in the envelope.
+- **Cross-tab conflicts** use the same rule as the first render: `source` (`'storage'`, `'server'`, or the merge
+  function) also decides what happens when another tab writes.
+- **Devtools:** in development, stores register on `globalThis.__FYRQO_STORES__` with their snapshot, changes and
+  history, for a devtools panel later. Nothing is registered in production builds.
+- **Not planned:** encrypting saved data in the browser. The key would have to be in the page too, so it would only
+  give a false sense of security. Secrets belong on the server.
+
 ## Edge cases covered (each gets a test)
 
 - **Races and lifetimes:** a response for an old source value arriving after the new one (dropped, and its
@@ -209,6 +265,15 @@ const product = resource(
   - storage quota exceeded (the write is dropped, with a warning, and the app keeps working);
   - saved data in an old format (`migrate`);
   - a server snapshot and saved data that are both missing.
+- **Lifecycle:**
+  - `$revert` before the baseline is set (it reverts to the defaults);
+  - `$commit` during an async load (the load still decides the baseline only if nothing was committed);
+  - undo across a `$reset`;
+  - history with `reactive` fields and drafts;
+  - a keyed instance disposed while a resource writes to it (the write is dropped);
+  - the guard with a client navigation and with a reload;
+  - `schema` rejecting the server snapshot (the defaults are kept, and development shows the error);
+  - `maxAge` with a clock change (a write time in the future counts as expired).
 - **Graph and SSR:**
   - a cycle between computeds (a clear error naming them, not a stack overflow);
   - nothing tracked or fetched during SSR;
@@ -247,6 +312,8 @@ Each part ships separately, with tests, docs and size measured:
    `status`) and `mutation`.
 3. `reactive`, then `linked`; `signal.update` with drafts, `setIn`, `merge`, `upsert`, `remove` and `move`.
 4. The serializer (TS and Rust, spec, parity tests).
+5. Store lifecycle: `$revert`, `$commit`, `$dirty`, `$changes`, `guard`, history, `$subscribe`, `select`,
+   keyed instances, `$dispose`, `schema`, `maxAge`, and the development registry.
 
 ## Unresolved questions
 
