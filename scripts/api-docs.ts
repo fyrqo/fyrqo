@@ -76,7 +76,10 @@ function entryFile(specifier: string): string {
       const [before, after] = pattern.split('*')
       if (before === undefined || after === undefined || !key.startsWith(before)) continue
       if (!key.endsWith(after) || key.length < pattern.length) continue
-      types = typesOf(target)?.replace('*', key.slice(before.length, key.length - after.length))
+      // The target has the same `*`: the part of the key it stands for goes in its place.
+      types = typesOf(target)
+        ?.split('*')
+        .join(key.slice(before.length, key.length - after.length))
       if (types) break
     }
   }
