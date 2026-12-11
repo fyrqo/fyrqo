@@ -440,7 +440,8 @@ export function sqliteKv(path = ':memory:'): KvStore {
       )
       if (!row) return null
       if (expired(row.expires)) {
-        await kv.delete(key)
+        // Only the row that was read: a refresh written since then keeps its new value.
+        await db.run('DELETE FROM fyrqo_kv WHERE key = ? AND expires = ?', [key, row.expires])
         return null
       }
       return JSON.parse(row.value)
