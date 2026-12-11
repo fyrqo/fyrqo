@@ -49,3 +49,5 @@ The static adapter also writes a `_headers` file (Cloudflare Pages, Netlify) tha
 ## Cached pages (ISR)
 
 `export const revalidate = 60` keeps a rendered copy on the server and refreshes it in the background, with an `x-fyrqo-cache: HIT | STALE | MISS` header. `isr.serveStale: false` renders a fresh copy for the request instead of serving the expired one. See [Rendering modes](/docs/rendering#isr-incremental-regeneration).
+
+The copy is shared, so it is rendered without the visitor: the stored render sees the URL (host, path, query string), the route's params, the typed query and the locale, and neither cookies, other request headers nor the `ctx.locals` the hooks filled. A response that is not `200`, sets a cookie or is `private` or `no-store` is not stored. Hooks take a single request out of the cache by calling `ctx.setHeader('cache-control', 'private')` (or `no-store`), or by setting a cookie, before `resolve(ctx)`: the decision is made before the cache is read. See [what a cached page is made from](/docs/rendering#isr-incremental-regeneration).

@@ -427,6 +427,8 @@ fn isr_caches_with_hit_and_miss() {
     let (s2, h2, b2) = send(&a, req("GET", "/news", &[HTML], ""));
     assert_eq!((s1, s2), (200, 200));
     assert_eq!(h1["x-fyrqo-cache"], "MISS");
+    // The copy was made after the request arrived: its age is 0, not negative.
+    assert_eq!(h1["age"], "0");
     assert_eq!(h2["x-fyrqo-cache"], "HIT");
     assert_eq!(h2["cache-control"], "public, max-age=0, s-maxage=60, stale-while-revalidate=86400");
     assert_eq!(b1, b2);
@@ -854,6 +856,79 @@ fn isr_never_shares_a_page_marked_private_or_no_store() {
     let (_, h, _) = send(&a, req("GET", "/fixed", &[HTML], ""));
     assert!(h.get("x-fyrqo-cache").is_none());
     assert_eq!(h["cache-control"], "no-store");
+}
+
+/// `/account` under `revalidate`: it shows who the hooks say is asking and the cookie the render saw. The hooks
+/// read `user=<name>` from the cookie into `locals`, and mark that request's answer with `opt_out` (a header set
+/// before `next.resolve`).
+fn session_app(opt_out: Option<(&'static str, &'static str)>) -> (App, Arc<std::sync::atomic::AtomicU32>) {
+    let mut r = Route::new("/account");
+    let mut p = page(|props| format!("<p>{}</p>", props.get("data").to_js_string()));
+    p.revalidate = Some(60.0);
+    r.page = Some(p);
+    let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let c = counter.clone();
+    let a = App::builder()
+        .route(r)
+        .loader("/account", move |ctx| {
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let user = ctx.local("user");
+            let who = if user.is_nullish() { "nobody".to_string() } else { user.to_js_string() };
+            let cookie = ctx.header("cookie").unwrap_or("none").to_string();
+            async move { Ok(format!("{who} cookie:{cookie}")) }
+        })
+        .hooks(Arc::new(move |ctx, next| {
+            Box::pin(async move {
+                if let Some(user) = ctx.cookie("user") {
+                    ctx.set_local("user", Value::from(user));
+                    if let Some((name, value)) = opt_out {
+                        ctx.set_header(name, value);
+                    }
+                }
+                Ok(next.resolve(ctx).await)
+            })
+        }))
+        .build()
+        .unwrap();
+    (a, counter)
+}
+
+#[test]
+fn isr_stores_a_render_without_the_visitors_cookie_or_locals() {
+    let (a, _) = session_app(None);
+    // Ada misses the cache: the copy made for everyone must not be her page.
+    let (_, h, body) = send(&a, req("GET", "/account", &[HTML, ("cookie", "user=ada")], ""));
+    assert_eq!(h["x-fyrqo-cache"], "MISS");
+    assert!(body.contains("<p>nobody cookie:none</p>"), "{body}");
+    let (_, h, body) = send(&a, req("GET", "/account", &[HTML, ("cookie", "user=bea")], ""));
+    assert_eq!(h["x-fyrqo-cache"], "HIT");
+    assert!(body.contains("<p>nobody cookie:none</p>"), "{body}");
+}
+
+#[test]
+fn isr_hooks_take_a_request_out_of_the_shared_cache_before_the_lookup() {
+    for (name, value) in [("cache-control", "private, no-store"), ("set-cookie", "user=ada; Max-Age=60")] {
+        let (a, counter) = session_app(Some((name, value)));
+        let ada = || send(&a, req("GET", "/account", &[HTML, ("cookie", "user=ada")], ""));
+        let anyone = || send(&a, req("GET", "/account", &[HTML], ""));
+        // No copy yet: a request the hooks took out does not make one.
+        let (_, h, body) = ada();
+        assert!(h.get("x-fyrqo-cache").is_none(), "{name}: {h:?}");
+        assert!(body.contains("<p>ada cookie:user=ada</p>"), "{name}: {body}");
+        let (_, h, body) = anyone();
+        assert_eq!(h["x-fyrqo-cache"], "MISS", "{name}");
+        assert!(body.contains("<p>nobody cookie:none</p>"), "{name}: {body}");
+        // A copy exists: the request the hooks took out is not answered from it, and keeps the hooks' header.
+        let (_, h, body) = ada();
+        assert!(h.get("x-fyrqo-cache").is_none(), "{name}: {h:?}");
+        assert!(body.contains("<p>ada cookie:user=ada</p>"), "{name}: {body}");
+        assert_eq!(h[name], value);
+        // And it left the shared copy as it was.
+        let (_, h, body) = anyone();
+        assert_eq!(h["x-fyrqo-cache"], "HIT", "{name}");
+        assert!(body.contains("<p>nobody cookie:none</p>"), "{name}: {body}");
+        assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 3, "{name}");
+    }
 }
 
 #[test]
