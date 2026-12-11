@@ -67,6 +67,38 @@ test('the worker embeds the same rules, falls back to the network, and survives 
   )
 })
 
+test('install skips a precache page marked no-store, as the network path does', async () => {
+  const sw = serviceWorker({
+    cache: 'fyrqo-1',
+    precache: ['/', '/about'],
+    assetsPrefix: '/_fyrqo/',
+  })
+  const stored: string[] = []
+  const listeners = new Map<string, (e: unknown) => void>()
+  const self = {
+    location: { origin: 'https://app.test' },
+    addEventListener: (type: string, f: (e: unknown) => void) => listeners.set(type, f),
+    skipWaiting: () => Promise.resolve(),
+  }
+  const caches = {
+    open: async () => ({
+      put: async (request: string) => void stored.push(request),
+    }),
+  }
+  // Same-origin responses, as a worker's fetch() gives them.
+  const page = (cacheControl: string) => {
+    const r = new Response('<p>page</p>', { headers: { 'cache-control': cacheControl } })
+    Object.defineProperty(r, 'type', { value: 'basic' })
+    return r
+  }
+  const fetch = async (path: string) => page(path === '/' ? 'private, no-store' : 'no-cache')
+  new Function('self', 'caches', 'fetch', sw)(self, caches, fetch)
+  let installed: Promise<unknown> = Promise.resolve()
+  listeners.get('install')?.({ waitUntil: (p: Promise<unknown>) => (installed = p) })
+  await installed
+  expect(stored).toEqual(['/about'])
+})
+
 test('a registration that fails (the page left before it settled) is not an uncaught error', async () => {
   const tag = registerScript('/sw.js', '/')
   expect(tag.startsWith('<script>') && tag.endsWith('</script>')).toBe(true)
