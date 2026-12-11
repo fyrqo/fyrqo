@@ -174,9 +174,68 @@ every topology, and are shown in the document (`RateLimit` headers, `Idempotency
 **Realtime:** channels are typed the same way across services and repositories. Their contract goes in an AsyncAPI
 document (on the roadmap), and `clients` accepts AsyncAPI documents for typed `connect()`.
 
-### 5. Both runtimes
+### 5. Before and after hooks, global or per route
 
-Everything above that runs at request time is in the spec and works on both runtimes, with parity tests: base
+Today there is one `handle` in `src/hooks.ts`:
+- it runs before routing, so it has no route params;
+- `locals` is untyped (`locals.user as User`);
+- nothing per route;
+- no supported way to run work after the response is sent.
+
+`handle` stays, and hooks are added around it:
+
+```ts
+// src/hooks.ts: global, for every request
+export const before = [requestId, session]   // run in order
+export const after = [securityHeaders, background(audit)]
+
+// src/routes/admin/+layout.tsx: everything under /admin
+export const before = [requireRole('admin')]
+
+// src/routes/orders/+server.ts: one route, or one method
+export const before = [rateLimit({ limit: 10, window: '1m' })]
+export const POST = route(
+  { body: Order, before: [checkStock], after: [background(sendConfirmation)] },
+  async (ctx, { body }) => json(await createOrder(ctx.locals.user, body), { status: 201 }),
+)
+```
+
+- **Order:**
+  1. global `before`;
+  2. layout `before`, from the outermost layout in;
+  3. the route's `before`;
+  4. schema validation;
+  5. the method's `before`;
+  6. the handler;
+  7. then the `after` hooks in the opposite order.
+
+  Routing runs first, so every hook has `ctx.route.id` and typed `ctx.params`. A method's `before` also gets the
+  validated, typed input.
+- **What a `before` can do:**
+  - continue (return nothing);
+  - answer itself (return a `Response`);
+  - stop with `throw error(…)` or `throw redirect(…)`;
+  - add to `locals` by returning `{ locals: { user } }`.
+
+  Those additions are typed for everything after it, so `ctx.locals.user` needs no cast.
+- **What an `after` can do:** it gets `{ ctx, response }`. Awaited by default, it can read or replace the response
+  (headers, logging the status).
+- **Fire and forget:** `background(fn)` runs after the response has been sent and never delays it, and
+  `ctx.defer(promise)` does the same from inside a handler. They are the user's choice per hook. They use the
+  host's `waitUntil` on Workers, Vercel and Netlify. On Bun, Node, Deno and Rust they're tracked tasks:
+  - bounded (RFC 0017);
+  - finished before a graceful shutdown completes;
+  - failures go to `handleError` (RFC 0018).
+- **Reusable:** a hook is a plain function, `(ctx) => …`. `sequence(a, b)` combines hooks, and a package can
+  export ready-made ones. The guards, rate limits and idempotency of RFC 0018 are hooks like these.
+- **Where they apply:** hooks run for pages (around loaders and actions), endpoints and channel connections, and
+  `mode: 'api'` uses the same files. Prerendered pages run them at build time only, as `handle` does today.
+- **Both runtimes:** hooks written in portable TS compile to Rust like handlers. In a Rust crate they're
+  `#[fyrqo::before]` and `#[fyrqo::after]`.
+
+### 6. Both runtimes
+
+Everything above that runs at request time, hooks included, is in the spec and works on both runtimes, with parity tests: base
 prefix, versions, deprecation headers, uploads, ranges, pagination, webhook verification and response validation.
 Build-time parts are written once in TypeScript: services, type generation, the diff and the contract package.
 
@@ -202,14 +261,15 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
 ## Implementation plan
 
 1. The i18n fix (unlocalized paths from the build), and `api.base`.
-2. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
-3. `clients` from OpenAPI documents, and `fyrqo api diff`.
-4. `services`: config, build, dev, the isolation check and generated service types.
-5. Uploads, ranges, pagination and typed streams.
-6. Security schemes, versions and deprecation headers.
-7. Webhooks.
-8. `testClient`.
-9. The contract package (`--contract`).
+2. Before and after hooks (global, layout, route, method), typed `locals`, `background` and `ctx.defer`.
+3. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
+4. `clients` from OpenAPI documents, and `fyrqo api diff`.
+5. `services`: config, build, dev, the isolation check and generated service types.
+6. Uploads, ranges, pagination and typed streams.
+7. Security schemes, versions and deprecation headers.
+8. Webhooks.
+9. `testClient`.
+10. The contract package (`--contract`).
 
 Each step covers both runtimes where it applies, with docs and examples in a new "APIs and services" section. That
 section includes one example repository per topology, each tested in CI.
