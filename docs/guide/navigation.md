@@ -58,6 +58,10 @@ export default defineConfig({
 
 If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code), the router falls back to a normal page load. It never leaves the user stuck.
 
+**Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place. A loader that sets its own policy header with `ctx.setHeader` needs `data-reload` on the links to that page.
+
+**Prefetched pages are short-lived.** A page prefetched on hover is reused for `prefetchTtl` (30 s by default), and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
+
 ### Opting out
 
 | | |

@@ -313,6 +313,29 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('B again')
   })
 
+  test('a form post drops prefetched pages: they may belong to the session before it', async () => {
+    pages['/c'] = { html: doc_('Page C', '<h1>C as before</h1>') }
+    pages['/login'] = { html: doc_('Signed in', '<h1>Hi</h1><a href="/c">C</a>'), url: '/home' }
+    const outlet = document.querySelector('fyrqo-outlet') as HTMLElement
+    outlet.insertAdjacentHTML(
+      'beforeend',
+      '<a id="to-c" href="/c">C</a><form id="login" method="post" action="/login"><input name="u" value="ada"><button>In</button></form>',
+    )
+    const fetchesOfC = () => requests.filter((r) => r.path === '/c').length
+    document.getElementById('to-c')?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    await Bun.sleep(90)
+    expect(fetchesOfC()).toBe(1)
+    let done = ended()
+    submit(document.getElementById('login') as HTMLFormElement)
+    await done
+    pages['/c'] = { html: doc_('Page C', '<h1>C signed in</h1>') }
+    done = ended()
+    ;(document.querySelector('a[href="/c"]') as HTMLAnchorElement).click()
+    await done
+    expect(fetchesOfC()).toBe(2)
+    expect(document.querySelector('h1')?.textContent).toBe('C signed in')
+  })
+
   test('popovers get a history entry while open', () => {
     const menu = document.createElement('nav')
     menu.setAttribute('popover', '')

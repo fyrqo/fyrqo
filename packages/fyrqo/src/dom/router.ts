@@ -430,7 +430,7 @@ window.addEventListener('submit', (e) => {
   if (action.origin !== location.origin) return
   const enctype = submitter?.getAttribute('formenctype') ?? form.enctype
   // text/plain: left to the browser, whose encoding a fetch can't reproduce.
-  if (method !== 'get' && enctype === 'text/plain') return
+  if (enctype === 'text/plain') return
   const data = new FormData(form, submitter)
   e.preventDefault()
   if (method === 'get') {
@@ -442,6 +442,8 @@ window.addEventListener('submit', (e) => {
     enctype === 'multipart/form-data'
       ? data
       : new URLSearchParams(data as unknown as Record<string, string>)
+  // A post can change the session (signing in or out): pages fetched before it may be stale.
+  prefetched.clear()
   void go(action.href, { type: 'form', form: { method: method.toUpperCase(), body } })
 })
 

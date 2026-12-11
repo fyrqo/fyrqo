@@ -17,6 +17,27 @@ pub fn path_matches(pattern: &str, path: &str) -> bool {
     }
 }
 
+/// Which path-specific rules (not `/*`) setting or removing a document policy (`Content-Security-Policy`,
+/// `Permissions-Policy`, `Referrer-Policy`...) apply to `path`: their indices, `,`-joined, as in TS. Pages with
+/// different keys are under different policies, so the client router loads them as documents.
+pub fn policy_key(rules: &[HeaderRule], path: &str) -> String {
+    let policy = |name: &str| {
+        let n = name.to_ascii_lowercase();
+        n.ends_with("policy") || n.ends_with("policy-report-only")
+    };
+    rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            r.path != "/*"
+                && path_matches(&r.path, path)
+                && (r.set.keys().any(|k| policy(k)) || r.remove.iter().any(|k| policy(k)))
+        })
+        .map(|(i, _)| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// The rules without a build to resolve them: the default security headers for every path.
 pub fn default_rules() -> Vec<HeaderRule> {
     let mut set = indexmap::IndexMap::new();
