@@ -22,6 +22,7 @@ import {
 import type { HeaderRule } from '#config/headers'
 import { missingPackages } from '#config/packages'
 import { apiDts, openapiDocument, operationSchemas } from '#openapi'
+import { patternsError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
 import { type BoundaryFile, importPath, scanRoutes } from '#router/scan'
@@ -274,18 +275,27 @@ async function apiArtifacts(
 ): Promise<{ builtins: Builtin[] }> {
   const { api } = config
   const rust = config.backend.runtime === 'rust'
-  if (!api.document && !rust) return { builtins: [] }
+  // A portable app's schemas must validate the same on the Rust runtime (`pattern` syntax).
+  const portable = rust || config.portable
+  if (!api.document && !portable) return { builtins: [] }
   const { routes, channels } = (await import(`${join(serverDir, 'app.js')}?api=${Date.now()}`)) as {
     routes: RouteDef[]
     channels?: Record<string, { contract?: Contract }>
   }
-  if (rust)
-    writeFileSync(join(serverDir, 'operations.json'), JSON.stringify(operationSchemas(routes)))
-  if (rust && channels) {
-    const schemas: Record<string, ContractSchemas> = {}
-    for (const [name, mod] of Object.entries(channels))
-      if (mod.contract) schemas[name] = contractSchemas(mod.contract)
-    writeFileSync(join(serverDir, 'channels.json'), JSON.stringify(schemas))
+  if (portable) {
+    const operations = operationSchemas(routes)
+    const contracts: Record<string, ContractSchemas> = {}
+    for (const [name, mod] of Object.entries(channels ?? {}))
+      if (mod.contract) contracts[name] = contractSchemas(mod.contract)
+    const problem = patternsError({
+      ...operations,
+      ...Object.fromEntries(Object.entries(contracts).map(([n, c]) => [`channel ${n}`, c])),
+    })
+    if (problem) throw new Error(problem)
+    if (rust) {
+      writeFileSync(join(serverDir, 'operations.json'), JSON.stringify(operations))
+      if (channels) writeFileSync(join(serverDir, 'channels.json'), JSON.stringify(contracts))
+    }
   }
   if (!api.document) return { builtins: [] }
   const doc = openapiDocument(routes, api.document)
