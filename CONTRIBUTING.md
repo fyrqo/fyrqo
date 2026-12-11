@@ -92,7 +92,7 @@ Two npm packages are published, `fyrqo` and `create-fyrqo`, each versioned on it
 
 ### Every release after that
 
-Changesets opens a "chore: version packages" PR on `main`. Merging it runs `bun run release` in `.github/workflows/release.yml`, then the `crates` job publishes the crates at the same version, with no token stored anywhere. Both skip versions already published, so rerunning a failed run is safe.
+Changesets opens a "chore: version packages" PR on `main`. Merging it runs `bun run release` in `.github/workflows/release.yml` once CI has passed on that commit (the workflow runs after CI, never in parallel with it), then the `crates` job publishes the crates at the same version, with no token stored anywhere. Both skip versions already published, and the `crates` job runs after every release run, publishing any crate still missing once `fyrqo` at its version is on npm: rerunning a failed run, or the next push to `main`, finishes a release that stopped half way.
 
 ### The packages that moved into `fyrqo` (once)
 
