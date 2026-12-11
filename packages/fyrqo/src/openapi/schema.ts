@@ -24,6 +24,10 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
 /** Turns a schema into JSON Schema: inline, or hoisting named schemas through `ref`. */
 export type Emit = (schema: Schema<unknown>) => JsonSchema
 
+/**
+ * A value's shape: it validates (`parse`, `safeParse`), gives the type (`Infer`), and becomes JSON Schema for the
+ * OpenAPI document. Made with `s.string()`, `s.object({ … })` and the others; it is a Standard Schema as well.
+ */
 export abstract class Schema<T> implements StandardSchemaV1<T> {
   /** Phantom: the TS type this schema accepts. */
   declare readonly _type: T
@@ -109,6 +113,7 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
   }
 }
 
+/** What `parse` throws: every issue found, each with the path of the value it is about. */
 export class SchemaError extends Error {
   constructor(readonly issues: Issue[]) {
     super(issues.map((i) => `${i.path || '/'}: ${i.message}`).join('; '))
@@ -281,6 +286,7 @@ export type ObjectOutput<S extends Shape> = Simplify<
   }
 >
 
+/** The schema `s.object()` returns: an object with a schema for each key. */
 export class ObjectSchema<S extends Shape> extends Schema<ObjectType<S>> {
   private extra: boolean | Schema<unknown> = true
   constructor(readonly shape: S) {
@@ -337,6 +343,10 @@ class RawSchema<T> extends Schema<T> {
   }
 }
 
+/**
+ * The schema builders: `s.string()`, `s.number()`, `s.object({ … })`, `s.array(…)` and the rest.
+ *   const Post = s.object({ title: s.string().min(1), tags: s.array(s.string()).optional() })
+ */
 export const s = {
   string: (): StringSchema => new StringSchema(),
   number: (): NumberSchema => new NumberSchema(),

@@ -43,6 +43,7 @@ interface Context {
 /** What the window loads before the Rust runtime takes over (it opens `fyrqo://localhost/`). */
 const PLACEHOLDER = '<!doctype html><meta charset="utf-8"><title>Loading…</title>\n'
 
+/** The Tauri target: the app's pages and its Rust runtime in a desktop or mobile window. Used as `adapter` in the config. */
 export function tauri(options: TauriOptions = {}): {
   name: string
   serverTarget: 'node'

@@ -43,6 +43,7 @@ export function remoteRegex(pattern: string): string {
 /** Files `rust:` imports load next to the server bundle (see `fyrqo/src/crates.ts`). */
 const RUST_FILES = ['fyrqo-addon.wasm', 'fyrqo-addon.node']
 
+/** Bundles an adapter's entry (`code`, where `__SERVER_ENTRY__` is the server bundle) into `outdir` for a platform. */
 export async function bundle(
   ctx: AdapterContext,
   code: string,

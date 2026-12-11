@@ -59,6 +59,10 @@ g[KEY] ??= {
   stepping: 0,
   held: [],
 }
+/**
+ * The navigation state the client router writes and this module's functions read.
+ * @internal
+ */
 export const shared: Shared = g[KEY]
 
 /** Reactive navigation state. Read it in an island and the island updates as navigation runs. */

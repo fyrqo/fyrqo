@@ -15,6 +15,7 @@ import type { JsonSchema, Schema } from './schema.ts'
 const isSchema = (v: unknown): v is Schema<unknown> =>
   typeof (v as { toJsonSchema?: unknown } | null)?.toJsonSchema === 'function'
 
+/** The OpenAPI version of the document `fyrqo/openapi` writes. */
 export const OPENAPI_VERSION = '3.2.1'
 
 export interface SecurityScheme {

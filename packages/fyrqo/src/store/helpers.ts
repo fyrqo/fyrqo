@@ -48,18 +48,25 @@ export function searchParam(name: string, initial = ''): Signal<string> {
   return s
 }
 
+/** What `resource` returns. */
 export interface Resource<T> {
+  /** The last value fetched: `initial` (or `undefined`) until the first one arrives. */
   readonly data: ReadonlySignal<T | undefined>
+  /** What the last fetch threw; `undefined` while one runs and after one that worked. */
   readonly error: ReadonlySignal<unknown>
+  /** Whether a fetch is running. */
   readonly loading: ReadonlySignal<boolean>
   /** Fetches again; resolves when done. */
   refetch(): Promise<void>
 }
 
+/** Options of `resource`. */
 export interface ResourceOptions<T> {
+  /** The value of `data` before the first fetch ends, and during server rendering. */
   initial?: T
   /** Cache the last result under this key so revisits render instantly (stale-while-revalidate). */
   cacheKey?: string
+  /** Where the cached result is kept. Used with `cacheKey`. Default `'session'`. */
   storage?: StorageKind | StorageDriver
 }
 

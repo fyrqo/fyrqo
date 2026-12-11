@@ -36,6 +36,7 @@ Never edit these by hand; change the source and run `bun run gen` (CI runs `bun 
 | `packages/fyrqo/src/spec/types.ts`, `packages/fyrqo/spec/schema.json`, `crates/*/src/spec.rs` | `packages/fyrqo/spec/defs` (every JSON shape both runtimes share) |
 | `crates/fyrqo/src/defaults.rs` | `packages/fyrqo/src/config/defaults.ts` |
 | the options table in `docs/guide/config.md` | the config schema, `packages/fyrqo/src/cli/schema.ts` |
+| the API reference in `docs/guide` (between `<!-- api:start … -->` and `<!-- api:end -->`; all of `docs/guide/api.md`) | the JSDoc and signatures of the package's exports, read from its declarations by `scripts/gen-api-docs.ts` |
 
 ## Before you open a PR
 
