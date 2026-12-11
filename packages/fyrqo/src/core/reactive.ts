@@ -202,18 +202,26 @@ export function handleError(owner: Owner | null, e: unknown): void {
 }
 
 function flush(): void {
-  while (queue.length > 0) {
-    const pending = queue
-    queue = []
-    for (const c of pending) {
-      if (c.disposed) continue
+  // An error no boundary takes is thrown once every queued effect has run: one failing effect
+  // must not leave the others stale. (`flush` itself marks "none yet".)
+  // Effects queued while it runs are appended, and this loop reaches them too.
+  let error: unknown = flush
+  for (const c of queue) {
+    if (c.disposed) continue
+    try {
+      c.update()
+    } catch (e) {
+      // Clean again, so the next change to what it read runs it again.
+      c.state = CLEAN
       try {
-        c.update()
-      } catch (e) {
         handleError(c, e)
+      } catch (x) {
+        if (error === flush) error = x
       }
     }
   }
+  queue = []
+  if (error !== flush) throw error
 }
 
 /** Creates a writable signal. */
