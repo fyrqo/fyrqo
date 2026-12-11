@@ -60,7 +60,64 @@ Gaps:
 - App mode serves pages and endpoints on one domain. API mode serves only endpoints, from the same build. Both
   already exist.
 
-### 2. Several isolated APIs in one repository
+### 2. One contract, defined once, imported everywhere
+
+Types for every part of a request and response come from one place, which can be used two ways.
+
+**Route first:** the schemas sit in the route, as today, and types are read from it by route id. These are new
+helpers in `fyrqo/client`, taking a route id or an OpenAPI path:
+
+```ts
+import type { Body, ErrorOf, Params, Query, RequestOf, ResponseOf } from 'fyrqo/client'
+
+type P = Params<'/api/users/[id]'>                 // { id: string }
+type Q = Query<'/api/users/[id]', 'GET'>           // { limit?: number }
+type B = Body<'/api/users', 'POST'>                // the validated body
+type R = ResponseOf<'/api/users/[id]', 'GET'>      // the 200 body (or ResponseOf<…, 201>)
+type E = ErrorOf<'/api/users/[id]', 'GET'>         // { status: 404; problem: NotFound } | …
+type All = RequestOf<'/api/users/[id]', 'GET'>     // { params; query; body; headers }
+```
+
+**Contract first:** a contract module is the single source, and the server implements it:
+
+```ts
+// src/contracts/users.ts (any folder; it holds only schemas, so it's safe to import anywhere)
+import { contract, Problem, s, type Infer } from 'fyrqo/openapi'
+
+export const User = s.object({ id: s.string().uuid(), name: s.string() }).named('User')
+export type User = Infer<typeof User>
+
+export const getUser = contract({
+  method: 'GET',
+  path: '/api/users/[id]',
+  params: s.object({ id: s.string().uuid() }),
+  query: s.object({ limit: s.integer().min(1).max(50).default(10) }),
+  responses: { 200: User, 404: Problem },
+})
+
+// src/routes/api/users/[id]/+server.ts
+export const GET = implement(getUser, async (ctx, { params, query }) => json(await findUser(params.id)))
+// a response that doesn't match User is a type error. A contract path that differs from the file's route is a
+// build error.
+
+// an island, a test, another service
+import type { getUser } from '~/contracts/users'
+const user = await api.call(getUser, { params: { id } }) // typed; `import type` adds 0 bytes
+type Res = ResponseOf<typeof getUser>
+```
+
+- **The same helpers** take a contract, a route id or an OpenAPI path, and a service's types (`ResponseOf<Billing,
+  '/invoices/[id]', 'GET'>`).
+- **The schemas can come from any source** (RFC 0021): a contract can use Zod, TypeBox or ORM-generated schemas.
+- **Contracts are what gets shared** between services in one repository, and published in the contract package
+  (`--contract`) for other repositories.
+- **Rust:** contracts compile to Rust types and validators through the spec, as route schemas do. Rust-first types
+  keep using `#[derive(fyrqo::Data)]`.
+- **Safe to import:** a contract module that imports server-only code fails the build (RFC 0015). Importing one
+  into an island for its types costs nothing. Importing it to validate in the browser ships only the compiled
+  validator.
+
+### 3. Several isolated APIs in one repository
 
 ```ts
 // fyrqo.config.ts
@@ -99,7 +156,7 @@ export default defineConfig({
   module holds no code.
 - **Without `services`:** a single app keeps working as it does today. `services` is opt-in.
 
-### 3. Separate repositories and other languages
+### 4. Separate repositories and other languages
 
 The OpenAPI document is the contract.
 - **Publishing the contract:** `fyrqo build` writes it (`/openapi.json`, as today). `fyrqo build --contract` also
@@ -126,7 +183,7 @@ The OpenAPI document is the contract.
   `route({ deprecated: true, sunset: '2027-06-30' })` sends the `Deprecation` and `Sunset` headers, marks the
   document, and makes the typed client warn in development.
 
-### 4. A complete API, in every topology
+### 5. A complete API, in every topology
 
 **Contract:**
 - `route({ security: ['bearer'] })` with `api.security: { bearer: { type: 'http', scheme: 'bearer' } }`: in the
@@ -174,7 +231,7 @@ every topology, and are shown in the document (`RateLimit` headers, `Idempotency
 **Realtime:** channels are typed the same way across services and repositories. Their contract goes in an AsyncAPI
 document (on the roadmap), and `clients` accepts AsyncAPI documents for typed `connect()`.
 
-### 5. Before and after hooks, global or per route
+### 6. Before and after hooks, global or per route
 
 Today there is one `handle` in `src/hooks.ts`:
 - it runs before routing, so it has no route params;
@@ -233,7 +290,7 @@ export const POST = route(
 - **Both runtimes:** hooks written in portable TS compile to Rust like handlers. In a Rust crate they're
   `#[fyrqo::before]` and `#[fyrqo::after]`.
 
-### 6. Route rules: cache, rate limits, headers and limits, global or per route
+### 7. Route rules: cache, rate limits, headers and limits, global or per route
 
 Today:
 - headers are set by path in the config (`headers`) or per request (`setHeader`);
@@ -291,7 +348,7 @@ export const POST = route({ body: Order, rules: { rateLimit: { limit: 10, window
   as `headers` does today. Rules that need a server (rate limits, the server cache) are a build error on the
   static adapter, naming the rule.
 
-### 7. Both runtimes
+### 8. Both runtimes
 
 Everything above that runs at request time, hooks and rules included, is in the spec and works on both runtimes, with parity tests: base
 prefix, versions, deprecation headers, uploads, ranges, pagination, webhook verification and response validation.
@@ -319,17 +376,19 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
 ## Implementation plan
 
 1. The i18n fix (unlocalized paths from the build), and `api.base`.
-2. Before and after hooks (global, layout, route, method), typed `locals`, `background` and `ctx.defer`.
-3. Route rules: the model and precedence, typed `cache`, the server response cache with stores, tags and
+2. The type helpers (`Params`, `Query`, `Body`, `ResponseOf`, `ErrorOf`, `RequestOf`), then `contract`,
+   `implement` and `api.call`.
+3. Before and after hooks (global, layout, route, method), typed `locals`, `background` and `ctx.defer`.
+4. Route rules: the model and precedence, typed `cache`, the server response cache with stores, tags and
    `invalidateTag`, rate limits, `fyrqo routes`.
-4. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
-5. `clients` from OpenAPI documents, and `fyrqo api diff`.
-6. `services`: config, build, dev, the isolation check and generated service types.
-7. Uploads, ranges, pagination and typed streams.
-8. Security schemes, versions and deprecation headers.
-9. Webhooks.
-10. `testClient`.
-11. The contract package (`--contract`).
+5. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
+6. `clients` from OpenAPI documents, and `fyrqo api diff`.
+7. `services`: config, build, dev, the isolation check and generated service types.
+8. Uploads, ranges, pagination and typed streams.
+9. Security schemes, versions and deprecation headers.
+10. Webhooks.
+11. `testClient`.
+12. The contract package (`--contract`).
 
 Each step covers both runtimes where it applies, with docs and examples in a new "APIs and services" section. That
 section includes one example repository per topology, each tested in CI.
