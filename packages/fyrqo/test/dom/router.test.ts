@@ -1,6 +1,11 @@
 import './setup.ts'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
+  NAV_PREFETCH_MAX_BYTES,
+  NAV_PREFETCH_MAX_ENTRIES,
+  NAV_PREFETCH_TTL,
+} from '../../src/config/defaults.ts'
+import {
   afterNavigate,
   beforeNavigate,
   navigate,
@@ -31,6 +36,10 @@ const loadingReady = new Promise<void>((r) => {
   loadingFetched = r
 })
 const requests: { path: string; method: string; nav: string | null; body?: string }[] = []
+/** The signal each path was last fetched with: an aborted one is a request the router gave up. */
+const signals: Record<string, AbortSignal | null | undefined> = {}
+/** Resolves once the last response for a path has been read to its end. */
+const read: Record<string, Promise<void>> = {}
 /** Per-path response delay (ms); an aborted request rejects like a real fetch. */
 const delays: Record<string, number> = {}
 
@@ -68,6 +77,7 @@ beforeAll(async () => {
         nav: new Headers(init?.headers).get('x-fyrqo-nav'),
         ...(body ? { body } : {}),
       })
+    signals[url.pathname] = init?.signal
     if (url.pathname === '/boom') throw new TypeError('network down')
     if (gate && url.pathname !== '/_fyrqo/loading.json') await gate
     if (delays[url.pathname]) {
@@ -75,6 +85,24 @@ beforeAll(async () => {
       if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     }
     const page = pages[url.pathname] ?? { html: doc_('Missing', '<h1>404</h1>'), status: 404 }
+    // The body in one piece, closed when the reader comes back for more: by then the router has all of it.
+    let whole = (): void => {}
+    read[url.pathname] = new Promise((r) => {
+      whole = r
+    })
+    const bytes = new TextEncoder().encode(page.html)
+    let sent = false
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) {
+          controller.close()
+          whole()
+        } else {
+          sent = true
+          controller.enqueue(bytes)
+        }
+      },
+    })
     return {
       url: page.url ? new URL(page.url, location.href).href : url.href,
       status: page.status ?? 200,
@@ -83,7 +111,7 @@ beforeAll(async () => {
         ...(page.cacheControl ? { 'cache-control': page.cacheControl } : {}),
         ...(page.disposition ? { 'content-disposition': page.disposition } : {}),
       }),
-      body: new Response(page.html).body,
+      body: stream,
       blob: () => new Response(page.html).blob(),
       json: async () => JSON.parse(page.html),
     } as unknown as Response
@@ -774,5 +802,104 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Fast')
     expect(navigation.state.value).toBe('idle')
     delete delays['/slow']
+  })
+})
+
+describe('prefetched pages are bounded', () => {
+  /** A link to `path` in the page, brought into view: the router prefetches it at once. */
+  const see = (path: string): void => {
+    let link = document.querySelector(`a[data-see="${path}"]`)
+    if (!link) {
+      document
+        .querySelector('fyrqo-outlet')
+        ?.insertAdjacentHTML('beforeend', `<a data-see="${path}" href="${path}">${path}</a>`)
+      link = document.querySelector(`a[data-see="${path}"]`)
+    }
+    notify([{ isIntersecting: true, target: link as Element }])
+  }
+  const fetches = (path: string): number => requests.filter((r) => r.path === path).length
+  /** Whether the router still holds `path`: seeing its link again asks the server only when it does not. */
+  const held = (path: string): boolean => {
+    const before = fetches(path)
+    see(path)
+    return fetches(path) === before
+  }
+
+  test('by their number: past the limit the oldest go, and a request still on its way is stopped', async () => {
+    pages['/kept-first'] = { html: doc_('First', '<h1>first</h1>') }
+    delays['/kept-first'] = 400
+    see('/kept-first')
+    for (let i = 0; i < NAV_PREFETCH_MAX_ENTRIES; i++) {
+      pages[`/many/${i}`] = { html: doc_(`Page ${i}`, `<h1>${i}</h1>`) }
+      see(`/many/${i}`)
+    }
+    // The first was still loading when the limit was passed: nothing waits for it, so its request ends.
+    expect(signals['/kept-first']?.aborted).toBe(true)
+    expect(held(`/many/${NAV_PREFETCH_MAX_ENTRIES - 1}`)).toBe(true)
+    expect(held('/many/1')).toBe(true)
+    expect(held('/kept-first')).toBe(false)
+    delete delays['/kept-first']
+  })
+
+  test('by their size: pages that together pass the limit push the oldest out', async () => {
+    /** Prefetches `path` and waits until the router has read it all, and so knows its size. */
+    const seeWhole = async (path: string): Promise<void> => {
+      see(path)
+      await read[path]
+      await Bun.sleep(5)
+    }
+    // Held as UTF-16: two bytes a character. Each page is 0.6 of the limit.
+    const big = 'x'.repeat(Math.floor(NAV_PREFETCH_MAX_BYTES * 0.3))
+    for (const path of ['/big/1', '/big/2']) pages[path] = { html: doc_('Big', `<p>${big}</p>`) }
+    pages['/small'] = { html: doc_('Small', '<h1>small</h1>') }
+    // Pages that are not kept (`no-store`) do not count, however many and however large.
+    pages['/big/own'] = { html: doc_('Own', `<p>${big}</p>`), cacheControl: 'no-store' }
+    for (let i = 0; i < 3; i++) await seeWhole('/big/own')
+    await seeWhole('/big/1')
+    await seeWhole('/small')
+    expect(held('/big/1')).toBe(true)
+    await seeWhole('/big/2')
+    // The oldest went, and only as many as needed: the small page after it stays.
+    expect(held('/small')).toBe(true)
+    expect(held('/big/2')).toBe(true)
+    expect(held('/big/1')).toBe(false)
+    // That last check asked for it again: let it finish before its page is taken away.
+    await read['/big/1']
+    for (const path of ['/big/1', '/big/2', '/big/own']) delete pages[path]
+  })
+
+  test('by their age: a page is let go when it expires, not when the next one is prefetched', async () => {
+    pages['/aging'] = { html: doc_('Aging', '<h1>aging</h1>') }
+    const timers: { run: () => void; ms: number | undefined }[] = []
+    const realSetTimeout = globalThis.setTimeout
+    globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+      timers.push({ run, ms })
+      return realSetTimeout(run, ms, ...rest)
+    }) as typeof setTimeout
+    try {
+      see('/aging')
+    } finally {
+      globalThis.setTimeout = realSetTimeout
+    }
+    expect(held('/aging')).toBe(true)
+    // The page's own clock: when `prefetchTtl` has passed, it goes without anything else happening.
+    const expiry = timers.filter((t) => t.ms === NAV_PREFETCH_TTL)
+    expect(expiry).toHaveLength(1)
+    expiry[0]?.run()
+    expect(held('/aging')).toBe(false)
+  })
+
+  test('a page a navigation took is not stopped or counted any more', async () => {
+    pages['/taken'] = { html: doc_('Taken', '<h1>taken</h1>') }
+    delays['/taken'] = 60
+    see('/taken')
+    // Clicked while it loads: the navigation waits for the prefetch instead of asking again.
+    const done = navigate('/taken')
+    for (let i = 0; i <= NAV_PREFETCH_MAX_ENTRIES; i++) see(`/many/${i}`)
+    await done
+    expect(fetches('/taken')).toBe(1)
+    expect(signals['/taken']?.aborted).toBe(false)
+    expect(document.querySelector('h1')?.textContent).toBe('taken')
+    delete delays['/taken']
   })
 })

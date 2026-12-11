@@ -424,5 +424,7 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 | Default | Value | Planned option |
 | --- | --- | --- |
 | `I18N_UNLOCALIZED` | `["/api","/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
+| `NAV_PREFETCH_MAX_ENTRIES` | `32` | `navigation.prefetchMaxEntries` (needs an RFC) |
+| `NAV_PREFETCH_MAX_BYTES` | `8000000` | `navigation.prefetchMaxBytes` (needs an RFC) |
 
 <!-- defaults:end -->

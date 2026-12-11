@@ -58,7 +58,19 @@ export default defineConfig({
 
 If anything unexpected happens (a non-HTML response, a network failure, a new deploy with different client code), the router falls back to a normal page load. It never leaves the user stuck.
 
-**Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place. A loader that sets its own policy header with `ctx.setHeader` needs `data-reload` on the links to that page.
+**Security policies stay the browser's.** A page's `Content-Security-Policy`, `Permissions-Policy` and other document policies apply when a document loads, not when the router morphs one in. So a page that a path rule in `headers` gives its own policies (say `/admin/*` with a stricter CSP) is always reached by a normal page load, in both directions; pages under the same rules navigate in place.
+
+The router knows the rules in `headers` and `security`, because the build reads them. It cannot know a policy that is set anywhere else: by a loader or the hooks with `ctx.setHeader`, by a middleware or proxy in front of the app, or by the host's own configuration (a `_headers` file, `vercel.json`, a CDN rule). Where such a policy differs between two pages, mark the crossing yourself with `data-reload`, on the link, the form or any element around them:
+
+```tsx
+{/* /billing gets a stricter CSP from the host: always a full page load, so the browser applies it. */}
+<a href="/billing" data-reload>Billing</a>
+
+{/* Every link out of a section that has its own policy. */}
+<nav data-reload>…</nav>
+```
+
+A link with `data-reload` is not prefetched either. Leaving such a page needs the same mark on its links back, or the stricter policy stays in force for pages morphed in after it.
 
 **Fields keep what was typed while the server sends the same form.** The morph keeps an `<input>`, `<textarea>` or `<select>` it finds again, and with it what the visitor typed or chose, for as long as the server sends the same thing for it: the same default (the `value`, `checked` or `selected` attribute, a textarea's text), name and type, in a form that goes to the same address with the same hidden fields. So [`refresh()`](#guards-and-hooks) and a form posted back to its own page keep a draft, and a search box in the header keeps its text from page to page. When any of it differs, the field shows what the server sent. A form without an `action` goes to the page it is on, so the form on `/records/2` never holds what was typed on `/records/1`, and a file chosen there is dropped. A `<select>` whose list of options changed shows the server's choice. Custom elements are left to their own attributes.
 
@@ -66,7 +78,7 @@ A form that sends different records to one address, with nothing in its markup t
 
 **An open `<details>` stays open while the server sends the same.** `open` is where the server writes its default and where the visitor's click lands, so the router remembers what the server last sent. A `<details>` in a shared layout that the visitor opened stays open from page to page, and one they closed stays closed, for as long as the server sends the same `open` (or none) as before; once the server sends the other, it follows the server. A `<dialog open>` the server sends (a notice) is treated the same way: dismissed, it stays dismissed. A dialog or popover the visitor opened is an overlay of the page being left, and [navigation closes it](#mobile-and-the-back-button).
 
-**Prefetched pages are short-lived.** A page prefetched on hover is reused for `prefetchTtl` (30 s by default) and dropped once that has passed. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
+**Prefetched pages are short-lived and few.** A prefetched page is reused for `prefetchTtl` (30 s by default) and let go the moment that has passed, whether or not anything else is prefetched. The router holds at most 32 of them and 8 MB of their HTML (counted as the browser keeps text, two bytes a character): past either limit the oldest go first, and one that is still loading has its request stopped. A page sent with `Cache-Control: no-store` is never kept for later, and every prefetched page is dropped when a form is posted, since signing in or out changes what pages show.
 
 ### Opting out
 

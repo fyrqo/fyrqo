@@ -105,4 +105,8 @@ export const CLASSES: Record<string, DefaultClass> = {
   I18N_UNLOCALIZED: planned(
     '`i18n.unlocalized`, and endpoint folders found by the build (RFC 0019)',
   ),
+  // The client router's bounds on prefetched pages (audit finding 09). They are fixed numbers until an RFC adds
+  // the options: a public option is not added by a bug fix.
+  NAV_PREFETCH_MAX_ENTRIES: planned('`navigation.prefetchMaxEntries` (needs an RFC)'),
+  NAV_PREFETCH_MAX_BYTES: planned('`navigation.prefetchMaxBytes` (needs an RFC)'),
 }
