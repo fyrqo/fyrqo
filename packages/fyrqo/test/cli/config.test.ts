@@ -86,6 +86,24 @@ describe('loadConfig', () => {
     const dev = await loadConfig(root, 'dev')
     expect(dev.backend.mode).toBe('app')
   })
+  test('an outDir the build would empty with the project in it is refused', async () => {
+    for (const [outDir, why] of [
+      ['.', 'is the project folder or contains it'],
+      ['..', 'is the project folder or contains it'],
+      ['src', 'overlaps srcDir'],
+      ['src/out', 'overlaps srcDir'],
+      ['public', 'overlaps publicDir'],
+    ] as const) {
+      const root = project(`export default { outDir: ${JSON.stringify(outDir)} }`)
+      await expect(loadConfig(root)).rejects.toThrow(`outDir "${outDir}" ${why}`)
+    }
+    const root = project(`export default { outDir: 'build/web', srcDir: 'app' }`)
+    expect((await loadConfig(root)).outDir).toBe(join(root, 'build/web'))
+    // srcDir inside outDir would be emptied as well.
+    await expect(
+      loadConfig(project(`export default { outDir: 'out', srcDir: 'out/src' }`)),
+    ).rejects.toThrow('overlaps srcDir')
+  })
   test('unknown or mistyped options fail at startup', async () => {
     const root = project(`export default { outdir: 'x', budgets: { css: '20' } }`)
     await expect(loadConfig(root)).rejects.toThrow(

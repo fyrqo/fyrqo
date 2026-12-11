@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { availableParallelism, homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { ApiDocsOptions } from '#api-docs'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
 import * as d from '#config/defaults'
@@ -588,6 +588,33 @@ async function packageName(root: string): Promise<{ name?: string }> {
   return typeof pkg.name === 'string' ? { name: pkg.name } : {}
 }
 
+/** Whether `child` is `parent` or inside it. */
+function within(parent: string, child: string): boolean {
+  const rel = relative(resolve(parent), resolve(child))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+/**
+ * The build empties `outDir` before writing it: refuse one that would take the project with it
+ * (the root, a folder above it) or the app's own sources and public files.
+ */
+function checkOutDir(
+  root: string,
+  dirs: { outDir: string; srcDir: string; publicDir: string },
+): void {
+  const out = join(root, dirs.outDir)
+  const fail = (why: string): never => {
+    throw new Error(
+      `[fyrqo] outDir "${dirs.outDir}" ${why}: the build deletes it first. Use a folder of its own, like "dist".`,
+    )
+  }
+  if (within(out, root)) fail('is the project folder or contains it')
+  for (const name of ['srcDir', 'publicDir'] as const) {
+    const dir = join(root, dirs[name])
+    if (within(out, dir) || within(dir, out)) fail(`overlaps ${name} "${dirs[name]}"`)
+  }
+}
+
 export async function loadConfig(
   root: string,
   stage: Stage = 'production',
@@ -609,6 +636,11 @@ export async function loadConfig(
     throw new Error(
       '[fyrqo] `portable: false` apps run on the TS runtime only. Set `portable: true` (and fix what the check reports) to build for Rust.',
     )
+  checkOutDir(root, {
+    outDir: config.outDir ?? d.OUT_DIR,
+    srcDir: config.srcDir ?? d.SRC_DIR,
+    publicDir: config.publicDir ?? d.PUBLIC_DIR,
+  })
   const cors = config.backend?.cors ?? false
   const icon = resolveIcon(config.icon, root)
   const pwa = config.pwa
