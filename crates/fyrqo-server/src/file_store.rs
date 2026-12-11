@@ -41,7 +41,8 @@ impl FileStore for FsFiles {
     fn get_text<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>>> {
         Box::pin(async move {
             match tokio::fs::read(self.root.join(key)).await {
-                Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+                // As `(await ctx.files.get(key)).text()` decodes it: without a leading byte-order mark.
+                Ok(bytes) => Ok(Some(fyrqo::body::utf8(&bytes))),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(io(e)),
             }
@@ -108,6 +109,9 @@ mod tests {
         files.delete("b/2.txt").await.unwrap();
         assert_eq!(files.get_text("b/2.txt").await.unwrap(), None);
         assert!(!dir.join(FILES_META_DIR).join("b/2.txt.json").exists());
+        // Read as `(await ctx.files.get(key)).text()` reads it in TS: without the byte-order mark.
+        files.put("export.csv", "\u{feff}amount", None).await.unwrap();
+        assert_eq!(files.get_text("export.csv").await.unwrap().as_deref(), Some("amount"));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(fyrqo::data::safe_key("../x").is_err());
         assert!(fyrqo::data::safe_key(".fyrqo-meta/x").is_err());

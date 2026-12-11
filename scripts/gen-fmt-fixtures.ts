@@ -39,6 +39,9 @@ export const calls: Call[] = [
   // A zone with a non-ASCII character: invalid, never a crash (Rust sliced it by bytes).
   ['toTime', '2024-01-01T10:00+1é1'],
   ['date', '2024-01-01T10:00+é111'],
+  // The text is trimmed as JavaScript trims: a byte-order mark is white space, U+0085 is not.
+  ['toTime', '\uFEFF2026-12-08\u2029'],
+  ['toTime', '\u00852026-12-08'],
   ['date', '2026-12-08'],
   ['date', '2026-12-08T10:30:15Z', 'DD MMM YYYY, HH:mm:ss'],
   ['date', '2026-12-08', 'ddd D MMMM YYYY'],

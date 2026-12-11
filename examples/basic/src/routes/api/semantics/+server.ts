@@ -1,4 +1,4 @@
-import { json } from 'fyrqo/server'
+import { json, type RequestContext } from 'fyrqo/server'
 
 /**
  * GET /api/semantics: language semantics the Rust build must keep. `bun run e2e:rust` compares
@@ -10,7 +10,29 @@ export async function GET() {
     switches: switches(),
     args: args(),
     rounding: rounding(),
+    whitespace: whitespace(),
   })
+}
+
+/**
+ * POST /api/semantics: an import. The body is a text file of comma-separated rows, as a spreadsheet exports
+ * it: a byte-order mark first, then a row that names the columns.
+ */
+export async function POST(ctx: RequestContext) {
+  return json(importRows(await ctx.request.text()))
+}
+
+/** The rows of an import: the cells are trimmed, the amounts parsed. */
+function importRows(text: string) {
+  const [header = '', ...rows] = text.split('\n')
+  const cells = header.split(',')
+  const columns = cells.map((c) => c.trim())
+  return {
+    // Reading the body dropped the mark it started with: the first cell is the name as it is.
+    first: cells[0],
+    columns,
+    amounts: rows.map((row) => parseFloat(row.split(',')[columns.indexOf('amount')] ?? '')),
+  }
 }
 
 /** `try`/`catch`/`finally` run in ECMAScript order: the handler before the finalizer. */
@@ -120,5 +142,23 @@ function rounding() {
       (-1.005).toFixed(2),
       (-2.5).toFixed(0),
     ],
+  }
+}
+
+/**
+ * White space is ECMAScript's wherever JavaScript trims: U+FEFF (the byte-order mark a spreadsheet export
+ * starts with) and the Unicode spaces are, U+0085 and U+180E are not.
+ */
+function whitespace() {
+  const mark = '\uFEFF'
+  const columns = [`${mark}amount`, '\u00a0note\u2029', '\u0085id\u0085', '\u180ecode'].map((c) =>
+    c.trim(),
+  )
+  return {
+    columns: columns.map((c) => c.length),
+    amountAt: columns.indexOf('amount'),
+    parseFloat: [`${mark}19.95`, '\u2003\n-1.5e1x', '\u00851', '19.95'].map((s) => parseFloat(s)),
+    parseInt: [`${mark}42px`, '\u008542', '\u3000-7'].map((s) => parseInt(s, 10)),
+    number: [`${mark}7\u2029`, '\u00857', ' \t8\u202f', mark].map((s) => Number(s)),
   }
 }

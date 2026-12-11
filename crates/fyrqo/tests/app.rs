@@ -857,6 +857,22 @@ fn isr_never_shares_a_page_marked_private_or_no_store() {
 }
 
 #[test]
+fn a_body_is_decoded_as_fetch_decodes_it() {
+    // `request.text()` and `request.json()` drop one leading byte-order mark, and no other.
+    let a = App::builder()
+        .api(Method::POST, "/api/text", |ctx| async move { Ok(json(&ctx.text().await?)) })
+        .api(Method::POST, "/api/json", |ctx| async move { Ok(json(&ctx.json_value().await?.to_json_value())) })
+        .build()
+        .unwrap();
+    let post = |path: &str, body: &str| send(&a, req("POST", path, &[("content-type", "text/csv")], body));
+    assert_eq!(post("/api/text", "\u{feff}amount,note").2, r#""amount,note""#);
+    assert_eq!(post("/api/text", "amount,\u{feff}note").2, "\"amount,\u{feff}note\"");
+    assert_eq!(post("/api/text", "\u{feff}\u{feff}x").2, "\"\u{feff}x\"");
+    let (status, _, out) = post("/api/json", "\u{feff}{\"amount\":19.95}");
+    assert_eq!((status, out.as_str()), (200, r#"{"amount":19.95}"#));
+}
+
+#[test]
 fn a_validated_body_reads_multipart_text_fields_like_urlencoded() {
     let body: fyrqo::schema::Operation = serde_json::from_value(serde_json::json!({
         "body": {

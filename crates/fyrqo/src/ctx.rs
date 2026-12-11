@@ -266,13 +266,16 @@ impl Ctx {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
         body.bytes(self.body_limit).await.map_err(|e| Error::Other(e.to_string()))
     }
+    /// The body as text, decoded as `request.text()` decodes it (a leading byte-order mark is dropped).
     pub async fn text(&self) -> Result<String> {
-        Ok(String::from_utf8_lossy(&self.bytes().await?).into_owned())
+        Ok(crate::body::utf8(&self.bytes().await?))
     }
     /// The body as JSON; a parse error is a 400.
     pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         let bytes = self.bytes().await?;
-        serde_json::from_slice(&bytes).map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+        // `request.json()` decodes the text first, so a file saved with a byte-order mark parses.
+        serde_json::from_slice(crate::body::without_bom(&bytes))
+            .map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
     }
     /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS).
     pub async fn json_value(&self) -> Result<Value> {
@@ -286,7 +289,8 @@ impl Ctx {
             return crate::multipart::text_fields(&bytes, &boundary)
                 .ok_or_else(|| crate::error(400, "Invalid multipart form"));
         }
-        Ok(crate::url::query_pairs(&self.text().await?))
+        // Not `text()`: a urlencoded body is parsed from its bytes, and keeps a byte-order mark it starts with.
+        Ok(crate::url::query_pairs(&String::from_utf8_lossy(&self.bytes().await?)))
     }
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {

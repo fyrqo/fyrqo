@@ -311,7 +311,7 @@ pub fn number_to_string(n: f64) -> String {
 
 /// StringToNumber: trims whitespace; `''` → 0; hex/octal/binary prefixes; otherwise decimal.
 pub fn string_to_number(s: &str) -> f64 {
-    let t = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let t = trim_space(s);
     if t.is_empty() {
         return 0.0;
     }
@@ -557,13 +557,19 @@ fn to_int32(n: f64) -> i32 {
     to_uint32(n) as i32
 }
 
-/// Whitespace as ECMAScript trims it (WhiteSpace and LineTerminator).
+/// Whitespace as ECMAScript trims it (WhiteSpace and LineTerminator). Not Rust's `char::is_whitespace`:
+/// U+FEFF, the byte-order mark a spreadsheet export starts with, is white space here and U+0085 is not.
 fn is_js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
             ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
     )
+}
+
+/// `s.trim()` as JavaScript trims: what every helper that mirrors a JS trim uses.
+pub(crate) fn trim_space(s: &str) -> &str {
+    s.trim_matches(is_js_space)
 }
 
 /// Relative index, as `slice`/`at` use: negative counts from the end, clamped to `0..=len`.
@@ -686,7 +692,7 @@ impl Value {
         Value::str(self.to_js_string().to_lowercase())
     }
     pub fn trim(&self) -> Value {
-        Value::str(self.to_js_string().trim().to_string())
+        Value::str(trim_space(&self.to_js_string()))
     }
     pub fn starts_with(&self, p: &Value) -> bool {
         self.to_js_string().starts_with(&*p.to_js_string())
@@ -931,7 +937,7 @@ pub fn parse_int_radix(v: &Value, radix: &Value) -> Value {
 /// `parseFloat(v)`.
 pub fn parse_float(v: &Value) -> Value {
     let s = v.to_js_string();
-    let t = s.trim_start();
+    let t = s.trim_start_matches(is_js_space);
     let mut end = 0;
     let b = t.as_bytes();
     if matches!(b.first(), Some(b'+' | b'-')) {
@@ -1299,6 +1305,23 @@ mod tests {
         assert_eq!(string_to_number(" 0x1F "), 31.0);
         assert!(string_to_number("12px").is_nan());
         assert_eq!(string_to_number(""), 0.0);
+    }
+
+    #[test]
+    fn whitespace_is_ecmascripts() {
+        // U+FEFF (a byte-order mark) is white space in ECMAScript and not in Unicode's White_Space;
+        // U+0085 is the other way round, and U+180E is white space in neither.
+        assert_eq!(Value::str("\u{feff}amount ").trim().to_js_string(), "amount");
+        assert_eq!(Value::str("\u{a0}\u{2028}x y\u{3000}\u{feff}\t").trim().to_js_string(), "x y");
+        assert_eq!(Value::str("\u{85}x\u{85}").trim().to_js_string(), "\u{85}x\u{85}");
+        assert_eq!(Value::str("\u{180e}x").trim().to_js_string(), "\u{180e}x");
+        assert_eq!(parse_float(&"\u{feff}19.95".into()).to_js_string(), "19.95");
+        assert_eq!(parse_float(&"\u{2003}\n-1.5e1x".into()).to_js_string(), "-15");
+        assert!(parse_float(&"\u{85}1".into()).to_number().is_nan());
+        assert_eq!(parse_int(&"\u{feff}42px".into()).to_js_string(), "42");
+        assert!(parse_int(&"\u{85}42".into()).to_number().is_nan());
+        assert_eq!(string_to_number("\u{feff}7\u{2029}"), 7.0);
+        assert!(string_to_number("\u{85}7").is_nan());
     }
 
     #[test]
