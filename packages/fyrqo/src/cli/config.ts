@@ -233,7 +233,7 @@ export interface FyrqoConfig {
   preferences?: {
     cookie?: string
     maxAge?: number
-    /** `localStorage` key the preferences are mirrored to, for static hosting. Default `fyrqo:prefs`. */
+    /** `localStorage` key the preferences are mirrored to, for static hosting. Default `fyrqo-prefs`. */
     storageKey?: string
     /**
      * Milliseconds a prerendered page stays hidden at most while the head script swaps it for the reader's

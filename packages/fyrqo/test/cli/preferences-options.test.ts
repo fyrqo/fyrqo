@@ -44,7 +44,7 @@ describe('where reader preferences are kept in the browser', () => {
     expect((await loadConfig(create({}))).preferences).toEqual({
       cookie: 'fyrqo-prefs',
       maxAge: 31_536_000,
-      storageKey: 'fyrqo:prefs',
+      storageKey: 'fyrqo-prefs',
       guardTimeout: 300,
     })
     const root = create({
@@ -69,12 +69,12 @@ describe('where reader preferences are kept in the browser', () => {
     const named = await built(app("export default { preferences: { storageKey: 'shop:prefs' } }"))
     // The prerendered page reads it before the first paint, and the island's `preference()` is given the same key.
     expect(text(named.clientDir, '.html')).toContain('localStorage.getItem("shop:prefs")')
-    expect(text(named.clientDir, '.html')).not.toContain('fyrqo:prefs')
+    expect(text(named.clientDir, '.html')).not.toContain('localStorage.getItem("fyrqo-prefs")')
     expect(text(named.clientDir, '.js')).toContain('["fyrqo-prefs",31536000,"shop:prefs"]')
 
     const plain = await built(app('export default {}'))
-    expect(text(plain.clientDir, '.html')).toContain('localStorage.getItem("fyrqo:prefs")')
-    expect(text(plain.clientDir, '.js')).toContain('["fyrqo-prefs",31536000,"fyrqo:prefs"]')
+    expect(text(plain.clientDir, '.html')).toContain('localStorage.getItem("fyrqo-prefs")')
+    expect(text(plain.clientDir, '.js')).toContain('["fyrqo-prefs",31536000,"fyrqo-prefs"]')
   }, 60_000)
 
   test('`preferences.guardTimeout` is how long a prerendered page waits for its locale', async () => {
