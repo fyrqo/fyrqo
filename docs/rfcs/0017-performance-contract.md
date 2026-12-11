@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
 ## Summary
@@ -139,7 +139,6 @@ Nothing changes for apps. Contributors get failing checks with the numbers when 
 5. `bench.ts` in CI with ratios.
 6. `benchmarks/README.md` written by CI.
 
-## Unresolved questions
+## Decided
 
-- The thresholds (15% for reactivity, 10% for the server) are starting points, to be tuned once the noise of
-  GitHub runners is measured over a week of runs.
+- **Thresholds** start at 15% (reactivity) and 10% (server), and are tuned after a week of runs on GitHub runners.
