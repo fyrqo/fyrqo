@@ -134,23 +134,31 @@ function check(
     for (const [k, p] of Object.entries(props)) {
       const at = `${path}/${k}`
       if (obj[k] === undefined) {
-        if ('default' in p) out[k] = structuredClone(p.default)
+        if ('default' in p) put(out, k, structuredClone(p.default))
         else if (required.has(k)) issues.push({ path: at, message: 'Required' })
         continue
       }
-      out[k] = check(p, obj[k], at, issues, strings)
+      put(out, k, check(p, obj[k], at, issues, strings))
     }
     for (const [k, x] of Object.entries(obj)) {
       if (Object.hasOwn(props, k) || x === undefined) continue
       if (s.additionalProperties === false)
         issues.push({ path: `${path}/${k}`, message: 'Unknown property' })
       else if (s.additionalProperties && typeof s.additionalProperties === 'object')
-        out[k] = check(s.additionalProperties as Schema, x, `${path}/${k}`, issues, strings)
-      else out[k] = x
+        put(out, k, check(s.additionalProperties as Schema, x, `${path}/${k}`, issues, strings))
+      else put(out, k, x)
     }
     return out
   }
   return v
+}
+
+/**
+ * Sets an own property, also for the key `__proto__` (from JSON.parse it is an ordinary key; plain assignment would
+ * replace the result's prototype, so the attacker's object would supply values for optional fields).
+ */
+function put(out: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true })
 }
 
 /**
