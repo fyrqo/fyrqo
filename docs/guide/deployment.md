@@ -106,5 +106,5 @@ export function myHost(): Adapter {
 | --- | --- |
 | `bundle(ctx, code, outdir, naming, target)` | Writes a wrapper entry around the server build and bundles both into one file |
 | `writeHeaders(out, ctx?)`, `headersFile(ctx?)` | The `_headers` file Cloudflare and Netlify read: long-lived caching for hashed files and the build's header rules, keeping the app's own |
-| `staticPathRules(dir, limit?, prerendered?)` | Path rules for static files and prerendered pages (`/about`, `/images/*`), for a host's routing config |
+| `staticPathRules(dir, limit?, prerendered?)` | Path rules for static files and prerendered pages (`/about`, `/images/*`), for a host's routing config. It doesn't know the app's routes: a folder with no prerendered page is one rule (`/images/*`), so use it where files are only preferred over the server, not where a rule keeps the server from a URL |
 | `remotePattern(pattern)`, `remoteRegex(pattern)` | An `images.remote` pattern split into its parts, or as a regex |

@@ -177,7 +177,7 @@ The crate needs `worker` (the version in the generated crate, with the `queue` f
 | `maxGzip` | Rust Workers: the gzip size in bytes over which the build warns. Default 3 MiB, the free plan's limit; paid plans allow 10 MiB (`10 * 1024 * 1024`) |
 | `dev.persist` | Keep local data in `.wrangler/state` (default), in another folder, or `false` for memory only |
 
-**Pages.** `cloudflareAdapter({ target: 'pages' })` writes one folder with `_worker.js` (advanced mode), `_routes.json` (static files skip the worker) and the files, plus a `wrangler.json` with `pages_build_output_dir`: deploy with `wrangler pages deploy`. Pages runs only `fetch`, so it has no `src/worker.ts` and keeps channels in the isolate.
+**Pages.** `cloudflareAdapter({ target: 'pages' })` writes one folder with `_worker.js` (advanced mode), `_routes.json` (static files skip the worker) and the files, plus a `wrangler.json` with `pages_build_output_dir`: deploy with `wrangler pages deploy`. Pages runs only `fetch`, so it has no `src/worker.ts` and keeps channels in the isolate. An exclusion in `_routes.json` wins over the worker, so a folder of files is excluded as a whole (`/images/*`) only when no route can match a URL inside it, in any locale's prefix; a folder shared with routes (`public/blog/cover.png` beside `/blog/[slug]`, or a nested `assetsPrefix` such as `/brand/assets/` beside `/brand/profile`) has its files listed one by one. Cloudflare allows 100 rules: a shared folder with more files than fit stays excluded as a whole, and the build prints a warning naming it.
 
 ## Migrating from an older Fyrqo
 

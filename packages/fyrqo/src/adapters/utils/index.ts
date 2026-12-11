@@ -1,7 +1,8 @@
-import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ASSETS_PREFIX, CACHE_IMMUTABLE } from '#config/defaults'
 import { type HeaderRule, pathMatches, securityRule } from '#config/headers'
+import { fileRules } from './rules.ts'
 
 export interface AdapterContext extends HeadersContext {
   root: string
@@ -164,7 +165,8 @@ export function writeHeaders(out: string, ctx: HeadersContext = {}): void {
 
 /**
  * Path rules for static files in `dir`, e.g. `/favicon.svg`, `/images/*`, plus prerendered
- * pages by their URL (`/about`, not `/about.html`).
+ * pages by their URL (`/about`, not `/about.html`). It knows the prerendered pages, not the app's
+ * routes: a folder without one is a rule as a whole, also when a route matches a URL inside it.
  */
 export function staticPathRules(
   dir: string,
@@ -172,26 +174,8 @@ export function staticPathRules(
   prerendered: string[] = [],
   assetsPrefix = ASSETS_PREFIX,
 ): string[] {
-  const pages = new Set(prerendered)
-  const rules = [`${assetsPrefix}*`, ...prerendered]
-  const walk = (folder: string, prefix: string): void => {
-    for (const entry of readdirSync(folder, { withFileTypes: true })) {
-      if (entry.name.startsWith('_') || entry.name.startsWith('.')) continue
-      const url = `${prefix}/${entry.name}`
-      if (entry.isDirectory()) {
-        // A folder holding prerendered pages also holds URLs the server renders: list its
-        // files one by one instead of handing the whole folder to the CDN.
-        if (prerendered.some((p) => p.startsWith(`${url}/`))) walk(join(folder, entry.name), url)
-        else rules.push(`${url}/*`)
-      } else if (
-        !(entry.name.endsWith('.html') && pages.has(url === '/index.html' ? '/' : url.slice(0, -5)))
-      ) {
-        rules.push(url)
-      }
-    }
-  }
-  walk(dir, '')
-  return [...new Set(rules)].slice(0, limit)
+  const { files } = fileRules(dir, prerendered, assetsPrefix)
+  return [...new Set([`${assetsPrefix}*`, ...prerendered, ...files])].slice(0, limit)
 }
 
 /** A page or file for a native render: the URL, and the file it is written to (under `out`). */

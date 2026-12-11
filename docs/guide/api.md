@@ -4121,7 +4121,8 @@ function renderNative(binary: string, outDir: string, out: string, jobs: readonl
 #### `staticPathRules`
 
 Path rules for static files in `dir`, e.g. `/favicon.svg`, `/images/*`, plus prerendered
-pages by their URL (`/about`, not `/about.html`).
+pages by their URL (`/about`, not `/about.html`). It knows the prerendered pages, not the app's
+routes: a folder without one is a rule as a whole, also when a route matches a URL inside it.
 
 ```ts
 function staticPathRules(dir: string, limit?: number, prerendered?: string[], assetsPrefix?: string): string[]

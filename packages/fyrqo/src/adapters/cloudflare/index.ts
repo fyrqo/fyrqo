@@ -8,8 +8,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { type AdapterContext, bundle, staticPathRules, writeHeaders } from '#adapters/utils'
+import { type AdapterContext, bundle, writeHeaders } from '#adapters/utils'
+import { fileRules, routesReach } from '#adapters/utils/rules'
 import {
+  ASSETS_PREFIX,
   CLOUDFLARE_CHANNELS_BINDING,
   CLOUDFLARE_CHANNELS_CLASS,
   CLOUDFLARE_DEV_PERSIST,
@@ -157,6 +159,36 @@ function channelsClass(): string {
   ].join('\n')
 }
 
+/**
+ * `_routes.json`'s `exclude`: the URLs Pages serves as files, without running the Function. An exclusion wins
+ * over `include`, so a folder is excluded as a whole only when no route of the app (in any locale's prefix) and
+ * no document Fyrqo serves itself can match a URL in it. Files come before prerendered pages: over Cloudflare's
+ * limit, a page left out is still rendered by the Function, and a file left out has nothing else to serve it.
+ */
+async function pagesExclude(ctx: AdapterContext): Promise<string[]> {
+  const built: {
+    routes?: { pattern: string }[]
+    options?: { builtins?: { path: string }[]; i18n?: { locales: { code: string }[] } }
+  } = await import(ctx.serverEntry)
+  const served = routesReach(
+    [
+      ...(built.routes ?? []).map((route) => route.pattern),
+      ...(built.options?.builtins ?? []).map((document) => document.path),
+    ],
+    (built.options?.i18n?.locales ?? []).map((locale) => locale.code),
+  )
+  const max = CLOUDFLARE_ROUTE_RULES_MAX - 10
+  const assetsPrefix = ctx.assetsPrefix ?? ASSETS_PREFIX
+  const prerendered = ctx.prerendered ?? []
+  // One rule is the build's own folder.
+  const { files, closed } = fileRules(ctx.clientDir, prerendered, assetsPrefix, served, max - 1)
+  for (const folder of closed)
+    ctx.log(
+      `cloudflare: warning: ${folder}/ has more files than _routes.json can list one by one (${max} rules), so Pages serves the whole folder as files: no route is reached under ${folder}/. Keep files and routes in folders of their own, or use the Workers target.`,
+    )
+  return [...new Set([`${assetsPrefix}*`, ...files, ...prerendered])].slice(0, max)
+}
+
 /** Resolves `runWorkerFirst` for the generated config; `'routes'` reads the built routes. */
 async function runWorkerFirst(
   option: CloudflareAdapterOptions['runWorkerFirst'],
@@ -239,12 +271,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
       let merged: ReturnType<typeof mergeWranglerConfig>
       if (target === 'pages') {
         cpSync(ctx.clientDir, out, { recursive: true })
-        const exclude = staticPathRules(
-          ctx.clientDir,
-          CLOUDFLARE_ROUTE_RULES_MAX - 10,
-          ctx.prerendered,
-          ctx.assetsPrefix,
-        )
+        const exclude = await pagesExclude(ctx)
         if (rust) {
           if (app)
             writeRustBindings(workDir(ctx), app, devVarsFiles(dirname(app.file), app.env), source)
