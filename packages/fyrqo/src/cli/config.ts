@@ -759,6 +759,7 @@ function checkOutDir(
   }
 }
 
+/** Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. */
 export async function loadConfig(
   root: string,
   stage: Stage = 'production',

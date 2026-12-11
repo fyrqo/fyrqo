@@ -21,6 +21,10 @@ type Signal = {
   data: { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }
 }
 
+/**
+ * Opens a WebRTC connection to another connection of the channel. Offers, answers and ICE candidates travel as
+ * the channel's `signal` events.
+ */
 // biome-ignore lint/suspicious/noExplicitAny: works with any contract that has a `signal` event.
 export function peer(conn: Connection<any>, options: PeerOptions): RTCPeerConnection {
   const event = options.event ?? 'signal'

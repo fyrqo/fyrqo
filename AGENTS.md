@@ -56,8 +56,9 @@ run them one at a time.
 - **Defaults live only in `packages/fyrqo/src/config/defaults.ts`.** Never hardcode a default elsewhere;
   `crates/fyrqo/src/defaults.rs` is generated from it (`bun run gen`).
 - **Generated files** (never edit by hand): `packages/fyrqo/src/spec/types.ts`, `packages/fyrqo/spec/schema.json`,
-  `crates/*/src/spec.rs` (from `packages/fyrqo/spec/defs`), `crates/fyrqo/src/defaults.rs`, and the
-  options table in `docs/guide/config.md` (from `packages/fyrqo/src/cli/schema.ts`).
+  `crates/*/src/spec.rs` (from `packages/fyrqo/spec/defs`), `crates/fyrqo/src/defaults.rs`, the
+  options table in `docs/guide/config.md` (from `packages/fyrqo/src/cli/schema.ts`), and the API reference between
+  `<!-- api:start … -->` and `<!-- api:end -->` in `docs/guide` (from the JSDoc and signatures of the exports).
 - **Docs**: `docs/guide/*.md` is the docs SSOT. Frontmatter (`title`, `description`, `section`,
   `order`) places a page in the site's nav and in llms.txt. A feature and its docs change together.
 - **Both runtimes**: a behaviour change lands in TS, Rust, docs and parity tests in one PR.
