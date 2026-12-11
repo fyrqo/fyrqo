@@ -13,21 +13,41 @@ import {
   REQUEST_TIMEOUT,
 } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
+import { validHost } from '../proxy.ts'
 import { createServer, type FyrqoServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
 
-/** `IncomingMessage` → WinterTC `Request`, aborted when the client goes away. */
-export function toRequest(req: IncomingMessage, res: ServerResponse): Request {
+/**
+ * The request's URL: the scheme and `Host`, then the path and query of the request target, set
+ * one by one so the target can never name another host (`//evil.example/a` is a path). `null`
+ * when `Host` is not a host.
+ */
+export function requestUrl(req: IncomingMessage): URL | null {
+  const host = req.headers.host ?? 'localhost'
+  if (!validHost(host)) return null
+  const secure = (req.socket as { encrypted?: boolean }).encrypted === true
+  const url = new URL(`${secure ? 'https' : 'http'}://${host}/`)
+  // A target has no fragment; the absolute form (RFC 9112 §3.2.2) only lends its path and query;
+  // `*` (OPTIONS) is `/`.
+  let target = (req.url ?? '/').split('#')[0] as string
+  if (!target.startsWith('/')) target = URL.canParse(target) ? pathOf(new URL(target)) : '/'
+  const q = target.indexOf('?')
+  url.pathname = q < 0 ? target : target.slice(0, q)
+  url.search = q < 0 ? '' : target.slice(q)
+  return url
+}
+
+const pathOf = (u: URL): string => u.pathname + u.search
+
+/** `IncomingMessage` → WinterTC `Request`, aborted when the client goes away. `null`: a bad `Host`. */
+export function toRequest(req: IncomingMessage, res: ServerResponse): Request | null {
+  const url = requestUrl(req)
+  if (!url) return null
   const headers = new Headers()
   for (let i = 0; i < req.rawHeaders.length; i += 2)
     headers.append(req.rawHeaders[i] as string, req.rawHeaders[i + 1] as string)
-  const secure = (req.socket as { encrypted?: boolean }).encrypted === true
-  const url = new URL(
-    req.url ?? '/',
-    `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`,
-  )
   const controller = new AbortController()
   res.once('close', () => {
     if (!res.writableFinished) controller.abort()
@@ -85,7 +105,13 @@ export function nodeListener(
   return (req, res) => {
     void (async () => {
       try {
-        const response = await server.fetch(toRequest(req, res), {
+        const request = toRequest(req, res)
+        if (!request) {
+          res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+          res.end('Bad Request: invalid Host header')
+          return
+        }
+        const response = await server.fetch(request, {
           remoteAddress: req.socket.remoteAddress,
         })
         await writeResponse(response, res, req.method === 'HEAD')
@@ -105,14 +131,14 @@ export function nodeUpgradeListener(
 ): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
   return (req, socket, head) => {
     void (async () => {
+      const url = requestUrl(req)
+      if (!url) {
+        socket.end('HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
+        return
+      }
       const headers = new Headers()
       for (let i = 0; i < req.rawHeaders.length; i += 2)
         headers.append(req.rawHeaders[i] as string, req.rawHeaders[i + 1] as string)
-      const secure = (req.socket as { encrypted?: boolean }).encrypted === true
-      const url = new URL(
-        req.url ?? '/',
-        `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}`,
-      )
       const request = new Request(url, { method: req.method ?? 'GET', headers })
       let upgraded = false
       const response = await server.fetch(request, {

@@ -199,9 +199,21 @@ describe('handler', () => {
     )
     expect((await handle(get('/boom'))).status).toBe(418)
     expect((await handle(get('/missing'))).status).toBe(404)
-    const slash = await handle(get('/blog/x/'))
+    const slash = await handle(get('/blog/x/?a=1'))
     expect(slash.status).toBe(308)
-    expect(slash.headers.get('location')).toBe('http://localhost/blog/x')
+    expect(slash.headers.get('location')).toBe('/blog/x?a=1')
+  })
+
+  test('the trailing-slash redirect is a path on this site, never protocol-relative', async () => {
+    const handle = createHandler({ routes: [], manifest })
+    for (const [path, to] of [
+      ['//evil.example/a/', '/evil.example/a'],
+      ['/\\evil.example/a/', '/evil.example/a'],
+      ['///', '/'],
+    ] as const) {
+      const r = await handle(get(path))
+      expect([r.status, r.headers.get('location')]).toEqual([308, to])
+    }
   })
 
   test('preloads the fonts listed in the manifest, before a linked stylesheet', async () => {

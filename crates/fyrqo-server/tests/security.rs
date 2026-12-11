@@ -50,3 +50,12 @@ async fn a_post_to_a_hashed_asset_path_cannot_replace_the_asset() {
     assert_eq!(body, asset);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn the_trailing_slash_redirect_stays_on_this_site() {
+    let s = server(app(), serde_json::json!({}));
+    for (target, to) in [("//evil.example/a/", "/evil.example/a"), ("/public/?x=1", "/public?x=1"), ("///", "/")] {
+        let r = s.fetch(request("GET", target, &[("host", "ok.test"), ("accept", "text/html")]), None).await;
+        assert_eq!((r.status().as_u16(), r.headers()["location"].to_str().unwrap()), (308, to), "{target}");
+    }
+}

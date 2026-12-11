@@ -1,16 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { PageModule } from '#router'
 import { serveBun } from '../../src/serve/hosts/bun.ts'
 import { serveNode } from '../../src/serve/hosts/node.ts'
 import { serve } from '../../src/serve/index.ts'
+import { type App, createHandler } from '../../src/server/index.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-hosts-'))
 writeFileSync(join(dir, 'file.txt'), '0123456789')
 
 const app = async (request: Request): Promise<Response> => {
   const url = new URL(request.url)
+  if (request.headers.get('x-echo') === 'url') return new Response(request.url)
   if (url.pathname === '/stream') {
     let i = 0
     return new Response(
@@ -93,6 +97,23 @@ for (const [name, start] of [
         await s.stop()
       }
     })
+    test('the request target is only ever a path on the Host; a bad Host is a 400', async () => {
+      const s = await start()
+      try {
+        const get = (target: string, host: string): Promise<{ status: number; body: string }> =>
+          raw(s.port, `GET ${target} HTTP/1.1\r\nHost: ${host}\r\nX-Echo: url\r\n`)
+        expect((await get('//evil.example/a', 'victim.example')).body).toBe(
+          'http://victim.example//evil.example/a',
+        )
+        expect((await get('http://other.example/p?q=1', 'victim.example')).body).toBe(
+          'http://victim.example/p?q=1',
+        )
+        for (const host of ['x/admin?', '[::1]/admin?', 'a@b'])
+          expect((await get('/public', host)).status).toBe(400)
+      } finally {
+        await s.stop()
+      }
+    })
     test('graceful stop lets the in-flight request finish', async () => {
       const s = await start()
       const pending = fetch(`http://127.0.0.1:${s.port}/slow`).then((r) => r.text())
@@ -102,6 +123,63 @@ for (const [name, start] of [
     })
   })
 }
+
+/** One HTTP/1.1 request over a raw socket (fetch would normalize the target). */
+function raw(
+  port: number,
+  head: string,
+  body = '',
+): Promise<{ status: number; body: string; head: string }> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () =>
+      socket.write(`${head}Content-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`),
+    )
+    let out = ''
+    socket.on('data', (d) => (out += d))
+    socket.on('error', reject)
+    socket.on('end', () => {
+      const at = out.indexOf('\r\n\r\n')
+      const head = out.slice(0, at)
+      let rest = out.slice(at + 4)
+      // Chunked bodies (node:http): drop the chunk sizes.
+      if (/transfer-encoding: chunked/i.test(head))
+        rest = rest.replace(/(?:^|\r\n)[\da-f]+\r\n/gi, '').replace(/\r\n$/, '')
+      resolve({ status: Number(head.split(' ')[1]), body: rest, head })
+    })
+  })
+}
+
+test('node:http: a `//host/` target can neither pass the cross-site check nor redirect off-site', async () => {
+  let ran = 0
+  const page: PageModule = {
+    action: () => {
+      ran++
+      return { ok: true }
+    },
+    default: () => 'transfer',
+  }
+  const routed: App = {
+    // A catch-all, so the path matches and only the cross-site check can stop the action.
+    routes: [{ id: '/[...rest]', pattern: '/[...rest]', page, layouts: [] }],
+    manifest: { islands: {}, loader: '' },
+  }
+  const handler = createHandler(routed)
+  const s = await serveNode(handler, { port: 0, host: '127.0.0.1', shutdown: { signals: false } })
+  try {
+    const post = await raw(
+      s.port,
+      'POST //evil.example/transfer HTTP/1.1\r\nHost: victim.example\r\nOrigin: http://evil.example\r\nContent-Type: application/x-www-form-urlencoded\r\n',
+      'a=1',
+    )
+    expect(post.status).toBe(403)
+    expect(ran).toBe(0)
+    const slash = await raw(s.port, 'GET //evil.example/a/ HTTP/1.1\r\nHost: victim.example\r\n')
+    expect(slash.status).toBe(308)
+    expect(/^location: (.*)$/im.exec(slash.head)?.[1]).toBe('/evil.example/a')
+  } finally {
+    await s.stop()
+  }
+})
 
 test('serve() picks the host it runs on', async () => {
   const s = await serve(app, { port: 0, host: '127.0.0.1', shutdown: { signals: false } }, [

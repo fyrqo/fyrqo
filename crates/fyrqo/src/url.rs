@@ -57,6 +57,12 @@ impl fmt::Display for Url {
     }
 }
 
+/// A path that stays on this site as a `Location`: its leading slashes (and backslashes, which
+/// browsers read as slashes) collapse to one, so `//evil.example/a` can't be protocol-relative.
+pub fn local_path(path: &str) -> String {
+    format!("/{}", path.trim_start_matches(['/', '\\']))
+}
+
 /// `application/x-www-form-urlencoded` pairs (query strings and form bodies).
 pub fn query_pairs(s: &str) -> Vec<(String, String)> {
     s.split('&')

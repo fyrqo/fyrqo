@@ -143,4 +143,4 @@ With [`i18n`](/docs/i18n), routes are still written once, without a locale. The 
 
 ## Trailing slashes
 
-`/about/` permanently redirects (308) to `/about`, so every page has exactly one URL.
+`/about/` permanently redirects (308) to `/about`, so every page has exactly one URL. The `Location` is a path on the same site (`/about`, with the query kept), never a full URL, and leading slashes collapse to one, so `//example.com/` can't send anyone to another site.

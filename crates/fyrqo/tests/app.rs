@@ -111,7 +111,7 @@ fn etag_304_head_and_trailing_slash() {
     assert!(h.contains_key("etag"));
     let (status, h, _) = send(&a, req("GET", "/blog/hi/?x=1", &[HTML], ""));
     assert_eq!(status, 308);
-    assert_eq!(h["location"], "http://site.test/blog/hi?x=1");
+    assert_eq!(h["location"], "/blog/hi?x=1");
 }
 
 #[test]
