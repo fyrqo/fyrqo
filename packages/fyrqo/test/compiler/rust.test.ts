@@ -551,3 +551,48 @@ export default function P() { return <p>{size.value}</p> }`,
     /string literal/,
   )
 })
+
+test('try: the catch handler runs before the finalizer, and a finalizer return wins', () => {
+  const code = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function GET() {
+      let log = ''
+      try {
+        throw new Error('boom')
+      } catch {
+        log += 'caught'
+      } finally {
+        log += 'cleaned'
+      }
+      return json({ log })
+    }`)
+  // ECMAScript order: try, then catch on a throw, then finally with the pending completion.
+  expect(code.indexOf('"caught"')).toBeGreaterThan(-1)
+  expect(code.indexOf('"caught"')).toBeLessThan(code.indexOf('"cleaned"'))
+  // A rethrow from the handler still runs the finalizer before propagating.
+  const rethrow = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function GET() {
+      try {
+        throw new Error('a')
+      } catch (e) {
+        throw e
+      } finally {
+        console.log('cleaned')
+      }
+    }`)
+  const handler = rethrow.search(/return Err\(__err\d+\);/)
+  expect(handler).toBeGreaterThan(-1)
+  expect(handler).toBeLessThan(rethrow.search(/match __try\d+ \{ Ok\(Some/))
+  // A `return` in the finalizer applies after the pending completion was settled, so it wins.
+  const fin = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function GET() {
+      try {
+        return json({ from: 'try' })
+      } finally {
+        return json({ from: 'finally' })
+      }
+    }`)
+  expect(fin.indexOf('"finally"')).toBeLessThan(fin.search(/match __try\d+ \{ Ok\(Some/))
+})

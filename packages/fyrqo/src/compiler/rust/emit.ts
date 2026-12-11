@@ -1297,23 +1297,31 @@ export class Emitter {
     return r.kind === 'endpoint' || (r.kind === 'try' && r.response)
   }
 
-  /** `try { } catch (e) { } finally { }`: the body runs in a block whose errors are caught. */
+  /**
+   * `try { } catch (e) { } finally { }` in ECMAScript order: the body runs in a block whose
+   * errors are caught; on an error the handler runs in its own block; then the finalizer runs
+   * with the pending completion, which applies last (a `return` in the finalizer wins).
+   */
   private tryStmt(s: Node, scope: Scope): string {
     const response = this.returnsResponse()
     const t = this.uid('__try')
     const err = this.uid('__err')
     const ty = response ? 'fyrqo::Response' : 'fyrqo::Value'
-    this.fn.ret.push({ kind: 'try', response })
-    let body: string
-    try {
-      body = this.block(s.block.body, scope.child())
-    } finally {
-      this.fn.ret.pop()
+    /** A block that completes with `Ok(None)`, `Ok(Some(returned))` or `Err(thrown)`. */
+    const completion = (emit: () => string): string => {
+      this.fn.ret.push({ kind: 'try', response })
+      let body: string
+      try {
+        body = emit()
+      } finally {
+        this.fn.ret.pop()
+      }
+      return this.fn.async
+        ? `(async { ${body} #[allow(unreachable_code)] Ok::<Option<${ty}>, fyrqo::Error>(None) }).await`
+        : `(|| -> fyrqo::Result<Option<${ty}>> { ${body} #[allow(unreachable_code)] Ok(None) })()`
     }
-    const run = this.fn.async
-      ? `(async { ${body} #[allow(unreachable_code)] Ok::<Option<${ty}>, fyrqo::Error>(None) }).await`
-      : `(|| -> fyrqo::Result<Option<${ty}>> { ${body} #[allow(unreachable_code)] Ok(None) })()`
-    let onErr = '{}'
+    const run = completion(() => this.block(s.block.body, scope.child()))
+    let handle = ''
     if (s.handler) {
       const inner = scope.child()
       let bind = ''
@@ -1323,10 +1331,11 @@ export class Emitter {
         inner.set(param.name, { kind: 'value', rust, error: err })
         bind = `let ${rust}: fyrqo::Value = fyrqo::js::caught(&${err});`
       } else if (param) bind = this.bindPattern(param, `fyrqo::js::caught(&${err})`, inner)
-      onErr = `{ ${bind} ${this.block(s.handler.body.body, inner)} }`
-    } else onErr = `{ return Err(${err}); }`
+      const caught = completion(() => `${bind} ${this.block(s.handler.body.body, inner)}`)
+      handle = `let ${t} = match ${t} { Err(${err}) => ${caught}, done => done };`
+    }
     const fin = s.finalizer ? this.block(s.finalizer.body, scope.child()) : ''
-    return `let ${t} = ${run}; ${fin} match ${t} { Ok(Some(__v)) => { ${this.returnValue('__v')} } Ok(None) => {} Err(${err}) => ${onErr} }`
+    return `let ${t} = ${run}; ${handle} ${fin} match ${t} { Ok(Some(__v)) => { ${this.returnValue('__v')} } Ok(None) => {} Err(${err}) => { return Err(${err}); } }`
   }
 
   stmt(s: Node, scope: Scope): string {

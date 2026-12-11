@@ -116,6 +116,8 @@ const basicCases: Case[] = [
   { path: '/api/notes' },
   // rust: imports: the addon on the TS runtime, the linked crate in the Rust build.
   { path: '/api/slug?title=Hello%2C%20Big%20World!' },
+  // Language semantics of compiled code: control flow and the arguments of built-ins.
+  { path: '/api/semantics' },
   // route(): validation, RFC 9457 problems, OpenAPI document and docs page.
   { path: '/api/users/123e4567-e89b-12d3-a456-426614174000?expand=roles' },
   { path: '/api/users/123e4567-e89b-12d3-a456-426614174000?limit=0&expand=x' },
