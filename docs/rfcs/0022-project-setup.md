@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
 ## Summary
@@ -104,6 +104,14 @@ Every generated project passes `typecheck`, `lint`, `test` and `build` as genera
 
   Generators read the project's layout and schema library from its config, so their output matches the project.
 
+- **`fyrqo doctor`** checks a project and says how to fix what it finds:
+  - versions of Fyrqo, the runtime and the adapter that don't fit together;
+  - config options that no longer exist;
+  - generated types that are out of date;
+  - a server-only or environment mistake (RFC 0015).
+- **`fyrqo info`** prints the versions, runtime, adapter, operating system and enabled features, ready to paste
+  into a bug report. It prints no secrets and no environment values.
+
 ### 4. Nothing hardcoded
 
 - Folder names come from config (`srcDir`, the routes folder, `--api-dir`, the contracts folder), and generators
@@ -167,7 +175,6 @@ additive.
 The parts that depend on other RFCs (contracts, services, hooks, sessions) arrive with them. Until then, those
 choices are hidden.
 
-## Unresolved questions
+## Decided
 
-- Should the default kind be "App with API" or "App only"? "App with API" shows the whole stack; "App only" is
-  smaller.
+- **The default kind** is "App with API".

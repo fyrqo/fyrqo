@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
 ## Summary
@@ -116,7 +116,6 @@ Additive: `s.*` keeps working unchanged and gets faster.
 3. The other places schemas go (channels, stores, env) as their RFCs land.
 4. `types.generate`, and the recipes with tested examples.
 
-## Unresolved questions
+## Decided
 
-- **Should `type<T>()` exist at all?** It's unvalidated input. It's honest about it, and it's what Kysely and
-  plain-SQL apps need.
+- **`type<T>()` is included.** It is unvalidated, says so in its docs, and is what Kysely and plain-SQL apps need.

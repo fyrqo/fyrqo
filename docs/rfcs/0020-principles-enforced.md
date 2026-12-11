@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
 - Tracking issue:
 
 ## Summary
@@ -131,6 +131,6 @@ No change for apps, except new options where values were fixed.
 4. Typed AST adapter and DOM guards, bringing `as unknown as` to 0.
 5. Type tests for every public export.
 
-## Unresolved questions
+## Decided
 
-None yet.
+Nothing was left open.
