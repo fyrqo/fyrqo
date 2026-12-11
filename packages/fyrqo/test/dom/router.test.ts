@@ -676,6 +676,37 @@ describe('client router', () => {
     document.getElementById('export')?.remove()
   })
 
+  test('a form answered with something that could run a script is downloaded, not opened as a page of the app', async () => {
+    const assigned: string[] = []
+    const original = location.assign
+    Object.defineProperty(location, 'assign', {
+      value: (u: string) => assigned.push(u),
+      configurable: true,
+    })
+    const clicked: string[] = []
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      clicked.push(this.href)
+    }
+    pages['/badge'] = {
+      html: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+      type: 'image/svg+xml',
+    }
+    const outlet = document.querySelector('fyrqo-outlet') as HTMLElement
+    outlet.insertAdjacentHTML(
+      'beforeend',
+      '<form id="badge" method="post" action="/badge"><button>Make</button></form>',
+    )
+    submit(document.getElementById('badge') as HTMLFormElement)
+    for (let i = 0; i < 50 && assigned.length + clicked.length === 0; i++) await Bun.sleep(5)
+    Object.defineProperty(location, 'assign', { value: original, configurable: true })
+    HTMLAnchorElement.prototype.click = click
+    // Opened from a blob it would run with the app's origin and without its own response headers.
+    expect(assigned).toEqual([])
+    expect(clicked.length).toBe(1)
+    expect(clicked[0]).toStartWith('blob:')
+    expect(navigation.state.value).toBe('idle')
+  })
   test('restored from the back/forward cache: navigation state resets', () => {
     navigation.state // read
     const e = Object.assign(new Event('pageshow'), { persisted: true })

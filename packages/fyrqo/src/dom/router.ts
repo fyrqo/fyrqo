@@ -361,21 +361,27 @@ async function go(href: string, options: GoOptions): Promise<void> {
       // would be a second request, and a GET where the form had posted: show the answer that is here, as the
       // browser would have. One it is told to keep is downloaded, and the visitor stays on the page; so they do
       // when there is nothing to show (204).
-      const file = URL.createObjectURL(await loaded.res.blob())
       const keep = loaded.res.headers.get('content-disposition') ?? ''
-      if (ctl !== controller) return
-      const download = /^attachment/i.test(keep)
-      if (download || loaded.status === 204) {
-        if (download) {
-          const a = document.createElement('a')
-          a.href = file
-          a.download = /filename="?([^";]*)/i.exec(keep)?.[1] ?? ''
-          a.click()
-          // The download has the bytes by then: let go of the page's copy.
-          setTimeout(URL.revokeObjectURL, 4e4, file)
+      // Only what cannot run a script is opened from the copy held here (JSON, text, a PDF, a picture). Anything
+      // else (SVG, XML) would run as a page of the app without the headers its response came with: downloaded.
+      const show = /^(text\/(plain|csv)|application\/(pdf|\S*json)|image\/(?!svg))/i.test(
+        loaded.type,
+      )
+      if (loaded.status !== 204) {
+        const file = URL.createObjectURL(await loaded.res.blob())
+        if (ctl !== controller) return
+        if (show && !/^attachment/i.test(keep)) {
+          location.assign(file)
+          return
         }
-        finish()
-      } else location.assign(file)
+        const a = document.createElement('a')
+        a.href = file
+        a.download = /filename="?([^";]*)/i.exec(keep)?.[1] ?? ''
+        a.click()
+        // The download has the bytes by then: let go of the page's copy.
+        setTimeout(URL.revokeObjectURL, 4e4, file)
+      }
+      finish()
       return
     }
     if (!next || meta(next).build !== config.build) {
