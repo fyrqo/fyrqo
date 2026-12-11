@@ -33,7 +33,6 @@ An enterprise review asks the same questions every time. Where Fyrqo stands toda
 | Authorization | `handle` in `src/hooks.ts` | No per-route guard declared next to the route |
 | Secrets in the browser | Server exports are stripped | Islands can import server code (RFC 0015) |
 | Double submits (payments) | Nothing | No idempotency keys for actions and endpoints |
-| Money and numbers | `fyrqo/fmt` (Intl) | No decimal-safe money type; floats are easy to misuse |
 | Logging, tracing, metrics | Nothing built in | No structured logs, request ids, OpenTelemetry, metrics or error-reporting hook |
 | Audit trail | Nothing | No audit events for security-relevant actions |
 | Supply chain | npm provenance, crates.io trusted publishing, CodeQL, OpenSSF Scorecard, a rule set on `main`, pinned Actions, the dependency policy (RFC 0013) | No SBOM; no signed checksums for the Rust binaries; no published Scorecard badge or threshold |
@@ -130,16 +129,7 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 - **Slow requests:** documented header and body read timeouts (they exist in `serve` and `fyrqo-server`), with
   defaults suited to a public site.
 
-### 5. Money and precise numbers
-
-- `fyrqo/fmt` gains `money(amount, currency, locale)`. It takes the amount as minor units (`bigint`) or as a
-  decimal string, never as a float.
-- `decimal`: a small decimal type with explicit rounding modes (half-even by default, as banks use) for adding,
-  subtracting and allocating amounts.
-- The typed serializer (RFC 0016) carries `bigint` and decimals between server and browser without loss.
-- Both runtimes, with parity tests on rounding.
-
-### 6. Observability
+### 5. Observability
 
 - **Structured logs:** one JSON line per request (method, route id, status, duration, request id, runtime), plus
   errors with their stack, on both runtimes. `logging: { level, format: 'json' | 'pretty', redact: ['authorization', 'cookie', …] }`.
@@ -163,7 +153,7 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 - **Health:** the existing health path is documented as the liveness check. A `ready` check (after start-up and
   any `init` hook) is added for Kubernetes readiness.
 
-### 7. Audit events
+### 6. Audit events
 
 - `ctx.audit(event, details)` writes a structured audit event with:
   - who (from `ctx.locals.user`);
@@ -174,7 +164,7 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 - Fyrqo emits its own events when sessions are used (session created, regenerated, destroyed), and when a guard
   denies access, a CSRF check fails or a rate limit is hit.
 
-### 8. Supply chain and release integrity
+### 7. Supply chain and release integrity
 
 - **SBOM:** CycloneDX for the npm package and the crates, attached to every GitHub release.
 - **Signed artifacts:** the Rust binaries and the release tarballs get build provenance attestations
@@ -185,7 +175,7 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 - **For apps:** `fyrqo build --sbom` writes the app's own SBOM, including what Fyrqo bundled into the client.
 - **Scorecard:** keep a score of 8 or more, with the badge in the README.
 
-### 9. Accessibility and privacy statements
+### 8. Accessibility and privacy statements
 
 - **Accessibility:** axe-core runs in the e2e suite on every example page, and a violation fails CI. The docs
   state the target, WCAG 2.2 AA, and what the framework guarantees: focus management on client navigation, route
@@ -198,7 +188,7 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 
   Suitable to cite in a DPIA.
 
-### 10. Hosting in a locked-down environment
+### 9. Hosting in a locked-down environment
 
 - **Container:** a reference `Dockerfile` (distroless, non-root, read-only root filesystem) for the TS server and
   the Rust binary.
@@ -211,7 +201,7 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 - **Node-only toolchains:** the Vite plugin (on the roadmap), for companies that can't adopt Bun for builds. The
   Node adapter already runs the server on Node.
 
-### 11. Stability and support policy (published before 1.0)
+### 10. Stability and support policy (published before 1.0)
 
 - **Semver:** majors only for breaking changes. Each comes with migration notes and, where possible, a codemod in
   `fyrqo migrate` (which exists: `fyrqo migrate one-package`).
@@ -227,15 +217,19 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 
 ## Cost
 
-- **Client:**
-  - SRI and nonces change markup only;
-  - the money and decimal helpers are in `fyrqo/fmt`, tree-shaken;
-  - nothing else ships to the browser.
+- **Client:** SRI and nonces change markup only; nothing else ships to the browser.
 - **Server:**
   - every part is off until configured, except the cookie defaults and request ids;
   - request ids are about a microsecond per request;
   - the OpenTelemetry exporter is loaded only when configured.
 - **Rust:** the same features behind the same config, built from the spec.
+
+## Not in scope
+
+**Money, decimals and rounding.** How an app stores, rounds and computes amounts is the business's own
+responsibility, and its auditors'. A framework that ships money arithmetic takes on risk it can't own. Fyrqo
+carries `bigint` and exact values between server and browser without loss (RFC 0016's serializer), and stops there.
+Precise numbers belong in the data layer.
 
 ## Alternatives
 
@@ -258,13 +252,12 @@ In order of what reviews ask first:
 5. Rate limits and idempotency.
 6. OpenTelemetry, metrics and readiness.
 7. Audit events.
-8. Money and decimals.
-9. SBOM, attestations and reproducible builds.
-10. axe in CI, the accessibility and privacy pages.
-11. The container and Kubernetes guide, and the air-gapped guide.
-12. Script inventory and change reporting (PCI).
-13. Support policy and `SECURITY.md` targets.
-14. The authentication recipes with tested examples.
+8. SBOM, attestations and reproducible builds.
+9. axe in CI, the accessibility and privacy pages.
+10. The container and Kubernetes guide, and the air-gapped guide.
+11. Script inventory and change reporting (PCI).
+12. Support policy and `SECURITY.md` targets.
+13. The authentication recipes with tested examples.
 
 Each part lands in TS and Rust, with docs, tests and changesets, and within RFC 0017's performance contract.
 

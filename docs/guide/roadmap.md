@@ -57,7 +57,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | 0015 Server-only code | `*.server.ts`, `src/server/` and `fyrqo/server-only` can't reach the browser (the build fails); only `FYRQO_PUBLIC_` environment variables do |
 | 0016 State | Updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo |
 | 0017 Performance contract | Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes |
-| 0018 Enterprise readiness | Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, money and decimals, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy |
+| 0018 Enterprise readiness | Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy |
 
 ## Next for runtimes
 
