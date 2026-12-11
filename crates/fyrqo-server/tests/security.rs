@@ -216,3 +216,52 @@ async fn an_sse_client_too_far_behind_is_disconnected_and_one_that_reads_keeps_u
     assert!(ended.is_ok(), "the slow stream ended");
     assert!(received <= 1_048_576 + 30_000, "{received}");
 }
+
+#[tokio::test]
+async fn realtime_max_queued_bytes_sets_how_far_behind_a_client_may_fall() {
+    // Whether a client that never reads is disconnected by one blast of 200 kB (a fifth of the default limit).
+    async fn dropped(realtime: serde_json::Value) -> bool {
+        let chunk = Value::str("x".repeat(20_000));
+        let feed = fyrqo::realtime::Channel::new("feed").handler(
+            "blast",
+            fyrqo::realtime::handler_fn(move |conn, _| {
+                for _ in 0..10 {
+                    conn.broadcast(&Value::str("chunk"), &chunk);
+                }
+                async { Ok(Value::Undefined) }
+            }),
+        );
+        let options: AppOptions = serde_json::from_value(serde_json::json!({ "realtime": realtime })).unwrap();
+        let s = server(
+            App::builder().channel(feed).options(options).build().unwrap(),
+            serde_json::json!({ "compression": false }),
+        );
+        let open = || {
+            s.fetch(request("GET", "/_fyrqo/ch/feed", &[("host", "ok.test"), ("accept", "text/event-stream")]), None)
+        };
+        let Body::Stream(mut slow) = open().await.into_body() else { panic!("an SSE stream") };
+        let Body::Stream(mut fast) = open().await.into_body() else { panic!("an SSE stream") };
+        hello(&mut slow).await;
+        let (id, token) = hello(&mut fast).await;
+        let mut r = request(
+            "POST",
+            &format!("/_fyrqo/ch/feed?sid={id}"),
+            &[("host", "ok.test"), ("x-fyrqo-channel-token", &token)],
+        );
+        *r.body_mut() = Body::from(r#"{"t":"emit","e":"blast","d":null}"#.to_string());
+        assert_eq!(s.fetch(r, None).await.status(), 204);
+        // A stream that was cut ends; one that was not stays open after its ten frames.
+        let mut frames = 0;
+        let ended = tokio::time::timeout(std::time::Duration::from_millis(500), async {
+            while let Some(Ok(bytes)) = slow.next().await {
+                frames += String::from_utf8_lossy(&bytes).matches("data: ").count();
+            }
+        })
+        .await
+        .is_ok();
+        assert!(ended || frames == 10, "an open stream delivered every frame: {frames}");
+        ended
+    }
+    assert!(!dropped(serde_json::json!({})).await, "the default leaves room for 200 kB");
+    assert!(dropped(serde_json::json!({ "maxQueuedBytes": 50_000 })).await, "a limit of 50 kB does not");
+}

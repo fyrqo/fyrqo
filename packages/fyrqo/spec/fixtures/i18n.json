@@ -1273,6 +1273,202 @@
         "locale": "en",
         "path": "/"
       }
+    },
+    {
+      "name": "crawlers: the app's own list names who is never redirected",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "crawlers": ["acmebot"]
+      },
+      "request": {
+        "url": "http://localhost/",
+        "acceptLanguage": "es",
+        "userAgent": "AcmeBot/1.0 (+https://acme.dev/bot)"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/",
+        "vary": ["Cookie", "Accept-Language"]
+      }
+    },
+    {
+      "name": "crawlers: the app's own list replaces the built-in one",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "crawlers": ["acmebot"]
+      },
+      "request": {
+        "url": "http://localhost/",
+        "acceptLanguage": "es",
+        "userAgent": "Mozilla/5.0 (compatible; Googlebot/2.1)"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/",
+        "redirect": "/es",
+        "status": 302,
+        "vary": ["Cookie", "Accept-Language"]
+      }
+    },
+    {
+      "name": "crawlers: an empty list leaves only clients without Accept-Language",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "crawlers": []
+      },
+      "request": {
+        "url": "http://localhost/",
+        "userAgent": "Mozilla/5.0 (compatible; Googlebot/2.1)"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/",
+        "vary": ["Cookie", "Accept-Language"]
+      }
+    },
+    {
+      "name": "redirectStatus: the status of the redirect to the detected locale",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "redirectStatus": 307
+      },
+      "request": {
+        "url": "http://localhost/",
+        "acceptLanguage": "es"
+      },
+      "expect": {
+        "locale": "es",
+        "path": "/",
+        "redirect": "/es",
+        "status": 307,
+        "vary": ["Cookie", "Accept-Language"]
+      }
+    },
+    {
+      "name": "redirectStatus: the source's own prefix still redirects for good",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "redirectStatus": 307
+      },
+      "request": {
+        "url": "http://localhost/en/pricing"
+      },
+      "expect": {
+        "locale": "en",
+        "path": "/pricing",
+        "redirect": "/pricing",
+        "status": 308
+      }
     }
   ],
   "links": [

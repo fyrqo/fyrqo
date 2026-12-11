@@ -351,6 +351,12 @@ pub struct I18nOptions {
     /// Absolute origin for alternate and canonical links (`https://acme.dev`). Default: the request's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+    /// User agents never redirected by `Accept-Language`: lowercase substrings. Default: the common search and link-preview bots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crawlers: Option<Vec<String>>,
+    /// Status of the redirect to the detected locale. Default 302.
+    #[serde(rename = "redirectStatus", default, skip_serializing_if = "Option::is_none")]
+    pub redirect_status: Option<u32>,
     pub catalogs: serde_json::Value,
     /// `head` strings (title, description, meta content) → message id.
     #[serde(default)]
@@ -626,6 +632,9 @@ pub struct RealtimeOptions {
     /// Largest accepted message, in bytes.
     #[serde(rename = "maxMessageBytes", default, skip_serializing_if = "Option::is_none")]
     pub max_message_bytes: Option<u64>,
+    /// Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects).
+    #[serde(rename = "maxQueuedBytes", default, skip_serializing_if = "Option::is_none")]
+    pub max_queued_bytes: Option<u64>,
     /// Transports offered: `websocket`, `sse`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transports: Option<Vec<Transport>>,

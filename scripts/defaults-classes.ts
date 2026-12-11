@@ -101,12 +101,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   // Should be changeable, and are not yet (RFC 0020, step 2)
   ISR_KV_PREFIX: planned('`app.isr.cache.prefix`'),
   ISR_MAX_HOSTS: planned('`app.isr.maxHosts`'),
-  REALTIME_MAX_QUEUED_BYTES: planned('`realtime.maxQueuedBytes`'),
   IMAGE_PREFIX: planned('`image.prefix`'),
   I18N_CHUNK_PREFIX: planned('`i18n.chunkPrefix`'),
-  I18N_CRAWLERS: planned('`i18n.crawlers`'),
   I18N_UNLOCALIZED: planned(
     '`i18n.unlocalized`, and endpoint folders found by the build (RFC 0019)',
   ),
-  I18N_REDIRECT_STATUS: planned('`i18n.redirectStatus`'),
 }

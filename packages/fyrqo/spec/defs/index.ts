@@ -85,6 +85,11 @@ const RealtimeOptions = s
   .object({
     heartbeat: u64().optional().describe('Milliseconds between SSE keep-alive comments.'),
     maxMessageBytes: u64().optional().describe('Largest accepted message, in bytes.'),
+    maxQueuedBytes: u64()
+      .optional()
+      .describe(
+        'Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects).',
+      ),
     transports: s.array(Transport).optional().describe('Transports offered: `websocket`, `sse`.'),
   })
   .named('RealtimeOptions')
@@ -312,6 +317,15 @@ const I18nOptions = s
       .describe(
         "Absolute origin for alternate and canonical links (`https://acme.dev`). Default: the request's.",
       ),
+    crawlers: s
+      .array(s.string())
+      .optional()
+      .describe(
+        'User agents never redirected by `Accept-Language`: lowercase substrings. Default: the common search and link-preview bots.',
+      ),
+    redirectStatus: u32()
+      .optional()
+      .describe('Status of the redirect to the detected locale. Default 302.'),
     catalogs: I18nCatalogs,
     head: s
       .record(u32())

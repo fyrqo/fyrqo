@@ -348,6 +348,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
   const transports = r.options?.transports ?? r.defaults.transports
   const max = r.options?.maxMessageBytes ?? r.defaults.maxMessageBytes
   const heartbeat = r.options?.heartbeat ?? r.defaults.heartbeat
+  const maxQueued = r.options?.maxQueuedBytes ?? REALTIME_MAX_QUEUED_BYTES
   const method = r.request.method
   // A frame for an SSE session, from the client that opened it: the session's id is no secret
   // (handlers may share `conn.id`), its token is (only that client got it, in `hello`).
@@ -399,7 +400,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
       // A client that can't keep up (hosts that report what's still unsent): disconnected, not
       // buffered without end. It reconnects.
       const behind = 'bufferedAmount' in socket ? socket.bufferedAmount : undefined
-      if (typeof behind === 'number' && behind > REALTIME_MAX_QUEUED_BYTES) {
+      if (typeof behind === 'number' && behind > maxQueued) {
         socket.close(1013, 'Too far behind')
         return
       }
@@ -438,7 +439,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
         void s.hub.close(s)
       },
     },
-    { highWaterMark: REALTIME_MAX_QUEUED_BYTES, size: (chunk) => chunk?.byteLength ?? 0 },
+    { highWaterMark: maxQueued, size: (chunk) => chunk?.byteLength ?? 0 },
   )
   return new Response(body, {
     headers: {

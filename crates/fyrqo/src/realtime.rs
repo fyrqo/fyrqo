@@ -74,10 +74,16 @@ pub type FrameSink = Box<dyn Fn(String) + Send + Sync>;
 #[cfg(target_arch = "wasm32")]
 pub type FrameSink = Box<dyn Fn(String)>;
 
+/// A network client's queue: the bytes waiting in it, and how many may wait (`realtime.maxQueuedBytes`).
+struct Queued {
+    bytes: Arc<AtomicUsize>,
+    limit: usize,
+}
+
 enum Sink {
     Buffer(Vec<String>),
     /// A queue, and for network clients the bytes waiting in it (bounded: [`Session::delivered`]).
-    Open(UnboundedSender<String>, Option<Arc<AtomicUsize>>),
+    Open(UnboundedSender<String>, Option<Queued>),
     Func(FrameSink),
 }
 
@@ -318,12 +324,11 @@ impl Session {
                 Sink::Open(tx, queued) => {
                     // A client that can't keep up: disconnected (the queue ends), not buffered
                     // without end. It reconnects.
-                    if let Some(q) = queued {
-                        let limit = usize::try_from(crate::defaults::REALTIME_MAX_QUEUED_BYTES).unwrap_or(usize::MAX);
-                        if q.fetch_add(text.len(), Ordering::SeqCst) + text.len() > limit {
-                            tx.close_channel();
-                            return;
-                        }
+                    if let Some(q) = queued
+                        && q.bytes.fetch_add(text.len(), Ordering::SeqCst) + text.len() > q.limit
+                    {
+                        tx.close_channel();
+                        return;
                     }
                     let _ = tx.unbounded_send(text);
                 }
@@ -332,12 +337,12 @@ impl Session {
         }
     }
 
-    fn attach(&self, tx: UnboundedSender<String>, queued: Option<Arc<AtomicUsize>>) {
+    fn attach(&self, tx: UnboundedSender<String>, queued: Option<Queued>) {
         if let Ok(mut sink) = self.sink.lock() {
             if let Sink::Buffer(b) = &mut *sink {
                 for t in b.drain(..) {
                     if let Some(q) = &queued {
-                        q.fetch_add(t.len(), Ordering::SeqCst);
+                        q.bytes.fetch_add(t.len(), Ordering::SeqCst);
                     }
                     let _ = tx.unbounded_send(t);
                 }
@@ -351,7 +356,7 @@ impl Session {
         if let Ok(sink) = self.sink.lock()
             && let Sink::Open(_, Some(q)) = &*sink
         {
-            release(q, bytes);
+            release(&q.bytes, bytes);
         }
     }
 
@@ -570,6 +575,12 @@ pub fn offers(options: Option<&RealtimeOptions>, transport: &str) -> bool {
     )
 }
 
+/// How many bytes of frames may wait for one client, for a channel's app options (or the default).
+pub fn max_queued_bytes(options: Option<&RealtimeOptions>) -> usize {
+    let bytes = options.and_then(|o| o.max_queued_bytes).unwrap_or(crate::defaults::REALTIME_MAX_QUEUED_BYTES);
+    usize::try_from(bytes).unwrap_or(usize::MAX)
+}
+
 /// The message size limit for a channel's app options (or the default).
 pub fn max_message_bytes(options: Option<&RealtimeOptions>) -> usize {
     let bytes = options.and_then(|o| o.max_message_bytes).unwrap_or(crate::defaults::REALTIME_MAX_MESSAGE_BYTES);
@@ -744,7 +755,7 @@ pub async fn serve_in(
             };
             let (tx, rx) = unbounded();
             // The host reports each frame it sends (`Session::delivered`).
-            s.attach(tx, Some(Arc::new(AtomicUsize::new(0))));
+            s.attach(tx, Some(Queued { bytes: Arc::new(AtomicUsize::new(0)), limit: max_queued_bytes(options) }));
             let mut r = http::Response::new(crate::Body::Empty);
             *r.status_mut() = http::StatusCode::SWITCHING_PROTOCOLS;
             r.extensions_mut().insert(WsUpgrade(Arc::new(WsSession {
@@ -766,7 +777,7 @@ pub async fn serve_in(
     };
     let (tx, rx) = unbounded();
     let queued = Arc::new(AtomicUsize::new(0));
-    s.attach(tx, Some(queued.clone()));
+    s.attach(tx, Some(Queued { bytes: queued.clone(), limit: max_queued_bytes(options) }));
     let platform = ctx.platform.clone();
     let guard = CloseOnDrop { session: s, platform: platform.clone() };
     // Frames leave the queue as the body is read; when it ends (the session closed, or the client

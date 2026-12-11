@@ -138,11 +138,19 @@ pub fn localize_href(o: &I18nOptions, href: &str, target: &str, current: &str, p
 
 /// A known crawler, or a client that sends no `Accept-Language` (crawlers don't).
 pub fn is_crawler(user_agent: Option<&str>, accept_language: Option<&str>) -> bool {
+    crawler_among(None, user_agent, accept_language)
+}
+
+/// [`is_crawler`] with the app's own list of crawlers (`i18n.crawlers`, lowercase), when it has one.
+fn crawler_among(crawlers: Option<&[String]>, user_agent: Option<&str>, accept_language: Option<&str>) -> bool {
     if accept_language.is_none_or(str::is_empty) {
         return true;
     }
     let ua = user_agent.unwrap_or("").to_lowercase();
-    d::I18N_CRAWLERS.iter().any(|s| ua.contains(s))
+    match crawlers {
+        Some(list) => list.iter().any(|s| ua.contains(s.as_str())),
+        None => d::I18N_CRAWLERS.iter().any(|s| ua.contains(s)),
+    }
 }
 
 /// `Number(s)` for a `q` value (`NaN` for anything that isn't a decimal number).
@@ -257,7 +265,7 @@ pub fn resolve(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>) -> Resolution
     }
 
     let all: Vec<&str> = codes(o).collect();
-    let crawler = is_crawler(req.user_agent, req.accept_language);
+    let crawler = crawler_among(o.crawlers.as_deref(), req.user_agent, req.accept_language);
     let mut vary = Vec::new();
     let mut detected: Option<String> = None;
     for item in &o.detect {
@@ -283,7 +291,7 @@ pub fn resolve(o: &I18nOptions, url: &Url, req: LocaleRequest<'_>) -> Resolution
     let mut out = Resolution { path: path.to_string(), vary, ..Resolution::default() };
     if o.routing == I18nRouting::Prefix || (o.routing == I18nRouting::PrefixExceptSource && locale != o.source) {
         out.redirect = Some(format!("/{locale}{}{}", if path == "/" { "" } else { path }, url.search));
-        out.status = Some(u16::try_from(d::I18N_REDIRECT_STATUS).unwrap_or(302));
+        out.status = Some(u16::try_from(o.redirect_status.map_or(d::I18N_REDIRECT_STATUS, u64::from)).unwrap_or(302));
     }
     out.locale = locale;
     out

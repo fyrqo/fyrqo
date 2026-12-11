@@ -211,7 +211,13 @@ export interface FyrqoConfig {
   /** `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). */
   data?: DataOptions
   /** Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. */
-  realtime?: { heartbeat?: number; maxMessageBytes?: number; transports?: ('websocket' | 'sse')[] }
+  realtime?: {
+    heartbeat?: number
+    maxMessageBytes?: number
+    /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */
+    maxQueuedBytes?: number
+    transports?: ('websocket' | 'sse')[]
+  }
   /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`. */
   app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data' | 'headers'>
   /**
@@ -335,6 +341,14 @@ export interface I18nConfig {
   switch?: 'swap' | 'reload'
   /** Absolute origin for alternate, canonical and sitemap URLs. */
   site?: string
+  /**
+   * User agents never redirected by `Accept-Language`, as substrings (any case): crawlers index every locale from
+   * its own URL. Replaces the built-in list of search and link-preview bots. A client that sends no
+   * `Accept-Language` is never redirected either way.
+   */
+  crawlers?: string[]
+  /** Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. Default 302. */
+  redirectStatus?: 301 | 302 | 303 | 307 | 308
 }
 
 /** `i18n` with every option resolved. */
@@ -361,6 +375,9 @@ export interface ResolvedI18n {
   scripts: string[]
   switch: 'swap' | 'reload'
   site?: string
+  /** Lowercase. */
+  crawlers: string[]
+  redirectStatus: number
 }
 
 /** `i18n`: every option resolved and checked, defaults from `defaults.ts`. */
@@ -389,6 +406,11 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
   for (const [k, v] of [...Object.entries(i.from ?? {}), ...Object.entries(i.fallback ?? {})])
     if (!i.locales.includes(k) || !i.locales.includes(v))
       fail(`"${k}" → "${v}": both must be in locales.`)
+  const redirectStatus = i.redirectStatus ?? d.I18N_REDIRECT_STATUS
+  if (![301, 302, 303, 307, 308].includes(redirectStatus))
+    fail(`redirectStatus must be 301, 302, 303, 307 or 308, not ${redirectStatus}.`)
+  if (i.crawlers?.some((s) => typeof s !== 'string' || s === ''))
+    fail('crawlers must be non-empty strings (parts of a user agent).')
   const cookie =
     i.cookie === false
       ? false
@@ -415,6 +437,8 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     scripts: i.scripts ?? [],
     switch: i.switch ?? d.I18N_SWITCH,
     ...(i.site ? { site: i.site.replace(/\/$/, '') } : {}),
+    crawlers: (i.crawlers ?? d.I18N_CRAWLERS).map((s) => s.toLowerCase()),
+    redirectStatus,
   }
 }
 

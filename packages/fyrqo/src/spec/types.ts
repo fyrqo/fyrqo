@@ -221,6 +221,10 @@ export interface I18nOptions {
   cookie: I18nCookie | false
   /** Absolute origin for alternate and canonical links (`https://acme.dev`). Default: the request's. */
   site?: string
+  /** User agents never redirected by `Accept-Language`: lowercase substrings. Default: the common search and link-preview bots. */
+  crawlers?: string[]
+  /** Status of the redirect to the detected locale. Default 302. */
+  redirectStatus?: number
   catalogs: I18nCatalogs
   /** `head` strings (title, description, meta content) → message id. */
   head?: Record<string, number>
@@ -376,6 +380,8 @@ export interface RealtimeOptions {
   heartbeat?: number
   /** Largest accepted message, in bytes. */
   maxMessageBytes?: number
+  /** Bytes of outgoing frames one connection may have waiting: a client further behind is disconnected (it reconnects). */
+  maxQueuedBytes?: number
   /** Transports offered: `websocket`, `sse`. */
   transports?: Transport[]
 }
