@@ -64,6 +64,8 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | 0022 Project setup | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects |
 | 0023 Data drivers and jobs | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host |
 | 0024 Testing kit | `fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types |
+| 0025 Outbound HTTP | `fetch()` in loaders, actions and endpoints on both runtimes, as the Fetch standard describes it for servers, with pooled connections, HTTP/2 and limits |
+| 0026 Server capacity | Every core used on both runtimes (worker threads in Rust, worker processes in TypeScript), 10% of the machine left free by default, and a `503` instead of a freeze when full |
 
 ## Next for runtimes
 

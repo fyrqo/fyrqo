@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-12
 - Author(s): axxra
-- Status: draft
+- Status: accepted (the maintainer asked for it on 2026-12-12, with the standard and throughput requirements below)
 - Tracking issue:
 
 ## Summary
@@ -47,6 +47,26 @@ export async function loader(ctx: RequestContext) {
 The TypeScript runtime keeps the platform's `fetch` and gains the same limits, so a request that is refused on one
 runtime is refused on the other.
 
+### The standard it follows
+
+The supported forms behave as the Fetch standard says, in the server profile that WinterTC's Minimum Common Web
+API describes (the same one Bun, Node, Deno and Workers follow): redirects are followed, there is no cookie jar and
+no CORS, a body is read once, `signal` aborts the exchange. A form outside the subset stops the build; nothing is
+accepted and then done differently. The parity fixture compares both runtimes on the real responses.
+
+### Throughput
+
+Outbound calls are the slowest thing most loaders do, so the client is built for many of them at once:
+
+- **One client per process, shared by every request**, with a keep-alive connection pool per host. A loader never
+  pays for a new TCP and TLS handshake when a connection is free.
+- **HTTP/2 when the other side offers it** (ALPN), so many requests share one connection; HTTP/1.1 otherwise.
+- **Concurrent calls.** `await Promise.all([fetch(a), fetch(b)])` runs the requests at the same time on both
+  runtimes. The Rust translator doesn't accept `Promise.all` today; this RFC adds it for arrays of awaited calls.
+- **It runs on the server's worker threads** (RFC 0026): no thread per request, no blocking call.
+- **Bounded on purpose:** connections per host are capped, so a slow upstream can't take every connection and
+  every byte of memory with it. Past the cap a call waits its turn, inside its timeout.
+
 ### Limits
 
 New defaults in `packages/fyrqo/src/config/defaults.ts`, under `server.fetch`:
@@ -56,6 +76,9 @@ New defaults in `packages/fyrqo/src/config/defaults.ts`, under `server.fetch`:
 | `timeoutMs` | 10 000 | The whole exchange, unless the caller's `signal` ends it sooner |
 | `responseBytes` | 5 MB | What `text()` and `json()` read into memory |
 | `redirects` | 5 | Followed redirects |
+| `connectionsPerHost` | 64 | Open connections to one host; further calls wait |
+| `idlePerHost` | 16 | Idle connections kept for reuse |
+| `idleMs` | 90 000 | How long an idle connection is kept |
 
 A request to a private or loopback address is not refused by default. An `allow` list of hosts is an option, off
 by default, for apps that build URLs from input.
@@ -104,9 +127,11 @@ Nothing changes for code that builds today. Code that used a `rust:` function fo
 2. `Platform::fetch`, the native and Workers implementations, the limits in `defaults.ts`.
 3. The emitter: the accepted request and response forms, and a diagnostic for each refused one.
 4. The TypeScript runtime applies the same limits.
-5. Parity fixture: an endpoint that calls a local test server (status, headers, JSON, a timeout, a body over the
+5. Benchmark (`scripts/bench.ts`): a loader that makes one call and one that makes eight at once, against a local
+   server, on both runtimes: requests a second, and that connections are reused.
+6. Parity fixture: an endpoint that calls a local test server (status, headers, JSON, a timeout, a body over the
    limit, a redirect chain), compared across both runtimes.
-6. Docs: the guide section, the config table (generated).
+7. Docs: the guide section, the config table (generated).
 
 ## Unresolved questions
 
