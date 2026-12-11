@@ -47,6 +47,19 @@ export default function Page() { return null }
     expect(strip(plain)).toBe(plain)
   })
 
+  test("a `search` schema is the server's: it goes, and the schema builder with it", () => {
+    const out = strip(`
+import { s } from 'fyrqo/openapi'
+import { signal } from 'fyrqo'
+export const search = s.object({ q: s.string().optional() })
+export default function Page(props) { const n = signal(0); return props.search.q + n.value }
+`)
+    expect(out).not.toContain('fyrqo/openapi')
+    expect(out).not.toContain('s.object')
+    // The page still reads the parsed value from its props.
+    expect(out).toContain('props.search.q')
+  })
+
   test('only route modules are stripped, only in the client build', () => {
     const src =
       "import { db } from './db.ts'\nexport const loader = () => db\nexport default function Page() { return <p /> }"

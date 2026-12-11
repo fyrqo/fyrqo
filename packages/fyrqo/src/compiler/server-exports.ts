@@ -8,7 +8,10 @@ interface Node {
   [key: string]: unknown
 }
 
-/** Route-module exports that only ever run on the server. */
+/**
+ * Route-module exports that only ever run on the server. `search` is one: the server parses the query string with
+ * the schema and hands the page `props.search`, so the schema builder (`fyrqo/openapi`) never ships.
+ */
 export const SERVER_EXPORTS = new Set([
   'loader',
   'action',
@@ -18,6 +21,7 @@ export const SERVER_EXPORTS = new Set([
   'revalidate',
   'cache',
   'ssr',
+  'search',
 ])
 
 const isNode = (v: unknown): v is Node =>
