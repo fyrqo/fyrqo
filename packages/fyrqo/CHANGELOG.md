@@ -1,5 +1,61 @@
 # fyrqo
 
+## 0.8.1
+
+### Patch Changes
+
+- 46821f0: Fixes from an external audit of the client runtime and release tooling:
+  
+  - An effect that throws no longer stays dirty and blocks later updates; other queued effects still run.
+  - `store()`: writes apply in order, a load that finishes after a write no longer overwrites it, and a store switched off drops its stored copy.
+  - Client navigation submits `multipart/form-data` forms as multipart (`formenctype` included) and leaves `text/plain` forms to the browser.
+  - The PWA worker never caches `no-store` or `private` responses, in precache as well as at runtime.
+  - An island removed while its code loads is not hydrated afterwards.
+  - Head merging during client navigation keeps the next page's element order and reuses unchanged elements.
+  - A page under its own path rules for `Content-Security-Policy` or another document policy is reached by a full page load, so the browser applies its policies. Prefetched pages expire from memory, a `no-store` page is never kept, and posting a form drops them all.
+- 67bcb02: Compiler, router and build fixes from the audit:
+  
+  - The Rust build runs a `catch` handler before the `finally` block, as JavaScript does.
+  - A `switch` statement compiles again (it failed every build), tries each case before a `default`, and honours fall-through and `break`.
+  - The Rust build passes on the optional arguments of built-ins (`parseInt(s, radix)`, `split(sep, limit)`, `includes`/`indexOf`/`startsWith`/`endsWith` positions, `concat(a, b)`), and an argument it can't pass on is a compile error instead of being dropped.
+  - An index route (`/catalog`) wins over a sibling optional or rest route (`/catalog/[...path]`) that would match nothing, on both runtimes.
+  - `href()` encodes a slash in a single `[param]` as `%2F`, so the link matches back to the same value; `[...rest]` params keep their slashes.
+  - `href()` inlining leaves calls to a local function that shadows the imported `href`.
+  - Two routes that would write the same file (`/` and `/index`, a `/404` route and the generated `404.html`, a route and a file in `public/`) stop the static or hybrid build with both names.
+  - The Rust build prerenders dynamic pages from their `entries()`, like the TS build.
+  - Domain-based locales get their generated `sitemap.xml`.
+  - A schema `pattern` the Rust runtime can't compile (lookaround, backreferences, `\p{…}`) stops the build of a portable app; the openapi guide lists the portable syntax.
+- f2ab395: Fixes from an external review of the server, data and deployment code, in the TS and Rust runtimes alike:
+  
+  - Reading an expired SQLite `ctx.kv` key no longer erases a value written for it meanwhile.
+  - ISR never stores a page marked `private` or `no-store` (a page's `cache`, or a loader's `ctx.setHeader`). On Rust, regenerated pages keep the request's locale and typed `search`.
+  - A page and an endpoint at one URL send `Vary: Accept`, so caches keep the HTML and the JSON apart.
+  - Static files: `If-Range` with a weak ETag sends the whole file (a matching `Last-Modified` date still resumes), and `HEAD` ignores `Range`.
+  - The AWS Lambda adapter keeps already-encoded (gzip…) bodies intact.
+  - The Vercel adapter applies `security`, `headers` and `server.static` to files served from its CDN too.
+  - `fyrqo build` refuses an `outDir` that would delete the project, `srcDir` or `publicDir`; the static adapter's `dir` must be inside `outDir`.
+  - A realtime client with more than 1 MiB of unsent frames is disconnected (it reconnects) instead of growing the server's memory.
+- 320d3a4: Security fixes, the same on the TS and Rust runtimes:
+  
+  - **Compression cache:** only a shareable copy of a hashed asset is cached compressed: a `GET` answered `200` with an `ETag`, no `Set-Cookie`, and no `no-store` or `private`, keyed by path and `ETag`. Before, any response under `/_fyrqo/` was cached by path alone, so a `POST` to an asset's URL could make later visitors get the app's 404 page as that asset, and one visitor's page could be served to the next.
+  - **Channels over SSE:** a POSTed frame needs the session's token (`x-fyrqo-channel-token`), which only the client that opened the stream receives, in its `hello` frame; the public `conn.id` is no longer enough to send frames as another connection. POSTs are taken only for SSE sessions and only when `sse` is among `realtime.transports`. Rust session ids and tokens now come from a CSPRNG (the OS's, or `crypto.getRandomValues` on Workers).
+  - **Request URL on Node:** the URL is built from `Host` plus the request's path, so a target like `//evil.example/transfer` is a path on this site and no longer changes the origin the cross-site check compares against. An invalid `Host` gets `400` from the built-in server (Node, Bun) and the Rust server, where `Host` and `X-Forwarded-Host` can no longer change the path that is served.
+  - **Redirects:** the trailing-slash redirect's `Location` is a path (`/about?x=1`), no longer a full URL, and leading slashes collapse to one there and in the i18n redirect from the source locale's prefix, so `/en//evil.example` no longer redirects to `//evil.example`.
+- 8ad9eae: Fixes from a security review, in the TS and Rust runtimes alike:
+  
+  - Request bodies: a `"__proto__"` key no longer becomes the prototype of the validated object (`route()` bodies, realtime contracts), so it can't supply values for optional fields. It stays an ordinary key, as in Rust.
+  - `{...props}` leaves out `onclick: "…"`-style keys and names no attribute can have, on the server and in the browser, so props from data can't add script or break out of the tag.
+  - `revalidatePath('/blog')` now drops a translated page's cached copies in every locale (`/blog`, `/es/blog`, `?lang=es`); with `i18n` it dropped none.
+  - Rust: `fmt.date` and `toTime` treat a time zone with a non-ASCII character as an invalid date instead of panicking.
+- cc070d6: More fixes from the security review, in the TS and Rust runtimes alike:
+  
+  - A malformed escape in the path (`/blog/%E0`) is the app's 400 page, as in Rust, not a 500 without the security headers; the last-resort 500 page gets the header rules too.
+  - Headers a hook sets with `ctx.setHeader` (a rotated session cookie…) now reach endpoint responses, not only pages.
+  - Realtime on Cloudflare: `ctx.locals` with text outside ASCII (`{ user: '李雷' }`) no longer fails the channel with a 500.
+  - Rust: `multipart/form-data` bodies are read as forms (text fields), as in TS, so a `route()` with a body schema accepts them.
+  - Rust: a Range end past u64 is clamped as in TS (it was a 416), and an `If-Modified-Since` with out-of-range parts no longer overflows.
+  - The hosts `revalidatePath` remembers for cache stores without `keys()` are bounded (the latest 256), so clients sending many `Host` values can't grow the server's memory.
+
 ## 0.8.0
 
 ### Minor Changes
