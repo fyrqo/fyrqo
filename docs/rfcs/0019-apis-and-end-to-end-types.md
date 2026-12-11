@@ -187,6 +187,36 @@ The OpenAPI document is the contract.
   `route({ deprecated: true, sunset: '2027-06-30' })` sends the `Deprecation` and `Sunset` headers, marks the
   document, and makes the typed client warn in development.
 
+### Several repositories you own: a contracts package (recommended)
+
+When every repository is yours, the contracts live in their own small package. That package is the single source
+for every repository:
+
+```
+acme-contracts/          # a package of its own (repository or workspace): schemas and contracts only
+  src/users.ts           # export const User = s.object(…); export const getUser = contract({ … })
+  package.json           # "name": "@acme/contracts", peer dependency: fyrqo (or zod, typebox…)
+
+acme-api/                # implements them:  export const GET = implement(getUser, handler)
+acme-web/                # calls them:       api.call(getUser, { params })
+acme-billing/            # calls them too, and may own contracts of its own in the same package
+```
+
+- **Semver for the package:** a breaking contract change is a major version. In the contracts repository,
+  `fyrqo api diff` checks every PR against the last release and fails if a breaking change isn't released as a
+  major.
+- **The API proves it implements them:** `fyrqo build` in the API repository can be told the contracts it must
+  serve (`api.implements: ['@acme/contracts']`). A missing or mismatched contract is a build error.
+- **Callers check the deployed API:** `fyrqo api verify <url> --contracts @acme/contracts` compares a running
+  service's `/openapi.json` with the contracts the caller was built against, so version drift between deployments
+  shows up in CI or at deploy time, not in production.
+- **Other languages:** the contracts package also builds an OpenAPI document, so a Go or Python service is a
+  caller or implementer too, through its own generators.
+
+**The other way:** the API's build is the source (`--contract`, or its `/openapi.json`), and callers generate
+their types from it with `clients`. Use it when another team owns the API, the API isn't written in Fyrqo, or the
+deployed API should be the truth. Both ways use the same helpers (`ResponseOf`, `api.call`…).
+
 ### 5. A complete API, in every topology
 
 **Contract:**
@@ -393,7 +423,8 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
 9. Security schemes, versions and deprecation headers.
 10. Webhooks.
 11. `testClient`.
-12. The contract package (`--contract`).
+12. The contract package (`--contract`), `api.implements` and `fyrqo api verify`, with a tested example of a
+    contracts package used by three repositories.
 
 Each step covers both runtimes where it applies, with docs and examples in a new "APIs and services" section. That
 section includes one example repository per topology, each tested in CI.
