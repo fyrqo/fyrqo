@@ -593,3 +593,39 @@ test('a form answered on its own page leaves the visitor at the answer', async (
   expect(await marked(page)).toBe(true)
   await page.close()
 })
+
+test('a form answered with something that is not a page: one request, and its answer on screen', async () => {
+  const page = await open('/pay')
+  const requests: string[] = []
+  page.on('request', (r) => {
+    // What goes to the server (showing a `blob:` the page holds is no request to it).
+    const url = new URL(r.url())
+    if (r.url().startsWith(origin) && url.pathname !== '/pay')
+      requests.push(`${r.method()} ${url.pathname}`)
+  })
+  await page.click('#pay')
+  await page.waitForFunction(() => !location.href.endsWith('/pay'))
+  await page.waitForLoadState()
+  expect(requests).toEqual(['POST /receipt'])
+  // The payment's own answer, not the page a GET of the same URL gives.
+  expect(JSON.parse((await page.textContent('pre')) ?? '')).toEqual({ paid: '20' })
+
+  // Back is the page with the form.
+  await page.goBack()
+  expect(await page.textContent('h1')).toBe('Pay')
+  await page.waitForFunction(() => history.state?.fyrqo === 1)
+  await mark(page)
+  requests.length = 0
+
+  // An answer to keep is downloaded under its name, and the visitor stays on the page.
+  const download = page.waitForEvent('download')
+  await page.click('#export')
+  const file = await download
+  expect(file.suggestedFilename()).toBe('invoices.csv')
+  expect(await Bun.file(await file.path()).text()).toBe('invoice,total\n1,20\n')
+  expect(requests).toEqual(['POST /export'])
+  await page.waitForFunction(() => !document.documentElement.dataset.nav)
+  expect(await where(page)).toBe('/pay Pay')
+  expect(await marked(page)).toBe(true)
+  await page.close()
+})

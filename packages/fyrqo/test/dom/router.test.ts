@@ -14,6 +14,7 @@ interface Page {
   type?: string
   url?: string
   cacheControl?: string
+  disposition?: string
 }
 const pages: Record<string, Page> = {
   '/_fyrqo/loading.json': {
@@ -80,8 +81,10 @@ beforeAll(async () => {
       headers: new Headers({
         'content-type': page.type ?? 'text/html; charset=utf-8',
         ...(page.cacheControl ? { 'cache-control': page.cacheControl } : {}),
+        ...(page.disposition ? { 'content-disposition': page.disposition } : {}),
       }),
       body: new Response(page.html).body,
+      blob: () => new Response(page.html).blob(),
       json: async () => JSON.parse(page.html),
     } as unknown as Response
   }) as typeof fetch
@@ -591,6 +594,71 @@ describe('client router', () => {
     await navigate('/data')
     Object.defineProperty(location, 'assign', { value: original, configurable: true })
     expect(assigned.map((u) => new URL(u).pathname)).toEqual(['/new', '/data'])
+  })
+
+  test('a form answered with something that is not a page is shown from that answer: no second request', async () => {
+    const assigned: string[] = []
+    const original = location.assign
+    Object.defineProperty(location, 'assign', {
+      value: (u: string) => assigned.push(u),
+      configurable: true,
+    })
+    const clicked: { href: string; download: string }[] = []
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      clicked.push({ href: this.href, download: this.download })
+    }
+    pages['/receipt'] = { html: '{"paid":"20"}', type: 'application/json' }
+    pages['/export'] = {
+      html: 'invoice,total',
+      type: 'text/csv',
+      disposition: 'attachment; filename="invoices.csv"',
+    }
+    const outlet = document.querySelector('fyrqo-outlet') as HTMLElement
+    outlet.insertAdjacentHTML(
+      'beforeend',
+      '<form id="pay" method="post" action="/receipt"><input name="amount" value="20"><button>Pay</button></form><form id="export" method="post" action="/export"><button>Export</button></form>',
+    )
+    const before = requests.length
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 50 && assigned.length + clicked.length === 0; i++) await Bun.sleep(5)
+    }
+    submit(document.getElementById('pay') as HTMLFormElement)
+    await settle()
+    Object.defineProperty(location, 'assign', { value: original, configurable: true })
+    // The answer itself, held by the page: nothing more is asked of the server.
+    expect(assigned.length).toBe(1)
+    expect(assigned[0]).toStartWith('blob:')
+    expect(await (await nativeFetch(assigned[0] as string)).text()).toBe('{"paid":"20"}')
+    expect(requests.slice(before)).toMatchObject([{ path: '/receipt', method: 'POST' }])
+    // An answer to keep: downloaded under its name, and the visitor stays.
+    assigned.length = 0
+    submit(document.getElementById('export') as HTMLFormElement)
+    await settle()
+    HTMLAnchorElement.prototype.click = click
+    expect(clicked.length).toBe(1)
+    expect(clicked[0]?.download).toBe('invoices.csv')
+    expect(clicked[0]?.href).toStartWith('blob:')
+    expect(requests.slice(before).map((r) => `${r.method} ${r.path}`)).toEqual([
+      'POST /receipt',
+      'POST /export',
+    ])
+    expect(navigation.state.value).toBe('idle')
+    // Nothing to show (204): the visitor stays, as the browser would have left them.
+    pages['/receipt'] = { html: '', type: '', status: 204 }
+    const cancelled: string[] = []
+    Object.defineProperty(location, 'assign', {
+      value: (u: string) => cancelled.push(u),
+      configurable: true,
+    })
+    submit(document.getElementById('pay') as HTMLFormElement)
+    for (let i = 0; i < 20 && navigation.state.value !== 'idle'; i++) await Bun.sleep(5)
+    Object.defineProperty(location, 'assign', { value: original, configurable: true })
+    expect(cancelled).toEqual([])
+    expect(navigation.state.value).toBe('idle')
+    expect(requests.slice(before).length).toBe(3)
+    document.getElementById('pay')?.remove()
+    document.getElementById('export')?.remove()
   })
 
   test('restored from the back/forward cache: navigation state resets', () => {

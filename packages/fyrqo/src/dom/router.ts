@@ -40,6 +40,8 @@ interface Loaded {
   html: string
   /** The response's `Cache-Control` said `no-store`: never kept for later. */
   noStore: boolean
+  /** The response itself. Its body is unread unless it was HTML. */
+  res: Response
 }
 
 /** Set by `fyrqo/i18n`: the next page's catalogs load before the swap, the locale changes with it. */
@@ -206,7 +208,7 @@ async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<
     }
   }
   const noStore = /no-store/i.test(res.headers.get('cache-control') ?? '')
-  return { url: res.url || url.href, status: res.status, type, html, noStore }
+  return { url: res.url || url.href, status: res.status, type, html, noStore, res }
 }
 
 function prefetch(url: URL): void {
@@ -354,6 +356,28 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const next = loaded.type.includes('text/html')
       ? new DOMParser().parseFromString(loaded.html, 'text/html')
       : null
+    if (options.form && !next) {
+      // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
+      // would be a second request, and a GET where the form had posted: show the answer that is here, as the
+      // browser would have. One it is told to keep is downloaded, and the visitor stays on the page; so they do
+      // when there is nothing to show (204).
+      const file = URL.createObjectURL(await loaded.res.blob())
+      const keep = loaded.res.headers.get('content-disposition') ?? ''
+      if (ctl !== controller) return
+      const download = /^attachment/i.test(keep)
+      if (download || loaded.status === 204) {
+        if (download) {
+          const a = document.createElement('a')
+          a.href = file
+          a.download = /filename="?([^";]*)/i.exec(keep)?.[1] ?? ''
+          a.click()
+          // The download has the bytes by then: let go of the page's copy.
+          setTimeout(URL.revokeObjectURL, 4e4, file)
+        }
+        finish()
+      } else location.assign(file)
+      return
+    }
     if (!next || meta(next).build !== config.build) {
       // Not a page, or a new deploy: let the browser load it.
       location.assign(loaded.url)
