@@ -800,7 +800,8 @@ fn to_fixed(n: f64, digits: usize) -> String {
     let s: String = digits_vec.iter().map(|d| char::from(b'0' + d)).collect();
     let split = s.len() - digits;
     let mut out = String::new();
-    if n < 0.0 && s.bytes().any(|b| b != b'0') {
+    // The sign is the value's (`(-0.001).toFixed(2)` is "-0.00"); `-0` itself is not below zero.
+    if n < 0.0 {
         out.push('-');
     }
     out.push_str(&s[..split]);
@@ -816,9 +817,14 @@ fn to_fixed(n: f64, digits: usize) -> String {
 /// `Math.*` for the portable subset.
 pub mod math {
     use super::Value;
+    /// `Math.round`: halves go towards +Infinity, and a result of zero keeps the sign of the value.
     pub fn round(v: &Value) -> Value {
-        // JS rounds .5 towards +Infinity.
-        Value::Number((v.to_number() + 0.5).floor())
+        let n = v.to_number();
+        // `floor(n + 0.5)` is wrong where the sum is not exact: the value just under one half becomes 1,
+        // and an odd integer past 2^52 becomes the next even one. The fraction itself is exact.
+        let floor = n.floor();
+        let rounded = if n - floor >= 0.5 { floor + 1.0 } else { floor };
+        Value::Number(if rounded == 0.0 { 0f64.copysign(n) } else { rounded })
     }
     pub fn floor(v: &Value) -> Value {
         Value::Number(v.to_number().floor())
@@ -1283,7 +1289,7 @@ mod tests {
         assert_eq!(Value::from(2.5).to_fixed(&0.into()).to_js_string(), "3");
         assert_eq!(Value::from(-1.5).to_fixed(&0.into()).to_js_string(), "-2");
         assert_eq!(Value::from(0.000_001).to_fixed(&2.into()).to_js_string(), "0.00");
-        assert_eq!(Value::from(-0.001).to_fixed(&2.into()).to_js_string(), "0.00");
+        assert_eq!(Value::from(-0.001).to_fixed(&2.into()).to_js_string(), "-0.00");
         assert_eq!(Value::from(1234.5678).to_fixed(&2.into()).to_js_string(), "1234.57");
         assert_eq!(Value::str("5").pad_start(&3.into(), &"0".into()).to_js_string(), "005");
         assert_eq!(parse_int(&"42px".into()).to_js_string(), "42");
@@ -1293,6 +1299,52 @@ mod tests {
         assert_eq!(string_to_number(" 0x1F "), 31.0);
         assert!(string_to_number("12px").is_nan());
         assert_eq!(string_to_number(""), 0.0);
+    }
+
+    #[test]
+    fn rounding_follows_js() {
+        let round = |n: f64| math::round(&n.into()).to_number();
+        // The neighbours of the halves: the doubles just under, at and just over each one.
+        for (n, want) in [
+            (0.499_999_999_999_999_94, 0.0),
+            (0.5, 1.0),
+            (0.500_000_000_000_000_1, 1.0),
+            (1.499_999_999_999_999_8, 1.0),
+            (1.5, 2.0),
+            (2.5, 3.0),
+            (-0.500_000_000_000_000_1, -1.0),
+            (-1.5, -1.0),
+            (-1.500_000_000_000_000_2, -2.0),
+            (-2.5, -2.0),
+            (4_503_599_627_370_495.5, 4_503_599_627_370_496.0),
+            // Past 2^52 every double is an integer: adding one half would round an odd one to even.
+            (4_503_599_627_370_497.0, 4_503_599_627_370_497.0),
+            (-4_503_599_627_370_497.0, -4_503_599_627_370_497.0),
+            (9_007_199_254_740_991.0, 9_007_199_254_740_991.0),
+            (f64::INFINITY, f64::INFINITY),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ] {
+            assert_eq!(round(n), want, "Math.round({n})");
+        }
+        assert!(round(f64::NAN).is_nan());
+        // A zero keeps the sign of what was rounded: `1 / Math.round(-0.2)` is -Infinity.
+        for n in [-0.0, -0.2, -0.499_999_999_999_999_94, -0.5] {
+            assert!(round(n) == 0.0 && round(n).is_sign_negative(), "Math.round({n})");
+        }
+        for n in [0.0, 0.2, 0.499_999_999_999_999_94] {
+            assert!(round(n) == 0.0 && round(n).is_sign_positive(), "Math.round({n})");
+        }
+
+        let fixed = |n: f64, d: i32| Value::from(n).to_fixed(&d.into()).to_js_string();
+        // A negative value keeps its sign when every digit rounds to zero; `-0` has none.
+        assert_eq!(fixed(-0.001, 2), "-0.00");
+        assert_eq!(fixed(-0.0001, 0), "-0");
+        assert_eq!(fixed(-1e-7, 3), "-0.000");
+        assert_eq!(fixed(-0.0, 2), "0.00");
+        assert_eq!(fixed(0.001, 2), "0.00");
+        assert_eq!(fixed(-0.005, 2), "-0.01");
+        assert_eq!(fixed(-1.005, 2), "-1.00");
+        assert_eq!(fixed(-2.5, 0), "-3");
     }
 
     #[test]

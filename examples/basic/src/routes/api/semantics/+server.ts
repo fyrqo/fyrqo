@@ -5,7 +5,12 @@ import { json } from 'fyrqo/server'
  * this response from the TS handler and the native binary.
  */
 export async function GET() {
-  return json({ tryOrder: tryOrder(), switches: switches(), args: args() })
+  return json({
+    tryOrder: tryOrder(),
+    switches: switches(),
+    args: args(),
+    rounding: rounding(),
+  })
 }
 
 /** `try`/`catch`/`finally` run in ECMAScript order: the handler before the finalizer. */
@@ -90,5 +95,30 @@ function args() {
     endsWith: s.endsWith('red', 3),
     indexOf: [s.indexOf('e', 2), xs.indexOf(1, 1)],
     concat: xs.concat([4], 5),
+  }
+}
+
+/** `Math.round` around the halves, and the sign `toFixed` keeps when every digit rounds to zero. */
+function rounding() {
+  // The doubles just under, at and just over a half; past 2^52 every double is an integer.
+  const halves = [
+    0.49999999999999994, 0.5, 0.5000000000000001, 1.4999999999999998, 1.5, 2.5,
+    -0.49999999999999994, -0.5, -0.5000000000000001, -1.5, -1.5000000000000002, -2.5,
+    4503599627370495.5, 4503599627370497, -4503599627370497, 9007199254740991,
+  ]
+  return {
+    round: halves.map((n) => Math.round(n)),
+    // JSON has no -0: the sign of a rounded zero shows in what it divides.
+    zeroSign: [-0.2, -0.5, 0.2].map((n) => String(1 / Math.round(n))),
+    fixed: [
+      (-0.001).toFixed(2),
+      (-0.0001).toFixed(0),
+      (-0.0000001).toFixed(3),
+      (-0).toFixed(2),
+      (0.001).toFixed(2),
+      (-0.005).toFixed(2),
+      (-1.005).toFixed(2),
+      (-2.5).toFixed(0),
+    ],
   }
 }
