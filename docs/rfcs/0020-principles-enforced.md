@@ -19,7 +19,7 @@ Each principle gets a measured starting point and a ratchet: the number can only
 ## Motivation
 
 The principles are in `AGENTS.md`, but only some are checked:
-- `noExplicitAny` is an error;
+- `noExplicitAny` is an error, and `scripts/types.test.ts` keeps a budget for type escapes that can only go down;
 - the client size budgets and Lighthouse run in CI;
 - defaults must live in `defaults.ts`.
 
@@ -28,7 +28,7 @@ Measured on `main` today:
 | Principle | Measured | Problem |
 | --- | --- | --- |
 | Configurable | 180 defaults in `defaults.ts`; 66 aren't config options | Some are set through adapter or function options (fine), but some are hardcoded behaviour: `I18N_UNLOCALIZED` fixes `/api` |
-| Typed | 38 `as unknown as` and 3 `any` in `packages/fyrqo/src` | Nothing stops the number from rising |
+| Typed | Budgets in `scripts/types.test.ts`: 4 `any`, 37 `as unknown as`, 15 `as never`, 0 suppressed errors | Non-null assertions and plain casts aren't counted; a count that falls doesn't lower its budget; no date for 0 |
 | No JS | Size budgets per bundle | No check that a feature without islands adds no script to a page |
 | Memory and speed | Lighthouse, size | See RFC 0017 |
 
@@ -75,20 +75,18 @@ RFC 0017 is the contract: bounded caches, leak tests, benchmarks against `main` 
 
 ### 4. Fully typed, with no escapes
 
-- **Ratchet:** `scripts/types-ratchet.ts` counts the escapes in `packages/fyrqo/src`:
-  - `as unknown as`, `any`, `@ts-ignore` and `@ts-expect-error`;
-  - non-null assertions;
-  - casts to a non-`const` type.
-
-  It stores the counts in `scripts/types-ratchet.json`. CI fails when one rises, and when one falls without the
-  file being updated (so the gain is kept).
+- **The ratchet exists** (`scripts/types.test.ts`): budgets for `any`, `as unknown as`, `as never` and suppressed
+  errors in `packages/fyrqo/src`, which fail when a count rises. It gains:
+  - two more counts: non-null assertions, and casts to a named type (`as Foo`; not `as const`);
+  - a failure when a count is below its budget, so a gain must be written down and can't be spent later;
+  - the same budgets for `packages/create-fyrqo/src` and `scripts`.
 - **Target: 0 escapes by 1.0:**
   - **Compiler:** the 17 `as unknown as` in the compiler come from oxc's AST types. One typed adapter module
     (`compiler/ast.ts`) replaces them with type guards.
   - **DOM runtime:** its casts become guards (`isElement`, `hasShadowHost`).
-  - **Public types:** the 3 `any` in public type positions (`ElementType` props, the untyped client) become
+  - **Public types:** the `any` in public type positions (`ElementType` props, the untyped client) become
     `unknown` with overloads, or get a type test showing why `any` is required.
-- **Public types are tested:** every public export has a type test (`expectTypeOf`, in `scripts/types.test.ts`)
+- **Public types are tested:** every public export has a type test (`expectTypeOf`, in `packages/fyrqo/test`)
   covering inference, errors on wrong input, and generated types.
 - **Generated types for everything the app defines:**
   - routes and `href`;
@@ -125,7 +123,7 @@ No change for apps, except new options where values were fixed.
 
 ## Implementation plan
 
-1. The ratchet, and the classification check for defaults with the "Fixed by design" table.
+1. The ratchet's additions, and the classification check for defaults with the "Fixed by design" table.
 2. Options for every default that should have one, and the renamed-conventions fixture.
 3. The no-JS fixture.
 4. Typed AST adapter and DOM guards, bringing `as unknown as` to 0.
