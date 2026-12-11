@@ -1,0 +1,255 @@
+# RFC 0016: Updates only for real changes, keyed lists, and complete async state
+
+- Start date: 2026-12-11
+- Author(s): axxra
+- Status: draft
+- Tracking issue:
+
+## Summary
+
+The page should update only what really changed, whatever the data came from: a fetch, the server, storage or
+another tab. Lists should keep their rows, and async state should handle the cases real apps hit. Seven parts:
+1. equality options for signals and computeds;
+2. `reconcile()`, which keeps the old objects for equal data, applied automatically wherever data arrives from
+   outside;
+3. keyed `For`;
+4. fine-grained nested state;
+5. nested updates (one key, merges, array operations) in either a mutable or an immutable style;
+6. a full async data layer: resources and mutations;
+7. typed serialization for the server handoff and storage.
+
+## Motivation
+
+Measured against the code at the time of writing:
+
+| Case | Today | Result |
+| --- | --- | --- |
+| A signal set to the same number or string | `Object.is`: nothing happens | Right |
+| A refetch returns the same JSON | A new object: everything that reads it updates | Wasted work, and anything derived from it recomputes |
+| A refetched list with one changed item | `For` keys rows by object identity: every row is destroyed and recreated | Focus, typed input, scroll inside rows and animations are lost |
+| Server snapshot, then saved copy, then cross-tab data, all equal | Each one sets the fields again | Repeated updates on start |
+| A nested field (`user.address.city`) changes | The whole `user` signal changes | Everything that reads `user` updates |
+| A resource whose input changes (a route param, a search box) | Refetch by hand; the old request isn't cancelled | Extra requests, and stale responses race the new one (the result is ignored, but the request still runs) |
+| Two components fetching the same key | Two requests | Duplicate traffic |
+| A `Date`, `Map`, `Set` or `BigInt` in a store, in a server handoff or in storage | Plain JSON | Comes back as a string or `{}`, with the type still saying `Date` |
+
+Modern libraries solve each of these: Solid's `equals` and `reconcile`, Angular's `equal` and `linkedSignal`,
+TanStack Query's structural sharing, deduplication, `staleTime`, retries, focus refetch and optimistic mutations,
+and devalue-style serialization in SvelteKit and Qwik. Fyrqo should match them, in its size budget.
+
+## Detailed design
+
+### 1. Equality
+
+```ts
+signal(value, { equals })    // and computed(fn, { equals })
+```
+
+- `equals` is `Object.is` (the default, unchanged), `false` (always notify, for values mutated in place),
+  `'shallow'` (own keys or array items compared with `Object.is`), `'deep'`, or `(a, b) => boolean`.
+- `'shallow'` and `'deep'` live in `fyrqo/store`, so the core runtime only gains the option. The runtime budget is
+  checked, and raised with a reason if it must be.
+
+### 2. `reconcile()`: keep what didn't change
+
+```ts
+import { reconcile } from 'fyrqo/store'
+data.value = reconcile(data.peek(), next, { key: 'id' })
+```
+
+- It returns `next`, but every part that's deep-equal to the old value is the old object, and array items are
+  matched by `key` (or by index without one).
+- So: equal data gives back the very same reference, and nothing updates. One changed item gives a new array with
+  only that item new, and only that row updates.
+- Applied automatically where data comes from outside:
+  - the server snapshot,
+  - saved data from storage,
+  - cross-tab messages,
+  - `resource` results,
+  - `searchParam` with a parser.
+
+  Turn it off per store or resource with `reconcile: false`. The key is `key` in the options, default `'id'` when
+  items have one.
+
+### 3. Keyed lists
+
+```tsx
+<For each={todos.value} key={(t) => t.id}>
+  {(todo, index) => <TodoRow todo={todo()} index={index()} />}
+</For>
+```
+
+- With `key`, rows are matched by key, not by identity. A row whose item changed is updated in place (focus,
+  input and animations stay). `todo` is then an accessor, because the item can change under the same row.
+- Without `key`, the behaviour is unchanged: identity, with the item as a plain value. The types follow the props
+  (overloads), so existing code compiles as is.
+
+### 4. Fine-grained nested state
+
+```ts
+import { reactive } from 'fyrqo/store'
+const user = reactive({ name: 'Ada', address: { city: 'London' }, tags: ['a'] })
+user.address.city = 'Paris' // only what reads user.address.city updates
+```
+
+- A proxy with one signal per property, created on first read. Arrays track by index and by length. `Map` and
+  `Set` are supported.
+- `reconcile` writes into it property by property (`set(user, reconcile(…))`). Store fields can be `reactive`.
+- It's in `fyrqo/store`, outside the core budget. Plain signals stay the default teaching path.
+- `linked(source, compute)`: a writable value that resets whenever `source` changes. An example: the selected item
+  resets when the list's filter changes. This is Angular's `linkedSignal`.
+
+### 5. Updating nested data: objects, arrays, merges
+
+The app chooses one of two styles per value. Both produce the minimal change, so only what reads the changed
+part updates:
+
+**Mutable style**, with `reactive` (part 4): write as plain JavaScript.
+
+```ts
+user.address.city = 'Paris'
+todos.push({ id: 3, title: 'New', done: false })
+todos.find((t) => t.id === 2)!.done = true
+```
+
+**Immutable style**, with plain signals: a copy-on-write `update` that shares everything it didn't touch, plus
+helpers for the common shapes.
+
+```ts
+import { merge, remove, setIn, upsert, move } from 'fyrqo/store'
+
+user.update((draft) => { draft.address.city = 'Paris' })      // draft is copy-on-write, like Immer
+setIn(user, ['address', 'city'], 'Paris')                       // one key at a path (typed paths)
+merge(user, { address: { zip: 'W1' } })                         // deep merge of a partial
+merge(settings, patch, { arrays: 'replace' })                   // 'replace' (default) | 'concat' | 'byKey'
+upsert(todos, { id: 2, done: true }, { key: 'id' })             // update the item with that key, or add it
+remove(todos, (t) => t.done)                                     // by predicate, or by key: remove(todos, 2, { key: 'id' })
+move(todos, 0, 3)                                                // reorder
+```
+
+- `signal.update(fn)` is in the core: a draft when `fn` mutates, or the return value when it returns one. The
+  draft machinery is in `fyrqo/store`, loaded only when used.
+- Paths in `setIn` are type-checked against the value's type, so a wrong key or value type is a type error.
+- `merge` copies only what differs (it uses `reconcile`). `undefined` in a partial leaves a key as it is, and
+  `null` sets it. `arrays: 'byKey'` merges array items by `key`.
+- All of them batch: one update, however many keys change.
+- A custom strategy is just a function: `signal.update((value) => myMerge(value, patch))`. Nothing is forced.
+- Edge cases (each gets a test):
+  - a merge into a missing nested object (it's created);
+  - a merge of an array into an object, or the reverse (the partial wins, with a development warning);
+  - `upsert` with duplicate keys;
+  - a draft returned and mutated in the same call (an error);
+  - frozen values (copied, not mutated);
+  - `Date`, `Map` and `Set` inside drafts.
+
+### 6. Async data
+
+`resource` grows the options real apps need. All of them are optional, and existing calls behave as today:
+
+```ts
+const product = resource(
+  () => (id.value ? { id: id.value } : null), // tracked; null means don't fetch
+  ({ id }, { signal }) => fetch(`/api/products/${id}`, { signal }).then((r) => r.json()),
+  {
+    key: ({ id }) => ['product', id], // shared cache and deduplication across components
+    initial: data.product,            // from the loader: no request on start while it's fresh
+    staleTime: 30_000,
+    keepPrevious: true,               // keep showing the last product while the next one loads
+    retry: { count: 3, delay: (n) => 2 ** n * 250 },
+    refetchOn: { focus: true, reconnect: true, interval: 0 },
+  },
+)
+```
+
+- **Source.** When the source function's value changes, the resource refetches. The old request is aborted
+  through the `AbortSignal` passed to the fetcher, and also when the owner is disposed. `null` or `false` means
+  idle.
+- **Shared cache.** Resources with the same key share one in-memory entry and one request in flight.
+  `invalidate(key | prefix | predicate)` marks entries stale and refetches the ones in use. `cacheKey` (persisted)
+  stays for instant revisits.
+- **State.** `status: 'idle' | 'loading' | 'refreshing' | 'success' | 'error'`, next to `data`, `error`,
+  `loading` and `updatedAt`. `<Suspense>` and `<Await>` work with resources as they do with promises.
+- **Mutations:**
+
+  ```ts
+  const save = mutation((todo: Todo) => api.save(todo), {
+    optimistic: (todo) => todos.update((list) => list.map((t) => (t.id === todo.id ? todo : t))),
+    // rollback is automatic: the optimistic change is undone on failure
+    invalidate: ['todos'],
+  })
+  await save.run(todo) // save.pending, save.error
+  ```
+
+  Two optimistic mutations on the same data roll back in the right order: each restores only its own change.
+- **Server.** During server rendering a resource uses `initial` (from the loader) and never fetches. A resource
+  that has `initial` and no `staleTime` refetches once in the browser, as today.
+
+### 7. Typed serialization
+
+- The server handoff and the storage drivers use a small serializer that keeps `Date`, `Map`, `Set`, `BigInt`,
+  `URL`, `RegExp`, `undefined`, `NaN`/`±Infinity` and repeated or circular references. It's the same format in the
+  TS and Rust runtimes (spec).
+- Saved data that is already in plain JSON still reads (the envelope gains a format flag).
+- A value it can't serialize (a function, a class instance without `toJSON`) is an error in development that
+  names the store and the field. It's never silently dropped.
+
+## Edge cases covered (each gets a test)
+
+- **Races and lifetimes:** a response for an old source value arriving after the new one (dropped, and its
+  request aborted); a component disposed mid-fetch (aborted, no writes after disposal).
+- **Equality:** `equals: false` on in-place mutation; `NaN` stays equal to `NaN`; `-0` vs `+0` follows
+  `Object.is`.
+- **Reconcile:** items without a key, duplicate keys (they fall back to index for the duplicates, with a
+  development warning), reordered items (rows move, nothing is recreated), items removed while a row has focus.
+- **Retries and refetching:** retry with backoff stops on abort; focus or reconnect refetch while a request is
+  running (deduplicated).
+- **Mutations:** an optimistic mutation that fails after another one succeeded; an invalidation during a
+  mutation.
+- **Storage and handoff:**
+  - storage quota exceeded (the write is dropped, with a warning, and the app keeps working);
+  - saved data in an old format (`migrate`);
+  - a server snapshot and saved data that are both missing.
+- **Graph and SSR:**
+  - a cycle between computeds (a clear error naming them, not a stack overflow);
+  - nothing tracked or fetched during SSR;
+  - hydration with reconciled data (no update when it's equal).
+
+## Cost
+
+- Core runtime: `equals` only, a few dozen bytes (budget re-measured; a raise needs its reason recorded in
+  `framework-sizes.ts`).
+- `fyrqo/store` gains `reconcile`, `reactive`, `linked`, the update helpers, `mutation`, the resource cache and
+  the serializer. Each
+  is tree-shaken, so an app pays only for what it imports. The `store` / `store-full` budgets are re-measured per
+  feature.
+- Keyed `For`: in the core `flow` module (it's how lists render), measured against the runtime budget.
+
+## Alternatives
+
+- **Recommend TanStack Query or another library**: a second state system with its own cache, SSR story and size;
+  it doesn't know Fyrqo's server handoff or stores.
+- **Deep equality by default**: costly on every write, and wrong for values mutated in place. An option per
+  signal is better, plus `reconcile` where data comes from outside.
+- **Virtual DOM diffing**: against Fyrqo's design (compiled, fine-grained updates). `reconcile` gives the same
+  "only what changed" result at the data level.
+
+## Adoption
+
+Additive. The defaults stay as today (`Object.is`, identity-keyed `For`, plain resources), except that external
+data is reconciled. That only removes updates that changed nothing; `reconcile: false` brings back the old
+behaviour. Saved data stays readable.
+
+## Implementation plan
+
+Each part ships separately, with tests, docs and size measured:
+1. `equals`; `reconcile` and its automatic use; keyed `For`.
+2. `resource` (source, abort, key cache, `staleTime`, `keepPrevious`, `retry`, `refetchOn`, `invalidate`,
+   `status`) and `mutation`.
+3. `reactive`, then `linked`; `signal.update` with drafts, `setIn`, `merge`, `upsert`, `remove` and `move`.
+4. The serializer (TS and Rust, spec, parity tests).
+
+## Unresolved questions
+
+- Should keyed `For` pass the item as an accessor, or keep a plain value and re-run the row's bindings? An
+  accessor is simpler and costs nothing when the item never changes.
+- Should the default `reconcile` key be `'id'`, or should it compare by index unless a key is given?
