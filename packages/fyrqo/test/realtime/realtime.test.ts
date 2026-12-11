@@ -164,6 +164,57 @@ test('an SSE client too far behind is disconnected; one that reads keeps up', as
   await expect(reader.read()).rejects.toThrow('too far behind')
 })
 
+test('`realtime.maxQueuedBytes` sets how far behind a client may fall', async () => {
+  const chunk = 'x'.repeat(20_000)
+  const feed: ChannelModule = {
+    join: (conn: Conn) => void conn.join('all'),
+    // 10 frames of 20 kB to everyone: 200 kB, a fifth of what may wait by default.
+    blast: (conn: Conn) => {
+      for (let i = 0; i < 10; i++) conn.to('all').emit('chunk', chunk)
+    },
+  }
+  /** Opens a client that never reads and one that sends one blast: whether the first was disconnected. */
+  const dropped = async (options: { maxQueuedBytes?: number }): Promise<boolean> => {
+    const serve = (request: Request) =>
+      serveChannel({
+        name: 'feed',
+        mod: feed,
+        request,
+        url: new URL(request.url),
+        locals: {},
+        defaults,
+        options,
+      })
+    const slow = await serve(new Request('http://x/_fyrqo/ch/feed'))
+    const fast = await serve(new Request('http://x/_fyrqo/ch/feed'))
+    const fastFrames = sseReader(fast)
+    const [hello] = await fastFrames(1)
+    const { id, token } = hello as { id: string; token: string }
+    const res = await serve(
+      new Request(`http://x/_fyrqo/ch/feed?sid=${id}`, {
+        method: 'POST',
+        headers: { [CHANNEL_TOKEN_HEADER]: token },
+        body: '{"t":"emit","e":"blast","d":null}',
+      }),
+    )
+    expect(res.status).toBe(204)
+    await Bun.sleep(5)
+    const reader = (slow.body as ReadableStream<Uint8Array>).getReader()
+    try {
+      // What was queued is still read; a stream that was ended for being behind rejects.
+      for (let i = 0; i < 4; i++) await reader.read()
+      return false
+    } catch (error) {
+      expect(String(error)).toContain('too far behind')
+      return true
+    } finally {
+      await reader.cancel().catch(() => {})
+    }
+  }
+  expect(await dropped({})).toBe(false)
+  expect(await dropped({ maxQueuedBytes: 50_000 })).toBe(true)
+})
+
 test('SSE + POST: hello, presence, events, RPC, validation errors', async () => {
   const res = await handler(new Request('http://x/_fyrqo/ch/chat'))
   expect(res.headers.get('content-type')).toBe('text/event-stream')

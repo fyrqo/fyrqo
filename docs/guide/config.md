@@ -196,6 +196,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
+| `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end. |
 | `realtime.transports` | `"websocket" \| "sse"[]` | `["websocket","sse"]` | Transports offered (clients fall back from WebSocket to SSE). |
 | `data` | `object` | — | `ctx.kv`, `ctx.db` and `ctx.files` drivers, the same on the TS and Rust runtimes. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
@@ -273,6 +274,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.translatePaths` | `boolean` | `false` | Translated route segments (`/es/precios`). Not available yet. |
 | `i18n.switch` | `"swap" \| "reload"` | `"swap"` | `setLocale()`: swap the page in place, or load it. |
 | `i18n.site` | `string` | — | Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links. |
+| `i18n.crawlers` | `string[]` | `["bot","crawl","spider","slurp","facebookexternalhit","embedly","lighthouse","preview"]` | User agents never redirected by `Accept-Language`, as parts of the `User-Agent` (any case): crawlers index every locale from its own URL. Replaces the built-in list. A client that sends no `Accept-Language` is never redirected either way. |
+| `i18n.redirectStatus` | `number` | `302` | Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale: `301`, `302`, `303`, `307` or `308`. |
 | `preferences` | `object` | — | Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept. |
 | `preferences.cookie` | `string` | `"fyrqo-prefs"` | The one cookie every preference is kept in. |
 | `preferences.maxAge` | `number` | `31536000` | Seconds the cookie is kept. |
@@ -383,11 +386,8 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 | --- | --- | --- |
 | `ISR_KV_PREFIX` | `"isr:"` | `app.isr.cache.prefix` |
 | `ISR_MAX_HOSTS` | `256` | `app.isr.maxHosts` |
-| `REALTIME_MAX_QUEUED_BYTES` | `1048576` | `realtime.maxQueuedBytes` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `image.prefix` |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `i18n.chunkPrefix` |
-| `I18N_CRAWLERS` | `["bot","crawl","spider","slurp","facebookexternalhit","em…` | `i18n.crawlers` |
 | `I18N_UNLOCALIZED` | `["/api","/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
-| `I18N_REDIRECT_STATUS` | `302` | `i18n.redirectStatus` |
 
 <!-- defaults:end -->

@@ -20,6 +20,7 @@ import {
   writeIslandChunks,
 } from '../../src/cli/i18n/index.ts'
 import type { PoFile } from '../../src/cli/i18n/po.ts'
+import { resolveLocale } from '../../src/i18n/resolve.ts'
 
 const dirs: string[] = []
 afterAll(() => {
@@ -280,5 +281,36 @@ describe('the build', () => {
     expect(
       resolveI18n('/app', { source: 'en', locales: ['en'], site: 'https://a.dev/' }).site,
     ).toBe('https://a.dev')
+    // A status that is not a redirect a browser follows to the page is refused. The type allows only the five.
+    const status: number = 300
+    expect(
+      r({ source: 'en', locales: ['en'], ...{ redirectStatus: status } } as I18nConfig),
+    ).toThrow('redirectStatus must be 301, 302, 303, 307 or 308')
+    expect(r({ source: 'en', locales: ['en'], crawlers: ['bot', ''] })).toThrow(
+      'crawlers must be non-empty strings',
+    )
+  })
+
+  test('`i18n.crawlers` and `i18n.redirectStatus` reach the runtime, which redirects by them', () => {
+    const plain = resolveI18n('/app', { source: 'en', locales: ['en', 'es'] })
+    expect(plain.redirectStatus).toBe(302)
+    expect(plain.crawlers).toContain('bot')
+
+    const set = resolveI18n('/app', {
+      source: 'en',
+      locales: ['en', 'es'],
+      crawlers: ['AcmeBot'],
+      redirectStatus: 307,
+    })
+    const options = appI18nOptions(set, {}, {}, undefined)
+    // Matched against a lowercased user agent: the list is lowercased once, by the build.
+    expect(options.crawlers).toEqual(['acmebot'])
+    expect(options.redirectStatus).toBe(307)
+    const to = (userAgent: string) =>
+      resolveLocale(options, { url: 'http://localhost/', acceptLanguage: 'es', userAgent })
+    expect(to('Mozilla/5.0 Firefox/140')).toMatchObject({ redirect: '/es', status: 307 })
+    expect(to('ACMEBOT/2.0').redirect).toBeUndefined()
+    // The built-in list is replaced, not added to.
+    expect(to('Mozilla/5.0 (compatible; Googlebot/2.1)')).toMatchObject({ redirect: '/es' })
   })
 })

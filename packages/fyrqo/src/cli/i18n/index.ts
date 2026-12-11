@@ -323,6 +323,8 @@ export function appI18nOptions(
     detect: i18n.detect,
     cookie: i18n.cookie,
     ...(i18n.site ? { site: i18n.site } : {}),
+    crawlers: i18n.crawlers,
+    redirectStatus: i18n.redirectStatus,
     catalogs,
     head,
     ...(script ? { script } : {}),

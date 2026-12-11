@@ -22,6 +22,10 @@ export interface ResolveOptions {
   queryParam: string
   detect: readonly ('url' | 'cookie' | 'header')[]
   cookie: I18nCookie | false
+  /** User agents never redirected by `Accept-Language` (lowercase substrings). Default: `I18N_CRAWLERS`. */
+  crawlers?: readonly string[]
+  /** Status of the redirect to the detected locale. Default 302. */
+  redirectStatus?: number
 }
 
 /** The request, as resolution reads it. */
@@ -63,10 +67,11 @@ export function linkOptions(o: ResolveOptions): LinkOptions {
 export function isCrawler(
   userAgent: string | null | undefined,
   acceptLanguage: string | null | undefined,
+  crawlers: readonly string[] = I18N_CRAWLERS,
 ): boolean {
   if (!acceptLanguage) return true
   const ua = (userAgent ?? '').toLowerCase()
-  return I18N_CRAWLERS.some((s) => ua.includes(s))
+  return crawlers.some((s) => ua.includes(s))
 }
 
 /** The configured locale that best fits an `Accept-Language` header (`es-AR` → `es`), if any. */
@@ -137,7 +142,7 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
   }
   if (named) return { locale: named, path }
 
-  const crawler = isCrawler(req.userAgent, req.acceptLanguage)
+  const crawler = isCrawler(req.userAgent, req.acceptLanguage, o.crawlers)
   const vary: string[] = []
   let detected: string | undefined
   for (const d of o.detect) {
@@ -156,7 +161,7 @@ export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleReso
   if (vary.length > 0) out.vary = vary
   if (o.routing === 'prefix' || (o.routing === 'prefix-except-source' && locale !== o.source)) {
     out.redirect = `/${locale}${path === '/' ? '' : path}${url.search}`
-    out.status = I18N_REDIRECT_STATUS
+    out.status = o.redirectStatus ?? I18N_REDIRECT_STATUS
   }
   return out
 }

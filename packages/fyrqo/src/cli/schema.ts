@@ -637,6 +637,10 @@ export const configSpec: Spec = {
       keys: {
         heartbeat: num('Milliseconds between SSE keep-alive comments.', d.REALTIME_HEARTBEAT),
         maxMessageBytes: num('Largest accepted message, in bytes.', d.REALTIME_MAX_MESSAGE_BYTES),
+        maxQueuedBytes: num(
+          'Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end.',
+          d.REALTIME_MAX_QUEUED_BYTES,
+        ),
         transports: {
           type: 'array',
           of: { type: 'enum', values: ['websocket', 'sse'] },
@@ -943,6 +947,16 @@ export const configSpec: Spec = {
         },
         site: str(
           "Absolute origin for alternate, canonical and sitemap URLs (`https://acme.dev`). Default: the request's; prerendered pages without it get root-relative links.",
+        ),
+        crawlers: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'User agents never redirected by `Accept-Language`, as parts of the `User-Agent` (any case): crawlers index every locale from its own URL. Replaces the built-in list. A client that sends no `Accept-Language` is never redirected either way.',
+          default: d.I18N_CRAWLERS,
+        },
+        redirectStatus: num(
+          'Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale: `301`, `302`, `303`, `307` or `308`.',
+          d.I18N_REDIRECT_STATUS,
         ),
       },
     },
