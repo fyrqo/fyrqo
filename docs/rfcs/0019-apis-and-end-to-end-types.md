@@ -106,6 +106,10 @@ const user = await api.call(getUser, { params: { id } }) // typed; `import type`
 type Res = ResponseOf<typeof getUser>
 ```
 
+- **Pages and the API share one set of helpers.** Pages already have `PageProps<'/blog/[slug]'>`, `LayoutProps`,
+  `RouteParams`, `SearchParams` and `RequestContext<R>`. `LoaderData` and `ActionData` take a module type today;
+  they'll also take a route id (`LoaderData<'/blog/[slug]'>`, `ActionData<'/cart'>`), like the API helpers. A form
+  action can `implement` a contract too: its body is validated and its field errors are typed for the form.
 - **The same helpers** take a contract, a route id or an OpenAPI path, and a service's types (`ResponseOf<Billing,
   '/invoices/[id]', 'GET'>`).
 - **The schemas can come from any source** (RFC 0021): a contract can use Zod, TypeBox or ORM-generated schemas.
@@ -376,7 +380,8 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
 ## Implementation plan
 
 1. The i18n fix (unlocalized paths from the build), and `api.base`.
-2. The type helpers (`Params`, `Query`, `Body`, `ResponseOf`, `ErrorOf`, `RequestOf`), then `contract`,
+2. The type helpers (`Params`, `Query`, `Body`, `ResponseOf`, `ErrorOf`, `RequestOf`, and `LoaderData` and
+   `ActionData` by route id), then `contract`,
    `implement` and `api.call`.
 3. Before and after hooks (global, layout, route, method), typed `locals`, `background` and `ctx.defer`.
 4. Route rules: the model and precedence, typed `cache`, the server response cache with stores, tags and
