@@ -11,7 +11,7 @@ order: 1
 fyrqo <command> [options]
 ```
 
-| Command | |
+| Command | What it does |
 | --- | --- |
 | `fyrqo dev` | Dev server with live reload (WebSocket). Rebuilds on save; build errors show in the terminal and as a page in the browser |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
@@ -27,7 +27,7 @@ fyrqo <command> [options]
 | `fyrqo add <names>` | Adds npm packages, or crates with `crate:<name>`; suggests Rust equivalents for server packages in portable apps. `fyrqo add <feature>` installs what a feature needs (see [below](#feature-packages)); `fyrqo add cloudflare` also sets the app up for [Cloudflare](/docs/cloudflare) |
 | `fyrqo tauri init` | Scaffolds `src-tauri` ([Apps](/docs/apps)); `--identifier com.example.app` |
 
-| Option | |
+| Option | What it does |
 | --- | --- |
 | `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
 | `--mode <app\|api>` | Serve pages and API, or only the API (env `FYRQO_MODE`) |

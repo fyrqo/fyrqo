@@ -165,7 +165,7 @@ The crate needs `worker` (the version in the generated crate, with the `queue` f
 
 ## Options
 
-| Option | |
+| Option | What it does |
 | --- | --- |
 | `target` | `'workers'` (default) or `'pages'` |
 | `dir` | Output folder under `dist`. Default `cloudflare` |

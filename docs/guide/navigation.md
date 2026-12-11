@@ -64,7 +64,7 @@ If anything unexpected happens (a non-HTML response, a network failure, a new de
 
 ### Opting out
 
-| | |
+| Opt out with | Behaviour |
 | --- | --- |
 | `<a data-reload>` | Always a full page load (also on any ancestor, and on forms) |
 | `target`, `download`, modifier keys | Native behaviour |
@@ -113,7 +113,7 @@ export function NavSpinner() {
 }
 ```
 
-| `navigation.…` | |
+| Option (`navigation.…`) | What it does |
 | --- | --- |
 | `state` | `'idle'`, `'loading'` or `'submitting'` |
 | `to` | Destination `URL`, or `null` when idle |
@@ -138,7 +138,7 @@ export function Editor() {
 
 Guards registered by an island are removed when the island leaves the page.
 
-| Function | |
+| Function | What it does |
 | --- | --- |
 | `navigate(href, { replace?, keepScroll? })` | Navigate from code. In document mode it's a normal page load |
 | `href(route, params?, { search?, hash? })` | A link to a route id, checked by TypeScript: `navigate(href('/blog/[slug]', { slug }))`. See [Links with href()](/docs/routing#links-with-href) |

@@ -32,7 +32,7 @@ order: 3
 
 ## `fyrqo/store`
 
-| Export | |
+| Export | What it does |
 | --- | --- |
 | `defineStore(id, setup, options?)` | Defines a global store ([State management](/docs/state-management)) |
 | `useStore(definition)` | The store instance for this page or request |
@@ -46,7 +46,7 @@ order: 3
 
 Navigation state and hooks. See [Navigation](/docs/navigation).
 
-| Export | |
+| Export | What it does |
 | --- | --- |
 | `navigation` / `useNavigation()` | `{ state, to, progress, error }` signals |
 | `navigate(href, { replace?, keepScroll? })` | Navigate from code |
@@ -60,7 +60,7 @@ Navigation state and hooks. See [Navigation](/docs/navigation).
 
 Route matching and the route types, for tools and adapters. Apps import `href` and the props types from `fyrqo`.
 
-| Export | |
+| Export | What it does |
 | --- | --- |
 | `href(route, params?, options?)`, `searchString(search)` | A link to a route id; `?a=1&b=2` from an object |
 | `buildPath(pattern, params)` | Fills a pattern: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a` |
@@ -71,7 +71,7 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 
 ## `fyrqo/server`
 
-| Export | |
+| Export | What it does |
 | --- | --- |
 | `json(data, init?)` | JSON response; typed (`TypedResponse<T>`), so the API client knows what an endpoint returns |
 | `redirect(location, status = 303)` | Redirect response |
@@ -86,6 +86,6 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 
 ## `fyrqo/config`
 
-| Export | |
+| Export | What it does |
 | --- | --- |
 | `defineConfig(config)` | Types `fyrqo.config.ts` ([Configuration](/docs/config)) |

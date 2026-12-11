@@ -33,7 +33,7 @@ Every page and `json()` response gets a weak `ETag` from its content, and static
 
 ## Compression
 
-| Adapter | |
+| Adapter | Compression |
 | --- | --- |
 | `bun`, `node` | brotli (or gzip) for text responses, negotiated with `Accept-Encoding` |
 | `static`, `cloudflare`, `vercel`, `netlify` | compressed by the host's CDN |

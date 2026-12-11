@@ -9,7 +9,7 @@ order: 1
 
 Everything on the server takes a `RequestContext`. Give it the route id, `RequestContext<'/products/[id]'>`, and `params` and `search` are typed from the route ([Typed routes](/docs/routing#typed-routes)):
 
-| Field | |
+| Field | What it holds |
 | --- | --- |
 | `request` | The web `Request` |
 | `url` | Parsed `URL` |
@@ -104,7 +104,7 @@ The typed API client reads these handlers' `json()` types by route id: `createCl
 
 ## Helpers
 
-| From `fyrqo/server` | |
+| Helper (`fyrqo/server`) | What it does |
 | --- | --- |
 | `json(data, init?)` | JSON `Response` |
 | `redirect(location, status = 303)` | Redirect `Response` |
