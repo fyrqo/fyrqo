@@ -48,3 +48,32 @@ test('distinct routes build', async () => {
   for (const f of ['index.html', 'about.html', '404.html'])
     expect(existsSync(join(ctx.outDir, 'static', f))).toBe(true)
 })
+
+test('domain-based locales: every host’s pages, and a sitemap of them', async () => {
+  const ctx = app(`[{ id: '/pricing', pattern: '/pricing', layouts: [], page: {} }]`)
+  const i18n = {
+    source: 'en',
+    locales: [
+      { code: 'en', name: 'English', dir: 'ltr' },
+      { code: 'es', name: 'Español', dir: 'ltr' },
+    ],
+    routing: 'domain',
+    domains: { 'acme.dev': 'en', 'acme.es': 'es' },
+    queryParam: 'lang',
+    detect: ['url'],
+    cookie: false,
+    catalogs: {},
+    site: 'https://acme.dev',
+  }
+  writeFileSync(
+    ctx.serverEntry,
+    `${await Bun.file(ctx.serverEntry).text()}\nexport const options = { i18n: ${JSON.stringify(i18n)} }\n`,
+  )
+  await staticAdapter().build({ ...ctx, log: () => {} })
+  const out = join(ctx.outDir, 'static')
+  for (const f of ['acme.dev/pricing.html', 'acme.es/pricing.html'])
+    expect(existsSync(join(out, f))).toBe(true)
+  const map = await Bun.file(join(out, 'sitemap.xml')).text()
+  expect(map).toContain('<loc>https://acme.dev/pricing</loc>')
+  expect(map).toContain('<loc>https://acme.es/pricing</loc>')
+})

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles, renderNative } from '#adapters/utils'
 import { prefixRootPage, type StaticPage, sitemap, staticPages } from '#i18n/static'
@@ -121,36 +121,30 @@ export async function prerenderPages(
     log(
       `prerendered ${n} page${n === 1 ? '' : 's'}${i18n ? ` in ${i18n.locales.length} locales` : ''}${native ? ' (Rust)' : ''}`,
     )
+  if (i18n) {
+    // The sitemap lists route paths: domain pages have absolute URLs and host folders instead.
+    if (writeLocaleFiles(clientDir, i18n, written, paths).sitemap)
+      log('sitemap.xml with alternates in every locale')
+    else if (!i18n.site && n > 0)
+      log('i18n: no `site`, so prerendered pages have root-relative alternate links and no sitemap')
+  }
   return written
 }
 
-/** The `prefix` root page and the sitemap of a translated site, next to its pages. */
+/**
+ * The `prefix` root page and the sitemap of a translated site, next to its pages. `written`: the
+ * root-relative pages written; `paths`: the route paths prerendered, before localizing.
+ */
 export function writeLocaleFiles(
   dir: string,
   i18n: I18nOptions,
+  written: readonly string[],
   paths: readonly string[],
 ): { sitemap: boolean } {
-  const root = prefixRootPage(i18n, paths)
+  const root = prefixRootPage(i18n, written)
   if (root) writeFileSync(join(dir, 'index.html'), root)
   // An app's own `public/sitemap.xml` wins.
   const map = existsSync(join(dir, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)
   if (map) writeFileSync(join(dir, 'sitemap.xml'), map)
   return { sitemap: map !== undefined }
-}
-
-/** After prerendering (either runtime): the `prefix` root page and the sitemap. */
-export function finishStatic(
-  clientDir: string,
-  serverDir: string,
-  paths: string[],
-  log: (m: string) => void,
-): void {
-  const file = join(serverDir, 'options.json')
-  if (!existsSync(file)) return
-  const { i18n } = JSON.parse(readFileSync(file, 'utf8')) as { i18n?: I18nOptions }
-  if (!i18n) return
-  if (writeLocaleFiles(clientDir, i18n, paths).sitemap)
-    log('sitemap.xml with alternates in every locale')
-  else if (!i18n.site && paths.length > 0)
-    log('i18n: no `site`, so prerendered pages have root-relative alternate links and no sitemap')
 }

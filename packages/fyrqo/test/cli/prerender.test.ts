@@ -87,3 +87,30 @@ test('two prerendered routes that write the same file fail the build, naming bot
   // Nothing was written: the check runs before the first page.
   expect(readFileSync(join(client, 'about.html'), 'utf8')).toBe('from public/')
 })
+
+test('domain-based locales: the sitemap lists every host’s pages', async () => {
+  const dir = mkdtempSync(join(root, 'domains-'))
+  const client = join(dir, 'client')
+  mkdirSync(client)
+  const i18n = JSON.stringify({
+    source: 'en',
+    locales: [
+      { code: 'en', name: 'English', dir: 'ltr' },
+      { code: 'es', name: 'Español', dir: 'ltr' },
+    ],
+    routing: 'domain',
+    domains: { 'acme.dev': 'en', 'acme.es': 'es' },
+    queryParam: 'lang',
+    detect: ['url'],
+    cookie: false,
+    catalogs: {},
+    site: 'https://acme.dev',
+  })
+  const pages = `[{ id: '/pricing', pattern: '/pricing', layouts: [], page: { prerender: true } }]`
+  // Domain pages live under each host's folder: none is a root-relative file.
+  expect(await prerenderPages(entry(dir, pages, `{ i18n: ${i18n} }`), client, () => {})).toEqual([])
+  expect(readFileSync(join(client, 'acme.es', 'pricing.html'), 'utf8')).toBe('ts:acme.es/pricing')
+  const map = readFileSync(join(client, 'sitemap.xml'), 'utf8')
+  expect(map).toContain('<loc>https://acme.dev/pricing</loc>')
+  expect(map).toContain('<loc>https://acme.es/pricing</loc>')
+})

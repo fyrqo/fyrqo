@@ -139,7 +139,9 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       if (i18n) {
         const root = prefixRootPage(i18n, written)
         if (root) writeFileSync(join(out, 'index.html'), root)
-        const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, written)
+        // Route paths, not files: domain pages have absolute URLs and host folders.
+        const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
+        const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       const count = all.length - 1
