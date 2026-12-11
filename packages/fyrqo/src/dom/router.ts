@@ -312,7 +312,8 @@ function saveScroll(): void {
 interface GoOptions extends NavigateOptions {
   type: Navigation['type']
   pop?: { state: HistoryState | null; uaTransition: boolean }
-  form?: { method: string; body: BodyInit }
+  /** The request of a form that is not sent by GET. */
+  form?: RequestInit
 }
 
 async function go(href: string, options: GoOptions): Promise<void> {
@@ -348,7 +349,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // islands, and a guard that says no (an editor with unsaved changes) must find it as the visitor left it.
     if (!options.form) skeleton = setTimeout(() => showLoading(to), SHOW_AFTER)
     const page = options.form
-      ? load(to, { method: options.form.method, body: options.form.body }, ctl.signal)
+      ? load(to, options.form, ctl.signal)
       : (takePrefetched(to) ?? load(to, {}, ctl.signal))
     const loaded = await page
     if (ctl !== controller) return
@@ -448,6 +449,19 @@ window.addEventListener('click', (e) => {
   void go(url.href, { type: 'link' })
 })
 
+/**
+ * A form's fields as the browser sends them URL-encoded (HTML's "convert to a list of name-value pairs"): a file
+ * is its name, and every line break in a name or a value is CRLF.
+ */
+const pairs = (data: FormData): URLSearchParams =>
+  new URLSearchParams(
+    [...data].map(([name, value]) =>
+      [name, typeof value === 'string' ? value : value.name].map((text) =>
+        text.replace(/\r\n?|\n/g, '\r\n'),
+      ),
+    ),
+  )
+
 window.addEventListener('submit', (e) => {
   if (e.defaultPrevented) return
   const form = e.target as HTMLFormElement
@@ -468,17 +482,22 @@ window.addEventListener('submit', (e) => {
   const data = new FormData(form, submitter)
   e.preventDefault()
   if (method === 'get') {
-    action.search = new URLSearchParams(data as unknown as Record<string, string>).toString()
+    action.search = pairs(data).toString()
     void go(action.href, { type: 'form' })
     return
   }
-  const body =
-    enctype === 'multipart/form-data'
-      ? data
-      : new URLSearchParams(data as unknown as Record<string, string>)
   // A post can change the session (signing in or out): pages fetched before it may be stale.
   prefetched.clear()
-  void go(action.href, { type: 'form', form: { method: method.toUpperCase(), body } })
+  void go(action.href, {
+    type: 'form',
+    form: {
+      method: method.toUpperCase(),
+      // The content type as a form sends it (a fetch would add a charset to it).
+      ...(enctype === 'multipart/form-data'
+        ? { body: data }
+        : { body: pairs(data), headers: { 'content-type': 'application/x-www-form-urlencoded' } }),
+    },
+  })
 })
 
 window.addEventListener('popstate', (e) => {

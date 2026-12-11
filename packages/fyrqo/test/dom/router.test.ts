@@ -219,6 +219,45 @@ describe('client router', () => {
     expect(document.querySelector('h1')?.textContent).toBe('Saved!')
   })
 
+  test('forms: a file is sent as its name and line breaks as CRLF, by GET and by POST', async () => {
+    pages['/wire'] = { html: doc_('Wire', '<h1>Wire</h1>') }
+    const fields =
+      '<textarea name="note">one\ntwo\r\nthree\rfour</textarea><input type="hidden" name="two\nlines" value="kept"><button name="intent" value="save">Save</button>'
+    for (const method of ['get', 'post']) {
+      document
+        .querySelector('fyrqo-outlet')
+        ?.insertAdjacentHTML(
+          'beforeend',
+          `<form id="wire" method="${method}" action="/wire">${fields}</form>`,
+        )
+      const form = document.getElementById('wire') as HTMLFormElement
+      // The test DOM has no file to choose: the entry a browser makes for a chosen file. (The runtime's own
+      // blob: its FormData does not know the test DOM's File. A file field left empty is a file named '',
+      // which this runtime cannot make; the browser test has one.)
+      const chosen = await new Response('total 20').blob()
+      const data = FormData
+      globalThis.FormData = class extends data {
+        constructor(el?: HTMLFormElement, submitter?: HTMLElement | null) {
+          super(el, submitter)
+          this.append('attachment', chosen, 'invoice.txt')
+        }
+      }
+      const done = ended()
+      try {
+        submit(form)
+      } finally {
+        globalThis.FormData = data
+      }
+      await done
+      form.remove()
+      const sent =
+        'note=one%0D%0Atwo%0D%0Athree%0D%0Afour&two%0D%0Alines=kept&intent=save&attachment=invoice.txt'
+      const request = requests.at(-1)
+      if (method === 'get') expect(request?.path).toBe(`/wire?${sent}`)
+      else expect(request).toMatchObject({ path: '/wire', method: 'POST', body: sent })
+    }
+  })
+
   test('a text/plain form (or submitter) is left to the browser', () => {
     document
       .querySelector('fyrqo-outlet')

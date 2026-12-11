@@ -485,3 +485,53 @@ test('a page loaded again opens where it was left', async () => {
   expect([await where(page), await scrolled(page)]).toEqual(['/records/1 Record 1', 0])
   await page.close()
 })
+
+/** What the browser puts on the wire for one of the forms on `/wire`, submitted with one of its buttons. */
+async function wire(
+  native: boolean,
+  method: 'get' | 'post',
+  intent: 'preview' | 'save',
+): Promise<{ router: boolean; query: string; type: string; body: string | null }> {
+  const page = await open(native ? '/wire?native=1' : '/wire')
+  await page.setInputFiles(`#${method} [name=attachment]`, {
+    name: 'invoice.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('total 20'),
+  })
+  await page.fill(`#${method} [name=note]`, 'first line\nsecond line')
+  const sent = page.waitForRequest((r) => {
+    const url = new URL(r.url())
+    return (
+      url.pathname === '/wire' &&
+      r.method() === method.toUpperCase() &&
+      (method === 'post' || url.searchParams.has('intent'))
+    )
+  })
+  await page.click(`#${method} [value=${intent}]`)
+  const request = await sent
+  const headers = request.headers()
+  const result = {
+    router: headers['x-fyrqo-nav'] === '1',
+    query: method === 'get' ? new URL(request.url()).search : '',
+    type: method === 'post' ? (headers['content-type'] ?? '') : '',
+    body: request.postData(),
+  }
+  await page.close()
+  return result
+}
+
+for (const method of ['get', 'post'] as const) {
+  test(`a ${method.toUpperCase()} form sends what the browser itself would send`, async () => {
+    for (const intent of ['preview', 'save'] as const) {
+      const browser = await wire(true, method, intent)
+      const router = await wire(false, method, intent)
+      expect([browser.router, router.router]).toEqual([false, true])
+      // What the HTML algorithm says: a file is its name, an empty file field is empty, line breaks are CRLF.
+      const fields = `attachment=invoice.txt&empty=&note=first+line%0D%0Asecond+line&two%0D%0Alines=kept&intent=${intent}`
+      expect(method === 'get' ? browser.query : browser.body).toBe(
+        method === 'get' ? `?${fields}` : fields,
+      )
+      expect({ ...router, router: false }).toEqual(browser)
+    }
+  })
+}

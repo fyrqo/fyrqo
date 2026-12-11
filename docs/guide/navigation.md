@@ -181,6 +181,7 @@ In client mode, forms are submitted in the background:
 - `GET` forms navigate to the new URL.
 - `POST` forms set `state` to `submitting`. A redirect (`303`) navigates to the target; otherwise the page re-renders with the action's result (`form` prop) in place, keeping scroll position and what the user typed.
 - `multipart/form-data` (file uploads) works as is.
+- A `GET` form and a URL-encoded `POST` send exactly what the browser would send without the router: a file field as the file's name, line breaks in names and values as CRLF, the clicked button's name and value, and `application/x-www-form-urlencoded` as the content type.
 - `text/plain` forms (or a button with `formenctype="text/plain"`) are submitted by the browser itself, so the endpoint gets exactly the native encoding.
 
 Without JavaScript, the same forms post normally. See [Loaders, actions & endpoints](/docs/data-loading).

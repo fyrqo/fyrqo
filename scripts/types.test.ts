@@ -39,7 +39,7 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
   // dom 66, adapters 54, openapi 48, api-docs 44, server 40, realtime 36, serve 30, core 29, store 20.
   'packages/fyrqo/src': {
     any: 4,
-    'as unknown as': 37,
+    'as unknown as': 35,
     'as never': 14,
     'as any': 0,
     'cast to a named type': 800,
