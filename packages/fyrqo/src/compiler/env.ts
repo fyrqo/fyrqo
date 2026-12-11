@@ -7,6 +7,11 @@ export interface EnvOptions {
   publicPrefix: string
   /** The public variables set at build time. One that is not here is inlined as `undefined`. */
   values: Readonly<Record<string, string>>
+  /**
+   * The stage, where no bundler defines the build's own two reads (`builtInEnv`): the Rust translator's
+   * sources. They are then inlined here, with the values the bundle of that stage has.
+   */
+  dev?: boolean
 }
 
 /** One `import.meta.env.NAME` or `process.env.NAME` in a module. */
@@ -17,8 +22,16 @@ export interface EnvRead {
   end: number
 }
 
-/** The two reads Fyrqo's own build defines in every bundle. */
-const BUILT_IN = new Set(['import.meta.env.DEV', 'process.env.NODE_ENV'])
+/**
+ * The two reads Fyrqo's own build defines in every module, server and browser, and their source text for a
+ * stage: the `define` of both bundles, and what the Rust translator's sources get in their place.
+ */
+export function builtInEnv(dev: boolean): Record<string, string> {
+  return {
+    'import.meta.env.DEV': String(dev),
+    'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+  }
+}
 
 /** A cheap test that spares most modules a parse: could `source` read an environment variable? */
 export const mayReadEnv = (source: string): boolean =>
@@ -104,14 +117,21 @@ export function inlineEnv(
 ): { code: string; serverOnly: string[] } {
   const s = new SourceEdits(source)
   const serverOnly = new Set<string>()
+  // The values of this stage either way: which reads are the build's own does not depend on it.
+  const builtIn = builtInEnv(options.dev ?? false)
   let changed = false
   for (const read of envReads(program)) {
     const text = `${read.object}.${read.name}`
+    const own = Object.hasOwn(builtIn, text) ? builtIn[text] : undefined
     if (read.object === 'import.meta.env' && read.name.startsWith(options.publicPrefix)) {
       const value = Object.hasOwn(options.values, read.name) ? options.values[read.name] : undefined
       s.overwrite(read.start, read.end, value === undefined ? 'undefined' : JSON.stringify(value))
       changed = true
-    } else if (!BUILT_IN.has(text)) serverOnly.add(text)
+    } else if (own === undefined) serverOnly.add(text)
+    else if (options.dev !== undefined) {
+      s.overwrite(read.start, read.end, own)
+      changed = true
+    }
   }
   return { code: changed ? s.toString() : source, serverOnly: [...serverOnly] }
 }

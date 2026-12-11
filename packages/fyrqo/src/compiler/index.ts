@@ -1,5 +1,5 @@
 export type { EnvOptions, EnvRead } from './env.ts'
-export { envReads, inlineEnv, inlineEnvSource, mayReadEnv } from './env.ts'
+export { builtInEnv, envReads, inlineEnv, inlineEnvSource, mayReadEnv } from './env.ts'
 export type { ExtractedMessage, LocalizeOptions, LocalizeResult } from './i18n.ts'
 export { localize, messageKey } from './i18n.ts'
 export type { IslandSite } from './islands.ts'

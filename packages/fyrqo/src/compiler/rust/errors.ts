@@ -32,6 +32,10 @@ export const HINT = {
   state:
     'Module-level mutable state is not portable (each Rust worker has its own). Use `ctx.kv` or a `rust:` function.',
   class: 'Classes are not portable: use plain objects and functions.',
+  text: '`.text()` is portable in three places, each awaited: `await ctx.request.text()`, `(await ctx.files.get(key))?.text()`, and a file of a posted form where it was read (`const file = form.get(name)`, then `await file.text()`).',
+  // What works today, and nothing else: there is no `ctx.fetch` (an HTTP client in the Rust runtime is an RFC).
+  fetch:
+    '`fetch` is not portable yet: the Rust runtime has no HTTP client. Make the request in a `rust:` function (`#[fyrqo::export]`, with the HTTP crate you choose) and `await` it here, or set `portable: false` for an app that runs on the TS runtime only.',
 }
 
 /** What each binding kind is called in messages. */

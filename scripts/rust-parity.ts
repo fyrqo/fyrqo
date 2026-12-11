@@ -120,6 +120,26 @@ const basicCases: Case[] = [
   { path: '/api/slug?title=Hello%2C%20Big%20World!' },
   // Language semantics of compiled code: control flow and the arguments of built-ins.
   { path: '/api/semantics' },
+  // An import with a byte-order mark: at the start of the body, and again inside it.
+  {
+    path: '/api/semantics',
+    method: 'POST',
+    headers: { 'content-type': 'text/csv' },
+    body: '\uFEFFamount,\uFEFFnote \r\n\uFEFF19.95,paid\r\n\u00a07.5\u2003,x',
+  },
+  // The same import as a form: two text fields with one name, the file, and a second file.
+  {
+    path: '/api/semantics',
+    method: 'POST',
+    headers: { origin: 'http://localhost', 'content-type': 'multipart/form-data; boundary=b0' },
+    body: [
+      '--b0\r\nContent-Disposition: form-data; name="title"\r\n\r\nSummer',
+      '--b0\r\nContent-Disposition: form-data; name="notes"; filename="notes.csv"\r\nContent-Type: text/csv\r\n\r\n\uFEFFamount,note\r\n19.95,paid',
+      '--b0\r\nContent-Disposition: form-data; name="logo"; filename="logo.png"\r\nContent-Type: image/png\r\n\r\n\u0001PNG',
+      '--b0\r\nContent-Disposition: form-data; name="title"\r\n\r\nWinter',
+      '--b0--\r\n',
+    ].join('\r\n'),
+  },
   // route(): validation, RFC 9457 problems, OpenAPI document and docs page.
   { path: '/api/users/123e4567-e89b-12d3-a456-426614174000?expand=roles' },
   { path: '/api/users/123e4567-e89b-12d3-a456-426614174000?limit=0&expand=x' },
@@ -198,6 +218,25 @@ const regions = (s: string): string => {
   return `${shell}\n${chunks.sort().join('\n')}`
 }
 
+/** Of two JSON objects, every top-level key whose value differs: a fixture of many vectors names them all. */
+function differingKeys(a: string, b: string): string[] {
+  const object = (text: string): Record<string, unknown> | undefined => {
+    try {
+      const value: unknown = JSON.parse(text)
+      return typeof value === 'object' && value !== null && !Array.isArray(value)
+        ? { ...value }
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const [x, y] = [object(a), object(b)]
+  if (!x || !y) return []
+  return [...new Set([...Object.keys(x), ...Object.keys(y)])]
+    .filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k]))
+    .map((k) => `${k}:\n    ts:   ${JSON.stringify(x[k])}\n    rust: ${JSON.stringify(y[k])}`)
+}
+
 // The crash route logs its error on purpose.
 const logError = console.error
 console.error = () => {}
@@ -208,7 +247,13 @@ for (const c of cases) {
     headers: c.headers ?? {},
     ...(c.body ? { body: c.body } : {}),
   }
-  const ts = await handler(new Request(`http://localhost${c.path}`, init))
+  // As bytes, which is how a body arrives: Bun hands a string body back as it is, undecoded.
+  const ts = await handler(
+    new Request(`http://localhost${c.path}`, {
+      ...init,
+      ...(c.body ? { body: new TextEncoder().encode(c.body) } : {}),
+    }),
+  )
   const rs = await fetch(`${origin}${c.path}`, {
     ...init,
     headers: { ...init.headers, host: 'localhost' },
@@ -243,6 +288,7 @@ for (const c of cases) {
     while (i < a.length && a[i] === b[i]) i++
     problems.push(
       `body differs at ${i}:\n    ts:   ${JSON.stringify(a.slice(Math.max(0, i - 60), i + 80))}\n    rust: ${JSON.stringify(b.slice(Math.max(0, i - 60), i + 80))}`,
+      ...differingKeys(a, b),
     )
   }
   console.log(

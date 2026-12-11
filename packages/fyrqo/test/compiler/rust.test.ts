@@ -426,7 +426,7 @@ export default function P(props) { return <p>{props.data.n}</p> }`)
     'fyrqo::js::parse_float(&',
     'fyrqo::js::is_integer(&',
     'fyrqo::js::is_array(&',
-    'fyrqo::js::entries(&',
+    'fyrqo::js::object_entries(&',
     '.to_json()',
     'fyrqo::js::parse(&',
     'encode_uri_component(',
@@ -438,7 +438,10 @@ export default function P(props) { return <p>{props.data.n}</p> }`)
 test('non-portable calls name the way out', () => {
   fails('export function loader() { return Math.random() }', /Math.random/)
   fails('export function loader() { return performance.mark("x") }', /performance.mark/)
-  fails('export function loader() { return setTimeout(1) }', /ctx.fetch/)
+  fails(
+    'export function loader() { return setTimeout(1) }',
+    /`setTimeout` is not portable: wait with `await sleep\(ms\)` from `fyrqo\/server`/,
+  )
   fails('export function loader() { return structuredClone(1) }', /not available in portable code/)
   fails(
     "import { error } from 'fyrqo/server'\nexport function loader() { const e = error(404); return 1 }",
@@ -655,4 +658,123 @@ export default function P() { return <p /> }`)
   fails('export function loader() { return [1].map((x) => x, null) }', /takes one argument/)
   fails('export function loader() { return Math.round(1, 2) }', /Math.round\(\)` takes one/)
   fails("export function loader() { return 'a'.trim(1) }", /takes no arguments/)
+})
+
+test('for…of, array spread and array destructuring read what JavaScript iterates', () => {
+  // A string is iterated by code point and an array by item, so none of them assumes an array.
+  const code = emit(`export function loader() {
+  let chars = ''
+  for (const ch of 'A😀B') chars += ch
+  const [first, ...rest] = chars
+  return { chars, first, rest, all: [...chars, ...rest] }
+}
+export default function P() { return <p /> }`)
+  expect(code.match(/fyrqo::js::iterable\(&/g)).toHaveLength(4)
+  expect(code).toMatch(
+    /let (__arr\d+) = fyrqo::js::iterable\(&.*\)\?; for __it\d+ in \1\.items\(\)/,
+  )
+  expect(code).toMatch(/let (__a\d+) = fyrqo::js::iterable\(&.*\)\?;.*\1\.get\("0"\)/)
+  expect(code).toContain('fyrqo::js::Item::Many(fyrqo::js::iterable(&')
+})
+
+test('an array method that returns an iterator is not an object helper', () => {
+  // `xs.keys()` gives indices as numbers and `Object.keys(xs)` as strings; only arrays have the first.
+  const code = emit(`export function loader(ctx) {
+  const xs = ['a', 'b']
+  let out = ''
+  for (const i of xs.keys()) out += i
+  for (const x of xs.values()) out += x
+  for (const [i, x] of xs.entries()) out += i + x
+  return { out, keys: Object.keys(xs), values: Object.values(ctx.locals), entries: Object.entries(xs) }
+}
+export default function P() { return <p /> }`)
+  for (const call of ['keys', 'values', 'entries']) expect(code).toContain(`fyrqo::js::${call}(&`)
+  expect(code).toContain('fyrqo::js::object_entries(&')
+  expect(code.match(/\.keys\(\)/g)).toHaveLength(1)
+  expect(code.match(/\.values\(\)/g)).toHaveLength(1)
+})
+
+test('what the Rust build cannot iterate stops the build', () => {
+  const loader = (body: string): string =>
+    `export async function loader(ctx) { ${body} }\nexport default function P() { return <p /> }`
+  fails(
+    loader('for (const x of { a: 1 }) console.log(x)'),
+    /An object is not iterable.*Object\.entries/,
+  )
+  fails(loader('return [...{ a: 1 }]'), /An object is not iterable/)
+  fails(loader('const [a] = { a: 1 }; return a'), /An object is not iterable/)
+  fails(loader('for (const x of 5) console.log(x)'), /`5` is not iterable/)
+  fails(loader('return [...null]'), /`null` is not iterable/)
+  fails(loader('for (const x of new Set([1])) console.log(x)'), /`new Set\(\)` is not portable/)
+  fails(loader('for (const x of new Map()) console.log(x)'), /`new Map\(\)` is not portable/)
+  fails(loader('return Array.from("ab")'), /`Array` is not defined in portable code/)
+  fails(loader('for await (const x of [1]) console.log(x)'), /`for await` is not portable/)
+  fails(loader('for (const k in { a: 1 }) console.log(k)'), /`ForInStatement` is not portable/)
+  // URLSearchParams and FormData are iterable in JavaScript; here only `get(name)` reads them.
+  const only = /Only `ctx\.url\.searchParams\.get\(name\)` is portable/
+  fails(loader('for (const [k, v] of ctx.url.searchParams) console.log(k, v)'), only)
+  fails(loader('return [...ctx.url.searchParams]'), only)
+  fails(loader('return ctx.url.searchParams.has("q")'), only)
+  const form = 'const form = await ctx.request.formData();'
+  const fields = /A form's fields are read by name in portable code: `form\.get\(name\)`/
+  fails(loader(`${form} for (const [k, v] of form) console.log(k, v)`), fields)
+  fails(loader(`${form} return [...form]`), fields)
+  fails(loader(`${form} const [first] = form; return first`), fields)
+})
+
+test('a posted form keeps its files, and a file is read as text', () => {
+  const code = emitEndpoint(`import { error, json } from 'fyrqo/server'
+export async function POST(ctx) {
+  const form = await ctx.request.formData()
+  const file = form.get('notes')
+  if (file === null || typeof file === 'string') throw error(400, 'Attach the file')
+  return json({ name: file.name, size: file.size, text: await file.text(), logo: await form.get('logo').text() })
+}`)
+  // Not the reader of a validated body, which keeps a form's text fields only: `form.get('notes')` was null.
+  expect(code).toContain('ctx.form_data().await?')
+  expect(code).not.toContain('form_value(')
+  expect(code).toContain('fyrqo::js::file_text(&v_file.clone())?')
+  expect(code).toMatch(/fyrqo::js::file_text\(&[^;]*"logo"[^;]*\)\?/)
+  expect(code).toMatch(/v_file\.clone\(\)\.get\("size"\)/)
+  // The body and a stored file keep their own readers.
+  const others = emitEndpoint(`import { json } from 'fyrqo/server'
+export async function POST(ctx) {
+  return json({ body: await ctx.request.text(), stored: await (await ctx.files.get('a.txt'))?.text() })
+}`)
+  expect(others).toContain('ctx.text().await?')
+  expect(others).toContain('ctx.files_text(&')
+  expect(others).not.toContain('file_text(')
+  const action = (body: string): string =>
+    `export async function loader(ctx) { const form = await ctx.request.formData(); const file = form.get('f'); ${body} }\nexport default function P() { return <p /> }`
+  fails(
+    action('return { n: (await file.arrayBuffer()).byteLength }'),
+    /`\.arrayBuffer\(\)` is not portable: a body or an uploaded file is read as text/,
+  )
+  fails(
+    action('return { t: file.text() }'),
+    /`\.text\(\)` is portable in three places, each awaited/,
+  )
+  fails(action('return { t: await file.text("utf-8") }'), /`\.text\(\)` takes no arguments/)
+  fails(action('return { f: file instanceof File }'), /not portable|not defined/)
+  // A value that is not a field of the form has nothing to read natively: the build says so.
+  fails(
+    action('const request = ctx.request; return { t: await request.text() }'),
+    /`\.text\(\)` is portable in three places/,
+  )
+})
+
+test('a loader that calls fetch is told what works today', () => {
+  // The message used to recommend `ctx.fetch`, which no runtime has: following it was a type error.
+  const e = fails(
+    `export async function loader() {
+  const res = await fetch('https://api.example.test/rates')
+  return { rates: await res.text() }
+}
+export default function P() { return <p /> }`,
+    /`fetch` is not portable yet: the Rust runtime has no HTTP client/,
+  )
+  expect(e.message).toContain('Make the request in a `rust:` function')
+  expect(e.message).toContain('set `portable: false` for an app that runs on the TS runtime only')
+  expect(e.message).not.toContain('ctx.fetch')
+  expect(e.line).toBe(2)
 })

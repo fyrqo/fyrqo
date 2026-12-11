@@ -857,6 +857,87 @@ fn isr_never_shares_a_page_marked_private_or_no_store() {
 }
 
 #[test]
+fn a_body_is_decoded_as_fetch_decodes_it() {
+    // `request.text()` and `request.json()` drop one leading byte-order mark, and no other.
+    let a = App::builder()
+        .api(Method::POST, "/api/text", |ctx| async move { Ok(json(&ctx.text().await?)) })
+        .api(Method::POST, "/api/json", |ctx| async move { Ok(json(&ctx.json_value().await?.to_json_value())) })
+        .build()
+        .unwrap();
+    let post = |path: &str, body: &str| send(&a, req("POST", path, &[("content-type", "text/csv")], body));
+    assert_eq!(post("/api/text", "\u{feff}amount,note").2, r#""amount,note""#);
+    assert_eq!(post("/api/text", "amount,\u{feff}note").2, "\"amount,\u{feff}note\"");
+    assert_eq!(post("/api/text", "\u{feff}\u{feff}x").2, "\"\u{feff}x\"");
+    let (status, _, out) = post("/api/json", "\u{feff}{\"amount\":19.95}");
+    assert_eq!((status, out.as_str()), (200, r#"{"amount":19.95}"#));
+}
+
+#[test]
+fn a_posted_form_keeps_its_files() {
+    // What compiled TS does with `const form = await ctx.request.formData()`.
+    let a = App::builder()
+        .api(Method::POST, "/api/import", |ctx| async move {
+            let form = ctx.form_data().await?;
+            let (title, notes, empty) = (form.get("title"), form.get("notes"), form.get("empty"));
+            let text = fyrqo::js::file_text(&notes)?;
+            let out = Value::object([
+                ("title", title.clone()),
+                (
+                    "kinds",
+                    Value::array(
+                        [&title, &notes, &form.get("missing")].iter().map(|v| Value::str(v.type_of())).collect(),
+                    ),
+                ),
+                ("name", notes.get("name")),
+                ("type", notes.get("type")),
+                ("size", notes.get("size")),
+                ("dated", Value::Bool(notes.get("lastModified").to_number() >= 0.0)),
+                ("text", text),
+                ("string", Value::str(notes.to_js_string())),
+                ("json", notes.clone()),
+                ("empty", Value::array(vec![empty.get("name"), empty.get("type"), empty.get("size")])),
+                ("notText", Value::str(fyrqo::js::file_text(&title).unwrap_err().to_string())),
+            ]);
+            Ok(json(&out.to_json_value()))
+        })
+        .build()
+        .unwrap();
+    let multipart = "--b0\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nSummer\r\n\
+                     --b0\r\nContent-Disposition: form-data; name=\"notes\"; filename=\"notes.csv\"\r\n\
+                     Content-Type: Text/CSV\r\n\r\n\u{feff}amount\r\n19.95\r\n\
+                     --b0\r\nContent-Disposition: form-data; name=\"empty\"; filename=\"\"\r\n\r\n\r\n\
+                     --b0\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nWinter\r\n\
+                     --b0\r\nContent-Disposition: form-data; name=\"notes\"\r\n\r\na second, as text\r\n--b0--\r\n";
+    let headers = [("content-type", "multipart/form-data; boundary=b0")];
+    let (status, _, out) = send(&a, req("POST", "/api/import", &headers, multipart));
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&out).unwrap(),
+        serde_json::json!({
+            "title": "Summer",
+            "kinds": ["string", "object", "undefined"],
+            "name": "notes.csv",
+            "type": "text/csv",
+            "size": 16,
+            "dated": true,
+            "text": "amount\r\n19.95",
+            "string": "[object File]",
+            "json": {},
+            "empty": ["", "text/plain", 0],
+            "notText": "TypeError: text() is read from an uploaded file (a file field of request.formData()), not from a string: the field was sent as text",
+        })
+    );
+    // A urlencoded form has no files, and a multipart body cut short is a 400.
+    let (status, _, out) = send(
+        &a,
+        req("POST", "/api/import", &[("content-type", "application/x-www-form-urlencoded")], "title=Summer&notes=x"),
+    );
+    assert_eq!((status, out.contains("TypeError")), (500, false), "{out}");
+    let (status, _, _) = send(&a, req("POST", "/api/import", &headers, &multipart[..multipart.len() - 12]));
+    assert_eq!(status, 400);
+}
+
+#[test]
 fn a_validated_body_reads_multipart_text_fields_like_urlencoded() {
     let body: fyrqo::schema::Operation = serde_json::from_value(serde_json::json!({
         "body": {

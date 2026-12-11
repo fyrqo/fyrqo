@@ -29,6 +29,21 @@ pub enum Value {
     Html(Arc<str>),
     /// A value still loading (`defer()` in a loader): `<Await>` renders it when it arrives.
     Promise(Promise),
+    /// An uploaded file: what `form.get(name)` gives for a file part of `await ctx.request.formData()`.
+    File(Arc<File>),
+}
+
+/// A `File` of a posted form: its name, type and size, and its text (`await file.text()`).
+#[derive(Debug)]
+pub struct File {
+    /// The file's name, as the browser sent it.
+    pub name: String,
+    /// `file.type`: the part's `Content-Type` in lower case, `text/plain` when it has none.
+    pub content_type: String,
+    /// `file.lastModified`: when the form was read (an upload carries no date of its own).
+    pub last_modified: f64,
+    /// The file's bytes: a slice of the request body, which the server's body limit bounds.
+    pub bytes: bytes::Bytes,
 }
 
 /// A shared, awaitable value: `defer(async { ... })` in a loader.
@@ -88,7 +103,9 @@ impl Value {
     pub fn type_of(&self) -> &'static str {
         match self {
             Value::Undefined => "undefined",
-            Value::Null | Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => "object",
+            Value::Null | Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
+                "object"
+            }
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
@@ -114,7 +131,7 @@ impl Value {
             Value::Bool(b) => f64::from(u8::from(*b)),
             Value::Number(n) => *n,
             Value::String(s) => string_to_number(s),
-            Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => {
+            Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
                 string_to_number(&self.to_js_string())
             }
         }
@@ -135,6 +152,7 @@ impl Value {
                 .join(","),
             Value::Object(_) => "[object Object]".into(),
             Value::Promise(_) => "[object Promise]".into(),
+            Value::File(_) => "[object File]".into(),
         }
     }
 
@@ -160,6 +178,13 @@ impl Value {
                         .unwrap_or_default()
                 }
             }
+            Value::File(f) => match key {
+                "name" => Value::str(f.name.as_str()),
+                "type" => Value::str(f.content_type.as_str()),
+                "size" => Value::from(f.bytes.len()),
+                "lastModified" => Value::Number(f.last_modified),
+                _ => Value::Undefined,
+            },
             _ => Value::Undefined,
         }
     }
@@ -184,10 +209,10 @@ impl Value {
         }
     }
 
-    /// Object entries in insertion order (empty for anything else).
+    /// Object entries in the order JavaScript enumerates them (empty for anything else).
     pub fn entries(&self) -> Vec<(String, Value)> {
         match self {
-            Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            Value::Object(o) => own_properties(o).map(|(k, v)| (k.clone(), v.clone())).collect(),
             _ => Vec::new(),
         }
     }
@@ -227,14 +252,41 @@ impl Value {
             Value::String(s) | Value::Html(s) => serde_json::Value::String(s.to_string()),
             Value::Array(a) => serde_json::Value::Array(a.iter().map(Value::to_json_value).collect()),
             Value::Object(o) => serde_json::Value::Object(
-                o.iter()
+                own_properties(o)
                     .filter(|(_, v)| !matches!(v, Value::Undefined))
                     .map(|(k, v)| (k.clone(), v.to_json_value()))
                     .collect(),
             ),
-            Value::Promise(_) => serde_json::Value::Object(serde_json::Map::new()),
+            // A File has no enumerable property of its own: `{}`, as `JSON.stringify(file)` gives.
+            Value::Promise(_) | Value::File(_) => serde_json::Value::Object(serde_json::Map::new()),
         }
     }
+}
+
+/// A key that is an array index: a canonical integer below 2^32 - 1.
+fn array_index(key: &str) -> Option<u32> {
+    let b = key.as_bytes();
+    let canonical = b.first().is_some_and(u8::is_ascii_digit) && (b.len() == 1 || b[0] != b'0') && b.len() <= 10;
+    if !canonical || !b.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    key.parse().ok().filter(|&index| index != u32::MAX)
+}
+
+/// An object's own properties in the order JavaScript enumerates them (OrdinaryOwnPropertyKeys): array
+/// indices first, ascending, then the other keys in the order they were added. `Object.keys`, `values` and
+/// `entries`, spread, rest and `JSON.stringify` all read an object in this order, so a table keyed by
+/// numeric ids lists them the same on both runtimes.
+pub fn own_properties(o: &Object) -> impl Iterator<Item = (&String, &Value)> {
+    // Most objects have no index among their keys: nothing is allocated, and they are read as stored.
+    let mut indices: Vec<(u32, usize)> =
+        o.keys().enumerate().filter_map(|(at, key)| array_index(key).map(|index| (index, at))).collect();
+    indices.sort_unstable();
+    let sorted = !indices.is_empty();
+    indices
+        .into_iter()
+        .filter_map(|(_, at)| o.get_index(at))
+        .chain(o.iter().filter(move |(key, _)| !sorted || array_index(key).is_none()))
 }
 
 fn index_of_key(key: &str) -> Option<usize> {
@@ -311,7 +363,7 @@ pub fn number_to_string(n: f64) -> String {
 
 /// StringToNumber: trims whitespace; `''` → 0; hex/octal/binary prefixes; otherwise decimal.
 pub fn string_to_number(s: &str) -> f64 {
-    let t = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let t = trim_space(s);
     if t.is_empty() {
         return 0.0;
     }
@@ -382,11 +434,11 @@ fn write_json(out: &mut String, v: &Value) {
             }
             out.push(']');
         }
-        Value::Promise(_) => out.push_str("{}"),
+        Value::Promise(_) | Value::File(_) => out.push_str("{}"),
         Value::Object(o) => {
             out.push('{');
             let mut first = true;
-            for (k, item) in o.iter() {
+            for (k, item) in own_properties(o) {
                 if matches!(item, Value::Undefined) {
                     continue;
                 }
@@ -417,7 +469,9 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
 
 fn primitive(v: &Value) -> Value {
     match v {
-        Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) => Value::str(v.to_js_string()),
+        Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
+            Value::str(v.to_js_string())
+        }
         other => other.clone(),
     }
 }
@@ -462,6 +516,7 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::String(x), Value::String(y)) | (Value::Html(x), Value::Html(y)) => x == y,
         (Value::Array(x), Value::Array(y)) => Arc::ptr_eq(x, y),
         (Value::Object(x), Value::Object(y)) => Arc::ptr_eq(x, y),
+        (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -557,13 +612,19 @@ fn to_int32(n: f64) -> i32 {
     to_uint32(n) as i32
 }
 
-/// Whitespace as ECMAScript trims it (WhiteSpace and LineTerminator).
+/// Whitespace as ECMAScript trims it (WhiteSpace and LineTerminator). Not Rust's `char::is_whitespace`:
+/// U+FEFF, the byte-order mark a spreadsheet export starts with, is white space here and U+0085 is not.
 fn is_js_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
             ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
     )
+}
+
+/// `s.trim()` as JavaScript trims: what every helper that mirrors a JS trim uses.
+pub(crate) fn trim_space(s: &str) -> &str {
+    s.trim_matches(is_js_space)
 }
 
 /// Relative index, as `slice`/`at` use: negative counts from the end, clamped to `0..=len`.
@@ -686,7 +747,7 @@ impl Value {
         Value::str(self.to_js_string().to_lowercase())
     }
     pub fn trim(&self) -> Value {
-        Value::str(self.to_js_string().trim().to_string())
+        Value::str(trim_space(&self.to_js_string()))
     }
     pub fn starts_with(&self, p: &Value) -> bool {
         self.to_js_string().starts_with(&*p.to_js_string())
@@ -725,8 +786,24 @@ impl Value {
         }
         Value::array(s.split(&*sep).take(limit).map(Value::from).collect())
     }
+    /// `replaceAll(pattern, replacement)` with a string pattern: every occurrence, found by UTF-16 position
+    /// as in JS (an empty pattern matches between every two code units), with the replacement patterns
+    /// `$$`, `$&`, `` $` `` and `$'` filled in.
     pub fn replace_all(&self, from: &Value, to: &Value) -> Value {
-        Value::str(self.to_js_string().replace(&*from.to_js_string(), &to.to_js_string()))
+        let (s, from, to) = (utf16(&self.to_js_string()), utf16(&from.to_js_string()), utf16(&to.to_js_string()));
+        let step = from.len().max(1);
+        let mut out = Vec::with_capacity(s.len());
+        let mut copied = 0;
+        let mut found = find16(&s, &from, 0);
+        while let Some(at) = found {
+            let end = at + from.len();
+            out.extend_from_slice(&s[copied..at]);
+            substitute(&mut out, &to, &s, at, end);
+            copied = end;
+            found = if at + step > s.len() { None } else { find16(&s, &from, at + step) };
+        }
+        out.extend_from_slice(&s[copied..]);
+        Value::str(String::from_utf16_lossy(&out))
     }
     pub fn pad_start(&self, len: &Value, fill: &Value) -> Value {
         pad(self, len, fill, true)
@@ -748,11 +825,53 @@ impl Value {
         }
         Value::str(to_fixed(n, d))
     }
+    /// `Object.keys(v)`: an object's keys; the indices of an array or a string, as strings.
     pub fn keys(&self) -> Value {
-        Value::array(self.entries().into_iter().map(|(k, _)| Value::str(k)).collect())
+        let indices = |len: usize| Value::array((0..len).map(|i| Value::str(i.to_string())).collect());
+        match self {
+            Value::Array(a) => indices(a.len()),
+            Value::String(s) => indices(s.encode_utf16().count()),
+            _ => Value::array(self.entries().into_iter().map(|(k, _)| Value::str(k)).collect()),
+        }
     }
+    /// `Object.values(v)`: an object's values; the items of an array, the UTF-16 units of a string.
     pub fn values(&self) -> Value {
-        Value::array(self.entries().into_iter().map(|(_, v)| v).collect())
+        match self {
+            Value::Array(a) => Value::array(a.to_vec()),
+            Value::String(s) => Value::array(units(s)),
+            _ => Value::array(self.entries().into_iter().map(|(_, v)| v).collect()),
+        }
+    }
+}
+
+/// A string's UTF-16 code units, each as a string: what indexing it gives (`s[0]`, `Object.values(s)`).
+fn units(s: &str) -> Vec<Value> {
+    s.encode_utf16().map(|unit| Value::str(String::from_utf16_lossy(&[unit]))).collect()
+}
+
+/// GetSubstitution for a string pattern: appends `template` with `$$` as `$`, `$&` as the match
+/// (`s[start..end]`), `` $` `` as what precedes it and `$'` as what follows. A string pattern captures
+/// nothing, so `$1`…`$99` and `$<name>` stay as they are written, as in JS.
+fn substitute(out: &mut Vec<u16>, template: &[u16], s: &[u16], start: usize, end: usize) {
+    let mut i = 0;
+    while let Some(&unit) = template.get(i) {
+        let filled: Option<&[u16]> = match (unit, template.get(i + 1)) {
+            (0x24, Some(0x24)) => Some(&[0x24]),
+            (0x24, Some(0x26)) => Some(&s[start..end]),
+            (0x24, Some(0x60)) => Some(&s[..start]),
+            (0x24, Some(0x27)) => Some(&s[end..]),
+            _ => None,
+        };
+        match filled {
+            Some(text) => {
+                out.extend_from_slice(text);
+                i += 2;
+            }
+            None => {
+                out.push(unit);
+                i += 1;
+            }
+        }
     }
 }
 
@@ -800,7 +919,8 @@ fn to_fixed(n: f64, digits: usize) -> String {
     let s: String = digits_vec.iter().map(|d| char::from(b'0' + d)).collect();
     let split = s.len() - digits;
     let mut out = String::new();
-    if n < 0.0 && s.bytes().any(|b| b != b'0') {
+    // The sign is the value's (`(-0.001).toFixed(2)` is "-0.00"); `-0` itself is not below zero.
+    if n < 0.0 {
         out.push('-');
     }
     out.push_str(&s[..split]);
@@ -816,9 +936,14 @@ fn to_fixed(n: f64, digits: usize) -> String {
 /// `Math.*` for the portable subset.
 pub mod math {
     use super::Value;
+    /// `Math.round`: halves go towards +Infinity, and a result of zero keeps the sign of the value.
     pub fn round(v: &Value) -> Value {
-        // JS rounds .5 towards +Infinity.
-        Value::Number((v.to_number() + 0.5).floor())
+        let n = v.to_number();
+        // `floor(n + 0.5)` is wrong where the sum is not exact: the value just under one half becomes 1,
+        // and an odd integer past 2^52 becomes the next even one. The fraction itself is exact.
+        let floor = n.floor();
+        let rounded = if n - floor >= 0.5 { floor + 1.0 } else { floor };
+        Value::Number(if rounded == 0.0 { 0f64.copysign(n) } else { rounded })
     }
     pub fn floor(v: &Value) -> Value {
         Value::Number(v.to_number().floor())
@@ -925,7 +1050,7 @@ pub fn parse_int_radix(v: &Value, radix: &Value) -> Value {
 /// `parseFloat(v)`.
 pub fn parse_float(v: &Value) -> Value {
     let s = v.to_js_string();
-    let t = s.trim_start();
+    let t = s.trim_start_matches(is_js_space);
     let mut end = 0;
     let b = t.as_bytes();
     if matches!(b.first(), Some(b'+' | b'-')) {
@@ -987,12 +1112,12 @@ impl Serialize for Value {
             }
             Value::Object(o) => {
                 let mut map = s.serialize_map(None)?;
-                for (k, v) in o.iter().filter(|(_, v)| !matches!(v, Value::Undefined)) {
+                for (k, v) in own_properties(o).filter(|(_, v)| !matches!(v, Value::Undefined)) {
                     map.serialize_entry(k, v)?;
                 }
                 map.end()
             }
-            Value::Promise(_) => s.serialize_map(Some(0))?.end(),
+            Value::Promise(_) | Value::File(_) => s.serialize_map(Some(0))?.end(),
         }
     }
 }
@@ -1003,6 +1128,22 @@ impl Serialize for Value {
 pub enum Item {
     One(Value),
     Many(Value),
+}
+
+/// What `for…of`, array spread and array destructuring read from `v`, as an array: the items of an array,
+/// or the code points of a string. Nothing else in a `Value` is iterable: as in JavaScript it is a
+/// TypeError, never a loop that runs zero times.
+pub fn iterable(v: &Value) -> crate::Result<Value> {
+    match v {
+        Value::Array(_) => Ok(v.clone()),
+        Value::String(s) => Ok(Value::array(s.chars().map(|c| Value::str(c.to_string())).collect())),
+        Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
+            Err(crate::other(format!("TypeError: {} is not iterable", v.to_js_string())))
+        }
+        Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
+            Err(crate::other("TypeError: an object is not iterable (loop over Object.keys, values or entries)"))
+        }
+    }
 }
 
 /// `[a, ...b, c]`.
@@ -1049,14 +1190,39 @@ pub fn omit(v: &Value, keys: &[&str]) -> Value {
     Value::object(v.entries().into_iter().filter(|(k, _)| !keys.contains(&k.as_str())))
 }
 
-/// `Object.entries(v)` / `array.entries()`: `[key, value]` pairs.
+/// `Object.entries(v)`: `[key, value]` pairs; the keys of an array or a string are its indices, as strings.
+pub fn object_entries(v: &Value) -> Value {
+    let pair = |(key, value): (Value, Value)| Value::array(vec![key, value]);
+    match v {
+        Value::Array(_) | Value::String(_) => {
+            Value::array(v.keys().items().iter().cloned().zip(v.values().items().iter().cloned()).map(pair).collect())
+        }
+        _ => Value::array(v.entries().into_iter().map(|(k, x)| pair((Value::str(k), x))).collect()),
+    }
+}
+
+/// `v.entries()`: an array's `[index, item]` pairs, the index a number; the fields of what stands in for a
+/// FormData or Headers (an object).
 pub fn entries(v: &Value) -> Value {
     match v {
         Value::Array(a) => {
             Value::array(a.iter().enumerate().map(|(i, x)| Value::array(vec![Value::from(i), x.clone()])).collect())
         }
-        _ => Value::array(v.entries().into_iter().map(|(k, x)| Value::array(vec![Value::str(k), x])).collect()),
+        _ => object_entries(v),
     }
+}
+
+/// `v.keys()`: an array's indices, as numbers; an object's keys otherwise.
+pub fn keys(v: &Value) -> Value {
+    match v {
+        Value::Array(a) => Value::array((0..a.len()).map(Value::from).collect()),
+        _ => v.keys(),
+    }
+}
+
+/// `v.values()`: an array's items; an object's values otherwise.
+pub fn values(v: &Value) -> Value {
+    v.values()
 }
 
 /// `await v`: a deferred value's result, or `v` itself.
@@ -1102,11 +1268,33 @@ pub fn status(v: &Value) -> u16 {
 
 /// A form body as an object of fields (the first value of each name, like `FormData.get`).
 pub fn form_value(pairs: Vec<(String, String)>) -> Value {
+    form_fields(pairs.into_iter().map(|(k, v)| (k, Value::str(v))))
+}
+
+/// What stands in for a `FormData`: an object of its fields, the first value of each name
+/// (`form.get(name)`). A value is a string, or a [`Value::File`].
+pub fn form_fields(fields: impl IntoIterator<Item = (String, Value)>) -> Value {
     let mut out = Object::new();
-    for (k, v) in pairs {
-        out.entry(k).or_insert_with(|| Value::str(v));
+    for (k, v) in fields {
+        out.entry(k).or_insert(v);
     }
     Value::Object(Arc::new(out))
+}
+
+/// `await file.text()`: an uploaded file's bytes as text, decoded as `Blob.text()` decodes them (without a
+/// leading byte-order mark). On anything else it throws, as calling a method a value does not have does.
+pub fn file_text(v: &Value) -> crate::Result<Value> {
+    match v {
+        Value::File(f) => Ok(Value::str(crate::body::utf8(&f.bytes))),
+        other => Err(crate::other(format!(
+            "TypeError: text() is read from an uploaded file (a file field of request.formData()), not from {}",
+            match other {
+                Value::String(_) => "a string: the field was sent as text",
+                Value::Null | Value::Undefined => "null: the form has no such field",
+                _ => "this value",
+            }
+        ))),
+    }
 }
 
 fn now_ms() -> f64 {
@@ -1283,7 +1471,7 @@ mod tests {
         assert_eq!(Value::from(2.5).to_fixed(&0.into()).to_js_string(), "3");
         assert_eq!(Value::from(-1.5).to_fixed(&0.into()).to_js_string(), "-2");
         assert_eq!(Value::from(0.000_001).to_fixed(&2.into()).to_js_string(), "0.00");
-        assert_eq!(Value::from(-0.001).to_fixed(&2.into()).to_js_string(), "0.00");
+        assert_eq!(Value::from(-0.001).to_fixed(&2.into()).to_js_string(), "-0.00");
         assert_eq!(Value::from(1234.5678).to_fixed(&2.into()).to_js_string(), "1234.57");
         assert_eq!(Value::str("5").pad_start(&3.into(), &"0".into()).to_js_string(), "005");
         assert_eq!(parse_int(&"42px".into()).to_js_string(), "42");
@@ -1293,6 +1481,141 @@ mod tests {
         assert_eq!(string_to_number(" 0x1F "), 31.0);
         assert!(string_to_number("12px").is_nan());
         assert_eq!(string_to_number(""), 0.0);
+    }
+
+    #[test]
+    fn objects_enumerate_in_js_order() {
+        // Array indices first, ascending; then the other keys as they were added. An index is a
+        // canonical integer below 2^32 - 1: "01", "-1", "1.5" and "4294967295" are ordinary keys.
+        let o = Value::object(
+            [
+                ("10", "ten"),
+                ("2", "two"),
+                ("title", "T"),
+                ("1", "one"),
+                ("01", "padded"),
+                ("-1", "negative"),
+                ("4294967295", "past"),
+                ("4294967294", "last"),
+                ("1.5", "fraction"),
+            ]
+            .map(|(k, v)| (k, Value::str(v))),
+        );
+        let keys = r#"["1","2","10","4294967294","title","01","-1","4294967295","1.5"]"#;
+        let json = concat!(
+            r#"{"1":"one","2":"two","10":"ten","4294967294":"last","title":"T","#,
+            r#""01":"padded","-1":"negative","4294967295":"past","1.5":"fraction"}"#
+        );
+        assert_eq!(o.keys().to_json().unwrap(), keys);
+        assert_eq!(
+            o.values().to_json().unwrap(),
+            r#"["one","two","ten","last","T","padded","negative","past","fraction"]"#
+        );
+        assert_eq!(entries(&o).slice(&0.into(), &2.into()).to_json().unwrap(), r#"[["1","one"],["2","two"]]"#);
+        assert_eq!(o.to_json().unwrap(), json);
+        assert_eq!(stringify(&o), json);
+        assert_eq!(serde_json::to_string(&o).unwrap(), json);
+        assert_eq!(serde_json::to_string(&o.to_json_value()).unwrap(), json);
+        // Spread and rest copy in that order, and are read in it.
+        let spread =
+            merge(vec![Value::object([("z", Value::from(0))]), o.clone(), Value::object([("0", Value::Null)])]);
+        assert_eq!(
+            spread.keys().to_json().unwrap(),
+            r#"["0","1","2","10","4294967294","z","title","01","-1","4294967295","1.5"]"#
+        );
+        assert_eq!(
+            omit(&o, &["title", "2"]).keys().to_json().unwrap(),
+            r#"["1","10","4294967294","01","-1","4294967295","1.5"]"#
+        );
+        assert_eq!(parse(r#"{"b":1,"7":2,"3":3}"#).unwrap().to_json().unwrap(), r#"{"3":3,"7":2,"b":1}"#);
+        // Without an index among the keys, the order is the insertion order.
+        let plain = Value::object([("b", Value::from(1)), ("a", Value::from(2))]);
+        assert_eq!(plain.keys().to_json().unwrap(), r#"["b","a"]"#);
+    }
+
+    #[test]
+    fn replace_all_substitutes_like_js() {
+        let all = |s: &str, from: &str, to: &str| Value::str(s).replace_all(&from.into(), &to.into()).to_js_string();
+        assert_eq!(all("ada", "a", "X"), "XdX");
+        assert_eq!(all("ada", "a", "[$&]"), "[a]d[a]");
+        assert_eq!(all("ada", "a", "$$"), "$d$");
+        assert_eq!(all("ada", "a", "$$$&$"), "$a$d$a$");
+        assert_eq!(all("ada", "d", "<$`|$'>"), "a<a|a>a");
+        assert_eq!(all("ada", "a", "$'"), "dad");
+        assert_eq!(all("aaa", "aa", "$`|"), "|a");
+        // A string pattern has no capture groups: `$1`, `$0` and `$<name>` are text.
+        assert_eq!(all("ada", "a", "$1"), "$1d$1");
+        assert_eq!(all("ada", "a", "$0$<n>$"), "$0$<n>$d$0$<n>$");
+        assert_eq!(all("x.y.z", ".", "$&$&"), "x..y..z");
+        assert_eq!(all("ada", "z", "$&"), "ada");
+        // An empty pattern matches between every two UTF-16 code units, and at both ends.
+        assert_eq!(all("ada", "", "-"), "-a-d-a-");
+        assert_eq!(all("", "", "[$&]"), "[]");
+        assert_eq!(all("a😀", "", "-").encode_utf16().count(), 7);
+        assert_eq!(all("😀a😀", "😀", "$&$&"), "😀😀a😀😀");
+    }
+
+    #[test]
+    fn whitespace_is_ecmascripts() {
+        // U+FEFF (a byte-order mark) is white space in ECMAScript and not in Unicode's White_Space;
+        // U+0085 is the other way round, and U+180E is white space in neither.
+        assert_eq!(Value::str("\u{feff}amount ").trim().to_js_string(), "amount");
+        assert_eq!(Value::str("\u{a0}\u{2028}x y\u{3000}\u{feff}\t").trim().to_js_string(), "x y");
+        assert_eq!(Value::str("\u{85}x\u{85}").trim().to_js_string(), "\u{85}x\u{85}");
+        assert_eq!(Value::str("\u{180e}x").trim().to_js_string(), "\u{180e}x");
+        assert_eq!(parse_float(&"\u{feff}19.95".into()).to_js_string(), "19.95");
+        assert_eq!(parse_float(&"\u{2003}\n-1.5e1x".into()).to_js_string(), "-15");
+        assert!(parse_float(&"\u{85}1".into()).to_number().is_nan());
+        assert_eq!(parse_int(&"\u{feff}42px".into()).to_js_string(), "42");
+        assert!(parse_int(&"\u{85}42".into()).to_number().is_nan());
+        assert_eq!(string_to_number("\u{feff}7\u{2029}"), 7.0);
+        assert!(string_to_number("\u{85}7").is_nan());
+    }
+
+    #[test]
+    fn rounding_follows_js() {
+        let round = |n: f64| math::round(&n.into()).to_number();
+        // The neighbours of the halves: the doubles just under, at and just over each one.
+        for (n, want) in [
+            (0.499_999_999_999_999_94, 0.0),
+            (0.5, 1.0),
+            (0.500_000_000_000_000_1, 1.0),
+            (1.499_999_999_999_999_8, 1.0),
+            (1.5, 2.0),
+            (2.5, 3.0),
+            (-0.500_000_000_000_000_1, -1.0),
+            (-1.5, -1.0),
+            (-1.500_000_000_000_000_2, -2.0),
+            (-2.5, -2.0),
+            (4_503_599_627_370_495.5, 4_503_599_627_370_496.0),
+            // Past 2^52 every double is an integer: adding one half would round an odd one to even.
+            (4_503_599_627_370_497.0, 4_503_599_627_370_497.0),
+            (-4_503_599_627_370_497.0, -4_503_599_627_370_497.0),
+            (9_007_199_254_740_991.0, 9_007_199_254_740_991.0),
+            (f64::INFINITY, f64::INFINITY),
+            (f64::NEG_INFINITY, f64::NEG_INFINITY),
+        ] {
+            assert_eq!(round(n), want, "Math.round({n})");
+        }
+        assert!(round(f64::NAN).is_nan());
+        // A zero keeps the sign of what was rounded: `1 / Math.round(-0.2)` is -Infinity.
+        for n in [-0.0, -0.2, -0.499_999_999_999_999_94, -0.5] {
+            assert!(round(n) == 0.0 && round(n).is_sign_negative(), "Math.round({n})");
+        }
+        for n in [0.0, 0.2, 0.499_999_999_999_999_94] {
+            assert!(round(n) == 0.0 && round(n).is_sign_positive(), "Math.round({n})");
+        }
+
+        let fixed = |n: f64, d: i32| Value::from(n).to_fixed(&d.into()).to_js_string();
+        // A negative value keeps its sign when every digit rounds to zero; `-0` has none.
+        assert_eq!(fixed(-0.001, 2), "-0.00");
+        assert_eq!(fixed(-0.0001, 0), "-0");
+        assert_eq!(fixed(-1e-7, 3), "-0.000");
+        assert_eq!(fixed(-0.0, 2), "0.00");
+        assert_eq!(fixed(0.001, 2), "0.00");
+        assert_eq!(fixed(-0.005, 2), "-0.01");
+        assert_eq!(fixed(-1.005, 2), "-1.00");
+        assert_eq!(fixed(-2.5, 0), "-3");
     }
 
     #[test]
@@ -1371,6 +1694,36 @@ mod tests {
         ]);
         assert_eq!(arr.to_json().unwrap(), "[0,1,2]");
         assert_eq!(entries(&a).to_json().unwrap(), r#"[["x",1],["y",2]]"#);
+    }
+
+    #[test]
+    fn iteration_follows_js() {
+        let json = |v: Value| v.to_json().unwrap();
+        // A string is iterated by code point (`s[1]` and `split('')` go by UTF-16 unit).
+        assert_eq!(json(iterable(&"A😀B".into()).unwrap()), r#"["A","😀","B"]"#);
+        assert_eq!(json(iterable(&"".into()).unwrap()), "[]");
+        let xs = Value::from(vec!["x", "y"]);
+        assert_eq!(json(iterable(&xs).unwrap()), r#"["x","y"]"#);
+        // Not iterable: an error, as in JavaScript, where it was a loop that ran zero times.
+        let object = Value::object([("a", Value::from(1))]);
+        for v in [Value::Undefined, Value::Null, Value::from(5), Value::from(true), object.clone()] {
+            let e = iterable(&v).unwrap_err().to_string();
+            assert!(e.contains("is not iterable"), "{e}");
+        }
+        // `Object.keys(xs)` gives indices as strings, `xs.keys()` as numbers.
+        assert_eq!(json(xs.keys()), r#"["0","1"]"#);
+        assert_eq!(json(keys(&xs)), "[0,1]");
+        assert_eq!(json(xs.values()), r#"["x","y"]"#);
+        assert_eq!(json(values(&xs)), r#"["x","y"]"#);
+        assert_eq!(json(object_entries(&xs)), r#"[["0","x"],["1","y"]]"#);
+        assert_eq!(json(entries(&xs)), r#"[[0,"x"],[1,"y"]]"#);
+        assert_eq!(json(Value::str("ab").keys()), r#"["0","1"]"#);
+        assert_eq!(json(Value::str("ab").values()), r#"["a","b"]"#);
+        assert_eq!(json(object_entries(&"ab".into())), r#"[["0","a"],["1","b"]]"#);
+        assert_eq!(json(keys(&object)), r#"["a"]"#);
+        assert_eq!(json(values(&object)), "[1]");
+        assert_eq!(json(entries(&object)), r#"[["a",1]]"#);
+        assert_eq!(json(Value::from(1).keys()), "[]");
     }
 
     #[test]

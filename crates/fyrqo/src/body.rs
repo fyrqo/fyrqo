@@ -68,6 +68,17 @@ impl Body {
     }
 }
 
+/// "UTF-8 decode", as Fetch reads a body into a string (`request.text()`, `Blob.text()`): one leading
+/// byte-order mark is dropped, and bytes that are not UTF-8 become U+FFFD.
+pub fn utf8(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(without_bom(bytes)).into_owned()
+}
+
+/// `bytes` without the UTF-8 byte-order mark they may start with.
+pub fn without_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 impl From<String> for Body {
     fn from(s: String) -> Body {
         Body::Full(Bytes::from(s))

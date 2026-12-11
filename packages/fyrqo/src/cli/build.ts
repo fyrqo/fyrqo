@@ -12,7 +12,7 @@ import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import type { BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
-import { fyrqoPlugin } from '#compiler'
+import { builtInEnv, fyrqoPlugin } from '#compiler'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import { missingPackages } from '#config/packages'
@@ -492,8 +492,7 @@ export async function build(
     format: 'esm',
     minify: !dev,
     define: {
-      'import.meta.env.DEV': String(dev),
-      'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+      ...builtInEnv(dev),
       ...imageDefine,
       ...i18nDefine,
     },
@@ -551,8 +550,7 @@ export async function build(
         asset: `${assetDir}/a-[hash].[ext]`,
       },
       define: {
-        'import.meta.env.DEV': String(dev),
-        'process.env.NODE_ENV': JSON.stringify(dev ? 'development' : 'production'),
+        ...builtInEnv(dev),
         ...imageDefine,
         ...i18nDefine,
       },

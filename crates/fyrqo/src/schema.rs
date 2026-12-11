@@ -209,7 +209,7 @@ fn check(s: &Json, input: &Value, path: &str, issues: &mut Vec<Issue>, strings: 
                 }
             }
         }
-        for (k, x) in obj.iter() {
+        for (k, x) in crate::js::own_properties(obj) {
             if props.contains_key(k) || matches!(x, Value::Undefined) {
                 continue;
             }

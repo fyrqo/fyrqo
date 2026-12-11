@@ -1,11 +1,64 @@
-import { json } from 'fyrqo/server'
+import { json, type RequestContext } from 'fyrqo/server'
 
 /**
  * GET /api/semantics: language semantics the Rust build must keep. `bun run e2e:rust` compares
  * this response from the TS handler and the native binary.
  */
 export async function GET() {
-  return json({ tryOrder: tryOrder(), switches: switches(), args: args() })
+  return json({
+    tryOrder: tryOrder(),
+    switches: switches(),
+    args: args(),
+    rounding: rounding(),
+    whitespace: whitespace(),
+    replacements: replacements(),
+    keyOrder: keyOrder(),
+    iteration: iteration(),
+  })
+}
+
+/**
+ * POST /api/semantics: an import. The body is a text file of comma-separated rows, as a spreadsheet exports
+ * it (a byte-order mark first, then a row that names the columns), or a form with that file attached.
+ */
+export async function POST(ctx: RequestContext) {
+  const type = ctx.request.headers.get('content-type') ?? ''
+  if (!type.startsWith('multipart/form-data')) return json(importRows(await ctx.request.text()))
+  const form = await ctx.request.formData()
+  const notes = form.get('notes')
+  const logo = form.get('logo')
+  return json({
+    // A text field (the first of two with one name), and a name the form does not have.
+    title: form.get('title'),
+    missing: form.get('missing'),
+    // A file part is a File: an object, with the name, type and size the browser sent.
+    kinds: [typeof notes, typeof logo, typeof form.get('title')],
+    notes:
+      notes !== null && typeof notes !== 'string'
+        ? {
+            name: notes.name,
+            type: notes.type,
+            size: notes.size,
+            rows: importRows(await notes.text()),
+          }
+        : null,
+    logo: logo !== null && typeof logo !== 'string' ? [logo.name, logo.type, logo.size] : null,
+    // JSON has nothing to say about a File: `{}`.
+    asJson: { notes },
+  })
+}
+
+/** The rows of an import: the cells are trimmed, the amounts parsed. */
+function importRows(text: string) {
+  const [header = '', ...rows] = text.split('\n')
+  const cells = header.split(',')
+  const columns = cells.map((c) => c.trim())
+  return {
+    // Reading the body dropped the mark it started with: the first cell is the name as it is.
+    first: cells[0],
+    columns,
+    amounts: rows.map((row) => parseFloat(row.split(',')[columns.indexOf('amount')] ?? '')),
+  }
 }
 
 /** `try`/`catch`/`finally` run in ECMAScript order: the handler before the finalizer. */
@@ -90,5 +143,132 @@ function args() {
     endsWith: s.endsWith('red', 3),
     indexOf: [s.indexOf('e', 2), xs.indexOf(1, 1)],
     concat: xs.concat([4], 5),
+  }
+}
+
+/** `Math.round` around the halves, and the sign `toFixed` keeps when every digit rounds to zero. */
+function rounding() {
+  // The doubles just under, at and just over a half; past 2^52 every double is an integer.
+  const halves = [
+    0.49999999999999994, 0.5, 0.5000000000000001, 1.4999999999999998, 1.5, 2.5,
+    -0.49999999999999994, -0.5, -0.5000000000000001, -1.5, -1.5000000000000002, -2.5,
+    4503599627370495.5, 4503599627370497, -4503599627370497, 9007199254740991,
+  ]
+  return {
+    round: halves.map((n) => Math.round(n)),
+    // JSON has no -0: the sign of a rounded zero shows in what it divides.
+    zeroSign: [-0.2, -0.5, 0.2].map((n) => String(1 / Math.round(n))),
+    fixed: [
+      (-0.001).toFixed(2),
+      (-0.0001).toFixed(0),
+      (-0.0000001).toFixed(3),
+      (-0).toFixed(2),
+      (0.001).toFixed(2),
+      (-0.005).toFixed(2),
+      (-1.005).toFixed(2),
+      (-2.5).toFixed(0),
+    ],
+  }
+}
+
+/**
+ * White space is ECMAScript's wherever JavaScript trims: U+FEFF (the byte-order mark a spreadsheet export
+ * starts with) and the Unicode spaces are, U+0085 and U+180E are not.
+ */
+function whitespace() {
+  const mark = '\uFEFF'
+  const columns = [`${mark}amount`, '\u00a0note\u2029', '\u0085id\u0085', '\u180ecode'].map((c) =>
+    c.trim(),
+  )
+  return {
+    columns: columns.map((c) => c.length),
+    amountAt: columns.indexOf('amount'),
+    parseFloat: [`${mark}19.95`, '\u2003\n-1.5e1x', '\u00851', '19.95'].map((s) => parseFloat(s)),
+    parseInt: [`${mark}42px`, '\u008542', '\u3000-7'].map((s) => parseInt(s, 10)),
+    number: [`${mark}7\u2029`, '\u00857', ' \t8\u202f', mark].map((s) => Number(s)),
+  }
+}
+
+/** `replaceAll` fills in the replacement patterns: `$&`, `$$`, `` $` `` and `$'`. */
+function replacements() {
+  const s = 'ada'
+  return [
+    s.replaceAll('a', 'X'),
+    s.replaceAll('a', '[$&]'),
+    s.replaceAll('a', '$$'),
+    s.replaceAll('a', '$$$&$'),
+    s.replaceAll('d', "<$`|$'>"),
+    s.replaceAll('a', "$'"),
+    'aaa'.replaceAll('aa', '$`|'),
+    // A string pattern has no capture groups: these stay as they are written.
+    s.replaceAll('a', '$1'),
+    s.replaceAll('a', '$0$<n>$'),
+    'x.y.z'.replaceAll('.', '$&$&'),
+    s.replaceAll('z', '$&'),
+    // An empty pattern matches between every two characters, and at both ends.
+    s.replaceAll('', '-'),
+    ''.replaceAll('', '[$&]'),
+  ]
+}
+
+/**
+ * An object is read with its integer keys first, ascending, then the others in the order they were written:
+ * by `Object.keys`, `values` and `entries`, by spread and rest, and in JSON.
+ */
+function keyOrder() {
+  const byId = {
+    10: 'ten',
+    2: 'two',
+    title: 'T',
+    1: 'one',
+    // Not array indices: these keep their place among the names.
+    '01': 'padded',
+    '-1': 'negative',
+    4294967295: 'past the last index',
+    4294967294: 'the last index',
+    '1.5': 'fraction',
+  }
+  const { title, ...rest } = byId
+  return {
+    keys: Object.keys(byId),
+    values: Object.values(byId),
+    entries: Object.entries(byId),
+    json: JSON.stringify(byId),
+    whole: byId,
+    spread: Object.keys({ z: 0, ...byId, 0: 'zero' }),
+    rest: [title, Object.keys(rest)],
+    parsed: Object.keys(JSON.parse('{"b":1,"7":2,"3":3}')),
+    names: Object.keys({ b: 1, a: 2 }),
+  }
+}
+
+/**
+ * `for…of`, array spread and array destructuring read a string by code point, as they read an array by item.
+ * The array methods `keys`, `values` and `entries` are not `Object.keys` and its siblings: their indices are
+ * numbers.
+ */
+function iteration() {
+  const label = 'A😀B'
+  let chars = ''
+  let count = 0
+  for (const ch of label) {
+    chars += `${ch}|`
+    count++
+  }
+  const [first, second, ...others] = label
+  const xs = ['x', 'y']
+  let indexed = ''
+  for (const [i, x] of xs.entries()) indexed += `${i + 1}${x};`
+  for (const i of xs.keys()) indexed += i + 1
+  for (const x of xs.values()) indexed += x
+  return {
+    chars,
+    count,
+    spread: [...label],
+    destructured: [first, second, others],
+    indexed,
+    methods: [[...xs.keys()], [...xs.values()], [...xs.entries()]],
+    ofArray: [Object.keys(xs), Object.values(xs), Object.entries(xs)],
+    ofString: [Object.keys('ab'), Object.values('ab'), Object.entries('ab')],
   }
 }

@@ -77,10 +77,11 @@ pub fn attr(name: &str, value: &Value) -> String {
             Value::str(items.iter().filter(|v| v.truthy()).map(Value::to_js_string).collect::<Vec<_>>().join(" "))
         }
         ("class", Value::Object(o)) => {
-            Value::str(o.iter().filter(|(_, v)| v.truthy()).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(" "))
+            let names = crate::js::own_properties(o).filter(|(_, v)| v.truthy()).map(|(k, _)| k.as_str());
+            Value::str(names.collect::<Vec<_>>().join(" "))
         }
         ("style", Value::Object(o)) => Value::str(
-            o.iter()
+            crate::js::own_properties(o)
                 .filter(|(_, v)| !v.is_nullish() && !matches!(v, Value::Bool(false)))
                 .map(|(k, v)| format!("{}:{}", kebab(k), v.to_js_string()))
                 .collect::<Vec<_>>()
@@ -94,7 +95,7 @@ pub fn attr(name: &str, value: &Value) -> String {
         Value::Undefined | Value::Null | Value::Bool(false) => String::new(),
         Value::Bool(true) => format!(" {name}"),
         // An object for any other attribute is a custom element's property, set in the browser.
-        Value::Object(_) | Value::Array(_) | Value::Promise(_) => String::new(),
+        Value::Object(_) | Value::Array(_) | Value::Promise(_) | Value::File(_) => String::new(),
         v => format!(" {name}=\"{}\"", escape(&v.to_js_string())),
     }
 }

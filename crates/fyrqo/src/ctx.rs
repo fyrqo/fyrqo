@@ -266,13 +266,16 @@ impl Ctx {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
         body.bytes(self.body_limit).await.map_err(|e| Error::Other(e.to_string()))
     }
+    /// The body as text, decoded as `request.text()` decodes it (a leading byte-order mark is dropped).
     pub async fn text(&self) -> Result<String> {
-        Ok(String::from_utf8_lossy(&self.bytes().await?).into_owned())
+        Ok(crate::body::utf8(&self.bytes().await?))
     }
     /// The body as JSON; a parse error is a 400.
     pub async fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         let bytes = self.bytes().await?;
-        serde_json::from_slice(&bytes).map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
+        // `request.json()` decodes the text first, so a file saved with a byte-order mark parses.
+        serde_json::from_slice(crate::body::without_bom(&bytes))
+            .map_err(|e| crate::error(400, format!("Invalid JSON: {e}")))
     }
     /// The body as JSON, as a JS value (`await ctx.request.json()` in compiled TS).
     pub async fn json_value(&self) -> Result<Value> {
@@ -286,7 +289,33 @@ impl Ctx {
             return crate::multipart::text_fields(&bytes, &boundary)
                 .ok_or_else(|| crate::error(400, "Invalid multipart form"));
         }
-        Ok(crate::url::query_pairs(&self.text().await?))
+        // Not `text()`: a urlencoded body is parsed from its bytes, and keeps a byte-order mark it starts with.
+        Ok(crate::url::query_pairs(&String::from_utf8_lossy(&self.bytes().await?)))
+    }
+    /// `await ctx.request.formData()` for compiled TS: the form's fields by name, the first value of each
+    /// (`form.get(name)`). A text field is a string. A file part is a [`Value::File`] whose bytes are a slice
+    /// of the body: the form holds what the body limit let in, once. A broken multipart body is a 400.
+    pub async fn form_data(&self) -> Result<Value> {
+        let Some(boundary) = self.header("content-type").and_then(crate::multipart::boundary) else {
+            return Ok(crate::js::form_value(self.form().await?));
+        };
+        let body = self.bytes().await?;
+        let parts =
+            crate::multipart::parts(&body, &boundary).ok_or_else(|| crate::error(400, "Invalid multipart form"))?;
+        let read_at = self.platform.now_ms().floor();
+        Ok(crate::js::form_fields(parts.into_iter().map(|part| {
+            let value = match part.filename {
+                Some(name) => Value::File(Arc::new(crate::js::File {
+                    name,
+                    // As the File constructor keeps a type: in lower case; a part without one is text.
+                    content_type: part.content_type.map_or_else(|| "text/plain".into(), |t| t.to_ascii_lowercase()),
+                    last_modified: read_at,
+                    bytes: part.content,
+                })),
+                None => Value::str(String::from_utf8_lossy(&part.content)),
+            };
+            (part.name, value)
+        })))
     }
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {

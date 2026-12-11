@@ -76,7 +76,7 @@ fn digits(s: &str) -> Option<i64> {
 
 /// Parses `YYYY-MM-DD[THH:mm[:ss[.sss]]][Z|±HH:mm]` like the TS `toTime`.
 fn parse_time(text: &str) -> Option<f64> {
-    let t = text.trim();
+    let t = crate::js::trim_space(text);
     let (date, rest) = t.split_at(t.find(['T', ' ']).unwrap_or(t.len()));
     let mut parts = date.split('-');
     let (y, mo, d) = (parts.next()?, parts.next()?, parts.next()?);

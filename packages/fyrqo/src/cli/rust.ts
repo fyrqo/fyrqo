@@ -154,6 +154,8 @@ export function cloudflareBindings(workDir: string): Record<string, string> | un
  * What the TS build does to a module's source before it compiles it, done to the Rust app's too, so both
  * runtimes render the same HTML:
  * - public environment variables are inlined (their values at build time);
+ * - `import.meta.env.DEV` and `process.env.NODE_ENV` are inlined for the stage (`dev`), as the bundler defines
+ *   them in the TS bundle;
  * - with `i18n`, messages are compiled to lookups (the same extraction, so the same ids), which the Rust
  *   translator turns into `fyrqo::i18n` calls.
  */
@@ -169,10 +171,11 @@ const conventions = (
 function sourceTransform(
   config: ResolvedConfig,
   buildEnv: BuildEnv,
+  dev: boolean,
 ): {
   transform: (file: string, source: string) => string
 } {
-  const env = publicEnv(config.env, buildEnv)
+  const env = { ...publicEnv(config.env, buildEnv), dev }
   const i18n = config.i18n
   const options = i18n ? localizeOptions(config, i18n, extract(config, i18n).ids) : undefined
   return {
@@ -198,7 +201,8 @@ export async function writeRustCrate(
     ...conventions(config),
     crates,
     ...(bindings ? { bindings } : {}),
-    ...sourceTransform(config, env),
+    // The binary is built by `fyrqo build`, next to the production bundle: never the dev stage.
+    ...sourceTransform(config, env, false),
     // The same `ImageSource` the TS build gave each import (a pure function of file and config).
     image: (file) => describeImage(file, readFileSync(file), config.images).source,
   })
@@ -247,11 +251,12 @@ export async function buildRust(
 
 /**
  * `portable: true`: checks that the server-side TS translates to Rust (no cargo involved).
- * Returns the problem with a code frame, or `null`.
+ * Returns the problem with a code frame, or `null`. `dev`: the check runs next to a dev bundle.
  */
 export async function checkPortable(
   config: ResolvedConfig,
   env: BuildEnv = process.env,
+  dev = false,
 ): Promise<string | null> {
   if (!config.portable) return null
   try {
@@ -262,7 +267,7 @@ export async function checkPortable(
       ...conventions(config),
       crates: findCrates(config.root, config.backend.crate),
       ...(bindings ? { bindings } : {}),
-      ...sourceTransform(config, env),
+      ...sourceTransform(config, env, dev),
     })
     return null
   } catch (e) {
