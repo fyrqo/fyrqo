@@ -94,6 +94,12 @@ export function Search() {
   Read any other variable in a loader, an action or an endpoint, and pass what the page needs as data.
 ```
 
+### `.env` files
+
+Bun reads the `.env` files of the app's folder before a command runs: `.env`, then `.env.development`, `.env.production` or `.env.test` (by `NODE_ENV`), then `.env.local`; a later file wins over an earlier one. A variable set in the environment itself (your shell, the CI system) wins over a file.
+
+The app's folder is the one the command works on. `fyrqo build --root apps/web`, run from the workspace, reads `apps/web/.env` and builds what `fyrqo build` run inside `apps/web` builds. The `.env` files of the folder you run the command from aren't the app's: their variables are left out, unless the environment itself sets them too.
+
 ### Declare the variables you need
 
 Declaring is optional. It adds types and checks:

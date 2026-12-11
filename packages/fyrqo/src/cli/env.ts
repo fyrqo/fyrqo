@@ -3,7 +3,7 @@
  * ones are inlined into both bundles at build time; the others must never be found in the browser build.
  */
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { EnvOptions } from '#compiler'
 import * as d from '#config/defaults'
 import { writeIfChanged } from './app-types.ts'
@@ -162,6 +162,56 @@ export function dotenvNames(root: string): string[] {
       if (m[1] !== undefined) names.add(m[1])
   }
   return [...names]
+}
+
+/** What a Bun process started in `dir` with `env` has as its environment: `env`, and what `dir`'s `.env` files add. */
+function envIn(dir: string, env: BuildEnv): Record<string, string> | undefined {
+  // Bun reads the files itself, so their names, order, quoting and `$VAR` expansion are its own.
+  const child = Bun.spawnSync(
+    [process.execPath, '-e', 'process.stdout.write("\\n"+JSON.stringify(process.env))'],
+    { cwd: dir, env, stdout: 'pipe', stderr: 'ignore' },
+  )
+  if (child.exitCode !== 0) return undefined
+  // The last line: a preload script of the folder may print before it.
+  const line = child.stdout.toString().split('\n').pop() ?? ''
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(line)
+  } catch {
+    return undefined
+  }
+  if (typeof parsed !== 'object' || parsed === null) return undefined
+  const out: Record<string, string> = {}
+  for (const [name, value] of Object.entries(parsed))
+    if (typeof value === 'string') out[name] = value
+  return out
+}
+
+/** What `--root` changes in the environment: the variables to take out, and those to set. */
+export interface AppEnv {
+  remove: string[]
+  set: Record<string, string>
+}
+
+/**
+ * The environment of an app that is not in the current folder (`--root`). Bun has filled `env` from the `.env`
+ * files of `cwd`, the folder the command was started in; the app's are in `root`. The variables `cwd`'s files
+ * gave are taken out and `root`'s files are read, as if the command had been started there: a variable the
+ * environment itself sets stays, and wins over a file. `undefined` when `root` is `cwd`, or can't be read.
+ */
+export function appEnv(root: string, cwd: string, env: BuildEnv): AppEnv | undefined {
+  if (resolve(root) === resolve(cwd) || !existsSync(root)) return undefined
+  // A variable `cwd`'s files define came from them when it holds the value they give it without it set.
+  const names = dotenvNames(cwd).filter((name) => env[name] !== undefined)
+  const without = Object.fromEntries(Object.entries(env).filter(([name]) => !names.includes(name)))
+  const fromFiles = names.length > 0 ? envIn(cwd, without) : {}
+  if (!fromFiles) return undefined
+  const remove = names.filter((name) => env[name] === fromFiles[name])
+  const base = Object.fromEntries(Object.entries(env).filter(([name]) => !remove.includes(name)))
+  const inRoot = envIn(root, base)
+  if (!inRoot) return undefined
+  const set = Object.fromEntries(Object.entries(inRoot).filter(([name]) => !(name in base)))
+  return { remove, set }
 }
 
 /** A server variable and its value at build time. */
