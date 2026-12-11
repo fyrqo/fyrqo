@@ -45,7 +45,7 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
       join(root, dirname(rel)),
     )
     expect(packed.code).toBe(0)
-    const file = `${pkg.name.replace('@', '').replace('/', '-')}-${pkg.version}.tgz`
+    const file = `${pkg.name.replaceAll('@', '').replaceAll('/', '-')}-${pkg.version}.tgz`
     const tar = run(['tar', 'tzf', join(tarballs, file)], root).out
     expect(tar).toContain('package/LICENSE')
     const manifest = run(

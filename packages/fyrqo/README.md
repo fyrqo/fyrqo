@@ -1,19 +1,186 @@
-# fyrqo
+<!-- Generated from the repository's README.md by scripts/gen-readme.ts: edit that file, then `bun run gen`. -->
+<p align="center">
+  <img src="https://raw.githubusercontent.com/fyrqo/fyrqo/main/brand/logo.svg" width="96" height="96" alt="Fyrqo logo">
+</p>
 
-The Fyrqo framework: CLI, public API, every adapter and the Tauri target, in one package.
+<h1 align="center">Fyrqo</h1>
+
+<p align="center">
+  <strong>Ship HTML, not JavaScript.</strong><br>
+  A TypeScript web framework with compiled signals, zero-JS-by-default pages and lazy islands.<br>
+  It builds with Bun and runs on every runtime and host.
+</p>
+
+<p align="center">
+  <a href="https://github.com/fyrqo/fyrqo/actions/workflows/ci.yml"><img src="https://github.com/fyrqo/fyrqo/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://www.npmjs.com/package/fyrqo"><img src="https://img.shields.io/npm/v/fyrqo?color=FF6A00" alt="npm"></a>
+  <a href="https://github.com/fyrqo/fyrqo/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-FF2D75" alt="MIT"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/fyrqo/fyrqo"><img src="https://api.scorecard.dev/projects/github.com/fyrqo/fyrqo/badge" alt="OpenSSF Scorecard"></a>
+</p>
+
+<p align="center">
+  <a href="https://www.fyrqo.com"><b>www.fyrqo.com</b></a> ·
+  <a href="https://www.fyrqo.com/docs">Docs</a> ·
+  <a href="https://www.fyrqo.com/docs/quick-start">Quick start</a> ·
+  <a href="https://www.fyrqo.com/llms.txt">llms.txt</a>
+</p>
+
+> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. See the [roadmap](https://github.com/fyrqo/fyrqo/blob/main/docs/ROADMAP.md).
+
+## Why Fyrqo
+
+| | |
+| --- | --- |
+| **0 KB JS by default** | Pages render to HTML on the server. A page with no interactive components ships no JavaScript. |
+| **Islands, inferred** | Components that use `signal()` or event handlers are detected by the compiler and become islands automatically. No directives are needed. |
+| **Tiny when you do need JS** | The whole client runtime (signals + DOM bindings) is **3.6 KB brotli**. The island loader is under **1 KB**, inlined only on pages that use it. |
+| **Global state, persisted** | `defineStore()` gives every island the same store: one instance per page in the browser and one per request on the server. Persistence is opt-in: choose the storage (local, session, IndexedDB, memory or your own), which fields, versioned migrations, cross-tab sync, and wait for cookie consent if you need to. About 1.6 KB. |
+| **No hydration tax** | Islands load when visible, when idle or on first interaction. Clicks made before an island is live are captured and replayed. |
+| **Compiled, fine-grained** | TSX compiles to template cloning plus direct signal→DOM bindings. There is no virtual DOM and no re-rendering of components. |
+| **Instant navigation, zero JS** | Speculation Rules prerender the next page on hover, and cross-document View Transitions animate it. Or opt into client navigation (5 KB): no reloads, `+loading` states, a navigation state for your own animations, enhanced forms and a native back button. |
+| **Every rendering mode** | SSR, streaming (`<Suspense>`, `defer`, async components), prerender at build, ISR with `revalidatePath`, client-only pages and static sites, chosen per page. |
+| **Errors, contained** | Nested `+error` / `+404` pages render inside your layouts with the right status; `ErrorBoundary` for parts of a page; a dev error overlay. |
+| **Safe and correct HTTP** | Server code never reaches client bundles. Middleware in `src/hooks.ts`, ETag / 304, correct `HEAD`, security headers, same-origin form actions. |
+| **Runs anywhere** | The server is `(Request) => Response`. Adapters: Bun, Node, Deno, Cloudflare Workers/Pages, Vercel, Netlify, AWS Lambda, static (SSG). |
+| **Budgets in CI** | `fyrqo build` reports brotli sizes and fails when you exceed your JS/CSS budget. |
+
+## Quick start
 
 ```sh
 bun create fyrqo my-app
-fyrqo dev       # live reload
-fyrqo build     # size report, budgets, adapter
-fyrqo preview
+cd my-app
+bun install
+bun run dev
+```
+
+The build tooling needs [Bun](https://bun.sh) 1.4+. The output runs on Bun, Node 20+, Deno, edge runtimes or any static host.
+
+## A taste
+
+```tsx
+// src/components/Counter.tsx: uses a signal and a click handler, so it becomes an island
+import { signal } from 'fyrqo'
+
+export function Counter(props: { start?: number }) {
+  const count = signal(props.start ?? 0)
+  return <button onClick={() => count.value++}>Clicked {count.value} times</button>
+}
+```
+
+```tsx
+// src/routes/+page.tsx: static HTML, so it ships no JS of its own
+import { Counter } from '../components/Counter.tsx'
+
+export const head = { title: 'Home' }
+export const loader = async () => ({ user: 'Ada' })
+
+export default function Home(props: { data: { user: string } }) {
+  return (
+    <main>
+      <h1>Hello {props.data.user}</h1>
+      <Counter start={1} />            {/* loads when visible */}
+      <Counter client:load />          {/* or: client:idle, client:interaction */}
+    </main>
+  )
+}
+```
+
+### Routing
+
+```
+src/routes/
+  +layout.tsx            wraps every page
+  +page.tsx              /
+  +404.tsx               not-found page
+  +error.tsx             error page (any folder)
+  +loading.tsx           shown while a page loads or streams
+  blog/[slug]/+page.tsx  /blog/:slug   (loader, head, entries() for SSG)
+  (marketing)/about/...  /about        (groups don't affect the URL)
+  api/hello/+server.ts   GET/POST/... endpoints returning Response
+  feed.xml/+server.ts    /feed.xml
+```
+
+Pages can export `loader`, `action` (progressive-enhancement form posts, with an origin check), `head`, `cache`, `prerender`, `revalidate`, `ssr` and `entries`. Folders can add `+error.tsx`, `+404.tsx` and `+loading.tsx`; `[[optional]]` segments are supported.
+
+### Global state
+
+```ts
+// src/stores/cart.ts
+export const cartStore = defineStore('cart', () => {
+  const ids = signal<string[]>([])
+  return { ids, count: computed(() => ids.value.length), add: (id: string) => (ids.value = [...ids.value, id]) }
+}, { persist: { storage: 'indexeddb', sync: true } })
+
+// any island
+const cart = useStore(cartStore)
+```
+
+`fyrqo/store` also has `persisted(key, initial)` for one value, `searchParam(name)` for URL state and `resource(fetcher, { cacheKey })` for cached async data.
+
+### Deploy
+
+```ts
+// fyrqo.config.ts
+import { defineConfig } from 'fyrqo/config'
+import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
+
+export default defineConfig({
+  adapter: cloudflareAdapter(),
+  budgets: { clientJs: 10, css: 20 }, // KB, brotli
+})
+```
+
+| Adapter | Output | Tested on |
+| --- | --- | --- |
+| `fyrqo/adapters/bun` (default) | `dist/index.js`, a self-contained server | Bun, in real browsers |
+| `fyrqo/adapters/static` | Prerendered HTML for any static host (GitHub Pages, Cloudflare Pages, Netlify, S3) | real browsers (this website) |
+| `fyrqo/adapters/node` | `node:http` server, Node 20+ | Node 22 |
+| `fyrqo/adapters/cloudflare` | Workers with static assets (or Pages) from your `wrangler.jsonc`; typed, local bindings in dev | workerd (`wrangler dev`) |
+| `fyrqo/adapters/vercel` | Build Output API v3, edge function | Vercel Edge Runtime |
+| `fyrqo/adapters/netlify` | Functions v2 | Node 22, called as Netlify calls it |
+| `fyrqo/adapters/deno` | `Deno.serve` entry | Deno 2 |
+| `fyrqo/adapters/aws-lambda` | Function URL / HTTP API v2 handler | Node 22, with Lambda v2 events |
+
+| `fyrqo/adapters/rust` | one native binary + Dockerfile (Rust runtime) | the binary, natively |
+| `fyrqo/tauri` | desktop and mobile apps (Tauri 2) | unit tests; see below |
+
+Every adapter runs the same 14 checks (pages, islands, prerender, ISR, streaming, client-only pages, 304s, HEAD, CSRF, middleware, error pages) on its real runtime in CI: `bun run e2e:runtimes`, including the Rust binary and the Rust Worker under workerd. Live deployments to each host are the next step before calling them stable.
+
+### Two runtimes: TypeScript or native Rust
+
+Write TypeScript; `fyrqo build --runtime rust` compiles pages, loaders, endpoints, hooks and channels into **pure Rust** (no JS engine), with byte-identical HTML. Dev always runs the TS. `--mode api` serves only the API from either build. Rust crates are one import away in both runtimes:
+
+```rust
+// server/src/lib.rs
+#[fyrqo::export]
+pub fn slugify(title: &str) -> String { /* … */ }
 ```
 
 ```ts
-import { signal, For, Show } from 'fyrqo'           // components
-import { redirect, error, json } from 'fyrqo/server' // loaders, actions, endpoints
-import { defineConfig } from 'fyrqo/config'           // fyrqo.config.ts
-import { staticAdapter } from 'fyrqo/adapters/static' // or node, deno, cloudflare, vercel, netlify, aws-lambda, rust
+import { slugify } from 'rust:my_server' // a native addon in dev, a direct call in the Rust build
 ```
 
-The build tooling requires Bun 1.4+. The output runs anywhere. See the [main README](../../README.md).
+Also built in, on both runtimes: **OpenAPI 3.2** with request validation and RFC 9457 errors, an API reference page and a typed client; **realtime channels** (WebSocket/SSE, RPC, rooms, presence, WebRTC signalling); `ctx.kv` / `ctx.db` (SQLite, Workers KV, D1). **Tauri 2** apps can run the whole Rust backend in-process, offline. See [Runtimes](https://github.com/fyrqo/fyrqo/blob/main/docs/guide/runtimes.md).
+
+App targets for **PWA** and **browser extensions (MV3)** are planned: see [`packages/targets`](https://github.com/fyrqo/fyrqo/blob/main/packages/targets) and the [roadmap](https://github.com/fyrqo/fyrqo/blob/main/docs/ROADMAP.md).
+
+## How it compares
+
+These are design differences, not benchmark claims. Reproducible benchmarks will live in [`benchmarks/`](https://github.com/fyrqo/fyrqo/blob/main/benchmarks).
+
+| | Fyrqo | Typical SPA meta-framework | Islands frameworks | Resumable frameworks |
+| --- | --- | --- | --- | --- |
+| JS on a static page | 0 | framework + router + page | 0 | small loader |
+| Choosing what's interactive | inferred by the compiler | everything | manual directives | inferred |
+| Hydration | lazy, per island, replays early events | whole page | per island | none (resumes) |
+| Reactivity | compiled fine-grained signals | varies (often VDOM) | depends on UI lib | signals |
+| Navigation | MPA + Speculation Rules, or an opt-in 5 KB client router | client router | MPA | MPA/SPA |
+| Server contract | Web `Request`/`Response` | varies | varies | varies |
+
+## Contributing
+
+The source, the issues and the contributor's guide are at [github.com/fyrqo/fyrqo](https://github.com/fyrqo/fyrqo): read [CONTRIBUTING.md](https://github.com/fyrqo/fyrqo/blob/main/CONTRIBUTING.md) before opening a pull request.
+
+## License
+
+[MIT](https://github.com/fyrqo/fyrqo/blob/main/LICENSE). The Fyrqo name and logo identify the official project; see [brand/BRAND.md](https://github.com/fyrqo/fyrqo/blob/main/brand/BRAND.md).
