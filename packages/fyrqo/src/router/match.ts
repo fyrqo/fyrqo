@@ -59,7 +59,10 @@ export interface Match {
   params: Params
 }
 
-/** Builds a matcher that prefers static segments over params over rest params. */
+/**
+ * Builds a matcher that prefers static segments over params over rest params. It throws `URIError` for a param with
+ * a malformed escape (`/blog/%E0`), which the handler answers with 400.
+ */
 export function createMatcher(routes: readonly RouteDef[]): (pathname: string) => Match | null {
   const compiled: Compiled[] = routes
     .map((route) => ({

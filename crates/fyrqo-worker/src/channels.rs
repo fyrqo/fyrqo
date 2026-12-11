@@ -15,6 +15,24 @@ use std::time::Duration;
 
 /// `ctx.locals` of the request that opened a channel (the fetch Worker ran the hooks).
 pub const LOCALS_HEADER: &str = "x-fyrqo-channel-locals";
+
+/// JSON with every character outside printable ASCII written as a `\uXXXX` escape (UTF-16, as
+/// JSON spells it), so it fits in a header; `asciiJson` in TS. Outside strings JSON has no such
+/// characters, so the result parses to the same value.
+pub fn ascii_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if (' '..='~').contains(&c) {
+            out.push(c);
+        } else {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
+}
+
 /// Cloudflare's limit for one WebSocket's attachment.
 pub const ATTACHMENT_MAX_BYTES: usize = 16 * 1024;
 /// Messages between room objects.
@@ -423,7 +441,7 @@ async fn forward_inner(platform: &WorkerPlatform, name: &str, ctx: &fyrqo::Ctx) 
         }
     }
     let request = request
-        .header(LOCALS_HEADER, locals)
+        .header(LOCALS_HEADER, ascii_json(&locals))
         // An empty body stays absent: a GET with a body is refused.
         .body(if body.is_empty() { fyrqo::Body::Empty } else { fyrqo::Body::from(body) })
         .map_err(|e| e.to_string())?;

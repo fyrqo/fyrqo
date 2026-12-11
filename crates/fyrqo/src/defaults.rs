@@ -122,6 +122,7 @@ pub const ISLAND_IDLE_TIMEOUT: u64 = 2_000;
 pub const ISLAND_VISIBLE_MARGIN: &str = "200px";
 pub const ISR_KV_PREFIX: &str = "isr:";
 pub const ISR_MAX_ENTRIES: u64 = 500;
+pub const ISR_MAX_HOSTS: u64 = 256;
 pub const ISR_SERVE_STALE: bool = true;
 pub const ISR_STALE_WHILE_REVALIDATE: u64 = 86_400;
 pub const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];

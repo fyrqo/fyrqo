@@ -240,6 +240,45 @@ describe('handler', () => {
     expect(res.status).toBe(404)
     expect(await res.text()).toContain('custom missing')
   })
+
+  test("headers a hook sets reach an endpoint's answer too, without replacing its own", async () => {
+    const handler = createHandler({
+      routes: [
+        {
+          id: '/api/me',
+          pattern: '/api/me',
+          layouts: [],
+          endpoint: {
+            GET: () => Response.json({ me: 'ada' }, { headers: { 'cache-control': 'no-store' } }),
+          },
+        },
+      ],
+      manifest,
+      hooks: {
+        handle: ({ ctx, resolve }) => {
+          ctx.setHeader('set-cookie', 'session=rotated; HttpOnly')
+          ctx.setHeader('cache-control', 'public')
+          return resolve(ctx)
+        },
+      },
+    })
+    const res = await handler(get('/api/me'))
+    expect(res.headers.get('set-cookie')).toBe('session=rotated; HttpOnly')
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    expect(await res.json()).toEqual({ me: 'ada' })
+  })
+
+  test('a malformed escape in the path is a 400 with the security headers, not a 500', async () => {
+    const page: PageModule = { default: (p) => `post ${(p.params as { slug: string }).slug}` }
+    const handler = createHandler({
+      routes: [{ id: '/blog/[slug]', pattern: '/blog/[slug]', page, layouts: [] }],
+      manifest,
+    })
+    const bad = await handler(get('/blog/%E0'))
+    expect(bad.status).toBe(400)
+    expect(bad.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(await (await handler(get('/blog/caf%C3%A9'))).text()).toContain('post café')
+  })
 })
 
 test('loaders, hooks and channels all see the platform the host passed', async () => {

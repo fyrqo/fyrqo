@@ -1,4 +1,4 @@
-import { ISR_KV_PREFIX, ISR_MAX_ENTRIES } from '#config/defaults'
+import { ISR_KV_PREFIX, ISR_MAX_ENTRIES, ISR_MAX_HOSTS } from '#config/defaults'
 import { type Bindings, kvCache } from '#data'
 import type { DriverOptions } from '#spec'
 /**
@@ -84,7 +84,12 @@ const locales = new Set<string>()
 
 /** The cache key of a URL: host, path and query string, and `#<locale>` for a translated app. */
 export function cacheKey(url: URL, locale?: string): string {
-  hosts.add(url.host)
+  if (!hosts.has(url.host)) {
+    // Bounded: every distinct Host a client sends would otherwise stay in memory for good. The oldest
+    // goes first; stores with keys() still reach its pages in revalidatePath.
+    if (hosts.size >= ISR_MAX_HOSTS) hosts.delete(hosts.values().next().value as string)
+    hosts.add(url.host)
+  }
   const key = url.host + url.pathname + url.search
   if (locale === undefined) return key
   locales.add(locale)

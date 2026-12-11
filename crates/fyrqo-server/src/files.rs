@@ -85,22 +85,26 @@ pub fn parse_range(header: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
         return Ok(None);
     }
     if a.is_empty() {
-        let suffix: u64 = b.parse().map_err(|_| ())?;
+        let suffix = digits(b)?;
         if suffix == 0 {
             return Err(());
         }
         return Ok(Some((size.saturating_sub(suffix), size.saturating_sub(1))));
     }
-    let start: u64 = a.parse().map_err(|_| ())?;
-    let end = if b.is_empty() {
-        size.saturating_sub(1)
-    } else {
-        b.parse::<u64>().map_err(|_| ())?.min(size.saturating_sub(1))
-    };
+    let start = digits(a)?;
+    let end = if b.is_empty() { size.saturating_sub(1) } else { digits(b)?.min(size.saturating_sub(1)) };
     if start >= size || end < start {
         return Err(());
     }
     Ok(Some((start, end)))
+}
+
+/// A decimal number of a Range header, saturating: a value past u64 is past any file, as in TS.
+fn digits(s: &str) -> Result<u64, ()> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(());
+    }
+    Ok(s.parse().unwrap_or(u64::MAX))
 }
 
 fn none_match(header: &str, tag: &str) -> bool {
@@ -114,14 +118,15 @@ fn parse_http_date(s: &str) -> Option<u64> {
     if parts.len() != 6 {
         return None;
     }
-    let day: u64 = parts[1].parse().ok()?;
+    let day: u64 = parts[1].parse().ok().filter(|d| (1..=31).contains(d))?;
     let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         .iter()
         .position(|m| *m == parts[2])? as u64
         + 1;
-    let year: i64 = parts[3].parse().ok()?;
+    // In range, so the arithmetic below cannot overflow on a hostile `If-Modified-Since`.
+    let year: i64 = parts[3].parse().ok().filter(|y| (1970..=9999).contains(y))?;
     let hms: Vec<u64> = parts[4].split(':').filter_map(|p| p.parse().ok()).collect();
-    if hms.len() != 3 {
+    if hms.len() != 3 || hms[0] > 23 || hms[1] > 59 || hms[2] > 60 {
         return None;
     }
     let days = days_from_civil(year, month, day);
@@ -316,7 +321,15 @@ mod tests {
         assert_eq!(parse_range("bytes=-20", 10), Ok(Some((0, 9))));
         assert_eq!(parse_range("bytes=2-5", 10), Ok(Some((2, 5))));
         assert_eq!(parse_range("bytes=0-1,4-5", 10), Ok(None));
+        // Past u64: past any file, clamped as in TS (it was a 416).
+        assert_eq!(parse_range("bytes=2-99999999999999999999999", 10), Ok(Some((2, 9))));
+        assert_eq!(parse_range("bytes=-99999999999999999999999", 10), Ok(Some((0, 9))));
+        assert_eq!(parse_range("bytes=99999999999999999999999-", 10), Err(()));
         assert_eq!(http_date(1_767_225_600), "Thu, 01 Jan 2026 00:00:00 GMT");
         assert_eq!(parse_http_date("Thu, 01 Jan 2026 00:00:00 GMT"), Some(1_767_225_600));
+        // Out of range parts are not a date (they overflowed in debug builds).
+        assert_eq!(parse_http_date("Thu, 99999999999999999 Jan 2026 00:00:00 GMT"), None);
+        assert_eq!(parse_http_date("Thu, 01 Jan 2026 99999999999999999:00:00 GMT"), None);
+        assert_eq!(parse_http_date("Thu, 01 Jan 9223372036854775807 00:00:00 GMT"), None);
     }
 }

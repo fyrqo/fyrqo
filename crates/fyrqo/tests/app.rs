@@ -219,6 +219,7 @@ fn hooks_see_every_request_and_can_short_circuit() {
     r.page = Some(page(|_| "home".into()));
     let a = App::builder()
         .route(r)
+        .api(Method::GET, "/api/me", |_ctx| async move { Ok(json(&HashMap::from([("me", "ada")]))) })
         .hooks(Arc::new(|ctx, next| {
             Box::pin(async move {
                 if ctx.header("authorization").is_none() && ctx.url.pathname == "/private" {
@@ -235,6 +236,10 @@ fn hooks_see_every_request_and_can_short_circuit() {
     let (status, h, _) = send(&a, req("GET", "/", &[HTML], ""));
     assert_eq!(status, 200);
     assert_eq!(h["x-frame-options"], "DENY");
+    assert_eq!(h["set-cookie"], "seen=1");
+    // An endpoint's answer carries the hook's headers too (a rotated session cookie).
+    let (status, h, _) = send(&a, req("GET", "/api/me", &[], ""));
+    assert_eq!(status, 200);
     assert_eq!(h["set-cookie"], "seen=1");
     let (status, h, _) = send(&a, req("GET", "/private", &[HTML], ""));
     assert_eq!(status, 303);
@@ -538,4 +543,34 @@ fn i18n_locales_render_and_route() {
     assert_eq!(send(&a, req("GET", "/fr", &[HTML], "")).0, 404);
     let (_, _, body) = send(&a, req("GET", "/es/api/where", &[], ""));
     assert_eq!(body, "{\"locale\":\"es\"}");
+}
+
+#[test]
+fn a_validated_body_reads_multipart_text_fields_like_urlencoded() {
+    let body: fyrqo::schema::Operation = serde_json::from_value(serde_json::json!({
+        "body": {
+            "type": "object",
+            "properties": { "title": { "type": "string" }, "n": { "type": "integer" } },
+            "required": ["title"],
+        }
+    }))
+    .unwrap();
+    let a = App::builder()
+        .api(Method::POST, "/api/notes", |ctx| async move { Ok(json(&ctx.input().get("body").to_json_value())) })
+        .operations(HashMap::from([("POST /api/notes".to_string(), body)]))
+        .build()
+        .unwrap();
+    let multipart = "--b0\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nHi\r\n\
+                     --b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.txt\"\r\n\r\nskip\r\n\
+                     --b0\r\nContent-Disposition: form-data; name=\"n\"\r\n\r\n2\r\n--b0--\r\n";
+    let (status, _, out) =
+        send(&a, req("POST", "/api/notes", &[("content-type", "multipart/form-data; boundary=b0")], multipart));
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&out).unwrap(), serde_json::json!({ "title": "Hi", "n": 2 }));
+    let (status, _, out) =
+        send(&a, req("POST", "/api/notes", &[("content-type", "application/x-www-form-urlencoded")], "title=Hi&n=2"));
+    assert_eq!(
+        (status, serde_json::from_str::<serde_json::Value>(&out).unwrap()),
+        (200, serde_json::json!({ "title": "Hi", "n": 2 }))
+    );
 }
