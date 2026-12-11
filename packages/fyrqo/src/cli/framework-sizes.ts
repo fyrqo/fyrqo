@@ -27,8 +27,10 @@ export const BUDGETS = {
   runtime: 3.6 * 1024,
   loader: 1 * 1024,
   store: 1.75 * 1024,
-  // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load.
-  'store-full': 2.6 * 1024,
+  // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
+  // until two tabs' edits were merged field by field and an edit made during an async read was kept
+  // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget.
+  'store-full': 2.7 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   router: 4.35 * 1024,

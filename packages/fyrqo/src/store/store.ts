@@ -92,9 +92,14 @@ function serverSnapshot(id: string): Data | undefined {
   return reg.serverState?.[id] as Data | undefined
 }
 
-function signalFields(state: object): [string, Signal<unknown>][] {
+type Fields = [string, Signal<unknown>][]
+
+function signalFields(state: object): Fields {
   return Object.entries(state).filter((e): e is [string, Signal<unknown>] => e[1] instanceof Signal)
 }
+
+/** The plain value of each field. */
+const values = (fields: Fields): Data => Object.fromEntries(fields.map(([k, s]) => [k, s.peek()]))
 
 /**
  * Returns the store instance:
@@ -138,37 +143,32 @@ function create<T extends object>(def: StoreDefinition<T>, browser: boolean): St
   return createRoot(() => {
     const state = def.setup()
     const fields = signalFields(state)
-    const byKey = new Map(fields)
-    const initial = Object.fromEntries(fields.map(([k, s]) => [k, s.peek()]))
-    const hydrated = signal(false)
+    const initial = values(fields)
 
-    const snapshot = (): Data => Object.fromEntries(fields.map(([k, s]) => [k, s.peek()]))
     const patch = (data: Data): void => {
       batch(() => {
-        for (const key of Object.keys(data)) {
-          const s = byKey.get(key)
-          if (s) s.value = data[key]
-        }
+        for (const [k, s] of fields) if (Object.hasOwn(data, k)) s.value = data[k]
       })
     }
 
-    let ready: Promise<void> = Promise.resolve()
+    // The read of the saved copy, when it is on its way (an async storage).
+    let reading: Promise<void> | undefined
     if (browser) {
       const fromServer = serverSnapshot(def.id)
       if (fromServer) patch(fromServer)
       const persist = def.options.persist === true ? {} : def.options.persist
       if (persist)
-        ready = setupPersistence(def.id, persist as PersistOptions<object>, fields, patch, hydrated)
-      else hydrated.value = true
-    } else {
-      hydrated.value = true
+        reading = setupPersistence(def.id, persist as PersistOptions<object>, fields, patch)
     }
+    const hydrated = signal(!reading)
 
     const meta: StoreMeta = {
       $id: def.id,
-      $ready: ready,
+      $ready: Promise.resolve(reading).then(() => {
+        hydrated.value = true
+      }),
       $hydrated: hydrated,
-      $snapshot: snapshot,
+      $snapshot: () => values(fields),
       $patch: patch,
       $reset: () => patch(initial),
     }
@@ -181,13 +181,21 @@ interface Envelope {
   d: Data
 }
 
+/** What a tab tells the others after a write: the fields it changed, and when. */
+interface Message {
+  t: number
+  d: Data
+}
+
+/** The time of a change whose write has not left yet: later than any time another tab can send. */
+const PENDING = 1 / 0
+
 function setupPersistence(
   id: string,
   opts: PersistOptions<object>,
-  fields: [string, Signal<unknown>][],
+  fields: Fields,
   patch: (data: Data) => void,
-  hydrated: Signal<boolean>,
-): Promise<void> {
+): Promise<void> | undefined {
   const driver = resolveStorage(opts.storage)
   const key = opts.key ?? `fyrqo:${id}`
   const on = (): boolean =>
@@ -196,8 +204,6 @@ function setupPersistence(
   const persisted = fields.filter(
     ([k]) => (!opts.pick || opts.pick.includes(k as never)) && !opts.omit?.includes(k as never),
   )
-  const pick = (): Data => Object.fromEntries(persisted.map(([k, s]) => [k, s.peek()]))
-  let applyingRemote = false
   let channel: BroadcastChannel | null = null
   // Writes and removals in order: a slow write can't bring the copy back after a removal.
   let last: Promise<unknown> = Promise.resolve()
@@ -205,14 +211,35 @@ function setupPersistence(
     last = last.then(op, op)
   }
 
-  const allowed = new Set(persisted.map(([k]) => k))
-  const applyRemote = (data: Data): void => {
-    applyingRemote = true
-    try {
-      patch(Object.fromEntries(Object.entries(data).filter(([k]) => allowed.has(k))))
-    } finally {
-      applyingRemote = false
-    }
+  // What each field held when the effect last looked: a field that differs was changed here.
+  const known = values(persisted)
+  // When each field last changed, in this tab or in another: of two changes to one field the later
+  // wins in every tab, whatever order the tabs hear of them in. `PENDING` while this tab's change
+  // waits for its write: it wins over a saved copy read meanwhile and over another tab's change.
+  const at: Record<string, number> = {}
+  // The latest time seen: this tab's own times come after it. The fraction, one per tab, orders two
+  // tabs that write in the same millisecond.
+  let clock = 0
+  const tab = Math.random()
+  // When this tab last wrote to storage.
+  let wrote = 0
+  // 1 while a read of the saved copy is on its way, 2 once it has been applied.
+  let loaded = 0
+  // Whether a field changed here since the last write.
+  let edited = false
+  let wasOn = on()
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  // Takes the fields of `data` that are persisted and have no later change: an old or tampered
+  // entry can't set a field that isn't listed.
+  const merge = (data: Data, t: number): void => {
+    const d: Data = {}
+    for (const [k] of persisted)
+      if (Object.hasOwn(data, k) && t > (at[k] ?? 0)) {
+        at[k] = t
+        d[k] = known[k] = data[k]
+      }
+    patch(d)
   }
 
   const unwrap = (raw: unknown): Data | null => {
@@ -223,67 +250,93 @@ function setupPersistence(
     return opts.migrate ? opts.migrate(env.d, env.v) : null
   }
 
-  const start = (): void => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let first = true
-    effect(() => {
-      for (const [, s] of persisted) s.value
-      // Read inside the effect: granting or revoking consent saves or clears right away.
-      const ok = on()
-      if (first) {
-        first = false
-        return
+  const save = (): void => {
+    wrote = clock = Math.max(Date.now() + tab, clock + 1)
+    const d = values(persisted)
+    run(() => driver.set(key, { v: version, d } satisfies Envelope))
+  }
+  const flush = (): void => {
+    const ok = on()
+    if (ok) save()
+    else run(() => driver.remove(key))
+    // Other tabs get the fields that changed, not all of them: a field this tab never touched
+    // can't undo another tab's change to it.
+    const d: Data = {}
+    for (const [k, s] of persisted)
+      if (at[k] === PENDING) {
+        at[k] = wrote
+        d[k] = s.peek()
       }
-      if (applyingRemote) return
-      // Consent just granted: restore what was saved before (if anything) instead of overwriting it.
-      if (ok && !loaded) return void load()
-      const data = pick()
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        if (!ok) return run(() => driver.remove(key))
-        run(() => driver.set(key, { v: version, d: data } satisfies Envelope))
-        channel?.postMessage(data)
-      }, opts.debounce ?? STORE_DEBOUNCE)
-    })
-    // Other tabs (BroadcastChannel: every browser since 2022).
-    if (opts.sync !== false && typeof BroadcastChannel !== 'undefined') {
-      channel = new BroadcastChannel(key)
-      // Only while consent holds, as for this tab's own copy.
-      channel.onmessage = (e: MessageEvent<Data>) => {
-        if (on()) applyRemote(e.data)
-      }
-    }
+    edited = false
+    if (ok) channel?.postMessage({ t: wrote, d } satisfies Message)
+  }
+  const schedule = (): void => {
+    clearTimeout(timer)
+    timer = setTimeout(flush, opts.debounce ?? STORE_DEBOUNCE)
   }
 
-  let loaded = false
   const apply = (raw: unknown): void => {
+    loaded = 0
     // Consent withdrawn while an async read was on its way: the read is dropped, and so is the copy.
     if (!on()) {
-      run(() => driver.remove(key))
+      flush()
       return
     }
     try {
       const data = unwrap(raw)
-      if (data) applyRemote(data)
+      if (data) merge(data, 1)
     } catch (e) {
       // A failing `migrate` (or odd saved data) drops the saved copy instead of breaking the page.
       setTimeout(() => {
         throw e
       })
     }
-    loaded = true
+    loaded = 2
+    // Fields edited while the read was on its way were kept: save them with what was read.
+    if (edited) schedule()
   }
   const load = (): Promise<void> | undefined => {
+    loaded = 1
     const raw = driver.get(key)
     if (raw instanceof Promise) return raw.then(apply, () => apply(undefined))
     apply(raw)
   }
-  const done = (): void => {
-    hydrated.value = true
-    start()
+
+  // Runs from the start, before the saved copy is read: an edit made while an async read is on its
+  // way is seen too.
+  effect(() => {
+    // Read inside the effect: granting or revoking consent saves or clears right away.
+    const ok = on()
+    let changed = ok !== wasOn
+    wasOn = ok
+    for (const [k, s] of persisted) {
+      const value = s.value
+      if (known[k] !== value) {
+        known[k] = value
+        at[k] = PENDING
+        changed = edited = true
+      }
+    }
+    // While a read is on its way nothing is written, which would replace the saved copy: `apply`
+    // saves or removes when it arrives.
+    if (!changed || loaded === 1) return
+    // Consent just granted: restore what was saved before (if anything) instead of overwriting it.
+    if (ok && !loaded) load()
+    else schedule()
+  })
+  // Other tabs (BroadcastChannel: every browser since 2022).
+  if (opts.sync !== false && typeof BroadcastChannel !== 'undefined') {
+    channel = new BroadcastChannel(key)
+    channel.onmessage = ({ data: { t, d } }: MessageEvent<Message>) => {
+      // Only while consent holds, as for this tab's own copy. Anything else sent on the channel
+      // (a tab still running an older Fyrqo sends all its fields, without a time) is left alone.
+      if (!on() || !d) return
+      merge(d, t)
+      if (t > clock) clock = t
+      // This tab wrote after that one did, without its change: the saved copy may lack it.
+      if (wrote > t) save()
+    }
   }
-  const pending = on() ? load() : undefined
-  if (pending) return pending.then(done)
-  done()
-  return Promise.resolve()
+
+  if (on()) return load()
 }
