@@ -38,8 +38,9 @@ export const BUDGETS = {
   // instead of the one typed into before (finding 48, +276 B), and an opened `<details>` stays open
   // (finding 53, +59 B). History entries know their place, so a refused Back or Forward is walked back
   // instead of pushed (finding 49, +111 B), and keep their reading position while they are current
-  // (finding 50, +68 B). Forms are encoded as HTML says (finding 51, +78 B).
-  router: 4.92 * 1024,
+  // (finding 50, +68 B). Forms are encoded as HTML says (finding 51, +78 B), and one answered on its own page
+  // keeps the reading position and the focus (finding 55, +64 B).
+  router: 4.98 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

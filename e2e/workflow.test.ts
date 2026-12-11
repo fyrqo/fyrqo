@@ -535,3 +535,61 @@ for (const method of ['get', 'post'] as const) {
     }
   })
 }
+
+/** Sends the invoice form and says where the page and the focus are afterwards. */
+async function send(page: Page): Promise<{ top: number; focus: string }> {
+  const done = settled(page)
+  await page.click('form[method=post] button')
+  expect(await done).toBe('end')
+  return page.evaluate(() => {
+    const el = document.activeElement
+    return {
+      top: Math.round(scrollY),
+      focus: el?.id || el?.getAttribute('name') || el?.tagName.toLowerCase() || '',
+    }
+  })
+}
+/** Whether all of the element is inside the viewport. */
+const inView = (page: Page, selector: string): Promise<boolean> =>
+  page.evaluate((s) => {
+    const box = document.querySelector(s)?.getBoundingClientRect()
+    return !!box && box.top >= 0 && box.bottom <= innerHeight
+  }, selector)
+
+test('a form answered on its own page leaves the visitor at the answer', async () => {
+  const page = await open('/invoice')
+  await mark(page)
+  await page.fill('[name=amount]', 'twenty')
+  const toButton = (): Promise<void> =>
+    page.evaluate(() =>
+      document
+        .querySelector('form[method=post] button')
+        ?.scrollIntoView({ block: 'center', behavior: 'instant' }),
+    )
+  await toButton()
+  const before = await scrolled(page)
+  expect(before).toBeGreaterThan(1000)
+  // The amount is wrong and nothing in the page says where to look: the visitor stays where they are, on the
+  // button they pressed, with the message next to it. (The customer's `autofocus` was there before: no news.)
+  expect(await send(page)).toEqual({ top: before, focus: 'button' })
+  expect(await inView(page, '#error')).toBe(true)
+  expect(await page.inputValue('[name=amount]')).toBe('twenty')
+  expect(new URL(page.url()).pathname).toBe('/invoice')
+
+  // The customer is wrong, two screens up, and the page marks it: the visitor is taken to it.
+  await page.fill('[name=amount]', '20')
+  await page.evaluate(() => {
+    const customer = document.querySelector<HTMLInputElement>('[name=customer]')
+    if (customer) customer.value = ''
+  })
+  expect((await send(page)).focus).toBe('customer')
+  expect(await inView(page, '[name=customer]')).toBe(true)
+
+  // Saved: the page puts `autofocus` on what it has to say, which is news.
+  await page.fill('[name=customer]', 'Bea')
+  await toButton()
+  expect((await send(page)).focus).toBe('saved')
+  expect(await inView(page, '#saved')).toBe(true)
+  expect(await marked(page)).toBe(true)
+  await page.close()
+})

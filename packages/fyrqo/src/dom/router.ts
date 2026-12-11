@@ -277,16 +277,14 @@ function announce(): void {
   announcer.textContent = document.title
 }
 
-function placeFocus(): void {
-  const target =
-    document.querySelector<HTMLElement>('[autofocus]') ??
-    document.querySelector<HTMLElement>('main h1') ??
-    document.querySelector<HTMLElement>('h1') ??
-    document.querySelector<HTMLElement>('main')
+const find = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector)
+
+/** Moves the focus to `target`, and the page with it unless `preventScroll`. */
+function placeFocus(target: HTMLElement | null, preventScroll: boolean): void {
   if (!target) return
   if (!target.hasAttribute('tabindex') && !target.matches('a, button, input, select, textarea'))
     target.setAttribute('tabindex', '-1')
-  target.focus({ preventScroll: true })
+  target.focus({ preventScroll })
 }
 
 function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): void {
@@ -369,11 +367,15 @@ async function go(href: string, options: GoOptions): Promise<void> {
     // Close overlays that own history entries without stepping back (we replace their entry).
     const here = entry()
     closeLayers(null)
+    // A form answered on the page it was sent from (an error next to a field, or a redirect back): the visitor
+    // has not gone anywhere.
+    const inPlace = !!options.form && keyOf(final) === keyOf(from)
+    // What the page asked to focus before: only an `autofocus` that is new says where to look now.
+    const had = inPlace && find('[autofocus]')
     if (!options.pop) {
       saveScroll()
-      const sameUrl = keyOf(final) === keyOf(from)
       // A form posted back to the same URL, or an overlay's entry: replace instead of stacking.
-      const replace = options.replace || (options.form && sameUrl) || !!here.fyrqoLayer
+      const replace = options.replace || inPlace || !!here.fyrqoLayer
       const state: HistoryState = {
         fyrqo: 1,
         fyrqoIndex: (here.fyrqoIndex ?? at) + (replace ? 0 : 1),
@@ -400,8 +402,14 @@ async function go(href: string, options: GoOptions): Promise<void> {
       t.finished.catch(() => {})
       await t.updateCallbackDone
     } else run()
-    scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll)
-    if (!options.keepScroll) placeFocus()
+    scroll(final, options.pop?.state?.fyrqoScroll, !!options.keepScroll || inPlace)
+    if (inPlace) {
+      // The reading position and the focus (the field, the button) stay, unless the answer marks where to
+      // look: the first field it calls invalid, or else an `autofocus` it did not have before.
+      const auto = find('[autofocus]')
+      placeFocus(find('[aria-invalid="true"]') ?? (auto === had ? null : auto), false)
+    } else if (!options.keepScroll)
+      placeFocus(find('[autofocus]') ?? find('main h1') ?? find('h1') ?? find('main'), true)
     announce()
     finish(true)
     for (const fn of [...shared.after]) fn(nav)

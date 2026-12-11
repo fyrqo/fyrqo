@@ -180,6 +180,7 @@ In client mode, forms are submitted in the background:
 
 - `GET` forms navigate to the new URL.
 - `POST` forms set `state` to `submitting`. A redirect (`303`) navigates to the target; otherwise the page re-renders with the action's result (`form` prop) in place, keeping scroll position and what the user typed.
+- A form answered on its own page (an error next to a field, or a redirect back to the page) leaves the visitor where they were: the reading position stays, and so does the focus, on the field or the button they used. To take them somewhere, say so in the answer. The first element with `aria-invalid="true"` gets the focus and is scrolled into view; without one, an element with `autofocus` that the page did not have before does (a "Saved" message with `tabindex="-1"`, say). An `autofocus` that was already there, like the one on the form's first field, moves nothing.
 - `multipart/form-data` (file uploads) works as is.
 - A `GET` form and a URL-encoded `POST` send exactly what the browser would send without the router: a file field as the file's name, line breaks in names and values as CRLF, the clicked button's name and value, and `application/x-www-form-urlencoded` as the content type.
 - `text/plain` forms (or a button with `formenctype="text/plain"`) are submitted by the browser itself, so the endpoint gets exactly the native encoding.

@@ -258,6 +258,47 @@ describe('client router', () => {
     }
   })
 
+  test('a form answered on its own page keeps the position and the focus, unless the answer says where to look', async () => {
+    const invoice = (amount: string, extra = ''): string =>
+      doc_(
+        'Invoice',
+        `<h1>Invoice</h1>${extra}<form id="invoice" method="post" action="/invoice"><input name="customer" autofocus><input name="amount" ${amount}><button>Send</button></form>`,
+      )
+    pages['/invoice'] = { html: invoice('') }
+    await navigate('/invoice')
+    // Arriving on the page: its `autofocus` gets the focus.
+    expect(document.activeElement?.getAttribute('name')).toBe('customer')
+    const jumps: unknown[] = []
+    const original = globalThis.scrollTo
+    globalThis.scrollTo = (...to: unknown[]) => {
+      jumps.push(to)
+    }
+    const send = async (): Promise<Element | null> => {
+      const form = document.getElementById('invoice') as HTMLFormElement
+      form.querySelector('button')?.focus()
+      const done = ended()
+      submit(form)
+      await done
+      return document.activeElement
+    }
+    const entries = history.length
+    // An answer that marks nothing: the button keeps the focus, nothing scrolls, and the entry is replaced.
+    pages['/invoice'] = { html: invoice('', '<p role="alert">Enter the amount in digits.</p>') }
+    expect((await send())?.tagName).toBe('BUTTON')
+    expect(jumps).toEqual([])
+    expect(history.length).toBe(entries)
+    expect(document.querySelector('[role=alert]')).not.toBeNull()
+    // An answer that calls a field invalid: that field.
+    pages['/invoice'] = { html: invoice('aria-invalid="true"') }
+    expect((await send())?.getAttribute('name')).toBe('amount')
+    // An answer with an `autofocus` the page did not have: that element.
+    pages['/invoice'] = { html: invoice('', '<p id="saved" autofocus>Saved</p>') }
+    expect((await send())?.id).toBe('saved')
+    expect(jumps).toEqual([])
+    globalThis.scrollTo = original
+    await navigate('/a')
+  })
+
   test('a text/plain form (or submitter) is left to the browser', () => {
     document
       .querySelector('fyrqo-outlet')
