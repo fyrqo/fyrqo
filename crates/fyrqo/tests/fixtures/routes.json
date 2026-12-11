@@ -13,7 +13,12 @@
     "/a.b/[x]",
     "/[org]/[repo]",
     "/[org]/settings",
-    "/shop/[[category]]/[item]"
+    "/shop/[[category]]/[item]",
+    "/catalog/[...path]",
+    "/catalog",
+    "/books/[[edition]]",
+    "/books",
+    "/record/[id]"
   ],
   "matches": [
     {
@@ -177,6 +182,42 @@
       "params": null
     },
     {
+      "path": "/catalog",
+      "route": "/catalog",
+      "params": {}
+    },
+    {
+      "path": "/catalog/",
+      "route": "/catalog",
+      "params": {}
+    },
+    {
+      "path": "/catalog/a/b",
+      "route": "/catalog/[...path]",
+      "params": {
+        "path": "a/b"
+      }
+    },
+    {
+      "path": "/books",
+      "route": "/books",
+      "params": {}
+    },
+    {
+      "path": "/books/2",
+      "route": "/books/[[edition]]",
+      "params": {
+        "edition": "2"
+      }
+    },
+    {
+      "path": "/record/north%2Fsouth",
+      "route": "/record/[id]",
+      "params": {
+        "id": "north/south"
+      }
+    },
+    {
       "path": "/blog/%E0%A4%A",
       "error": "malformed"
     }
@@ -195,6 +236,20 @@
         "path": "a/b c"
       },
       "path": "/docs/a/b%20c"
+    },
+    {
+      "pattern": "/record/[id]",
+      "params": {
+        "id": "north/south"
+      },
+      "path": "/record/north%2Fsouth"
+    },
+    {
+      "pattern": "/[[lang]]/pricing",
+      "params": {
+        "lang": "x/y"
+      },
+      "path": "/x%2Fy/pricing"
     },
     {
       "pattern": "/[[lang]]/pricing",
@@ -333,6 +388,14 @@
         }
       },
       "href": "/docs/a/b?q=%C3%A9"
+    },
+    {
+      "pattern": "/record/[id]",
+      "params": {
+        "id": "north/south"
+      },
+      "options": {},
+      "href": "/record/north%2Fsouth"
     },
     {
       "pattern": "/[[lang]]/pricing",

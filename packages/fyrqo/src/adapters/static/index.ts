@@ -1,6 +1,12 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative } from 'node:path'
-import { type HeadersContext, writeHeaders } from '#adapters/utils'
+import {
+  checkOutputFiles,
+  type HeadersContext,
+  type NativeRenderJob,
+  renderNative,
+  writeHeaders,
+} from '#adapters/utils'
 import { prefixRootPage, sitemap, staticPages } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor } from '#router'
@@ -25,28 +31,9 @@ interface ContextLike extends HeadersContext {
   log: (message: string) => void
 }
 
-interface Job {
-  /** Root-relative, or absolute (`i18n` with `domain` routing: the locale's host). */
-  path: string
-  file: string
-  page: boolean
-  anyStatus?: boolean
-  /** Request headers (`i18n` with `none` routing: the locale's cookie or `Accept-Language`). */
-  headers?: Record<string, string>
-}
-
-/** Renders jobs with the Rust binary (`app render <dir>`, jobs as JSON on stdin). */
-async function renderRust(binary: string, outDir: string, out: string, jobs: Job[]): Promise<void> {
-  const proc = Bun.spawn([binary, 'render', out], {
-    env: { ...process.env, FYRQO_DIST: outDir },
-    stdin: new Blob([
-      JSON.stringify(jobs.map(({ anyStatus, ...j }) => ({ ...j, any_status: !!anyStatus }))),
-    ]),
-    stdout: 'pipe',
-    stderr: 'pipe',
-  })
-  const [err, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited])
-  if (code !== 0) throw new Error(`Rust render failed (exit ${code}):\n${err}`)
+interface Job extends NativeRenderJob {
+  /** What the file comes from, for build errors: a route, an extra path, the 404 page. */
+  owner: string
 }
 
 interface ServerEntry {
@@ -83,20 +70,24 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       const i18n = app?.i18n
       const origin = options.origin ?? 'http://localhost'
 
-      const jobs: { path: string; isPage: boolean }[] = []
+      const jobs: { path: string; isPage: boolean; owner: string }[] = []
       for (const route of routes) {
         const dynamic = route.pattern.includes('[')
+        const owner = route.pattern
         if (route.page) {
-          if (!dynamic) jobs.push({ path: route.pattern, isPage: true })
+          if (!dynamic) jobs.push({ path: route.pattern, isPage: true, owner })
           else if (route.page.entries) {
-            for (const params of await route.page.entries())
-              jobs.push({ path: buildPath(route.pattern, params), isPage: true })
+            for (const params of await route.page.entries()) {
+              const path = buildPath(route.pattern, params)
+              jobs.push({ path, isPage: true, owner: `${owner} (${path})` })
+            }
           } else ctx.log(`skipped ${route.pattern}: dynamic page without entries()`)
         } else if (route.endpoint?.GET && !dynamic) {
-          jobs.push({ path: route.pattern, isPage: false })
+          jobs.push({ path: route.pattern, isPage: false, owner })
         }
       }
-      for (const path of options.paths ?? []) jobs.push({ path, isPage: true })
+      for (const path of options.paths ?? [])
+        jobs.push({ path, isPage: true, owner: `paths: ${path}` })
 
       // Translated: every page once per locale (RFC 0007 §6).
       const all: Job[] = jobs.flatMap((j) =>
@@ -105,12 +96,21 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
               path: p.url,
               file: p.file,
               page: true,
+              owner: p.url === j.path ? j.owner : `${j.owner} (${p.url})`,
               ...(p.headers ? { headers: p.headers } : {}),
             }))
-          : [{ path: j.path, file: fileFor(j.path, j.isPage), page: j.isPage }],
+          : [{ path: j.path, file: fileFor(j.path, j.isPage), page: j.isPage, owner: j.owner }],
       )
-      all.push({ path: '/__fyrqo_404__', file: '404.html', page: true, anyStatus: true })
-      if (ctx.rust) await renderRust(ctx.rust.binary, ctx.outDir, out, all)
+      all.push({
+        path: '/__fyrqo_404__',
+        file: '404.html',
+        page: true,
+        anyStatus: true,
+        owner: 'the 404 page',
+      })
+      // Before writing anything: a file two inputs (or an input and `public/`) would both write.
+      checkOutputFiles(all, out)
+      if (ctx.rust) await renderNative(ctx.rust.binary, ctx.outDir, out, all)
       else
         for (const job of all) {
           const res = await handler(
@@ -139,7 +139,9 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       if (i18n) {
         const root = prefixRootPage(i18n, written)
         if (root) writeFileSync(join(out, 'index.html'), root)
-        const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, written)
+        // Route paths, not files: domain pages have absolute URLs and host folders.
+        const paths = jobs.filter((j) => j.isPage).map((j) => j.path)
+        const map = existsSync(join(out, 'sitemap.xml')) ? undefined : sitemap(i18n, paths)
         if (map) writeFileSync(join(out, 'sitemap.xml'), map)
       }
       const count = all.length - 1

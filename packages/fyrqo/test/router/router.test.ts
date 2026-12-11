@@ -56,6 +56,54 @@ describe('matching', () => {
     expect(buildPath('/shop/[[page]]', {})).toBe('/shop')
   })
 
+  test('an index route beats a sibling optional or rest segment that matches nothing', () => {
+    const table = [
+      def('/catalog'),
+      def('/catalog/[...path]'),
+      def('/books'),
+      def('/books/[[edition]]'),
+      def('/books/[id]/[[part]]'),
+      def('/books/[id]'),
+      def('/'),
+      def('/[[lang]]'),
+    ]
+    // The same answers whatever order the routes are declared in.
+    for (const routes of [table, [...table].reverse()]) {
+      const match = createMatcher(routes)
+      expect(match('/catalog')?.route.pattern).toBe('/catalog')
+      expect(match('/catalog/')?.route.pattern).toBe('/catalog')
+      expect(match('/catalog/a/b')?.params).toEqual({ path: 'a/b' })
+      expect(match('/books')?.route.pattern).toBe('/books')
+      expect(match('/books/2')?.params).toEqual({ id: '2' })
+      expect(match('/books/2/x')?.params).toEqual({ id: '2', part: 'x' })
+      expect(match('/')?.route.pattern).toBe('/')
+      expect(match('/fr')?.params).toEqual({ lang: 'fr' })
+    }
+    // Without an index route, the optional or rest route still takes the bare path.
+    const alone = createMatcher([def('/catalog/[...path]'), def('/books/[[edition]]')])
+    expect(alone('/catalog')?.params).toEqual({ path: '' })
+    expect(alone('/books')?.params).toEqual({})
+  })
+
+  test('a built path matches back to the same params', () => {
+    const routes = [def('/record/[id]'), def('/[[lang]]/about'), def('/docs/[...rest]')]
+    const match = createMatcher(routes)
+    const cases: [string, Record<string, string>][] = [
+      ['/record/[id]', { id: 'north/south' }],
+      ['/record/[id]', { id: 'a b?#%' }],
+      ['/[[lang]]/about', { lang: 'x/y' }],
+      ['/docs/[...rest]', { rest: 'a/b c/%' }],
+    ]
+    for (const [pattern, params] of cases) {
+      const path = buildPath(pattern, params)
+      expect(match(path)?.route.pattern).toBe(pattern)
+      expect(match(path)?.params).toEqual(params)
+    }
+    // One segment for a single param; a catch-all keeps its separators.
+    expect(buildPath('/record/[id]', { id: 'north/south' })).toBe('/record/north%2Fsouth')
+    expect(buildPath('/docs/[...rest]', { rest: 'a/b' })).toBe('/docs/a/b')
+  })
+
   test('buildPath fills params', () => {
     expect(buildPath('/blog/[slug]', { slug: 'a b' })).toBe('/blog/a%20b')
     expect(buildPath('/docs/[...rest]', { rest: 'x/y' })).toBe('/docs/x/y')

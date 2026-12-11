@@ -13,6 +13,8 @@ struct Compiled {
     regex: Regex,
     keys: Vec<String>,
     score: Vec<f64>,
+    /// For each key, its segment's index in `score`.
+    slots: Vec<usize>,
     optional: Vec<String>,
 }
 
@@ -35,10 +37,12 @@ fn compile(pattern: &str) -> Compiled {
     let mut keys = Vec::new();
     let mut score = Vec::new();
     let mut optional = Vec::new();
+    let mut slots = Vec::new();
     let mut source = String::from("^");
     for seg in pattern.split('/').filter(|s| !s.is_empty()) {
         match segment(seg) {
             (Some(key), s, re) => {
+                slots.push(score.len());
                 keys.push(key.to_string());
                 if (s - 1.5).abs() < f64::EPSILON {
                     optional.push(key.to_string());
@@ -54,7 +58,7 @@ fn compile(pattern: &str) -> Compiled {
         }
     }
     source.push_str("/?$");
-    Compiled { regex: Regex::new(&source).expect("route pattern"), keys, score, optional }
+    Compiled { regex: Regex::new(&source).expect("route pattern"), keys, score, slots, optional }
 }
 
 fn compare(a: &[f64], b: &[f64]) -> Ordering {
@@ -124,25 +128,47 @@ impl<T> Matcher<T> {
 
     /// The best route for `pathname` and its decoded params.
     pub fn find(&self, pathname: &str) -> Result<Option<(&T, Params)>, MalformedUri> {
-        for (c, value) in &self.routes {
+        let filled = |m: &regex_lite::Captures<'_>, i: usize| m.get(i + 1).is_some_and(|v| !v.as_str().is_empty());
+        for (at, (c, value)) in self.routes.iter().enumerate() {
             let Some(m) = c.regex.captures(pathname) else { continue };
-            let mut params = Params::new();
-            for (i, key) in c.keys.iter().enumerate() {
-                match m.get(i + 1) {
-                    Some(v) => {
-                        params.insert(key.clone(), decode_uri_component(v.as_str())?);
+            // An optional or rest segment that matched nothing: the route without it (`/catalog`
+            // for `/catalog/[...path]`) is an exact match for this URL, and wins when it exists.
+            let empty: Vec<usize> =
+                c.slots.iter().enumerate().filter(|&(i, _)| !filled(&m, i)).map(|(_, &s)| s).collect();
+            if !empty.is_empty() {
+                let exact: Vec<f64> =
+                    c.score.iter().enumerate().filter(|(i, _)| !empty.contains(i)).map(|(_, &s)| s).collect();
+                for (d, other) in &self.routes[at + 1..] {
+                    if compare(&d.score, &exact) != Ordering::Equal {
+                        continue;
                     }
-                    // A missing optional segment is left out; a missing rest param is ''.
-                    None if !c.optional.contains(key) => {
-                        params.insert(key.clone(), String::new());
+                    if let Some(n) = d.regex.captures(pathname).filter(|n| (0..d.slots.len()).all(|i| filled(n, i))) {
+                        return Ok(Some((other, params(d, &n)?)));
                     }
-                    None => {}
                 }
             }
-            return Ok(Some((value, params)));
+            return Ok(Some((value, params(c, &m)?)));
         }
         Ok(None)
     }
+}
+
+/// The decoded params of a match.
+fn params(c: &Compiled, m: &regex_lite::Captures<'_>) -> Result<Params, MalformedUri> {
+    let mut params = Params::new();
+    for (i, key) in c.keys.iter().enumerate() {
+        match m.get(i + 1) {
+            Some(v) => {
+                params.insert(key.clone(), decode_uri_component(v.as_str())?);
+            }
+            // A missing optional segment is left out; a missing rest param is ''.
+            None if !c.optional.contains(key) => {
+                params.insert(key.clone(), String::new());
+            }
+            None => {}
+        }
+    }
+    Ok(params)
 }
 
 /// Fills a pattern with params: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a`.
@@ -156,10 +182,15 @@ pub fn build_path(pattern: &str, params: &Params) -> Result<String, String> {
                     out.push_str(&encode_uri_component(v));
                 }
             }
-            (Some(key), _, _) => {
+            (Some(key), s, _) => {
                 let v = params.get(key).ok_or_else(|| format!("Missing param \"{key}\" for {pattern}"))?;
                 out.push('/');
-                out.push_str(&v.split('/').map(encode_uri_component).collect::<Vec<_>>().join("/"));
+                // `[id]` is one segment, so its slashes are data (`%2F`); `[...rest]` keeps its separators.
+                if (s - 1.0).abs() < f64::EPSILON {
+                    out.push_str(&v.split('/').map(encode_uri_component).collect::<Vec<_>>().join("/"));
+                } else {
+                    out.push_str(&encode_uri_component(v));
+                }
             }
             (None, _, _) => {
                 out.push('/');

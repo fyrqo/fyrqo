@@ -194,27 +194,66 @@ function namesIn(node: Node, out = new Set<string>()): Set<string> {
   return out
 }
 
-const METHODS_SIMPLE: Record<string, (recv: string, args: string[]) => string> = {
-  join: (r, a) => `${r}.join(&${a[0] ?? 'fyrqo::Value::Undefined'})`,
-  slice: (r, a) =>
-    `${r}.slice(&${a[0] ?? 'fyrqo::Value::Undefined'}, &${a[1] ?? 'fyrqo::Value::Undefined'})`,
-  includes: (r, a) => `fyrqo::Value::Bool(${r}.includes(&${a[0]}))`,
-  indexOf: (r, a) => `${r}.index_of(&${a[0]})`,
-  concat: (r, a) => `${r}.concat(&${a[0]})`,
-  reverse: (r) => `${r}.reverse()`,
-  toUpperCase: (r) => `${r}.to_upper_case()`,
-  toLowerCase: (r) => `${r}.to_lower_case()`,
-  trim: (r) => `${r}.trim()`,
-  startsWith: (r, a) => `fyrqo::Value::Bool(${r}.starts_with(&${a[0]}))`,
-  endsWith: (r, a) => `fyrqo::Value::Bool(${r}.ends_with(&${a[0]}))`,
-  split: (r, a) => `${r}.split(&${a[0] ?? 'fyrqo::Value::Undefined'})`,
-  replaceAll: (r, a) => `${r}.replace_all(&${a[0]}, &${a[1]})`,
-  padStart: (r, a) => `${r}.pad_start(&${a[0]}, &${a[1] ?? 'fyrqo::Value::Undefined'})`,
-  padEnd: (r, a) => `${r}.pad_end(&${a[0]}, &${a[1] ?? 'fyrqo::Value::Undefined'})`,
-  repeat: (r, a) => `${r}.repeat(&${a[0]})`,
-  toFixed: (r, a) => `${r}.to_fixed(&${a[0] ?? 'fyrqo::Value::Undefined'})`,
-  toString: (r: string) => `fyrqo::js::string(&${r})`,
-  get: (r, a) => `fyrqo::js::get_or_null(&${r}, &${a[0]})`,
+const U = 'fyrqo::Value::Undefined'
+
+/**
+ * Methods with a direct runtime equivalent: `max` is how many arguments the Rust build passes on.
+ * A call with more is a compile error, never an argument dropped in silence.
+ */
+const METHODS_SIMPLE: Record<
+  string,
+  { max: number; emit: (recv: string, args: string[]) => string }
+> = {
+  join: { max: 1, emit: (r, a) => `${r}.join(&${a[0] ?? U})` },
+  slice: { max: 2, emit: (r, a) => `${r}.slice(&${a[0] ?? U}, &${a[1] ?? U})` },
+  includes: {
+    max: 2,
+    emit: (r, a) =>
+      a[1]
+        ? `fyrqo::Value::Bool(${r}.includes_from(&${a[0] ?? U}, &${a[1]}))`
+        : `fyrqo::Value::Bool(${r}.includes(&${a[0] ?? U}))`,
+  },
+  indexOf: {
+    max: 2,
+    emit: (r, a) =>
+      a[1] ? `${r}.index_of_from(&${a[0] ?? U}, &${a[1]})` : `${r}.index_of(&${a[0] ?? U})`,
+  },
+  // `a.concat(b, c)` is `a.concat(b).concat(c)`; with no argument, a copy.
+  concat: {
+    max: Number.POSITIVE_INFINITY,
+    emit: (r, a) =>
+      a.length ? a.reduce((acc, x) => `${acc}.concat(&${x})`, r) : `${r}.slice(&${U}, &${U})`,
+  },
+  reverse: { max: 0, emit: (r) => `${r}.reverse()` },
+  toUpperCase: { max: 0, emit: (r) => `${r}.to_upper_case()` },
+  toLowerCase: { max: 0, emit: (r) => `${r}.to_lower_case()` },
+  trim: { max: 0, emit: (r) => `${r}.trim()` },
+  startsWith: {
+    max: 2,
+    emit: (r, a) =>
+      a[1]
+        ? `fyrqo::Value::Bool(${r}.starts_with_at(&${a[0] ?? U}, &${a[1]}))`
+        : `fyrqo::Value::Bool(${r}.starts_with(&${a[0] ?? U}))`,
+  },
+  endsWith: {
+    max: 2,
+    emit: (r, a) =>
+      a[1]
+        ? `fyrqo::Value::Bool(${r}.ends_with_at(&${a[0] ?? U}, &${a[1]}))`
+        : `fyrqo::Value::Bool(${r}.ends_with(&${a[0] ?? U}))`,
+  },
+  split: {
+    max: 2,
+    emit: (r, a) =>
+      a[1] ? `${r}.split_limit(&${a[0] ?? U}, &${a[1]})` : `${r}.split(&${a[0] ?? U})`,
+  },
+  replaceAll: { max: 2, emit: (r, a) => `${r}.replace_all(&${a[0] ?? U}, &${a[1] ?? U})` },
+  padStart: { max: 2, emit: (r, a) => `${r}.pad_start(&${a[0] ?? U}, &${a[1] ?? U})` },
+  padEnd: { max: 2, emit: (r, a) => `${r}.pad_end(&${a[0] ?? U}, &${a[1] ?? U})` },
+  repeat: { max: 1, emit: (r, a) => `${r}.repeat(&${a[0] ?? U})` },
+  toFixed: { max: 1, emit: (r, a) => `${r}.to_fixed(&${a[0] ?? U})` },
+  toString: { max: 0, emit: (r: string) => `fyrqo::js::string(&${r})` },
+  get: { max: 1, emit: (r, a) => `fyrqo::js::get_or_null(&${r}, &${a[0] ?? U})` },
 }
 
 const CALLBACK_METHODS = new Set([
@@ -250,6 +289,8 @@ export interface EmitContext {
 /** Compiles expressions and statements of one function. */
 export class Emitter {
   private n = 0
+  /** The labels a `break` leaves: a switch's, or `null` where a `break` can't reach one. */
+  private breaks: (string | null)[] = []
   constructor(
     readonly ctx: EmitContext,
     readonly fn: FnState,
@@ -257,6 +298,17 @@ export class Emitter {
 
   fail(node: Node, message: string): never {
     throw new PortableError(message, this.ctx.file, this.ctx.source, node.start)
+  }
+
+  /** Fails on arguments past the `max` the Rust build passes on, rather than dropping them. */
+  private arity(e: Node, max: number, call: string): void {
+    const extra = (e.arguments as Node[])[max]
+    if (!extra) return
+    const takes = max === 0 ? 'no arguments' : max === 1 ? 'one argument' : `up to ${max} arguments`
+    this.fail(
+      extra,
+      `\`${call}\` takes ${takes} in portable code; the Rust build has no way to pass this one.`,
+    )
   }
 
   uid(prefix: string): string {
@@ -612,9 +664,20 @@ export class Emitter {
       }
       if (CALLBACK_METHODS.has(method)) return this.callbackMethod(method, obj, e, scope)
       const simple = Object.hasOwn(METHODS_SIMPLE, method) ? METHODS_SIMPLE[method] : undefined
-      if (simple) return simple(this.expr(obj, scope), this.args(e, scope))
-      if (method === 'entries') return `fyrqo::js::entries(&${this.expr(obj, scope)})`
-      if (method === 'keys' || method === 'values') return `${this.expr(obj, scope)}.${method}()`
+      if (simple) {
+        if (method === 'toString' && e.arguments.length)
+          this.fail(
+            e.arguments[0],
+            '`toString(radix)` is not portable: format the number in a `rust:` function.',
+          )
+        this.arity(e, simple.max, `.${method}()`)
+        return simple.emit(this.expr(obj, scope), this.args(e, scope))
+      }
+      if (method === 'entries' || method === 'keys' || method === 'values') {
+        this.arity(e, 0, `.${method}()`)
+        if (method === 'entries') return `fyrqo::js::entries(&${this.expr(obj, scope)})`
+        return `${this.expr(obj, scope)}.${method}()`
+      }
       // Report a non-portable receiver (a regex, an npm value...) before the method.
       this.expr(obj, scope)
       return this.fail(callee.property, `\`.${method}()\` is not portable.`)
@@ -623,37 +686,69 @@ export class Emitter {
   }
 
   private staticCall(obj: string, method: string, e: Node, scope: Scope): string | undefined {
-    const a = (): string[] => this.args(e, scope)
+    const name = `${obj}.${method}()`
+    const a = (max: number): string[] => {
+      this.arity(e, max, name)
+      return this.args(e, scope)
+    }
     if (obj === 'Math') {
       const m = Object.hasOwn(MATH, method) ? MATH[method] : undefined
-      if (m) return `fyrqo::js::math::${m}(&${a()[0]})`
+      if (m) return `fyrqo::js::math::${m}(&${a(1)[0] ?? U})`
       if (method === 'min' || method === 'max')
-        return `fyrqo::js::math::${method}(&[${a().join(', ')}])`
-      if (method === 'pow') return `fyrqo::js::math::pow(&${a()[0]}, &${a()[1]})`
+        return `fyrqo::js::math::${method}(&[${a(Number.POSITIVE_INFINITY).join(', ')}])`
+      if (method === 'pow') {
+        const [x, y] = a(2)
+        return `fyrqo::js::math::pow(&${x ?? U}, &${y ?? U})`
+      }
       if (method === 'random')
         this.fail(e, '`Math.random()` is not portable (results would differ between runtimes).')
     }
     if (obj === 'Number' && method === 'isInteger')
-      return `fyrqo::Value::Bool(fyrqo::js::is_integer(&${a()[0]}))`
-    if (obj === 'Number' && method === 'parseFloat') return `fyrqo::js::parse_float(&${a()[0]})`
-    if (obj === 'Number' && method === 'parseInt') return `fyrqo::js::parse_int(&${a()[0]})`
+      return `fyrqo::Value::Bool(fyrqo::js::is_integer(&${a(1)[0] ?? U}))`
+    if (obj === 'Number' && method === 'parseFloat')
+      return `fyrqo::js::parse_float(&${a(1)[0] ?? U})`
+    if (obj === 'Number' && method === 'parseInt') return this.parseInt(a(2))
     if (obj === 'Array' && method === 'isArray')
-      return `fyrqo::Value::Bool(fyrqo::js::is_array(&${a()[0]}))`
+      return `fyrqo::Value::Bool(fyrqo::js::is_array(&${a(1)[0] ?? U}))`
     if (obj === 'Object' && (method === 'keys' || method === 'values'))
-      return `${a()[0]}.${method}()`
-    if (obj === 'Object' && method === 'entries') return `fyrqo::js::entries(&${a()[0]})`
+      return `${a(1)[0] ?? U}.${method}()`
+    if (obj === 'Object' && method === 'entries') return `fyrqo::js::entries(&${a(1)[0] ?? U})`
     if (obj === 'JSON' && method === 'stringify')
-      return `${a()[0]}.to_json().map_or(fyrqo::Value::Undefined, fyrqo::Value::str)`
-    if (obj === 'JSON' && method === 'parse') return `fyrqo::js::parse(&${a()[0]}.to_js_string())?`
-    if (obj === 'Date' && method === 'now') return 'fyrqo::js::date_now()'
-    if (obj === 'performance' && method === 'now') return 'fyrqo::js::performance_now()'
+      return `${a(1)[0] ?? U}.to_json().map_or(fyrqo::Value::Undefined, fyrqo::Value::str)`
+    if (obj === 'JSON' && method === 'parse')
+      return `fyrqo::js::parse(&${a(1)[0] ?? U}.to_js_string())?`
+    if (obj === 'Date' && method === 'now') {
+      a(0)
+      return 'fyrqo::js::date_now()'
+    }
+    if (obj === 'performance' && method === 'now') {
+      a(0)
+      return 'fyrqo::js::performance_now()'
+    }
     if (obj === 'Date' || obj === 'performance')
       this.fail(e, `\`${obj}.${method}()\` is not portable. ${HINT.date}`)
     if (obj === 'console') return 'fyrqo::Value::Undefined'
     return undefined
   }
 
+  /** `parseInt(s)` / `parseInt(s, radix)`. */
+  private parseInt(a: string[]): string {
+    return a[1]
+      ? `fyrqo::js::parse_int_radix(&${a[0] ?? U}, &${a[1]})`
+      : `fyrqo::js::parse_int(&${a[0] ?? U})`
+  }
+
   private globalCall(name: string, e: Node, scope: Scope): string {
+    const max: Record<string, number> = {
+      Number: 1,
+      String: 1,
+      Boolean: 1,
+      parseInt: 2,
+      parseFloat: 1,
+      encodeURIComponent: 1,
+    }
+    const limit = Object.hasOwn(max, name) ? max[name] : undefined
+    if (limit !== undefined) this.arity(e, limit, `${name}()`)
     const a = this.args(e, scope)
     switch (name) {
       case 'Number':
@@ -661,13 +756,13 @@ export class Emitter {
       case 'String':
         return `fyrqo::js::string(&${a[0] ?? 'fyrqo::Value::str("")'})`
       case 'Boolean':
-        return `fyrqo::js::boolean(&${a[0] ?? 'fyrqo::Value::Undefined'})`
+        return `fyrqo::js::boolean(&${a[0] ?? U})`
       case 'parseInt':
-        return `fyrqo::js::parse_int(&${a[0]})`
+        return this.parseInt(a)
       case 'parseFloat':
-        return `fyrqo::js::parse_float(&${a[0]})`
+        return `fyrqo::js::parse_float(&${a[0] ?? U})`
       case 'encodeURIComponent':
-        return `fyrqo::Value::str(fyrqo::router::encode_uri_component(&${a[0]}.to_js_string()))`
+        return `fyrqo::Value::str(fyrqo::router::encode_uri_component(&${a[0] ?? U}.to_js_string()))`
       case 'setTimeout':
       case 'setInterval':
       case 'fetch':
@@ -1157,6 +1252,8 @@ export class Emitter {
 
   /** Array methods with callbacks become loops: no closures, `.await` works inside. */
   private callbackMethod(method: string, obj: Node, e: Node, scope: Scope): string {
+    // `thisArg` means nothing to an arrow function; refuse it rather than drop it.
+    this.arity(e, method === 'reduce' ? 2 : 1, `.${method}()`)
     const cb = unwrapTs(e.arguments[0])
     if (!cb || !isFn(cb)) this.fail(e, `\`.${method}()\` needs an inline arrow function.`)
     if (cb.async) this.fail(cb, 'Async callbacks are not portable.')
@@ -1177,7 +1274,7 @@ export class Emitter {
       bind += this.bindPattern(params[0], `${item}.clone()`, inner)
       if (params[1]) bind += this.bindPattern(params[1], `fyrqo::Value::from(${i})`, inner)
     }
-    const body = this.fnBodyValue(cb, inner, [], true)
+    const body = this.unbreakable(() => this.fnBodyValue(cb, inner, [], true))
     const recv = this.expr(obj, scope)
     const loop = (inside: string): string =>
       `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
@@ -1280,6 +1377,16 @@ export class Emitter {
 
   /* ------------------------------------------------------------ statements */
 
+  /** Emits code a `break` can't leave (a loop body, a closure): it fails there instead. */
+  private unbreakable<T>(emit: () => T): T {
+    this.breaks.push(null)
+    try {
+      return emit()
+    } finally {
+      this.breaks.pop()
+    }
+  }
+
   block(stmts: Node[], scope: Scope): string {
     return stmts.map((s) => this.stmt(s, scope)).join('\n')
   }
@@ -1297,23 +1404,32 @@ export class Emitter {
     return r.kind === 'endpoint' || (r.kind === 'try' && r.response)
   }
 
-  /** `try { } catch (e) { } finally { }`: the body runs in a block whose errors are caught. */
+  /**
+   * `try { } catch (e) { } finally { }` in ECMAScript order: the body runs in a block whose
+   * errors are caught; on an error the handler runs in its own block; then the finalizer runs
+   * with the pending completion, which applies last (a `return` in the finalizer wins).
+   */
   private tryStmt(s: Node, scope: Scope): string {
     const response = this.returnsResponse()
     const t = this.uid('__try')
     const err = this.uid('__err')
     const ty = response ? 'fyrqo::Response' : 'fyrqo::Value'
-    this.fn.ret.push({ kind: 'try', response })
-    let body: string
-    try {
-      body = this.block(s.block.body, scope.child())
-    } finally {
-      this.fn.ret.pop()
+    /** A block that completes with `Ok(None)`, `Ok(Some(returned))` or `Err(thrown)`. */
+    const completion = (emit: () => string): string => {
+      this.fn.ret.push({ kind: 'try', response })
+      let body: string
+      try {
+        // The block is a closure: a `break` inside can't leave an enclosing switch.
+        body = this.unbreakable(emit)
+      } finally {
+        this.fn.ret.pop()
+      }
+      return this.fn.async
+        ? `(async { ${body} #[allow(unreachable_code)] Ok::<Option<${ty}>, fyrqo::Error>(None) }).await`
+        : `(|| -> fyrqo::Result<Option<${ty}>> { ${body} #[allow(unreachable_code)] Ok(None) })()`
     }
-    const run = this.fn.async
-      ? `(async { ${body} #[allow(unreachable_code)] Ok::<Option<${ty}>, fyrqo::Error>(None) }).await`
-      : `(|| -> fyrqo::Result<Option<${ty}>> { ${body} #[allow(unreachable_code)] Ok(None) })()`
-    let onErr = '{}'
+    const run = completion(() => this.block(s.block.body, scope.child()))
+    let handle = ''
     if (s.handler) {
       const inner = scope.child()
       let bind = ''
@@ -1323,10 +1439,11 @@ export class Emitter {
         inner.set(param.name, { kind: 'value', rust, error: err })
         bind = `let ${rust}: fyrqo::Value = fyrqo::js::caught(&${err});`
       } else if (param) bind = this.bindPattern(param, `fyrqo::js::caught(&${err})`, inner)
-      onErr = `{ ${bind} ${this.block(s.handler.body.body, inner)} }`
-    } else onErr = `{ return Err(${err}); }`
+      const caught = completion(() => `${bind} ${this.block(s.handler.body.body, inner)}`)
+      handle = `let ${t} = match ${t} { Err(${err}) => ${caught}, done => done };`
+    }
     const fin = s.finalizer ? this.block(s.finalizer.body, scope.child()) : ''
-    return `let ${t} = ${run}; ${fin} match ${t} { Ok(Some(__v)) => { ${this.returnValue('__v')} } Ok(None) => {} Err(${err}) => ${onErr} }`
+    return `let ${t} = ${run}; ${handle} ${fin} match ${t} { Ok(Some(__v)) => { ${this.returnValue('__v')} } Ok(None) => {} Err(${err}) => { return Err(${err}); } }`
   }
 
   stmt(s: Node, scope: Scope): string {
@@ -1409,7 +1526,8 @@ export class Emitter {
         const decl = s.left.type === 'VariableDeclaration' ? s.left.declarations[0].id : s.left
         const bind = this.bindPattern(decl, `${item}.clone()`, inner)
         const arr = this.uid('__arr')
-        return `{ let ${arr} = ${this.expr(s.right, scope)}; for ${item} in ${arr}.items().iter() { ${bind} ${this.stmtBlock(s.body, inner)} } }`
+        const body = this.unbreakable(() => this.stmtBlock(s.body, inner))
+        return `{ let ${arr} = ${this.expr(s.right, scope)}; for ${item} in ${arr}.items().iter() { ${bind} ${body} } }`
       }
       case 'ThrowStatement':
         return this.throwStmt(unwrapTs(s.argument), scope)
@@ -1425,8 +1543,11 @@ export class Emitter {
         return this.switchStmt(s, scope)
       case 'TryStatement':
         return this.tryStmt(s, scope)
-      case 'BreakStatement':
-        return this.fail(s, '`break` is only portable inside `switch`.')
+      case 'BreakStatement': {
+        const label = this.breaks[this.breaks.length - 1]
+        if (s.label || !label) return this.fail(s, '`break` is only portable inside `switch`.')
+        return `break '${label};`
+      }
       default:
         return this.fail(s, `\`${s.type}\` is not portable.`)
     }
@@ -1437,18 +1558,34 @@ export class Emitter {
     return `{ ${this.stmt(s, scope.child())} }`
   }
 
+  /**
+   * `switch` in ECMAScript order: the case tests run in order (the default is skipped), the
+   * default is taken only when none matches, then the bodies run from the selected case on
+   * (fall-through) until a `break`.
+   */
   private switchStmt(s: Node, scope: Scope): string {
     const d = this.uid('__sw')
     const label = this.uid('__switch')
-    let out = `'${label}: { let ${d} = ${this.expr(s.discriminant, scope)}; let mut __fall = false;`
-    for (const c of s.consequent as Node[]) {
-      const body = (c.consequent as Node[])
-        .map((st) => (st.type === 'BreakStatement' ? `break '${label};` : this.stmt(st, scope)))
-        .join('\n')
-      const test = c.test ? `fyrqo::js::strict_eq(&${d}, &${this.expr(c.test, scope)})` : 'true'
-      out += ` if __fall || ${test} { __fall = true; ${body} }`
+    const at = this.uid('__case')
+    const cases = s.cases as Node[]
+    const fallback = cases.findIndex((c) => !c.test)
+    let select = ''
+    cases.forEach((c, i) => {
+      if (c.test)
+        select += `if fyrqo::js::strict_eq(&${d}, &${this.expr(c.test, scope)}) { ${i}usize } else `
+    })
+    select += `{ ${fallback === -1 ? cases.length : fallback}usize }`
+    let out = `'${label}: { let ${d} = ${this.expr(s.discriminant, scope)}; let ${at}: usize = ${select};`
+    this.breaks.push(label)
+    try {
+      cases.forEach((c, i) => {
+        const body = this.block(c.consequent as Node[], scope.child())
+        out += ` if ${at} ${i === 0 ? '==' : '<='} ${i} { ${body} }`
+      })
+    } finally {
+      this.breaks.pop()
     }
-    return `${out} let _ = __fall; }`
+    return `${out} }`
   }
 
   private throwStmt(arg: Node, scope: Scope): string {

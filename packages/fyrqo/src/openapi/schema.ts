@@ -146,7 +146,10 @@ class StringSchema<T extends string = string> extends Schema<T> {
   length(n: number): this {
     return this.min(n).max(n)
   }
-  /** A regular expression the whole value must match (give `^…$` yourself). */
+  /**
+   * A regular expression the whole value must match (give `^…$` yourself), in the syntax both
+   * runtimes compile: no lookaround or backreferences (the build checks).
+   */
   pattern(re: string | RegExp): this {
     return this.set('pattern', typeof re === 'string' ? re : re.source)
   }

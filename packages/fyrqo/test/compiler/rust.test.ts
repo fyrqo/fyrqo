@@ -551,3 +551,108 @@ export default function P() { return <p>{size.value}</p> }`,
     /string literal/,
   )
 })
+
+test('try: the catch handler runs before the finalizer, and a finalizer return wins', () => {
+  const code = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function GET() {
+      let log = ''
+      try {
+        throw new Error('boom')
+      } catch {
+        log += 'caught'
+      } finally {
+        log += 'cleaned'
+      }
+      return json({ log })
+    }`)
+  // ECMAScript order: try, then catch on a throw, then finally with the pending completion.
+  expect(code.indexOf('"caught"')).toBeGreaterThan(-1)
+  expect(code.indexOf('"caught"')).toBeLessThan(code.indexOf('"cleaned"'))
+  // A rethrow from the handler still runs the finalizer before propagating.
+  const rethrow = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function GET() {
+      try {
+        throw new Error('a')
+      } catch (e) {
+        throw e
+      } finally {
+        console.log('cleaned')
+      }
+    }`)
+  const handler = rethrow.search(/return Err\(__err\d+\);/)
+  expect(handler).toBeGreaterThan(-1)
+  expect(handler).toBeLessThan(rethrow.search(/match __try\d+ \{ Ok\(Some/))
+  // A `return` in the finalizer applies after the pending completion was settled, so it wins.
+  const fin = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function GET() {
+      try {
+        return json({ from: 'try' })
+      } finally {
+        return json({ from: 'finally' })
+      }
+    }`)
+  expect(fin.indexOf('"finally"')).toBeLessThan(fin.search(/match __try\d+ \{ Ok\(Some/))
+})
+
+test('switch: cases are selected before fall-through, a middle default only when none match', () => {
+  const code = emit(`export function loader(ctx) {
+  const v = ctx.url.searchParams.get('v')
+  let out = ''
+  switch (v) {
+    case 'a':
+      out += 'a;'
+    case 'b':
+      out += 'b;'
+      break
+    default:
+      out += 'default;'
+    case 'c':
+      if (out === '') {
+        out += 'c;'
+        break
+      }
+      out += 'after;'
+  }
+  return { out }
+}
+export default function P() { return <p /> }`)
+  // Every case test is tried before the default; then the bodies run from the selected case on.
+  const select = code.search(/let __case\d+: usize =/)
+  expect(select).toBeGreaterThan(-1)
+  for (const t of ['"a"', '"b"', '"c"']) expect(code.indexOf(t)).toBeGreaterThan(select)
+  expect(code.indexOf('"c"')).toBeLessThan(code.indexOf('"a;"'))
+  expect(code).toMatch(/if __case\d+ <= 3 \{/)
+  // A `break` nested in an `if` leaves the switch.
+  expect(code.match(/break '__switch\d+;/g)?.length).toBe(2)
+})
+
+test('optional arguments of built-ins reach the runtime; others are compile errors', () => {
+  const code = emit(`export function loader() {
+  const s = 'red,green,blue'
+  return {
+    a: parseInt('101', 2),
+    b: Number.parseInt('ff', 16),
+    c: s.split(',', 2),
+    d: s.includes('red', 1),
+    e: s.startsWith('green', 4),
+    f: s.endsWith('red', 3),
+    g: s.indexOf('e', 2),
+    h: [1].concat([2], 3),
+  }
+}
+export default function P() { return <p /> }`)
+  expect(code).toMatch(/parse_int_radix\(&fyrqo::Value::str\("101"\), &fyrqo::Value::Number\(2/)
+  expect(code).toMatch(/parse_int_radix\(&fyrqo::Value::str\("ff"\), &fyrqo::Value::Number\(16/)
+  for (const m of ['split_limit(', 'includes_from(', 'starts_with_at(', 'ends_with_at('])
+    expect(code).toContain(m)
+  expect(code).toContain('index_of_from(')
+  expect(code).toMatch(/\.concat\(&.*\)\.concat\(&fyrqo::Value::Number\(3/)
+  fails('export function loader() { return JSON.stringify({}, null, 2) }', /JSON.stringify\(\)/)
+  fails('export function loader() { return { s: (255).toString(16) } }', /toString\(radix\)/)
+  fails('export function loader() { return [1].map((x) => x, null) }', /takes one argument/)
+  fails('export function loader() { return Math.round(1, 2) }', /Math.round\(\)` takes one/)
+  fails("export function loader() { return 'a'.trim(1) }", /takes no arguments/)
+})

@@ -41,7 +41,7 @@ export const prerender = true
 export const entries = () => posts.map((p) => ({ slug: p.slug }))
 ```
 
-Paths not in `entries()` still work: the server renders them on request. Pages with an `action` aren't prerendered (a form post needs the server).
+Paths not in `entries()` still work: the server renders them on request. Two pages that would write the same file (`/` and `/index` both write `index.html`, or a page and a file in `public/`) stop the build with both names. Pages with an `action` aren't prerendered (a form post needs the server).
 
 > [!WARNING]
 > A prerendered page is a public file: hosts serve it without running your app, so [middleware](/docs/middleware) and loaders don't run for it. Don't prerender pages that need a login.

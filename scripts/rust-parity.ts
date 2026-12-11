@@ -116,6 +116,8 @@ const basicCases: Case[] = [
   { path: '/api/notes' },
   // rust: imports: the addon on the TS runtime, the linked crate in the Rust build.
   { path: '/api/slug?title=Hello%2C%20Big%20World!' },
+  // Language semantics of compiled code: control flow and the arguments of built-ins.
+  { path: '/api/semantics' },
   // route(): validation, RFC 9457 problems, OpenAPI document and docs page.
   { path: '/api/users/123e4567-e89b-12d3-a456-426614174000?expand=roles' },
   { path: '/api/users/123e4567-e89b-12d3-a456-426614174000?limit=0&expand=x' },
@@ -141,6 +143,8 @@ const basicCases: Case[] = [
   },
   { path: '/openapi.json' },
   { path: '/docs/api' },
+  // A dynamic prerendered page: a slug outside its `entries()` renders on demand.
+  { path: '/titles/c', headers: html },
 ]
 /** examples/i18n: every locale, the redirects and 404s of locale routing, preferences. */
 const translated = dir.endsWith(join('examples', 'i18n'))
@@ -278,6 +282,22 @@ async function basicOnly(): Promise<void> {
   )
   console.log(`${file === tsAbout ? '✓' : '✗'} prerendered about.html`)
   if (file !== tsAbout) failed++
+  // A dynamic page's `entries()`: the binary wrote one file per entry, as the TS build does.
+  for (const slug of ['a', 'b']) {
+    const at = join(dist, 'client', 'titles', `${slug}.html`)
+    const written = existsSync(at) ? normalize(readFileSync(at, 'utf8')) : '(missing)'
+    const ts = normalize(
+      await (
+        await handler(
+          new Request(`http://localhost/titles/${slug}`, {
+            headers: { ...html, 'x-fyrqo-prerender': '1' },
+          }),
+        )
+      ).text(),
+    )
+    console.log(`${written === ts ? '✓' : '✗'} prerendered titles/${slug}.html`)
+    if (written !== ts) failed++
+  }
 
   // Realtime channel (src/channels/chat.ts) over SSE + POST: the same frames on both runtimes.
   type Send = (path: string, init?: RequestInit) => Promise<Response>

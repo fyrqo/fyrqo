@@ -14,16 +14,17 @@ fyrqo build --runtime rust
 ./dist/server/app --port 8080          # --mode api for API only
 ```
 
-Pages marked `prerender` are rendered by the binary at build time. The binary serves static files, compression, health checks, graceful shutdown and the rest of the [server options](/docs/config), like the TS server.
+Pages marked `prerender` are rendered by the binary at build time, the `entries()` of dynamic ones included (the build reads them the same way for both runtimes). The binary serves static files, compression, health checks, graceful shutdown and the rest of the [server options](/docs/config), like the TS server.
 
 ## Portable TS
 
 The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway:
 
-- `const`/`let`, `if`, `for…of`, `switch`, `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
+- `const`/`let`, `if`, `for…of`, `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
 - objects, arrays, destructuring, spread, template literals, optional chaining, `??`
 - array callbacks: `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `flatMap`
 - strings: `slice`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`
+- with their optional arguments: `parseInt(s, radix)`, `split(sep, limit)`, `includes`/`indexOf`/`startsWith` from a position, `endsWith` up to one, `concat(a, b, …)`. An argument the Rust build can't pass on (`JSON.stringify(v, null, 2)`, `n.toString(16)`, a callback's `thisArg`) is a compile error, never ignored
 - JSX, components, `For`, `Show`, `Suspense`, `Await`, `ErrorBoundary`, `defer`
 - `ctx.params`, `ctx.search`, `ctx.url`, `ctx.request.json()`, cookies, headers, `ctx.kv`, `ctx.db`, `fetch`, `href()`
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`

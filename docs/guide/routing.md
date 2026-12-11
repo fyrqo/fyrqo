@@ -30,7 +30,7 @@ src/routes/
 └─ feed.xml/+server.ts          →  /feed.xml
 ```
 
-When several routes match, static segments win over `[params]`, params over `[[optional]]` ones, and those over `[...rest]`. A missing optional segment is left out of `params` (`params.lang` is `undefined` at `/about`).
+When several routes match, static segments win over `[params]`, params over `[[optional]]` ones, and those over `[...rest]`. An optional or rest segment that matches nothing loses to the route without it: with both `catalog/+page.tsx` and `catalog/[...path]/+page.tsx`, `/catalog` is the index page and `/catalog/a/b` the catch-all. A missing optional segment is left out of `params` (`params.lang` is `undefined` at `/about`).
 
 To run code for every request (auth, headers, redirects), see [Middleware](/docs/middleware).
 
@@ -113,7 +113,7 @@ import { href } from 'fyrqo'
 <a href={href('/search', {}, { search: { q: 'signals', page: 2 }, hash: 'results' })}>Search</a>
 ```
 
-`href` takes a page or endpoint id and its params, checked by TypeScript: an unknown route, a missing param or an extra one is a type error. Params are URL-encoded, `search` is written like `URLSearchParams` (arrays repeat the key, `undefined` is left out), and `hash` is appended. Calls with literal arguments are inlined at build time, so a plain `href('/about')` costs nothing at runtime. A plain `<a href="/about">` still works.
+`href` takes a page or endpoint id and its params, checked by TypeScript: an unknown route, a missing param or an extra one is a type error. Params are URL-encoded: a `[param]` is one segment, so a `/` in its value becomes `%2F` (`href('/record/[id]', { id: 'a/b' })` is `/record/a%2Fb`, and `ctx.params.id` reads `a/b` back), while a `[...rest]` value keeps its slashes. `search` is written like `URLSearchParams` (arrays repeat the key, `undefined` is left out), and `hash` is appended. Calls with literal arguments are inlined at build time, so a plain `href('/about')` costs nothing at runtime. A plain `<a href="/about">` still works.
 
 ### Search params
 

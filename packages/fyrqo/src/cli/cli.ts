@@ -15,7 +15,7 @@ import { tauriIcons } from './icons.ts'
 import { migrateTypedRoutes } from './migrate.ts'
 import { generatePreviews } from './og.ts'
 import { migrateOnePackage } from './one-package.ts'
-import { finishStatic, prerenderPages } from './prerender.ts'
+import { prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
 import {
   buildRust,
@@ -211,7 +211,6 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
         }
       : undefined
     if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
-    finishStatic(result.clientDir, join(config.outDir, 'server'), prerendered, log)
     const icon = config.icon
     await adapter.build({
       ...(native

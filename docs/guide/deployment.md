@@ -46,6 +46,8 @@ export const entries = () => posts.map((p) => ({ slug: p.slug }))
 
 `/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
+Each URL needs a file of its own: when two inputs would write the same one (`/` and `/index` both write `index.html`, a `/404` route clashes with the generated `404.html`, a route with a file in `public/`), the build stops and lists every clash with both owners.
+
 The `_headers` file holds long-lived caching for the hashed build files, then the `security` and `headers` rules of
 your config: see [Headers & security](/docs/security). A `_headers` file of your own in `public/` is kept, after
 them.

@@ -38,6 +38,7 @@ import {
 } from './crates.ts'
 import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
+import { prerenderPages } from './prerender.ts'
 
 export interface RustBuild {
   /** The server binary in `dist/server`. */
@@ -177,7 +178,6 @@ export async function writeRustCrate(
     image: (file) => describeImage(file, readFileSync(file), config.images).source,
   })
   for (const i of app.clientOnlyIslands) log(`rust: island rendered in the browser only: ${i}`)
-  for (const s of app.prerenderSkipped) log(`prerender: skipped ${s}`)
   const dir = config.rust.genDir
   mkdirSync(join(dir, 'src'), { recursive: true })
   writeFileSync(
@@ -189,7 +189,7 @@ export async function writeRustCrate(
   return dir
 }
 
-/** Builds the crate, copies the binary to `dist/server`, prerenders static pages with it. */
+/** Builds the crate, copies the binary to `dist/server`, prerenders the `prerender` pages with it. */
 export async function buildRust(
   config: ResolvedConfig,
   log: (message: string) => void,
@@ -206,10 +206,17 @@ export async function buildRust(
   mkdirSync(dirname(out), { recursive: true })
   copyFileSync(built, out)
   chmodSync(out, 0o755)
-  const printed = await run([out, 'prerender'], { FYRQO_DIST: config.outDir }, 'Rust prerender')
-  const prerendered = JSON.parse(printed.trim().split('\n').pop() || '[]') as string[]
-  if (prerendered.length > 0)
-    log(`prerendered ${prerendered.length} page${prerendered.length === 1 ? '' : 's'} (Rust)`)
+  // The same pages as the TS build (`entries()` included), from the TS bundle's route list;
+  // adapter-static renders every page itself.
+  const prerendered =
+    config.adapter?.name === 'fyrqo/adapters/static'
+      ? []
+      : await prerenderPages(
+          join(config.outDir, 'server', 'entry.js'),
+          join(config.outDir, 'client'),
+          log,
+          { binary: out, outDir: config.outDir },
+        )
   return { binary: out, prerendered }
 }
 

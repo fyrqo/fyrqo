@@ -28,6 +28,11 @@ export const patterns = [
   '/[org]/[repo]',
   '/[org]/settings',
   '/shop/[[category]]/[item]',
+  '/catalog/[...path]',
+  '/catalog',
+  '/books/[[edition]]',
+  '/books',
+  '/record/[id]',
 ]
 
 export const paths = [
@@ -55,6 +60,12 @@ export const paths = [
   '/shop/shoes/red',
   '/shop/red',
   '/nope/nope/nope',
+  '/catalog',
+  '/catalog/',
+  '/catalog/a/b',
+  '/books',
+  '/books/2',
+  '/record/north%2Fsouth',
   '/blog/%E0%A4%A',
 ]
 
@@ -75,6 +86,8 @@ export function cases() {
   const builds = [
     ['/blog/[slug]', { slug: 'a b' }],
     ['/docs/[...path]', { path: 'a/b c' }],
+    ['/record/[id]', { id: 'north/south' }],
+    ['/[[lang]]/pricing', { lang: 'x/y' }],
     ['/[[lang]]/pricing', {}],
     ['/[[lang]]/pricing', { lang: 'fr' }],
     ['/', {}],
@@ -109,6 +122,7 @@ export function cases() {
     ['/blog/[slug]', { slug: 'a b' }, { search: { page: 2 }, hash: 'top' }],
     ['/about', {}, { hash: '#x' }],
     ['/docs/[...path]', { path: 'a/b' }, { search: { q: 'é' } }],
+    ['/record/[id]', { id: 'north/south' }, {}],
     ['/[[lang]]/pricing', {}, {}],
   ].map(([pattern, params, options]) => ({
     pattern,

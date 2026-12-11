@@ -1,0 +1,162 @@
+{
+  "$comment": "`pattern` vectors shared by the TS (packages/fyrqo/test/openapi/patterns.test.ts) and Rust (crates/fyrqo/tests/patterns.rs) validators. `portable`: the same verdict on both runtimes. `unsupported`: rejected at build time, because Rust's regex-lite can't compile them.",
+  "portable": [
+    {
+      "pattern": "^[A-Z]{3}-\\d{4}$",
+      "match": [
+        "ABC-1234"
+      ],
+      "reject": [
+        "abc-1234",
+        "ABC-123",
+        "xABC-1234"
+      ]
+    },
+    {
+      "pattern": "^(?:red|green|blue)$",
+      "match": [
+        "red",
+        "blue"
+      ],
+      "reject": [
+        "Red",
+        "redblue",
+        ""
+      ]
+    },
+    {
+      "pattern": "^(?<year>\\d{4})-(?<month>\\d{2})$",
+      "match": [
+        "2026-12"
+      ],
+      "reject": [
+        "2026-1"
+      ]
+    },
+    {
+      "pattern": "^[\\w.-]+@example\\.com$",
+      "match": [
+        "a.b-c_d@example.com"
+      ],
+      "reject": [
+        "a@example.org",
+        "a b@example.com"
+      ]
+    },
+    {
+      "pattern": "^\\u{1F600}+$",
+      "match": [
+        "😀😀"
+      ],
+      "reject": [
+        "😀a"
+      ]
+    },
+    {
+      "pattern": "^\\x41b*?$",
+      "match": [
+        "A",
+        "Abb"
+      ],
+      "reject": [
+        "a"
+      ]
+    },
+    {
+      "pattern": "\\bcat\\b",
+      "match": [
+        "a cat sat"
+      ],
+      "reject": [
+        "concat"
+      ]
+    },
+    {
+      "pattern": "^[^/\\\\]+$",
+      "match": [
+        "file.txt"
+      ],
+      "reject": [
+        "a/b",
+        "a\\b"
+      ]
+    },
+    {
+      "pattern": "^\\/api\\/v\\d+$",
+      "match": [
+        "/api/v2"
+      ],
+      "reject": [
+        "/api/v"
+      ]
+    },
+    {
+      "pattern": "^\\u0041\\.$",
+      "match": [
+        "A."
+      ],
+      "reject": [
+        "Ab",
+        "a."
+      ]
+    }
+  ],
+  "unsupported": [
+    {
+      "pattern": "^(?=.*\\d)[A-Z0-9]{6}$",
+      "uses": "a lookahead"
+    },
+    {
+      "pattern": "^(?!x)",
+      "uses": "a lookahead"
+    },
+    {
+      "pattern": "(?<=\\$)\\d+",
+      "uses": "a lookbehind"
+    },
+    {
+      "pattern": "(?<!-)\\d+",
+      "uses": "a lookbehind"
+    },
+    {
+      "pattern": "^(a)\\1$",
+      "uses": "a backreference"
+    },
+    {
+      "pattern": "^(?<q>['\"]).*\\k<q>$",
+      "uses": "a backreference"
+    },
+    {
+      "pattern": "^\\p{L}+$",
+      "uses": "a Unicode property escape"
+    },
+    {
+      "pattern": "^[^]$",
+      "uses": "an empty class"
+    },
+    {
+      "pattern": "^\\cJ$",
+      "uses": "a control escape"
+    },
+    {
+      "pattern": "^\\0$",
+      "uses": "a NUL escape"
+    },
+    {
+      "pattern": "^[\\b]$",
+      "uses": "a backspace escape"
+    },
+    {
+      "pattern": "^[a&&b]$",
+      "uses": "a class set operation"
+    },
+    {
+      "pattern": "^[+--]$",
+      "uses": "a class set operation"
+    },
+    {
+      "pattern": "^[[]$",
+      "uses": "a nested class"
+    }
+  ]
+}

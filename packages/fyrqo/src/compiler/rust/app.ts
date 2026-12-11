@@ -208,9 +208,8 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       skipped.push(`${r.pattern} has an \`action\` (form posts need the server)`)
     else if (m.options.revalidate !== undefined)
       skipped.push(`${r.pattern} has \`revalidate\` (regenerated at runtime)`)
-    else if (r.pattern.includes('['))
-      skipped.push(`${r.pattern} is dynamic (\`entries()\` is not supported by the Rust build yet)`)
-    else prerender.push(r.pattern)
+    // A dynamic page's `entries()` run at build time: `fyrqo build` renders them with the binary.
+    else if (!r.pattern.includes('[')) prerender.push(r.pattern)
   }
   const hooks = modules.get(hooksFile)
   const handle = hooks ? exportFn(hooks, 'handle') : undefined
@@ -252,7 +251,8 @@ ${loading.join(',\n')}
   ]
 }
 
-/// Pages rendered to static files at build time (\`export const prerender = true\`).
+/// The static pages \`app prerender\` writes (\`export const prerender = true\`). \`fyrqo build\`
+/// renders these and the \`entries()\` of dynamic ones with \`app render\` instead.
 pub const PRERENDER: &[&str] = &[${prerender.map(rustStr).join(', ')}];
 
 /// The app: add the client manifest and options, then \`.build()\`.

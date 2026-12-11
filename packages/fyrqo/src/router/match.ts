@@ -5,6 +5,8 @@ interface Compiled {
   regex: RegExp
   keys: string[]
   score: number[]
+  /** For each key, its segment's index in `score`. */
+  slots: number[]
   optional: Set<string>
 }
 
@@ -16,15 +18,18 @@ export function compilePattern(pattern: string): {
   regex: RegExp
   keys: string[]
   score: number[]
+  slots: number[]
 } {
   const keys: string[] = []
   const score: number[] = []
+  const slots: number[] = []
   const segments = pattern.split('/').filter(Boolean)
   let source = '^'
   for (const seg of segments) {
     const rest = /^\[\.\.\.(\w+)\]$/.exec(seg)
     const optional = /^\[\[(\w+)\]\]$/.exec(seg)
     const param = /^\[(\w+)\]$/.exec(seg)
+    if (rest || optional || param) slots.push(score.length)
     if (rest) {
       keys.push(rest[1] as string)
       source += '(?:/(.*))?'
@@ -43,7 +48,7 @@ export function compilePattern(pattern: string): {
     }
   }
   source += '/?$'
-  return { regex: new RegExp(source === '^/?$' ? '^/?$' : source), keys, score }
+  return { regex: new RegExp(source === '^/?$' ? '^/?$' : source), keys, score, slots }
 }
 
 function compare(a: number[], b: number[]): number {
@@ -71,34 +76,48 @@ export function createMatcher(routes: readonly RouteDef[]): (pathname: string) =
       optional: new Set([...route.pattern.matchAll(/\[\[(\w+)\]\]/g)].map((m) => m[1] as string)),
     }))
     .sort((a, b) => compare(a.score, b.score))
+  const result = (c: Compiled, m: RegExpExecArray): Match => {
+    const params: Params = {}
+    c.keys.forEach((key, i) => {
+      const value = m[i + 1]
+      // A missing optional segment is left out; a missing rest param is ''.
+      if (value !== undefined || !c.optional.has(key)) params[key] = decodeURIComponent(value ?? '')
+    })
+    return { route: c.route, params }
+  }
   return (pathname) => {
-    for (const c of compiled) {
+    for (const [at, c] of compiled.entries()) {
       const m = c.regex.exec(pathname)
       if (!m) continue
-      const params: Params = {}
-      c.keys.forEach((key, i) => {
-        const value = m[i + 1]
-        // A missing optional segment is left out; a missing rest param is ''.
-        if (value !== undefined || !c.optional.has(key))
-          params[key] = decodeURIComponent(value ?? '')
-      })
-      return { route: c.route, params }
+      // An optional or rest segment that matched nothing: the route without it (`/catalog` for
+      // `/catalog/[...path]`) is an exact match for this URL, and wins when it exists.
+      const empty = new Set(c.slots.filter((_, i) => !m[i + 1]))
+      if (empty.size) {
+        const exact = c.score.filter((_, i) => !empty.has(i))
+        for (const d of compiled.slice(at + 1)) {
+          if (compare(d.score, exact) !== 0) continue
+          const n = d.regex.exec(pathname)
+          if (n && d.slots.every((_, i) => n[i + 1])) return result(d, n)
+        }
+      }
+      return result(c, m)
     }
     return null
   }
 }
 
-/** Fills a pattern with params: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a`. */
+/** Fills a pattern with params: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a`; `/docs/[...path]` + `{ path: 'a/b' }` → `/docs/a/b`. */
 export function buildPath(pattern: string, params: Params): string {
   const path = pattern
     .replace(/\/\[\[(\w+)\]\]/g, (_m, key: string) => {
       const value = params[key]
       return value ? `/${encodeURIComponent(value)}` : ''
     })
-    .replace(/\[(?:\.\.\.)?(\w+)\]/g, (_m, key: string) => {
+    .replace(/\[(\.\.\.)?(\w+)\]/g, (_m, rest: string | undefined, key: string) => {
       const value = params[key]
       if (value === undefined) throw new Error(`Missing param "${key}" for ${pattern}`)
-      return value.split('/').map(encodeURIComponent).join('/')
+      // `[id]` is one segment, so its slashes are data (`%2F`); `[...rest]` keeps its separators.
+      return rest ? value.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(value)
     })
   // A loop, not `/\/+$/`: that rescans a run of `/` from each one, and a `[...rest]` value can hold a long run.
   let end = path.length
