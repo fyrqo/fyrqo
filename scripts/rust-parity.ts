@@ -306,17 +306,18 @@ async function basicOnly(): Promise<void> {
         for (let t = 0; t < 200 && frames.length < n; t++) await Bun.sleep(10)
       }
       await until(1)
-      const id = (frames[0] as { id: string }).id
-      return { id, frames, until, close: () => reader.cancel() }
+      const { id, token } = frames[0] as { id: string; token: string }
+      return { id, token, frames, until, close: () => reader.cancel() }
     }
     const a = await open()
     await a.until(2)
     const b = await open()
     await b.until(2)
     await a.until(3)
-    const post = (who: { id: string }, frame: unknown) =>
+    const post = (who: { id: string; token: string }, frame: unknown) =>
       send(`/_fyrqo/ch/chat?sid=${who.id}`, {
         method: 'POST',
+        headers: { 'x-fyrqo-channel-token': who.token },
         body: typeof frame === 'string' ? frame : JSON.stringify(frame),
       })
     const statuses = [
@@ -328,7 +329,10 @@ async function basicOnly(): Promise<void> {
       (await post(a, 'garbage')).status,
       (await post(a, { t: 'ping' })).status,
       (await post(a, { t: 'emit', e: 'signal', d: { to: b.id, data: { sdp: 'x' } } })).status,
-      (await post({ id: 'missing' }, { t: 'ping' })).status,
+      (await post({ id: 'missing', token: a.token }, { t: 'ping' })).status,
+      // The public id alone, or b's token for a's session, is no way in.
+      (await post({ id: a.id, token: '' }, { t: 'ping' })).status,
+      (await post({ id: a.id, token: b.token }, { t: 'ping' })).status,
     ]
     await a.until(11)
     await b.until(5)
@@ -340,9 +344,16 @@ async function basicOnly(): Promise<void> {
     await Bun.sleep(50)
     await a.until(12)
     await a.close()
+    const ok = /^[\da-f]{64}$/.test(a.token) && /^[\da-f]{64}$/.test(b.token) && a.token !== b.token
     const ids = (v: unknown): unknown =>
-      JSON.parse(JSON.stringify(v).replaceAll(a.id, '<A>').replaceAll(b.id, '<B>'))
-    return [statuses, ids(a.frames), ids(b.frames), refused.status, refusedBody]
+      JSON.parse(
+        JSON.stringify(v)
+          .replaceAll(a.id, '<A>')
+          .replaceAll(b.id, '<B>')
+          .replaceAll(a.token, '<TA>')
+          .replaceAll(b.token, '<TB>'),
+      )
+    return [ok, statuses, ids(a.frames), ids(b.frames), refused.status, refusedBody]
   }
   console.error = () => {}
   const tsFrames = await channelScript((p, init) =>

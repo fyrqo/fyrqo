@@ -11,7 +11,7 @@ use futures_util::StreamExt;
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A channel handler: `(conn, data) -> value` (the value is the reply for RPCs).
@@ -92,6 +92,8 @@ pub struct Session {
     sink: Mutex<Sink>,
     closed: AtomicBool,
     order: futures_util::lock::Mutex<()>,
+    /// SSE sessions: the secret their POSTs must carry, sent only to this client in `hello`.
+    token: Option<String>,
 }
 
 /// What a channel handler receives (`conn` in TS).
@@ -346,7 +348,7 @@ impl Session {
         data: Value,
         rooms: &[String],
     ) -> Arc<Session> {
-        let s = Session::create(channel, hub, id.to_string(), locals, url);
+        let s = Session::create(channel, hub, id.to_string(), locals, url, None);
         if let Ok(mut d) = s.data.lock() {
             *d = data;
         }
@@ -359,7 +361,14 @@ impl Session {
         s
     }
 
-    fn create(channel: &Arc<Channel>, hub: &Arc<Hub>, id: String, locals: Value, url: crate::Url) -> Arc<Session> {
+    fn create(
+        channel: &Arc<Channel>,
+        hub: &Arc<Hub>,
+        id: String,
+        locals: Value,
+        url: crate::Url,
+        token: Option<String>,
+    ) -> Arc<Session> {
         Arc::new(Session {
             id,
             channel: channel.clone(),
@@ -371,6 +380,7 @@ impl Session {
             sink: Mutex::new(Sink::Buffer(Vec::new())),
             closed: AtomicBool::new(false),
             order: futures_util::lock::Mutex::new(()),
+            token,
         })
     }
 
@@ -495,21 +505,16 @@ impl Session {
     }
 }
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-/// A connection id that is hard to guess (it authorizes the SSE POSTs): SipHash with the
-/// process's random keys over a counter and the time.
-fn new_id(now_ms: f64) -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let part = |salt: u64| {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u64(n);
-        h.write_u64(now_ms.to_bits());
-        h.write_u64(salt);
-        h.finish()
-    };
-    format!("{:016x}{:016x}", part(1), part(2))
+/// A version 4 UUID (as `crypto.randomUUID()` on the TS runtime), or `None` without a CSPRNG.
+fn uuid_v4() -> Option<String> {
+    let mut b = [0u8; 16];
+    if !crate::random::fill(&mut b) {
+        return None;
+    }
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    Some(format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
 }
 
 /// Opens a session without HTTP (an in-process transport, e.g. Tauri IPC): runs `join`, then
@@ -558,8 +563,29 @@ pub async fn open_in(
     url: crate::Url,
     now_ms: f64,
 ) -> std::result::Result<Arc<Session>, Response> {
-    let id = new_id(now_ms);
-    let s = Session::create(channel, hub, id.clone(), locals, url);
+    open_with(channel, hub, locals, url, now_ms, false).await
+}
+
+/// [`open_in`]; `sse`: the session gets a token for its POSTs, sent in its `hello` frame. Ids and
+/// tokens come from a CSPRNG (without one, the connection is refused).
+async fn open_with(
+    channel: &Arc<Channel>,
+    hub: &Arc<Hub>,
+    locals: Value,
+    url: crate::Url,
+    _now_ms: f64,
+    sse: bool,
+) -> std::result::Result<Arc<Session>, Response> {
+    let token = if sse {
+        crate::random::hex(usize::try_from(crate::defaults::CHANNEL_TOKEN_BYTES).unwrap_or(32))
+    } else {
+        None
+    };
+    let (Some(id), true) = (uuid_v4(), token.is_some() || !sse) else {
+        eprintln!("[fyrqo] channel {}: no secure random source", channel.name);
+        return Err(problem_response(500, "No secure random source"));
+    };
+    let s = Session::create(channel, hub, id.clone(), locals, url, token);
     if let Ok(mut all) = hub.sessions.lock() {
         all.insert(id.clone(), s.clone());
     }
@@ -568,7 +594,11 @@ pub async fn open_in(
     if let Some(room) = s.url.query("room").filter(|r| !r.is_empty() && !r.starts_with("conn:")) {
         hub.join(&s, &room);
     }
-    s.send(Value::object([("t", Value::str("hello")), ("id", Value::str(id.as_str()))]).to_json().unwrap_or_default());
+    let mut hello = vec![("t", Value::str("hello")), ("id", Value::str(id.as_str()))];
+    if let Some(token) = &s.token {
+        hello.push(("token", Value::str(token.as_str())));
+    }
+    s.send(Value::object(hello).to_json().unwrap_or_default());
     if let Some(join) = channel.handlers.get("join").cloned()
         && let Err(e) = join(Conn(s.clone()), Value::Undefined).await
     {
@@ -640,10 +670,19 @@ pub async fn serve_in(
     let max = max_message_bytes(options);
     let heartbeat = options.and_then(|o| o.heartbeat).unwrap_or(crate::defaults::REALTIME_HEARTBEAT);
     let method = ctx.method.clone();
+    // A frame for an SSE session, from the client that opened it: the session's id is no secret
+    // (handlers may share `conn.id`), its token is (only that client got it, in `hello`).
     if method == http::Method::POST {
+        if !transports.iter().any(|t| t == "sse") {
+            return problem_response(400, "SSE is not offered");
+        }
         let sid = ctx.url.query("sid").unwrap_or_default();
-        let s = hub.session(&sid);
-        let Some(s) = s else { return problem_response(404, "Unknown session") };
+        let sent = ctx.header(crate::defaults::CHANNEL_TOKEN_HEADER).unwrap_or_default();
+        let Some(s) =
+            hub.session(&sid).filter(|s| s.token.as_deref().is_some_and(|t| crate::random::same_secret(sent, t)))
+        else {
+            return problem_response(404, "Unknown session");
+        };
         let text = ctx.text().await.unwrap_or_default();
         for line in text.split('\n').filter(|l| !l.trim().is_empty()) {
             s.receive(line, max).await;
@@ -689,7 +728,7 @@ pub async fn serve_in(
     if !transports.iter().any(|t| t == "sse") {
         return problem_response(400, "SSE is not offered");
     }
-    let s = match open_in(channel, hub, locals, ctx.url.clone(), now).await {
+    let s = match open_with(channel, hub, locals, ctx.url.clone(), now, true).await {
         Ok(s) => s,
         Err(r) => return r,
     };

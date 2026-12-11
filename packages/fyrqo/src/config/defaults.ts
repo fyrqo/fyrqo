@@ -254,6 +254,13 @@ export const REALTIME_HEARTBEAT = 25_000
 /** Largest accepted channel message, in bytes. */
 export const REALTIME_MAX_MESSAGE_BYTES = 65_536
 export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
+/**
+ * The header an SSE client's POSTs carry its session's token in (from its `hello` frame): only the
+ * client that opened the stream can send frames into it.
+ */
+export const CHANNEL_TOKEN_HEADER = 'x-fyrqo-channel-token'
+/** Random bytes in an SSE session's POST token (hex on the wire). */
+export const CHANNEL_TOKEN_BYTES = 32
 
 // App icons (`icon` in the config): every size is made from one source image
 /** Where the generated icons are served (`favicon.ico` stays at the root, where browsers look for it). */

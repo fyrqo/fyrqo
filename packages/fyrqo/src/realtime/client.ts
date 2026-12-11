@@ -5,7 +5,13 @@
  * frontends and Tauri apps (pass `baseUrl`).
  */
 import type { ClientEvents, RpcCalls, ServerEvents } from './channel.ts'
-import { CHANNEL_PREFIX, type ClientFrame, type Problem, type ServerFrame } from './protocol.ts'
+import {
+  CHANNEL_PREFIX,
+  CHANNEL_TOKEN_HEADER,
+  type ClientFrame,
+  type Problem,
+  type ServerFrame,
+} from './protocol.ts'
 
 export type Transport = 'websocket' | 'sse' | 'ipc'
 
@@ -217,9 +223,12 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     const abort = new AbortController()
     transport = 'sse'
     let sid: string | null = null
+    // The session's secret from `hello`: the server takes POSTs only with it.
+    let token = ''
     const post = (text: string): void => {
       void fetch(`${path}${room ? '&' : '?'}sid=${encodeURIComponent(sid ?? '')}`, {
         method: 'POST',
+        headers: { [CHANNEL_TOKEN_HEADER]: token },
         body: text,
       }).catch(() => {})
     }
@@ -247,7 +256,8 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
               .map((l) => l.slice(5).replace(/^ /, ''))
               .join('\n')
             if (!data) continue
-            if (data.startsWith('{"t":"hello"')) sid = (JSON.parse(data) as { id: string }).id
+            if (data.startsWith('{"t":"hello"'))
+              ({ id: sid, token = '' } = JSON.parse(data) as { id: string; token?: string })
             onFrame(data)
           }
         }

@@ -10,6 +10,7 @@ import {
   resetChannels,
   serveChannel,
 } from '../../src/realtime/index.ts'
+import { CHANNEL_TOKEN_HEADER } from '../../src/realtime/protocol.ts'
 
 const contract = channel({
   client: { send: s.object({ text: s.string().min(1) }) },
@@ -80,16 +81,66 @@ function sseReader(res: Response): (count: number) => Promise<Record<string, unk
   }
 }
 
+test('SSE POSTs need the session token: the public conn.id alone runs nothing', async () => {
+  let ran = 0
+  const victim: ChannelModule = { act: () => void ran++ }
+  const serve = (request: Request, transports: readonly string[] = ['websocket', 'sse']) =>
+    serveChannel({
+      name: 'bank',
+      mod: victim,
+      request,
+      url: new URL(request.url),
+      locals: { user: 'alice' },
+      defaults: { ...defaults, transports },
+    })
+  const res = await serve(new Request('http://x/_fyrqo/ch/bank'))
+  const [hello] = await sseReader(res)(1)
+  const { id, token } = hello as { id: string; token: string }
+  expect(token).not.toBe(id)
+  const post = (headers: Record<string, string>, transports?: readonly string[]) =>
+    serve(
+      new Request(`http://x/_fyrqo/ch/bank?sid=${id}`, {
+        method: 'POST',
+        headers,
+        body: '{"t":"emit","e":"act","d":null}',
+      }),
+      transports,
+    )
+  expect((await post({})).status).toBe(404)
+  expect((await post({ [CHANNEL_TOKEN_HEADER]: id })).status).toBe(404)
+  expect(
+    (
+      await post({
+        [CHANNEL_TOKEN_HEADER]: `${token.slice(0, -1)}${token.endsWith('0') ? '1' : '0'}`,
+      })
+    ).status,
+  ).toBe(404)
+  // Without SSE among the transports, no POST is taken at all.
+  expect((await post({ [CHANNEL_TOKEN_HEADER]: token }, ['websocket'])).status).toBe(400)
+  await Bun.sleep(10)
+  expect(ran).toBe(0)
+  expect((await post({ [CHANNEL_TOKEN_HEADER]: token })).status).toBe(204)
+  await Bun.sleep(10)
+  expect(ran).toBe(1)
+})
+
 test('SSE + POST: hello, presence, events, RPC, validation errors', async () => {
   const res = await handler(new Request('http://x/_fyrqo/ch/chat'))
   expect(res.headers.get('content-type')).toBe('text/event-stream')
   const sseFrames = sseReader(res)
   const [hello, presence] = await sseFrames(2)
-  const id = (hello as { id: string }).id
-  expect(hello).toEqual({ t: 'hello', id })
+  const { id, token } = hello as { id: string; token: string }
+  expect(hello).toEqual({ t: 'hello', id, token })
+  expect(token).toMatch(/^[\da-f]{64}$/)
   expect(presence).toEqual({ t: 'emit', e: 'presence', d: [{ id }] })
   const post = (body: string) =>
-    handler(new Request(`http://x/_fyrqo/ch/chat?sid=${id}`, { method: 'POST', body }))
+    handler(
+      new Request(`http://x/_fyrqo/ch/chat?sid=${id}`, {
+        method: 'POST',
+        headers: { [CHANNEL_TOKEN_HEADER]: token },
+        body,
+      }),
+    )
   expect((await post('{"t":"emit","e":"send","d":{"text":"hi"}}')).status).toBe(204)
   await post('{"t":"rpc","id":7,"m":"echo","d":{"n":21}}')
   await post('{"t":"rpc","id":8,"m":"echo","d":{"n":"x"}}')

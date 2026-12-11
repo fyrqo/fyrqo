@@ -17,6 +17,8 @@ pub const CACHE_IMMUTABLE: &str = "public, max-age=31536000, immutable";
 pub const CACHE_PAGE: &str = "no-cache";
 pub const CACHE_REVALIDATE: &str = "public, max-age=0, must-revalidate";
 pub const CHANNEL_PREFIX: &str = "/_fyrqo/ch/";
+pub const CHANNEL_TOKEN_BYTES: u64 = 32;
+pub const CHANNEL_TOKEN_HEADER: &str = "x-fyrqo-channel-token";
 pub const CLOUDFLARE_ASSETS_BINDING: &str = "ASSETS";
 pub const CLOUDFLARE_CHANNELS_BINDING: &str = "FYRQO_CHANNELS";
 pub const CLOUDFLARE_CHANNELS_CLASS: &str = "FyrqoChannels";
