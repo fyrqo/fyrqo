@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import vectors from '../../spec/fixtures/i18n.json'
 import { evalPlural, pluralRule } from '../../src/cli/i18n/plural.ts'
-import { mergeCatalog, parsePo, pruneCatalog, similarity, writePo } from '../../src/cli/i18n/po.ts'
+import {
+  mergeCatalog,
+  type PoFile,
+  parsePo,
+  pruneCatalog,
+  similarity,
+  writePo,
+} from '../../src/cli/i18n/po.ts'
 
 const PO = `msgid ""
 msgstr ""
@@ -129,6 +136,35 @@ describe('merging the code into a catalog', () => {
     // The exact old entry is kept, obsolete (a revert brings it back).
     expect(renamed.entries[1]).toMatchObject({ msgid: 'Start your free trial', obsolete: true })
     expect(similarity('kitten', 'sitting')).toBeCloseTo(1 - 3 / 7)
+  })
+
+  test('`i18n.fuzzyMatch` sets how alike two texts must be to carry a translation over', () => {
+    const old = (): PoFile => ({
+      header: [],
+      entries: [
+        {
+          msgid: 'Start your free trial',
+          msgstr: ['Empieza tu prueba gratis'],
+          references: [],
+          notes: [],
+          comments: [],
+          flags: [],
+        },
+      ],
+    })
+    const now = [msg('Start your free trial now', 'src/a.tsx:1')]
+    // The two texts are 84% alike: kept at the default (0.6), not when the app asks for 0.9 or for exact (1).
+    expect(similarity('Start your free trial', 'Start your free trial now')).toBeCloseTo(0.84)
+    expect(mergeCatalog(old(), now, 2).entries[0]?.msgstr).toEqual(['Empieza tu prueba gratis'])
+    expect(mergeCatalog(old(), now, 2, 0.9).entries[0]).toMatchObject({ msgstr: [''], flags: [] })
+    expect(mergeCatalog(old(), now, 2, 1).entries[0]).toMatchObject({ msgstr: [''], flags: [] })
+    // A looser match carries more over.
+    expect(mergeCatalog(old(), [msg('Start now', 'src/a.tsx:1')], 2).entries[0]?.msgstr).toEqual([
+      '',
+    ])
+    expect(
+      mergeCatalog(old(), [msg('Start now', 'src/a.tsx:1')], 2, 0.2).entries[0]?.flags,
+    ).toEqual(['fuzzy'])
   })
 
   test('removed text is obsolete until pruned; untranslated removed text goes', () => {

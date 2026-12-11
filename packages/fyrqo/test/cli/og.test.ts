@@ -52,6 +52,8 @@ describe('og', () => {
   test('image paths follow the page path', () => {
     expect(imageFile('/')).toBe('og/index.png')
     expect(imageFile('/docs/routing/')).toBe('og/docs/routing.png')
+    // `og.dir` names the folder.
+    expect(imageFile('/docs/routing', '/social/cards/')).toBe('social/cards/docs/routing.png')
   })
 
   test('a page keeps the tags it already has', () => {

@@ -55,12 +55,23 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `backend.mode` | `"app" \| "api" (or per stage)` | `"app"` | `app`: pages, frontend and API. `api`: API only. `--mode` or `FYRQO_MODE` override it at deploy time. |
 | `backend.crate` | `string` | `"server"` | Rust runtime: the app's server crate directory. |
 | `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. |
+| `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
+| `backend.cors.credentials` | `boolean` | `false` | Allow cookies and auth headers. |
+| `backend.cors.methods` | `string[]` | `["GET","HEAD","POST","PUT","PATCH","DELETE"]` | Allowed methods. |
+| `backend.cors.headers` | `string[]` | — | Allowed request headers. Default: whatever the preflight asks for. |
+| `backend.cors.exposeHeaders` | `string[]` | — | Response headers scripts may read. |
+| `backend.cors.maxAge` | `number` | `600` | Seconds browsers may cache a preflight. |
 | `app` | `object` | — | Document and request handling options. |
 | `app.lang` | `string` | `"en"` | `<html lang>`. |
 | `app.prerender` | `"conservative" \| "moderate" \| "eager" \| false` | `"moderate"` | Speculation Rules eagerness, or `false`. |
 | `app.viewTransitions` | `boolean` | `true` | Cross-document View Transitions. |
 | `app.head` | `string` | — | Extra HTML appended to every `<head>`. |
 | `app.navigation` | `"document" \| "client" \| object` | `"document"` | `document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state. |
+| `app.navigation.mode` | `"client"` | — | The object form is client navigation: its other keys tune it. |
+| `app.navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
+| `app.navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
+| `app.navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
 | `app.trustedOrigins` | `string[]` | — | Other origins allowed to submit forms here. |
 | `app.cache` | `any` | — | Where ISR pages are cached (`CacheStore`). Default: in memory. |
@@ -86,6 +97,15 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.static.dotfiles` | `boolean` | `false` | Serve dotfiles. |
 | `server.static.types` | `object of string` | — | Media types by extension. |
 | `server.compression` | `false \| object` | — | Compression of text responses. |
+| `server.compression.enabled` | `boolean` | `true` | Compress. |
+| `server.compression.encodings` | `"br" \| "gzip"[]` | `["br","gzip"]` | Preference order. |
+| `server.compression.minBytes` | `number` | `512` | Smaller bodies are sent as is. |
+| `server.compression.types` | `any` | `"^(text/\|application/(javascript\|json\|xml\|rss\\+xml\|atom\\+xml\|manifest\\+json\|problem\\+json\|ld\\+json\|wasm)\|image/svg\\+xml)"` | Media types to compress: a RegExp or its source string. |
+| `server.compression.brotliQuality.dynamic` | `number` | `5` | Brotli quality (0 to 11) for a response compressed as it is sent. |
+| `server.compression.brotliQuality.static` | `number` | `11` | Brotli quality for a hashed asset: compressed once, then kept. |
+| `server.compression.gzipLevel.dynamic` | `number` | `6` | Gzip level (1 to 9) for a response compressed as it is sent. |
+| `server.compression.gzipLevel.static` | `number` | `9` | Gzip level for a hashed asset: compressed once, then kept. |
+| `server.compression.cacheEntries` | `number` | `1000` | Hashed assets kept compressed in memory. |
 | `server.limits` | `object` | — | Request limits. |
 | `server.limits.bodyBytes` | `number` | `10485760` | Largest request body (413 above). |
 | `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. |
@@ -93,15 +113,50 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.limits.keepAliveTimeout` | `number` | `5` | Seconds an idle connection stays open. |
 | `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
 | `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. |
+| `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
 | `server.health` | `boolean (or per stage) \| object` | `false` | Health endpoint. Off by default. |
+| `server.health.path` | `string` | `"/_fyrqo/health"` | Path. |
 | `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. |
+| `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
 | `server.shutdown` | `object` | — | Graceful shutdown. |
 | `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
 | `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |
+| `icon.src` | `string` | — | The source image: an SVG, or a PNG of at least 512×512. |
+| `icon.background` | `string` | `"#ffffff"` | Hex color behind the icon where it must be opaque (Apple touch, maskable and iOS icons). |
+| `icon.maskablePadding` | `number` | `0.1` | Space around a maskable icon, per side, as a share of its size (keeps it in the safe zone). |
+| `icon.appleTouchPadding` | `number` | `0` | Space around the Apple touch icon, per side, as a share of its size. |
+| `icon.prefix` | `string` | `"/icons/"` | URL folder the icons are served from (`favicon.ico` stays at the root, where browsers look for it). |
 | `og` | `boolean \| object` | — | Link preview images: a PNG card for every prerendered page from its title and description, and its `og:` and `twitter:` tags. `true` for the built-in card. |
+| `og.template` | `string` | `"src/og.tsx"` | The card component (a default export taking `{ title, description, path, site, lang, width, height }`). |
+| `og.site` | `string` | — | Origin the image URLs are made absolute with (`https://acme.dev`). Default: each page's canonical link. |
+| `og.name` | `string` | — | Site name on the built-in card; also cut from the end of page titles. Default: what follows the last `\|`, `–` or `—` of the title. |
+| `og.logo` | `string` | — | Logo on the built-in card: an SVG or PNG file. |
+| `og.background` | `string` | — | Background colour of the built-in card. |
+| `og.foreground` | `string` | — | Text colour of the built-in card. |
+| `og.accent` | `string` | — | Accent colour of the built-in card. |
+| `og.fonts` | `object[]` | — | Fonts the card uses. Default: Inter 400 and 700. |
+| `og.width` | `number` | `1200` | Image width. |
+| `og.height` | `number` | `630` | Image height. |
+| `og.dir` | `string` | `"og"` | Folder of the images in the output: the image of `/docs/routing` is served at `/og/docs/routing.png`. |
 | `pwa` | `boolean \| object` | — | Installable and offline: a web app manifest (with the `icon` set) and a service worker. `true` for the defaults. |
+| `pwa.name` | `string` | — | App name. Default: `name` in package.json. |
+| `pwa.shortName` | `string` | — | Name under the icon on a home screen. Default: `name`. |
+| `pwa.description` | `string` | — | What the app does. |
+| `pwa.themeColor` | `string` | — | Hex color of the browser UI around the app (also `<meta name="theme-color">`). |
+| `pwa.backgroundColor` | `string` | — | Hex color of the splash screen. |
+| `pwa.display` | `"fullscreen" \| "standalone" \| "minimal-ui" \| "browser"` | `"standalone"` | How the installed app opens. |
+| `pwa.startUrl` | `string` | `"/"` | The page the installed app opens. |
+| `pwa.scope` | `string` | `"/"` | The URLs that belong to the app. |
+| `pwa.id` | `string` | — | The app's identity across manifest changes. Default: the start URL. |
+| `pwa.manifest` | `object of any` | — | More manifest members as written in the manifest (`orientation`, `categories`, `shortcuts`, `screenshots`…). |
+| `pwa.offline` | `boolean \| object` | `true` | A service worker: build files cached for good, pages from the network with the last copy offline. Not registered in dev. |
+| `pwa.offline.fallback` | `string` | — | Page shown offline for a page never visited, e.g. `/offline`. |
+| `pwa.offline.precache` | `string[]` | — | Pages fetched at install, to open offline before a visit. Default: the start URL. |
+| `pwa.offline.cachePrefix` | `string` | `"fyrqo-"` | Name prefix of the service worker's caches. A new build deletes older caches with it, so two apps on one origin need a prefix each. |
+| `pwa.manifestPath` | `string` | `"/manifest.webmanifest"` | Where the manifest is served. |
+| `pwa.serviceWorker` | `string` | `"/sw.js"` | Where the service worker is served. |
 | `images` | `object` | — | `fyrqo/image`: how imported images are encoded, and how `<Image>` renders. |
 | `images.widths` | `number[]` | `[640,960,1280,1920,2560]` | Widths (px) images are encoded at; never above the source width. |
 | `images.densities` | `number[]` | `[1,2]` | Pixel densities offered for an image with a display `width` and no `sizes`. |
@@ -120,12 +175,16 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `images.remote` | `string[]` | — | Remote URL patterns a runtime loader may fetch (Vercel `remotePatterns`, Netlify `remote_images`). |
 | `images.public` | `string[]` | — | Globs under `public/` encoded at build, for `<Image src="/photos/a.jpg">`. |
 | `images.jobs` | `number` | — | Encoder workers (each holds its codecs in memory). Default: half the CPU cores. |
-| `images.cache` | `object` | — | The encoded-image cache, `.fyrqo/cache/images`. |
+| `images.maxPixels` | `number` | `40000000` | Largest source image accepted, in pixels (width × height). A larger one fails the build: it guards against decompression bombs and running out of memory. |
+| `images.cache` | `object` | — | The encoded-image cache, `cache/images` in `workDir`. |
 | `images.cache.maxAgeDays` | `number` | `30` | Cached files no build used for this many days are deleted. |
 | `security` | `object` | — | Security headers. Each key is a header; `false` leaves it out. |
 | `security.csp` | `boolean \| object of string[] \| false (or per stage)` | — | `Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': ["'self'", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks. |
 | `security.cspReportOnly` | `boolean` | `false` | Send `Content-Security-Policy-Report-Only` instead, to try a policy first. |
 | `security.hsts` | `boolean \| object` | `false` | `Strict-Transport-Security`. Off by default: browsers remember it, so turn it on once HTTPS is there to stay. |
+| `security.hsts.maxAge` | `number` | `63072000` | Seconds. |
+| `security.hsts.includeSubDomains` | `boolean` | `true` | Subdomains too. |
+| `security.hsts.preload` | `boolean` | `false` | Ask to be on the browsers' preload list. |
 | `security.frameOptions` | `boolean \| "DENY" \| "SAMEORIGIN"` | `false` | `X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`. |
 | `security.crossOriginOpenerPolicy` | `boolean \| "same-origin" \| "same-origin-allow-popups" \| "unsafe-none"` | `false` | `Cross-Origin-Opener-Policy`. `true` is `same-origin`. |
 | `security.permissionsPolicy` | `boolean \| object of string[]` | `false` | `Permissions-Policy`: features with the origins allowed (`{ camera: [] }`). `true` turns off camera, microphone, geolocation, payment, USB and topics. |
@@ -194,6 +253,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.queryParam` | `string` | `"lang"` | `query` routing: the parameter naming the locale. |
 | `i18n.detect` | `"url" \| "cookie" \| "header"[]` | `["url","cookie","header"]` | How a request whose URL names no locale is matched, in order. A URL that names one always wins. |
 | `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice (set only when they pick one), or `false` for none. |
+| `i18n.cookie.name` | `string` | `"fyrqo-locale"` | Cookie name. |
+| `i18n.cookie.maxAge` | `number` | `31536000` | Seconds the choice is kept. |
 | `i18n.authored` | `string[]` | — | Locales written by people, never machine-translated. |
 | `i18n.from` | `object of string` | — | The language each locale is translated from (`{ "pt-BR": "pt" }`). Default: `source`. |
 | `i18n.sourceByPath` | `object of string` | — | Glob → source language, for code written in another language (`{ "src/routes/(de)/**": "de" }`). |
@@ -201,6 +262,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.fallback` | `object of string` | — | Locale → the locale it falls back to (`{ "pt-BR": "pt" }`); region → language is implicit; then the source. |
 | `i18n.missing` | `"source" \| "fallback" \| "key" \| "error"` | `"source"` | What an untranslated message shows: the source, the fallback chain, `[msgid]` (dev only), or a build error. |
 | `i18n.fuzzy` | `"source" \| "show"` | `"source"` | Whether `fuzzy` translations (made for an older source text) are shown. |
+| `i18n.fuzzyMatch` | `number` | `0.6` | How alike an old and a new source text must be (0 to 1) for `fyrqo i18n extract` to keep the old translation, marked `fuzzy`. `1` never carries one over. |
 | `i18n.dir` | `string` | `"src/locales"` | Where catalogs live. |
 | `i18n.format` | `"po" \| "json"` | `"po"` | Catalog file format. |
 | `i18n.attributes` | `string[]` | — | Attributes to extract besides the built-in list. |
@@ -211,6 +273,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `preferences` | `object` | — | Reader preferences declared with `preference()` from `fyrqo/store`: where they are kept. |
 | `preferences.cookie` | `string` | `"fyrqo-prefs"` | The one cookie every preference is kept in. |
 | `preferences.maxAge` | `number` | `31536000` | Seconds the cookie is kept. |
+| `preferences.storageKey` | `string` | `"fyrqo:prefs"` | `localStorage` key the preferences are mirrored to, for static hosting. Two apps on one origin need a key each. |
+| `preferences.guardTimeout` | `number` | `300` | Milliseconds a prerendered page stays hidden at most while the head script swaps it for the reader's locale. |
 | `routes` | `object` | — | Typed routes: `.fyrqo/types/routes.d.ts`, route id checks, `search` params. |
 | `routes.types` | `boolean` | `true` | Write `.fyrqo/types/routes.d.ts` (and `.fyrqo/rust/routes.rs` with a crate). |
 | `routes.checkIds` | `"error" \| "warn" \| false` | `"error"` | `PageProps<'/x'>`, `LayoutProps<'/x'>` or `RequestContext<'/x'>` in a route file naming another route: fail the build, warn, or `false`. |
@@ -234,6 +298,11 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `budgets.clientJs` | `number` | `30` | Brotli KB for all island JS together (every page and shared chunk). |
 | `budgets.css` | `number` | `20` | Brotli KB for CSS. |
 | `navigation` | `"document" \| "client" \| object` | `"document"` | Same as `app.navigation`. |
+| `navigation.mode` | `"client"` | — | The object form is client navigation: its other keys tune it. |
+| `navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
+| `navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
+| `navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
+| `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
 
@@ -315,17 +384,10 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 | `ISLAND_IDLE_TIMEOUT` | `2000` | `app.islands.idleTimeout` |
 | `ISLAND_IDLE_FALLBACK` | `200` | `app.islands.idleFallback` |
 | `REALTIME_MAX_QUEUED_BYTES` | `1048576` | `realtime.maxQueuedBytes` |
-| `ICONS_PREFIX` | `"/icons/"` | `icon.prefix` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `image.prefix` |
-| `IMAGE_MAX_PIXELS` | `40000000` | `image.maxPixels` |
-| `SERVICE_WORKER_CACHE` | `"fyrqo-"` | `pwa.cachePrefix` (two apps on one origin) |
-| `OG_DIR` | `"og"` | `og.dir` |
-| `I18N_FUZZY_MATCH` | `0.6` | `i18n.fuzzyMatch` |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `i18n.chunkPrefix` |
 | `I18N_CRAWLERS` | `["bot","crawl","spider","slurp","facebookexternalhit","em…` | `i18n.crawlers` |
 | `I18N_UNLOCALIZED` | `["/api","/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
 | `I18N_REDIRECT_STATUS` | `302` | `i18n.redirectStatus` |
-| `PREFERENCES_STORAGE_KEY` | `"fyrqo:prefs"` | `preferences.storageKey` (two apps on one origin) |
-| `PREFERENCES_GUARD_TIMEOUT` | `300` | `preferences.guardTimeout` |
 
 <!-- defaults:end -->

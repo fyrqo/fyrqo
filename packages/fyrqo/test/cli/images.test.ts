@@ -100,5 +100,13 @@ describe('describeImage', () => {
     new DataView(png.buffer).setUint32(16, 10_000)
     new DataView(png.buffer).setUint32(20, 10_000)
     expect(() => describeImage('huge.png', png, images)).toThrow('more than 40,000,000 pixels')
+    // `images.maxPixels` moves the limit, both ways.
+    expect(() =>
+      describeImage('huge.png', png, { ...images, maxPixels: 100_000_000 }),
+    ).not.toThrow()
+    const small = bytes('alpha.png')
+    expect(() => describeImage('alpha.png', small, { ...images, maxPixels: 1 })).toThrow(
+      'more than 1 pixels (`images.maxPixels`)',
+    )
   })
 })

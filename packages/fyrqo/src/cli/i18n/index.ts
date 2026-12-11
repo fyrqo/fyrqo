@@ -181,7 +181,7 @@ export function syncCatalogs(
     const path = catalogFile(i18n, locale)
     if (own.length === 0 && !existsSync(path)) continue
     const old = readCatalog(i18n, locale)
-    const merged = mergeCatalog(old, own, pluralRule(locale).categories.length)
+    const merged = mergeCatalog(old, own, pluralRule(locale).categories.length, i18n.fuzzyMatch)
     merged.header = catalogHeader(locale, old.header)
     const text = i18n.format === 'json' ? writeJsonCatalog(merged) : writePo(merged)
     const changed = !existsSync(path) || readFileSync(path, 'utf8') !== text

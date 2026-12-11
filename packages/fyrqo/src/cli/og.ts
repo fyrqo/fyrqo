@@ -56,6 +56,8 @@ export interface OgOptions {
   fonts?: OgFont[]
   width?: number
   height?: number
+  /** Folder of the images in the output: `og` puts a page's image at `/og/<path>.png`. */
+  dir?: string
 }
 
 type Template = (card: OgCard) => unknown
@@ -201,10 +203,10 @@ export function splitTitle(title: string, name?: string): { title: string; site:
   return m?.[1] && m[2] ? { title: m[1], site: m[2].trim() } : { title, site: '' }
 }
 
-/** The image file of a page: `/` → `og/index.png`, `/docs/routing` → `og/docs/routing.png`. */
-export function imageFile(path: string): string {
+/** The image file of a page in the folder `dir` (`og.dir`): `/` → `og/index.png`, `/docs/routing` → `og/docs/routing.png`. */
+export function imageFile(path: string, dir: string = OG_DIR): string {
   const clean = path.replace(/^\/+|\/+$/g, '')
-  return `${OG_DIR}/${clean || 'index'}.png`
+  return `${dir.replace(/^\/+|\/+$/g, '')}/${clean || 'index'}.png`
 }
 
 /** Font size of the built-in card's title: large for a short title, smaller as it grows, never past three lines. */
@@ -408,7 +410,7 @@ export async function generatePreviews(opts: {
       width,
       height,
     }
-    const file = imageFile(path)
+    const file = imageFile(path, o.dir)
     const key = createHash('sha256')
       .update(version)
       .update(JSON.stringify(card))

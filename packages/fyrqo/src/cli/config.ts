@@ -230,7 +230,17 @@ export interface FyrqoConfig {
   /** Translation (RFC 0007): text extracted from the code, rendered in the request's locale. Off unless set. */
   i18n?: I18nConfig
   /** Where reader preferences (`preference()` from `fyrqo/store`) are kept. */
-  preferences?: { cookie?: string; maxAge?: number }
+  preferences?: {
+    cookie?: string
+    maxAge?: number
+    /** `localStorage` key the preferences are mirrored to, for static hosting. Default `fyrqo:prefs`. */
+    storageKey?: string
+    /**
+     * Milliseconds a prerendered page stays hidden at most while the head script swaps it for the reader's
+     * locale. Default 300.
+     */
+    guardTimeout?: number
+  }
   /**
    * Environment variables (RFC 0015). A variable stays on the server unless its name starts with `publicPrefix`
    * (`FYRQO_PUBLIC_`): those are read as `import.meta.env.FYRQO_PUBLIC_X` anywhere, inlined at build time.
@@ -305,6 +315,11 @@ export interface I18nConfig {
   fallback?: Record<string, string>
   missing?: 'source' | 'fallback' | 'key' | 'error'
   fuzzy?: 'source' | 'show'
+  /**
+   * How alike an old and a new source text must be (0 to 1) for `fyrqo i18n extract` to keep the old translation,
+   * marked `fuzzy`. Default 0.6. `1` never carries a translation over.
+   */
+  fuzzyMatch?: number
   dir?: string
   format?: 'po' | 'json'
   attributes?: string[]
@@ -331,6 +346,7 @@ export interface ResolvedI18n {
   fallback: Record<string, string>
   missing: 'source' | 'fallback' | 'key' | 'error'
   fuzzy: 'source' | 'show'
+  fuzzyMatch: number
   /** Absolute. */
   dir: string
   format: 'po' | 'json'
@@ -385,6 +401,7 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     fallback: i.fallback ?? {},
     missing: i.missing ?? d.I18N_MISSING,
     fuzzy: i.fuzzy ?? d.I18N_FUZZY,
+    fuzzyMatch: i.fuzzyMatch ?? d.I18N_FUZZY_MATCH,
     dir: join(root, i.dir ?? d.I18N_DIR),
     format: i.format ?? d.I18N_FORMAT,
     attributes: i.attributes ?? [],
@@ -413,7 +430,7 @@ export interface ResolvedConfig {
   og?: OgOptions
   images: ResolvedImages
   i18n?: ResolvedI18n
-  preferences: { cookie: string; maxAge: number }
+  preferences: { cookie: string; maxAge: number; storageKey: string; guardTimeout: number }
   env: ResolvedEnv
   /** Folders whose modules are server-only (absolute). */
   serverOnly: { dirs: string[] }
@@ -605,6 +622,7 @@ export function resolveImages(
     remote: i.remote ?? [],
     public: i.public ?? [],
     jobs: i.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
+    maxPixels: i.maxPixels ?? d.IMAGE_MAX_PIXELS,
     maxAgeDays: i.cache?.maxAgeDays ?? d.IMAGE_CACHE_MAX_AGE_DAYS,
     cacheDir: join(workDir, 'cache', 'images'),
     root,
@@ -724,6 +742,8 @@ export async function loadConfig(
     preferences: {
       cookie: config.preferences?.cookie ?? d.PREFERENCES_COOKIE,
       maxAge: config.preferences?.maxAge ?? d.PREFERENCES_MAX_AGE,
+      storageKey: config.preferences?.storageKey ?? d.PREFERENCES_STORAGE_KEY,
+      guardTimeout: config.preferences?.guardTimeout ?? d.PREFERENCES_GUARD_TIMEOUT,
     },
     env: resolveEnvConfig(config.env),
     serverOnly: {

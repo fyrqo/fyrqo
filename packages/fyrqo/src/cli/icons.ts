@@ -51,6 +51,8 @@ export interface IconConfig {
   maskablePadding?: number
   /** Space around the Apple touch icon, per side, as a share of its size. Default 0. */
   appleTouchPadding?: number
+  /** URL folder the icons are served from. Default `/icons/` (`favicon.ico` stays at the root, where browsers look). */
+  prefix?: string
 }
 
 export type ResolvedIcon = Required<IconConfig>
@@ -62,6 +64,9 @@ export interface ManifestIcon {
   type: string
   purpose: 'any' | 'maskable'
 }
+
+/** A URL folder without its slashes: `/icons/` → `icons`. */
+const folder = (prefix: string): string => prefix.replace(/^\/+|\/+$/g, '')
 
 /** The config's `icon`, with defaults and the path made absolute. */
 export function resolveIcon(
@@ -75,6 +80,8 @@ export function resolveIcon(
     background: o.background ?? ICON_BACKGROUND,
     maskablePadding: o.maskablePadding ?? MASKABLE_PADDING,
     appleTouchPadding: o.appleTouchPadding ?? APPLE_TOUCH_PADDING,
+    // Always `/folder/`, however it was written.
+    prefix: `/${folder(o.prefix ?? ICONS_PREFIX)}/`,
   }
 }
 
@@ -164,12 +171,11 @@ async function square(
   return encodePng(compose(await draw(inner), size, parseColor(background)))
 }
 
-const prefix = ICONS_PREFIX.replace(/^\/|\/$/g, '')
-
 /** The web icons by their path under the client dir. */
 async function webFiles(icon: ResolvedIcon, root: string): Promise<Record<string, Uint8Array>> {
   const draw = await source(icon, root)
   const files: Record<string, Uint8Array> = {}
+  const prefix = folder(icon.prefix)
   const favicons = await Promise.all(
     FAVICON_SIZES.map(async (size) => ({ size, png: await square(draw, size, 0, 'transparent') })),
   )
@@ -213,7 +219,7 @@ export async function webIcons(
   root: string,
 ): Promise<WebIcons> {
   const key = Bun.hash(
-    JSON.stringify([icon, FAVICON_SIZES, APPLE_TOUCH_ICON_SIZE, PWA_ICON_SIZES, ICONS_PREFIX]) +
+    JSON.stringify([icon, FAVICON_SIZES, APPLE_TOUCH_ICON_SIZE, PWA_ICON_SIZES]) +
       Bun.hash(readFileSync(icon.src)).toString(36),
   ).toString(36)
   const cached = join(cacheDir, key)
@@ -231,21 +237,21 @@ export async function webIcons(
     renameSync(temp, cached)
   }
   cpSync(cached, clientDir, { recursive: true })
-  const svg = existsSync(join(cached, prefix, 'icon.svg'))
+  const svg = existsSync(join(cached, folder(icon.prefix), 'icon.svg'))
   const head = [
     '<link rel="icon" href="/favicon.ico" sizes="32x32">',
-    ...(svg ? [`<link rel="icon" href="${ICONS_PREFIX}icon.svg" type="image/svg+xml">`] : []),
-    `<link rel="apple-touch-icon" href="${ICONS_PREFIX}apple-touch-icon.png">`,
+    ...(svg ? [`<link rel="icon" href="${icon.prefix}icon.svg" type="image/svg+xml">`] : []),
+    `<link rel="apple-touch-icon" href="${icon.prefix}apple-touch-icon.png">`,
   ].join('')
   const manifest = PWA_ICON_SIZES.flatMap((size) => [
     {
-      src: `${ICONS_PREFIX}icon-${size}.png`,
+      src: `${icon.prefix}icon-${size}.png`,
       sizes: `${size}x${size}`,
       type: 'image/png',
       purpose: 'any' as const,
     },
     {
-      src: `${ICONS_PREFIX}icon-${size}-maskable.png`,
+      src: `${icon.prefix}icon-${size}-maskable.png`,
       sizes: `${size}x${size}`,
       type: 'image/png',
       purpose: 'maskable' as const,

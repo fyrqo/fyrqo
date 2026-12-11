@@ -196,3 +196,26 @@ test("generated head tags give way to the app's own", () => {
   )
   expect(mergeHead('', generated)).toBe(generated)
 })
+
+test('`icon.prefix` names the folder the icons are served from; favicon.ico stays at the root', async () => {
+  const { root, client, cache } = project()
+  // However it is written (`brand/icons`, `/brand/icons/`), it is one folder.
+  expect(resolveIcon({ src: 'icon.svg', prefix: 'brand/icons' }, root)?.prefix).toBe(
+    '/brand/icons/',
+  )
+  const icon = resolveIcon({ src: 'icon.svg', prefix: '/brand/icons/' }, root)
+  if (!icon) throw new Error('no icon')
+  const out = await webIcons(icon, client, cache, root)
+  expect(out.head).toBe(
+    '<link rel="icon" href="/favicon.ico" sizes="32x32"><link rel="icon" href="/brand/icons/icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="/brand/icons/apple-touch-icon.png">',
+  )
+  expect(out.manifest.map((i) => i.src)).toEqual([
+    '/brand/icons/icon-192.png',
+    '/brand/icons/icon-192-maskable.png',
+    '/brand/icons/icon-512.png',
+    '/brand/icons/icon-512-maskable.png',
+  ])
+  expect(existsSync(join(client, 'favicon.ico'))).toBe(true)
+  expect(existsSync(join(client, 'brand', 'icons', 'icon-512.png'))).toBe(true)
+  expect(existsSync(join(client, 'icons'))).toBe(false)
+})

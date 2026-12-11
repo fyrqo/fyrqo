@@ -148,7 +148,8 @@ width, quality, codec version), so rebuilds only encode what changed, and files 
 for `images.cache.maxAgeDays` (30) are deleted. In CI, keep `.fyrqo/cache/images` between runs.
 
 `images.jobs` encoder workers run in parallel (default: half the CPU cores). Each holds its codecs
-in memory, so lower it on small machines. Sources over 40 megapixels are refused.
+in memory, so lower it on small machines. A source over `images.maxPixels` (40 000 000: width × height) fails the
+build, which guards against decompression bombs and running out of memory. Raise it for larger originals.
 
 ## Config
 
