@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadConfig } from '../../src/cli/config.ts'
+import { cargoEnv } from '../../src/cli/rust.ts'
 import { buildApp, island, PAGE, projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -37,6 +38,16 @@ describe('workDir: the folder Fyrqo writes its generated files and caches to', (
       }),
     )
     expect(crate.rust.genDir).toBe(join(crate.root, 'gen'))
+  })
+
+  test('every cargo build is told where it is, for `fyrqo::routes!()` and `bindings!()`', async () => {
+    const config = await loadConfig(
+      create({ 'fyrqo.config.ts': "export default { workDir: 'var/fyrqo' }" }),
+    )
+    expect(cargoEnv(config)).toEqual({
+      CARGO_TARGET_DIR: config.rust.targetDir,
+      FYRQO_WORK_DIR: join(config.root, 'var', 'fyrqo'),
+    })
   })
 
   test('cannot be in `outDir`, which every build empties', async () => {

@@ -120,7 +120,7 @@ export function cargoBin(): string {
 }
 
 /** What every cargo build of the app gets: where to build, and where Fyrqo's macros find the generated Rust. */
-const cargoEnv = (config: ResolvedConfig): Record<string, string> => ({
+export const cargoEnv = (config: ResolvedConfig): Record<string, string> => ({
   CARGO_TARGET_DIR: config.rust.targetDir,
   [ENV_WORK_DIR]: config.workDir,
 })
