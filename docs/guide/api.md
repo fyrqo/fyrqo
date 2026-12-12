@@ -29,7 +29,7 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `currentScope` | The active render scope (server only), or `null` in the browser. |
 | `effect` | Runs `fn` now and again whenever a signal it read changes. |
 | `ErrorBoundary` | Renders `fallback` instead of `children` when they throw. |
-| `For` | Renders `children` for each item of `each`, keyed by identity. |
+| `For` | Renders `children` for each item of `each`. |
 | `getOwner` | Returns the active owner, for libraries that need to re-enter it later. |
 | `href` | A link to a route, checked by the compiler. |
 | `isSignal` | True for objects with a reactive `.value` (signals and computeds). |
@@ -118,10 +118,11 @@ function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element
 
 #### `For`
 
-Renders `children` for each item of `each`, keyed by identity.
+Renders `children` for each item of `each`. Rows are keyed by identity, or by `key` when given:
+then `children` receives the item and its current position as accessors.
 
 ```ts
-function For<T, U extends JSX.Element>(props: ForProps<T, U>): JSX.Element
+function For<T, U extends JSX.Element>(props: KeyedForProps<T, U>): JSX.Element
 ```
 
 #### `getOwner`
@@ -345,6 +346,7 @@ function useContext<T>(ctx: Context<T>): T
 | `HeadData` |  |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
+| `KeyedForProps` | `For` with a `key`. |
 | `LayoutId` | Ids of layouts (`+layout` files). |
 | `LayoutProps` | Props of a layout. |
 | `LoaderData` | Loader data of a route module. |
@@ -443,7 +445,7 @@ Props of a `+error` or `+404` page.
 | --- | --- | --- |
 | `each` | `readonly T[] \| null \| undefined` |  |
 | `fallback?` | `JSX.Element` |  |
-| `children` | `(item: T, index: number) => U` |  |
+| `children` | `(item: T, index: number) => U` | Called once per item, with the item and its position **when its row was created**: a row is kept when the list is reordered, so the number is not its current position. Use `key` for that. |
 
 #### `HeadData`
 
@@ -470,6 +472,17 @@ The query string and fragment of a link.
 | --- | --- | --- |
 | `search?` | `SearchInput<R>` | Query parameters; arrays repeat the key, `undefined` and `null` are left out. |
 | `hash?` | `string` | The fragment, without `#`. |
+
+#### `KeyedForProps`
+
+`For` with a `key`: rows are matched by key, and the item and its position are accessors.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `each` | `readonly T[] \| null \| undefined` |  |
+| `key` | `(item: T) => unknown` | What identifies an item: an item with the same key keeps its row (focus, input) and updates it in place. |
+| `fallback?` | `JSX.Element` |  |
+| `children` | `(item: () => T, index: () => number) => U` | Called once per key, with the current item and the row's current position. |
 
 #### `LayoutId`
 

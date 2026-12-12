@@ -1,4 +1,4 @@
-import { href, type PageProps, type RequestContext } from 'fyrqo'
+import { For, href, type PageProps, type RequestContext } from 'fyrqo'
 import { s } from 'fyrqo/openapi'
 
 export const head = { title: 'Search · Fyrqo' }
@@ -29,11 +29,16 @@ export default function Search(props: PageProps<'/search'>) {
         <input name="q" value={props.search.q ?? ''} />
       </form>
       <p class="page">Page {props.search.page}</p>
-      <ul>
-        {props.data.hits.map((t) => (
-          <li>{t}</li>
-        ))}
-      </ul>
+      {/* Keyed rows (the TS and Rust servers render them alike): the item and its position are accessors. */}
+      <ol>
+        <For each={props.data.hits} key={(t) => t} fallback={<li>No topics</li>}>
+          {(t, i) => (
+            <li>
+              {i() + 1}. {t()}
+            </li>
+          )}
+        </For>
+      </ol>
       <a href={next}>Next page</a> <a href={href('/about', {}, { hash: 'top' })}>About</a>
     </>
   )

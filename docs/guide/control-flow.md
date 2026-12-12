@@ -1,6 +1,6 @@
 ---
 title: Control flow
-description: Render lists with For (keyed by identity) and conditions with Show, on the server and in islands.
+description: Render lists with For (keyed by identity or by a key) and conditions with Show, on the server and in islands.
 section: Core concepts
 order: 4
 ---
@@ -20,6 +20,29 @@ import { For } from 'fyrqo'
   </For>
 </ul>
 ```
+
+The second argument, `(todo, index)`, is the row's position **when the row was created**. A row is kept when the list is reordered or an item is added before it, so after that the number is no longer its position. Don't use it to find the row's item in the list (`todos.value[index]`): an action would reach another row. Use the item itself (`todo.id`), or a `key`.
+
+### Keyed rows
+
+With `key`, rows are matched by what identifies an item, not by object identity. A refetched list has new objects, and with `key` each row stays: its focus, what was typed into it and its animations are kept, and only what changed updates. `children` then gets the item and the row's current position as accessors (functions), because both can change while the row stays:
+
+```tsx
+<For each={todos.value} key={(todo) => todo.id}>
+  {(todo, index) => (
+    <li>
+      {index() + 1}. {todo().title}
+      <button onClick={() => remove(todo().id)}>Delete</button>
+      <button onClick={() => move(index(), index() - 1)}>Up</button>
+    </li>
+  )}
+</For>
+```
+
+- A row is created once per key, and disposed when its key leaves the list.
+- `todo()` and `index()` read the current values, also in an event handler or a timer that runs later, after the list has changed.
+- Two items with the same key get a row each, matched in order: the first item with that key keeps the first row.
+- On the server, and in the [Rust runtime](/docs/rust-backend), each row renders once, so `key` changes nothing in the HTML.
 
 ## Show
 

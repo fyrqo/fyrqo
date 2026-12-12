@@ -505,6 +505,30 @@ export default function P() { return <p>{renderImage({ src: '/a.jpg', alt: '' })
   )
 })
 
+test('a keyed <For> passes accessors: each row renders once, with its item and position', () => {
+  const code = emit(`import { For } from 'fyrqo'
+export default function P(props: { todos: { id: string; title: string }[] }) {
+  return <ul><For each={props.todos} key={(t) => t.id}>{(todo, i) => <li>{todo().title} {i()}</li>}</For></ul>
+}`)
+  expect(code).toContain('let v_todo: fyrqo::Value = __item')
+  expect(code).toContain('let v_i: fyrqo::Value = fyrqo::Value::from(__i')
+  expect(code).toContain('v_todo.clone()')
+  fails(
+    `import { For } from 'fyrqo'
+export default function P(props: { todos: { id: string }[] }) {
+  return <ul><For each={props.todos} key={(t) => t.id}>{(todo) => <li>{todo.id}</li>}</For></ul>
+}`,
+    /`todo` is an accessor in a keyed `<For>`: call it, `todo\(\)`/,
+  )
+  fails(
+    `import { For } from 'fyrqo'
+export default function P(props: { todos: { id: string }[] }) {
+  return <ul><For each={props.todos} key={(t) => t.id}>{({ id }) => <li>{id}</li>}</For></ul>
+}`,
+    /passes accessors: name them/,
+  )
+})
+
 test('compiled messages become fyrqo::i18n lookups, tags render inline', () => {
   const code = emit(`import { l, m, plural, select, t, locale, locales } from '@fyrqo/i18n'
 import { For } from 'fyrqo'

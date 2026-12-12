@@ -1,4 +1,5 @@
 // Type-only checks for the JSX attribute types; `bun run typecheck` compiles this file.
+import { For } from '../../src/core/flow.ts'
 import type { JSX } from '../../src/core/jsx.ts'
 
 // A custom element takes its own attributes, reactive ones included.
@@ -47,4 +48,34 @@ export const globals: JSX.Element = (
       Menu
     </button>
   </>
+)
+
+// `<For>` with a `key` passes the item and its position as accessors; without one, the item and a number
+// (RFC 0016 part 3). The types follow the props, so code without a key compiles as before.
+const todos: { id: string; title: string }[] = []
+export const keyedFor: JSX.Element = (
+  <For each={todos} key={(t) => t.id}>
+    {(todo, index) => (
+      <li>
+        {index() + 1}. {todo().title}
+      </li>
+    )}
+  </For>
+)
+export const plainFor: JSX.Element = (
+  <For each={todos}>
+    {(todo, index) => (
+      <li>
+        {index + 1}. {todo.title}
+      </li>
+    )}
+  </For>
+)
+export const notAnAccessor: JSX.Element = (
+  <For each={todos}>
+    {(todo) => (
+      // @ts-expect-error without a key, the item is the value itself, not an accessor
+      <li>{todo().title}</li>
+    )}
+  </For>
 )

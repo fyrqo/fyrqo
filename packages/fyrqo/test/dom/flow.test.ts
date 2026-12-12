@@ -88,3 +88,103 @@ export function Account() {
     expect(chosen).toEqual(['Bea', 'Cy'])
   })
 })
+
+describe('For with a key (finding 74)', () => {
+  const ROWS = `import { For, signal } from 'fyrqo'
+export interface Row { id: string; name: string }
+export const rows = signal<Row[]>([{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }])
+export const picked: string[] = []
+export const later: (() => void)[] = []
+export function Rows() {
+  return (
+    <ul>
+      <For each={rows.value} key={(r) => r.id}>
+        {(row, i) => (
+          <li>
+            <button onClick={() => picked.push(rows.value[i()]?.id ?? '-')}>{row().name}{i()}</button>
+            <button class="later" onClick={() => later.push(() => picked.push(rows.value[i()]?.id ?? '-'))}>later</button>
+            <input class="draft" />
+          </li>
+        )}
+      </For>
+    </ul>
+  )
+}`
+  type Row = { id: string; name: string }
+
+  test('a moved row reads its current position; the item can change under the same key', async () => {
+    const { el, m } = await mount(ROWS, 'Rows')
+    const rows = m.rows as { value: Row[] }
+    const picked = m.picked as string[]
+    const later = m.later as (() => void)[]
+    const labels = (): string[] =>
+      [...el.querySelectorAll('li > button:first-child')].map((b) => b.textContent ?? '')
+    const [a, b] = rows.value as [Row, Row]
+    const [liA, liB] = [...el.querySelectorAll('li')]
+    expect(labels()).toEqual(['A0', 'B1'])
+
+    // A delayed click, asked for before the move and run after it.
+    click(el.querySelector('li .later'))
+    rows.value = [b, a]
+    expect(labels()).toEqual(['B0', 'A1'])
+    click(el.querySelector('li button'))
+    expect(picked).toEqual(['b'])
+    for (const run of later.splice(0)) run()
+    expect(picked).toEqual(['b', 'a'])
+    const moved = [...el.querySelectorAll('li')]
+    expect(moved[0] === liB && moved[1] === liA).toBe(true)
+
+    // Prepend and removal.
+    rows.value = [{ id: 'c', name: 'C' }, b, a]
+    expect(labels()).toEqual(['C0', 'B1', 'A2'])
+    rows.value = [b, { id: 'c', name: 'C' }]
+    expect(labels()).toEqual(['B0', 'C1'])
+    expect(liA?.isConnected).toBe(false)
+    expect(el.querySelectorAll('li')[0] === liB).toBe(true)
+  })
+
+  test('focus and typed input stay when the item changes under its key', async () => {
+    const { el, m } = await mount(ROWS, 'Rows')
+    const rows = m.rows as { value: Row[] }
+    rows.value = [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B' },
+    ]
+    const input = el.querySelectorAll<HTMLInputElement>('.draft')[1] as HTMLInputElement
+    input.focus()
+    input.value = 'unsent'
+    // A refetch: new objects, the same keys, one changed name.
+    rows.value = [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'Bea' },
+    ]
+    expect(el.querySelectorAll('.draft')[1] === input).toBe(true)
+    expect(document.activeElement === input).toBe(true)
+    expect(input.value).toBe('unsent')
+    expect(el.querySelectorAll('li > button:first-child')[1]?.textContent).toBe('Bea1')
+    // A row added before it moves it down without recreating it.
+    rows.value = [{ id: 'z', name: 'Z' }, ...rows.value]
+    expect(el.querySelectorAll('.draft')[2] === input).toBe(true)
+    expect(input.value).toBe('unsent')
+    expect(el.querySelectorAll('li > button:first-child')[2]?.textContent).toBe('Bea2')
+  })
+
+  test('duplicate keys keep a row each', async () => {
+    const { el, m } = await mount(ROWS, 'Rows')
+    const rows = m.rows as { value: Row[] }
+    rows.value = [
+      { id: 'a', name: 'A1' },
+      { id: 'a', name: 'A2' },
+    ]
+    const [first, second] = [...el.querySelectorAll('li')]
+    expect(el.textContent).toBe('A10laterA21later')
+    rows.value = [
+      { id: 'b', name: 'B' },
+      { id: 'a', name: 'A1' },
+      { id: 'a', name: 'A2' },
+    ]
+    const after = [...el.querySelectorAll('li')]
+    expect(after[1] === first && after[2] === second).toBe(true)
+    expect(el.textContent).toBe('B0laterA11laterA22later')
+  })
+})

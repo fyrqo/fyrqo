@@ -1,7 +1,53 @@
 import type { JSX } from './jsx.ts'
-import { Computation, createRoot, ERROR, onCleanup, Signal, untrack } from './reactive.ts'
+import { batch, Computation, createRoot, ERROR, onCleanup, Signal, untrack } from './reactive.ts'
 
 type Accessor<T> = () => T
+
+/** A rendered row: its output, how to give it a new item and position, and its disposal. */
+type Row<T, U> = [out: U, update: (item: T, index: number) => void, dispose: () => void]
+
+/**
+ * Maps a reactive list to rows matched by `key(item)`. A row is created once per key and kept while its key
+ * stays in the list: a kept row is handed its (possibly new) item and position, a row whose key left is
+ * disposed. Repeated keys are matched in order: the second row with a key is the second one created with it.
+ */
+function mapRows<T, U>(
+  list: Accessor<readonly T[]>,
+  key: (item: T) => unknown,
+  make: (item: T, index: number) => [U, (item: T, index: number) => void],
+): Accessor<U[]> {
+  let keys: unknown[] = []
+  let rows: Row<T, U>[] = []
+  onCleanup(() => {
+    for (const r of rows) r[2]()
+  })
+  const c = new Computation<U[]>(() => {
+    const next = list() ?? []
+    // Untracked: the rows' own reads belong to them. Batched: a row given a new item and position updates once.
+    return untrack(() =>
+      batch(() => {
+        const reuse = new Map<unknown, Row<T, U>[]>()
+        for (const [i, r] of rows.entries()) {
+          const slots = reuse.get(keys[i])
+          if (slots) slots.push(r)
+          else reuse.set(keys[i], [r])
+        }
+        keys = next.map((item) => key(item))
+        rows = next.map((item, i): Row<T, U> => {
+          const kept = reuse.get(keys[i])?.shift()
+          if (kept) {
+            kept[1](item, i)
+            return kept
+          }
+          return createRoot((dispose) => [...make(item, i), dispose])
+        })
+        for (const left of reuse.values()) for (const r of left) r[2]()
+        return rows.map((r) => r[0])
+      }),
+    )
+  }, false)
+  return () => c.value
+}
 
 /**
  * Maps a reactive list to rendered output, keyed by item identity. Each item is rendered once
@@ -11,46 +57,11 @@ export function mapArray<T, U>(
   list: Accessor<readonly T[]>,
   map: (item: T, index: number) => U,
 ): Accessor<U[]> {
-  let items: T[] = []
-  let mapped: U[] = []
-  let disposers: (() => void)[] = []
-  onCleanup(() => {
-    for (const d of disposers) d()
-  })
-  const c = new Computation<U[]>(() => {
-    const next = list() ?? []
-    return untrack(() => {
-      const nextMapped: U[] = new Array(next.length)
-      const nextDisposers: (() => void)[] = new Array(next.length)
-      const reuse = new Map<T, number[]>()
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i] as T
-        const slots = reuse.get(item)
-        if (slots) slots.push(i)
-        else reuse.set(item, [i])
-      }
-      for (let i = 0; i < next.length; i++) {
-        const item = next[i] as T
-        const old = reuse.get(item)?.shift()
-        if (old !== undefined) {
-          nextMapped[i] = mapped[old] as U
-          nextDisposers[i] = disposers[old] as () => void
-          disposers[old] = noop
-        } else {
-          nextMapped[i] = createRoot((dispose) => {
-            nextDisposers[i] = dispose
-            return map(item, i)
-          })
-        }
-      }
-      for (const d of disposers) d()
-      items = next.slice()
-      mapped = nextMapped
-      disposers = nextDisposers
-      return mapped
-    })
-  }, false)
-  return () => c.value
+  return mapRows(
+    list,
+    (item) => item,
+    (item, i) => [map(item, i), noop],
+  )
 }
 
 function noop(): void {}
@@ -58,15 +69,54 @@ function noop(): void {}
 export interface ForProps<T, U extends JSX.Element> {
   each: readonly T[] | null | undefined
   fallback?: JSX.Element
+  /**
+   * Called once per item, with the item and its position **when its row was created**: a row is kept when the
+   * list is reordered, so the number is not its current position. Use `key` for that.
+   */
   children: (item: T, index: number) => U
 }
 
-/** Renders `children` for each item of `each`, keyed by identity. */
-export function For<T, U extends JSX.Element>(props: ForProps<T, U>): JSX.Element {
-  const mapped = mapArray(
-    () => props.each ?? [],
-    (item, i) => props.children(item, i),
-  )
+/** `For` with a `key`: rows are matched by key, and the item and its position are accessors. */
+export interface KeyedForProps<T, U extends JSX.Element> {
+  each: readonly T[] | null | undefined
+  /** What identifies an item: an item with the same key keeps its row (focus, input) and updates it in place. */
+  key: (item: T) => unknown
+  fallback?: JSX.Element
+  /** Called once per key, with the current item and the row's current position. */
+  children: (item: () => T, index: () => number) => U
+}
+
+/**
+ * Renders `children` for each item of `each`. Rows are keyed by identity, or by `key` when given:
+ * then `children` receives the item and its current position as accessors.
+ */
+export function For<T, U extends JSX.Element>(props: KeyedForProps<T, U>): JSX.Element
+export function For<T, U extends JSX.Element>(props: ForProps<T, U>): JSX.Element
+export function For<T, U extends JSX.Element>(
+  props: ForProps<T, U> | KeyedForProps<T, U>,
+): JSX.Element {
+  const each = (): readonly T[] => props.each ?? []
+  let mapped: Accessor<U[]>
+  if ('key' in props) {
+    const keyed = props
+    mapped = mapRows(each, keyed.key, (item, i) => {
+      const current = new Signal(item)
+      const index = new Signal(i)
+      return [
+        keyed.children(
+          () => current.value,
+          () => index.value,
+        ),
+        (next, at) => {
+          current.value = next
+          index.value = at
+        },
+      ]
+    })
+  } else {
+    const plain = props
+    mapped = mapArray(each, (item, i) => plain.children(item, i))
+  }
   return (): JSX.Element => {
     const out = mapped()
     return out.length === 0 && props.fallback !== undefined ? props.fallback : out

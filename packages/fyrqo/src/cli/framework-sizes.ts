@@ -27,7 +27,9 @@ export const BUDGETS = {
   // The control-flow components follow their data (2026-12-12, GPT audit): 3,682 B before.
   // 3.6 KB until `<Show>` rendered its function again for another truthy value (finding 73): +11 B,
   // 3,693 B.
-  runtime: 3.61 * 1024,
+  // 3.61 KB until `<For>` matched rows by `key` and passed the item and the current position as
+  // accessors (finding 74, RFC 0016 part 3): +85 B, 3,778 B.
+  runtime: 3.69 * 1024,
   loader: 1 * 1024,
   store: 1.75 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB

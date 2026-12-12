@@ -71,3 +71,44 @@ test('Show: the label and the action follow the account (finding 73)', async () 
   expect(await page.textContent('#show output')).toBe('Bea')
   await page.close()
 })
+
+test('keyed For: a moved row acts on itself, and keeps its focus and draft (finding 74)', async () => {
+  const page = await open('rows')
+  const labels = (): Promise<string[]> =>
+    page.$$eval('#rows .pick', (b) => b.map((x) => x.textContent ?? ''))
+  expect(await labels()).toEqual(['A0', 'B1'])
+  // A click acted on later: asked for on row A, run after A moved to the second place.
+  await page.click('#rows li:nth-child(1) .later')
+  await page.click('#rows .swap')
+  expect(await labels()).toEqual(['B0', 'A1'])
+  await page.click('#rows li:nth-child(1) .pick')
+  expect(await page.textContent('#rows output')).toBe('b')
+  await page.click('#rows .run')
+  expect(await page.textContent('#rows output')).toBe('a')
+
+  // A draft in row B, marked so the same element can be recognised. Enter refetches the list; ArrowUp adds a
+  // row before it. The focus never leaves the draft.
+  const draft = page.locator('#rows input[aria-label="Draft b"]')
+  await draft.fill('unsent')
+  await draft.evaluate((el) => el.setAttribute('data-mark', 'kept'))
+  await draft.press('Enter')
+  expect(await labels()).toEqual(['Bea0', 'A1'])
+  await draft.press('ArrowUp')
+  expect(await labels()).toEqual(['C0', 'Bea1', 'A2'])
+  const state = await page.evaluate(() => {
+    const el = document.activeElement
+    return {
+      mark: el?.getAttribute('data-mark'),
+      value: el instanceof HTMLInputElement ? el.value : null,
+    }
+  })
+  expect(state).toEqual({ mark: 'kept', value: 'unsent' })
+
+  // Removal: the rows after it move up, and still act on themselves.
+  await page.click('#rows .remove')
+  expect(await labels()).toEqual(['C0', 'Bea1'])
+  await page.click('#rows li:nth-child(2) .pick')
+  expect(await page.textContent('#rows output')).toBe('b')
+  expect(await page.getAttribute('#rows li:nth-child(2) .draft', 'data-mark')).toBe('kept')
+  await page.close()
+})
