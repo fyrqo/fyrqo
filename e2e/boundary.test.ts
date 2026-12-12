@@ -116,7 +116,80 @@ async function save(page: Page, selector = 'form button'): Promise<unknown> {
   return JSON.parse((await page.textContent('#received')) ?? 'null')
 }
 
+/** Re-fetches the page in place, as `refresh()` from `fyrqo/navigation` does. */
+async function refresh(page: Page): Promise<void> {
+  const done = page.evaluate(
+    () =>
+      new Promise<string>((resolve) =>
+        document.addEventListener('fyrqo:navigate-end', () => resolve('end'), { once: true }),
+      ),
+  )
+  await page.evaluate(() => {
+    const shared: { go?: (href: string, options: object) => unknown } = Reflect.get(
+      globalThis,
+      Symbol.for('fyrqo.navigation'),
+    )
+    shared.go?.(location.href, { replace: true, keepScroll: true, type: 'code' })
+  })
+  expect(await done).toBe('end')
+}
+
+/** Edits order 1: its own fields, the ones outside the form, both custom elements, a box, a radio and a file. */
+async function edit(page: Page): Promise<void> {
+  await page.fill('[name=before]', 'extra #1 before')
+  await page.fill('[name=note]', 'note #1')
+  await page.fill('[name=after]', 'extra #1')
+  await page.fill('x-field[name=contact] input', 'Ada typed')
+  await page.fill('x-field[name=external] input', 'invoice 1 instructions')
+  await page.check('[name=gift]')
+  await page.check('[aria-label="Ship empty"]')
+  await page.setInputFiles('[name=attachment]', {
+    name: 'invoice-one.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.7'),
+  })
+}
+
+/** What order 2 sends untouched: its own defaults, whatever was typed into order 1. */
+const ORDER_2 = {
+  order: '2',
+  before: '',
+  note: '',
+  contact: 'Bea',
+  external: '',
+  rush: 'on',
+  gift: '',
+  wrap: 'yes',
+  ship: 'on',
+  after: '',
+  attachment: '',
+}
+
+/** What order 1 sends after `edit`. */
+const DRAFT_1 = {
+  order: '1',
+  before: 'extra #1 before',
+  note: 'note #1',
+  contact: 'Ada typed',
+  external: 'invoice 1 instructions',
+  rush: null,
+  gift: '',
+  wrap: null,
+  ship: '',
+  after: 'extra #1',
+  attachment: 'invoice-one.pdf',
+}
+
 for (const runtime of ['ts', 'rust'] as const) {
+  test(`${runtime}: fields and a file outside the form (form="…") belong to the next order once it is open`, async () => {
+    const page = await open(origins[runtime], '/orders/1')
+    await edit(page)
+    await follow(page, '#order-2')
+    expect(await page.textContent('h1')).toBe('Order 2')
+    expect(await save(page)).toEqual(ORDER_2)
+    await page.close()
+  })
+
   test(`${runtime}: a checkbox or radio without a value sends "on", one with value="" sends ""`, async () => {
     const page = await open(origins[runtime], '/orders/1')
     await follow(page, '#order-2')
@@ -135,6 +208,62 @@ for (const runtime of ['ts', 'rust'] as const) {
       'yes',
       'on',
     ])
+    await page.close()
+  })
+
+  test(`${runtime}: form-associated custom elements show the next order's defaults, changed or not`, async () => {
+    const page = await open(origins[runtime], '/orders/1')
+    await page.fill('x-field[name=contact] input', 'Ada typed')
+    await page.fill('x-field[name=external] input', 'invoice 1 instructions')
+    await follow(page, '#order-2')
+    expect(await page.inputValue('x-field[name=contact] input')).toBe('Bea')
+    expect(await page.inputValue('x-field[name=external] input')).toBe('')
+    const received = (await save(page)) as Record<string, unknown>
+    expect([received.contact, received.external]).toEqual(['Bea', ''])
+    await page.close()
+  })
+
+  test(`${runtime}: an answer on the same order keeps what was typed, inside the form and out of it`, async () => {
+    const page = await open(origins[runtime], '/orders/1')
+    await edit(page)
+    // Sent and answered on the same record (a validation error would be): nothing typed is lost.
+    expect(await save(page)).toEqual(DRAFT_1)
+    expect(await page.inputValue('x-field[name=external] input')).toBe('invoice 1 instructions')
+    expect(await page.inputValue('[name=after]')).toBe('extra #1')
+    // Refreshed: still the same record.
+    await refresh(page)
+    expect(await save(page)).toEqual(DRAFT_1)
+    await page.close()
+  })
+
+  test(`${runtime}: the record id outside the form changes: the fields are the new record's`, async () => {
+    const page = await open(origins[runtime], '/orders/1')
+    await edit(page)
+    // Same address, another record: only the hidden id, outside the form, says so.
+    await page.route('**/orders/1', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const response = await route.fetch()
+      const html = (await response.text()).replace(
+        '<input type="hidden" form="order" name="order" value="1">',
+        '<input type="hidden" form="order" name="order" value="9">',
+      )
+      await route.fulfill({ response, body: html })
+    })
+    await refresh(page)
+    await page.unroute('**/orders/1')
+    expect(await save(page)).toEqual({
+      order: '9',
+      before: '',
+      note: '',
+      contact: 'Ada',
+      external: '',
+      rush: null,
+      gift: null,
+      wrap: null,
+      ship: 'air',
+      after: '',
+      attachment: '',
+    })
     await page.close()
   })
 }

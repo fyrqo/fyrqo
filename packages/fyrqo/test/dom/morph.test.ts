@@ -222,6 +222,72 @@ describe('form fields', () => {
   })
 })
 
+describe('the record a field belongs to is its form owner', () => {
+  /**
+   * An order whose fields are not all inside its form: one before it, the record id and a file after it, tied
+   * by `form="order"`. The form posts to the same address for every order: only the id tells them apart.
+   */
+  const order = (id: string): string =>
+    `<input form="order" name="before"><input type="hidden" form="order" name="id" value="${id}"><form id="order" action="/orders/save" method="post"><input name="note"></form><input form="order" name="after"><input form="order" type="file" name="file">`
+  const typed = (body: Element): string[] =>
+    ['before', 'note', 'after'].map(
+      (name) => body.querySelector<HTMLInputElement>(`[name=${name}]`)?.value ?? '',
+    )
+  const type = (body: Element): void => {
+    for (const name of ['before', 'note', 'after']) {
+      const input = body.querySelector<HTMLInputElement>(`[name=${name}]`)
+      if (input) input.value = `${name} #1`
+    }
+  }
+
+  test('fields tied by form="…", before and after the form, keep the draft while the record is the same', () => {
+    const body = live(order('1'))
+    type(body)
+    morph(body, parse(order('1')))
+    expect(typed(body)).toEqual(['before #1', 'note #1', 'after #1'])
+  })
+
+  test("and take the next record's defaults once its id, outside the form, says it is another", () => {
+    const body = live(order('1'))
+    // The page as the server sent it (the router notes it when it starts, a morph when it ends).
+    morph(body, parse(order('1')))
+    const file = body.querySelector('[type=file]')
+    type(body)
+    let cleared = 0
+    if (file instanceof HTMLInputElement)
+      Object.defineProperty(file, 'value', {
+        get: () => (cleared ? '' : 'C:\\fakepath\\invoice-one.pdf'),
+        set: (v: string) => {
+          if (v === '') cleared++
+        },
+      })
+    morph(body, parse(order('2')))
+    expect(typed(body)).toEqual(['', '', ''])
+    expect(cleared).toBe(1)
+  })
+
+  test("a field tied to another form now is the new form's", () => {
+    const body = live('<input form="a" name="x"><form id="a"></form><input form="a" name="y">')
+    for (const input of body.querySelectorAll('input')) input.value = 'typed'
+    morph(body, parse('<input form="b" name="x"><form id="b"></form><input form="b" name="y">'))
+    expect([...body.querySelectorAll('input')].map((i) => i.value)).toEqual(['', ''])
+  })
+
+  test('a field tied elsewhere is not reset with the form it is inside', () => {
+    const body = live(
+      '<form id="search"></form><form action="/records/1"><input name="a"><input form="search" name="q"></form>',
+    )
+    for (const input of body.querySelectorAll('input')) input.value = 'typed'
+    morph(
+      body,
+      parse(
+        '<form id="search"></form><form action="/records/2"><input name="a"><input form="search" name="q"></form>',
+      ),
+    )
+    expect([...body.querySelectorAll('input')].map((i) => i.value)).toEqual(['', 'typed'])
+  })
+})
+
 describe('checkboxes and radios', () => {
   const boxes = (checked: boolean, action: string): string =>
     `<form action="${action}">${['', ' value=""', ' value="yes"']
@@ -257,6 +323,44 @@ describe('checkboxes and radios', () => {
     // Same record, and the server now sends `value=""`: what the box sends changed, so the server's state.
     morph(body, parse(page(' value=""')))
     expect([box?.getAttribute('value'), box?.checked]).toEqual(['', true])
+  })
+})
+
+describe('form-associated custom elements', () => {
+  class Field extends HTMLElement {
+    static formAssociated = true
+    live = ''
+  }
+  customElements.define('x-face', Field)
+  const page = (action: string, name: string): string =>
+    `<form action="${action}"><x-face name="contact" value="${name}"></x-face><x-face name="external" value=""></x-face><x-other value=""></x-other></form>`
+  const els = (body: Element): Element[] => [...body.querySelectorAll('x-face, x-other')]
+
+  test('another record replaces them, with or without a changed default; the same record keeps them', () => {
+    const body = live(page('/orders/1', 'Ada'))
+    const [contact, external, other] = els(body)
+    morph(body, parse(page('/orders/1', 'Ada')))
+    expect(els(body)).toEqual([contact, external, other] as Element[])
+    morph(body, parse(page('/orders/2', 'Bea')))
+    const [contact2, external2, other2] = els(body)
+    expect([contact2 === contact, external2 === external, other2 === other]).toEqual([
+      false,
+      false,
+      true,
+    ])
+    expect(contact2?.getAttribute('value')).toBe('Bea')
+    expect(contact2).toBeInstanceOf(Field)
+  })
+
+  test('tied to a form elsewhere, they follow its record', () => {
+    const tied = (action: string): string =>
+      `<x-face form="f" name="a" value=""></x-face><form id="f" action="${action}"></form>`
+    const body = live(tied('/orders/1'))
+    const field = body.querySelector('x-face')
+    morph(body, parse(tied('/orders/1')))
+    expect(body.querySelector('x-face')).toBe(field)
+    morph(body, parse(tied('/orders/2')))
+    expect(body.querySelector('x-face')).not.toBe(field)
   })
 })
 

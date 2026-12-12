@@ -9,12 +9,45 @@
  * What the visitor typed or chose in a field, and a `<details>` or `<dialog>` they opened or closed, is theirs
  * for as long as the server sends the same thing for it. Once the server sends something else (another default,
  * a form that goes to another record, `open` where there was none), the element shows what the server sent.
+ * A field's record is its form owner's, wherever it is in the page (`form="…"`), and a form-associated custom
+ * element (`ElementInternals`) of another record is replaced: it keeps its value where the morph cannot reach it.
  */
 
 const ISLAND = 'FYRQO-ISLAND'
 const ISLAND_ATTRS = ['data-c', 'data-e', 'data-p', 'data-s']
 
 const isElement = (n: Node): n is Element => n.nodeType === 1
+
+/**
+ * An attribute, read past the element's own properties: a form's are its fields' (`form.id` is the field named
+ * `id`, `form.action` the one named `action`).
+ * @internal
+ */
+export const attr = (el: Element, name: string): string | null =>
+  Element.prototype.getAttribute.call(el, name)
+
+/** The elements `selector` matches in the tree `el` is in: the page, a fetched page, or a tree of its own. */
+function all(el: Element, selector: string): Element[] {
+  const root = el.getRootNode()
+  return [
+    ...(root instanceof Element || root instanceof DocumentFragment
+      ? root
+      : el.ownerDocument
+    ).querySelectorAll(selector),
+  ]
+}
+
+/** A control's form owner (HTML): the form its `form` attribute names, or else the form it is in. */
+const owner = (el: Element): Element | null => {
+  const id = attr(el, 'form')
+  return id === null
+    ? el.closest('form')
+    : (all(el, 'form').find((f) => attr(f, 'id') === id) ?? null)
+}
+
+/** A form-associated custom element: its value lives in the element, sent through `ElementInternals`. */
+const custom = (el: Element): boolean =>
+  Reflect.get(customElements.get(el.localName) ?? {}, 'formAssociated') === true
 
 /** Elements the morph must know the server's last word about: the live element cannot say (see `served`). */
 const TRACKED = 'details,dialog,form'
@@ -29,10 +62,11 @@ export const served = new WeakMap<Element, string>()
 
 const said = (el: Element): string =>
   el.tagName === 'FORM'
-    ? new URL(el.getAttribute('action') ?? '', location.href).href +
-      [...el.querySelectorAll<HTMLInputElement>('[type=hidden]')].map(
-        (h) => `\n${h.name}=${h.value}`,
-      )
+    ? new URL(attr(el, 'action') ?? '', location.href).href +
+      // Its hidden fields, inside it or tied to it from elsewhere in the page (`form="…"`).
+      all(el, 'input[type=hidden]')
+        .filter((h) => owner(h) === el)
+        .map((h) => `\n${attr(h, 'name')}=${attr(h, 'value')}`)
     : el.hasAttribute('open')
       ? 'open'
       : ''
@@ -60,6 +94,13 @@ const field = (el: Element): string =>
 
 /** Inside a form the server changed (it goes elsewhere, or carries other hidden fields): another record's. */
 let another = false
+/** The forms of the page that now hold another record. */
+let changed = new WeakSet<Element>()
+/**
+ * Fields tied to a form by `form="…"`, each with what the server sent and the form it had: their form may come
+ * later in the page, so they are looked at once all of it is morphed.
+ */
+let tied: [Element, Element, Element | null][] = []
 
 /** Whether `a` can be updated into `b` (instead of being replaced). */
 function compatible(a: Node, b: Node): boolean {
@@ -98,6 +139,13 @@ function syncAttributes(a: Element, b: Element, skip = ''): void {
     if (name !== skip && a.getAttribute(name) !== value) a.setAttribute(name, value)
 }
 
+/** Puts `fresh` in the place of `a`: a custom element is new, and starts from what the server sent. */
+function replace(a: Element, b: Element): Node {
+  const fresh = adopt(b)
+  a.replaceWith(fresh)
+  return fresh
+}
+
 /** Gives a field back the default the server sent: what the visitor typed or chose there goes. */
 function clear(a: Element): void {
   if (a instanceof HTMLSelectElement)
@@ -120,19 +168,26 @@ function update(a: Node, b: Node): Node {
   }
   // Same island, same inputs: leave the live component alone. Same for `data-persist`.
   if (a.tagName === ISLAND || a.hasAttribute('data-persist')) return a
+  // Tied to a form elsewhere in the page: its record is that form's, known once the page is morphed.
+  const elsewhere = attr(a, 'form') !== null || attr(b, 'form') !== null
+  if (another && !elsewhere && custom(a)) return replace(a, b)
   const outer = another
   let skip = ''
   if (a.matches(TRACKED)) {
     const now = said(b)
     const same = (served.get(a) ?? said(a)) === now
     served.set(a, now)
-    if (a.tagName === 'FORM') another = !same
+    if (a.tagName === 'FORM') {
+      another = !same
+      if (!same) changed.add(a)
+    }
     // `open` is the visitor's while the server sends what it sent before, and the server's once it changes.
     else if (same) skip = 'open'
   }
   // Form fields: the attributes (and a textarea's text) are the default. What the visitor typed or chose stays
   // unless the server changed the default, or the form: the value on screen would be sent for another record.
-  const reset = another || field(a) !== field(b)
+  const reset = (another && !elsewhere) || field(a) !== field(b)
+  if (elsewhere) tied.push([a, b, owner(a)])
   syncAttributes(a, b, skip)
   morphChildren(a, b)
   another = outer
@@ -199,8 +254,19 @@ export function morphChildren(parent: Node, next: Node): void {
 
 /** Morphs `current` (an element in the page) into `next` (from a fetched document). */
 export function morph(current: Element, next: Element): void {
+  changed = new WeakSet()
+  tied = []
   syncAttributes(current, next)
   morphChildren(current, next)
+  // A field tied to a form that is another one now, or holds another record: it is that record's.
+  for (const [a, b, before] of tied) {
+    const now = owner(a)
+    if (now !== before || (now && changed.has(now))) {
+      if (custom(a)) replace(a, b)
+      else clear(a)
+    }
+  }
+  tied = []
   remember()
 }
 
