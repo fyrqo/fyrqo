@@ -528,4 +528,62 @@ describe('helpers', () => {
       d: { value: 'fresh' },
     })
   })
+
+  /** A fetcher that answers `value` (or throws it, when it's an Error) after `ms`. */
+  const answers =
+    <T>(ms: number, value: T) =>
+    async (): Promise<T> => {
+      await Bun.sleep(ms)
+      if (value instanceof Error) throw value
+      return value
+    }
+
+  test('two resources under one cacheKey: an older answer arriving later does not roll the data back', async () => {
+    const key = uid('orders-grid')
+    const first = resource(answers(45, 'stale'), { cacheKey: key })
+    const second = resource(answers(5, 'fresh'), { cacheKey: key })
+    await tick(20)
+    expect([first.data.value, second.data.value]).toEqual(['fresh', 'fresh'])
+    await tick(50)
+    // The first fetch began before the second: its answer is older, and is dropped.
+    expect([first.data.value, second.data.value]).toEqual(['fresh', 'fresh'])
+    expect([first.loading.value, second.loading.value]).toEqual([false, false])
+    expect(JSON.parse(sessionStorage.getItem(`resource:${key}`) ?? '')).toEqual({
+      v: 1,
+      d: { value: 'fresh' },
+    })
+    // A refetch from either is the newest from then on, and both readers see it run.
+    const again = first.refetch()
+    expect(second.loading.value).toBe(true)
+    await again
+    expect([second.data.value, second.loading.value]).toEqual(['stale', false])
+  })
+
+  test('one cacheKey: a failure, a remount and another key', async () => {
+    const key = uid('grid')
+    const a = resource(answers(30, 'old'), { cacheKey: key })
+    const b = resource(answers(5, new Error('down')), { cacheKey: key })
+    await tick(60)
+    // The newest fetch failed: both readers see the error, and the older answer is not taken instead.
+    expect(a.error.value).toBeInstanceOf(Error)
+    expect([a.data.value, b.data.value]).toEqual([undefined, undefined])
+    await b.refetch()
+    expect(b.error.value).toBeInstanceOf(Error)
+
+    // An island that goes away mid-fetch and mounts again: the new mount's fetch is the one that counts.
+    const remount = uid('remount')
+    const [, dispose] = createRoot(
+      (d) => [resource(answers(40, 'first mount'), { cacheKey: remount }), d] as const,
+    )
+    dispose()
+    const mounted = resource(answers(5, 'second mount'), { cacheKey: remount })
+    await tick(70)
+    expect(mounted.data.value).toBe('second mount')
+
+    // Another key is another data set.
+    const other = resource(answers(40, 'other'), { cacheKey: uid('other') })
+    const mine = resource(answers(5, 'mine'), { cacheKey: uid('mine') })
+    await tick(70)
+    expect([other.data.value, mine.data.value]).toEqual(['other', 'mine'])
+  })
 })

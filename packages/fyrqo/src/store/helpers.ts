@@ -66,11 +66,23 @@ export interface Resource<T> {
   refetch(): Promise<void>
 }
 
+/** Who fetches for the data under one `cacheKey`: the latest fetch started by any of its resources. */
+interface Owner {
+  run: number
+  error: Signal<unknown>
+  loading: Signal<boolean>
+}
+const owners = new Map<string, Owner>()
+
 /** Options of `resource`. */
 export interface ResourceOptions<T> {
   /** The value of `data` before the first fetch ends, and during server rendering. */
   initial?: T
-  /** Cache the last result under this key so revisits render instantly (stale-while-revalidate). */
+  /**
+   * Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one
+   * key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them
+   * started is the one that sets them, so an older answer arriving later can't replace a newer one.
+   */
   cacheKey?: string
   /** Where the cached result is kept. Used with `cacheKey`. Default `'session'`. */
   storage?: StorageKind | StorageDriver
@@ -91,20 +103,27 @@ export function resource<T>(
       })
     : null
   const data = cache ?? signal<T | undefined>(options.initial)
-  const error = signal<unknown>(undefined)
-  const loading = signal(false)
-  let run = 0
+  // The cached value is the page's (`persisted` shares it by key), so who may set it is too. On the server the
+  // cache is per request, and so is this.
+  const key = options.cacheKey && isBrowser() ? options.cacheKey : ''
+  const own: Owner = owners.get(key) ?? {
+    run: 0,
+    error: signal<unknown>(undefined),
+    loading: signal(false),
+  }
+  if (key) owners.set(key, own)
+  const { error, loading } = own
   const refetch = async (): Promise<void> => {
-    const id = ++run
+    const id = ++own.run
     loading.value = true
     error.value = undefined
     try {
       const value = await fetcher()
-      if (id === run) data.value = value
+      if (id === own.run) data.value = value
     } catch (e) {
-      if (id === run) error.value = e
+      if (id === own.run) error.value = e
     } finally {
-      if (id === run) loading.value = false
+      if (id === own.run) loading.value = false
     }
   }
   if (isBrowser()) void refetch()

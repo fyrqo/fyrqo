@@ -208,6 +208,8 @@ releases.error.value   // unknown
 await releases.refetch()
 ```
 
+Resources with the same `cacheKey` on a page are one data set: two islands that each call `resource(..., { cacheKey: 'releases' })` share `data`, `loading` and `error`, and the fetch started last, by either of them, is the one whose answer (or error) is shown. An older fetch that answers later is dropped, so a slow first request can't replace the newer result, on screen or in the cache. Without a `cacheKey`, each resource is on its own.
+
 ## API
 
 The storage drivers and the helpers of this page, from `fyrqo/store`. Every export of it is in the
@@ -252,7 +254,7 @@ Options of `resource`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
-| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). |
+| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
 
 ### `Resource`
