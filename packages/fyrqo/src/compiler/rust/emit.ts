@@ -480,12 +480,15 @@ export class Emitter {
         return `fyrqo::Value::from(${c}.env(${rustStr(name)}))`
       return this.fail(e, notPortableBinding(name, kind))
     }
-    if (a === 'params' && k)
-      return `fyrqo::Value::from(${c}.param(${rustStr(k)}).map(str::to_string))`
-    if (a === 'search' && k && path.length === 2) return `${c}.search().get(${rustStr(k)})`
-    if (a === 'locals' && k) return `${c}.local(${rustStr(k)})`
-    if (a === 'request' && k === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
-    if (a === 'request' && k === 'url') return `fyrqo::Value::str(${c}.url.href())`
+    // Two names and no more: `ctx.locals.user.name` reads `name` of what this gives (`member` does), it was
+    // the whole user.
+    const field = path.length === 2 ? k : undefined
+    if (a === 'params' && field)
+      return `fyrqo::Value::from(${c}.param(${rustStr(field)}).map(str::to_string))`
+    if (a === 'search' && field) return `${c}.search().get(${rustStr(field)})`
+    if (a === 'locals' && field) return `${c}.local(${rustStr(field)})`
+    if (a === 'request' && field === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
+    if (a === 'request' && field === 'url') return `fyrqo::Value::str(${c}.url.href())`
     if (path.length === 1 && a) return `${c}.to_value().get(${rustStr(a)})`
     // Iterable in JavaScript, with `has`, `getAll` and `size`; a read of anything but one name would be
     // `undefined` here, and a loop over it would run zero times.

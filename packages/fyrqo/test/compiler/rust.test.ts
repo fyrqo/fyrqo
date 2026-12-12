@@ -802,3 +802,34 @@ export default function P() { return <p /> }`,
   expect(e.message).not.toContain('ctx.fetch')
   expect(e.line).toBe(2)
 })
+
+/** The Rust of one endpoint body (`ctx` in scope), without platform bindings. */
+const endpoint = (body: string): string => {
+  const scan = scanModule(
+    '/app/src/routes/api/+server.ts',
+    'src/routes/api/+server.ts',
+    `import { json } from 'fyrqo/server'\nexport async function GET(ctx) {\n${body}\n}`,
+  )
+  return emitModule(scan, { resolve: () => undefined })
+}
+
+const failsEndpoint = (body: string, message: string | RegExp): PortableError => {
+  try {
+    endpoint(body)
+  } catch (e) {
+    expect(e).toBeInstanceOf(PortableError)
+    expect((e as Error).message).toMatch(message)
+    return e as PortableError
+  }
+  throw new Error('expected a PortableError')
+}
+
+test('a ctx field is read before its own properties, not in their place', () => {
+  // `ctx.locals.user.name` was `ctx.local("user")`, and `ctx.params.id.length` the id itself.
+  const code = endpoint(
+    'return json({ name: ctx.locals.user.name, n: ctx.params.id.length, m: ctx.request.method.length })',
+  )
+  expect(code).toContain('ctx.local("user").get("name")')
+  expect(code).toContain('fyrqo::Value::from(ctx.param("id").map(str::to_string)).length()')
+  expect(code).toContain('fyrqo::Value::str(ctx.method.as_str()).length()')
+})
