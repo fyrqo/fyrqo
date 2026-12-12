@@ -733,7 +733,7 @@ function resource<T>(fetcher: () => Promise<T>, options?: ResourceOptions<T>): R
 #### `searchParam`
 
 A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`.
-Back/forward navigation updates it. On the server it holds `initial`.
+Back/forward and client navigation update it. On the server it holds `initial`.
 
 ```ts
 function searchParam(name: string, initial?: string): Signal<string>

@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import '../dom/setup.ts'
 
 import { describe, expect, test } from 'bun:test'
-import { computed, runInScope, signal } from '#core'
+import { computed, createRoot, runInScope, signal } from '#core'
 import type { StoreOptions } from '../../src/store/index.ts'
 import {
   defineStore,
@@ -478,6 +478,27 @@ describe('helpers', () => {
     dispatchEvent(new PopStateEvent('popstate'))
     expect(q.value).toBe('back')
     expect(runInScope({ data: new Map() }, () => searchParam('x', 'srv')).value).toBe('srv')
+  })
+
+  test('searchParam follows a client navigation once it commits, and stops listening when disposed', () => {
+    history.replaceState(null, '', '/invoices?filter=due')
+    const [filter, dispose] = createRoot((d) => [searchParam('filter', 'all'), d] as const)
+    expect(filter.value).toBe('due')
+    // The client router pushes the next URL without a `popstate`, then says the navigation ended.
+    history.pushState(null, '', '/invoices?filter=paid')
+    document.dispatchEvent(new CustomEvent('fyrqo:navigate-end'))
+    expect(filter.value).toBe('paid')
+    // A navigation that never commits (refused, or overtaken) never ends: nothing to follow.
+    document.dispatchEvent(new CustomEvent('fyrqo:navigate-cancel'))
+    expect([filter.value, location.search]).toEqual(['paid', '?filter=paid'])
+    history.pushState(null, '', '/invoices')
+    document.dispatchEvent(new CustomEvent('fyrqo:navigate-end'))
+    expect([filter.value, location.search]).toEqual(['all', ''])
+    dispose()
+    history.pushState(null, '', '/invoices?filter=due')
+    document.dispatchEvent(new CustomEvent('fyrqo:navigate-end'))
+    dispatchEvent(new PopStateEvent('popstate'))
+    expect(filter.value).toBe('all')
   })
 
   test('resource tracks loading, data, errors and refetch', async () => {

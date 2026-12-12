@@ -237,6 +237,28 @@ test('a slow navigation overtaken by another: the island the next page replaces 
   await page.close()
 })
 
+test('a toolbar island that stays mounted follows the filter in the URL', async () => {
+  const page = await open('/filters?filter=due')
+  await page.waitForFunction(() => document.documentElement.dataset.toolbar === 'live')
+  const shown = (): Promise<string | null> => page.textContent('.toolbar output')
+  expect(await shown()).toBe('due')
+  await follow(page, '#paid')
+  expect([new URL(page.url()).search, await shown()]).toEqual(['?filter=paid', 'paid'])
+  // A navigation refused by a guard changes neither.
+  await refuse(page)
+  const cancelled = settled(page)
+  await page.click('#due')
+  expect(await cancelled).toBe('cancel')
+  expect([new URL(page.url()).search, await shown()]).toEqual(['?filter=paid', 'paid'])
+  await allow(page)
+  await follow(page, '#due')
+  expect([new URL(page.url()).search, await shown()]).toEqual(['?filter=due', 'due'])
+  // Back and Forward, as before.
+  expect(await traverse(page, 'back')).toBe('end')
+  expect(await shown()).toBe('paid')
+  await page.close()
+})
+
 /** Clicks `selector` and waits for the navigation it starts to end. */
 async function follow(page: Page, selector: string): Promise<void> {
   const done = settled(page)

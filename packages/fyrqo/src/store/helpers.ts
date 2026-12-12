@@ -27,7 +27,7 @@ const isBrowser = (): boolean => typeof location !== 'undefined' && !currentScop
 
 /**
  * A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`.
- * Back/forward navigation updates it. On the server it holds `initial`.
+ * Back/forward and client navigation update it. On the server it holds `initial`.
  */
 export function searchParam(name: string, initial = ''): Signal<string> {
   const read = (): string => new URLSearchParams(location.search).get(name) ?? initial
@@ -40,11 +40,17 @@ export function searchParam(name: string, initial = ''): Signal<string> {
     else url.searchParams.set(name, value)
     if (url.href !== location.href) history.replaceState(history.state, '', url)
   })
-  const onPop = (): void => {
+  const sync = (): void => {
     s.value = read()
   }
-  addEventListener('popstate', onPop)
-  onCleanup(() => removeEventListener('popstate', onPop))
+  // Back and Forward, and the client router's navigations, which move to the next URL without a `popstate`:
+  // its `navigate-end` comes once one has committed, at the URL it ended at (a cancelled one never ends).
+  addEventListener('popstate', sync)
+  document.addEventListener('fyrqo:navigate-end', sync)
+  onCleanup(() => {
+    removeEventListener('popstate', sync)
+    document.removeEventListener('fyrqo:navigate-end', sync)
+  })
   return s
 }
 
