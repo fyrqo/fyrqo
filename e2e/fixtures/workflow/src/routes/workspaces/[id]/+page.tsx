@@ -10,7 +10,8 @@ export default function Workspace(props: PageProps<{ id: number }>) {
   return (
     <>
       <h1>Workspace {id}</h1>
-      <Editor saved="saved" />
+      {/* Workspace 3 has an editor of its own: another island, which takes the place of the one before. */}
+      <Editor saved={id === 3 ? 'third' : 'saved'} />
       <a id="next" href={`/workspaces/${id + 1}`} data-no-prefetch>
         Next workspace
       </a>

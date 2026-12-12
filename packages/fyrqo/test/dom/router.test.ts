@@ -83,6 +83,8 @@ beforeAll(async () => {
     signals[url.pathname] = init?.signal
     if (url.pathname === '/boom') throw new TypeError('network down')
     if (gate && url.pathname !== '/_fyrqo/loading.json') await gate
+    // Fails once it has made the visitor wait: after the `+loading` page showed.
+    if (url.pathname === '/late-boom') throw new TypeError('network down')
     if (delays[url.pathname]) {
       await new Promise((r) => setTimeout(r, delays[url.pathname]))
       if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -562,6 +564,66 @@ describe('client router', () => {
     expect(document.querySelector('.skeleton')).toBeNull()
     expect(document.querySelector('h1')?.textContent).toBe('A, updated')
     await navigate('/slow')
+  })
+
+  test('+loading: the page under it stays in place, connected, and is there as it was when the navigation fails', async () => {
+    const outlet = document.querySelector('fyrqo-outlet') as Element
+    outlet.innerHTML = '<h1>Editor</h1><input name="draft">'
+    const heading = outlet.querySelector('h1')
+    const input = outlet.querySelector('input') as HTMLInputElement
+    input.value = 'unsent'
+    let release = (): void => {}
+    gate = new Promise((r) => {
+      release = r
+    })
+    const failed = new Promise<void>((r) =>
+      document.addEventListener(
+        'fyrqo:navigate-error',
+        (e) => {
+          e.preventDefault()
+          r()
+        },
+        { once: true },
+      ),
+    )
+    void navigate('/late-boom')
+    await Bun.sleep(20)
+    // The skeleton is what shows (the only thing in the outlet's slot); the page under it was not taken out.
+    const during = [
+      document.querySelector('.skeleton')?.textContent,
+      outlet.shadowRoot?.innerHTML,
+      heading?.isConnected,
+      input.isConnected,
+    ]
+    release()
+    gate = null
+    await failed
+    expect(during).toEqual(['Loading…', '<slot name="fyrqo-loading"></slot>', true, true])
+    expect([...outlet.children]).toEqual([heading, input] as Element[])
+    expect(input.value).toBe('unsent')
+    expect(outlet.shadowRoot?.innerHTML).toBe('<slot></slot>')
+    expect(outlet.hasAttribute('data-loading')).toBe(false)
+  })
+
+  test('+loading: on arrival, the page under it is morphed into the next one: what both have stays', async () => {
+    const outlet = document.querySelector('fyrqo-outlet') as Element
+    outlet.innerHTML = '<h1>Editor</h1><p id="kept">kept</p>'
+    const kept = outlet.querySelector('#kept')
+    pages['/next'] = { html: doc_('Next', '<h1>Next</h1><p id="kept">kept</p>') }
+    let release = (): void => {}
+    gate = new Promise((r) => {
+      release = r
+    })
+    const done = ended()
+    void navigate('/next')
+    await Bun.sleep(20)
+    expect(document.querySelector('.skeleton')).not.toBeNull()
+    release()
+    gate = null
+    await done
+    expect(outlet.querySelector('#kept')).toBe(kept)
+    expect(document.querySelector('.skeleton')).toBeNull()
+    expect(outlet.querySelector('h1')?.textContent).toBe('Next')
   })
 
   test('prefetch on hover: the click reuses the prefetched page', async () => {

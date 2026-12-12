@@ -141,9 +141,15 @@ if (config.loading) {
   else setTimeout(fetchLoading, 300)
 }
 
-/** The page content swapped out for a `+loading` page, to put back if the navigation fails. */
-let stashed: { outlet: Element; nodes: Node[] } | null = null
+/** The outlet showing a `+loading` page, and that page, if one is. */
+let stashed: { outlet: Element; skeleton: Element } | null = null
+const SLOT = 'fyrqo-loading'
 
+/**
+ * Shows the `+loading` page in place of the outlet's content. That content stays where it is, connected but not
+ * shown (only the skeleton goes to the outlet's slot): its islands, what was typed in them and their state live
+ * on until the navigation commits, and come back untouched if it fails.
+ */
 function showLoading(to: URL): void {
   // Only within the same section: the skeleton is designed for the layout already on screen.
   const page = loadingPages.find((p) => p.test.test(to.pathname))
@@ -151,14 +157,27 @@ function showLoading(to: URL): void {
   const outlets = document.querySelectorAll('fyrqo-outlet')
   const outlet = outlets[outlets.length - 1]
   if (!page || !outlet || stashed) return
-  stashed = { outlet, nodes: [...outlet.childNodes] }
-  outlet.innerHTML = page.html
+  const skeleton = document.createElement('div')
+  skeleton.setAttribute('slot', SLOT)
+  skeleton.style.display = 'contents'
+  skeleton.innerHTML = page.html
+  outlet.append(skeleton)
+  stashed = { outlet, skeleton }
+  slot(outlet, ` name="${SLOT}"`)
   outlet.setAttribute('data-loading', '')
 }
 
+/** What the outlet shows: its content (the default slot), or only the `+loading` page. */
+function slot(outlet: Element, name = ''): void {
+  const shadow = outlet.shadowRoot ?? outlet.attachShadow({ mode: 'open' })
+  shadow.innerHTML = `<slot${name}></slot>`
+}
+
+/** Takes the `+loading` page away: the outlet shows its own content again. */
 function restoreContent(): void {
   if (!stashed) return
-  stashed.outlet.replaceChildren(...stashed.nodes)
+  stashed.skeleton.remove()
+  slot(stashed.outlet)
   stashed.outlet.removeAttribute('data-loading')
   stashed = null
 }
@@ -181,9 +200,8 @@ function start(kind: 'loading' | 'submitting', to: URL): void {
   }, SHOW_AFTER)
 }
 
-function finish(swapped = false): void {
-  if (swapped) stashed = null
-  else restoreContent()
+function finish(): void {
+  restoreContent()
   clearTimeout(reveal)
   clearTimeout(skeleton)
   clearInterval(trickle)
@@ -298,11 +316,9 @@ function swap(next: Document): void {
     if (v) root.setAttribute(a, v)
     else if (a === 'dir') root.removeAttribute(a)
   }
-  // The `+loading` page was a placeholder: the new content replaces it.
-  if (stashed) {
-    stashed.outlet.removeAttribute('data-loading')
-    stashed = null
-  }
+  // The `+loading` page was a placeholder: the page under it is morphed into the new one, as it would have been
+  // without it. What both have (an island with the same inputs) lives on; what goes is disposed, once.
+  restoreContent()
   morph(document.body, next.body)
   // New server state for stores created on this page (live stores keep their values).
   const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[Symbol.for('fyrqo.stores')]
@@ -525,7 +541,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     } else if (!options.keepScroll)
       placeFocus(find('[autofocus]') ?? find('main h1') ?? find('h1') ?? find('main'), true)
     announce()
-    finish(true)
+    finish()
     // Where it ended: after a redirect that is not where it was asked to go.
     const done = { ...nav, to: final }
     for (const fn of [...shared.after]) fn(done)
