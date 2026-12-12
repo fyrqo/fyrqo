@@ -165,10 +165,60 @@ export const SCANNED = [...TYPED, 'rs', 'toml', 'yml', 'yaml', 'html']
 export const LINTED = [...TYPED, 'css', 'graphql', 'gql']
 
 /**
+ * Inputs from outside the repository, each part of the hash of the units it can change. The values are read
+ * when the preflight runs (`scripts/preflight-cache.ts`). `rust`: the units that reach a `Cargo.toml` or a file that runs a Rust tool (`RUST_TOOLS`); `e2e`: the
+ * browser and adapter tests; a list: those units.
+ */
+export const EXTERNAL: Record<string, { units: 'all' | 'rust' | 'e2e' | string[]; why: string }> = {
+  lockfile: {
+    units: 'all',
+    why: 'bun.lock: every installed package, Playwright and Biome included',
+  },
+  bun: { units: 'all', why: 'the runtime of every step and test' },
+  node: { units: 'all', why: 'the adapter tests run Node; CodeQL extracts with it' },
+  os: { units: 'all', why: 'the system and its libraries' },
+  scripts: {
+    units: 'all',
+    why: 'the preflight and the registry themselves: a change in how a unit runs or what it reads runs it again',
+  },
+  rust: {
+    units: 'rust',
+    why: 'rustc, Cargo, rustfmt and the installed targets (wasm32): the crates, the addon, the Rust builds of apps',
+  },
+  chrome: { units: 'e2e', why: 'the browser the e2e tests drive (CHROME_PATH) and its version' },
+  fonts: {
+    units: 'e2e',
+    why: 'the faces fontconfig gives the generic families: layout checks measure text',
+  },
+  wrangler: {
+    units: ['e2e:cloudflare'],
+    why: 'the Wrangler and workers-types that e2e/cloudflare.test.ts installs once into .fyrqo/cloudflare-e2e',
+  },
+  base: {
+    units: ['feature-docs'],
+    why: 'the commit the branch left main at: the changesets are compared with it',
+  },
+  codeql: {
+    units: ['codeql'],
+    why: 'the CodeQL CLI and its queries, and the alerts main already has (asked of GitHub): only new ones fail',
+  },
+}
+
+/**
  * Unit tests that read every file of the work tree, each with why: their unit depends on all of them (a new
  * file, a changed one), not on what their imports reach.
  */
 export const READS_EVERYTHING: Record<string, string> = {
   'test:scripts/registry':
     'it makes the registry from every file and compares it with scripts/registry.json',
+  'test:scripts/preflight-cache': 'it hashes the work tree and the units of the registry',
+}
+
+/**
+ * Units that are never cached, each with why: they run every time. The network is the reason: a result that
+ * depends on what a server answers today says nothing about tomorrow.
+ */
+export const NEVER_CACHED: Record<string, string> = {
+  'e2e:package':
+    'it installs the packed packages into a fresh app with `bun install` and no lockfile: their dependencies are whatever npm serves that day',
 }

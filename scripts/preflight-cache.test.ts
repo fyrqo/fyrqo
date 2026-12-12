@@ -1,0 +1,269 @@
+/**
+ * The preflight's memory (scripts/preflight-cache.ts): a change reaches exactly the units that use it, the
+ * outside inputs are in every hash they can change, only a whole pass is ever reused, and a revert finds its pass.
+ */
+import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { command, plan } from './preflight.ts'
+import {
+  cached,
+  envKeys,
+  Hasher,
+  hasOnly,
+  KEEP,
+  keepReport,
+  keptReport,
+  passOf,
+  type RunRecord,
+  readJunit,
+  record,
+  type Store,
+  treeState,
+  verdict,
+} from './preflight-cache.ts'
+import { generate, type Job } from './registry.ts'
+
+const ROOT = join(import.meta.dir, '..')
+const reg = generate()
+const units = plan(reg, new Set<Job>(['main', 'rust', 'e2e', 'codeql']), 'base')
+const { blobs } = treeState()
+const ENV = {
+  lockfile: 'lock-1',
+  bun: '1.4.5',
+  node: 'v24',
+  os: 'linux',
+  scripts: 'scripts-1',
+  rust: 'rustc 1',
+  chrome: 'Chrome 1',
+  fonts: 'fonts-1',
+  wrangler: 'wrangler 4',
+  base: 'base-1',
+  codeql: 'codeql-1',
+}
+const hashes = (b: Map<string, string>, env: { [key: string]: string } = ENV) => {
+  const h = new Hasher(reg, b, env)
+  return new Map(units.map((u) => [u, h.hash(u)]))
+}
+const base = hashes(blobs)
+/** The units whose hash changes when these files change. */
+const changedBy = (files: string[]): Set<string> => {
+  const b = new Map(blobs)
+  for (const f of files) b.set(f, `changed ${b.get(f)}`)
+  const after = hashes(b)
+  return new Set(units.filter((u) => after.get(u) !== base.get(u)))
+}
+/** The units that reach a file in the registry (the coverage check also through the unit tests it reads). */
+const reaching = (file: string): Set<string> => {
+  const h = new Hasher(reg, blobs, ENV)
+  const direct = units.filter((u) => h.closure(u).files.has(file))
+  return new Set(direct)
+}
+const E2E = units.filter((u) => u.startsWith('e2e:'))
+
+describe('hashes', () => {
+  for (const file of [
+    'packages/fyrqo/src/core/reactive.ts',
+    'packages/fyrqo/src/dom/morph.ts',
+    'packages/fyrqo/spec/defs/index.ts',
+    'crates/fyrqo/src/lib.rs',
+    'packages/fyrqo/test/core/reactive.test.ts',
+    'docs/rfcs/0010-one-package.md',
+    'examples/blog/src/routes/+page.tsx',
+  ])
+    test(`a change in ${file} changes the hash of every unit that reaches it, and of no other`, () => {
+      const changed = changedBy([file])
+      expect([...changed].sort()).toEqual([...reaching(file)].sort())
+      expect(changed.size).toBeGreaterThan(0)
+      expect(changed.size).toBeLessThan(units.length)
+    })
+
+  test('src/core runs the core, dom and compiler tests and the e2e tests, not the crates or a script', () => {
+    const changed = changedBy(['packages/fyrqo/src/core/reactive.ts'])
+    for (const u of [
+      'test:core',
+      'test:dom',
+      'test:compiler',
+      'coverage',
+      'e2e:basic',
+      'e2e:workflow',
+    ])
+      expect(changed.has(u), u).toBe(true)
+    for (const u of ['cargo-test:fyrqo', 'clippy:fyrqo', 'test:scripts/codeql', 'test:fmt'])
+      expect(changed.has(u), u).toBe(false)
+  })
+
+  test('a spec def runs the Rust tests of the crates it generates into, and the parity runs', () => {
+    const changed = changedBy(['packages/fyrqo/spec/defs/index.ts'])
+    for (const u of ['cargo-test:fyrqo', 'cargo-test:fyrqo-server', 'parity:basic', 'test:spec'])
+      expect(changed.has(u), u).toBe(true)
+    expect(changed.has('cargo-fmt:fyrqo')).toBe(false)
+    expect(changed.has('test:core')).toBe(false)
+  })
+
+  test('a docs-only change runs the steps that read every file, and nothing else', () => {
+    expect([...changedBy(['docs/rfcs/0010-one-package.md'])].sort()).toEqual([
+      'coverage',
+      'feature-docs',
+      'gen-check',
+      'test:scripts/preflight-cache',
+      'test:scripts/registry',
+    ])
+  })
+
+  test('a test-only change runs its own unit (and the coverage check over it)', () => {
+    const changed = changedBy(['packages/fyrqo/test/core/reactive.test.ts'])
+    expect(changed.has('test:core')).toBe(true)
+    expect(changed.has('coverage')).toBe(true)
+    expect(changed.has('test:dom')).toBe(false)
+    expect(E2E.some((u) => changed.has(u))).toBe(false)
+  })
+
+  test('the lockfiles, Bun, Node and the system are in every hash; the Rust toolchain in the Rust ones', () => {
+    for (const u of units)
+      expect(envKeys(reg, u, new Hasher(reg, blobs, ENV).closure(u).files)).toEqual(
+        expect.arrayContaining(['lockfile', 'bun', 'node', 'os', 'scripts']),
+      )
+    for (const key of ['lockfile', 'bun', 'node', 'os', 'scripts']) {
+      const moved = hashes(blobs, { ...ENV, [key]: 'other' })
+      expect(units.filter((u) => moved.get(u) === base.get(u))).toEqual([])
+    }
+    const rust = hashes(blobs, { ...ENV, rust: 'rustc 2' })
+    const moved = units.filter((u) => rust.get(u) !== base.get(u))
+    for (const u of [
+      'cargo-test:fyrqo',
+      'clippy:fyrqo-worker',
+      'wasm32',
+      'parity:blog',
+      'e2e:basic',
+    ])
+      expect(moved, u).toContain(u)
+    expect(moved).not.toContain('test:core')
+    expect(moved).not.toContain('e2e:workflow')
+    // Cargo.lock is a file of every crate.
+    const lock = changedBy(['Cargo.lock'])
+    expect(lock.has('cargo-test:fyrqo')).toBe(true)
+    expect(lock.has('test:core')).toBe(false)
+  })
+
+  test('Chrome and the fonts are in the e2e hashes only; CodeQL and the base commit in their own', () => {
+    const chrome = hashes(blobs, { ...ENV, chrome: 'Chrome 2' })
+    expect(units.filter((u) => chrome.get(u) !== base.get(u)).sort()).toEqual(E2E.sort())
+    const codeql = hashes(blobs, { ...ENV, codeql: 'codeql-2' })
+    expect(units.filter((u) => codeql.get(u) !== base.get(u))).toEqual(['codeql'])
+    const from = hashes(blobs, { ...ENV, base: 'base-2' })
+    expect(units.filter((u) => from.get(u) !== base.get(u))).toEqual(['feature-docs'])
+  })
+})
+
+describe('results', () => {
+  const run = (result: RunRecord['result'], hash: string): RunRecord => ({
+    hash,
+    result,
+    pass: 1,
+    fail: 0,
+    skip: 0,
+    seconds: 1,
+    date: `d-${hash}`,
+    commit: '',
+    tree: `t-${hash}`,
+    env: {},
+  })
+
+  test('only a pass with the same hash is reused; --no-cache reuses nothing', () => {
+    expect(cached(run('pass', 'a'), 'a', 'test:core', false)).toBe(true)
+    expect(cached(run('pass', 'a'), 'b', 'test:core', false)).toBe(false)
+    expect(cached(run('fail', 'a'), 'a', 'test:core', false)).toBe(false)
+    expect(cached(run('incomplete', 'a'), 'a', 'test:core', false)).toBe(false)
+    expect(cached(undefined, 'a', 'test:core', false)).toBe(false)
+    expect(cached(run('pass', 'a'), 'a', 'test:core', true)).toBe(false)
+    // Never cached: it installs from npm.
+    expect(cached(run('pass', 'a'), 'a', 'e2e:package', false)).toBe(false)
+  })
+
+  test('a failure, a skipped test, a run with .only or none at all writes no pass', () => {
+    const report = (tests: number, failures: number, skipped: number) => ({
+      tests,
+      failures,
+      skipped,
+    })
+    expect(verdict(0, report(3, 0, 0), []).result).toBe('pass')
+    expect(verdict(1, report(3, 0, 0), []).result).toBe('fail')
+    expect(verdict(0, report(3, 1, 0), []).result).toBe('fail')
+    expect(verdict(0, report(3, 0, 1), []).result).toBe('incomplete')
+    expect(verdict(0, report(0, 0, 0), []).result).toBe('incomplete')
+    expect(verdict(0, report(3, 0, 0), ['scripts/x.test.ts']).result).toBe('incomplete')
+    expect(verdict(0, undefined, []).result).toBe('pass')
+    expect(verdict(2, undefined, []).result).toBe('fail')
+    const store: Store = { units: {} }
+    record(store, 'test:core', run('incomplete', 'a'))
+    expect(store.units['test:core']?.passes).toEqual([])
+    record(store, 'test:core', run('pass', 'a'))
+    expect(passOf(store.units['test:core'], 'a')).toBeTruthy()
+    // The same inputs failing now: the pass they had is dropped.
+    record(store, 'test:core', run('fail', 'a'))
+    expect(passOf(store.units['test:core'], 'a')).toBeUndefined()
+    expect(cached(store.units['test:core'], 'a', 'test:core', false)).toBe(false)
+  })
+
+  test('reverting a change finds the pass of the tree before it; a unit keeps its last passes', () => {
+    const store: Store = { units: {} }
+    record(store, 'test:core', run('pass', 'before'))
+    record(store, 'test:core', run('pass', 'changed'))
+    expect(cached(store.units['test:core'], 'before', 'test:core', false)).toBe(true)
+    expect(passOf(store.units['test:core'], 'before')?.date).toBe('d-before')
+    for (let i = 0; i < KEEP; i++) record(store, 'test:core', run('pass', `h${i}`))
+    expect(store.units['test:core']?.passes?.length).toBe(KEEP)
+    expect(cached(store.units['test:core'], 'before', 'test:core', false)).toBe(false)
+  })
+
+  test('a coverage report holds only while the files it covers are unchanged', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'preflight-cover-'))
+    try {
+      const lcov = 'SF:packages/fyrqo/src/core/reactive.ts\nDA:1,1\nLF:1\nLH:1\nend_of_record\n'
+      const files = new Map([['packages/fyrqo/src/core/reactive.ts', 'blob-1']])
+      keepReport('test:core', 'h', lcov, files, dir)
+      expect(keptReport('test:core', 'h', files, dir).lcov).toBe(lcov)
+      const changed = new Map([['packages/fyrqo/src/core/reactive.ts', 'blob-2']])
+      expect(keptReport('test:core', 'h', changed, dir).stale).toBe(
+        'packages/fyrqo/src/core/reactive.ts',
+      )
+      expect(keptReport('test:core', 'other', files, dir).missing).toBe(true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("a run's counts come from its JUnit report, and a test file with .only is found", () => {
+    const xml = `<testsuites name="bun test" tests="3" failures="1" skipped="1"><testsuite name="x">
+      <testcase name="a" time="2.5" />
+      <testcase name="b" time="1"><failure message="no">no</failure></testcase>
+      <testcase name="c" time="0"><skipped /></testcase></testsuite></testsuites>`
+    expect(readJunit(xml)).toEqual({ tests: 3, failures: 1, skipped: 1 })
+    expect(hasOnly(['scripts/preflight-cache.test.ts', 'scripts/missing.test.ts'])).toEqual([])
+  })
+
+  test('a unit test runs with a JUnit and a coverage report; the coverage check reads the merged one', () => {
+    const cmd = command(reg, 'test:core', { junit: 'j.xml', coverage: 'c' })
+    expect(cmd.slice(0, 2)).toEqual(['bun', 'test'])
+    expect(cmd).toContain('--reporter-outfile=j.xml')
+    expect(cmd).toContain('--coverage-dir=c')
+    expect(command(reg, 'e2e:basic', { junit: 'j.xml', coverage: 'c' })).not.toContain('--coverage')
+    expect(command(reg, 'coverage', { junit: '', coverage: '' })).toContain('--merged')
+    expect(command(reg, 'feature-docs', { base: 'abc', junit: '', coverage: '' }).at(-1)).toBe(
+      'abc',
+    )
+  })
+
+  test('--no-cache lists every unit to run, whatever the store holds', () => {
+    const r = Bun.spawnSync(
+      [process.execPath, join(ROOT, 'scripts/preflight.ts'), '--affected', '--no-cache'],
+      { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' },
+    )
+    const out = r.stdout.toString()
+    expect(r.exitCode, r.stderr.toString()).toBe(0)
+    expect(out).toMatch(/AFFECTED: \d+ to run, 0 cached/)
+    expect(out).toContain('test:core: --no-cache')
+  })
+})

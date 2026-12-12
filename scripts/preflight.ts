@@ -7,21 +7,60 @@
  *   bun run preflight --e2e      and the browser and adapter tests (Chrome; CHROME_PATH)
  *   bun run preflight --codeql   and GitHub's code scanning (`scripts/codeql.ts`; needs the CodeQL CLI)
  *
- * Every step runs, also after one has failed, and the list at the end names the failures. Each step's output is
- * in `.preflight/<step>.log`. `PREFLIGHT_WRAP` is put in front of every command (a memory limit, a lock).
+ * The checks run as units (`scripts/registry.json`): the unit tests one area of `fyrqo` (or one script's test) at
+ * a time, then the coverage check over all of their reports; fmt, clippy and the tests one crate at a time; the
+ * parity run one example at a time; the e2e tests one file at a time. Every unit runs, also after one has failed,
+ * and the last line names the failures: `PREFLIGHT OK (<n> run, <m> cached)`, `PREFLIGHT FAILED: <units>`, or
+ * `PREFLIGHT INCOMPLETE: <units>` when nothing failed and a test run skipped a test or had `.only`. Each unit's
+ * output is in `.preflight/<unit>.log`. `PREFLIGHT_WRAP` is put in front of every command (a memory limit, a lock).
+ *
+ * What passed is not run again while nothing it depends on changes (`scripts/preflight-cache.ts`; what each unit
+ * depends on is in the registry): `cached <unit> (passed <date>)`. The results are in `.preflight/status.json`.
+ *   bun run preflight --affected   runs nothing: each unit that would run, and why (the path from what changed)
+ *   bun run preflight --no-cache   runs everything, and writes every result again
+ *   bun run preflight --status     the results, the tree each was taken at, and whether they hold for the tree now
+ * CI keeps nothing between runs: it runs everything on every pull request and on main.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { merge } from './coverage-check.ts'
+import {
+  cached,
+  environment,
+  fileName,
+  Hasher,
+  hasOnly,
+  keepReport,
+  keptReport,
+  loadStore,
+  passOf,
+  type RunRecord,
+  readJunit,
+  record,
+  saveStore,
+  treeState,
+  verdict,
+  why,
+} from './preflight-cache.ts'
+import { generate, type Job, type Registry } from './registry.ts'
 
 const ROOT = join(import.meta.dir, '..')
 const LOGS = join(ROOT, '.preflight')
-const wrap = (process.env.PREFLIGHT_WRAP ?? '').split(' ').filter(Boolean)
-const flags = new Set(process.argv.slice(2))
+/** Where the coverage check reads the merged reports of the unit tests. */
+const MERGED = '.preflight/coverage.lcov'
 
-interface Step {
-  name: string
-  cmd: string[]
+/** The flags that add a job, and the flags of the cache. */
+export const JOB_FLAGS: Record<string, Job> = {
+  '--rust': 'rust',
+  '--e2e': 'e2e',
+  '--codeql': 'codeql',
 }
+const CACHE_FLAGS = ['--affected', '--status', '--no-cache']
+
+const git = (...args: string[]): string =>
+  Bun.spawnSync(['git', ...args], { cwd: ROOT })
+    .stdout.toString()
+    .trim()
 
 /** The commit the branch left `main` at: what CI compares a pull request with. */
 function base(): string | undefined {
@@ -30,65 +69,253 @@ function base(): string | undefined {
   return found.exitCode === 0 && sha ? sha : undefined
 }
 
-const steps: Step[] = [
-  { name: 'install', cmd: ['bun', 'install', '--frozen-lockfile'] },
-  { name: 'gen-check', cmd: ['bun', 'run', 'gen:check'] },
-  { name: 'lint', cmd: ['bun', 'run', 'lint'] },
-  { name: 'typecheck', cmd: ['bun', 'run', 'typecheck'] },
-]
-const from = base()
-// A feature changeset needs a docs/guide change in the same pull request (CI runs this on pull requests).
-if (from) steps.push({ name: 'feature-docs', cmd: ['bun', 'scripts/feature-docs.ts', from] })
-steps.push(
-  // With coverage and its thresholds, as CI runs them: plain `bun run test` passes where this fails.
-  { name: 'test', cmd: ['bun', 'run', 'test:coverage'] },
-  { name: 'size', cmd: ['bun', 'run', 'size'] },
-)
-if (flags.has('--rust'))
-  steps.push(
-    { name: 'cargo-fmt', cmd: ['cargo', 'fmt', '--all', '--check'] },
-    {
-      name: 'clippy',
-      cmd: ['cargo', 'clippy', '--workspace', '--all-targets', '--', '-D', 'warnings'],
-    },
-    { name: 'cargo-test', cmd: ['cargo', 'test', '--workspace'] },
-    {
-      name: 'wasm32',
-      cmd: ['cargo', 'build', '-p', 'fyrqo', '--target', 'wasm32-unknown-unknown'],
-    },
-    {
-      name: 'clippy-worker',
-      cmd: [
-        'cargo',
-        'clippy',
-        '-p',
-        'fyrqo-worker',
-        '--target',
-        'wasm32-unknown-unknown',
-        '--',
-        '-D',
-        'warnings',
-      ],
-    },
-    { name: 'parity', cmd: ['bun', 'run', 'e2e:rust'] },
-  )
-if (flags.has('--e2e')) steps.push({ name: 'e2e', cmd: ['bun', 'run', 'e2e'] })
-if (flags.has('--codeql')) steps.push({ name: 'codeql', cmd: ['bun', 'scripts/codeql.ts'] })
+/** The units of a run, in the registry's order: the main job's, and those of the jobs the flags add. */
+export function plan(reg: Registry, jobs: Set<Job>, from: string | undefined): string[] {
+  return Object.entries(reg.units)
+    .filter(([id, u]) => jobs.has(u.job) && (id !== 'feature-docs' || from !== undefined))
+    .map(([id]) => id)
+}
 
-mkdirSync(LOGS, { recursive: true })
-const failed: string[] = []
-for (const { name, cmd } of steps) {
-  const started = performance.now()
-  const run = Bun.spawnSync([...wrap, ...cmd], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' })
-  const log = join(LOGS, `${name}.log`)
-  writeFileSync(log, `$ ${cmd.join(' ')}\n${run.stdout.toString()}${run.stderr.toString()}`)
-  const seconds = Math.round((performance.now() - started) / 1000)
-  const ok = run.exitCode === 0
-  if (!ok) failed.push(name)
-  console.log(`${ok ? 'pass' : 'FAIL'}  ${name} (${seconds}s)${ok ? '' : `  → ${log}`}`)
+/** Whether a unit is a unit test whose coverage the coverage check reads. */
+const reports = (reg: Registry, id: string): boolean =>
+  reg.units.coverage?.after?.includes(id) ?? false
+
+/** The command a unit runs here: with the base commit, a JUnit report, a coverage report. */
+export function command(
+  reg: Registry,
+  id: string,
+  options: { base?: string; junit: string; coverage: string },
+): string[] {
+  const unit = reg.units[id]
+  const cmd = unit?.cmd ?? []
+  if (id === 'feature-docs' && options.base) return [...cmd, options.base]
+  if (id === 'coverage') return [...cmd, MERGED, '--merged']
+  if (unit?.kind !== 'test') return cmd
+  const extra = [`--reporter=junit`, `--reporter-outfile=${options.junit}`]
+  if (reports(reg, id))
+    extra.push('--coverage', '--coverage-reporter=lcov', `--coverage-dir=${options.coverage}`)
+  return [...cmd.slice(0, 2), ...extra, ...cmd.slice(2)]
 }
-if (failed.length > 0) {
-  console.log(`PREFLIGHT FAILED: ${failed.join(' ')}`)
-  process.exit(1)
+
+/** `--status`: the store, the tree each result was taken at, and which units pass at the tree as it is now. */
+function status(reg: Registry): void {
+  const store = loadStore()
+  const ids = plan(reg, new Set<Job>(['main', 'rust', 'e2e', 'codeql']), base())
+  const state = treeState()
+  const env = environment(state.blobs, { rust: true, e2e: true, base: base(), codeql: true })
+  const hasher = new Hasher(reg, state.blobs, env)
+  console.log(
+    store.tree
+      ? `Last run at tree ${store.tree} (commit ${store.commit}, ${store.date}). The tree now: ${state.tree}.`
+      : 'No run recorded here yet.',
+  )
+  let current = 0
+  const not: string[] = []
+  const checked = ids.filter((id) => reg.units[id]?.kind !== 'producer')
+  for (const id of checked) {
+    const r = store.units[id]
+    const pass = passOf(r, hasher.hash(id))
+    if (pass) current++
+    else not.push(id)
+    if (r)
+      console.log(
+        `${r.result.padEnd(10)} ${id} ${r.date} ${r.seconds}s at tree ${r.tree}${pass ? (pass.hash === r.hash ? '' : ` (holds: passed ${pass.date})`) : ' (its inputs changed since)'}${r.passes?.length ? `, ${r.passes.length} pass(es) kept` : ''}`,
+      )
+  }
+  console.log(
+    not.length
+      ? `${current} of ${checked.length} units pass at tree ${state.tree}; not: ${not.slice(0, 20).join(' ')}${not.length > 20 ? ` and ${not.length - 20} more` : ''}`
+      : `Every unit of \`bun run preflight --rust --e2e --codeql\` passed at tree ${state.tree}.`,
+  )
 }
-console.log('PREFLIGHT OK')
+
+if (import.meta.main) {
+  const args = process.argv.slice(2)
+  const unknown = args.filter((a) => !(a in JOB_FLAGS) && !CACHE_FLAGS.includes(a))
+  if (unknown.length) {
+    console.error(
+      `Unknown: ${unknown.join(' ')}. The flags are ${[...Object.keys(JOB_FLAGS), ...CACHE_FLAGS].join(', ')}.`,
+    )
+    process.exit(2)
+  }
+  const reg = generate()
+  if (args.includes('--status')) {
+    status(reg)
+    process.exit(0)
+  }
+  const noCache = args.includes('--no-cache')
+  const jobs = new Set<Job>(['main'])
+  for (const a of args) {
+    const job = JOB_FLAGS[a]
+    if (job) jobs.add(job)
+  }
+  const from = base()
+  const ids = plan(reg, jobs, from)
+  const wrap = (process.env.PREFLIGHT_WRAP ?? '').split(' ').filter(Boolean)
+  mkdirSync(LOGS, { recursive: true })
+  const store = loadStore()
+  const state = treeState()
+  const env = environment(state.blobs, {
+    rust: Bun.which('rustc') !== null,
+    e2e: jobs.has('e2e'),
+    ...(from ? { base: from } : {}),
+    codeql: jobs.has('codeql'),
+  })
+  const hasher = new Hasher(reg, state.blobs, env)
+  /** A unit is skipped on a recorded pass of its hash; a unit test also needs its coverage report, unchanged. */
+  const skips = (id: string): boolean =>
+    cached(store.units[id], hasher.hash(id), id, noCache) &&
+    (!reports(reg, id) || keptReport(id, hasher.hash(id), state.blobs).lcov !== undefined)
+  const producers = ids.filter((id) => reg.units[id]?.kind === 'producer')
+  const checks = ids.filter((id) => reg.units[id]?.kind !== 'producer')
+  const needed = noCache || checks.some((id) => !skips(id))
+
+  if (args.includes('--affected')) {
+    let n = 0
+    for (const id of ids) {
+      const producer = producers.includes(id)
+      if (producer ? !needed : skips(id)) continue
+      n++
+      const reasons = producer
+        ? ['it makes what the units below need']
+        : why(id, store.units[id], hasher, noCache)
+      console.log(`${id}: ${reasons[0]}`)
+      for (const r of reasons.slice(1)) console.log(`    ${r}`)
+    }
+    console.log(`AFFECTED: ${n} to run, ${ids.length - n} cached (at tree ${state.tree})`)
+    process.exit(0)
+  }
+
+  const commit = git('rev-parse', 'HEAD')
+  // Local time, written as 2026-12-12 14:05.
+  const now = (): string => new Date().toLocaleString('sv').slice(0, 16)
+  const failed: string[] = []
+  const incomplete: string[] = []
+  let ran = 0
+  let kept = 0
+  const remember = (
+    id: string,
+    v: Pick<RunRecord, 'result' | 'pass' | 'fail' | 'skip'>,
+    seconds: number,
+  ): void => {
+    record(store, id, {
+      hash: hasher.hash(id),
+      ...v,
+      seconds,
+      date: now(),
+      commit,
+      tree: state.tree,
+      env: hasher.envOf(id),
+    })
+    Object.assign(store, { tree: state.tree, commit, date: now() })
+    saveStore(store, state.blobs, state.tree)
+  }
+  /** Runs one command, its output to the unit's log. */
+  const execute = (cmd: string[], log: string): { code: number; seconds: number } => {
+    const started = performance.now()
+    const r = Bun.spawnSync([...wrap, ...cmd], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' })
+    writeFileSync(log, `$ ${cmd.join(' ')}\n${r.stdout.toString()}${r.stderr.toString()}`)
+    return { code: r.exitCode ?? 1, seconds: Math.round((performance.now() - started) / 1000) }
+  }
+  const show = (
+    id: string,
+    result: RunRecord['result'],
+    seconds: number,
+    log: string,
+    note = '',
+  ): void =>
+    console.log(
+      `${result === 'pass' ? 'pass ' : result === 'fail' ? 'FAIL ' : 'INCOMPLETE'} ${id} (${seconds}s${note ? `; ${note}` : ''})${result === 'pass' ? '' : `  → ${log}`}`,
+    )
+
+  for (const id of ids) {
+    const unit = reg.units[id]
+    if (!unit) continue
+    const log = join(LOGS, `${fileName(id)}.log`)
+    if (unit.kind === 'producer') {
+      if (!needed) {
+        kept++
+        console.log(`cached ${id} (nothing that runs needs it)`)
+        continue
+      }
+      const r = execute(unit.cmd, log)
+      ran++
+      if (r.code !== 0) failed.push(id)
+      show(id, r.code === 0 ? 'pass' : 'fail', r.seconds, log)
+      continue
+    }
+    if (skips(id)) {
+      kept++
+      console.log(`cached ${id} (passed ${passOf(store.units[id], hasher.hash(id))?.date ?? '?'})`)
+      continue
+    }
+
+    if (id === 'coverage') {
+      // The reports of the unit tests, each kept with its pass: one that did not pass leaves nothing to check.
+      const before = (unit.after ?? []).filter((a) => ids.includes(a))
+      const missing = before.filter(
+        (a) => keptReport(a, hasher.hash(a), state.blobs).lcov === undefined,
+      )
+      if (missing.length) {
+        writeFileSync(log, `No passing coverage report of: ${missing.join(' ')}\n`)
+        remember(id, { result: 'incomplete', pass: 0, fail: 0, skip: 0 }, 0)
+        if (!failed.some((f) => missing.includes(f))) incomplete.push(id)
+        console.log(`skip  ${id}: ${missing.length} unit test run(s) did not pass`)
+        continue
+      }
+      const lcovs = before.map((a) => keptReport(a, hasher.hash(a), state.blobs).lcov ?? '')
+      writeFileSync(join(ROOT, MERGED), merge(lcovs))
+      let r = execute(command(reg, id, { junit: '', coverage: '' }), log)
+      let note = `${before.length} reports`
+      if (r.code !== 0) {
+        // Close to the bar, or under it: the whole run decides, as CI runs it.
+        const whole = execute(['bun', 'run', 'test:coverage'], log)
+        r = { code: whole.code, seconds: r.seconds + whole.seconds }
+        note = 'the merged reports fell short; the whole run decided'
+      }
+      ran++
+      const v = verdict(r.code, undefined, [])
+      remember(id, v, r.seconds)
+      if (v.result === 'fail') failed.push(id)
+      show(id, v.result, r.seconds, log, note)
+      continue
+    }
+
+    const junit = join(LOGS, `${fileName(id)}.xml`)
+    const coverage = join(LOGS, 'coverage-run', fileName(id))
+    rmSync(junit, { force: true })
+    rmSync(coverage, { recursive: true, force: true })
+    const r = execute(command(reg, id, { ...(from ? { base: from } : {}), junit, coverage }), log)
+    ran++
+    const report =
+      unit.kind === 'test' && existsSync(junit) ? readJunit(readFileSync(junit, 'utf8')) : undefined
+    const only = unit.kind === 'test' ? hasOnly(hasher.closure(id).files) : []
+    const v = verdict(r.code, report, only)
+    if (v.result === 'pass' && reports(reg, id)) {
+      const lcov = join(coverage, 'lcov.info')
+      // No report at all: the tests loaded no file the coverage counts (a script's own test).
+      const text = existsSync(lcov) ? readFileSync(lcov, 'utf8') : ''
+      keepReport(id, hasher.hash(id), text, state.blobs)
+    }
+    remember(id, v, r.seconds)
+    if (v.result === 'fail') failed.push(id)
+    if (v.result === 'incomplete') incomplete.push(id)
+    show(
+      id,
+      v.result,
+      r.seconds,
+      log,
+      v.result === 'incomplete' ? `${v.skip} skipped, no test, or a test file with .only` : '',
+    )
+  }
+  const counts = `(${ran} run, ${kept} cached)`
+  if (failed.length) {
+    console.log(`PREFLIGHT FAILED: ${failed.join(' ')} ${counts}`)
+    process.exit(1)
+  }
+  if (incomplete.length) {
+    console.log(`PREFLIGHT INCOMPLETE: ${incomplete.join(' ')} ${counts}`)
+    process.exit(2)
+  }
+  console.log(`PREFLIGHT OK ${counts}`)
+}
