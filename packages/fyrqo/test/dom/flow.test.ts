@@ -188,3 +188,75 @@ export function Rows() {
     expect(el.textContent).toBe('B0laterA11laterA22later')
   })
 })
+
+describe('ErrorBoundary retry (finding 75)', () => {
+  const RETRY = `import { ErrorBoundary, signal } from 'fyrqo'
+export const counts = { attempts: 0, clicks: 0 }
+export let failUntil = 1
+export const setFailUntil = (n: number) => { failUntil = n }
+export const later = signal(0)
+function Flaky() {
+  counts.attempts++
+  if (counts.attempts <= failUntil) throw new Error('attempt ' + counts.attempts)
+  return <p class="ok">{later.value > 0 ? (() => { throw new Error('after mount') })() : 'ready'}</p>
+}
+export function Panel() {
+  return (
+    <div>
+      <ErrorBoundary fallback={(e, reset) => (
+        <button onClick={() => { counts.clicks++; reset() }}>{(e as Error).message}</button>
+      )}>
+        <Flaky />
+      </ErrorBoundary>
+    </div>
+  )
+}`
+  interface Counts {
+    attempts: number
+    clicks: number
+  }
+
+  test('a failure in the first render: one click, one new attempt', async () => {
+    const { el, m } = await mount(RETRY, 'Panel')
+    const counts = m.counts as Counts
+    expect(el.textContent).toBe('attempt 1')
+    click(el.querySelector('button'))
+    // Before: one click, one render, and Retry stayed.
+    expect(counts).toEqual({ attempts: 2, clicks: 1 })
+    expect(el.textContent).toBe('ready')
+  })
+
+  test('repeated failures: each click is one attempt', async () => {
+    const m = await load(RETRY)
+    ;(m.setFailUntil as (n: number) => void)(3)
+    const el = document.createElement('div')
+    document.body.append(el)
+    render(() => (m.Panel as Component)({}), el)
+    const counts = m.counts as Counts
+    expect(el.textContent).toBe('attempt 1')
+    click(el.querySelector('button'))
+    expect(el.textContent).toBe('attempt 2')
+    click(el.querySelector('button'))
+    expect(el.textContent).toBe('attempt 3')
+    click(el.querySelector('button'))
+    expect(el.textContent).toBe('ready')
+    expect(counts).toEqual({ attempts: 4, clicks: 3 })
+  })
+
+  test('an error after mounting: one click, one attempt', async () => {
+    const m = await load(RETRY)
+    ;(m.setFailUntil as (n: number) => void)(0)
+    const el = document.createElement('div')
+    document.body.append(el)
+    render(() => (m.Panel as Component)({}), el)
+    const counts = m.counts as Counts
+    const later = m.later as { value: number }
+    expect(el.textContent).toBe('ready')
+    later.value = 1
+    expect(el.textContent).toBe('after mount')
+    later.value = 0
+    click(el.querySelector('button'))
+    expect(el.textContent).toBe('ready')
+    expect(counts).toEqual({ attempts: 2, clicks: 1 })
+  })
+})

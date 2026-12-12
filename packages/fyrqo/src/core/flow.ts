@@ -160,24 +160,27 @@ const resolveLazy = (out: unknown): unknown => {
   return out
 }
 
-const NONE = Symbol()
-
 /**
  * Renders `fallback` instead of `children` when they throw: while rendering on the server,
  * or while rendering or updating in the browser. `reset()` renders `children` again.
  */
 export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
-  const failure = new Signal<unknown>(NONE)
+  // `[error]` after an update failed, `[]` otherwise. `reset()` writes a new `[]`, which always differs, so it
+  // renders the children again even when the first render failed and nothing was stored.
+  const failure = new Signal<unknown[]>([])
+  let failed = false
   const reset = (): void => {
-    failure.value = NONE
+    if (failed) failure.value = []
   }
   const fallback = (e: unknown): JSX.Element => {
+    failed = true
     const f = props.fallback
     return typeof f === 'function' ? untrack(() => f(e, reset)) : f
   }
   const view = new Computation<JSX.Element>(() => {
-    const e = failure.value
-    if (e !== NONE) return fallback(e)
+    const f = failure.value
+    failed = false
+    if (f.length) return fallback(f[0])
     try {
       // Resolve lazy children here, so their errors are caught by this boundary.
       return resolveLazy(props.children) as JSX.Element
@@ -189,13 +192,12 @@ export function ErrorBoundary(props: ErrorBoundaryProps): JSX.Element {
     [
       ERROR,
       (e: unknown) => {
-        failure.value = e
+        failure.value = [e]
       },
     ],
   ])
   return () => view.value
 }
-
 /* ---------------------------------------------------------------- async */
 
 /** A promise's outcome, once known. */

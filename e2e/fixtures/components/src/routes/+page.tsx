@@ -1,4 +1,5 @@
 import { KeyedRows } from '../components/KeyedRows.tsx'
+import { RetryPanel } from '../components/RetryPanel.tsx'
 import { ShowAccount } from '../components/ShowAccount.tsx'
 
 export const head = { title: 'Components' }
@@ -10,6 +11,7 @@ export default function ComponentsPage() {
       <h1>Components</h1>
       <ShowAccount client:load />
       <KeyedRows client:load />
+      <RetryPanel client:load />
     </>
   )
 }

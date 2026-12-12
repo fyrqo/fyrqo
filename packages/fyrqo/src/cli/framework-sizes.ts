@@ -29,7 +29,9 @@ export const BUDGETS = {
   // 3,693 B.
   // 3.61 KB until `<For>` matched rows by `key` and passed the item and the current position as
   // accessors (finding 74, RFC 0016 part 3): +85 B, 3,778 B.
-  runtime: 3.69 * 1024,
+  // 3.69 KB until `reset()` of an `<ErrorBoundary>` recovered a failure of the first render
+  // (finding 75): +24 B, 3,802 B.
+  runtime: 3.72 * 1024,
   loader: 1 * 1024,
   store: 1.75 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB

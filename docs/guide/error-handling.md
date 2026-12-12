@@ -88,7 +88,7 @@ import { ErrorBoundary } from 'fyrqo'
 </ErrorBoundary>
 ```
 
-It catches errors thrown while rendering, on the server and in the browser, and errors from reactive updates after an island is live. `reset()` renders the children again. `fallback` can also be plain JSX.
+It catches errors thrown while rendering, on the server and in the browser, and errors from reactive updates after an island is live. `reset()` renders the children again, once per call, whether they failed while rendering first or in an update later: a Retry button works even when nothing the children read has changed. `fallback` can also be plain JSX.
 
 ## Islands that fail
 

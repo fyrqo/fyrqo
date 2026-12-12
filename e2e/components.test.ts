@@ -112,3 +112,15 @@ test('keyed For: a moved row acts on itself, and keeps its focus and draft (find
   expect(await page.getAttribute('#rows li:nth-child(2) .draft', 'data-mark')).toBe('kept')
   await page.close()
 })
+
+test('ErrorBoundary: Retry recovers a failure of the first render, one attempt per click (finding 75)', async () => {
+  const page = await open('retry')
+  expect(await page.textContent('#retry .again')).toBe('Retry (attempt 1)')
+  await page.click('#retry .again')
+  // Before the fix nothing happened: one click, no new attempt, and Retry stayed.
+  expect(await page.textContent('#retry .again')).toBe('Retry (attempt 2)')
+  await page.click('#retry .again')
+  expect(await page.textContent('#retry .ok')).toBe('ready after 3 attempts')
+  expect(await page.textContent('#retry output')).toBe('2')
+  await page.close()
+})
