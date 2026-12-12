@@ -417,6 +417,7 @@ These can't be changed, and this is why.
 | `ICON_MIN_SOURCE` | `512` | The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
 | `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","ps…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
+| `NAV_STEP_TIMEOUT` | `1000` | How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds. |
 
 ### Not changeable yet
 

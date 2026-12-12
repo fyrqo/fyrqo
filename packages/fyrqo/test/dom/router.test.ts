@@ -4,13 +4,16 @@ import {
   NAV_PREFETCH_MAX_BYTES,
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
+  NAV_STEP_TIMEOUT,
 } from '../../src/config/defaults.ts'
 import {
   afterNavigate,
   beforeNavigate,
+  historyLayer,
   navigate,
   navigation,
   refresh,
+  shared,
 } from '../../src/dom/navigation.ts'
 
 interface Page {
@@ -604,6 +607,293 @@ describe('client router', () => {
     expect((history.state as { fyrqoLayer?: number }).fyrqoLayer).toBe(1)
     menu.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'closed' }))
     menu.remove()
+  })
+
+  /**
+   * happy-dom does not walk history the way a browser does (a moment later, then `popstate`). So the steps the
+   * router and the layers ask for are caught here instead of made, and a test lets one arrive when it chooses,
+   * as a browser would: the entry stepped to is the current one, then `popstate` with its state. The traversal
+   * and its timing are faked; what the router writes to history before and after it is the router's own.
+   * (The entry on top is rewritten instead of left, so only the entries added from there on are counted.)
+   */
+  const steps = (): {
+    asked: number[]
+    arrive: (state: object, path: string) => void
+    restore: () => void
+  } => {
+    const { back, go } = history
+    const asked: number[] = []
+    history.back = () => {
+      asked.push(-1)
+    }
+    history.go = (delta = 0) => {
+      asked.push(delta)
+    }
+    return {
+      asked,
+      arrive(state, path) {
+        history.replaceState(state, '', path)
+        dispatchEvent(new PopStateEvent('popstate', { state }))
+      },
+      restore() {
+        history.back = back
+        history.go = go
+      },
+    }
+  }
+  /** The page has answered in full, and the router has had its turn with the answer. */
+  const answered = async (path: string): Promise<void> => {
+    await read[path]
+    await Bun.sleep(20)
+  }
+  interface Entry {
+    fyrqoIndex: number
+    fyrqoLayer?: number
+  }
+
+  test('a page that arrives while a closed overlay steps back waits for the step: one entry, on the page it was chosen on', async () => {
+    pages['/chosen'] = { html: doc_('Chosen', '<h1>Chosen</h1>') }
+    await navigate('/a')
+    const page: Entry = history.state
+    const history_ = steps()
+    let closed = 0
+    const release = historyLayer(() => closed++)
+    const layer: Entry = history.state
+    expect(layer.fyrqoLayer).toBe(1)
+    // The menu closes on the click that follows the link: its step back is asked for, and on its way.
+    release()
+    expect(history_.asked).toEqual([-1])
+    const done = ended()
+    void navigate('/chosen')
+    await answered('/chosen')
+    // The step has not arrived. Written now, the page's entry would be the one the step walks out of: nothing
+    // is written, and nothing has changed on screen.
+    expect([location.pathname, document.title, navigation.state.value]).toEqual([
+      '/a',
+      'Page A',
+      'loading',
+    ])
+    expect(history.state).toEqual(layer)
+    const entries = history.length
+    history_.arrive(page, '/a')
+    await done
+    history_.restore()
+    expect([location.pathname, document.title]).toEqual(['/chosen', 'Chosen'])
+    // Its own entry, one further than the page's: added, where the overlay's used to be replaced.
+    expect(history.length).toBe(entries + 1)
+    const now: Entry = history.state
+    expect([now.fyrqoIndex, now.fyrqoLayer]).toEqual([page.fyrqoIndex + 1, undefined])
+    // No step of the router's own, and the overlay was not closed a second time.
+    expect(history_.asked).toEqual([-1])
+    expect(closed).toBe(0)
+  })
+
+  test('overlays still open when the page arrives are closed and their entries stepped over at once, before the page gets its own', async () => {
+    await navigate('/a')
+    const page: Entry = history.state
+    const history_ = steps()
+    const closed: string[] = []
+    historyLayer(() => closed.push('drawer'))
+    historyLayer(() => closed.push('menu'))
+    const menu: Entry = history.state
+    expect(menu.fyrqoLayer).toBe(2)
+    const done = ended()
+    void navigate('/chosen')
+    await answered('/chosen')
+    // The menu and the drawer under it are closed, and both entries left in one step.
+    expect(closed).toEqual(['menu', 'drawer'])
+    expect(history_.asked).toEqual([-2])
+    expect([location.pathname, history.state]).toEqual(['/a', menu])
+    const entries = history.length
+    history_.arrive(page, '/a')
+    await done
+    history_.restore()
+    expect(location.pathname).toBe('/chosen')
+    expect(history.length).toBe(entries + 1)
+    const now: Entry = history.state
+    expect([now.fyrqoIndex, now.fyrqoLayer]).toEqual([page.fyrqoIndex + 1, undefined])
+  })
+
+  test('a menu that closed inside a drawer left open: its step is waited for, then the drawer is closed and stepped over', async () => {
+    await navigate('/a')
+    const page: Entry = history.state
+    const history_ = steps()
+    const closed: string[] = []
+    historyLayer(() => closed.push('drawer'))
+    const drawer: Entry = history.state
+    const release = historyLayer(() => closed.push('menu'))
+    release()
+    expect(history_.asked).toEqual([-1])
+    const done = ended()
+    void navigate('/chosen')
+    await answered('/chosen')
+    // Nothing is closed or asked for while the menu's step is on its way.
+    expect([closed, history_.asked]).toEqual([[], [-1]])
+    history_.arrive(drawer, '/a')
+    await Bun.sleep(5)
+    // On the drawer's entry now: the drawer is closed, and its entry left.
+    expect([closed, history_.asked, location.pathname]).toEqual([['drawer'], [-1, -1], '/a'])
+    history_.arrive(page, '/a')
+    await done
+    history_.restore()
+    const now: Entry = history.state
+    expect([location.pathname, now.fyrqoIndex, now.fyrqoLayer]).toEqual([
+      '/chosen',
+      page.fyrqoIndex + 1,
+      undefined,
+    ])
+  })
+
+  test("refresh() with an overlay open replaces the entry of the page, not the overlay's", async () => {
+    await navigate('/a')
+    const page: Entry = history.state
+    const history_ = steps()
+    let closed = 0
+    historyLayer(() => closed++)
+    const done = ended()
+    void refresh()
+    await answered('/a')
+    expect([closed, history_.asked]).toEqual([1, [-1]])
+    const entries = history.length
+    history_.arrive(page, '/a')
+    await done
+    history_.restore()
+    // The page's own entry, in its place: nothing was added.
+    const now: Entry = history.state
+    expect([history.length, now.fyrqoIndex, now.fyrqoLayer]).toEqual([
+      entries,
+      page.fyrqoIndex,
+      undefined,
+    ])
+  })
+
+  test('a newer navigation started while one waits for the step wins: only it gets an entry', async () => {
+    pages['/other'] = { html: doc_('Other', '<h1>Other</h1>') }
+    await navigate('/a')
+    const page: Entry = history.state
+    const history_ = steps()
+    historyLayer(() => {})()
+    const first = navigate('/chosen')
+    await answered('/chosen')
+    const done = ended()
+    const second = navigate('/other')
+    await answered('/other')
+    const entries = history.length
+    history_.arrive(page, '/a')
+    await done
+    await Promise.all([first, second])
+    history_.restore()
+    expect([location.pathname, document.title]).toEqual(['/other', 'Other'])
+    expect(history.length).toBe(entries + 1)
+    expect(navigation.state.value).toBe('idle')
+  })
+
+  test('a step the browser never delivers ends the wait: the page arrives, and the next navigation does not wait', async () => {
+    pages['/other'] = { html: doc_('Other', '<h1>Other</h1>') }
+    pages['/chosen'] = { html: doc_('Chosen', '<h1>Chosen</h1>') }
+    await navigate('/a')
+    const history_ = steps()
+    // An overlay that closed on the click, and one still open when the page arrives.
+    historyLayer(() => {})()
+    let closed = 0
+    historyLayer(() => closed++)
+    const entries = history.length
+    const done = ended()
+    void navigate('/chosen')
+    await answered('/chosen')
+    expect([location.pathname, navigation.state.value]).toEqual(['/a', 'loading'])
+    // No step arrives. The wait ends by itself, the overlay left open is closed, and the page gets an entry.
+    await done
+    expect([location.pathname, document.title, navigation.state.value]).toEqual([
+      '/chosen',
+      'Chosen',
+      'idle',
+    ])
+    expect(history.length).toBe(entries + 1)
+    expect(closed).toBe(1)
+    expect(shared.stepping).toBe(0)
+    // Nothing is left that the next navigation would wait for.
+    const started = performance.now()
+    await navigate('/other')
+    expect(performance.now() - started).toBeLessThan(NAV_STEP_TIMEOUT / 2)
+    expect(location.pathname).toBe('/other')
+    history_.restore()
+  })
+
+  test('after Back or Forward nothing is stepped: an overlay opened meanwhile is closed on the entry arrived at', async () => {
+    await navigate('/chosen')
+    const history_ = steps()
+    let release = (): void => {}
+    gate = new Promise((r) => {
+      release = r
+    })
+    // Back to /a: the entry is current, its page on its way.
+    const done = ended()
+    const a = { fyrqo: 1, fyrqoIndex: 0 }
+    history.replaceState(a, '', '/a')
+    dispatchEvent(new PopStateEvent('popstate', { state: a }))
+    let closed = 0
+    historyLayer(() => closed++)
+    release()
+    gate = null
+    await done
+    history_.restore()
+    expect([location.pathname, document.title, closed]).toEqual(['/a', 'Page A', 1])
+    expect(history_.asked).toEqual([])
+    // Left for the next test as a page's own entry.
+    history.replaceState({ fyrqo: 1, fyrqoIndex: 0 }, '')
+  })
+
+  test("a link to a place on the page chosen in an overlay: the overlay closes, and the place gets its entry once the overlay's is left", async () => {
+    await navigate('/a')
+    const page: Entry = history.state
+    const history_ = steps()
+    const assigned: string[] = []
+    const original = location.assign
+    Object.defineProperty(location, 'assign', {
+      value: (u: string | URL) => assigned.push(String(u)),
+      configurable: true,
+    })
+    const place = document.createElement('a')
+    place.href = '#place'
+    document.body.append(place)
+    const choose = (): boolean => {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+      place.dispatchEvent(click)
+      return click.defaultPrevented
+    }
+    // No overlay: the browser's own business, as before (stopped here only so that happy-dom stays put).
+    const own = (e: Event): void => {
+      if (!e.defaultPrevented) Reflect.set(window, 'leftToBrowser', true)
+      e.preventDefault()
+    }
+    addEventListener('click', own)
+    choose()
+    expect(Reflect.get(window, 'leftToBrowser')).toBe(true)
+    removeEventListener('click', own)
+    expect([history_.asked, assigned]).toEqual([[], []])
+
+    let closed = 0
+    historyLayer(() => closed++)
+    expect(choose()).toBe(true)
+    expect([closed, history_.asked, assigned]).toEqual([1, [-1], []])
+    history_.arrive(page, '/a')
+    // Not from inside the step's `popstate`: in a turn of its own.
+    expect(assigned).toEqual([])
+    await Bun.sleep(5)
+    expect(assigned).toEqual([`${location.origin}/a#place`])
+
+    // An overlay that closed on the click and is stepping back: the place waits for that step.
+    historyLayer(() => closed++)()
+    expect(choose()).toBe(true)
+    expect([closed, history_.asked, assigned.length]).toEqual([1, [-1, -1], 1])
+    history_.arrive(page, '/a')
+    await Bun.sleep(5)
+    expect(assigned.length).toBe(2)
+    Object.defineProperty(location, 'assign', { value: original, configurable: true })
+    history_.restore()
+    place.remove()
+    expect(shared.stepping).toBe(0)
   })
 
   test('network errors: the error event can take over; otherwise a full page load', async () => {

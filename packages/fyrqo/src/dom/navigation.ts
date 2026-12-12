@@ -39,7 +39,7 @@ interface Shared {
   layers: (() => void)[]
   /** `history.back()` calls a closed layer made that have not arrived yet (popstate is async). */
   stepping: number
-  /** History entries of layers opened meanwhile, pushed once those steps arrive. */
+  /** What waits for those steps to arrive: the history entries of layers opened meanwhile, the router's next entry. */
   held: (() => void)[]
   /** Set by the client router when it is running. */
   go?: (href: string, options: NavigateOptions & { type: Navigation['type'] }) => Promise<void>
