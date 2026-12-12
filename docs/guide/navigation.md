@@ -179,7 +179,7 @@ A guard can refuse Back and Forward as well. The browser has moved to the other 
 
 Every client navigation is a real history entry, so **Android's back button, the iOS edge swipe and browser back/forward** walk through the pages the user visited, with their scroll positions. Back never jumps out of the app.
 
-Each entry keeps the position its page was left at, whichever way it was left: Back returns to where the visitor was reading, and Forward after it does too. The position is written to the entry as scrolling ends, so a page loaded again (a reload, or Back from another site) also opens where it was.
+Each entry keeps the position its page was left at, whichever way it was left: Back returns to where the visitor was reading, and Forward after it does too. The position is written to the entry as scrolling ends, so a page loaded again (a reload, or Back from another site) also opens where it was. When the page is not tall enough yet to reach that position (part of it is still to come: a stream, an island, the page's own script), the browser stops short; the entry keeps the position the visitor left, the router goes there as the page grows, and it gives up once the visitor scrolls.
 
 Open overlays count too. In client mode, every `popover` and `<dialog>` gets a history entry while it's open, so **back closes the menu or dialog first**, as users expect on phones. A link followed or a form sent from inside an open overlay (a link to a place on the same page too) closes it and leaves its entry before the choice gets its own: back from the page chosen is the page it was chosen on, with the overlay closed. Opt out with `data-no-history`. For custom overlays (a drawer that isn't a popover), call `historyLayer`:
 

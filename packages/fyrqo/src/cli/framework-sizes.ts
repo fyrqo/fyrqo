@@ -73,7 +73,10 @@ export const BUDGETS = {
   // 5.82 KB until a defined custom element was left to run its own DOM while the server sent the same markup for
   // it, and replaced when it sent other markup (found building www.fyrqo.com from Prismora's elements): the
   // markup the server sent for each one is noted as it enters the page, +117 B (5,950 → 6,067 B).
-  router: 5.93 * 1024,
+  // 5.93 KB until Back to a place the page was not tall enough for yet kept it: the entry holds the position owed,
+  // it is tried again as the page grows (a ResizeObserver) and given up when the visitor scrolls, +125 B
+  // (6,067 → 6,192 B; found by Prismora's changelog test in Firefox).
+  router: 6.06 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

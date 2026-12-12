@@ -488,6 +488,58 @@ describe('client router', () => {
     Object.defineProperty(window, 'scrollY', { value: 0, configurable: true })
   })
 
+  test('Back to a place the page is not tall enough for yet: the entry keeps it until the page gets there or the visitor scrolls', async () => {
+    // A page 1500 px from the top at most: the browser stops a scroll to 3000 there.
+    let max = 1500
+    const original = globalThis.scrollTo
+    const at = (top: number): void => {
+      Object.defineProperty(window, 'scrollY', { value: top, configurable: true })
+    }
+    globalThis.scrollTo = (...to: unknown[]) => {
+      const o = to[0]
+      const top =
+        typeof o === 'object' && o !== null && 'top' in o && typeof o.top === 'number' ? o.top : 0
+      at(Math.min(top, max))
+    }
+    const position = (): unknown => history.state.fyrqoScroll
+    const scrolled = async (): Promise<void> => {
+      dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
+      await Bun.sleep(130)
+    }
+    pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
+    await navigate('/b')
+    const done = ended()
+    history.replaceState({ fyrqo: 1, fyrqoScroll: [0, 3000] }, '', '/a')
+    dispatchEvent(new PopStateEvent('popstate', { state: { fyrqo: 1, fyrqoScroll: [0, 3000] } }))
+    await done
+    expect(scrollY).toBe(1500)
+    // The scroll the browser cut short ends: the entry still says 3000, so a page that restores its own place
+    // (and a reload) reads where the visitor was.
+    await scrolled()
+    expect(position()).toEqual([0, 3000])
+    // The page grows and gets there: from then on the entry follows the visitor again.
+    max = 4000
+    at(3000)
+    await scrolled()
+    at(2900)
+    await scrolled()
+    expect(position()).toEqual([0, 2900])
+    // Once more, and this time the visitor scrolls before the page has grown: their place, not the one owed.
+    max = 1500
+    await navigate('/b')
+    const back = ended()
+    history.replaceState({ fyrqo: 1, fyrqoScroll: [0, 3000] }, '', '/a')
+    dispatchEvent(new PopStateEvent('popstate', { state: { fyrqo: 1, fyrqoScroll: [0, 3000] } }))
+    await back
+    expect(scrollY).toBe(1500)
+    dispatchEvent(new Event('wheel'))
+    at(1200)
+    await scrolled()
+    expect(position()).toEqual([0, 1200])
+    globalThis.scrollTo = original
+    at(0)
+  })
+
   test('refresh() re-fetches the current page in place; errors render the error page', async () => {
     pages['/a'] = { html: doc_('Page A', '<h1>A, updated</h1>') }
     await refresh()

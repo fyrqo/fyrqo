@@ -349,11 +349,23 @@ function placeFocus(target: HTMLElement | null, preventScroll: boolean): void {
   target.focus({ preventScroll })
 }
 
+// Instant, like a real page load, even when the site sets `scroll-behavior: smooth`.
+const jump = (left: number, top: number): void => scrollTo({ left, top, behavior: 'instant' })
+
+/**
+ * A reading position restored before the page was tall enough to reach it (part of it still to come: a stream, an
+ * island, a page's own script): the browser stops short. Until the page gets there or the visitor scrolls, the entry
+ * keeps this position, not the one the browser stopped at, and it is tried again as the page grows.
+ */
+let owed: [number, number] | undefined
+const reached = (at: [number, number]): boolean =>
+  Math.abs(scrollX - at[0]) < 1 && Math.abs(scrollY - at[1]) < 1
+
 function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): void {
-  // Instant, like a real page load, even when the site sets `scroll-behavior: smooth`.
-  const jump = (left: number, top: number): void => scrollTo({ left, top, behavior: 'instant' })
+  owed = undefined
   if (saved) {
     jump(saved[0], saved[1])
+    if (!reached(saved)) owed = saved
     return
   }
   if (keep) return
@@ -364,7 +376,8 @@ function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): vo
 }
 
 function saveScroll(): void {
-  history.replaceState({ ...entry(), fyrqoScroll: [scrollX, scrollY] }, '')
+  if (owed && reached(owed)) owed = undefined
+  history.replaceState({ ...entry(), fyrqoScroll: owed ?? [scrollX, scrollY] }, '')
 }
 
 /* ---------------------------------------------------------------- navigate */
@@ -731,6 +744,15 @@ else {
   )
 }
 addEventListener('pagehide', noteScroll)
+// The position owed is tried again each time the page grows, and given up once the visitor scrolls themselves.
+if (typeof ResizeObserver === 'function')
+  new ResizeObserver(() => {
+    if (!owed) return
+    jump(owed[0], owed[1])
+    if (reached(owed)) owed = undefined
+  }).observe(document.documentElement)
+for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
+  addEventListener(type, () => (owed = undefined), { capture: true, passive: true })
 
 // Restored from the back/forward cache: nothing is loading any more.
 addEventListener('pageshow', (e) => {
