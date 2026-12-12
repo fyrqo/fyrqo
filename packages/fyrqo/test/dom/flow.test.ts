@@ -3,7 +3,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { compile } from '#compiler'
-import { render } from '../../src/dom/index.ts'
+import { type RenderContext, renderToString, c as ssrCall } from '#server/runtime'
+import { hydrate, render } from '../../src/dom/index.ts'
 
 /*
  * The control-flow components and `<Image>` in compiled TSX, mounted, with the signals changed afterwards: what
@@ -370,5 +371,101 @@ export function Editor() {
     pending.resolve({ id: 'late' })
     await tick()
     expect(counts.renders).toBe(start)
+  })
+})
+
+describe('Image (finding 77)', () => {
+  const PROFILE = `import { Image } from 'fyrqo/image'
+import { signal } from 'fyrqo'
+export const person = signal({ src: '/Ada.png', alt: 'Ada', width: 64 })
+export const photo = signal<{ src: string; width: number; height: number; format: string; files?: Record<string, Record<string, string>> } | string>('/plain.png')
+export function Profile() {
+  return (
+    <div>
+      <Image src={person.value.src} alt={person.value.alt} width={person.value.width} />
+      <img src={person.value.src} alt={person.value.alt} />
+      <span class="photo"><Image src={photo.value} alt="photo" /></span>
+      <button onClick={() => (person.value = { src: '/Bea.png', alt: 'Bea', width: 64 })}>next</button>
+    </div>
+  )
+}`
+
+  test('src, alt and width follow the record on the same element', async () => {
+    const { el, m } = await mount(PROFILE, 'Profile')
+    const person = m.person as { value: { src: string; alt: string; width: number } }
+    const image = el.querySelector('img') as HTMLImageElement
+    expect(image.getAttribute('src')).toBe('/Ada.png')
+    person.value = { src: '/Bea.png', alt: 'Bea', width: 96 }
+    // Before: the framework's image kept /Ada.png and Ada while the native one moved on.
+    expect(el.querySelector('img') === image).toBe(true)
+    expect(image.getAttribute('src')).toBe('/Bea.png')
+    expect(image.getAttribute('alt')).toBe('Bea')
+    expect(image.getAttribute('width')).toBe('96')
+    expect(el.querySelectorAll('img')[1]?.getAttribute('src')).toBe('/Bea.png')
+    person.value = { src: '/Cy.png', alt: 'Cy', width: 96 }
+    expect(image.getAttribute('src')).toBe('/Cy.png')
+    expect(image.getAttribute('alt')).toBe('Cy')
+  })
+
+  test('a plain image becomes responsive and back: srcset, dimensions, sources', async () => {
+    const { el, m } = await mount(PROFILE, 'Profile')
+    const photo = m.photo as { value: unknown }
+    const slot = el.querySelector('.photo') as HTMLElement
+    expect(slot.innerHTML).toBe(
+      '<img src="/plain.png" alt="photo" loading="lazy" decoding="async">',
+    )
+    photo.value = {
+      src: '/a-800.jpg',
+      width: 800,
+      height: 400,
+      format: 'jpeg',
+      files: {
+        webp: { '400': '/a-400.webp', '800': '/a-800.webp' },
+        jpeg: { '400': '/a-400.jpg', '800': '/a-800.jpg' },
+      },
+    }
+    const picture = slot.querySelector('picture')
+    expect(picture?.querySelector('source')?.getAttribute('srcset')).toBe(
+      '/a-400.webp 400w, /a-800.webp 800w',
+    )
+    const img = slot.querySelector('img') as HTMLImageElement
+    expect(img.getAttribute('srcset')).toBe('/a-400.jpg 400w, /a-800.jpg 800w')
+    expect(img.getAttribute('width')).toBe('800')
+    expect(img.getAttribute('height')).toBe('400')
+    photo.value = '/other.png'
+    expect(slot.querySelector('picture')).toBeNull()
+    expect(slot.innerHTML).toBe(
+      '<img src="/other.png" alt="photo" loading="lazy" decoding="async">',
+    )
+  })
+
+  test('hydration adopts the server image unchanged, then follows the record', async () => {
+    const server = await load(PROFILE, 'ssr')
+    const browser = await load(PROFILE, 'dom')
+    const ctx: RenderContext = { resolveIsland: () => '/island.js', islands: [], dev: false }
+    const html = renderToString(() => ssrCall(server.Profile as Component, {}), ctx)
+    const host = document.createElement('div')
+    host.innerHTML = html
+    const island = host.querySelector('fyrqo-island') as HTMLElement
+    const el = document.createElement('x-island')
+    el.innerHTML = island.innerHTML
+    document.body.append(el)
+    const before = el.innerHTML
+    const image = el.querySelector('img')
+    const changed: string[] = []
+    const observer = new MutationObserver((records) => {
+      for (const r of records)
+        changed.push(r.type === 'attributes' ? `@${r.attributeName}` : r.type)
+    })
+    observer.observe(el, { childList: true, subtree: true, attributes: true })
+    hydrate(() => (browser.__fi_Profile as Component)({}), el)
+    await tick()
+    expect(changed).toEqual([])
+    expect(el.innerHTML).toBe(before)
+    expect(el.querySelector('img') === image).toBe(true)
+    click(el.querySelector('button'))
+    expect(el.querySelector('img') === image).toBe(true)
+    expect(image?.getAttribute('src')).toBe('/Bea.png')
+    observer.disconnect()
   })
 })

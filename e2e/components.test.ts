@@ -157,3 +157,36 @@ test('Await: a late answer to an older request keeps the newer record and its dr
   expect(await page.inputValue('#await .draft')).toBe('Save B again')
   await page.close()
 })
+
+test('Image: source and text follow the record on the same element (finding 77)', async () => {
+  const page = await open('image')
+  const read = (): Promise<string[][]> =>
+    page.$$eval('#image img', (imgs) =>
+      imgs.map((i) => [
+        i.getAttribute('src') ?? '',
+        i.getAttribute('alt') ?? '',
+        i.getAttribute('width') ?? '',
+      ]),
+    )
+  expect(await read()).toEqual([
+    ['/Ada.png', 'Ada', '64'],
+    ['/Ada.png', 'Ada', '64'],
+  ])
+  await page
+    .locator('#image img')
+    .first()
+    .evaluate((el) => el.setAttribute('data-mark', 'kept'))
+  await page.click('#image .next')
+  // Before the fix the framework's image kept /Ada.png and Ada while the native one moved on.
+  expect(await read()).toEqual([
+    ['/Bea.png', 'Bea', '96'],
+    ['/Bea.png', 'Bea', '96'],
+  ])
+  await page.click('#image .last')
+  expect(await read()).toEqual([
+    ['/Cy.png', 'Cy', '96'],
+    ['/Cy.png', 'Cy', '96'],
+  ])
+  expect(await page.getAttribute('#image img:first-of-type', 'data-mark')).toBe('kept')
+  await page.close()
+})

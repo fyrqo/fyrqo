@@ -1,5 +1,6 @@
 import { AwaitEditor } from '../components/AwaitEditor.tsx'
 import { KeyedRows } from '../components/KeyedRows.tsx'
+import { RecordImage } from '../components/RecordImage.tsx'
 import { RetryPanel } from '../components/RetryPanel.tsx'
 import { ShowAccount } from '../components/ShowAccount.tsx'
 
@@ -14,6 +15,7 @@ export default function ComponentsPage() {
       <KeyedRows client:load />
       <RetryPanel client:load />
       <AwaitEditor client:load />
+      <RecordImage client:load />
     </>
   )
 }
