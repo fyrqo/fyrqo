@@ -76,18 +76,24 @@ export function For<T, U extends JSX.Element>(props: ForProps<T, U>): JSX.Elemen
 export interface ShowProps<T> {
   when: T | null | undefined | false
   fallback?: JSX.Element
+  /** JSX, or a function of the truthy value: called again when `when` changes to another truthy value. */
   children: JSX.Element | ((value: NonNullable<T>) => JSX.Element)
 }
 
 /** Renders `children` when `when` is truthy, otherwise `fallback`. */
 export function Show<T>(props: ShowProps<T>): JSX.Element {
-  const condition = new Computation<boolean>(() => !!props.when, false)
+  const when = new Computation(() => props.when, false)
+  const condition = new Computation<boolean>(() => !!when.value, false)
   const view = new Computation<JSX.Element>(() => {
     if (!condition.value) return props.fallback
     const c = props.children
-    return typeof c === 'function' && c.length > 0
-      ? untrack(() => (c as (v: NonNullable<T>) => JSX.Element)(props.when as NonNullable<T>))
-      : (c as JSX.Element)
+    // A function of the value reads it, so another truthy value (Bea after Ada) renders it again and disposes
+    // the previous one; plain children only depend on the condition.
+    if (typeof c === 'function' && c.length > 0) {
+      const value = when.value as NonNullable<T>
+      return untrack(() => (c as (v: NonNullable<T>) => JSX.Element)(value))
+    }
+    return c as JSX.Element
   }, false)
   return () => view.value
 }

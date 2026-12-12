@@ -31,7 +31,7 @@ import { Show } from 'fyrqo'
 </Show>
 ```
 
-`children` can be JSX or a function that receives the truthy value.
+`children` can be JSX or a function that receives the truthy value. The function runs again when `when` changes to another truthy value (one account to the next, `1` to `2`), and what the previous call rendered is disposed: a label or an action never keeps the previous value. JSX children render once while `when` stays truthy.
 
 ## Plain expressions
 

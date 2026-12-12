@@ -1,0 +1,13 @@
+import { ShowAccount } from '../components/ShowAccount.tsx'
+
+export const head = { title: 'Components' }
+
+/** One island per finding of the GPT audit of 2026-12-12 (73 to 77), each live from the start. */
+export default function ComponentsPage() {
+  return (
+    <>
+      <h1>Components</h1>
+      <ShowAccount client:load />
+    </>
+  )
+}

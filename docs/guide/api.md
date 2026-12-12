@@ -628,7 +628,7 @@ type Settled<T> = {
 | --- | --- | --- |
 | `when` | `T \| null \| undefined \| false` |  |
 | `fallback?` | `JSX.Element` |  |
-| `children` | `JSX.Element \| ((value: NonNullable<T>) => JSX.Element)` |  |
+| `children` | `JSX.Element \| ((value: NonNullable<T>) => JSX.Element)` | JSX, or a function of the truthy value: called again when `when` changes to another truthy value. |
 
 #### `SuspenseProps`
 
