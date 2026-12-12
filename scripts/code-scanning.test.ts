@@ -10,7 +10,16 @@
  *   (`js/biased-cryptographic-random`). Mask the bits and draw again, or use `crypto.randomUUID()`.
  */
 import { expect, test } from 'bun:test'
-import { readdirSync, readFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
 
@@ -94,20 +103,36 @@ function findings(file: string, source: string): [Finding, number][] {
   return found
 }
 
+/** Folders of dependencies and build output: not sources. */
+const SKIP = new Set(['node_modules', 'dist', '.fyrqo', 'target'])
+
+/**
+ * The files under `dir`, relative to it. A skipped folder is left before it is entered, and a link is not followed:
+ * a checkout from before the one package (RFC 0010) can still hold workspace links in a package's `node_modules`
+ * that lead round in a loop, which a recursive `readdirSync` follows until `ELOOP`.
+ */
+function sources(dir: string, under = ''): string[] {
+  const found: string[] = []
+  for (const entry of readdirSync(join(dir, under), { withFileTypes: true })) {
+    const path = under ? `${under}/${entry.name}` : entry.name
+    if (entry.isDirectory()) {
+      if (!SKIP.has(entry.name)) found.push(...sources(dir, path))
+    } else if (entry.isFile()) found.push(path)
+  }
+  return found
+}
+
 test('nothing the code scanning refuses is in the sources', () => {
   const at: string[] = []
   for (const dir of DIRS) {
     const base = join(ROOT, dir)
-    const files = readdirSync(base, { recursive: true })
-      .map(String)
-      .filter(
-        (f) =>
-          /\.tsx?$/.test(f) &&
-          !f.endsWith('.d.ts') &&
-          // This file: it holds one of each as a string, to test itself with.
-          f !== 'code-scanning.test.ts' &&
-          !/(^|\/)(node_modules|dist|\.fyrqo|target)\//.test(f),
-      )
+    const files = sources(base).filter(
+      (f) =>
+        /\.tsx?$/.test(f) &&
+        !f.endsWith('.d.ts') &&
+        // This file: it holds one of each as a string, to test itself with.
+        f !== 'code-scanning.test.ts',
+    )
     for (const f of files) {
       const source = readFileSync(join(base, f), 'utf8')
       for (const [kind, offset] of findings(join(base, f), source))
@@ -115,6 +140,24 @@ test('nothing the code scanning refuses is in the sources', () => {
     }
   }
   expect(at, 'see the top of scripts/code-scanning.test.ts for what to write instead').toEqual([])
+})
+
+test('the walk skips dependency folders and links, so old workspace links that loop do not stop it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'code-scanning-'))
+  try {
+    mkdirSync(join(dir, 'a/src'), { recursive: true })
+    mkdirSync(join(dir, 'a/node_modules/@fyrqo'), { recursive: true })
+    mkdirSync(join(dir, 'b/node_modules/@fyrqo'), { recursive: true })
+    writeFileSync(join(dir, 'a/src/x.ts'), '')
+    writeFileSync(join(dir, 'a/node_modules/dep.ts'), '')
+    // a → b → a, as `openapi → router → data → spec → openapi` was.
+    symlinkSync('../../../b/node_modules/@fyrqo/b', join(dir, 'a/node_modules/@fyrqo/a'))
+    symlinkSync('../../../a/node_modules/@fyrqo/a', join(dir, 'b/node_modules/@fyrqo/b'))
+    symlinkSync('src', join(dir, 'a/link'))
+    expect(sources(dir)).toEqual(['a/src/x.ts'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('the check sees what it is for', () => {
