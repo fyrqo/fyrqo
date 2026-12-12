@@ -50,7 +50,8 @@ export function remember(): void {
  * the markup, where the server wrote them (what the visitor typed or chose is not there).
  */
 const field = (el: Element): string =>
-  ['name', 'type', 'value', 'checked'].map((k) => el.getAttribute(k)) +
+  // As JSON: a `value` the server did not send is not the empty one (a checkbox sends `on` for the first).
+  JSON.stringify(['name', 'type', 'value', 'checked'].map((k) => el.getAttribute(k))) +
   (el instanceof HTMLSelectElement
     ? [...el.options].map((o) => o.value + o.hasAttribute('selected')).join()
     : el.tagName === 'TEXTAREA'
@@ -97,6 +98,21 @@ function syncAttributes(a: Element, b: Element, skip = ''): void {
     if (name !== skip && a.getAttribute(name) !== value) a.setAttribute(name, value)
 }
 
+/** Gives a field back the default the server sent: what the visitor typed or chose there goes. */
+function clear(a: Element): void {
+  if (a instanceof HTMLSelectElement)
+    for (const o of a.options) o.selected = o.hasAttribute('selected')
+  else if (a instanceof HTMLTextAreaElement) a.value = a.defaultValue
+  else if (a instanceof HTMLInputElement) {
+    const type = a.type
+    if (type === 'checkbox' || type === 'radio') a.checked = a.defaultChecked
+    // A file input takes no value but the empty one, which drops the files chosen. Hidden fields and buttons
+    // have no value of their own: theirs is the attribute, and writing it would add one where there was none.
+    else if (!/^(hidden|submit|image|reset|button)$/.test(type))
+      a.value = type === 'file' ? '' : a.defaultValue
+  }
+}
+
 function update(a: Node, b: Node): Node {
   if (!isElement(a) || !isElement(b)) {
     if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue
@@ -120,15 +136,7 @@ function update(a: Node, b: Node): Node {
   syncAttributes(a, b, skip)
   morphChildren(a, b)
   another = outer
-  if (reset) {
-    if (a instanceof HTMLSelectElement)
-      for (const o of a.options) o.selected = o.hasAttribute('selected')
-    else if (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) {
-      // A file input takes no value but the empty one, which drops the files chosen.
-      a.value = a.type === 'file' ? '' : a.defaultValue
-      if ('checked' in a) a.checked = a.defaultChecked
-    }
-  }
+  if (reset) clear(a)
   return a
 }
 

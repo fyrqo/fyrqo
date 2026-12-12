@@ -222,6 +222,44 @@ describe('form fields', () => {
   })
 })
 
+describe('checkboxes and radios', () => {
+  const boxes = (checked: boolean, action: string): string =>
+    `<form action="${action}">${['', ' value=""', ' value="yes"']
+      .map(
+        (value) =>
+          `<input type="checkbox" name="c"${value}${checked ? ' checked' : ''}><input type="radio" name="r"${value}${checked ? ' checked' : ''}>`,
+      )
+      .join('')}<input type="submit"><input type="hidden" name="h"></form>`
+  const state = (body: Element): unknown[] =>
+    [...body.querySelectorAll('input')].map((i) => [i.getAttribute('value'), i.value, i.checked])
+
+  test('another record: checked as the server sent them, a missing value still missing', () => {
+    const body = live(boxes(false, '/orders/1'))
+    morph(body, parse(boxes(true, '/orders/2')))
+    expect(state(body)).toEqual([
+      [null, 'on', true],
+      [null, 'on', false], // radios of one group: the last checked wins
+      ['', '', true],
+      ['', '', false],
+      ['yes', 'yes', true],
+      ['yes', 'yes', true],
+      [null, '', false], // a submit button keeps its label
+      [null, '', false],
+    ])
+  })
+
+  test('a missing value and an empty one are different defaults', () => {
+    const page = (value: string): string =>
+      `<form action="/orders/1"><input type="checkbox" name="c"${value} checked></form>`
+    const body = live(page(''))
+    const box = body.querySelector('input')
+    if (box) box.checked = false
+    // Same record, and the server now sends `value=""`: what the box sends changed, so the server's state.
+    morph(body, parse(page(' value=""')))
+    expect([box?.getAttribute('value'), box?.checked]).toEqual(['', true])
+  })
+})
+
 test("`open` is the visitor's while the server sends the same, and the server's once it changes", () => {
   for (const tag of ['details', 'dialog']) {
     const page = (open: boolean, attrs = ''): string =>
