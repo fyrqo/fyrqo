@@ -247,6 +247,44 @@ describe('a render that began before revalidatePath', () => {
     expect(await state(await next.response)).toEqual(['MISS', 'edition 2'])
   })
 
+  for (const visible of ['before', 'after'] as const)
+    test(`an invalidated write answered late leaves the newer copy alone (visible ${visible} it is acknowledged)`, async () => {
+      const kept = new Map<string, CacheEntry>()
+      let acknowledge: () => void = () => {}
+      let writes = 0
+      const app = catalog({
+        get: (key) => kept.get(key),
+        // The first write is held: a remote store may show it at once and acknowledge it later, or show it late.
+        set: async (key, entry) => {
+          if (++writes > 1) return void kept.set(key, entry)
+          if (visible === 'before') kept.set(key, entry)
+          await new Promise<void>((resolve) => {
+            acknowledge = resolve
+          })
+          if (visible === 'after') kept.set(key, entry)
+        },
+        delete: (key) => void kept.delete(key),
+        keys: () => kept.keys(),
+      })
+      const early = await app.ask('/catalog')
+      app.release()
+      await Bun.sleep(5) // rendered: its write is held
+      await app.publish(2)
+      const next = await app.ask('/catalog')
+      expect(next.loaders).toBe(1)
+      app.release()
+      await Bun.sleep(5)
+      // The old write is acknowledged after the newer render was done.
+      acknowledge()
+      expect(await state(await early.response)).toEqual(['MISS', 'edition 1'])
+      expect(await state(await next.response)).toEqual(['MISS', 'edition 2'])
+      // Kept for its 300 seconds: the late acknowledgement deleted nothing of it.
+      const again = await app.ask('/catalog')
+      app.release() // for a render, if one started: none should
+      expect(await state(await again.response)).toEqual(['HIT', 'edition 2'])
+      expect([...kept.values()].map((e) => e.body.match(/edition \d/)?.[0])).toEqual(['edition 2'])
+    })
+
   test('a request after it does not wait for that render: it starts its own', async () => {
     const app = catalog()
     const early = await app.ask('/catalog')
