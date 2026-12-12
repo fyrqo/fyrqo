@@ -1351,6 +1351,155 @@ pub fn utc(year: i64, month: i64, day: i64, h: i64, mi: i64, s: i64, ms: i64) ->
     (days * 86_400_000 + h * 3_600_000 + mi * 60_000 + s * 1000 + ms) as f64
 }
 
+/// The largest distance from the epoch a JavaScript Date holds (TimeClip): 100,000,000 days.
+const MAX_TIME: f64 = 8.64e15;
+
+/// How compiled `new Date(text)` reads a string.
+#[derive(Debug, PartialEq)]
+enum DateText {
+    /// A time in UTC milliseconds; NaN for a field out of range or a time past a Date's range.
+    Time(f64),
+    /// A date-time without an offset: JavaScript reads it in the local time zone, which this runtime does not know.
+    Local,
+    /// Not in the ECMAScript date-time string format.
+    Format,
+}
+
+/// Exactly `n` ASCII digits at `*at`, moving past them.
+fn digits_at(b: &[u8], at: &mut usize, n: usize) -> Option<i64> {
+    let s = b.get(*at..*at + n)?;
+    if !s.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    *at += n;
+    Some(s.iter().fold(0, |acc, d| acc * 10 + i64::from(d - b'0')))
+}
+
+/// The fields of the ECMAScript date-time string format (ECMA-262, Date Time String Format): `YYYY` or `±YYYYYY`,
+/// `-MM`, `-DD`, `THH:mm`, `:ss`, `.sss` (any number of digits, the first three count), `Z` or `±HH:mm`. The TS
+/// compiler reads literals with the same grammar (`compiler/rust/date.ts`); `tests/fixtures/dates.json` holds both
+/// to the JavaScript engine.
+#[allow(clippy::type_complexity)]
+fn date_fields(b: &[u8]) -> Option<(bool, i64, i64, i64, Option<(i64, i64, i64, i64)>, Option<(i64, i64, i64)>)> {
+    let mut at = 0;
+    let (minus_zero, year) = match b.first() {
+        Some(&sign @ (b'+' | b'-')) => {
+            at = 1;
+            let y = digits_at(b, &mut at, 6)?;
+            (sign == b'-' && y == 0, if sign == b'-' { -y } else { y })
+        }
+        _ => (false, digits_at(b, &mut at, 4)?),
+    };
+    let (mut month, mut day) = (1, 1);
+    if b.get(at) == Some(&b'-') {
+        at += 1;
+        month = digits_at(b, &mut at, 2)?;
+        if b.get(at) == Some(&b'-') {
+            at += 1;
+            day = digits_at(b, &mut at, 2)?;
+        }
+    }
+    let (mut time, mut zone) = (None, None);
+    if b.get(at) == Some(&b'T') {
+        at += 1;
+        let h = digits_at(b, &mut at, 2)?;
+        if b.get(at) != Some(&b':') {
+            return None;
+        }
+        at += 1;
+        let mi = digits_at(b, &mut at, 2)?;
+        let (mut sec, mut ms) = (0, 0);
+        if b.get(at) == Some(&b':') {
+            at += 1;
+            sec = digits_at(b, &mut at, 2)?;
+            if b.get(at) == Some(&b'.') {
+                at += 1;
+                let start = at;
+                while b.get(at).is_some_and(u8::is_ascii_digit) {
+                    at += 1;
+                }
+                if at == start {
+                    return None;
+                }
+                ms = b[start..at].iter().chain(b"00").take(3).fold(0, |acc, d| acc * 10 + i64::from(d - b'0'));
+            }
+        }
+        time = Some((h, mi, sec, ms));
+        match b.get(at) {
+            Some(b'Z') => {
+                at += 1;
+                zone = Some((1, 0, 0));
+            }
+            Some(&sign @ (b'+' | b'-')) => {
+                at += 1;
+                let zh = digits_at(b, &mut at, 2)?;
+                if b.get(at) != Some(&b':') {
+                    return None;
+                }
+                at += 1;
+                zone = Some((if sign == b'-' { -1 } else { 1 }, zh, digits_at(b, &mut at, 2)?));
+            }
+            _ => {}
+        }
+    }
+    (at == b.len()).then_some((minus_zero, year, month, day, time, zone))
+}
+
+fn date_text(s: &str) -> DateText {
+    let Some((minus_zero, year, month, day, time, zone)) = date_fields(s.as_bytes()) else {
+        return DateText::Format;
+    };
+    let (h, mi, sec, ms) = time.unwrap_or((0, 0, 0, 0));
+    let (sign, zh, zm) = zone.unwrap_or((1, 0, 0));
+    let valid = !minus_zero
+        && (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && mi <= 59
+        && sec <= 59
+        && (h < 24 || (h == 24 && mi == 0 && sec == 0 && ms == 0))
+        && zh <= 23
+        && zm <= 59;
+    if !valid {
+        return DateText::Time(f64::NAN);
+    }
+    if time.is_some() && zone.is_none() {
+        return DateText::Local;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let t = utc(year, month, day, h, mi, sec, ms) - (sign * (zh * 60 + zm) * 60_000) as f64;
+    DateText::Time(if t.abs() > MAX_TIME { f64::NAN } else { t })
+}
+
+/// `new Date(value).toISOString()` in compiled code: a number (or `null`, a boolean) is a time, cut to whole
+/// milliseconds; a string, or what reads as one, is parsed by [`date_text`]. An Invalid Date throws as
+/// `toISOString` does, and so does text JavaScript would read in a way this runtime can't repeat: a date-time
+/// without an offset (local time), or text outside the format (engines read it each their own way).
+pub fn date_iso(value: &Value) -> crate::Result<Value> {
+    let t = match value {
+        Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => value.to_number(),
+        other => match date_text(&other.to_js_string()) {
+            DateText::Time(t) => t,
+            DateText::Local => {
+                return Err(crate::other(
+                    "Invalid time value: a date-time without an offset is read in the server's local time zone, \
+                     which the Rust runtime does not know: add Z for UTC or an offset such as +05:30",
+                ));
+            }
+            DateText::Format => {
+                return Err(crate::other(
+                    "Invalid time value: not in the ECMAScript date-time string format (2026-12-12, \
+                     2026-12-12T09:45:30.000Z, 2026-12-12T15:15:30+05:30) both runtimes read the same way",
+                ));
+            }
+        },
+    };
+    if !t.is_finite() || t.abs() > MAX_TIME {
+        return Err(crate::other("Invalid time value"));
+    }
+    // TimeClip: towards zero, and never -0.
+    Ok(Value::str(iso_string(t.trunc() + 0.0)))
+}
+
 /// `Date.prototype.toISOString()` for a time in ms since the epoch (UTC).
 pub fn iso_string(ms: f64) -> String {
     let (y, m, d, h, mi, s, milli, _) = civil(ms.floor());

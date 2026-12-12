@@ -824,6 +824,38 @@ const failsEndpoint = (body: string, message: string | RegExp): PortableError =>
   throw new Error('expected a PortableError')
 }
 
+test('new Date(value).toISOString() parses the value as JavaScript does, or says why not (audit 64)', () => {
+  const code = endpoint(
+    "const at = ctx.url.searchParams.get('at'); return json({ a: new Date(at).toISOString(), b: new Date('2026-12-12T15:15:30+05:30').toISOString(), c: new Date(0).toISOString() })",
+  )
+  // Read as a date, not coerced to a number: an ISO string was the epoch.
+  expect(code).toContain('fyrqo::js::date_iso(&')
+  expect(code).not.toContain('.to_number()))')
+  expect(code).not.toContain('iso_string(')
+  // A literal the Rust build can't read the way JavaScript does stops the build at the expression.
+  failsEndpoint(
+    "return json({ t: new Date('2026-12-12T10:00').toISOString() })",
+    /no offset.*local time zone.*`Z`.*`\+05:30`/,
+  )
+  failsEndpoint(
+    "return json({ t: new Date('Dec 12 2026').toISOString() })",
+    /ECMAScript date-time string format/,
+  )
+  failsEndpoint(
+    "return json({ t: new Date('2026-13-01').toISOString() })",
+    /Invalid Date.*RangeError/,
+  )
+  // The fields form is local time, and its second argument was dropped: `new Date(2026)` is 2 seconds past 1970.
+  failsEndpoint(
+    'return json({ t: new Date(2026, 11, 12).toISOString() })',
+    /`new Date\(\)` takes one argument in portable code/,
+  )
+  failsEndpoint(
+    "return json({ t: new Date('2026-12-12Z').toISOString('x') })",
+    /`\.toISOString\(\)` takes no arguments/,
+  )
+})
+
 test('an optional chain short-circuits as a whole, arguments included (audit 65)', () => {
   const code = endpoint(
     "const city = ctx.url.searchParams.get('city'); return json({ list: city?.trim().toLowerCase() ?? 'all', tags: city?.split(',') ?? ['all'], n: city?.length ?? -1 })",

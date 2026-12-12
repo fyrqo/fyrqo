@@ -12,6 +12,7 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
+import { readIsoDate } from './date.ts'
 import { HINT, KIND_NAMES, notPortableBinding, PortableError } from './errors.ts'
 
 /** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
@@ -744,10 +745,8 @@ export class Emitter {
         obj.type === 'NewExpression' &&
         unwrapTs(obj.callee).type === 'Identifier' &&
         unwrapTs(obj.callee).name === 'Date'
-      ) {
-        if (obj.arguments.length === 0) return 'fyrqo::js::iso_now()'
-        return `fyrqo::Value::str(fyrqo::js::iso_string(${this.expr(obj.arguments[0], scope)}.to_number()))`
-      }
+      )
+        return this.isoDate(obj, e, scope)
       if (CALLBACK_METHODS.has(method))
         return this.callbackMethod(method, obj, e, scope, callee.optional)
       const simple = Object.hasOwn(METHODS_SIMPLE, method) ? METHODS_SIMPLE[method] : undefined
@@ -776,6 +775,43 @@ export class Emitter {
       return this.fail(callee.property, `\`.${method}()\` is not portable.`)
     }
     return this.fail(e, 'This call is not portable.')
+  }
+
+  /**
+   * `new Date(value).toISOString()`: a number is a time, and a string is read in the ECMAScript date-time format
+   * (`fyrqo::js::date_iso`); an Invalid Date throws a RangeError, as in JavaScript. A literal the Rust build would
+   * not read as JavaScript does stops the build here.
+   */
+  private isoDate(date: Node, call: Node, scope: Scope): string {
+    this.arity(call, 0, '.toISOString()')
+    if (date.arguments.length === 0) return 'fyrqo::js::iso_now()'
+    if (date.arguments.length > 1)
+      this.fail(
+        date.arguments[1],
+        '`new Date()` takes one argument in portable code: `new Date(year, month, …)` is local time, which the Rust runtime does not know. Pass a number of milliseconds or an ISO date (`2026-12-12T09:45:30Z`).',
+      )
+    const arg: Node = date.arguments[0]
+    const value = literal(arg)
+    if (value && typeof value.value === 'string') {
+      const text = value.value
+      const read = readIsoDate(text)
+      if (read.kind === 'local')
+        this.fail(
+          arg,
+          `\`new Date('${text}')\` has no offset, so JavaScript reads it in the server's local time zone, which the Rust runtime does not know: add \`Z\` for UTC or an offset such as \`+05:30\`.`,
+        )
+      if (read.kind === 'format')
+        this.fail(
+          arg,
+          `\`new Date('${text}')\`: portable code reads the ECMAScript date-time string format (\`2026-12-12\`, \`2026-12-12T09:45:30.000Z\`, \`2026-12-12T15:15:30+05:30\`); JavaScript engines read other text each their own way.`,
+        )
+      if (Number.isNaN(read.time))
+        this.fail(
+          arg,
+          `\`new Date('${text}')\` is an Invalid Date: \`toISOString()\` throws a RangeError.`,
+        )
+    }
+    return `fyrqo::js::date_iso(&${this.expr(arg, scope)})?`
   }
 
   private staticCall(obj: string, method: string, e: Node, scope: Scope): string | undefined {

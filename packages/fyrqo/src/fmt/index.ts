@@ -50,24 +50,32 @@ export function plural(n: number, one: string, other = `${one}s`): string {
   return `${number(n)} ${n === 1 ? one : other}`
 }
 
-/** Milliseconds since the epoch from a number or an ISO date (`2026-12-08`, `2026-12-08T10:00:00Z`). UTC unless an offset is given. */
+/**
+ * Milliseconds since the epoch from a number or an ISO date (`2026-12-08`, `2026-12-08T10:00:00Z`). UTC unless an offset is given.
+ * The text, trimmed, is `YYYY-MM-DD`, optionally `T` or a space and `HH:mm`, `:ss` and a fraction (the first three digits
+ * count), optionally `Z`, `±HH:mm` or `±HHmm` (after a date alone too). Fields roll over as in `Date.UTC`. Anything else,
+ * a value that is no number or string included, is `NaN`. The Rust runtime reads the same grammar.
+ */
 export function toTime(value: number | string): number {
   if (typeof value === 'number') return value
+  if (typeof value !== 'string') return Number.NaN
   const m =
     /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3})\d*)?)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(
       value.trim(),
     )
   if (!m) return Number.NaN
   const [, y, mo, d, h = '0', mi = '0', s = '0', ms = '0', zone] = m
-  let t = Date.UTC(
-    Number(y),
-    Number(mo) - 1,
-    Number(d),
-    Number(h),
-    Number(mi),
-    Number(s),
-    Number(ms.padEnd(3, '0')),
-  )
+  // 400 years on and back (146,097 days): `Date.UTC` reads a year from 0 to 99 as 1900 to 1999.
+  let t =
+    Date.UTC(
+      Number(y) + 400,
+      Number(mo) - 1,
+      Number(d),
+      Number(h),
+      Number(mi),
+      Number(s),
+      Number(ms.padEnd(3, '0')),
+    ) - 12_622_780_800_000
   if (zone && zone !== 'Z') {
     const sign = zone[0] === '-' ? -1 : 1
     const digits = zone.slice(1).replaceAll(':', '')
@@ -81,9 +89,9 @@ export function toTime(value: number | string): number {
  * (January), `MMM` (Jan), `ddd` (Mon). Text in `[brackets]` is kept. Default `YYYY-MM-DD`.
  */
 export function date(value: number | string, pattern = 'YYYY-MM-DD'): string {
-  const t = toTime(value)
-  if (!Number.isFinite(t)) return 'Invalid Date'
-  const d = new Date(t)
+  const d = new Date(toTime(value))
+  // A finite time past a Date's range (±8.64e15) is an Invalid Date too.
+  if (Number.isNaN(d.getTime())) return 'Invalid Date'
   const two = (n: number): string => String(n).padStart(2, '0')
   // Tried in this order at each position, as Rust's `fmt::date` does.
   const tokens: [string, () => string][] = [

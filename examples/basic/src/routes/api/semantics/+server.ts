@@ -14,6 +14,7 @@ export async function GET(ctx: RequestContext) {
     replacements: replacements(),
     keyOrder: keyOrder(),
     iteration: iteration(),
+    dates: dates(),
     optional: optional(ctx.url.searchParams.get('city')),
   })
 }
@@ -271,6 +272,49 @@ function iteration() {
     methods: [[...xs.keys()], [...xs.values()], [...xs.entries()]],
     ofArray: [Object.keys(xs), Object.values(xs), Object.entries(xs)],
     ofString: [Object.keys('ab'), Object.values('ab'), Object.entries('ab')],
+  }
+}
+
+/**
+ * `new Date(value).toISOString()`: a number is a time, a string is read in the ECMAScript date-time format
+ * (a date alone is UTC, an offset moves the time), and what is not a date throws a RangeError. The results
+ * are split at the `T` so the comparison sees them (it hides the timestamps of a render).
+ */
+function dates() {
+  const strings = [
+    '2026-12-12T15:15:30+05:30',
+    '2026-12-12T09:45:30.123-08:00',
+    '2026-12-12T23:59:59.9999Z',
+    '2024-02-29',
+    '2026-02-30',
+    '2026-12',
+    '2026',
+    '2026T10:00Z',
+    '2026-12-12T24:00Z',
+    '+002026-12-12T00:00Z',
+    '-000001-01-01T00:00:00Z',
+    '+275760-09-13T00:00:00.000Z',
+  ]
+  return {
+    strings: strings.map((s) => iso(s)),
+    numbers: [0, 1733659200123, -1.5, 1.7, 8.64e15].map((n) => iso(n)),
+    invalid: [
+      '2026-13-01',
+      '2026-12-12T24:00:01Z',
+      '-000000-01-01T00:00:00Z',
+      '+275760-09-13T00:00:00.001Z',
+      'not a date',
+      '',
+    ].map((s) => iso(s)),
+    outOfRange: [8.64e15 + 1, NaN].map((n) => iso(n)),
+  }
+}
+
+function iso(value: string | number) {
+  try {
+    return new Date(value).toISOString().split('T')
+  } catch {
+    return 'RangeError'
   }
 }
 

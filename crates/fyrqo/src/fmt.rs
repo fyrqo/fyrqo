@@ -67,60 +67,65 @@ pub fn plural(args: &[Value]) -> Result<Value> {
     Ok(Value::str(format!("{} {word}", number(&[n])?.to_js_string())))
 }
 
-fn digits(s: &str) -> Option<i64> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+/// Exactly `n` ASCII digits at `*at`, moving past them.
+fn digits(b: &[u8], at: &mut usize, n: usize) -> Option<i64> {
+    let s = b.get(*at..*at + n)?;
+    if !s.iter().all(u8::is_ascii_digit) {
         return None;
     }
-    s.parse().ok()
+    *at += n;
+    Some(s.iter().fold(0, |acc, d| acc * 10 + i64::from(d - b'0')))
 }
 
-/// Parses `YYYY-MM-DD[THH:mm[:ss[.sss]]][Z|±HH:mm]` like the TS `toTime`.
+/// The text `toTime` reads, after JavaScript's trim: `YYYY-MM-DD`, then optionally a `T` or a space and `HH:mm`,
+/// `:ss` and a fraction of one or more digits (the first three count), then optionally `Z`, `±HH:mm` or `±HHmm`,
+/// which also follows a date alone. Fields are not range-checked: they roll over as `Date.UTC` rolls them. The TS
+/// `toTime` reads the same grammar with one regular expression; `tests/fixtures/fmt.json` holds both to it.
 fn parse_time(text: &str) -> Option<f64> {
-    let t = crate::js::trim_space(text);
-    let (date, rest) = t.split_at(t.find(['T', ' ']).unwrap_or(t.len()));
-    let mut parts = date.split('-');
-    let (y, mo, d) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some() || y.len() != 4 || mo.len() != 2 || d.len() != 2 {
-        return None;
+    let b = crate::js::trim_space(text).as_bytes();
+    let mut at = 0;
+    let dash = |at: &mut usize| (b.get(*at) == Some(&b'-')).then(|| *at += 1);
+    let y = digits(b, &mut at, 4)?;
+    dash(&mut at)?;
+    let mo = digits(b, &mut at, 2)?;
+    dash(&mut at)?;
+    let d = digits(b, &mut at, 2)?;
+    let (mut h, mut mi, mut s, mut ms) = (0, 0, 0, 0);
+    if matches!(b.get(at), Some(b'T' | b' ')) {
+        at += 1;
+        h = digits(b, &mut at, 2)?;
+        (b.get(at) == Some(&b':')).then_some(())?;
+        at += 1;
+        mi = digits(b, &mut at, 2)?;
+        if b.get(at) == Some(&b':') {
+            at += 1;
+            s = digits(b, &mut at, 2)?;
+            if b.get(at) == Some(&b'.') && b.get(at + 1).is_some_and(u8::is_ascii_digit) {
+                at += 1;
+                let start = at;
+                while b.get(at).is_some_and(u8::is_ascii_digit) {
+                    at += 1;
+                }
+                ms = b[start..at].iter().chain(b"00").take(3).fold(0, |acc, d| acc * 10 + i64::from(d - b'0'));
+            }
+        }
     }
-    let (y, mo, d) = (digits(y)?, digits(mo)?, digits(d)?);
-    let (mut h, mut mi, mut s, mut ms, mut offset) = (0, 0, 0, 0, 0);
-    if !rest.is_empty() {
-        let rest = &rest[1..];
-        let zone_at = rest.find(['Z', '+', '-']).unwrap_or(rest.len());
-        let (clock, zone) = rest.split_at(zone_at);
-        let fields: Vec<&str> = clock.split(':').collect();
-        if !(2..=3).contains(&fields.len()) || fields[0].len() != 2 || fields[1].len() != 2 {
-            return None;
-        }
-        h = digits(fields[0])?;
-        mi = digits(fields[1])?;
-        if let Some(sec) = fields.get(2) {
-            let (whole, frac) = sec.split_once('.').map_or((*sec, None), |(a, b)| (a, Some(b)));
-            if whole.len() != 2 {
-                return None;
+    let mut offset = 0;
+    match b.get(at) {
+        Some(b'Z') => at += 1,
+        Some(&sign @ (b'+' | b'-')) => {
+            at += 1;
+            let zh = digits(b, &mut at, 2)?;
+            if b.get(at) == Some(&b':') {
+                at += 1;
             }
-            s = digits(whole)?;
-            if let Some(f) = frac {
-                digits(f)?;
-                let three: String = f.chars().take(3).collect();
-                ms = digits(&format!("{three:0<3}"))?;
-            }
+            let zm = digits(b, &mut at, 2)?;
+            offset = if sign == b'-' { -1 } else { 1 } * (zh * 60 + zm) * 60_000;
         }
-        if !zone.is_empty() && zone != "Z" {
-            let sign = if zone.starts_with('-') { -1 } else { 1 };
-            let z = zone[1..].replace(':', "");
-            if z.len() != 4 {
-                return None;
-            }
-            // `get`, not slicing: a non-ASCII zone (`+1é1`) is invalid, not a panic.
-            offset = sign * (digits(z.get(..2)?)? * 60 + digits(z.get(2..)?)?) * 60_000;
-        }
-    } else if t.len() != 10 {
-        return None;
+        _ => {}
     }
     #[allow(clippy::cast_precision_loss)]
-    Some(utc(y, mo, d, h, mi, s, ms) - offset as f64)
+    (at == b.len()).then(|| utc(y, mo, d, h, mi, s, ms) - offset as f64)
 }
 
 /// `toTime(value)`: ms since the epoch from a number or an ISO date (NaN if invalid).
