@@ -29,8 +29,9 @@ export const BUDGETS = {
   store: 1.75 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
-  // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget.
-  'store-full': 2.7 * 1024,
+  // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
+  // `searchParam()` followed client navigation (audit of 2026-12-12, finding 61, +21 B).
+  'store-full': 2.71 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -49,7 +50,12 @@ export const BUDGETS = {
   // of an overlay that closed on the click, the entries of overlays still open are stepped over where the top
   // one used to be replaced, and a link to a place on the page gets its entry once the overlay's is left.
   // 5.35 KB until that wait got an end (+35 B): a step the browser never delivers is given up after a second.
-  router: 5.38 * 1024,
+  // 5.38 KB until a form saved after client navigation sent the record on screen (audit of 2026-12-12): in the
+  // morph, a field's record is its form owner's wherever it is (finding 57), checkboxes and radios keep the
+  // `value` the server sent (58), form-associated custom elements of another record are replaced (70) and ids
+  // are read past a form's fields (60), +341 B; in the router, the `+loading` page covers the page through the
+  // outlet's slot instead of taking it out (59) and a form's attributes are read past its fields (60), +111 B.
+  router: 5.82 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

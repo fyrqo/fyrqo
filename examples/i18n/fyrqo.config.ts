@@ -9,5 +9,6 @@ export default defineConfig({
   },
   // The build's files (island code, CSS, catalog chunks) under `/assets/` instead of the default `/_fyrqo/`.
   assetsPrefix: '/assets/',
-  budgets: { clientJs: 8 },
+  // The client router is about 6 KB of it (it was 5.4 KB until the record boundary fixes of 2026-12-12).
+  budgets: { clientJs: 8.5 },
 })
