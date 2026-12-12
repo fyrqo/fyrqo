@@ -110,8 +110,13 @@ const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : un
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'))
 const ext = (path: string): string => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? ''
 
-const git = (args: string[], cwd = ROOT): string =>
-  Bun.spawnSync(['git', ...args], { cwd }).stdout.toString()
+/** Runs git; its errors stop the registry (an empty answer would read as a repository with no files). */
+const git = (args: string[], cwd = ROOT): string => {
+  const r = Bun.spawnSync(['git', ...args], { cwd, stdout: 'pipe', stderr: 'pipe' })
+  if (r.exitCode !== 0)
+    throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${r.stderr.toString().trim()}`)
+  return r.stdout.toString()
+}
 
 /** Every file of the work tree that git tracks or would track (new files that are not ignored), that exists. */
 export function listFiles(root = ROOT): string[] {
