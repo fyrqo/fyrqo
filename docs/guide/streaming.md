@@ -55,6 +55,19 @@ Start slow work without `await` and pass the promise to `defer`, so several requ
 - Regions stream **in the order they finish**, not the order on the page. Regions can be nested: an outer region streams with the inner region's fallback, and the inner one follows.
 - Without any `<Suspense>` (or `fallback`), the page waits for the data before sending anything, like a normal `await`.
 
+## In the browser
+
+Inside an [island](/docs/islands), `<Await>` waits in the browser, and there is no stream:
+
+- **Each `<Await>` shows its own `fallback`.** A `<Suspense fallback>` around it is a server feature: in the browser it shows nothing while it waits, and neither does an `<Await>` without a `fallback`. Give every `<Await>` an island renders its own `fallback`.
+- **Only the current value counts.** When `value` changes (another record, a refresh), the region shows the new value's fallback, then its result. An older promise that settles later is ignored, whether it resolves or rejects, so it never replaces the newer record or what was typed into it. The region renders again only when its value changes or that value's promise settles.
+
+```tsx
+<Await value={order.value} fallback={<p>Loading the order…</p>}>
+  {(o) => <OrderForm order={o} />}
+</Await>
+```
+
 ## Async components
 
 On the server, a component can be `async`. It fetches its own data and returns markup:

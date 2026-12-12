@@ -24,7 +24,15 @@ import { fyrqoPlugin } from '#compiler'
 export const BUDGETS = {
   // 3.1 KB since custom elements take objects as properties (0.1.3); 3.6 KB since islands hydrate
   // (adopt the server HTML) instead of rendering again (0.3.1): +0.5 KB.
-  runtime: 3.6 * 1024,
+  // The control-flow components follow their data (2026-12-12, GPT audit): 3,682 B before.
+  // 3.6 KB until `<Show>` rendered its function again for another truthy value (finding 73): +11 B,
+  // 3,693 B.
+  // 3.61 KB until `<For>` matched rows by `key` and passed the item and the current position as
+  // accessors (finding 74, RFC 0016 part 3): +85 B, 3,778 B.
+  // 3.69 KB until `reset()` of an `<ErrorBoundary>` recovered a failure of the first render
+  // (finding 75): +24 B, 3,802 B.
+  // 3.72 KB until `<Await>` rendered again only for its current value (finding 76): +30 B, 3,832 B.
+  runtime: 3.75 * 1024,
   loader: 1 * 1024,
   store: 1.75 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB

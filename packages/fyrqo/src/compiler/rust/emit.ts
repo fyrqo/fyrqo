@@ -31,6 +31,8 @@ export type Binding =
       field?: boolean
     }
   | { kind: 'signal'; rust: string }
+  /** A keyed `<For>` row's item or position (`todo()`, `index()`): its value, read by calling it. */
+  | { kind: 'accessor'; rust: string }
   | { kind: 'component'; path: string }
   | { kind: 'fn'; path: string; async: boolean; params: number }
   | { kind: 'builtin'; name: string }
@@ -442,6 +444,11 @@ export class Emitter {
         return this.fail(e, `\`${name}\` comes from "${b.source}". ${HINT.npm}`)
       case 'closure':
         return this.fail(e, `\`${name}\` is a function. ${HINT.closure}`)
+      case 'accessor':
+        return this.fail(
+          e,
+          `\`${name}\` is an accessor in a keyed \`<For>\`: call it, \`${name}()\`.`,
+        )
       case 'builtin':
         if (b.name === 'i18n.locales') return `fyrqo::i18n::locales(${this.page(e, name)})`
         return this.fail(e, `\`${name}\` can't be used as a value here.`)
@@ -637,6 +644,7 @@ export class Emitter {
         return `fyrqo::Value::from_serde(&${b.path}(${args.map((a) => `fyrqo::bridge::arg(&${a})?`).join(', ')}))`
       }
       if (b?.kind === 'builtin') return this.builtinCall(b.name, e, scope)
+      if (b?.kind === 'accessor' && e.arguments.length === 0) return `${b.rust}.clone()`
       if (b?.kind === 'component')
         this.fail(e, 'Call components with JSX (`<Name />`), not as functions.')
       if (b?.kind === 'resolve')
@@ -2052,7 +2060,11 @@ export class Emitter {
     for (const name of names) {
       const b = scope.get(name)
       // Module constants and image imports are calls, not locals: nothing to capture.
-      if (b && (b.kind === 'value' || b.kind === 'signal') && /^[A-Za-z_]\w*$/.test(b.rust))
+      if (
+        b &&
+        (b.kind === 'value' || b.kind === 'signal' || b.kind === 'accessor') &&
+        /^[A-Za-z_]\w*$/.test(b.rust)
+      )
         out += `let ${b.rust} = ${b.rust}.clone();`
       if (b?.kind === 'ctx' && !out.includes(`let ${b.rust} =`))
         out += `let ${b.rust} = ${b.rust}.clone();`
@@ -2152,9 +2164,23 @@ export class Emitter {
         const out = this.uid('__out')
         const i = this.uid('__i')
         const item = this.uid('__item')
-        let bind = this.bindPattern(render.params[0], `${item}.clone()`, inner)
-        if (render.params[1])
-          bind += this.bindPattern(render.params[1], `fyrqo::Value::from(${i})`, inner)
+        // With `key`, the browser matches rows by key and passes the item and the position as accessors
+        // (RFC 0016): on the server each row renders once, so an accessor is its value, read by calling it.
+        // The key itself only matters to the browser.
+        const keyed = this.attr(node, 'key') !== undefined
+        const param = (p: Node | undefined, value: string): string => {
+          if (!p || !keyed) return this.bindPattern(p, value, inner)
+          if (p.type !== 'Identifier')
+            this.fail(
+              p,
+              'With `key`, `<For>` passes accessors: name them, as in `(todo) => todo().title`.',
+            )
+          const rust = ident(p.name)
+          inner.set(p.name, { kind: 'accessor', rust })
+          return `let ${rust}: fyrqo::Value = ${value};`
+        }
+        let bind = param(render.params[0], `${item}.clone()`)
+        if (render.params[1]) bind += param(render.params[1], `fyrqo::Value::from(${i})`)
         const body = this.fnBodyValue(render, inner, [])
         return `{ let ${arr} = ${this.expr(each, scope)}; let mut ${out} = Vec::new(); for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${out}.push(${body}); } if ${out}.is_empty() && ${fallbackNode ? 'true' : 'false'} { ${fallback(scope)} } else { fyrqo::Value::array(${out}) } }`
       }

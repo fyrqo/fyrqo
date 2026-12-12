@@ -54,6 +54,8 @@ the page gets:
 
 The same `<Image>` renders the same bytes on the [Rust runtime](/docs/rust-backend).
 
+In an island, `<Image>` follows its props as a native `<img>` does: when `src`, `alt` or the size change (another record), the same element is updated, and it becomes a `<picture>` (or back) when the source changes between a plain and a responsive image.
+
 ## Props
 
 | Prop | Type | What it does |

@@ -4,6 +4,7 @@ export type {
   AwaitProps,
   ErrorBoundaryProps,
   ForProps,
+  KeyedForProps,
   Settled,
   ShowProps,
   SuspenseProps,
