@@ -11,7 +11,7 @@ Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
 
 | | `document` (default) | `client` |
 | --- | --- | --- |
-| JavaScript | 0 KB | about 5 KB, loaded once |
+| JavaScript | 0 KB | about 6 KB, loaded once |
 | A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |
 | Islands and global stores | Start fresh on each page (stores reload from storage) | **Stay live** across pages |
 | Loading state you can style | No | `navigation.state`, `data-nav`, `+loading` pages |
@@ -49,7 +49,7 @@ export default defineConfig({
 })
 ```
 
-`navigation: 'client'` is the short form. A small router (about 5 KB, compressed) then handles same-origin links and forms:
+`navigation: 'client'` is the short form. A small router (about 6 KB, compressed) then handles same-origin links and forms:
 
 1. **Prefetch** the page on hover, focus or touch, or when links scroll into view.
 2. **Fetch** it, with `x-fyrqo-nav: 1` so your server can tell.
@@ -72,7 +72,9 @@ The router knows the rules in `headers` and `security`, because the build reads 
 
 A link with `data-reload` is not prefetched either. Leaving such a page needs the same mark on its links back, or the stricter policy stays in force for pages morphed in after it.
 
-**Fields keep what was typed while the server sends the same form.** The morph keeps an `<input>`, `<textarea>` or `<select>` it finds again, and with it what the visitor typed or chose, for as long as the server sends the same thing for it: the same default (the `value`, `checked` or `selected` attribute, a textarea's text), name and type, in a form that goes to the same address with the same hidden fields. So [`refresh()`](#guards-and-hooks) and a form posted back to its own page keep a draft, and a search box in the header keeps its text from page to page. When any of it differs, the field shows what the server sent. A form without an `action` goes to the page it is on, so the form on `/records/2` never holds what was typed on `/records/1`, and a file chosen there is dropped. A `<select>` whose list of options changed shows the server's choice. Custom elements are left to their own attributes.
+**Fields keep what was typed while the server sends the same form.** The morph keeps an `<input>`, `<textarea>` or `<select>` it finds again, and with it what the visitor typed or chose, for as long as the server sends the same thing for it: the same default (the `value`, `checked` or `selected` attribute, a textarea's text), name and type, in a form that goes to the same address with the same hidden fields. So [`refresh()`](#guards-and-hooks) and a form posted back to its own page keep a draft, and a search box in the header keeps its text from page to page. When any of it differs, the field shows what the server sent. A form without an `action` goes to the page it is on, so the form on `/records/2` never holds what was typed on `/records/1`, and a file chosen there is dropped. A `<select>` whose list of options changed shows the server's choice. A checkbox or radio shows the `checked` the server sent and keeps the `value` it sent, none included: one without a `value` still sends `on`.
+
+A field's record is its form's, wherever the field is: one outside the form, tied to it with `form="order"` (before it or after it in the page), follows the form, and so does a hidden field tied that way, which counts as one of the form's own. A form-associated custom element (a component library's field, which keeps its value in the element and sends it through `ElementInternals`) is replaced by a fresh one when its form holds another record, so it starts from the default the server sent for that record, changed or not; on the same record it is left alone, with what was typed into it. Other custom elements are left to their own attributes.
 
 A form that sends different records to one address, with nothing in its markup to tell them apart, needs an `id` that names the record (`<form id={`note-${note.id}`}>`): elements with different ids are never taken for each other. To keep a field whatever the server sends, put `data-persist` on it.
 
@@ -199,5 +201,6 @@ In client mode, forms are submitted in the background:
 - `multipart/form-data` (file uploads) works as is.
 - A `GET` form and a URL-encoded `POST` send exactly what the browser would send without the router: a file field as the file's name, line breaks in names and values as CRLF, the clicked button's name and value, and `application/x-www-form-urlencoded` as the content type.
 - `text/plain` forms (or a button with `formenctype="text/plain"`) are submitted by the browser itself, so the endpoint gets exactly the native encoding.
+- Where a form goes and how is read from its attributes, as the browser reads them: the clicked button's `formaction`, `formmethod`, `formenctype` and `formtarget` first, then the form's own. A field named `action`, `method`, `target`, `enctype` or `id` is just a field. A relative `action` is resolved against the page's `<base href>`, an empty or missing one is the page itself, and a `method` other than `post` or `dialog` is `GET`.
 
 Without JavaScript, the same forms post normally. See [Loaders, actions & endpoints](/docs/data-loading).

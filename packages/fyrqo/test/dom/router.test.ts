@@ -83,6 +83,8 @@ beforeAll(async () => {
     signals[url.pathname] = init?.signal
     if (url.pathname === '/boom') throw new TypeError('network down')
     if (gate && url.pathname !== '/_fyrqo/loading.json') await gate
+    // Fails once it has made the visitor wait: after the `+loading` page showed.
+    if (url.pathname === '/late-boom') throw new TypeError('network down')
     if (delays[url.pathname]) {
       await new Promise((r) => setTimeout(r, delays[url.pathname]))
       if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -368,6 +370,31 @@ describe('client router', () => {
     }
   })
 
+  test("forms: the action is read against the page's base URL, the button's own first; an unknown method is GET", async () => {
+    pages['/sub/save'] = { html: doc_('Saved', '<h1>Saved</h1>') }
+    pages['/sub/other'] = { html: doc_('Other', '<h1>Other</h1>') }
+    const base = document.createElement('base')
+    base.href = '/sub/'
+    document.head.append(base)
+    const forms = [
+      '<form method="post" action="save"><input name="a" value="1"><button>Save</button></form>',
+      '<form method="post" action="save"><input name="a" value="1"><button formaction="other">Other</button></form>',
+      '<form method="put" action="save"><input name="a" value="1"><button>Put</button></form>',
+    ]
+    const sent: string[] = []
+    for (const html of forms) {
+      const outlet = document.querySelector('fyrqo-outlet')
+      outlet?.insertAdjacentHTML('beforeend', html)
+      const done = ended()
+      submit(outlet?.querySelector('form:last-of-type') as HTMLFormElement)
+      await done
+      const last = requests.at(-1)
+      sent.push(`${last?.method} ${last?.path}`)
+    }
+    base.remove()
+    expect(sent).toEqual(['POST /sub/save', 'POST /sub/other', 'GET /sub/save?a=1'])
+  })
+
   test('back/forward: popstate renders the entry, restoring its scroll', async () => {
     pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
     await navigate('/b')
@@ -537,6 +564,66 @@ describe('client router', () => {
     expect(document.querySelector('.skeleton')).toBeNull()
     expect(document.querySelector('h1')?.textContent).toBe('A, updated')
     await navigate('/slow')
+  })
+
+  test('+loading: the page under it stays in place, connected, and is there as it was when the navigation fails', async () => {
+    const outlet = document.querySelector('fyrqo-outlet') as Element
+    outlet.innerHTML = '<h1>Editor</h1><input name="draft">'
+    const heading = outlet.querySelector('h1')
+    const input = outlet.querySelector('input') as HTMLInputElement
+    input.value = 'unsent'
+    let release = (): void => {}
+    gate = new Promise((r) => {
+      release = r
+    })
+    const failed = new Promise<void>((r) =>
+      document.addEventListener(
+        'fyrqo:navigate-error',
+        (e) => {
+          e.preventDefault()
+          r()
+        },
+        { once: true },
+      ),
+    )
+    void navigate('/late-boom')
+    await Bun.sleep(20)
+    // The skeleton is what shows (the only thing in the outlet's slot); the page under it was not taken out.
+    const during = [
+      document.querySelector('.skeleton')?.textContent,
+      outlet.shadowRoot?.innerHTML,
+      heading?.isConnected,
+      input.isConnected,
+    ]
+    release()
+    gate = null
+    await failed
+    expect(during).toEqual(['Loading…', '<slot name="fyrqo-loading"></slot>', true, true])
+    expect([...outlet.children]).toEqual([heading, input] as Element[])
+    expect(input.value).toBe('unsent')
+    expect(outlet.shadowRoot?.innerHTML).toBe('<slot></slot>')
+    expect(outlet.hasAttribute('data-loading')).toBe(false)
+  })
+
+  test('+loading: on arrival, the page under it is morphed into the next one: what both have stays', async () => {
+    const outlet = document.querySelector('fyrqo-outlet') as Element
+    outlet.innerHTML = '<h1>Editor</h1><p id="kept">kept</p>'
+    const kept = outlet.querySelector('#kept')
+    pages['/next'] = { html: doc_('Next', '<h1>Next</h1><p id="kept">kept</p>') }
+    let release = (): void => {}
+    gate = new Promise((r) => {
+      release = r
+    })
+    const done = ended()
+    void navigate('/next')
+    await Bun.sleep(20)
+    expect(document.querySelector('.skeleton')).not.toBeNull()
+    release()
+    gate = null
+    await done
+    expect(outlet.querySelector('#kept')).toBe(kept)
+    expect(document.querySelector('.skeleton')).toBeNull()
+    expect(outlet.querySelector('h1')?.textContent).toBe('Next')
   })
 
   test('prefetch on hover: the click reuses the prefetched page', async () => {

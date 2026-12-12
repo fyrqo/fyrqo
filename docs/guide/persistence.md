@@ -191,7 +191,7 @@ import { searchParam } from 'fyrqo/store'
 const filter = searchParam('filter', 'all') // ?filter=done
 ```
 
-It updates with `history.replaceState`, and follows back/forward navigation.
+It updates with `history.replaceState`, and follows back/forward navigation and [client navigation](/docs/navigation): an island that stays mounted while a link changes the query (from `?filter=due` to `?filter=paid`) shows the new value once the navigation has ended. A navigation that is refused or overtaken changes nothing, and after a redirect it reads the URL the navigation ended at. Its listeners go when the island is disposed.
 
 ## Async data: `resource`
 
@@ -230,7 +230,7 @@ function persisted<T>(key: string, initial: T, options?: Omit<PersistOptions<nev
 ### `searchParam`
 
 A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`.
-Back/forward navigation updates it. On the server it holds `initial`.
+Back/forward and client navigation update it. On the server it holds `initial`.
 
 ```ts
 function searchParam(name: string, initial?: string): Signal<string>

@@ -733,7 +733,7 @@ function resource<T>(fetcher: () => Promise<T>, options?: ResourceOptions<T>): R
 #### `searchParam`
 
 A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`.
-Back/forward navigation updates it. On the server it holds `initial`.
+Back/forward and client navigation update it. On the server it holds `initial`.
 
 ```ts
 function searchParam(name: string, initial?: string): Signal<string>
@@ -1545,7 +1545,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `cssAssetInlineLimit?` | `number` | Fonts and images referenced from CSS under this many bytes stay inline as data URLs. |
 | `fontPreloads?` | `number` | Latin font files preloaded from CSS. |
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
-| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 5 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
+| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 6 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
 

@@ -125,6 +125,140 @@ test('a guard that takes its time and says no leaves the draft and its island as
   await page.close()
 })
 
+/**
+ * Opens workspace 1 once its `+loading` page can show, types a draft into its editor island, and makes the
+ * next request for `/workspaces/2` answer after `ms` with `answer` (an error code, or `continue`).
+ */
+async function slowWorkspace(
+  ms: number,
+  answer: 'timedout' | 'aborted' | 'continue',
+): Promise<Page> {
+  const page = await open('/workspaces/1')
+  await page.waitForFunction(() =>
+    performance.getEntriesByType('resource').some((r) => r.name.includes('loading')),
+  )
+  await page.fill('.editor input', 'unsent')
+  await page.waitForFunction(
+    () => document.querySelector('.editor output')?.textContent === 'unsent',
+  )
+  await page.route('**/workspaces/2', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    // Given up by then when a newer navigation overtook it.
+    const done = answer === 'continue' ? route.continue() : route.abort(answer)
+    await done.catch(() => {})
+  })
+  return page
+}
+
+/** The editor as the visitor sees it, how often it was mounted and disposed, and where the page is. */
+const editorState = (page: Page) =>
+  page.evaluate(() => ({
+    path: location.pathname,
+    heading: document.querySelector('h1')?.textContent,
+    input: document.querySelector<HTMLInputElement>('.editor input')?.value,
+    output: document.querySelector('.editor output')?.textContent,
+    skeleton: document.querySelector('.skeleton') !== null,
+    mounts: document.documentElement.dataset.mounts,
+    disposals: document.documentElement.dataset.disposals,
+  }))
+
+for (const failure of ['timedout', 'aborted'] as const) {
+  test(`a navigation that fails (${failure}) after its +loading page showed leaves the island and its draft`, async () => {
+    const page = await slowWorkspace(600, failure)
+    // The app keeps the visitor on the page instead of loading the address in full.
+    await page.evaluate(() =>
+      document.addEventListener('fyrqo:navigate-error', (e) => e.preventDefault(), { once: true }),
+    )
+    const failed = settled(page)
+    await page.click('#next')
+    await page.waitForSelector('.skeleton')
+    expect(await failed).toBe('error')
+    expect(await editorState(page)).toEqual({
+      path: '/workspaces/1',
+      heading: 'Workspace 1',
+      input: 'unsent',
+      output: 'unsent',
+      skeleton: false,
+      mounts: '1',
+      disposals: undefined,
+    })
+    // Still the live island: typing reaches its model.
+    await page.fill('.editor input', 'unsent, still')
+    await page.waitForFunction(
+      () => document.querySelector('.editor output')?.textContent === 'unsent, still',
+    )
+    await page.close()
+  })
+}
+
+test('a slow navigation that ends keeps an island the next page has too, as a fast one does', async () => {
+  const page = await slowWorkspace(600, 'continue')
+  const arrived = settled(page)
+  await page.click('#next')
+  await page.waitForSelector('.skeleton')
+  expect(await arrived).toBe('end')
+  expect(await editorState(page)).toEqual({
+    path: '/workspaces/2',
+    heading: 'Workspace 2',
+    input: 'unsent',
+    output: 'unsent',
+    skeleton: false,
+    mounts: '1',
+    disposals: undefined,
+  })
+  await page.close()
+})
+
+test('a slow navigation overtaken by another: the island the next page replaces is disposed once', async () => {
+  const page = await slowWorkspace(5000, 'continue')
+  await page.click('#next')
+  await page.waitForSelector('.skeleton')
+  // Workspace 3 has an editor of its own: the one on screen goes, once.
+  const arrived = settled(page)
+  await page.evaluate(() => {
+    const shared: { go?: (href: string, options: object) => unknown } = Reflect.get(
+      globalThis,
+      Symbol.for('fyrqo.navigation'),
+    )
+    shared.go?.('/workspaces/3', { type: 'code' })
+  })
+  expect(await arrived).toBe('end')
+  // Its editor hydrates as any island does, once it is on screen.
+  await page.waitForFunction(() => document.documentElement.dataset.mounts === '2')
+  expect(await editorState(page)).toEqual({
+    path: '/workspaces/3',
+    heading: 'Workspace 3',
+    input: 'third',
+    output: 'third',
+    skeleton: false,
+    mounts: '2',
+    disposals: '1',
+  })
+  await page.close()
+})
+
+test('a toolbar island that stays mounted follows the filter in the URL', async () => {
+  const page = await open('/filters?filter=due')
+  await page.waitForFunction(() => document.documentElement.dataset.toolbar === 'live')
+  const shown = (): Promise<string | null> => page.textContent('.toolbar output')
+  expect(await shown()).toBe('due')
+  await follow(page, '#paid')
+  expect([new URL(page.url()).search, await shown()]).toEqual(['?filter=paid', 'paid'])
+  // A navigation refused by a guard changes neither.
+  await refuse(page)
+  const cancelled = settled(page)
+  await page.click('#due')
+  expect(await cancelled).toBe('cancel')
+  expect([new URL(page.url()).search, await shown()]).toEqual(['?filter=paid', 'paid'])
+  await allow(page)
+  await follow(page, '#due')
+  expect([new URL(page.url()).search, await shown()]).toEqual(['?filter=due', 'due'])
+  // Back and Forward, as before.
+  expect(await traverse(page, 'back')).toBe('end')
+  expect(await shown()).toBe('paid')
+  await page.close()
+})
+
 /** Clicks `selector` and waits for the navigation it starts to end. */
 async function follow(page: Page, selector: string): Promise<void> {
   const done = settled(page)
