@@ -359,6 +359,30 @@ interface GoOptions extends NavigateOptions {
   form?: RequestInit
 }
 
+/**
+ * Closes the open overlays and leaves their history entries, so that what follows is written on the page's own.
+ * An overlay that closed itself is stepping back over its entry, and that step arrives a moment later: an entry
+ * written before it does (a link followed by the click that closed the menu) is the one the step walks out of.
+ * So that step is waited for, and the entries of overlays still open are stepped over here, in one step.
+ * After Back or Forward (`stay`) the entry arrived at is the page's: the overlays are closed, nothing is stepped.
+ */
+async function leaveLayers(stay?: unknown): Promise<void> {
+  for (;;) {
+    if (!shared.stepping) {
+      const depth = entry().fyrqoLayer
+      closeLayers(null)
+      if (stay || !depth) return
+      shared.stepping++
+      history.go(-depth)
+    }
+    // `closeLayers` calls what is held when the last step has arrived, from inside its `popstate`. Carrying on
+    // takes a turn of its own: an entry written in there is written while the browser is still arriving (it
+    // then forgets the `:target` of a place gone to), and the page's other `popstate` listeners would be told
+    // of the step with the next address already in place.
+    await new Promise<void>((arrived) => shared.held.push(() => setTimeout(arrived)))
+  }
+}
+
 async function go(href: string, options: GoOptions): Promise<void> {
   const to = new URL(href, location.href)
   const from = current
@@ -437,9 +461,11 @@ async function go(href: string, options: GoOptions): Promise<void> {
     if (ctl !== controller) return
     const final = new URL(loaded.url)
     if (!final.hash) final.hash = to.hash
-    // Close overlays that own history entries without stepping back (we replace their entry).
+    // Overlays belong to the page being left, and so do their history entries: this page gets its own, on top
+    // of the entry of the page it was chosen on.
+    await leaveLayers(options.pop)
+    if (ctl !== controller) return
     const here = entry()
-    closeLayers(null)
     // A form answered on the page it was sent from (an error next to a field, or a redirect back): the visitor
     // has not gone anywhere.
     const inPlace = !!options.form && keyOf(final) === keyOf(from)
@@ -447,8 +473,8 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const had = inPlace && find('[autofocus]')
     if (!options.pop) {
       saveScroll()
-      // A form posted back to the same URL, or an overlay's entry: replace instead of stacking.
-      const replace = options.replace || inPlace || !!here.fyrqoLayer
+      // A form posted back to the same URL: replace instead of stacking.
+      const replace = options.replace || inPlace
       const state: HistoryState = {
         fyrqo: 1,
         fyrqoIndex: (here.fyrqoIndex ?? at) + (replace ? 0 : 1),
@@ -526,8 +552,16 @@ window.addEventListener('click', (e) => {
     return
   const url = linkTarget(e)
   if (!url) return
-  // Same page, new #hash: the browser scrolls; just record it.
-  if (keyOf(url) === keyOf(current) && url.hash) return
+  if (keyOf(url) === keyOf(current) && url.hash) {
+    // Same page, new #hash: the browser scrolls; just record it. Chosen in an overlay, the place gets its entry
+    // once the overlay's is left: on top of it, Back from the place would be the page with a menu's entry and
+    // no menu.
+    if (shared.stepping || entry().fyrqoLayer) {
+      e.preventDefault()
+      void leaveLayers().then(() => location.assign(url))
+    }
+    return
+  }
   e.preventDefault()
   void go(url.href, { type: 'link' })
 })
@@ -591,7 +625,8 @@ window.addEventListener('popstate', (e) => {
   const same = keyOf(url) === keyOf(current)
   if (same) current = url
   if (closed || same) {
-    // Another entry of the page on screen (an overlay's, a #hash, or the way back from a refused step).
+    // Another entry of the page on screen (an overlay's, a #hash, the way back from a refused step, or the
+    // router's own step out of an overlay's entry).
     at = state?.fyrqoIndex ?? at
     return
   }
