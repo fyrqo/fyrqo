@@ -21,13 +21,13 @@ Pages marked `prerender` are rendered by the binary at build time, the `entries(
 The compiler translates the TypeScript you'd write in loaders, endpoints and components anyway:
 
 - `const`/`let`, `if`, `for…of`, `switch` (with fall-through and `break`), `try`/`catch`/`finally`, `throw error(…)`, `async`/`await`
-- objects, arrays, destructuring, spread, template literals, optional chaining, `??`
+- objects, arrays, destructuring, spread, template literals, `??`, and optional chaining: a `?.` that finds `null` or `undefined` ends the whole chain with `undefined`, so in `city?.trim().toLowerCase() ?? 'all'` nothing after it runs, its arguments included. `?.()` stops the build: every function portable code can call exists
 - iteration over arrays and strings: `for…of`, `[...value]` and `const [a, b] = value` read an array by item and a string by code point, as in JavaScript, and `xs.keys()`, `xs.values()` and `xs.entries()` work on arrays. Nothing else is iterable in compiled code: an object literal, `new Map()`, `new Set()`, `Array.from()`, `ctx.url.searchParams` or a `FormData` in one of those places stops the build, and a value that turns out not to be an array or a string when the code runs throws, as it does in JavaScript
 - array callbacks: `map`, `filter`, `find`, `findIndex`, `some`, `every`, `reduce`, `flatMap`
 - strings: `slice`, `includes`, `indexOf`, `split`, `trim`, `replaceAll`, `startsWith`, `endsWith`, `padStart`, `padEnd`, `repeat`, `toUpperCase`, `toLowerCase`; numbers: `toFixed`, `Math.round`/`floor`/…, `parseInt`, `parseFloat`
 - with their optional arguments: `parseInt(s, radix)`, `split(sep, limit)`, `includes`/`indexOf`/`startsWith` from a position, `endsWith` up to one, `concat(a, b, …)`. An argument the Rust build can't pass on (`JSON.stringify(v, null, 2)`, `n.toString(16)`, a callback's `thisArg`) is a compile error, never ignored
 - JSX, components, `For`, `Show`, `Suspense`, `Await`, `ErrorBoundary`, `defer`
-- `ctx.params`, `ctx.search`, `ctx.url`, `ctx.request.json()`, `text()` and `formData()`, cookies, headers, `ctx.kv`, `ctx.db`, `href()`
+- `ctx.params`, `ctx.search`, `ctx.url`, `ctx.request.json()`, `text()` and `formData()`, cookies, headers, `ctx.kv`, `ctx.db`, `href()`. `ctx.url.searchParams.get(name)` and `ctx.request.headers.get(name)` are `null` when the name is missing, as in JavaScript
 - a posted form: `form.get(name)` is the first value of that name, a string, or a file for a file field of a `multipart/form-data` form. A file has `name`, `type`, `size` and `lastModified`, and its contents are read as text with `await file.text()`. Its bytes stay in the request body, which [`server.limits.bodyBytes`](/docs/config) bounds; `arrayBuffer()`, `bytes()`, `stream()` and `instanceof File` stop the build
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`
 

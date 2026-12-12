@@ -2,9 +2,9 @@ import { json, type RequestContext } from 'fyrqo/server'
 
 /**
  * GET /api/semantics: language semantics the Rust build must keep. `bun run e2e:rust` compares
- * this response from the TS handler and the native binary.
+ * this response from the TS handler and the native binary, with and without `?city=`.
  */
-export async function GET() {
+export async function GET(ctx: RequestContext) {
   return json({
     tryOrder: tryOrder(),
     switches: switches(),
@@ -14,6 +14,7 @@ export async function GET() {
     replacements: replacements(),
     keyOrder: keyOrder(),
     iteration: iteration(),
+    optional: optional(ctx.url.searchParams.get('city')),
   })
 }
 
@@ -270,5 +271,23 @@ function iteration() {
     methods: [[...xs.keys()], [...xs.values()], [...xs.entries()]],
     ofArray: [Object.keys(xs), Object.values(xs), Object.entries(xs)],
     ofString: [Object.keys('ab'), Object.values('ab'), Object.entries('ab')],
+  }
+}
+
+/**
+ * An optional chain short-circuits as a whole: when `city` is missing, no method of the chain runs and none
+ * of its arguments is evaluated, and `??` gives the default. An empty or a padded city goes through.
+ */
+function optional(city: string | null) {
+  const place = city === null ? null : { name: city, parts: city.split(',') }
+  return {
+    list: city?.trim().toLowerCase() ?? 'all',
+    tags: city?.split(',') ?? ['all'],
+    first: city?.split(',')[0]?.trim().toUpperCase() ?? 'none',
+    length: city?.length ?? -1,
+    padded: city?.padStart(city.length + 2, '*').toUpperCase() ?? 'unpadded',
+    name: place?.name?.trim().length ?? 'no name',
+    second: place?.parts?.[1]?.trim() ?? 'no second',
+    kind: typeof city?.trim(),
   }
 }

@@ -302,6 +302,8 @@ export class Emitter {
   private n = 0
   /** The labels a `break` leaves: a switch's, or `null` where a `break` can't reach one. */
   private breaks: (string | null)[] = []
+  /** The optional chains being emitted, innermost last: a `?.` that finds nullish leaves its chain with `undefined`. */
+  private chains: { label: string; used: boolean }[] = []
   constructor(
     readonly ctx: EmitContext,
     readonly fn: FnState,
@@ -331,6 +333,33 @@ export class Emitter {
     return `${code}.await?`
   }
 
+  /**
+   * `a?.b.c(d)`: a labeled block that each `?.` of the chain leaves with `undefined` when its value is nullish,
+   * so the rest of the chain, its arguments included, never runs (ECMAScript short-circuits the whole chain).
+   */
+  private chain(e: Node, scope: Scope): string {
+    const chain = { label: this.uid('__chain'), used: false }
+    this.chains.push(chain)
+    let inner: string
+    try {
+      inner = this.expr(e.expression, scope)
+    } finally {
+      this.chains.pop()
+    }
+    return chain.used ? `'${chain.label}: { ${inner} }` : inner
+  }
+
+  /** The value of `obj` in `obj.x`, `obj[x]` or `obj.m()`: checked first when the link is `?.`. */
+  private link(obj: Node, optional: unknown, scope: Scope, at: Node): string {
+    const value = this.expr(obj, scope)
+    if (optional !== true) return value
+    const chain = this.chains[this.chains.length - 1]
+    if (!chain) return this.fail(at, 'This optional chain is not portable here.')
+    chain.used = true
+    const t = this.uid('__oc')
+    return `({ let ${t} = ${value}; if ${t}.is_nullish() { break '${chain.label} fyrqo::Value::Undefined; } ${t} })`
+  }
+
   /* ------------------------------------------------------------ expressions */
 
   expr(node: Node, scope: Scope): string {
@@ -348,7 +377,7 @@ export class Emitter {
       case 'MemberExpression':
         return this.member(e, scope)
       case 'ChainExpression':
-        return this.expr(e.expression, scope)
+        return this.chain(e, scope)
       case 'CallExpression':
         return this.call(e, scope)
       case 'BinaryExpression':
@@ -607,10 +636,12 @@ export class Emitter {
           if (prop === 'EPSILON') return 'fyrqo::Value::Number(f64::EPSILON)'
         }
       }
-      if (prop === 'length') return `${this.expr(obj, scope)}.length()`
-      return `${this.expr(obj, scope)}.get(${rustStr(prop)})`
+      const value = this.link(obj, e.optional, scope, e)
+      if (prop === 'length') return `${value}.length()`
+      return `${value}.get(${rustStr(prop)})`
     }
-    return `${this.expr(obj, scope)}.index(&${this.expr(e.property, scope)})`
+    const value = this.link(obj, e.optional, scope, e)
+    return `${value}.index(&${this.expr(e.property, scope)})`
   }
 
   private args(e: Node, scope: Scope): string[] {
@@ -622,6 +653,13 @@ export class Emitter {
 
   private call(e: Node, scope: Scope): string {
     const callee = unwrapTs(e.callee)
+    // `f?.()` asks whether `f` is a function: every one portable code can call exists, and a method of a value
+    // that is not a string or an array has no Rust equivalent to look for.
+    if (e.optional === true)
+      this.fail(
+        e,
+        '`?.()` is not portable: call the function directly, or check the value it belongs to (`value?.method()`).',
+      )
     // Plain function calls.
     if (callee.type === 'Identifier') {
       const name = callee.name as string
@@ -679,7 +717,8 @@ export class Emitter {
             : undefined
         const b = root?.type === 'Identifier' ? scope.get(root.name) : undefined
         if (b?.kind !== 'ctx') this.fail(e, 'Only `ctx.url.searchParams.get(name)` is portable.')
-        return `fyrqo::Value::from(${b.rust}.query(&${this.args(e, scope)[0]}.to_js_string()))`
+        // `null` when missing, as `URLSearchParams.get` gives: `=== null` and JSON see it.
+        return `${b.rust}.query(&${this.args(e, scope)[0]}.to_js_string()).map_or(fyrqo::Value::Null, fyrqo::Value::from)`
       }
       // ctx.request.headers.get(k)
       if (
@@ -697,7 +736,7 @@ export class Emitter {
           const root = unwrapTs(base.object)
           const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
           if (b?.kind === 'ctx')
-            return `fyrqo::Value::from(${b.rust}.header(&${this.args(e, scope)[0]}.to_js_string()).map(str::to_string))`
+            return `${b.rust}.header(&${this.args(e, scope)[0]}.to_js_string()).map_or(fyrqo::Value::Null, fyrqo::Value::str)`
         }
       }
       if (
@@ -709,7 +748,8 @@ export class Emitter {
         if (obj.arguments.length === 0) return 'fyrqo::js::iso_now()'
         return `fyrqo::Value::str(fyrqo::js::iso_string(${this.expr(obj.arguments[0], scope)}.to_number()))`
       }
-      if (CALLBACK_METHODS.has(method)) return this.callbackMethod(method, obj, e, scope)
+      if (CALLBACK_METHODS.has(method))
+        return this.callbackMethod(method, obj, e, scope, callee.optional)
       const simple = Object.hasOwn(METHODS_SIMPLE, method) ? METHODS_SIMPLE[method] : undefined
       if (simple) {
         if (method === 'toString' && e.arguments.length)
@@ -718,12 +758,12 @@ export class Emitter {
             '`toString(radix)` is not portable: format the number in a `rust:` function.',
           )
         this.arity(e, simple.max, `.${method}()`)
-        return simple.emit(this.expr(obj, scope), this.args(e, scope))
+        return simple.emit(this.link(obj, callee.optional, scope, callee), this.args(e, scope))
       }
       if (method === 'entries' || method === 'keys' || method === 'values') {
         this.arity(e, 0, `.${method}()`)
         // The methods, not `Object.keys(v)`: an array's indices are numbers here and strings there.
-        return `fyrqo::js::${method}(&${this.expr(obj, scope)})`
+        return `fyrqo::js::${method}(&${this.link(obj, callee.optional, scope, callee)})`
       }
       // Report a non-portable receiver (a regex, an npm value...) before the method.
       this.expr(obj, scope)
@@ -1378,7 +1418,13 @@ export class Emitter {
   }
 
   /** Array methods with callbacks become loops: no closures, `.await` works inside. */
-  private callbackMethod(method: string, obj: Node, e: Node, scope: Scope): string {
+  private callbackMethod(
+    method: string,
+    obj: Node,
+    e: Node,
+    scope: Scope,
+    optional: unknown,
+  ): string {
     // `thisArg` means nothing to an arrow function; refuse it rather than drop it.
     this.arity(e, method === 'reduce' ? 2 : 1, `.${method}()`)
     const cb = unwrapTs(e.arguments[0])
@@ -1402,7 +1448,7 @@ export class Emitter {
       if (params[1]) bind += this.bindPattern(params[1], `fyrqo::Value::from(${i})`, inner)
     }
     const body = this.unbreakable(() => this.fnBodyValue(cb, inner, [], true))
-    const recv = this.expr(obj, scope)
+    const recv = this.link(obj, optional, scope, e)
     const loop = (inside: string): string =>
       `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
     switch (method) {

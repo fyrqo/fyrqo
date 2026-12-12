@@ -824,6 +824,42 @@ const failsEndpoint = (body: string, message: string | RegExp): PortableError =>
   throw new Error('expected a PortableError')
 }
 
+test('an optional chain short-circuits as a whole, arguments included (audit 65)', () => {
+  const code = endpoint(
+    "const city = ctx.url.searchParams.get('city'); return json({ list: city?.trim().toLowerCase() ?? 'all', tags: city?.split(',') ?? ['all'], n: city?.length ?? -1 })",
+  )
+  // Each `?.` leaves the whole chain with `undefined`: `trim()` and `toLowerCase()` never see a null.
+  const chain =
+    /'(__chain\d+): \{ \(\{ let (__oc\d+) = v_city\.clone\(\); if \2\.is_nullish\(\) \{ break '\1 fyrqo::Value::Undefined; \} \2 \}\)\.trim\(\)\.to_lower_case\(\) \}/
+  expect(code).toMatch(chain)
+  expect(code).toMatch(
+    /\(\{ let (__oc\d+) = v_city\.clone\(\); if \1\.is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} \1 \}\)\.split\(&fyrqo::Value::str\(","\)/,
+  )
+  expect(code).toMatch(
+    /is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.length\(\)/,
+  )
+  // Arguments come after the check: `a?.b(f())` calls nothing when `a` is missing.
+  const args = endpoint(
+    "const a = ctx.url.searchParams.get('a'); return json({ x: a?.padStart(a.length + 2, '*').toUpperCase() })",
+  )
+  expect(args).toMatch(
+    /break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.pad_start\(&fyrqo::js::add\(/,
+  )
+  // Nested chains: each has its own label; a member, a computed member, and a method on a property.
+  const nested = endpoint(
+    'const body = await ctx.request.json(); return json({ a: body?.user?.name?.trim(), b: body?.tags?.[0], c: body.list?.map((x) => x?.id) })',
+  )
+  expect(nested.match(/break '__chain\d+/g)?.length).toBe(7)
+  expect(nested).toMatch(/__oc\d+ \}\)\.index\(&fyrqo::Value::Number\(0\.0\)\)/)
+  // A chain with no `?.` the Rust build has to check (`ctx` always exists) has no label.
+  expect(endpoint('return json({ m: ctx?.request.method })')).not.toContain("'__chain")
+  // `?.()` asks whether a function exists: in portable code every callable one does.
+  failsEndpoint(
+    "const s = ctx.url.searchParams.get('s'); return json({ t: s?.trim?.() })",
+    /`\?\.\(\)` is not portable/,
+  )
+})
+
 test('a ctx field is read before its own properties, not in their place', () => {
   // `ctx.locals.user.name` was `ctx.local("user")`, and `ctx.params.id.length` the id itself.
   const code = endpoint(
