@@ -36,7 +36,8 @@ bun install
 bun run lint          # biome check .   (bun run format to fix)
 bun run typecheck     # fyrqo sync for the examples, then tsc -p tsconfig.json --noEmit
 bun run test          # unit tests: bun test packages scripts
-bun run preflight     # what CI runs on a PR, before the push (--rust, --e2e, --codeql add those jobs)
+bun run preflight     # what CI runs on a PR, before the push (--rust, --e2e, --codeql add those jobs);
+                      # what passed is cached (--affected: what runs and why, --no-cache, --status)
 bun run size          # client runtime size budgets
 bun run gen           # regenerate generated files; CI runs bun run gen:check
 bun run e2e           # real-browser and adapter tests (Chrome; CHROME_PATH)
@@ -46,7 +47,13 @@ cargo test --workspace && bun run e2e:rust   # Rust side and TS ↔ Rust parity
 Before a push: `bun run preflight` ends with `PREFLIGHT OK`. It runs what CI's main job runs (generated files, lint,
 typecheck, tests with coverage, sizes); add `--rust` after a Rust change and `--e2e` after a change the browser
 tests cover, and `--codeql` to run GitHub's code scanning itself (needs the CodeQL CLI, see `scripts/codeql.ts`).
-The pre-push hook runs the plain one.
+The pre-push hook runs the plain one. A unit (an area's unit tests, a script's test, a crate's fmt, clippy or tests, an
+example's parity, an e2e file) whose hash over the files it reaches in `scripts/registry.json` and the tools outside
+(lockfiles, Bun, Node, Rust, Chrome, CodeQL) is that of a recorded pass is skipped: `cached <unit> (passed <date>)`,
+`PREFLIGHT OK (<n> run, <m> cached)`. `--affected` lists what would run and why, `--no-cache` runs everything, `--status`
+prints the results (`.preflight/status.json`). CI caches nothing. A new file belongs to an area of
+`scripts/registry.config.ts` (`bun run gen` fails otherwise); `bun scripts/registry.ts --usage` lists which real app
+uses which export of `fyrqo`.
 Run one area's tests with `bun test packages/fyrqo/test/<area>`. Builds and Rust compiles are memory-hungry:
 run them one at a time.
 
@@ -62,8 +69,9 @@ run them one at a time.
 - **Generated files** (never edit by hand): `packages/fyrqo/src/spec/types.ts`, `packages/fyrqo/spec/schema.json`,
   `crates/*/src/spec.rs` (from `packages/fyrqo/spec/defs`), `crates/fyrqo/src/defaults.rs`, the
   options table in `docs/guide/config.md` (from `packages/fyrqo/src/cli/schema.ts`), and the API reference between
-  `<!-- api:start … -->` and `<!-- api:end -->` in `docs/guide` (from the JSDoc and signatures of the exports), and
-  `packages/fyrqo/README.md` (the npm page; from the root `README.md`).
+  `<!-- api:start … -->` and `<!-- api:end -->` in `docs/guide` (from the JSDoc and signatures of the exports),
+  `packages/fyrqo/README.md` (the npm page; from the root `README.md`), and `scripts/registry.json` (the test
+  registry the preflight hashes units by; from every file and `scripts/registry.config.ts`).
 - **Docs**: `docs/guide/*.md` is the docs SSOT. Frontmatter (`title`, `description`, `section`,
   `order`) places a page in the site's nav and in llms.txt. A feature and its docs change together.
 - **Both runtimes**: a behaviour change lands in TS, Rust, docs and parity tests in one PR.

@@ -102,7 +102,7 @@ const run = (cmd: string[], cwd = ROOT) =>
   Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' })
 
 /** What main already has, from GitHub: `rule\tfile` → how many. `undefined` when it cannot be asked. */
-function knownOnMain(): Map<string, number> | undefined {
+export function knownOnMain(): Map<string, number> | undefined {
   const remote = run(['git', 'remote', 'get-url', 'origin']).stdout.toString().trim()
   const slug = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?$/.exec(remote)?.[1]
   if (!slug || !Bun.which('gh')) return undefined

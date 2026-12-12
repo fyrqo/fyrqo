@@ -14,7 +14,8 @@
       "!**/.fyrqo",
       "!**/test/**/fixtures",
       "!**/test/**/__snapshots__",
-      "!**/*.md"
+      "!**/*.md",
+      "!scripts/registry.json"
     ]
   },
   "formatter": {
