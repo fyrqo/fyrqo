@@ -201,5 +201,6 @@ In client mode, forms are submitted in the background:
 - `multipart/form-data` (file uploads) works as is.
 - A `GET` form and a URL-encoded `POST` send exactly what the browser would send without the router: a file field as the file's name, line breaks in names and values as CRLF, the clicked button's name and value, and `application/x-www-form-urlencoded` as the content type.
 - `text/plain` forms (or a button with `formenctype="text/plain"`) are submitted by the browser itself, so the endpoint gets exactly the native encoding.
+- Where a form goes and how is read from its attributes, as the browser reads them: the clicked button's `formaction`, `formmethod`, `formenctype` and `formtarget` first, then the form's own. A field named `action`, `method`, `target`, `enctype` or `id` is just a field. A relative `action` is resolved against the page's `<base href>`, an empty or missing one is the page itself, and a `method` other than `post` or `dialog` is `GET`.
 
 Without JavaScript, the same forms post normally. See [Loaders, actions & endpoints](/docs/data-loading).

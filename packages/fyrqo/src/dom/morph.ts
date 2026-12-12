@@ -25,6 +25,7 @@ const isElement = (n: Node): n is Element => n.nodeType === 1
  */
 export const attr = (el: Element, name: string): string | null =>
   Element.prototype.getAttribute.call(el, name)
+const idOf = (n: Node): string | null => (isElement(n) ? attr(n, 'id') : null)
 
 /** The elements `selector` matches in the tree `el` is in: the page, a fetched page, or a tree of its own. */
 function all(el: Element, selector: string): Element[] {
@@ -107,7 +108,7 @@ function compatible(a: Node, b: Node): boolean {
   if (a.nodeType !== b.nodeType) return false
   if (!isElement(a)) return true
   const e = b as Element
-  if (a.tagName !== e.tagName || a.id !== e.id) return false
+  if (a.tagName !== e.tagName || idOf(a) !== idOf(e)) return false
   if (a.tagName === ISLAND)
     return ISLAND_ATTRS.every((k) => a.getAttribute(k) === e.getAttribute(k))
   if (a.hasAttribute('data-persist'))
@@ -200,12 +201,15 @@ export function morphChildren(parent: Node, next: Node): void {
   const old = [...parent.childNodes]
   const used = new Set<Node>()
   const byId = new Map<string, Element>()
-  for (const n of old) if (isElement(n) && n.id) byId.set(n.id, n)
+  for (const n of old) {
+    const id = idOf(n)
+    if (isElement(n) && id) byId.set(id, n)
+  }
   let cursor = 0
   let ref: Node | null = parent.firstChild
   for (const b of [...next.childNodes]) {
     let match: Node | undefined
-    const id = isElement(b) ? b.id : ''
+    const id = idOf(b)
     if (isElement(b) && b.tagName === 'SCRIPT') {
       // By what it is, wherever it was: a script that only moved (another one was put before it) must not
       // run a second time, and one that is new or changed is added, so it runs.
@@ -225,7 +229,7 @@ export function morphChildren(parent: Node, next: Node): void {
       // The next unused old node that fits, looking ahead a few nodes.
       for (let j = cursor; j < old.length && j < cursor + 8; j++) {
         const o = old[j] as Node
-        if (used.has(o) || (isElement(o) && o.id)) continue
+        if (used.has(o) || idOf(o)) continue
         if (compatible(o, b)) {
           match = o
           cursor = j + 1

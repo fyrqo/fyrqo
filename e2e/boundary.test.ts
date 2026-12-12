@@ -1,10 +1,10 @@
 /**
  * End-to-end: what the server receives when a form is saved after client navigation, on both servers. The
  * portable pages of `e2e/fixtures/workflow` (an order form whose fields are not all inside it, with checkboxes,
- * radios and form-associated custom elements) are built once with `--runtime rust`: the TS handler of that
- * build and the native binary serve the same pages, and a real browser saves on each. The other pages of the
- * fixture use what portable code cannot express (`getAll`, a regular expression): they stay with
- * `e2e/workflow.test.ts`, on the TS server.
+ * radios and form-associated custom elements, and a form with fields named like the form's own properties) are
+ * built once with `--runtime rust`: the TS handler of that build and the native binary serve the same pages, and
+ * a real browser saves on each. The other pages of the fixture use what portable code cannot express
+ * (`getAll`, a regular expression): they stay with `e2e/workflow.test.ts`, on the TS server.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { cpSync, mkdirSync, rmSync } from 'node:fs'
@@ -31,7 +31,7 @@ beforeAll(async () => {
   mkdirSync(join(app, 'src', 'routes'), { recursive: true })
   for (const name of ['fyrqo.config.ts', 'tsconfig.json', 'public', 'src/components'])
     cpSync(join(fixture, name), join(app, name), { recursive: true })
-  for (const name of ['+layout.tsx', 'orders'])
+  for (const name of ['+layout.tsx', 'orders', 'ship'])
     cpSync(join(fixture, 'src', 'routes', name), join(app, 'src', 'routes', name), {
       recursive: true,
     })
@@ -264,6 +264,27 @@ for (const runtime of ['ts', 'rust'] as const) {
       after: '',
       attachment: '',
     })
+    await page.close()
+  })
+
+  test(`${runtime}: fields named id, action, method, target and enctype do not redirect the form`, async () => {
+    const page = await open(origins[runtime], '/ship/standard')
+    const fields = {
+      id: 'shipping',
+      action: 'preview',
+      method: 'get',
+      target: '_self',
+      enctype: 'text/plain',
+      order: '18',
+    }
+    await page.fill('[name=order]', '18')
+    expect(await save(page, '#standard')).toEqual({ how: 'standard', multipart: true, ...fields })
+    expect(new URL(page.url()).pathname).toBe('/ship/standard')
+    // Answered where it was sent from: the same form, with what was typed in it.
+    expect(await page.inputValue('[name=order]')).toBe('18')
+    // The button's own `formaction` still wins.
+    expect(await save(page, '#express')).toEqual({ how: 'express', multipart: true, ...fields })
+    expect(new URL(page.url()).pathname).toBe('/ship/express')
     await page.close()
   })
 }

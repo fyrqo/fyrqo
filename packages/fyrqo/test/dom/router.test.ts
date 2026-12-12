@@ -368,6 +368,31 @@ describe('client router', () => {
     }
   })
 
+  test("forms: the action is read against the page's base URL, the button's own first; an unknown method is GET", async () => {
+    pages['/sub/save'] = { html: doc_('Saved', '<h1>Saved</h1>') }
+    pages['/sub/other'] = { html: doc_('Other', '<h1>Other</h1>') }
+    const base = document.createElement('base')
+    base.href = '/sub/'
+    document.head.append(base)
+    const forms = [
+      '<form method="post" action="save"><input name="a" value="1"><button>Save</button></form>',
+      '<form method="post" action="save"><input name="a" value="1"><button formaction="other">Other</button></form>',
+      '<form method="put" action="save"><input name="a" value="1"><button>Put</button></form>',
+    ]
+    const sent: string[] = []
+    for (const html of forms) {
+      const outlet = document.querySelector('fyrqo-outlet')
+      outlet?.insertAdjacentHTML('beforeend', html)
+      const done = ended()
+      submit(outlet?.querySelector('form:last-of-type') as HTMLFormElement)
+      await done
+      const last = requests.at(-1)
+      sent.push(`${last?.method} ${last?.path}`)
+    }
+    base.remove()
+    expect(sent).toEqual(['POST /sub/save', 'POST /sub/other', 'GET /sub/save?a=1'])
+  })
+
   test('back/forward: popstate renders the entry, restoring its scroll', async () => {
     pages['/b'] = { html: doc_('Page B', '<h1>B</h1>') }
     await navigate('/b')

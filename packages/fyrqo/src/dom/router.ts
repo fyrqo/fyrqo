@@ -16,7 +16,7 @@ import {
   NAV_SHOW_AFTER,
   NAV_STEP_TIMEOUT,
 } from '#config/defaults'
-import { mergeHead, morph, remember, served } from './morph.ts'
+import { attr, mergeHead, morph, remember, served } from './morph.ts'
 import {
   closeLayers,
   historyLayer,
@@ -598,17 +598,26 @@ window.addEventListener('submit', (e) => {
   if (e.defaultPrevented) return
   const form = e.target as HTMLFormElement
   const submitter = (e as SubmitEvent).submitter as HTMLButtonElement | null
-  if (form.closest('[data-reload]') || submitter?.hasAttribute('data-reload')) return
-  const method = (
-    submitter?.getAttribute('formmethod') ??
-    form.getAttribute('method') ??
-    'get'
-  ).toLowerCase()
-  const target = submitter?.getAttribute('formtarget') ?? form.getAttribute('target')
+  if (
+    Element.prototype.closest.call(form, '[data-reload]') ||
+    submitter?.hasAttribute('data-reload')
+  )
+    return
+  // Read from the attributes, never from the form's properties: those are its fields' (`form.action` is the
+  // field named `action`). The button's own `formaction` and the rest come first, as in HTML.
+  const read = (name: string): string =>
+    ((submitter && attr(submitter, `form${name}`)) ?? attr(form, name) ?? '').toLowerCase()
+  // HTML's keywords: anything else is GET.
+  const method = /^(post|dialog)$/.test(read('method')) ? read('method') : 'get'
+  const target = read('target')
   if (method === 'dialog' || (target && target !== '_self')) return
-  const action = new URL(submitter?.getAttribute('formaction') ?? form.action, location.href)
+  // An empty or missing action is the page itself; any other is read against the document's base URL.
+  const action = new URL(
+    ((submitter && attr(submitter, 'formaction')) ?? attr(form, 'action')) || location.href,
+    document.baseURI,
+  )
   if (action.origin !== location.origin) return
-  const enctype = submitter?.getAttribute('formenctype') ?? form.enctype
+  const enctype = read('enctype')
   // text/plain: left to the browser, whose encoding a fetch can't reproduce.
   if (enctype === 'text/plain') return
   const data = new FormData(form, submitter)
