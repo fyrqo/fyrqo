@@ -673,8 +673,10 @@ test('optional arguments of built-ins reach the runtime; others are compile erro
 export default function P() { return <p /> }`)
   expect(code).toMatch(/parse_int_radix\(&fyrqo::Value::str\("101"\), &fyrqo::Value::Number\(2/)
   expect(code).toMatch(/parse_int_radix\(&fyrqo::Value::str\("ff"\), &fyrqo::Value::Number\(16/)
-  for (const m of ['split_limit(', 'includes_from(', 'starts_with_at(', 'ends_with_at('])
-    expect(code).toContain(m)
+  expect(code).toMatch(
+    /fyrqo::js::split\(&v_s\.clone\(\), &fyrqo::Value::str\(","\), &fyrqo::Value::Number\(2/,
+  )
+  for (const m of ['includes_from(', 'starts_with_at(', 'ends_with_at(']) expect(code).toContain(m)
   expect(code).toContain('index_of_from(')
   expect(code).toMatch(/\.concat\(&.*\)\.concat\(&fyrqo::Value::Number\(3/)
   fails('export function loader() { return JSON.stringify({}, null, 2) }', /JSON.stringify\(\)/)
@@ -801,4 +803,121 @@ export default function P() { return <p /> }`,
   expect(e.message).toContain('set `portable: false` for an app that runs on the TS runtime only')
   expect(e.message).not.toContain('ctx.fetch')
   expect(e.line).toBe(2)
+})
+
+/** The Rust of one endpoint body (`ctx` in scope), without platform bindings. */
+const endpoint = (body: string): string => {
+  const scan = scanModule(
+    '/app/src/routes/api/+server.ts',
+    'src/routes/api/+server.ts',
+    `import { json } from 'fyrqo/server'\nexport async function GET(ctx) {\n${body}\n}`,
+  )
+  return emitModule(scan, { resolve: () => undefined })
+}
+
+const failsEndpoint = (body: string, message: string | RegExp): PortableError => {
+  try {
+    endpoint(body)
+  } catch (e) {
+    expect(e).toBeInstanceOf(PortableError)
+    expect((e as Error).message).toMatch(message)
+    return e as PortableError
+  }
+  throw new Error('expected a PortableError')
+}
+
+test('new Date(value).toISOString() parses the value as JavaScript does, or says why not (audit 64)', () => {
+  const code = endpoint(
+    "const at = ctx.url.searchParams.get('at'); return json({ a: new Date(at).toISOString(), b: new Date('2026-12-12T15:15:30+05:30').toISOString(), c: new Date(0).toISOString() })",
+  )
+  // Read as a date, not coerced to a number: an ISO string was the epoch.
+  expect(code).toContain('fyrqo::js::date_iso(&')
+  expect(code).not.toContain('.to_number()))')
+  expect(code).not.toContain('iso_string(')
+  // A literal the Rust build can't read the way JavaScript does stops the build at the expression.
+  failsEndpoint(
+    "return json({ t: new Date('2026-12-12T10:00').toISOString() })",
+    /no offset.*local time zone.*`Z`.*`\+05:30`/,
+  )
+  failsEndpoint(
+    "return json({ t: new Date('Dec 12 2026').toISOString() })",
+    /ECMAScript date-time string format/,
+  )
+  failsEndpoint(
+    "return json({ t: new Date('2026-13-01').toISOString() })",
+    /Invalid Date.*RangeError/,
+  )
+  // The fields form is local time, and its second argument was dropped: `new Date(2026)` is 2 seconds past 1970.
+  failsEndpoint(
+    'return json({ t: new Date(2026, 11, 12).toISOString() })',
+    /`new Date\(\)` takes one argument in portable code/,
+  )
+  failsEndpoint(
+    "return json({ t: new Date('2026-12-12Z').toISOString('x') })",
+    /`\.toISOString\(\)` takes no arguments/,
+  )
+})
+
+test('an optional chain short-circuits as a whole, arguments included (audit 65)', () => {
+  const code = endpoint(
+    "const city = ctx.url.searchParams.get('city'); return json({ list: city?.trim().toLowerCase() ?? 'all', tags: city?.split(',') ?? ['all'], n: city?.length ?? -1 })",
+  )
+  // Each `?.` leaves the whole chain with `undefined`: `trim()` and `toLowerCase()` never see a null.
+  const chain =
+    /'(__chain\d+): \{ \(\{ let (__oc\d+) = v_city\.clone\(\); if \2\.is_nullish\(\) \{ break '\1 fyrqo::Value::Undefined; \} \2 \}\)\.trim\(\)\.to_lower_case\(\) \}/
+  expect(code).toMatch(chain)
+  expect(code).toMatch(
+    /fyrqo::js::split\(&\(\{ let (__oc\d+) = v_city\.clone\(\); if \1\.is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} \1 \}\), &fyrqo::Value::str\(","\)/,
+  )
+  expect(code).toMatch(
+    /is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.length\(\)/,
+  )
+  // Arguments come after the check: `a?.b(f())` calls nothing when `a` is missing.
+  const args = endpoint(
+    "const a = ctx.url.searchParams.get('a'); return json({ x: a?.padStart(a.length + 2, '*').toUpperCase() })",
+  )
+  expect(args).toMatch(
+    /break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.pad_start\(&fyrqo::js::add\(/,
+  )
+  // Nested chains: each has its own label; a member, a computed member, and a method on a property.
+  const nested = endpoint(
+    'const body = await ctx.request.json(); return json({ a: body?.user?.name?.trim(), b: body?.tags?.[0], c: body.list?.map((x) => x?.id) })',
+  )
+  expect(nested.match(/break '__chain\d+/g)?.length).toBe(7)
+  expect(nested).toMatch(/__oc\d+ \}\)\.index\(&fyrqo::Value::Number\(0\.0\)\)/)
+  // A chain with no `?.` the Rust build has to check (`ctx` always exists) has no label.
+  expect(endpoint('return json({ m: ctx?.request.method })')).not.toContain("'__chain")
+  // `?.()` asks whether a function exists: in portable code every callable one does.
+  failsEndpoint(
+    "const s = ctx.url.searchParams.get('s'); return json({ t: s?.trim?.() })",
+    /`\?\.\(\)` is not portable/,
+  )
+})
+
+test('a ctx field is read before its own properties, not in their place', () => {
+  // `ctx.locals.user.name` was `ctx.local("user")`, and `ctx.params.id.length` the id itself.
+  const code = endpoint(
+    'return json({ name: ctx.locals.user.name, n: ctx.params.id.length, m: ctx.request.method.length })',
+  )
+  expect(code).toContain('ctx.local("user").get("name")')
+  expect(code).toContain('fyrqo::Value::from(ctx.param("id").map(str::to_string)).length()')
+  expect(code).toContain('fyrqo::Value::str(ctx.method.as_str()).length()')
+})
+
+test("split('') stops the build, and a separator the build can't see is checked when it runs (audit 66)", () => {
+  // An emoji is two UTF-16 units: `split('')` gives each half, which a Rust string can't hold.
+  failsEndpoint(
+    "return json({ chars: 'Order 📦 paid'.split('') })",
+    /`split\(''\)` cuts a character outside the Basic Multilingual Plane.*`\[\.\.\.text\]`/,
+  )
+  failsEndpoint("return json({ chars: 'abc'.split(``, 2) })", /`split\(''\)`/)
+  const code = endpoint(
+    "const sep = ctx.url.searchParams.get('sep'); const s = 'a📦,b'; return json({ a: s.split(sep), b: s.split(',', 1), c: s.split('📦') })",
+  )
+  expect(code).toContain(
+    'fyrqo::js::split(&v_s.clone(), &v_sep.clone(), &fyrqo::Value::Undefined)?',
+  )
+  expect(code).toContain(
+    'fyrqo::js::split(&v_s.clone(), &fyrqo::Value::str(","), &fyrqo::Value::Number(1.0))?',
+  )
 })

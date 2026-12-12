@@ -120,6 +120,10 @@ const basicCases: Case[] = [
   { path: '/api/slug?title=Hello%2C%20Big%20World!' },
   // Language semantics of compiled code: control flow and the arguments of built-ins.
   { path: '/api/semantics' },
+  // Optional chains over a query parameter: missing (above), empty, padded with two parts, an emoji.
+  { path: '/api/semantics?city=' },
+  { path: '/api/semantics?city=%20Paris%20,%20Lyon' },
+  { path: '/api/semantics?city=%F0%9F%93%A6' },
   // An import with a byte-order mark: at the start of the body, and again inside it.
   {
     path: '/api/semantics',

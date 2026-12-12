@@ -12,6 +12,7 @@ import {
   RAW_TEXT_ELEMENTS,
   VOID_ELEMENTS,
 } from '../html.ts'
+import { readIsoDate } from './date.ts'
 import { HINT, KIND_NAMES, notPortableBinding, PortableError } from './errors.ts'
 
 /** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
@@ -253,10 +254,10 @@ const METHODS_SIMPLE: Record<
         ? `fyrqo::Value::Bool(${r}.ends_with_at(&${a[0] ?? U}, &${a[1]}))`
         : `fyrqo::Value::Bool(${r}.ends_with(&${a[0] ?? U}))`,
   },
+  // Throws, where JavaScript gives halves of a character, for an empty separator only known when it runs.
   split: {
     max: 2,
-    emit: (r, a) =>
-      a[1] ? `${r}.split_limit(&${a[0] ?? U}, &${a[1]})` : `${r}.split(&${a[0] ?? U})`,
+    emit: (r, a) => `fyrqo::js::split(&${r}, &${a[0] ?? U}, &${a[1] ?? U})?`,
   },
   replaceAll: { max: 2, emit: (r, a) => `${r}.replace_all(&${a[0] ?? U}, &${a[1] ?? U})` },
   padStart: { max: 2, emit: (r, a) => `${r}.pad_start(&${a[0] ?? U}, &${a[1] ?? U})` },
@@ -302,6 +303,8 @@ export class Emitter {
   private n = 0
   /** The labels a `break` leaves: a switch's, or `null` where a `break` can't reach one. */
   private breaks: (string | null)[] = []
+  /** The optional chains being emitted, innermost last: a `?.` that finds nullish leaves its chain with `undefined`. */
+  private chains: { label: string; used: boolean }[] = []
   constructor(
     readonly ctx: EmitContext,
     readonly fn: FnState,
@@ -331,6 +334,33 @@ export class Emitter {
     return `${code}.await?`
   }
 
+  /**
+   * `a?.b.c(d)`: a labeled block that each `?.` of the chain leaves with `undefined` when its value is nullish,
+   * so the rest of the chain, its arguments included, never runs (ECMAScript short-circuits the whole chain).
+   */
+  private chain(e: Node, scope: Scope): string {
+    const chain = { label: this.uid('__chain'), used: false }
+    this.chains.push(chain)
+    let inner: string
+    try {
+      inner = this.expr(e.expression, scope)
+    } finally {
+      this.chains.pop()
+    }
+    return chain.used ? `'${chain.label}: { ${inner} }` : inner
+  }
+
+  /** The value of `obj` in `obj.x`, `obj[x]` or `obj.m()`: checked first when the link is `?.`. */
+  private link(obj: Node, optional: unknown, scope: Scope, at: Node): string {
+    const value = this.expr(obj, scope)
+    if (optional !== true) return value
+    const chain = this.chains[this.chains.length - 1]
+    if (!chain) return this.fail(at, 'This optional chain is not portable here.')
+    chain.used = true
+    const t = this.uid('__oc')
+    return `({ let ${t} = ${value}; if ${t}.is_nullish() { break '${chain.label} fyrqo::Value::Undefined; } ${t} })`
+  }
+
   /* ------------------------------------------------------------ expressions */
 
   expr(node: Node, scope: Scope): string {
@@ -348,7 +378,7 @@ export class Emitter {
       case 'MemberExpression':
         return this.member(e, scope)
       case 'ChainExpression':
-        return this.expr(e.expression, scope)
+        return this.chain(e, scope)
       case 'CallExpression':
         return this.call(e, scope)
       case 'BinaryExpression':
@@ -480,12 +510,15 @@ export class Emitter {
         return `fyrqo::Value::from(${c}.env(${rustStr(name)}))`
       return this.fail(e, notPortableBinding(name, kind))
     }
-    if (a === 'params' && k)
-      return `fyrqo::Value::from(${c}.param(${rustStr(k)}).map(str::to_string))`
-    if (a === 'search' && k && path.length === 2) return `${c}.search().get(${rustStr(k)})`
-    if (a === 'locals' && k) return `${c}.local(${rustStr(k)})`
-    if (a === 'request' && k === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
-    if (a === 'request' && k === 'url') return `fyrqo::Value::str(${c}.url.href())`
+    // Two names and no more: `ctx.locals.user.name` reads `name` of what this gives (`member` does), it was
+    // the whole user.
+    const field = path.length === 2 ? k : undefined
+    if (a === 'params' && field)
+      return `fyrqo::Value::from(${c}.param(${rustStr(field)}).map(str::to_string))`
+    if (a === 'search' && field) return `${c}.search().get(${rustStr(field)})`
+    if (a === 'locals' && field) return `${c}.local(${rustStr(field)})`
+    if (a === 'request' && field === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
+    if (a === 'request' && field === 'url') return `fyrqo::Value::str(${c}.url.href())`
     if (path.length === 1 && a) return `${c}.to_value().get(${rustStr(a)})`
     // Iterable in JavaScript, with `has`, `getAll` and `size`; a read of anything but one name would be
     // `undefined` here, and a loop over it would run zero times.
@@ -604,10 +637,12 @@ export class Emitter {
           if (prop === 'EPSILON') return 'fyrqo::Value::Number(f64::EPSILON)'
         }
       }
-      if (prop === 'length') return `${this.expr(obj, scope)}.length()`
-      return `${this.expr(obj, scope)}.get(${rustStr(prop)})`
+      const value = this.link(obj, e.optional, scope, e)
+      if (prop === 'length') return `${value}.length()`
+      return `${value}.get(${rustStr(prop)})`
     }
-    return `${this.expr(obj, scope)}.index(&${this.expr(e.property, scope)})`
+    const value = this.link(obj, e.optional, scope, e)
+    return `${value}.index(&${this.expr(e.property, scope)})`
   }
 
   private args(e: Node, scope: Scope): string[] {
@@ -619,6 +654,13 @@ export class Emitter {
 
   private call(e: Node, scope: Scope): string {
     const callee = unwrapTs(e.callee)
+    // `f?.()` asks whether `f` is a function: every one portable code can call exists, and a method of a value
+    // that is not a string or an array has no Rust equivalent to look for.
+    if (e.optional === true)
+      this.fail(
+        e,
+        '`?.()` is not portable: call the function directly, or check the value it belongs to (`value?.method()`).',
+      )
     // Plain function calls.
     if (callee.type === 'Identifier') {
       const name = callee.name as string
@@ -676,7 +718,8 @@ export class Emitter {
             : undefined
         const b = root?.type === 'Identifier' ? scope.get(root.name) : undefined
         if (b?.kind !== 'ctx') this.fail(e, 'Only `ctx.url.searchParams.get(name)` is portable.')
-        return `fyrqo::Value::from(${b.rust}.query(&${this.args(e, scope)[0]}.to_js_string()))`
+        // `null` when missing, as `URLSearchParams.get` gives: `=== null` and JSON see it.
+        return `${b.rust}.query(&${this.args(e, scope)[0]}.to_js_string()).map_or(fyrqo::Value::Null, fyrqo::Value::from)`
       }
       // ctx.request.headers.get(k)
       if (
@@ -694,7 +737,7 @@ export class Emitter {
           const root = unwrapTs(base.object)
           const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
           if (b?.kind === 'ctx')
-            return `fyrqo::Value::from(${b.rust}.header(&${this.args(e, scope)[0]}.to_js_string()).map(str::to_string))`
+            return `${b.rust}.header(&${this.args(e, scope)[0]}.to_js_string()).map_or(fyrqo::Value::Null, fyrqo::Value::str)`
         }
       }
       if (
@@ -702,11 +745,10 @@ export class Emitter {
         obj.type === 'NewExpression' &&
         unwrapTs(obj.callee).type === 'Identifier' &&
         unwrapTs(obj.callee).name === 'Date'
-      ) {
-        if (obj.arguments.length === 0) return 'fyrqo::js::iso_now()'
-        return `fyrqo::Value::str(fyrqo::js::iso_string(${this.expr(obj.arguments[0], scope)}.to_number()))`
-      }
-      if (CALLBACK_METHODS.has(method)) return this.callbackMethod(method, obj, e, scope)
+      )
+        return this.isoDate(obj, e, scope)
+      if (CALLBACK_METHODS.has(method))
+        return this.callbackMethod(method, obj, e, scope, callee.optional)
       const simple = Object.hasOwn(METHODS_SIMPLE, method) ? METHODS_SIMPLE[method] : undefined
       if (simple) {
         if (method === 'toString' && e.arguments.length)
@@ -715,12 +757,13 @@ export class Emitter {
             '`toString(radix)` is not portable: format the number in a `rust:` function.',
           )
         this.arity(e, simple.max, `.${method}()`)
-        return simple.emit(this.expr(obj, scope), this.args(e, scope))
+        if (method === 'split') this.emptySeparator(e.arguments[0])
+        return simple.emit(this.link(obj, callee.optional, scope, callee), this.args(e, scope))
       }
       if (method === 'entries' || method === 'keys' || method === 'values') {
         this.arity(e, 0, `.${method}()`)
         // The methods, not `Object.keys(v)`: an array's indices are numbers here and strings there.
-        return `fyrqo::js::${method}(&${this.expr(obj, scope)})`
+        return `fyrqo::js::${method}(&${this.link(obj, callee.optional, scope, callee)})`
       }
       // Report a non-portable receiver (a regex, an npm value...) before the method.
       this.expr(obj, scope)
@@ -733,6 +776,56 @@ export class Emitter {
       return this.fail(callee.property, `\`.${method}()\` is not portable.`)
     }
     return this.fail(e, 'This call is not portable.')
+  }
+
+  /**
+   * `split('')` gives the UTF-16 units of a string: an emoji, or any character outside the Basic Multilingual
+   * Plane, in two halves a Rust string can't hold, so joining them back would not give the text.
+   */
+  private emptySeparator(sep: Node | undefined): void {
+    const value = sep && literal(sep)
+    if (sep && value?.value === '')
+      this.fail(
+        sep,
+        "`split('')` cuts a character outside the Basic Multilingual Plane (an emoji, for one) into two halves, which a Rust string can't hold. Split into characters with `[...text]`, which both runtimes read by code point.",
+      )
+  }
+
+  /**
+   * `new Date(value).toISOString()`: a number is a time, and a string is read in the ECMAScript date-time format
+   * (`fyrqo::js::date_iso`); an Invalid Date throws a RangeError, as in JavaScript. A literal the Rust build would
+   * not read as JavaScript does stops the build here.
+   */
+  private isoDate(date: Node, call: Node, scope: Scope): string {
+    this.arity(call, 0, '.toISOString()')
+    if (date.arguments.length === 0) return 'fyrqo::js::iso_now()'
+    if (date.arguments.length > 1)
+      this.fail(
+        date.arguments[1],
+        '`new Date()` takes one argument in portable code: `new Date(year, month, …)` is local time, which the Rust runtime does not know. Pass a number of milliseconds or an ISO date (`2026-12-12T09:45:30Z`).',
+      )
+    const arg: Node = date.arguments[0]
+    const value = literal(arg)
+    if (value && typeof value.value === 'string') {
+      const text = value.value
+      const read = readIsoDate(text)
+      if (read.kind === 'local')
+        this.fail(
+          arg,
+          `\`new Date('${text}')\` has no offset, so JavaScript reads it in the server's local time zone, which the Rust runtime does not know: add \`Z\` for UTC or an offset such as \`+05:30\`.`,
+        )
+      if (read.kind === 'format')
+        this.fail(
+          arg,
+          `\`new Date('${text}')\`: portable code reads the ECMAScript date-time string format (\`2026-12-12\`, \`2026-12-12T09:45:30.000Z\`, \`2026-12-12T15:15:30+05:30\`); JavaScript engines read other text each their own way.`,
+        )
+      if (Number.isNaN(read.time))
+        this.fail(
+          arg,
+          `\`new Date('${text}')\` is an Invalid Date: \`toISOString()\` throws a RangeError.`,
+        )
+    }
+    return `fyrqo::js::date_iso(&${this.expr(arg, scope)})?`
   }
 
   private staticCall(obj: string, method: string, e: Node, scope: Scope): string | undefined {
@@ -1375,7 +1468,13 @@ export class Emitter {
   }
 
   /** Array methods with callbacks become loops: no closures, `.await` works inside. */
-  private callbackMethod(method: string, obj: Node, e: Node, scope: Scope): string {
+  private callbackMethod(
+    method: string,
+    obj: Node,
+    e: Node,
+    scope: Scope,
+    optional: unknown,
+  ): string {
     // `thisArg` means nothing to an arrow function; refuse it rather than drop it.
     this.arity(e, method === 'reduce' ? 2 : 1, `.${method}()`)
     const cb = unwrapTs(e.arguments[0])
@@ -1399,7 +1498,7 @@ export class Emitter {
       if (params[1]) bind += this.bindPattern(params[1], `fyrqo::Value::from(${i})`, inner)
     }
     const body = this.unbreakable(() => this.fnBodyValue(cb, inner, [], true))
-    const recv = this.expr(obj, scope)
+    const recv = this.link(obj, optional, scope, e)
     const loop = (inside: string): string =>
       `for (${i}, ${item}) in ${arr}.items().iter().enumerate() { #[allow(unused_variables)] let ${i} = ${i}; ${bind} ${inside} }`
     switch (method) {

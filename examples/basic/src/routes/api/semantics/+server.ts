@@ -2,9 +2,9 @@ import { json, type RequestContext } from 'fyrqo/server'
 
 /**
  * GET /api/semantics: language semantics the Rust build must keep. `bun run e2e:rust` compares
- * this response from the TS handler and the native binary.
+ * this response from the TS handler and the native binary, with and without `?city=`.
  */
-export async function GET() {
+export async function GET(ctx: RequestContext) {
   return json({
     tryOrder: tryOrder(),
     switches: switches(),
@@ -14,6 +14,9 @@ export async function GET() {
     replacements: replacements(),
     keyOrder: keyOrder(),
     iteration: iteration(),
+    dates: dates(),
+    optional: optional(ctx.url.searchParams.get('city')),
+    splits: splits(),
   })
 }
 
@@ -270,5 +273,85 @@ function iteration() {
     methods: [[...xs.keys()], [...xs.values()], [...xs.entries()]],
     ofArray: [Object.keys(xs), Object.values(xs), Object.entries(xs)],
     ofString: [Object.keys('ab'), Object.values('ab'), Object.entries('ab')],
+  }
+}
+
+/**
+ * `new Date(value).toISOString()`: a number is a time, a string is read in the ECMAScript date-time format
+ * (a date alone is UTC, an offset moves the time), and what is not a date throws a RangeError. The results
+ * are split at the `T` so the comparison sees them (it hides the timestamps of a render).
+ */
+function dates() {
+  const strings = [
+    '2026-12-12T15:15:30+05:30',
+    '2026-12-12T09:45:30.123-08:00',
+    '2026-12-12T23:59:59.9999Z',
+    '2024-02-29',
+    '2026-02-30',
+    '2026-12',
+    '2026',
+    '2026T10:00Z',
+    '2026-12-12T24:00Z',
+    '+002026-12-12T00:00Z',
+    '-000001-01-01T00:00:00Z',
+    '+275760-09-13T00:00:00.000Z',
+  ]
+  return {
+    strings: strings.map((s) => iso(s)),
+    numbers: [0, 1733659200123, -1.5, 1.7, 8.64e15].map((n) => iso(n)),
+    invalid: [
+      '2026-13-01',
+      '2026-12-12T24:00:01Z',
+      '-000000-01-01T00:00:00Z',
+      '+275760-09-13T00:00:00.001Z',
+      'not a date',
+      '',
+    ].map((s) => iso(s)),
+    outOfRange: [8.64e15 + 1, NaN].map((n) => iso(n)),
+  }
+}
+
+function iso(value: string | number) {
+  try {
+    return new Date(value).toISOString().split('T')
+  } catch {
+    return 'RangeError'
+  }
+}
+
+/**
+ * An optional chain short-circuits as a whole: when `city` is missing, no method of the chain runs and none
+ * of its arguments is evaluated, and `??` gives the default. An empty or a padded city goes through.
+ */
+function optional(city: string | null) {
+  const place = city === null ? null : { name: city, parts: city.split(',') }
+  return {
+    list: city?.trim().toLowerCase() ?? 'all',
+    tags: city?.split(',') ?? ['all'],
+    first: city?.split(',')[0]?.trim().toUpperCase() ?? 'none',
+    length: city?.length ?? -1,
+    padded: city?.padStart(city.length + 2, '*').toUpperCase() ?? 'unpadded',
+    name: place?.name?.trim().length ?? 'no name',
+    second: place?.parts?.[1]?.trim() ?? 'no second',
+    kind: typeof city?.trim(),
+  }
+}
+
+/**
+ * `split` keeps an emoji whole next to a separator, around one and at a limit. `[...text]` splits into
+ * characters (`split('')` would cut the emoji in halves, which stops the Rust build).
+ */
+function splits() {
+  const label = 'Order 📦 paid'
+  const row = 'a📦,b,📦c'
+  return {
+    chars: [...label],
+    rejoined: [...label].join('') === label,
+    around: row.split(','),
+    limited: row.split(',', 2),
+    bySymbol: 'x📦y📦z'.split('📦'),
+    bySymbolLimited: 'x📦y📦z'.split('📦', 1),
+    words: label.split(' ', 0).concat(label.split(' ')),
+    last: row.split(',')[2],
   }
 }

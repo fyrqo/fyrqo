@@ -2801,6 +2801,9 @@ function plural(n: number, one: string, other?: string): string
 #### `toTime`
 
 Milliseconds since the epoch from a number or an ISO date (`2026-12-08`, `2026-12-08T10:00:00Z`). UTC unless an offset is given.
+The text, trimmed, is `YYYY-MM-DD`, optionally `T` or a space and `HH:mm`, `:ss` and a fraction (the first three digits
+count), optionally `Z`, `±HH:mm` or `±HHmm` (after a date alone too). Fields roll over as in `Date.UTC`. Anything else,
+a value that is no number or string included, is `NaN`. The Rust runtime reads the same grammar.
 
 ```ts
 function toTime(value: number | string): number
