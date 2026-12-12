@@ -108,7 +108,7 @@ Two tabs can change the store at the same moment (inside one `debounce` delay, f
 - **Different fields**: both changes are kept, in both tabs and in storage. A tab only sends the fields it changed, so it can't undo a change to a field it never touched.
 - **The same field**: the later write wins, and it is the same one in every tab and in storage, whatever order the tabs hear of the two changes in.
 
-Tabs that run different versions of the app during a deploy may not understand each other's messages; they ignore them and agree again once reloaded.
+Every message carries the store's `version`, and a tab takes only messages of its own. During a deploy, a tab of the previous release (a store that keeps dollars, `version: 1`) and one of the next (cents, `version: 2`) ignore each other's changes, before any field moves: a partial message can't go through `migrate`, which upgrades a whole saved copy. Each keeps its own values until it is reloaded; the saved copy is the one written last, and `migrate` upgrades it when a newer tab loads it. A tab of an earlier Fyrqo, whose messages carry no version, is ignored too. Bump `version` whenever the shape of a field changes, and when two versions must not replace each other's saved copy at all, give the new one its own `key` and import the old copy explicitly.
 
 Try it: open the [showcase](/showcase) in two tabs and add something to the cart.
 

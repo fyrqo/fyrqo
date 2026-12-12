@@ -287,21 +287,23 @@ describe('persistence', () => {
     const id = uid('sync')
     const store = useStore(counter(id, { persist: { storage: 'memory' } }))
     const otherTab = new BroadcastChannel(`fyrqo:${id}`)
-    const received: { t: number; d: unknown }[] = []
+    const received: { v: number; t: number; d: unknown }[] = []
     otherTab.onmessage = (e) => received.push(e.data)
     store.inc()
     await tick(20)
     // The fields that changed, and when: not the ones this tab left alone.
-    expect(received.map((m) => m.d)).toEqual([{ count: 1 }])
+    expect(received.map((m) => [m.v, m.d])).toEqual([[1, { count: 1 }]])
     const t = received[0]?.t ?? 0
     expect(t).toBeGreaterThan(Date.now() - 1000)
-    otherTab.postMessage({ t: t + 1, d: { count: 10, label: 'remote', double: 1, nope: 1 } })
+    otherTab.postMessage({ v: 1, t: t + 1, d: { count: 10, label: 'remote', double: 1, nope: 1 } })
     await tick(20)
     expect(store.count.value).toBe(10)
     expect(store.label.value).toBe('remote')
     // A change older than the one this tab has is not applied, and nothing else on the channel is.
-    otherTab.postMessage({ t: t - 1, d: { count: 3 } })
+    otherTab.postMessage({ v: 1, t: t - 1, d: { count: 3 } })
     otherTab.postMessage({ count: 4, label: 'old format' })
+    // A tab of an earlier Fyrqo sends no version: its shape is unknown.
+    otherTab.postMessage({ t: t + 2, d: { count: 5 } })
     await tick(20)
     expect(store.$snapshot()).toEqual({ count: 10, label: 'remote' })
     expect(received.length).toBe(1)
@@ -381,7 +383,7 @@ describe('persistence: edits that cross', () => {
       }),
     )
     const otherTab = new BroadcastChannel(`fyrqo:${id}`)
-    otherTab.postMessage({ t: Date.now(), d: { title: 'Elsewhere' } })
+    otherTab.postMessage({ v: 1, t: Date.now(), d: { title: 'Elsewhere' } })
     await tick(20)
     resolve({ v: 1, d: { title: 'Yesterday', region: 'eu' } })
     await store.$ready
@@ -436,6 +438,62 @@ describe('persistence: edits that cross', () => {
       expect(saved(key)).toEqual({ units: winner, language: 'en' })
       expect(useStore(prefs(key, debounce)).units.value).toBe(winner)
     }
+  })
+
+  test('a tab of another store version: its changes are not merged, in either direction', async () => {
+    const key = uid('invoice')
+    // The previous release keeps dollars; the next one cents, and migrates a saved copy from dollars.
+    const older = useStore(
+      defineStore(uid('tab'), () => ({ amount: signal(10), note: signal('') }), {
+        persist: { key, version: 1 },
+      }),
+    )
+    const newer = () =>
+      defineStore(uid('tab'), () => ({ amount: signal(1000), note: signal('') }), {
+        persist: {
+          key,
+          version: 2,
+          migrate: (d, from) => (from === 1 ? { ...d, amount: Number(d.amount) * 100 } : d),
+        },
+      })
+    const next = useStore(newer())
+    expect(next.amount.value).toBe(1000)
+    // The older tab saves 25 dollars: the newer one does not take 25 as cents.
+    older.amount.value = 25
+    await tick(20)
+    expect(next.amount.value).toBe(1000)
+    // The saved copy is the older tab's, and a newer tab that loads it migrates it.
+    expect(useStore(newer()).amount.value).toBe(2500)
+    // The other way: the newer tab's cents are not taken as dollars, and its note doesn't arrive alone either.
+    next.amount.value = 4000
+    next.note.value = 'paid'
+    await tick(20)
+    expect(older.$snapshot()).toEqual({ amount: 25, note: '' })
+    // Edits from both tabs: each keeps its own, and same-version tabs still sync.
+    const twin = useStore(newer())
+    older.note.value = 'old tab'
+    next.note.value = 'new tab'
+    await tick(20)
+    expect(older.note.value).toBe('old tab')
+    expect(twin.note.value).toBe('new tab')
+  })
+
+  test("a message of another version moves neither a field nor the tab's clock", async () => {
+    const id = uid('clock')
+    const store = useStore(counter(id, { persist: { storage: 'memory' } }))
+    const otherTab = new BroadcastChannel(`fyrqo:${id}`)
+    const received: { t: number }[] = []
+    otherTab.onmessage = (e) => received.push(e.data)
+    const future = Date.now() + 1e9
+    otherTab.postMessage({ v: 2, t: future, d: { count: 99 } })
+    await tick(20)
+    expect(store.count.value).toBe(0)
+    store.inc()
+    await tick(20)
+    // Its own next change is stamped with its own time, not after the rejected one's.
+    expect(received.length).toBe(1)
+    expect(received[0]?.t ?? future).toBeLessThan(future)
+    otherTab.close()
   })
 
   test('three tabs at once: every tab and the storage end with all three changes', async () => {

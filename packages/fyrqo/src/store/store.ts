@@ -181,8 +181,12 @@ interface Envelope {
   d: Data
 }
 
-/** What a tab tells the others after a write: the fields it changed, and when. */
+/**
+ * What a tab tells the others after a write: the store's `version`, the fields it changed, and when. A tab takes
+ * only messages of its own version: a field of another shape can't be migrated alone, from a partial patch.
+ */
 interface Message {
+  v: number
   t: number
   d: Data
 }
@@ -268,7 +272,7 @@ function setupPersistence(
         d[k] = s.peek()
       }
     edited = false
-    if (ok) channel?.postMessage({ t: wrote, d } satisfies Message)
+    if (ok) channel?.postMessage({ v: version, t: wrote, d } satisfies Message)
   }
   const schedule = (): void => {
     clearTimeout(timer)
@@ -327,10 +331,11 @@ function setupPersistence(
   // Other tabs (BroadcastChannel: every browser since 2022).
   if (opts.sync !== false && typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel(key)
-    channel.onmessage = ({ data: { t, d } }: MessageEvent<Message>) => {
-      // Only while consent holds, as for this tab's own copy. Anything else sent on the channel
-      // (a tab still running an older Fyrqo sends all its fields, without a time) is left alone.
-      if (!on() || !d) return
+    channel.onmessage = ({ data: { v, t, d } }: MessageEvent<Message>) => {
+      // Only while consent holds, as for this tab's own copy, and only from a tab of this version, before any
+      // field or the clock moves: during a deploy, a tab of the app's previous (or next) version writes another
+      // shape. Anything else sent on the channel (a tab of an older Fyrqo, without a version) is left alone too.
+      if (!on() || !d || v !== version) return
       merge(d, t)
       if (t > clock) clock = t
       // This tab wrote after that one did, without its change: the saved copy may lack it.

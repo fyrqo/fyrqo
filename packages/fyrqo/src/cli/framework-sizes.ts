@@ -39,8 +39,9 @@ export const BUDGETS = {
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
   // `searchParam()` followed client navigation (audit of 2026-12-12, finding 61, +21 B). 2.71 KB until
-  // resources under one `cacheKey` shared which fetch may set their data (finding 62, +48 B).
-  'store-full': 2.76 * 1024,
+  // resources under one `cacheKey` shared which fetch may set their data (finding 62, +48 B). 2.76 KB until
+  // other tabs' changes were taken only from the store's own version (finding 63, +13 B).
+  'store-full': 2.77 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
