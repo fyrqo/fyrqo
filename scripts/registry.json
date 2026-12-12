@@ -60,8 +60,8 @@
     "extension target": {"about":"the planned browser-extension target (type-checked, not built or tested yet)","modules":2,"files":3},
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":23,"files":48},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":56},
-    "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":83},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":7},
+    "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":84},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":8},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":12},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":25}
   },
@@ -399,6 +399,7 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/config.json": {"module":".changeset"},
+    ".changeset/custom-elements-run-their-own-dom.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
     ".github/CODEOWNERS": {"module":".github"},
     ".github/ISSUE_TEMPLATE/bug.yml": {"module":".github/ISSUE_TEMPLATE"},
@@ -604,6 +605,7 @@
     "docs/rfcs/0024-testing-kit.md": {"module":"docs/rfcs"},
     "docs/rfcs/0025-outbound-http.md": {"module":"docs/rfcs"},
     "docs/rfcs/0026-server-capacity.md": {"module":"docs/rfcs"},
+    "docs/rfcs/0027-custom-elements.md": {"module":"docs/rfcs"},
     "docs/rfcs/README.md": {"module":"docs/rfcs"},
     "e2e/adapters.test.ts": {"module":"e2e","imports":["packages/fyrqo/package.json","packages/fyrqo/src/adapters/aws-lambda/index.ts","packages/fyrqo/src/adapters/cloudflare/index.ts","packages/fyrqo/src/adapters/deno/index.ts","packages/fyrqo/src/adapters/netlify/index.ts","packages/fyrqo/src/adapters/node/index.ts","packages/fyrqo/src/adapters/vercel/index.ts","packages/fyrqo/src/cli/build.ts","packages/fyrqo/src/cli/config.ts","packages/fyrqo/src/cli/prerender.ts","packages/fyrqo/src/config/defaults.ts"],"reads":["examples/basic/"]},
     "e2e/basic.test.ts": {"module":"e2e","reads":["examples/basic/"]},

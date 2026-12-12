@@ -1,6 +1,6 @@
 import './setup.ts'
 import { describe, expect, test } from 'bun:test'
-import { mergeHead, morph } from '../../src/dom/morph.ts'
+import { mergeHead, morph, remember } from '../../src/dom/morph.ts'
 
 const parse = (html: string): HTMLElement => {
   const doc = new DOMParser().parseFromString(`<!doctype html><body>${html}</body>`, 'text/html')
@@ -361,6 +361,57 @@ describe('form-associated custom elements', () => {
     expect(body.querySelector('x-face')).toBe(field)
     morph(body, parse(tied('/orders/2')))
     expect(body.querySelector('x-face')).not.toBe(field)
+  })
+})
+
+describe('defined custom elements run their own DOM', () => {
+  /** Like a component library's tabs: once defined, it sets roles and slots on itself and its children. */
+  class Tabs extends HTMLElement {
+    connectedCallback() {
+      this.setAttribute('role', 'tablist')
+      for (const tab of this.children) {
+        tab.setAttribute('role', 'tab')
+        tab.setAttribute('slot', 'tab')
+      }
+    }
+  }
+  const page = (label: string): string =>
+    `<x-tabs label="${label}"><x-tab>One</x-tab><x-tab>Two</x-tab></x-tabs><x-later a="1"></x-later>`
+  const roles = (): (string | null)[] =>
+    [...document.querySelectorAll('x-tabs, x-tab')].map((el) => el.getAttribute('role'))
+
+  test('the same markup again keeps the element and what it set; other markup starts it again', () => {
+    // As in a page: the server's markup is noted before the element's definition (loaded later) runs.
+    document.body.innerHTML = page('Code')
+    remember()
+    customElements.define('x-tabs', Tabs)
+    const tabs = document.querySelector('x-tabs')
+    expect(roles()).toEqual(['tablist', 'tab', 'tab'])
+    morph(document.body, parse(page('Code')))
+    expect(document.querySelector('x-tabs')).toBe(tabs)
+    expect(roles()).toEqual(['tablist', 'tab', 'tab'])
+    expect(document.querySelector('x-tab')?.getAttribute('slot')).toBe('tab')
+    // The server sends other markup: a new element, from that markup, which sets its own again.
+    morph(document.body, parse(page('Docs')))
+    const next = document.querySelector('x-tabs')
+    expect(next).not.toBe(tabs)
+    expect(next).toBeInstanceOf(Tabs)
+    expect(next?.getAttribute('label')).toBe('Docs')
+    expect(roles()).toEqual(['tablist', 'tab', 'tab'])
+    // And that markup again keeps the new one.
+    morph(document.body, parse(page('Docs')))
+    expect(document.querySelector('x-tabs')).toBe(next)
+    document.body.innerHTML = ''
+  })
+
+  test('a custom element that is not defined is morphed like any element', () => {
+    document.body.innerHTML = page('Code')
+    const later = document.querySelector('x-later')
+    later?.setAttribute('b', '2')
+    morph(document.body, parse(page('Code')))
+    expect(document.querySelector('x-later')).toBe(later)
+    expect(later?.hasAttribute('b')).toBe(false)
+    document.body.innerHTML = ''
   })
 })
 

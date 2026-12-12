@@ -70,7 +70,10 @@ export const BUDGETS = {
   // `value` the server sent (58), form-associated custom elements of another record are replaced (70) and ids
   // are read past a form's fields (60), +341 B; in the router, the `+loading` page covers the page through the
   // outlet's slot instead of taking it out (59) and a form's attributes are read past its fields (60), +111 B.
-  router: 5.82 * 1024,
+  // 5.82 KB until a defined custom element was left to run its own DOM while the server sent the same markup for
+  // it, and replaced when it sent other markup (found building www.fyrqo.com from Prismora's elements): the
+  // markup the server sent for each one is noted as it enters the page, +117 B (5,950 → 6,067 B).
+  router: 5.93 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
