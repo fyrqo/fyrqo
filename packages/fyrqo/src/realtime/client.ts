@@ -47,7 +47,10 @@ export interface ConnectOptions {
   reconnect?: { min?: number; max?: number } | false
   /** Milliseconds between pings (WebSocket). */
   heartbeat?: number
-  /** Milliseconds an RPC may take. */
+  /**
+   * Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One
+   * that was sent may still run on the server: retry a mutation with an id of your own that the server checks.
+   */
   timeout?: number
   /**
    * A room to join on connect, before the channel's `join` runs. On Cloudflare each room is its
@@ -128,9 +131,12 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       resolve: (v: unknown) => void
       reject: (e: Error) => void
       timer: ReturnType<typeof setTimeout>
+      /** Handed to the link: the server may have it, so its outcome is unknown when no reply comes. */
+      sent?: boolean
     }
   >()
-  const outbox: string[] = []
+  /** Frames waiting for an open connection, with the id of the call each carries (0 for an event). */
+  const outbox: [text: string, call: number][] = []
   let link: Link | null = null
   let state: State = 'connecting'
   let transport: Transport | null = null
@@ -146,6 +152,30 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     for (const fn of stateFns) fn(s)
   }
 
+  /**
+   * Sends what waited, once the link is ready and the server's hello has come, in whichever order the two
+   * arrive (an IPC link can hear the hello before its `open()` resolves, or after).
+   */
+  const drain = (): void => {
+    if (state !== 'open' || !link) return
+    for (const [text, n] of outbox.splice(0)) {
+      const p = pending.get(n)
+      if (p) p.sent = true
+      link.send(text)
+    }
+  }
+
+  /** Fails a call. One that never left is taken out of the outbox: a later hello must not send it after all. */
+  const fail = (n: number, title: string, status: number): void => {
+    const p = pending.get(n)
+    if (!p) return
+    pending.delete(n)
+    clearTimeout(p.timer)
+    const at = outbox.findIndex(([, call]) => call === n)
+    if (at >= 0) outbox.splice(at, 1)
+    p.reject(new ChannelError({ type: 'about:blank', title, status }))
+  }
+
   const onFrame = (text: string): void => {
     let f: ServerFrame
     try {
@@ -157,8 +187,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       id = f.id
       setState('open')
       delay = options.reconnect === false ? 0 : (options.reconnect?.min ?? DEFAULTS.min)
-      // IPC frames can arrive before the link is ready; it flushes the outbox itself then.
-      if (link) for (const m of outbox.splice(0)) link.send(m)
+      drain()
     } else if (f.t === 'emit') for (const fn of listeners.get(f.e) ?? []) fn(f.d)
     else if (f.t === 'rpc' || (f.t === 'error' && f.id !== undefined)) {
       const p = pending.get(f.id as number)
@@ -170,22 +199,21 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
     } else if (f.t === 'error') for (const fn of errorFns) fn(f.problem)
   }
 
-  const send = (frame: ClientFrame): void => {
-    const text = JSON.stringify(frame)
-    if (state === 'open' && link) link.send(text)
-    else outbox.push(text)
+  const send = (frame: ClientFrame, call = 0): void => {
+    outbox.push([JSON.stringify(frame), call])
+    drain()
   }
 
   const lost = (): void => {
     clearInterval(ping)
     link = null
     id = null
-    for (const [, p] of pending) {
-      clearTimeout(p.timer)
-      p.reject(new ChannelError({ type: 'about:blank', title: 'Disconnected', status: 503 }))
-    }
-    pending.clear()
-    if (closedByUser || options.reconnect === false) {
+    const ending = closedByUser || options.reconnect === false
+    // A call that was sent may or may not have run: it fails, and retrying it is the caller's choice. One that
+    // never left waits for the next connection, within its own timeout, unless there is none.
+    for (const [n, p] of pending) if (p.sent || ending) fail(n, 'Disconnected', 503)
+    if (ending || options.reconnect === false) {
+      outbox.length = 0
       setState('closed')
       return
     }
@@ -288,7 +316,7 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
             l.close()
           },
         }
-        for (const m of outbox.splice(0)) if (state === 'open') l.send(m)
+        drain()
       }, end)
   }
 
@@ -308,12 +336,12 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
   const call = (method: string, input?: unknown): Promise<unknown> =>
     new Promise((resolve, reject) => {
       const n = nextId++
-      const timer = setTimeout(() => {
-        pending.delete(n)
-        reject(new ChannelError({ type: 'about:blank', title: 'Request Timeout', status: 408 }))
-      }, options.timeout ?? DEFAULTS.timeout)
+      const timer = setTimeout(
+        () => fail(n, 'Request Timeout', 408),
+        options.timeout ?? DEFAULTS.timeout,
+      )
       pending.set(n, { resolve, reject, timer })
-      send({ t: 'rpc', id: n, m: method, d: input ?? null })
+      send({ t: 'rpc', id: n, m: method, d: input ?? null }, n)
     })
 
   open()
@@ -356,6 +384,9 @@ export function connect<T>(name: string, options: ConnectOptions = {}): Connecti
       closedByUser = true
       link?.close()
       clearInterval(ping)
+      // Calls still waiting fail now, and what never left stays unsent.
+      for (const n of [...pending.keys()]) fail(n, 'Disconnected', 503)
+      outbox.length = 0
       setState('closed')
     },
   }

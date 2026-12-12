@@ -1,4 +1,7 @@
-/** Storage drivers. Every method may be sync or async; failures (quota, private mode) are swallowed. */
+/**
+ * Storage drivers. Every method may be sync or async. The built-in ones swallow their failures (quota, private
+ * mode); a store reports a custom driver's, thrown or rejected, to the page's `error` event.
+ */
 export interface StorageDriver {
   get(key: string): unknown | Promise<unknown>
   set(key: string, value: unknown): void | Promise<void>

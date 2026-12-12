@@ -648,6 +648,12 @@ export function createHandler(app: App): Handler {
    */
   const regenerating = new Map<string, Promise<CacheEntry | null>>()
   registerStore(store, regenerating)
+  /**
+   * The write to the store on its way for a page, with the delete that follows it when an invalidation came
+   * meanwhile. The next write of that page waits for it: an earlier render's late answer then cannot delete the
+   * newer copy, or land after it, whatever the store does first (make a write visible or acknowledge it).
+   */
+  const writing = new Map<string, Promise<void>>()
 
   /** Renders a page to a cache entry, or `null` if it must not be cached. */
   async function regenerate(
@@ -691,10 +697,29 @@ export function createHandler(app: App): Handler {
         // Invalidated while it rendered: its visitors asked before the change and get this copy, the cache
         // does not. Checked in the same step as the write, so no invalidation fits between the two.
         if (regenerating.get(key) !== running) return entry
-        // Kept while it can still be served: fresh, then (with `serveStale`) stale while it regenerates.
-        await store.set(key, entry, { ttl: seconds + staleFor })
-        // Invalidated while a store that answers later was writing: what it dropped does not come back.
-        if (regenerating.get(key) !== running) await store.delete(key)
+        const before = writing.get(key)
+        const write = (async () => {
+          // An earlier render's write, invalidated while the store answered: its delete goes first.
+          if (before) {
+            await before
+            if (regenerating.get(key) !== running) return
+          }
+          // Kept while it can still be served: fresh, then (with `serveStale`) stale while it regenerates.
+          await store.set(key, entry, { ttl: seconds + staleFor })
+          // Invalidated while a store that answers later was writing: what it dropped does not come back.
+          if (regenerating.get(key) !== running) await store.delete(key)
+        })()
+        // The next write waits for this one whether it worked or not; this render's own visitor sees its error.
+        const done = write.then(
+          () => {},
+          () => {},
+        )
+        writing.set(key, done)
+        try {
+          await write
+        } finally {
+          if (writing.get(key) === done) writing.delete(key)
+        }
         return entry
       })().finally(() => {
         // Not the render a later request started for the same page after an invalidation.

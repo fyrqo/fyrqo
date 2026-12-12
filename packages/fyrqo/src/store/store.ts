@@ -22,7 +22,8 @@ export interface PersistOptions<T> {
   debounce?: number
   /**
    * Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every
-   * write: while it's `false` nothing is read or written, and saved data is removed.
+   * write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a
+   * store that starts off leaves it alone, and merges what changed meanwhile with it once allowed.
    * Default `true`.
    */
   enabled?: boolean | (() => boolean)
@@ -40,7 +41,7 @@ export interface StoreDefinition<T extends object> {
 
 export interface StoreMeta {
   readonly $id: string
-  /** Resolves once persisted data has been loaded (immediately when not persisted). */
+  /** Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). */
   readonly $ready: Promise<void>
   /** True after persisted data has been applied. */
   readonly $hydrated: ReadonlySignal<boolean>
@@ -181,8 +182,12 @@ interface Envelope {
   d: Data
 }
 
-/** What a tab tells the others after a write: the fields it changed, and when. */
+/**
+ * What a tab tells the others after a write: the store's `version`, the fields it changed, and when. A tab takes
+ * only messages of its own version: a field of another shape can't be migrated alone, from a partial patch.
+ */
 interface Message {
+  v: number
   t: number
   d: Data
 }
@@ -205,10 +210,11 @@ function setupPersistence(
     ([k]) => (!opts.pick || opts.pick.includes(k as never)) && !opts.omit?.includes(k as never),
   )
   let channel: BroadcastChannel | null = null
-  // Writes and removals in order: a slow write can't bring the copy back after a removal.
+  // Writes and removals in order: a slow write can't bring the copy back after a removal. One that fails, at
+  // once or later, is reported (the page's `error` event) and the next goes on: a later write saves every field.
   let last: Promise<unknown> = Promise.resolve()
   const run = (op: () => unknown): void => {
-    last = last.then(op, op)
+    last = last.then(op).then(undefined, reportError)
   }
 
   // What each field held when the effect last looked: a field that differs was changed here.
@@ -268,7 +274,7 @@ function setupPersistence(
         d[k] = s.peek()
       }
     edited = false
-    if (ok) channel?.postMessage({ t: wrote, d } satisfies Message)
+    if (ok) channel?.postMessage({ v: version, t: wrote, d } satisfies Message)
   }
   const schedule = (): void => {
     clearTimeout(timer)
@@ -287,18 +293,29 @@ function setupPersistence(
       if (data) merge(data, 1)
     } catch (e) {
       // A failing `migrate` (or odd saved data) drops the saved copy instead of breaking the page.
-      setTimeout(() => {
-        throw e
-      })
+      reportError(e)
     }
     loaded = 2
     // Fields edited while the read was on its way were kept: save them with what was read.
     if (edited) schedule()
   }
+  // A read that failed, at once or later: the saved copy may still be there, so nothing is written over it.
+  // The store goes on in memory, and the next change (or grant) reads again before anything is saved.
+  const unread = (e: unknown): void => {
+    loaded = 0
+    reportError(e)
+    if (!on()) flush()
+  }
   const load = (): Promise<void> | undefined => {
     loaded = 1
-    const raw = driver.get(key)
-    if (raw instanceof Promise) return raw.then(apply, () => apply(undefined))
+    let raw: unknown
+    try {
+      raw = driver.get(key)
+    } catch (e) {
+      unread(e)
+      return
+    }
+    if (raw instanceof Promise) return raw.then(apply, unread)
     apply(raw)
   }
 
@@ -307,6 +324,7 @@ function setupPersistence(
   effect(() => {
     // Read inside the effect: granting or revoking consent saves or clears right away.
     const ok = on()
+    const revoked = wasOn && !ok
     let changed = ok !== wasOn
     wasOn = ok
     for (const [k, s] of persisted) {
@@ -318,8 +336,9 @@ function setupPersistence(
       }
     }
     // While a read is on its way nothing is written, which would replace the saved copy: `apply`
-    // saves or removes when it arrives.
-    if (!changed || loaded === 1) return
+    // saves or removes when it arrives. Only switching saving off removes the copy: while it is off
+    // from the start (or since then), changes stay in memory, and granting merges them with it.
+    if (!changed || loaded === 1 || (!ok && !revoked)) return
     // Consent just granted: restore what was saved before (if anything) instead of overwriting it.
     if (ok && !loaded) load()
     else schedule()
@@ -327,10 +346,11 @@ function setupPersistence(
   // Other tabs (BroadcastChannel: every browser since 2022).
   if (opts.sync !== false && typeof BroadcastChannel !== 'undefined') {
     channel = new BroadcastChannel(key)
-    channel.onmessage = ({ data: { t, d } }: MessageEvent<Message>) => {
-      // Only while consent holds, as for this tab's own copy. Anything else sent on the channel
-      // (a tab still running an older Fyrqo sends all its fields, without a time) is left alone.
-      if (!on() || !d) return
+    channel.onmessage = ({ data: { v, t, d } }: MessageEvent<Message>) => {
+      // Only while consent holds, as for this tab's own copy, and only from a tab of this version, before any
+      // field or the clock moves: during a deploy, a tab of the app's previous (or next) version writes another
+      // shape. Anything else sent on the channel (a tab of an older Fyrqo, without a version) is left alone too.
+      if (!on() || !d || v !== version) return
       merge(d, t)
       if (t > clock) clock = t
       // This tab wrote after that one did, without its change: the saved copy may lack it.

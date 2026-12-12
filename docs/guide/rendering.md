@@ -172,6 +172,8 @@ export const redisCache: CacheStore = {
 
 Use `memoryCache(max)` for an in-memory store with a different size.
 
+A store may answer late: a write can show before its promise resolves, or after. When `revalidatePath` comes while a render's write is on its way, the server deletes that copy once the write is answered, and the next render of the page writes only after that delete, so the late answer can't remove the newer copy or replace it. Both runtimes do this, per server instance.
+
 ## Streaming
 
 Send everything that's ready at once, and stream slow parts in when their data arrives. See [Streaming & Suspense](/docs/streaming).

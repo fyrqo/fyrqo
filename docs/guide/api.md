@@ -802,7 +802,7 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `omit?` | `(keyof T & string)[]` | Never persist these signal fields. |
 | `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Default `true`. |
 | `debounce?` | `number` | Delay writes by this many ms to coalesce bursts. Default 0 (next tick). |
-| `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written, and saved data is removed. Default `true`. |
+| `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a store that starts off leaves it alone, and merges what changed meanwhile with it once allowed. Default `true`. |
 
 #### `PreferenceDeclaration`
 
@@ -841,12 +841,13 @@ Options of `resource`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
-| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). |
+| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
 
 #### `StorageDriver`
 
-Storage drivers. Every method may be sync or async; failures (quota, private mode) are swallowed.
+Storage drivers. Every method may be sync or async. The built-in ones swallow their failures (quota, private
+mode); a store reports a custom driver's, thrown or rejected, to the page's `error` event.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -867,7 +868,7 @@ Storage drivers. Every method may be sync or async; failures (quota, private mod
 | Member | Type | What it is |
 | --- | --- | --- |
 | `$id` | `string` |  |
-| `$ready` | `Promise<void>` | Resolves once persisted data has been loaded (immediately when not persisted). |
+| `$ready` | `Promise<void>` | Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). |
 | `$hydrated` | `ReadonlySignal<boolean>` | True after persisted data has been applied. |
 | `$snapshot` | `(): Data` | Plain values of every writable signal field. |
 | `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |
@@ -2480,7 +2481,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `ipc?` | `IpcTransport` | An in-process transport for this connection (default: the one `setIpcTransport` set). |
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
 | `heartbeat?` | `number` | Milliseconds between pings (WebSocket). |
-| `timeout?` | `number` | Milliseconds an RPC may take. |
+| `timeout?` | `number` | Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One that was sent may still run on the server: retry a mutation with an id of your own that the server checks. |
 | `room?` | `string` | A room to join on connect, before the channel's `join` runs. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
 
 #### `IpcTransport`

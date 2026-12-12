@@ -198,6 +198,10 @@ struct Inner {
     regenerating: Regenerating,
     /// Numbers the renders in `regenerating`.
     renders: std::sync::atomic::AtomicU64,
+    /// The write to the store on its way for a page, with the delete that follows it when an invalidation came
+    /// meanwhile. The next write of that page waits for it: an earlier render's late answer then cannot delete the
+    /// newer copy, or land after it, whatever the store does first (make a write visible or acknowledge it).
+    writing: Mutex<HashMap<String, Shared<BoxFuture<'static, ()>>>>,
     /// `images` as a JS value, for `<Image>` (`fyrqo::image`).
     image_options: Arc<Value>,
     /// `i18n`: catalogs and locale rules, read once.
@@ -527,6 +531,7 @@ impl AppBuilder {
                 },
                 regenerating: Arc::new(Mutex::new(HashMap::new())),
                 renders: std::sync::atomic::AtomicU64::new(0),
+                writing: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -1610,12 +1615,7 @@ impl Inner {
                             // Invalidated while it rendered: its visitors asked before the change and get
                             // this copy, the cache does not.
                             if this.renders_still(&k, id) {
-                                this.store.set(&k, entry.clone()).await;
-                                // An invalidation between that check and the write (another thread, or a
-                                // store that answers later) deleted first: what it dropped does not come back.
-                                if !this.renders_still(&k, id) {
-                                    this.store.delete(&k).await;
-                                }
+                                this.write(&k, id, entry.clone()).await;
                             }
                             Some(entry)
                         }
@@ -1635,6 +1635,34 @@ impl Inner {
         let shared = fut.shared();
         map.insert(key, (id, shared.clone()));
         shared
+    }
+
+    /// Stores render `id`'s copy of `key`, after the write of an earlier render of it that is still on its way.
+    async fn write(self: &Arc<Self>, key: &str, id: u64, entry: CacheEntry) {
+        let before = self.writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).cloned();
+        let (this, k) = (self.clone(), key.to_string());
+        let write: BoxFuture<'static, ()> = Box::pin(async move {
+            // An earlier render's write, invalidated while the store answered: its delete goes first.
+            if let Some(before) = before {
+                before.await;
+                if !this.renders_still(&k, id) {
+                    return;
+                }
+            }
+            this.store.set(&k, entry).await;
+            // An invalidation between the check and the write (another thread, or a store that answers later)
+            // deleted first: what it dropped does not come back.
+            if !this.renders_still(&k, id) {
+                this.store.delete(&k).await;
+            }
+        });
+        let write = write.shared();
+        self.writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), write.clone());
+        write.clone().await;
+        let mut writing = self.writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if writing.get(key).is_some_and(|w| w.ptr_eq(&write)) {
+            writing.remove(key);
+        }
     }
 
     /// Whether render `id` is still the one on its way for `key`: `revalidate_path` has not taken it out.

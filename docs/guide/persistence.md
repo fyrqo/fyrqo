@@ -80,9 +80,9 @@ export const prefsStore = defineStore('prefs', setup, {
 })
 ```
 
-- While `enabled` is false, **nothing is read or written**: the store works in memory only.
-- When it turns true, data saved earlier (if any) is **restored first**, then changes are saved.
-- When it turns false again, the saved copy is **removed**.
+- While `enabled` is false, **nothing is read or written**: the store works in memory only. A store that starts with it false leaves a copy saved earlier alone, even when its fields change.
+- When it turns true, data saved earlier (if any) is **restored first**, then changes are saved. A field changed while it was false keeps its new value; the others take the saved one.
+- When it turns false again, the saved copy is **removed**: only that switch removes it, once.
 
 ## Loading state
 
@@ -108,7 +108,7 @@ Two tabs can change the store at the same moment (inside one `debounce` delay, f
 - **Different fields**: both changes are kept, in both tabs and in storage. A tab only sends the fields it changed, so it can't undo a change to a field it never touched.
 - **The same field**: the later write wins, and it is the same one in every tab and in storage, whatever order the tabs hear of the two changes in.
 
-Tabs that run different versions of the app during a deploy may not understand each other's messages; they ignore them and agree again once reloaded.
+Every message carries the store's `version`, and a tab takes only messages of its own. During a deploy, a tab of the previous release (a store that keeps dollars, `version: 1`) and one of the next (cents, `version: 2`) ignore each other's changes, before any field moves: a partial message can't go through `migrate`, which upgrades a whole saved copy. Each keeps its own values until it is reloaded; the saved copy is the one written last, and `migrate` upgrades it when a newer tab loads it. A tab of an earlier Fyrqo, whose messages carry no version, is ignored too. Bump `version` whenever the shape of a field changes, and when two versions must not replace each other's saved copy at all, give the new one its own `key` and import the old copy explicitly.
 
 Try it: open the [showcase](/showcase) in two tabs and add something to the cart.
 
@@ -123,14 +123,31 @@ Any `{ get, set, remove }` object works, sync or async:
 ```ts
 import type { StorageDriver } from 'fyrqo/store'
 
+async function kv(key: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(`/api/kv/${key}`, init)
+  // A failure rejects: the store reports it, and doesn't take it for "nothing saved".
+  if (!res.ok && res.status !== 404) throw new Error(`kv ${key}: HTTP ${res.status}`)
+  return res
+}
+
 const remote: StorageDriver = {
-  get: (key) => fetch(`/api/kv/${key}`).then((r) => (r.ok ? r.json() : undefined)),
-  set: (key, value) => void fetch(`/api/kv/${key}`, { method: 'PUT', body: JSON.stringify(value) }),
-  remove: (key) => void fetch(`/api/kv/${key}`, { method: 'DELETE' }),
+  get: async (key) => {
+    const res = await kv(key)
+    return res.status === 404 ? undefined : res.json()
+  },
+  set: async (key, value) => void (await kv(key, { method: 'PUT', body: JSON.stringify(value) })),
+  remove: async (key) => void (await kv(key, { method: 'DELETE' })),
 }
 
 defineStore('settings', setup, { persist: { storage: remote } })
 ```
+
+When a driver fails, by throwing or with a promise that rejects, the store keeps working in memory and reports the error to the page's `error` event (`reportError`, where an error tracker sees it), never as an unhandled rejection:
+
+- **A failed read** leaves the store at its defaults (and `$ready` resolves). Nothing is written over the copy it could not read: the next change reads again first, and once a read works, the changes made meanwhile are merged with the saved copy and saved.
+- **A failed write or removal** leaves the value on screen. The next change writes again, with every field, the one whose write failed included. Writes stay in order: a failed one doesn't hold back the next.
+
+Return the driver's promise (not `void fetch(...)`) so a failure is seen and writes keep their order.
 
 ## One-off values: `persisted`
 
@@ -208,6 +225,8 @@ releases.error.value   // unknown
 await releases.refetch()
 ```
 
+Resources with the same `cacheKey` on a page are one data set: two islands that each call `resource(..., { cacheKey: 'releases' })` share `data`, `loading` and `error`, and the fetch started last, by either of them, is the one whose answer (or error) is shown. An older fetch that answers later is dropped, so a slow first request can't replace the newer result, on screen or in the cache. Without a `cacheKey`, each resource is on its own.
+
 ## API
 
 The storage drivers and the helpers of this page, from `fyrqo/store`. Every export of it is in the
@@ -252,7 +271,7 @@ Options of `resource`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
-| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). |
+| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
 
 ### `Resource`
@@ -292,7 +311,8 @@ function memoryStorage(): StorageDriver
 
 ### `StorageDriver`
 
-Storage drivers. Every method may be sync or async; failures (quota, private mode) are swallowed.
+Storage drivers. Every method may be sync or async. The built-in ones swallow their failures (quota, private
+mode); a store reports a custom driver's, thrown or rejected, to the page's `error` event.
 
 | Member | Type | What it is |
 | --- | --- | --- |

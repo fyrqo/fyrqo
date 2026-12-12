@@ -3,7 +3,7 @@ import '../dom/setup.ts'
 
 import { describe, expect, test } from 'bun:test'
 import { computed, createRoot, runInScope, signal } from '#core'
-import type { StoreOptions } from '../../src/store/index.ts'
+import type { StorageDriver, StoreOptions } from '../../src/store/index.ts'
 import {
   defineStore,
   indexedDBStorage,
@@ -82,15 +82,8 @@ describe('persistence', () => {
     const id = uid('badmigrate')
     localStorage.setItem(`fyrqo:${id}`, JSON.stringify({ v: 1, d: { count: 'weird' } }))
     const errors: unknown[] = []
-    const original = globalThis.setTimeout
-    globalThis.setTimeout = ((fn: () => void) => {
-      try {
-        fn()
-      } catch (e) {
-        errors.push(e)
-      }
-      return 0
-    }) as typeof setTimeout
+    const original = globalThis.reportError
+    globalThis.reportError = (e) => void errors.push(e)
     const store = useStore(
       counter(id, {
         persist: {
@@ -101,7 +94,7 @@ describe('persistence', () => {
         },
       }),
     )
-    globalThis.setTimeout = original
+    globalThis.reportError = original
     expect(store.count.value).toBe(0)
     expect(errors.map(String)).toEqual(['Error: unexpected shape'])
     // Saved data that can't be read at all (or a prototype trick) is ignored too.
@@ -146,6 +139,58 @@ describe('persistence', () => {
     useStore(counter(off, { persist: { enabled: false } })).inc()
     await tick()
     expect(localStorage.getItem(`fyrqo:${off}`)).toBeNull()
+  })
+
+  test('consent off from the start: an edit keeps the saved copy, and granting merges the two', async () => {
+    const kept = new Map<string, unknown>([
+      ['prefs', { v: 1, d: { units: 'imperial', lang: 'fr' } }],
+    ])
+    const log: string[] = []
+    const allowed = signal(false)
+    const store = useStore(
+      defineStore(uid('prefs'), () => ({ units: signal('metric'), lang: signal('en') }), {
+        persist: {
+          key: 'prefs',
+          enabled: () => allowed.value,
+          sync: false,
+          storage: {
+            get: (k) => {
+              log.push('get')
+              return kept.get(k)
+            },
+            set: (k, v) => {
+              log.push('set')
+              kept.set(k, v)
+            },
+            remove: (k) => {
+              log.push('remove')
+              kept.delete(k)
+            },
+          },
+        },
+      }),
+    )
+    expect(store.$snapshot()).toEqual({ units: 'metric', lang: 'en' })
+    // Only the units change, in memory: the saved copy, French included, stays as it was.
+    store.units.value = 'km'
+    await tick()
+    expect(log).toEqual([])
+    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'imperial', lang: 'fr' } })
+    // Granted: the saved copy is read, the edit wins over its units, and the result is saved.
+    allowed.value = true
+    await tick()
+    expect(store.$snapshot()).toEqual({ units: 'km', lang: 'fr' })
+    expect(log).toEqual(['get', 'set'])
+    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'km', lang: 'fr' } })
+    // Switching it off removes the copy, once; edits made while off don't touch storage again.
+    allowed.value = false
+    await tick()
+    store.lang.value = 'de'
+    await tick()
+    expect(log).toEqual(['get', 'set', 'remove'])
+    allowed.value = true
+    await tick()
+    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'km', lang: 'de' } })
   })
 
   test('localStorage: loads, writes, versions and picks', async () => {
@@ -287,21 +332,23 @@ describe('persistence', () => {
     const id = uid('sync')
     const store = useStore(counter(id, { persist: { storage: 'memory' } }))
     const otherTab = new BroadcastChannel(`fyrqo:${id}`)
-    const received: { t: number; d: unknown }[] = []
+    const received: { v: number; t: number; d: unknown }[] = []
     otherTab.onmessage = (e) => received.push(e.data)
     store.inc()
     await tick(20)
     // The fields that changed, and when: not the ones this tab left alone.
-    expect(received.map((m) => m.d)).toEqual([{ count: 1 }])
+    expect(received.map((m) => [m.v, m.d])).toEqual([[1, { count: 1 }]])
     const t = received[0]?.t ?? 0
     expect(t).toBeGreaterThan(Date.now() - 1000)
-    otherTab.postMessage({ t: t + 1, d: { count: 10, label: 'remote', double: 1, nope: 1 } })
+    otherTab.postMessage({ v: 1, t: t + 1, d: { count: 10, label: 'remote', double: 1, nope: 1 } })
     await tick(20)
     expect(store.count.value).toBe(10)
     expect(store.label.value).toBe('remote')
     // A change older than the one this tab has is not applied, and nothing else on the channel is.
-    otherTab.postMessage({ t: t - 1, d: { count: 3 } })
+    otherTab.postMessage({ v: 1, t: t - 1, d: { count: 3 } })
     otherTab.postMessage({ count: 4, label: 'old format' })
+    // A tab of an earlier Fyrqo sends no version: its shape is unknown.
+    otherTab.postMessage({ t: t + 2, d: { count: 5 } })
     await tick(20)
     expect(store.$snapshot()).toEqual({ count: 10, label: 'remote' })
     expect(received.length).toBe(1)
@@ -381,7 +428,7 @@ describe('persistence: edits that cross', () => {
       }),
     )
     const otherTab = new BroadcastChannel(`fyrqo:${id}`)
-    otherTab.postMessage({ t: Date.now(), d: { title: 'Elsewhere' } })
+    otherTab.postMessage({ v: 1, t: Date.now(), d: { title: 'Elsewhere' } })
     await tick(20)
     resolve({ v: 1, d: { title: 'Yesterday', region: 'eu' } })
     await store.$ready
@@ -438,6 +485,62 @@ describe('persistence: edits that cross', () => {
     }
   })
 
+  test('a tab of another store version: its changes are not merged, in either direction', async () => {
+    const key = uid('invoice')
+    // The previous release keeps dollars; the next one cents, and migrates a saved copy from dollars.
+    const older = useStore(
+      defineStore(uid('tab'), () => ({ amount: signal(10), note: signal('') }), {
+        persist: { key, version: 1 },
+      }),
+    )
+    const newer = () =>
+      defineStore(uid('tab'), () => ({ amount: signal(1000), note: signal('') }), {
+        persist: {
+          key,
+          version: 2,
+          migrate: (d, from) => (from === 1 ? { ...d, amount: Number(d.amount) * 100 } : d),
+        },
+      })
+    const next = useStore(newer())
+    expect(next.amount.value).toBe(1000)
+    // The older tab saves 25 dollars: the newer one does not take 25 as cents.
+    older.amount.value = 25
+    await tick(20)
+    expect(next.amount.value).toBe(1000)
+    // The saved copy is the older tab's, and a newer tab that loads it migrates it.
+    expect(useStore(newer()).amount.value).toBe(2500)
+    // The other way: the newer tab's cents are not taken as dollars, and its note doesn't arrive alone either.
+    next.amount.value = 4000
+    next.note.value = 'paid'
+    await tick(20)
+    expect(older.$snapshot()).toEqual({ amount: 25, note: '' })
+    // Edits from both tabs: each keeps its own, and same-version tabs still sync.
+    const twin = useStore(newer())
+    older.note.value = 'old tab'
+    next.note.value = 'new tab'
+    await tick(20)
+    expect(older.note.value).toBe('old tab')
+    expect(twin.note.value).toBe('new tab')
+  })
+
+  test("a message of another version moves neither a field nor the tab's clock", async () => {
+    const id = uid('clock')
+    const store = useStore(counter(id, { persist: { storage: 'memory' } }))
+    const otherTab = new BroadcastChannel(`fyrqo:${id}`)
+    const received: { t: number }[] = []
+    otherTab.onmessage = (e) => received.push(e.data)
+    const future = Date.now() + 1e9
+    otherTab.postMessage({ v: 2, t: future, d: { count: 99 } })
+    await tick(20)
+    expect(store.count.value).toBe(0)
+    store.inc()
+    await tick(20)
+    // Its own next change is stamped with its own time, not after the rejected one's.
+    expect(received.length).toBe(1)
+    expect(received[0]?.t ?? future).toBeLessThan(future)
+    otherTab.close()
+  })
+
   test('three tabs at once: every tab and the storage end with all three changes', async () => {
     const key = uid('trio')
     const def = () =>
@@ -452,6 +555,85 @@ describe('persistence: edits that cross', () => {
     for (const tab of tabs) expect(tab.$snapshot()).toEqual({ a: 1, b: 2, c: 3 })
     expect(saved(key)).toEqual({ a: 1, b: 2, c: 3 })
   })
+})
+
+describe('persistence: a driver that fails', () => {
+  /** Runs `fn` with the page's error reporting caught: what the store reports, it reports there. */
+  const reported = async (fn: (errors: unknown[]) => Promise<void>): Promise<void> => {
+    const errors: unknown[] = []
+    const original = globalThis.reportError
+    globalThis.reportError = (e) => void errors.push(e)
+    try {
+      await fn(errors)
+    } finally {
+      globalThis.reportError = original
+    }
+  }
+  const prefs = (driver: StorageDriver) =>
+    defineStore(uid('prefs'), () => ({ units: signal('metric'), lang: signal('en') }), {
+      persist: { storage: driver, sync: false },
+    })
+  const saved = { v: 1, d: { units: 'imperial', lang: 'fr' } }
+
+  for (const how of ['throws', 'rejects'] as const)
+    test(`a read that ${how}: the store starts, nothing is written over the copy, and the next change reads again`, async () => {
+      await reported(async (errors) => {
+        let up = false
+        const writes: unknown[] = []
+        const store = useStore(
+          prefs({
+            get: () => {
+              if (up) return saved
+              if (how === 'throws') throw new Error('offline')
+              return Promise.reject(new Error('offline'))
+            },
+            set: (_k, v) => void writes.push(v),
+            remove: () => {},
+          }),
+        )
+        await store.$ready
+        expect(store.$snapshot()).toEqual({ units: 'metric', lang: 'en' })
+        expect(errors.map(String)).toEqual(['Error: offline'])
+        // An edit while the copy could not be read: in memory, and the read is tried again before any write.
+        store.units.value = 'km'
+        await tick()
+        expect(writes).toEqual([])
+        expect(errors.length).toBe(2)
+        up = true
+        store.units.value = 'miles'
+        await tick()
+        expect(store.$snapshot()).toEqual({ units: 'miles', lang: 'fr' })
+        expect(writes).toEqual([{ v: 1, d: { units: 'miles', lang: 'fr' } }])
+      })
+    })
+
+  for (const how of ['throws', 'rejects'] as const)
+    test(`a write that ${how} is reported, not left unhandled, and the next change writes again`, async () => {
+      await reported(async (errors) => {
+        let up = false
+        const writes: unknown[] = []
+        const store = useStore(
+          prefs({
+            get: () => undefined,
+            set: (_k, v) => {
+              if (up) return void writes.push(v)
+              if (how === 'throws') throw new Error('quota')
+              return Promise.reject(new Error('quota'))
+            },
+            remove: () => {},
+          }),
+        )
+        store.units.value = 'km'
+        await tick()
+        expect(errors.map(String)).toEqual(['Error: quota'])
+        expect(store.units.value).toBe('km')
+        up = true
+        store.lang.value = 'fr'
+        await tick()
+        // Every field: the one whose write failed too.
+        expect(writes).toEqual([{ v: 1, d: { units: 'km', lang: 'fr' } }])
+      })
+    })
 })
 
 describe('helpers', () => {
@@ -527,5 +709,63 @@ describe('helpers', () => {
       v: 1,
       d: { value: 'fresh' },
     })
+  })
+
+  /** A fetcher that answers `value` (or throws it, when it's an Error) after `ms`. */
+  const answers =
+    <T>(ms: number, value: T) =>
+    async (): Promise<T> => {
+      await Bun.sleep(ms)
+      if (value instanceof Error) throw value
+      return value
+    }
+
+  test('two resources under one cacheKey: an older answer arriving later does not roll the data back', async () => {
+    const key = uid('orders-grid')
+    const first = resource(answers(45, 'stale'), { cacheKey: key })
+    const second = resource(answers(5, 'fresh'), { cacheKey: key })
+    await tick(20)
+    expect([first.data.value, second.data.value]).toEqual(['fresh', 'fresh'])
+    await tick(50)
+    // The first fetch began before the second: its answer is older, and is dropped.
+    expect([first.data.value, second.data.value]).toEqual(['fresh', 'fresh'])
+    expect([first.loading.value, second.loading.value]).toEqual([false, false])
+    expect(JSON.parse(sessionStorage.getItem(`resource:${key}`) ?? '')).toEqual({
+      v: 1,
+      d: { value: 'fresh' },
+    })
+    // A refetch from either is the newest from then on, and both readers see it run.
+    const again = first.refetch()
+    expect(second.loading.value).toBe(true)
+    await again
+    expect([second.data.value, second.loading.value]).toEqual(['stale', false])
+  })
+
+  test('one cacheKey: a failure, a remount and another key', async () => {
+    const key = uid('grid')
+    const a = resource(answers(30, 'old'), { cacheKey: key })
+    const b = resource(answers(5, new Error('down')), { cacheKey: key })
+    await tick(60)
+    // The newest fetch failed: both readers see the error, and the older answer is not taken instead.
+    expect(a.error.value).toBeInstanceOf(Error)
+    expect([a.data.value, b.data.value]).toEqual([undefined, undefined])
+    await b.refetch()
+    expect(b.error.value).toBeInstanceOf(Error)
+
+    // An island that goes away mid-fetch and mounts again: the new mount's fetch is the one that counts.
+    const remount = uid('remount')
+    const [, dispose] = createRoot(
+      (d) => [resource(answers(40, 'first mount'), { cacheKey: remount }), d] as const,
+    )
+    dispose()
+    const mounted = resource(answers(5, 'second mount'), { cacheKey: remount })
+    await tick(70)
+    expect(mounted.data.value).toBe('second mount')
+
+    // Another key is another data set.
+    const other = resource(answers(40, 'other'), { cacheKey: uid('other') })
+    const mine = resource(answers(5, 'mine'), { cacheKey: uid('mine') })
+    await tick(70)
+    expect([other.data.value, mine.data.value]).toEqual(['other', 'mine'])
   })
 })
