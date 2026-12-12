@@ -124,3 +124,36 @@ test('ErrorBoundary: Retry recovers a failure of the first render, one attempt p
   expect(await page.textContent('#retry output')).toBe('2')
   await page.close()
 })
+
+test('Await: a late answer to an older request keeps the newer record and its draft (finding 76)', async () => {
+  const page = await open('await')
+  await page.click('#await .ask-a')
+  await page.click('#await .ask-b')
+  expect(await page.textContent('#await .wait')).toBe('Loading the record…')
+  await page.click('#await .answer-b')
+  await page.waitForSelector('#await h2')
+  expect(await page.textContent('#await h2')).toBe('B')
+  const renders = await page.getAttribute('#await form', 'data-renders')
+  await page.fill('#await .draft', 'Save B')
+  await page.locator('#await .draft').evaluate((el) => el.setAttribute('data-mark', 'kept'))
+
+  // Before the fix, A's answer rendered B again: a new, empty input.
+  await page.click('#await .answer-a')
+  await page.waitForTimeout(100)
+  expect(await page.textContent('#await h2')).toBe('B')
+  expect(await page.getAttribute('#await form', 'data-renders')).toBe(renders)
+  expect(await page.getAttribute('#await .draft', 'data-mark')).toBe('kept')
+  expect(await page.inputValue('#await .draft')).toBe('Save B')
+
+  // A late failure of an older request changes nothing either.
+  await page.click('#await .ask-a')
+  await page.click('#await .ask-b')
+  await page.click('#await .answer-b')
+  await page.waitForSelector('#await h2')
+  await page.fill('#await .draft', 'Save B again')
+  await page.click('#await .fail-a')
+  await page.waitForTimeout(100)
+  expect(await page.$('#await .failed')).toBeNull()
+  expect(await page.inputValue('#await .draft')).toBe('Save B again')
+  await page.close()
+})

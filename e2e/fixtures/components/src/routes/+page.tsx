@@ -1,3 +1,4 @@
+import { AwaitEditor } from '../components/AwaitEditor.tsx'
 import { KeyedRows } from '../components/KeyedRows.tsx'
 import { RetryPanel } from '../components/RetryPanel.tsx'
 import { ShowAccount } from '../components/ShowAccount.tsx'
@@ -12,6 +13,7 @@ export default function ComponentsPage() {
       <ShowAccount client:load />
       <KeyedRows client:load />
       <RetryPanel client:load />
+      <AwaitEditor client:load />
     </>
   )
 }

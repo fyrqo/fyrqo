@@ -273,13 +273,23 @@ export interface AwaitProps<T> {
 /** Renders `children(value)` once `value` resolves; `fallback` until then. */
 export function Await<T>(props: AwaitProps<T>): JSX.Element {
   const { suspend, boundary } = SSR_HOOKS
-  const version = new Signal(0)
-  const view = (): JSX.Element => {
-    version.value
-    const v = suspend ? suspend(props.value) : props.value
+  // The value last rendered, and the promise that settled last: only the current value's outcome renders the
+  // region again. A late answer to an older request must not replace what the newer one rendered (and what was
+  // typed into it), and the region renders again only when its value or that outcome changes.
+  let current: unknown
+  const done = new Signal<unknown>(undefined)
+  const view = (v: T | PromiseLike<T>): JSX.Element => {
     const s: Settled<T> = isThenable(v)
-      ? settled(v, () => version.value++)
+      ? settled(
+          v,
+          current === v
+            ? undefined
+            : () => {
+                if (current === v) done.value = v
+              },
+        )
       : { status: 'fulfilled', value: v }
+    current = v
     if (s.status === 'fulfilled') return untrack(() => props.children(s.value))
     if (s.status === 'rejected') {
       if (props.error) return untrack(() => (props.error as (e: unknown) => JSX.Element)(s.error))
@@ -288,10 +298,16 @@ export function Await<T>(props: AwaitProps<T>): JSX.Element {
     return props.fallback
   }
   // On the server: with its own fallback it is its own Suspense region.
-  if (suspend)
+  if (suspend) {
+    const render = (): JSX.Element => view(suspend(props.value))
     return (
-      props.fallback !== undefined && boundary ? boundary(view, () => props.fallback) : view()
+      props.fallback !== undefined && boundary ? boundary(render, () => props.fallback) : render()
     ) as JSX.Element
-  const c = new Computation(view, false)
+  }
+  const value = new Computation(() => props.value, false)
+  const c = new Computation(() => {
+    done.value
+    return view(value.value)
+  }, false)
   return () => c.value
 }

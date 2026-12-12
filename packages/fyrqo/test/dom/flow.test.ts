@@ -56,6 +56,8 @@ const click = (el: Element | null | undefined): void => {
   el?.dispatchEvent(new Event('click', { bubbles: true }))
 }
 
+const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
 describe('Show (finding 73)', () => {
   test('the label and the action follow the account, straight from one to the next', async () => {
     const { el, m } = await mount(
@@ -258,5 +260,115 @@ export function Panel() {
     click(el.querySelector('button'))
     expect(el.textContent).toBe('ready')
     expect(counts).toEqual({ attempts: 2, clicks: 1 })
+  })
+})
+
+describe('Await (finding 76)', () => {
+  const RECORD = `import { Await, signal } from 'fyrqo'
+export interface Rec { id: string }
+export const request = signal<Promise<Rec> | Rec>({ id: 'none' })
+export const counts = { renders: 0 }
+export function Editor() {
+  return (
+    <section>
+      <Await value={request.value} fallback={<p class="wait">own</p>} error={(e) => <p class="err">{(e as Error).message}</p>}>
+        {(rec) => {
+          counts.renders++
+          return <form><h2>{rec.id}</h2><input class="draft" /></form>
+        }}
+      </Await>
+    </section>
+  )
+}`
+  type Rec = { id: string }
+  /** A promise and its controls. */
+  const deferred = <T>() => {
+    let resolve = (_: T): void => {}
+    let reject = (_: unknown): void => {}
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    promise.catch(() => {})
+    return { promise, resolve, reject }
+  }
+
+  async function editing() {
+    const { el, m } = await mount(RECORD, 'Editor')
+    const request = m.request as { value: Promise<Rec> | Rec }
+    const counts = m.counts as { renders: number }
+    const a = deferred<Rec>()
+    const b = deferred<Rec>()
+    request.value = a.promise
+    request.value = b.promise
+    expect(el.querySelector('.wait')).not.toBeNull()
+    b.resolve({ id: 'B' })
+    await tick()
+    expect(el.querySelector('h2')?.textContent).toBe('B')
+    const input = el.querySelector<HTMLInputElement>('.draft') as HTMLInputElement
+    input.value = 'Save B'
+    input.focus()
+    return { el, request, counts, a, input }
+  }
+
+  test('a late success of an older request keeps the newer record and its draft', async () => {
+    const { el, counts, a, input } = await editing()
+    const renders = counts.renders
+    a.resolve({ id: 'A' })
+    await tick()
+    // Before: B rendered again, with a new, empty input.
+    expect(counts.renders).toBe(renders)
+    expect(el.querySelector('.draft') === input).toBe(true)
+    expect(input.value).toBe('Save B')
+    expect(document.activeElement === input).toBe(true)
+    expect(el.querySelector('h2')?.textContent).toBe('B')
+  })
+
+  test('a late rejection of an older request changes nothing either', async () => {
+    const { el, counts, a, input } = await editing()
+    const renders = counts.renders
+    a.reject(new Error('A failed'))
+    await tick()
+    expect(counts.renders).toBe(renders)
+    expect(el.querySelector('.err')).toBeNull()
+    expect(el.querySelector('.draft') === input).toBe(true)
+    expect(input.value).toBe('Save B')
+  })
+
+  test('rapid refresh: only the last request renders, once', async () => {
+    const { el, m } = await mount(RECORD, 'Editor')
+    const request = m.request as { value: Promise<Rec> | Rec }
+    const counts = m.counts as { renders: number }
+    const start = counts.renders
+    const all = ['1', '2', '3', '4'].map((id) => ({ id, d: deferred<Rec>() }))
+    for (const { d } of all) request.value = d.promise
+    // They answer in reverse order: the current one first.
+    for (const { id, d } of all.reverse()) d.resolve({ id })
+    await tick()
+    expect(el.querySelector('h2')?.textContent).toBe('4')
+    expect(counts.renders - start).toBe(1)
+    // The current request's own outcome still renders: a plain value, then a rejection.
+    request.value = { id: 'plain' }
+    expect(el.querySelector('h2')?.textContent).toBe('plain')
+    const failing = deferred<Rec>()
+    request.value = failing.promise
+    failing.reject(new Error('gone'))
+    await tick()
+    expect(el.querySelector('.err')?.textContent).toBe('gone')
+  })
+
+  test('a request that settles after the region is gone does nothing', async () => {
+    const m = await load(RECORD)
+    const request = m.request as { value: Promise<Rec> | Rec }
+    const counts = m.counts as { renders: number }
+    const el = document.createElement('div')
+    const pending = deferred<Rec>()
+    request.value = pending.promise
+    const dispose = render(() => (m.Editor as Component)({}), el)
+    const start = counts.renders
+    dispose()
+    pending.resolve({ id: 'late' })
+    await tick()
+    expect(counts.renders).toBe(start)
   })
 })

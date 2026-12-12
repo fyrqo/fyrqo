@@ -31,7 +31,8 @@ export const BUDGETS = {
   // accessors (finding 74, RFC 0016 part 3): +85 B, 3,778 B.
   // 3.69 KB until `reset()` of an `<ErrorBoundary>` recovered a failure of the first render
   // (finding 75): +24 B, 3,802 B.
-  runtime: 3.72 * 1024,
+  // 3.72 KB until `<Await>` rendered again only for its current value (finding 76): +30 B, 3,832 B.
+  runtime: 3.75 * 1024,
   loader: 1 * 1024,
   store: 1.75 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
