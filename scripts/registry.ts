@@ -856,7 +856,7 @@ export function generate(root = ROOT, files = listFiles(root)): Registry {
   const apps = appsOf(files)
   for (const app of apps) {
     const rust = files.some((f) => f.startsWith(`${app}/`) && posix.basename(f) === 'Cargo.toml')
-    artifacts[`app:${app}`] = { from: [...APP_BUILD, ...(rust ? allCrates : [])] }
+    artifacts[`app:${app}`] = { from: [`${app}/`, ...APP_BUILD, ...(rust ? allCrates : [])] }
   }
 
   const res = resolver(fileSet, npm, root)

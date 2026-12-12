@@ -92,6 +92,10 @@ describe('registry', () => {
     expect(path).toContain('generated:spec')
     expect(path).toContain('/src/spec.rs')
     expect(closure(reg, 'parity:basic').files.has(def)).toBe(true)
+    // A parity run builds its example, whose path is an argument and not in the script.
+    const parity = closure(reg, 'parity:rust-app').files
+    expect(parity.has('examples/rust-app/server/src/lib.rs')).toBe(true)
+    expect(parity.has('examples/blog/fyrqo.config.ts')).toBe(false)
     // A crate's fmt reads its own files alone.
     expect(closure(reg, 'cargo-fmt:fyrqo').files.has(def)).toBe(false)
   })
