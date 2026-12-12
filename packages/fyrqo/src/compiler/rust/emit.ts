@@ -254,10 +254,10 @@ const METHODS_SIMPLE: Record<
         ? `fyrqo::Value::Bool(${r}.ends_with_at(&${a[0] ?? U}, &${a[1]}))`
         : `fyrqo::Value::Bool(${r}.ends_with(&${a[0] ?? U}))`,
   },
+  // Throws, where JavaScript gives halves of a character, for an empty separator only known when it runs.
   split: {
     max: 2,
-    emit: (r, a) =>
-      a[1] ? `${r}.split_limit(&${a[0] ?? U}, &${a[1]})` : `${r}.split(&${a[0] ?? U})`,
+    emit: (r, a) => `fyrqo::js::split(&${r}, &${a[0] ?? U}, &${a[1] ?? U})?`,
   },
   replaceAll: { max: 2, emit: (r, a) => `${r}.replace_all(&${a[0] ?? U}, &${a[1] ?? U})` },
   padStart: { max: 2, emit: (r, a) => `${r}.pad_start(&${a[0] ?? U}, &${a[1] ?? U})` },
@@ -757,6 +757,7 @@ export class Emitter {
             '`toString(radix)` is not portable: format the number in a `rust:` function.',
           )
         this.arity(e, simple.max, `.${method}()`)
+        if (method === 'split') this.emptySeparator(e.arguments[0])
         return simple.emit(this.link(obj, callee.optional, scope, callee), this.args(e, scope))
       }
       if (method === 'entries' || method === 'keys' || method === 'values') {
@@ -775,6 +776,19 @@ export class Emitter {
       return this.fail(callee.property, `\`.${method}()\` is not portable.`)
     }
     return this.fail(e, 'This call is not portable.')
+  }
+
+  /**
+   * `split('')` gives the UTF-16 units of a string: an emoji, or any character outside the Basic Multilingual
+   * Plane, in two halves a Rust string can't hold, so joining them back would not give the text.
+   */
+  private emptySeparator(sep: Node | undefined): void {
+    const value = sep && literal(sep)
+    if (sep && value?.value === '')
+      this.fail(
+        sep,
+        "`split('')` cuts a character outside the Basic Multilingual Plane (an emoji, for one) into two halves, which a Rust string can't hold. Split into characters with `[...text]`, which both runtimes read by code point.",
+      )
   }
 
   /**

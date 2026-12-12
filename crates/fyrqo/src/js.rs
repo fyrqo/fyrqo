@@ -768,7 +768,9 @@ impl Value {
     pub fn split(&self, sep: &Value) -> Value {
         self.split_limit(sep, &Value::Undefined)
     }
-    /// `split(sep, limit)`: at most `limit` pieces (ToUint32; `undefined` is no limit).
+    /// `split(sep, limit)`: at most `limit` pieces (ToUint32; `undefined` is no limit). An empty separator gives
+    /// the UTF-16 units, and half of a surrogate pair is no string Rust holds (it becomes U+FFFD): compiled code
+    /// calls [`split`], which throws there instead.
     pub fn split_limit(&self, sep: &Value, limit: &Value) -> Value {
         let limit = if matches!(limit, Value::Undefined) { usize::MAX } else { to_uint32(limit.to_number()) as usize };
         let s = self.to_js_string();
@@ -932,6 +934,24 @@ fn to_fixed(n: f64, digits: usize) -> String {
 }
 
 /* ---------------------------------------------------------------- globals */
+
+/// `text.split(sep, limit)` in compiled code: [`Value::split_limit`], except where JavaScript's answer holds half
+/// of a character outside the Basic Multilingual Plane (an empty separator next to an emoji), which no Rust string
+/// can hold. That throws: the build stops at `split('')` written in the source, so only a separator known when the
+/// code runs gets here.
+pub fn split(text: &Value, sep: &Value, limit: &Value) -> crate::Result<Value> {
+    let pieces = text.split_limit(sep, limit);
+    if !matches!(sep, Value::Undefined) && sep.to_js_string().is_empty() {
+        let units = pieces.items().len();
+        if text.to_js_string().encode_utf16().take(units).any(|u| (0xD800..=0xDFFF).contains(&u)) {
+            return Err(crate::other(
+                "split('') would cut a character outside the Basic Multilingual Plane (an emoji, for one) into two \
+                 halves, which a Rust string can't hold: split into characters with [...text]",
+            ));
+        }
+    }
+    Ok(pieces)
+}
 
 /// `Math.*` for the portable subset.
 pub mod math {
@@ -1787,6 +1807,7 @@ mod tests {
         assert_eq!(s.split_limit(&",".into(), &0.into()).to_json().unwrap(), "[]");
         assert_eq!(s.split_limit(&",".into(), &(-1).into()).to_json().unwrap(), r#"["red","green","blue"]"#);
         assert_eq!(Value::str("abc").split_limit(&"".into(), &2.into()).to_json().unwrap(), r#"["a","b"]"#);
+        assert_eq!(split(&"abc".into(), &"".into(), &2.into()).unwrap().to_json().unwrap(), r#"["a","b"]"#);
         assert!(!s.includes_from(&"red".into(), &1.into()));
         assert!(s.includes_from(&"blue".into(), &(-5).into()));
         assert!(s.starts_with_at(&"green".into(), &4.into()));
@@ -1803,6 +1824,34 @@ mod tests {
         assert_eq!(a.index_of_from(&3.into(), &(-1).into()).to_js_string(), "2");
         assert_eq!(a.index_of_from(&1.into(), &(-1).into()).to_js_string(), "-1");
         assert_eq!(Value::str("a").concat(&"b".into()).to_js_string(), "ab");
+    }
+
+    #[test]
+    fn split_keeps_supplementary_characters_whole_or_throws() {
+        let json = |v: crate::Result<Value>| v.unwrap().to_json().unwrap();
+        let none = Value::Undefined;
+        // A separator next to an emoji, around one, as the separator, and at a limit: the emoji stays whole.
+        let row = Value::str("a📦,b,📦c");
+        assert_eq!(json(split(&row, &",".into(), &none)), r#"["a📦","b","📦c"]"#);
+        assert_eq!(json(split(&row, &",".into(), &2.into())), r#"["a📦","b"]"#);
+        assert_eq!(json(split(&row, &",".into(), &0.into())), "[]");
+        assert_eq!(json(split(&"x📦y📦z".into(), &"📦".into(), &none)), r#"["x","y","z"]"#);
+        assert_eq!(json(split(&"x📦y📦z".into(), &"📦".into(), &1.into())), r#"["x"]"#);
+        assert_eq!(json(split(&"📦".into(), &"📦".into(), &none)), r#"["",""]"#);
+        assert_eq!(json(split(&row, &none, &none)), r#"["a📦,b,📦c"]"#);
+        // An empty separator gives UTF-16 units: whole characters in the Basic Multilingual Plane...
+        assert_eq!(json(split(&"Ordé".into(), &"".into(), &none)), r#"["O","r","d","é"]"#);
+        // ...and units the limit stops before an emoji.
+        assert_eq!(json(split(&"ab📦".into(), &"".into(), &2.into())), r#"["a","b"]"#);
+        // Half an emoji is no Rust string: `split_limit` made it U+FFFD, and joining gave `Order �� paid`.
+        let label = Value::str("Order 📦 paid");
+        let lossy = label.split_limit(&"".into(), &none).join(&"".into());
+        assert_ne!(lossy.to_js_string(), label.to_js_string());
+        for limit in [none.clone(), Value::from(7), Value::from(8)] {
+            let e = split(&label, &"".into(), &limit).unwrap_err().to_string();
+            assert!(e.contains("[...text]"), "{e}");
+        }
+        assert!(split(&"📦".into(), &"".into(), &1.into()).is_err());
     }
 
     #[test]

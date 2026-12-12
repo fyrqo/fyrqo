@@ -673,8 +673,10 @@ test('optional arguments of built-ins reach the runtime; others are compile erro
 export default function P() { return <p /> }`)
   expect(code).toMatch(/parse_int_radix\(&fyrqo::Value::str\("101"\), &fyrqo::Value::Number\(2/)
   expect(code).toMatch(/parse_int_radix\(&fyrqo::Value::str\("ff"\), &fyrqo::Value::Number\(16/)
-  for (const m of ['split_limit(', 'includes_from(', 'starts_with_at(', 'ends_with_at('])
-    expect(code).toContain(m)
+  expect(code).toMatch(
+    /fyrqo::js::split\(&v_s\.clone\(\), &fyrqo::Value::str\(","\), &fyrqo::Value::Number\(2/,
+  )
+  for (const m of ['includes_from(', 'starts_with_at(', 'ends_with_at(']) expect(code).toContain(m)
   expect(code).toContain('index_of_from(')
   expect(code).toMatch(/\.concat\(&.*\)\.concat\(&fyrqo::Value::Number\(3/)
   fails('export function loader() { return JSON.stringify({}, null, 2) }', /JSON.stringify\(\)/)
@@ -865,7 +867,7 @@ test('an optional chain short-circuits as a whole, arguments included (audit 65)
     /'(__chain\d+): \{ \(\{ let (__oc\d+) = v_city\.clone\(\); if \2\.is_nullish\(\) \{ break '\1 fyrqo::Value::Undefined; \} \2 \}\)\.trim\(\)\.to_lower_case\(\) \}/
   expect(code).toMatch(chain)
   expect(code).toMatch(
-    /\(\{ let (__oc\d+) = v_city\.clone\(\); if \1\.is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} \1 \}\)\.split\(&fyrqo::Value::str\(","\)/,
+    /fyrqo::js::split\(&\(\{ let (__oc\d+) = v_city\.clone\(\); if \1\.is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} \1 \}\), &fyrqo::Value::str\(","\)/,
   )
   expect(code).toMatch(
     /is_nullish\(\) \{ break '__chain\d+ fyrqo::Value::Undefined; \} __oc\d+ \}\)\.length\(\)/,
@@ -900,4 +902,22 @@ test('a ctx field is read before its own properties, not in their place', () => 
   expect(code).toContain('ctx.local("user").get("name")')
   expect(code).toContain('fyrqo::Value::from(ctx.param("id").map(str::to_string)).length()')
   expect(code).toContain('fyrqo::Value::str(ctx.method.as_str()).length()')
+})
+
+test("split('') stops the build, and a separator the build can't see is checked when it runs (audit 66)", () => {
+  // An emoji is two UTF-16 units: `split('')` gives each half, which a Rust string can't hold.
+  failsEndpoint(
+    "return json({ chars: 'Order 📦 paid'.split('') })",
+    /`split\(''\)` cuts a character outside the Basic Multilingual Plane.*`\[\.\.\.text\]`/,
+  )
+  failsEndpoint("return json({ chars: 'abc'.split(``, 2) })", /`split\(''\)`/)
+  const code = endpoint(
+    "const sep = ctx.url.searchParams.get('sep'); const s = 'a📦,b'; return json({ a: s.split(sep), b: s.split(',', 1), c: s.split('📦') })",
+  )
+  expect(code).toContain(
+    'fyrqo::js::split(&v_s.clone(), &v_sep.clone(), &fyrqo::Value::Undefined)?',
+  )
+  expect(code).toContain(
+    'fyrqo::js::split(&v_s.clone(), &fyrqo::Value::str(","), &fyrqo::Value::Number(1.0))?',
+  )
 })

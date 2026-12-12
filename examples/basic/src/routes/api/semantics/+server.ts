@@ -16,6 +16,7 @@ export async function GET(ctx: RequestContext) {
     iteration: iteration(),
     dates: dates(),
     optional: optional(ctx.url.searchParams.get('city')),
+    splits: splits(),
   })
 }
 
@@ -333,5 +334,24 @@ function optional(city: string | null) {
     name: place?.name?.trim().length ?? 'no name',
     second: place?.parts?.[1]?.trim() ?? 'no second',
     kind: typeof city?.trim(),
+  }
+}
+
+/**
+ * `split` keeps an emoji whole next to a separator, around one and at a limit. `[...text]` splits into
+ * characters (`split('')` would cut the emoji in halves, which stops the Rust build).
+ */
+function splits() {
+  const label = 'Order 📦 paid'
+  const row = 'a📦,b,📦c'
+  return {
+    chars: [...label],
+    rejoined: [...label].join('') === label,
+    around: row.split(','),
+    limited: row.split(',', 2),
+    bySymbol: 'x📦y📦z'.split('📦'),
+    bySymbolLimited: 'x📦y📦z'.split('📦', 1),
+    words: label.split(' ', 0).concat(label.split(' ')),
+    last: row.split(',')[2],
   }
 }
