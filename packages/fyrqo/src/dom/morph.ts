@@ -11,6 +11,10 @@
  * a form that goes to another record, `open` where there was none), the element shows what the server sent.
  * A field's record is its form owner's, wherever it is in the page (`form="…"`), and a form-associated custom
  * element (`ElementInternals`) of another record is replaced: it keeps its value where the morph cannot reach it.
+ *
+ * A custom element that is defined (a component library's `<pm-tabs>`) runs its own attributes and children: it
+ * sets roles, states and slots on itself and on what is inside it. While the server sends the same markup for it,
+ * it is left as it is, like an island; once the server sends other markup, it is replaced, and starts from that.
  */
 
 const ISLAND = 'FYRQO-ISLAND'
@@ -50,6 +54,16 @@ const owner = (el: Element): Element | null => {
 const custom = (el: Element): boolean =>
   Reflect.get(customElements.get(el.localName) ?? {}, 'formAssociated') === true
 
+/**
+ * The markup the server sent for each custom element in the page, as it came: once defined, the element changes its
+ * own attributes and children, so the page no longer says what it was sent.
+ */
+const sent = new WeakMap<Element, string>()
+
+/** A custom element of the page's own (Fyrqo's are `fyrqo-*`), defined or not. */
+const own = (el: Element): boolean =>
+  el.localName.includes('-') && !el.localName.startsWith('fyrqo-')
+
 /** Elements the morph must know the server's last word about: the live element cannot say (see `served`). */
 const TRACKED = 'details,dialog,form'
 
@@ -78,6 +92,8 @@ const said = (el: Element): string =>
  */
 export function remember(): void {
   for (const el of document.querySelectorAll(TRACKED)) if (!served.has(el)) served.set(el, said(el))
+  for (const el of document.querySelectorAll('*'))
+    if (own(el) && !sent.has(el)) sent.set(el, el.outerHTML)
 }
 
 /**
@@ -119,6 +135,14 @@ function compatible(a: Node, b: Node): boolean {
 /** Imports a node from the fetched document; scripts in it are recreated so they run. */
 function adopt(node: Node): Node {
   const copy = document.importNode(node, true)
+  if (isElement(node) && isElement(copy)) {
+    // What the server sent for the custom elements in it, noted on their copies (the same tree) before they run.
+    const copies = [copy, ...copy.querySelectorAll('*')]
+    for (const [i, el] of [node, ...node.querySelectorAll('*')].entries()) {
+      const to = copies[i]
+      if (to && own(el)) sent.set(to, el.outerHTML)
+    }
+  }
   if (isElement(copy)) {
     const scripts = copy.tagName === 'SCRIPT' ? [copy] : [...copy.querySelectorAll('script')]
     for (const old of scripts) {
@@ -189,6 +213,9 @@ function update(a: Node, b: Node): Node {
   // unless the server changed the default, or the form: the value on screen would be sent for another record.
   const reset = (another && !elsewhere) || field(a) !== field(b)
   if (elsewhere) tied.push([a, b, owner(a)])
+  // A defined custom element: left as it is while the server sends what it sent before, else started again.
+  if (own(a) && customElements.get(a.localName))
+    return (sent.get(a) ?? a.outerHTML) === b.outerHTML ? a : replace(a, b)
   syncAttributes(a, b, skip)
   morphChildren(a, b)
   another = outer
