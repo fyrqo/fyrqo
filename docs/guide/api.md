@@ -2480,7 +2480,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | `ipc?` | `IpcTransport` | An in-process transport for this connection (default: the one `setIpcTransport` set). |
 | `reconnect?` | `{ min?: number; max?: number; } \| false` | Reconnect delays in ms: from `min`, doubling up to `max`. `false` turns reconnecting off. |
 | `heartbeat?` | `number` | Milliseconds between pings (WebSocket). |
-| `timeout?` | `number` | Milliseconds an RPC may take. |
+| `timeout?` | `number` | Milliseconds an RPC may take. A call that times out (or meets `close()`) before it was sent is never sent. One that was sent may still run on the server: retry a mutation with an id of your own that the server checks. |
 | `room?` | `string` | A room to join on connect, before the channel's `join` runs. On Cloudflare each room is its own Durable Object, and a connection lives in the one of the room it connected with. |
 
 #### `IpcTransport`
