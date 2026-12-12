@@ -142,6 +142,7 @@ pub const NAV_PREFETCH_MAX_BYTES: u64 = 8_000_000;
 pub const NAV_PREFETCH_MAX_ENTRIES: u64 = 32;
 pub const NAV_PREFETCH_TTL: u64 = 30_000;
 pub const NAV_SHOW_AFTER: u64 = 120;
+pub const NAV_STEP_TIMEOUT: u64 = 1_000;
 pub const NAV_VIEW_TRANSITION: bool = true;
 pub const OG_DIR: &str = "og";
 pub const OG_HEIGHT: u64 = 630;

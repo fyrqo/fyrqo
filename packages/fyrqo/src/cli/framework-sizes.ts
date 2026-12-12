@@ -48,7 +48,8 @@ export const BUDGETS = {
   // 5.28 KB until what is chosen in an open overlay stayed chosen (+69 B): a navigation waits for the step back
   // of an overlay that closed on the click, the entries of overlays still open are stepped over where the top
   // one used to be replaced, and a link to a place on the page gets its entry once the overlay's is left.
-  router: 5.35 * 1024,
+  // 5.35 KB until that wait got an end (+35 B): a step the browser never delivers is given up after a second.
+  router: 5.38 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

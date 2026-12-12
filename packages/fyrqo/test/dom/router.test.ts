@@ -4,6 +4,7 @@ import {
   NAV_PREFETCH_MAX_BYTES,
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
+  NAV_STEP_TIMEOUT,
 } from '../../src/config/defaults.ts'
 import {
   afterNavigate,
@@ -785,6 +786,38 @@ describe('client router', () => {
     expect([location.pathname, document.title]).toEqual(['/other', 'Other'])
     expect(history.length).toBe(entries + 1)
     expect(navigation.state.value).toBe('idle')
+  })
+
+  test('a step the browser never delivers ends the wait: the page arrives, and the next navigation does not wait', async () => {
+    pages['/other'] = { html: doc_('Other', '<h1>Other</h1>') }
+    pages['/chosen'] = { html: doc_('Chosen', '<h1>Chosen</h1>') }
+    await navigate('/a')
+    const history_ = steps()
+    // An overlay that closed on the click, and one still open when the page arrives.
+    historyLayer(() => {})()
+    let closed = 0
+    historyLayer(() => closed++)
+    const entries = history.length
+    const done = ended()
+    void navigate('/chosen')
+    await answered('/chosen')
+    expect([location.pathname, navigation.state.value]).toEqual(['/a', 'loading'])
+    // No step arrives. The wait ends by itself, the overlay left open is closed, and the page gets an entry.
+    await done
+    expect([location.pathname, document.title, navigation.state.value]).toEqual([
+      '/chosen',
+      'Chosen',
+      'idle',
+    ])
+    expect(history.length).toBe(entries + 1)
+    expect(closed).toBe(1)
+    expect(shared.stepping).toBe(0)
+    // Nothing is left that the next navigation would wait for.
+    const started = performance.now()
+    await navigate('/other')
+    expect(performance.now() - started).toBeLessThan(NAV_STEP_TIMEOUT / 2)
+    expect(location.pathname).toBe('/other')
+    history_.restore()
   })
 
   test('after Back or Forward nothing is stepped: an overlay opened meanwhile is closed on the entry arrived at', async () => {

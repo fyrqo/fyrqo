@@ -14,6 +14,7 @@ import {
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
   NAV_SHOW_AFTER,
+  NAV_STEP_TIMEOUT,
 } from '#config/defaults'
 import { mergeHead, morph, remember, served } from './morph.ts'
 import {
@@ -365,13 +366,14 @@ interface GoOptions extends NavigateOptions {
  * written before it does (a link followed by the click that closed the menu) is the one the step walks out of.
  * So that step is waited for, and the entries of overlays still open are stepped over here, in one step.
  * After Back or Forward (`stay`) the entry arrived at is the page's: the overlays are closed, nothing is stepped.
+ * A step that has not arrived after `NAV_STEP_TIMEOUT` is given up (`lost`): the page is written where history is.
  */
 async function leaveLayers(stay?: unknown): Promise<void> {
-  for (;;) {
+  for (let lost = false; ; ) {
     if (!shared.stepping) {
       const depth = entry().fyrqoLayer
       closeLayers(null)
-      if (stay || !depth) return
+      if (stay || !depth || lost) return
       shared.stepping++
       history.go(-depth)
     }
@@ -379,7 +381,19 @@ async function leaveLayers(stay?: unknown): Promise<void> {
     // takes a turn of its own: an entry written in there is written while the browser is still arriving (it
     // then forgets the `:target` of a place gone to), and the page's other `popstate` listeners would be told
     // of the step with the next address already in place.
-    await new Promise<void>((arrived) => shared.held.push(() => setTimeout(arrived)))
+    await new Promise<void>((arrived) => {
+      // A browser does not owe the page its step (the entry on top can be another frame's, and a handler of
+      // the app's can refuse a traversal): without an end to the wait, no navigation would ever finish again.
+      const late = setTimeout(() => {
+        lost = true
+        shared.stepping = 0
+        for (const held of shared.held.splice(0)) held()
+      }, NAV_STEP_TIMEOUT)
+      shared.held.push(() => {
+        clearTimeout(late)
+        setTimeout(arrived)
+      })
+    })
   }
 }
 
@@ -473,8 +487,9 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const had = inPlace && find('[autofocus]')
     if (!options.pop) {
       saveScroll()
-      // A form posted back to the same URL: replace instead of stacking.
-      const replace = options.replace || inPlace
+      // A form posted back to the same URL: replace instead of stacking. So does an overlay's entry that could
+      // not be left (the step out of it was lost): the overlay is closed, and its entry would lead nowhere.
+      const replace = options.replace || inPlace || !!here.fyrqoLayer
       const state: HistoryState = {
         fyrqo: 1,
         fyrqoIndex: (here.fyrqoIndex ?? at) + (replace ? 0 : 1),

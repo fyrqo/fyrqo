@@ -26,7 +26,7 @@ The docs are in the core repo under `docs/guide`. The website itself is [fyrqo/s
 
 - **Strict TypeScript**: no `any`, no non-null assertions, and no new casts in library code. A test counts every type escape, and the counts only go down.
 - **Every package is tested**: coverage gates are 90% of lines and 85% of functions.
-- **Budgets are law**: the runtime must stay under 3.6 KB brotli, the loader under 1 KB, the store under 1.75 KB and the client router under 5.35 KB. A PR that grows them explains why.
+- **Budgets are law**: the runtime must stay under 3.6 KB brotli, the loader under 1 KB, the store under 1.75 KB and the client router under 5.38 KB. A PR that grows them explains why.
 - **Web standards first**: `Request`/`Response`, Speculation Rules, View Transitions, `popover`, before custom code.
 - **Conventional commits** and a changeset for every user-facing change.
 

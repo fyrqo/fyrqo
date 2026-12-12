@@ -112,4 +112,7 @@ export const CLASSES: Record<string, DefaultClass> = {
   // the options: a public option is not added by a bug fix.
   NAV_PREFETCH_MAX_ENTRIES: planned('`navigation.prefetchMaxEntries` (needs an RFC)'),
   NAV_PREFETCH_MAX_BYTES: planned('`navigation.prefetchMaxBytes` (needs an RFC)'),
+  NAV_STEP_TIMEOUT: fixed(
+    'How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds.',
+  ),
 }
