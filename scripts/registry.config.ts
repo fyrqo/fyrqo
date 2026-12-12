@@ -222,3 +222,17 @@ export const NEVER_CACHED: Record<string, string> = {
   'e2e:package':
     'it installs the packed packages into a fresh app with `bun install` and no lockfile: their dependencies are whatever npm serves that day',
 }
+
+/**
+ * The apps outside this repository that use `fyrqo`, for `bun scripts/registry.ts --usage`: checkouts beside this
+ * one (the first of `repo` that is there), each folder with a `package.json` (or the checkout itself) one app.
+ * Read only when present, and never written to `scripts/registry.json` (CI has no such checkout, and the
+ * registry has to be the same everywhere).
+ */
+export const CONSUMERS: Record<string, { repo: string[]; why: string }> = {
+  'fyrqo-site': { repo: ['fyrqo-site'], why: 'www.fyrqo.com' },
+  templates: {
+    repo: ['templates', 'fyrqo-templates'],
+    why: 'the starters of fyrqo/templates (exported from create-fyrqo)',
+  },
+}

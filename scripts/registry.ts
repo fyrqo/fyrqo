@@ -6,6 +6,9 @@
  *
  *   bun scripts/registry.ts            writes scripts/registry.json (a step of `bun run gen`)
  *   bun scripts/registry.ts --check    exits 1 when scripts/registry.json is out of date (`bun run gen:check`)
+ *   bun scripts/registry.ts --usage    which real app imports which export of `fyrqo`, and which Prismora elements
+ *                                      and stylesheets they use; the checkouts of the site and the templates
+ *                                      included when they are beside this one (writes nothing)
  *
  * Generated from the code and from `scripts/registry.config.ts`, which holds the little the code cannot show. The
  * edges a file can have:
@@ -589,6 +592,16 @@ function resolver(files: Set<string>, packages: Map<string, string>, root: strin
   return { resolve: resolveSpec, manifestOf, probe }
 }
 
+/** The files of the workspace and its resolver: `fyrqo/server` → `packages/fyrqo/src/cli/server.ts`. */
+export function workspace(root = ROOT): {
+  files: string[]
+  resolve: (spec: string, from: string) => string | undefined
+} {
+  const files = listFiles(root)
+  const res = resolver(new Set(files), npmPackages(files, root), root)
+  return { files, resolve: res.resolve }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The registry.
 
@@ -1069,7 +1082,10 @@ const isRegistry = (v: unknown): v is Registry =>
   isRecord(v.artifacts) &&
   isRecord(v.modules)
 
-if (import.meta.main) {
+if (import.meta.main && process.argv.includes('--usage')) {
+  const { report, usage } = await import('./registry-usage.ts')
+  console.log(report(usage(ROOT)))
+} else if (import.meta.main) {
   const formatted = format(generate())
   // `--file=<path>`: check another copy (the tests check a stale one).
   const file = resolve(

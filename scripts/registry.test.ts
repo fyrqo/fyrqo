@@ -3,10 +3,11 @@
  * decide what a change runs again.
  */
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { closure, format, generate, listFiles, pathTo, REGISTRY_FILE } from './registry.ts'
+import { report, usage } from './registry-usage.ts'
 
 const ROOT = join(import.meta.dir, '..')
 const reg = generate()
@@ -112,5 +113,39 @@ describe('registry', () => {
     expect(closure(reg, 'lint').files.has(REGISTRY_FILE)).toBe(false)
     expect(closure(reg, 'codeql').files.has('crates/fyrqo/src/lib.rs')).toBe(true)
     expect(closure(reg, 'gen-check').files.has('docs/guide/routing.md')).toBe(true)
+  })
+
+  test('--usage lists the exports of every entry point, the apps that import them, and the unused ones', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'consumer-'))
+    try {
+      mkdirSync(join(dir, 'src'))
+      writeFileSync(
+        join(dir, 'src/app.tsx'),
+        "import { signal } from 'fyrqo'\nimport { json } from 'fyrqo/server'\nexport const n = signal(1)\n",
+      )
+      writeFileSync(join(dir, 'src/page.html'), '<pm-tabs></pm-tabs>')
+      writeFileSync(join(dir, 'src/app.css'), "@import '@prismora/elements/css/foundation.css';")
+      writeFileSync(join(dir, 'package.json'), '{}')
+      Bun.spawnSync(['git', 'init', '-q'], { cwd: dir })
+      const repo = relative(join(ROOT, '..'), dir)
+      const u = usage(ROOT, {
+        app: { repo: [repo], why: 'a test' },
+        gone: { repo: ['no-such-checkout-here'], why: 'a test' },
+      })
+      expect(u.used.get('fyrqo signal')?.has('app')).toBe(true)
+      expect(u.used.get('fyrqo/server json')?.has('app')).toBe(true)
+      expect(u.used.get('fyrqo/jsx-runtime *')?.has('app')).toBe(true)
+      expect(u.prismora.get('app')?.elements.has('pm-tabs')).toBe(true)
+      expect(u.prismora.get('app')?.stylesheets.has('@prismora/elements/css/foundation.css')).toBe(
+        true,
+      )
+      expect(u.entries.get('fyrqo/server')?.some((e) => e.name === 'json')).toBe(true)
+      expect(u.absent.join()).toContain('gone')
+      const text = report(u)
+      expect(text).toContain('gone (../no-such-checkout-here): not here')
+      expect(text).toContain('Used by no real app')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
