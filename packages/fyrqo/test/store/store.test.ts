@@ -148,6 +148,58 @@ describe('persistence', () => {
     expect(localStorage.getItem(`fyrqo:${off}`)).toBeNull()
   })
 
+  test('consent off from the start: an edit keeps the saved copy, and granting merges the two', async () => {
+    const kept = new Map<string, unknown>([
+      ['prefs', { v: 1, d: { units: 'imperial', lang: 'fr' } }],
+    ])
+    const log: string[] = []
+    const allowed = signal(false)
+    const store = useStore(
+      defineStore(uid('prefs'), () => ({ units: signal('metric'), lang: signal('en') }), {
+        persist: {
+          key: 'prefs',
+          enabled: () => allowed.value,
+          sync: false,
+          storage: {
+            get: (k) => {
+              log.push('get')
+              return kept.get(k)
+            },
+            set: (k, v) => {
+              log.push('set')
+              kept.set(k, v)
+            },
+            remove: (k) => {
+              log.push('remove')
+              kept.delete(k)
+            },
+          },
+        },
+      }),
+    )
+    expect(store.$snapshot()).toEqual({ units: 'metric', lang: 'en' })
+    // Only the units change, in memory: the saved copy, French included, stays as it was.
+    store.units.value = 'km'
+    await tick()
+    expect(log).toEqual([])
+    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'imperial', lang: 'fr' } })
+    // Granted: the saved copy is read, the edit wins over its units, and the result is saved.
+    allowed.value = true
+    await tick()
+    expect(store.$snapshot()).toEqual({ units: 'km', lang: 'fr' })
+    expect(log).toEqual(['get', 'set'])
+    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'km', lang: 'fr' } })
+    // Switching it off removes the copy, once; edits made while off don't touch storage again.
+    allowed.value = false
+    await tick()
+    store.lang.value = 'de'
+    await tick()
+    expect(log).toEqual(['get', 'set', 'remove'])
+    allowed.value = true
+    await tick()
+    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'km', lang: 'de' } })
+  })
+
   test('localStorage: loads, writes, versions and picks', async () => {
     const id = uid('local')
     localStorage.setItem(`fyrqo:${id}`, JSON.stringify({ v: 1, d: { count: 4, label: 'saved' } }))

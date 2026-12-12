@@ -80,9 +80,9 @@ export const prefsStore = defineStore('prefs', setup, {
 })
 ```
 
-- While `enabled` is false, **nothing is read or written**: the store works in memory only.
-- When it turns true, data saved earlier (if any) is **restored first**, then changes are saved.
-- When it turns false again, the saved copy is **removed**.
+- While `enabled` is false, **nothing is read or written**: the store works in memory only. A store that starts with it false leaves a copy saved earlier alone, even when its fields change.
+- When it turns true, data saved earlier (if any) is **restored first**, then changes are saved. A field changed while it was false keeps its new value; the others take the saved one.
+- When it turns false again, the saved copy is **removed**: only that switch removes it, once.
 
 ## Loading state
 

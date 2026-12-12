@@ -22,7 +22,8 @@ export interface PersistOptions<T> {
   debounce?: number
   /**
    * Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every
-   * write: while it's `false` nothing is read or written, and saved data is removed.
+   * write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a
+   * store that starts off leaves it alone, and merges what changed meanwhile with it once allowed.
    * Default `true`.
    */
   enabled?: boolean | (() => boolean)
@@ -311,6 +312,7 @@ function setupPersistence(
   effect(() => {
     // Read inside the effect: granting or revoking consent saves or clears right away.
     const ok = on()
+    const revoked = wasOn && !ok
     let changed = ok !== wasOn
     wasOn = ok
     for (const [k, s] of persisted) {
@@ -322,8 +324,9 @@ function setupPersistence(
       }
     }
     // While a read is on its way nothing is written, which would replace the saved copy: `apply`
-    // saves or removes when it arrives.
-    if (!changed || loaded === 1) return
+    // saves or removes when it arrives. Only switching saving off removes the copy: while it is off
+    // from the start (or since then), changes stay in memory, and granting merges them with it.
+    if (!changed || loaded === 1 || (!ok && !revoked)) return
     // Consent just granted: restore what was saved before (if anything) instead of overwriting it.
     if (ok && !loaded) load()
     else schedule()
