@@ -123,14 +123,31 @@ Any `{ get, set, remove }` object works, sync or async:
 ```ts
 import type { StorageDriver } from 'fyrqo/store'
 
+async function kv(key: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(`/api/kv/${key}`, init)
+  // A failure rejects: the store reports it, and doesn't take it for "nothing saved".
+  if (!res.ok && res.status !== 404) throw new Error(`kv ${key}: HTTP ${res.status}`)
+  return res
+}
+
 const remote: StorageDriver = {
-  get: (key) => fetch(`/api/kv/${key}`).then((r) => (r.ok ? r.json() : undefined)),
-  set: (key, value) => void fetch(`/api/kv/${key}`, { method: 'PUT', body: JSON.stringify(value) }),
-  remove: (key) => void fetch(`/api/kv/${key}`, { method: 'DELETE' }),
+  get: async (key) => {
+    const res = await kv(key)
+    return res.status === 404 ? undefined : res.json()
+  },
+  set: async (key, value) => void (await kv(key, { method: 'PUT', body: JSON.stringify(value) })),
+  remove: async (key) => void (await kv(key, { method: 'DELETE' })),
 }
 
 defineStore('settings', setup, { persist: { storage: remote } })
 ```
+
+When a driver fails, by throwing or with a promise that rejects, the store keeps working in memory and reports the error to the page's `error` event (`reportError`, where an error tracker sees it), never as an unhandled rejection:
+
+- **A failed read** leaves the store at its defaults (and `$ready` resolves). Nothing is written over the copy it could not read: the next change reads again first, and once a read works, the changes made meanwhile are merged with the saved copy and saved.
+- **A failed write or removal** leaves the value on screen. The next change writes again, with every field, the one whose write failed included. Writes stay in order: a failed one doesn't hold back the next.
+
+Return the driver's promise (not `void fetch(...)`) so a failure is seen and writes keep their order.
 
 ## One-off values: `persisted`
 
@@ -294,7 +311,8 @@ function memoryStorage(): StorageDriver
 
 ### `StorageDriver`
 
-Storage drivers. Every method may be sync or async; failures (quota, private mode) are swallowed.
+Storage drivers. Every method may be sync or async. The built-in ones swallow their failures (quota, private
+mode); a store reports a custom driver's, thrown or rejected, to the page's `error` event.
 
 | Member | Type | What it is |
 | --- | --- | --- |

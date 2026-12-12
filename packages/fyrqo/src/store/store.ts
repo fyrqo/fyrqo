@@ -41,7 +41,7 @@ export interface StoreDefinition<T extends object> {
 
 export interface StoreMeta {
   readonly $id: string
-  /** Resolves once persisted data has been loaded (immediately when not persisted). */
+  /** Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). */
   readonly $ready: Promise<void>
   /** True after persisted data has been applied. */
   readonly $hydrated: ReadonlySignal<boolean>
@@ -210,10 +210,11 @@ function setupPersistence(
     ([k]) => (!opts.pick || opts.pick.includes(k as never)) && !opts.omit?.includes(k as never),
   )
   let channel: BroadcastChannel | null = null
-  // Writes and removals in order: a slow write can't bring the copy back after a removal.
+  // Writes and removals in order: a slow write can't bring the copy back after a removal. One that fails, at
+  // once or later, is reported (the page's `error` event) and the next goes on: a later write saves every field.
   let last: Promise<unknown> = Promise.resolve()
   const run = (op: () => unknown): void => {
-    last = last.then(op, op)
+    last = last.then(op).then(undefined, reportError)
   }
 
   // What each field held when the effect last looked: a field that differs was changed here.
@@ -292,18 +293,29 @@ function setupPersistence(
       if (data) merge(data, 1)
     } catch (e) {
       // A failing `migrate` (or odd saved data) drops the saved copy instead of breaking the page.
-      setTimeout(() => {
-        throw e
-      })
+      reportError(e)
     }
     loaded = 2
     // Fields edited while the read was on its way were kept: save them with what was read.
     if (edited) schedule()
   }
+  // A read that failed, at once or later: the saved copy may still be there, so nothing is written over it.
+  // The store goes on in memory, and the next change (or grant) reads again before anything is saved.
+  const unread = (e: unknown): void => {
+    loaded = 0
+    reportError(e)
+    if (!on()) flush()
+  }
   const load = (): Promise<void> | undefined => {
     loaded = 1
-    const raw = driver.get(key)
-    if (raw instanceof Promise) return raw.then(apply, () => apply(undefined))
+    let raw: unknown
+    try {
+      raw = driver.get(key)
+    } catch (e) {
+      unread(e)
+      return
+    }
+    if (raw instanceof Promise) return raw.then(apply, unread)
     apply(raw)
   }
 

@@ -3,7 +3,7 @@ import '../dom/setup.ts'
 
 import { describe, expect, test } from 'bun:test'
 import { computed, createRoot, runInScope, signal } from '#core'
-import type { StoreOptions } from '../../src/store/index.ts'
+import type { StorageDriver, StoreOptions } from '../../src/store/index.ts'
 import {
   defineStore,
   indexedDBStorage,
@@ -82,15 +82,8 @@ describe('persistence', () => {
     const id = uid('badmigrate')
     localStorage.setItem(`fyrqo:${id}`, JSON.stringify({ v: 1, d: { count: 'weird' } }))
     const errors: unknown[] = []
-    const original = globalThis.setTimeout
-    globalThis.setTimeout = ((fn: () => void) => {
-      try {
-        fn()
-      } catch (e) {
-        errors.push(e)
-      }
-      return 0
-    }) as typeof setTimeout
+    const original = globalThis.reportError
+    globalThis.reportError = (e) => void errors.push(e)
     const store = useStore(
       counter(id, {
         persist: {
@@ -101,7 +94,7 @@ describe('persistence', () => {
         },
       }),
     )
-    globalThis.setTimeout = original
+    globalThis.reportError = original
     expect(store.count.value).toBe(0)
     expect(errors.map(String)).toEqual(['Error: unexpected shape'])
     // Saved data that can't be read at all (or a prototype trick) is ignored too.
@@ -562,6 +555,85 @@ describe('persistence: edits that cross', () => {
     for (const tab of tabs) expect(tab.$snapshot()).toEqual({ a: 1, b: 2, c: 3 })
     expect(saved(key)).toEqual({ a: 1, b: 2, c: 3 })
   })
+})
+
+describe('persistence: a driver that fails', () => {
+  /** Runs `fn` with the page's error reporting caught: what the store reports, it reports there. */
+  const reported = async (fn: (errors: unknown[]) => Promise<void>): Promise<void> => {
+    const errors: unknown[] = []
+    const original = globalThis.reportError
+    globalThis.reportError = (e) => void errors.push(e)
+    try {
+      await fn(errors)
+    } finally {
+      globalThis.reportError = original
+    }
+  }
+  const prefs = (driver: StorageDriver) =>
+    defineStore(uid('prefs'), () => ({ units: signal('metric'), lang: signal('en') }), {
+      persist: { storage: driver, sync: false },
+    })
+  const saved = { v: 1, d: { units: 'imperial', lang: 'fr' } }
+
+  for (const how of ['throws', 'rejects'] as const)
+    test(`a read that ${how}: the store starts, nothing is written over the copy, and the next change reads again`, async () => {
+      await reported(async (errors) => {
+        let up = false
+        const writes: unknown[] = []
+        const store = useStore(
+          prefs({
+            get: () => {
+              if (up) return saved
+              if (how === 'throws') throw new Error('offline')
+              return Promise.reject(new Error('offline'))
+            },
+            set: (_k, v) => void writes.push(v),
+            remove: () => {},
+          }),
+        )
+        await store.$ready
+        expect(store.$snapshot()).toEqual({ units: 'metric', lang: 'en' })
+        expect(errors.map(String)).toEqual(['Error: offline'])
+        // An edit while the copy could not be read: in memory, and the read is tried again before any write.
+        store.units.value = 'km'
+        await tick()
+        expect(writes).toEqual([])
+        expect(errors.length).toBe(2)
+        up = true
+        store.units.value = 'miles'
+        await tick()
+        expect(store.$snapshot()).toEqual({ units: 'miles', lang: 'fr' })
+        expect(writes).toEqual([{ v: 1, d: { units: 'miles', lang: 'fr' } }])
+      })
+    })
+
+  for (const how of ['throws', 'rejects'] as const)
+    test(`a write that ${how} is reported, not left unhandled, and the next change writes again`, async () => {
+      await reported(async (errors) => {
+        let up = false
+        const writes: unknown[] = []
+        const store = useStore(
+          prefs({
+            get: () => undefined,
+            set: (_k, v) => {
+              if (up) return void writes.push(v)
+              if (how === 'throws') throw new Error('quota')
+              return Promise.reject(new Error('quota'))
+            },
+            remove: () => {},
+          }),
+        )
+        store.units.value = 'km'
+        await tick()
+        expect(errors.map(String)).toEqual(['Error: quota'])
+        expect(store.units.value).toBe('km')
+        up = true
+        store.lang.value = 'fr'
+        await tick()
+        // Every field: the one whose write failed too.
+        expect(writes).toEqual([{ v: 1, d: { units: 'km', lang: 'fr' } }])
+      })
+    })
 })
 
 describe('helpers', () => {

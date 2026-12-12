@@ -802,7 +802,7 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `omit?` | `(keyof T & string)[]` | Never persist these signal fields. |
 | `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Default `true`. |
 | `debounce?` | `number` | Delay writes by this many ms to coalesce bursts. Default 0 (next tick). |
-| `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written, and saved data is removed. Default `true`. |
+| `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a store that starts off leaves it alone, and merges what changed meanwhile with it once allowed. Default `true`. |
 
 #### `PreferenceDeclaration`
 
@@ -846,7 +846,8 @@ Options of `resource`.
 
 #### `StorageDriver`
 
-Storage drivers. Every method may be sync or async; failures (quota, private mode) are swallowed.
+Storage drivers. Every method may be sync or async. The built-in ones swallow their failures (quota, private
+mode); a store reports a custom driver's, thrown or rejected, to the page's `error` event.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -867,7 +868,7 @@ Storage drivers. Every method may be sync or async; failures (quota, private mod
 | Member | Type | What it is |
 | --- | --- | --- |
 | `$id` | `string` |  |
-| `$ready` | `Promise<void>` | Resolves once persisted data has been loaded (immediately when not persisted). |
+| `$ready` | `Promise<void>` | Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). |
 | `$hydrated` | `ReadonlySignal<boolean>` | True after persisted data has been applied. |
 | `$snapshot` | `(): Data` | Plain values of every writable signal field. |
 | `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |
