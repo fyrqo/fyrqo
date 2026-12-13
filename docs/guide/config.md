@@ -407,6 +407,12 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `STRICT_CSP_DIRECTIVES` | `["base-uri 'none'","require-trusted-types-for 'script'","…` | `security.csp` directives change them under `preset: 'strict'` |
 | `STORE_VERSION` | `1` | `persist.version` in `defineStore` |
 | `STORE_DEBOUNCE` | `0` | `persist.debounce` in `defineStore` |
+| `RESOURCE_STALE_TIME` | `0` | `staleTime` in `resource` |
+| `RESOURCE_GC_TIME` | `300000` | `gcTime` in `resource` |
+| `RESOURCE_MAX_ENTRIES` | `100` | `maxEntries` in `resource` |
+| `RESOURCE_RETRY` | `0` | `retry` (or `retry.count`) in `resource` |
+| `RESOURCE_RETRY_DELAY` | `250` | `retry.delay` in `resource` |
+| `RESOURCE_RETRY_MAX_DELAY` | `30000` | `retry.delay` in `resource` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `assetsPrefix` (encoded images are in its `img/` folder) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 

@@ -21,7 +21,11 @@ export const AREAS = {
     raster: 'raster.ts',
     text: 'text.ts',
   },
-  core: { 'jsx-runtime': 'jsx-runtime.ts', 'jsx-dev-runtime': 'jsx-runtime.ts' },
+  core: {
+    'jsx-runtime': 'jsx-runtime.ts',
+    'jsx-dev-runtime': 'jsx-runtime.ts',
+    reactive: 'reactive.ts',
+  },
   data: {},
   dom: {
     loader: 'loader.ts',

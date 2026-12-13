@@ -64,6 +64,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   STRICT_CSP_DIRECTIVES: option("`security.csp` directives change them under `preset: 'strict'`"),
   STORE_VERSION: option('`persist.version` in `defineStore`'),
   STORE_DEBOUNCE: option('`persist.debounce` in `defineStore`'),
+  RESOURCE_STALE_TIME: option('`staleTime` in `resource`'),
+  RESOURCE_GC_TIME: option('`gcTime` in `resource`'),
+  RESOURCE_MAX_ENTRIES: option('`maxEntries` in `resource`'),
+  RESOURCE_RETRY: option('`retry` (or `retry.count`) in `resource`'),
+  RESOURCE_RETRY_DELAY: option('`retry.delay` in `resource`'),
+  RESOURCE_RETRY_MAX_DELAY: option('`retry.delay` in `resource`'),
   IMAGE_PREFIX: option('`assetsPrefix` (encoded images are in its `img/` folder)'),
   I18N_CHUNK_PREFIX: option('`assetsPrefix` (catalog chunks are in its `i18n/` folder)'),
 

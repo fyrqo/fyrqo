@@ -782,11 +782,13 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | `deep` | Plain objects, arrays, dates, maps and sets compared all the way down. |
 | `defineStore` | Defines a global store. |
 | `indexedDBStorage` | IndexedDB key-value storage (database `fyrqo`, object store `kv`). |
+| `invalidate` | Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use. |
 | `memoryStorage` | In-memory storage (also the fallback when browser storage is unavailable). |
+| `mutation` | A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own change, even with others on the page), and the resources it makes stale. |
 | `persisted` | A single persisted value shared across the page (and tabs, with `sync`). |
 | `preference` | A reader preference (text size, density, motion…). |
 | `reconcile` | `next`, sharing what is equal to `old`. |
-| `resource` | Async data with loading/error state. |
+| `resource` | Async data with its state. |
 | `searchParam` | A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`. |
 | `shallow` | Own keys, or array items, compared with `Object.is`. |
 | `useStore` | Returns the store instance. |
@@ -824,12 +826,37 @@ IndexedDB key-value storage (database `fyrqo`, object store `kv`). Values are st
 function indexedDBStorage(dbName?: string): StorageDriver
 ```
 
+#### `invalidate`
+
+Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use.
+
+```ts
+await invalidate(['product'])
+```
+
+```ts
+function invalidate(filter: KeyFilter): Promise<void>
+```
+
 #### `memoryStorage`
 
 In-memory storage (also the fallback when browser storage is unavailable).
 
 ```ts
 function memoryStorage(): StorageDriver
+```
+
+#### `mutation`
+
+A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
+change, even with others on the page), and the resources it makes stale.
+
+```ts
+const save = mutation((todo: Todo) => api.save(todo), { optimistic: (t) => todos.update(...), invalidate: [['todos']] })
+```
+
+```ts
+function mutation<I, R>(write: (input: I) => Promise<R>, options?: MutationOptions<I, R>): Mutation<I, R>
 ```
 
 #### `persisted`
@@ -871,11 +898,15 @@ function reconcile<T>(old: unknown, next: T, options?: ReconcileOptions): T
 
 #### `resource`
 
-Async data with loading/error state. In the browser it starts fetching immediately; during server
-rendering it stays at `initial` (load server data with a route `loader` instead).
+Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
+value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
 
 ```ts
-function resource<T>(fetcher: () => Promise<T>, options?: ResourceOptions<T>): Resource<T>
+const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
+```
+
+```ts
+function resource<T>(fetcher: (ctx: FetchContext) => Promise<T>, options?: ResourceOptions<T>): Resource<T>
 ```
 
 #### `searchParam`
@@ -921,18 +952,62 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 
 | Type | What it is |
 | --- | --- |
+| `FetchContext` | What a fetcher gets. |
+| `KeyFilter` | The entries `invalidate` marks stale. |
+| `Mutation` | What `mutation` returns. |
+| `MutationOptions` | Options of `mutation`. |
 | `PersistOptions` |  |
 | `PreferenceDeclaration` | A preference as the build and both runtimes see it. |
 | `PreferenceOptions` |  |
 | `ReconcileOptions` | `reconcile(old, next)` (RFC 0016). |
+| `RefetchOn` | When a resource fetches again on its own, if its data is stale. |
 | `Resource` | What `resource` returns. |
+| `ResourceKey` | A cache key. |
 | `ResourceOptions` | Options of `resource`. |
+| `ResourceStatus` | Where a resource is. |
+| `RetryOptions` | Retries of a failed fetch. |
 | `StorageDriver` | Storage drivers. |
 | `StorageKind` |  |
 | `Store` |  |
 | `StoreDefinition` |  |
 | `StoreMeta` |  |
 | `StoreOptions` |  |
+
+#### `FetchContext`
+
+What a fetcher gets: a signal that aborts when its answer is no longer wanted.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `signal` | `AbortSignal` |  |
+
+#### `KeyFilter`
+
+The entries `invalidate` marks stale: a key (or the start of one), or a test of each key.
+
+```ts
+type KeyFilter = ResourceKey | ((key: readonly unknown[]) => boolean)
+```
+
+#### `Mutation`
+
+What `mutation` returns.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `run` | `(input: I): Promise<R \| undefined>` | Runs the write: its result, or `undefined` when it failed (the error is in `error`). |
+| `pending` | `ReadonlySignal<boolean>` | Whether a write is running. |
+| `error` | `ReadonlySignal<unknown>` | What the last write threw; `undefined` while one runs and after one that worked. |
+| `data` | `ReadonlySignal<R \| undefined>` | The last write's result. |
+
+#### `MutationOptions`
+
+Options of `mutation`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
+| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
 
 #### `PersistOptions`
 
@@ -978,6 +1053,16 @@ server's snapshot, the saved copy and other tabs' changes, and resources to thei
 | --- | --- | --- |
 | `key?` | `string` | The field that identifies an array item, so a reordered list keeps its objects. Default `'id'`, used only when the items have one; items without it are matched by position. |
 
+#### `RefetchOn`
+
+When a resource fetches again on its own, if its data is stale.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `focus?` | `boolean` | When the page is shown again (another tab or window was in front). |
+| `reconnect?` | `boolean` | When the browser is back online. |
+| `interval?` | `number` | Every this many ms while the page is shown; `0` never. |
+
 #### `Resource`
 
 What `resource` returns.
@@ -987,7 +1072,17 @@ What `resource` returns.
 | `data` | `ReadonlySignal<T \| undefined>` | The last value fetched: `initial` (or `undefined`) until the first one arrives. |
 | `error` | `ReadonlySignal<unknown>` | What the last fetch threw; `undefined` while one runs and after one that worked. |
 | `loading` | `ReadonlySignal<boolean>` | Whether a fetch is running. |
-| `refetch` | `(): Promise<void>` | Fetches again; resolves when done. |
+| `status` | `ReadonlySignal<ResourceStatus>` | Where the resource is (`idle`, `loading`, `refreshing`, `success`, `error`). |
+| `updatedAt` | `ReadonlySignal<number>` | When `data` last arrived (`Date.now()`), `0` before it has. |
+| `refetch` | `(): Promise<void>` | Fetches again, even when fresh; resolves when done. |
+
+#### `ResourceKey`
+
+A cache key: a string, or an array whose first items can be matched as a prefix (`['product']`).
+
+```ts
+type ResourceKey = string | readonly unknown[]
+```
 
 #### `ResourceOptions`
 
@@ -996,9 +1091,33 @@ Options of `resource`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
-| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
-| `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
-| `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. Default `true`. |
+| `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
+| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry. |
+| `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
+| `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
+| `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
+| `gcTime?` | `number` | How long a shared entry nothing uses is kept (ms). Default 5 minutes. |
+| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. |
+| `keepPrevious?` | `boolean` | Keep showing the last data while the next source's first fetch runs. Default `false`. |
+| `retry?` | `number \| RetryOptions` | Try a failed fetch again: a count, or a count and the wait before each. Default `0`. |
+| `refetchOn?` | `RefetchOn` | Fetch again when the page is shown, when back online, or on an interval. Default: none. |
+
+#### `ResourceStatus`
+
+Where a resource is: nothing to fetch, a first fetch, a fetch over data it has, done, or failed.
+
+```ts
+type ResourceStatus = 'idle' | 'loading' | 'refreshing' | 'success' | 'error'
+```
+
+#### `RetryOptions`
+
+Retries of a failed fetch.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `count?` | `number` | How many times to try again. |
+| `delay?` | `(attempt: number) => number` | The wait before retry `attempt` (from 0), in ms. Default: 250 ms, doubled each time, at most 30 s. |
 
 #### `StorageDriver`
 

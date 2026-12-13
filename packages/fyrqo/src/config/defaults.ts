@@ -344,6 +344,17 @@ export const CORS_MAX_AGE = 600
 // Stores
 export const STORE_VERSION = 1
 export const STORE_DEBOUNCE = 0
+/** How long a `resource` result counts as fresh: no refetch on use, focus or reconnect until then (ms). */
+export const RESOURCE_STALE_TIME = 0
+/** How long a shared `resource` entry nothing uses is kept before it is freed (ms). */
+export const RESOURCE_GC_TIME = 300_000
+/** The most shared `resource` entries a page keeps that nothing uses; past it the least recently used goes. */
+export const RESOURCE_MAX_ENTRIES = 100
+/** How many times a failed `resource` fetch is tried again. */
+export const RESOURCE_RETRY = 0
+/** The wait before the first retry (ms); it doubles for each one after, up to `RESOURCE_RETRY_MAX_DELAY`. */
+export const RESOURCE_RETRY_DELAY = 250
+export const RESOURCE_RETRY_MAX_DELAY = 30_000
 
 // Data (`ctx.kv`, `ctx.db`, `ctx.files`)
 /** The `fs` file store's folder, relative to the project root. */

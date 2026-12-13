@@ -58,7 +58,11 @@ export const BUDGETS = {
   // 2.8 KB until `shallow` and `deep` comparisons for `equals` (RFC 0016), which only apps that import them load:
   // +271 B, 2,866 → 3,137 B.
   // 3.07 KB until `reconcile` (RFC 0016), applied to stores and resource results: +378 B, 3,137 → 3,515 B.
-  'store-full': 3.44 * 1024,
+  // 3.44 KB until `resource` took a source, aborts, a shared cache bounded by `gcTime` and `maxEntries`,
+  // `staleTime`, `keepPrevious`, retries, refetching on focus, reconnect and an interval, `status` and
+  // `updatedAt`, with `invalidate` and `mutation` (optimistic updates, each undone on its own; RFC 0016). Only
+  // apps that import them load them: +1,761 B, 3,515 → 5,276 B.
+  'store-full': 5.16 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

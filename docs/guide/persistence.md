@@ -219,20 +219,114 @@ const releases = resource(() => fetch('/api/releases').then((r) => r.json()), {
   cacheKey: 'releases', // show the last result instantly, then revalidate
 })
 
-releases.loading.value // boolean
-releases.data.value    // T | undefined
-releases.error.value   // unknown
+releases.data.value      // T | undefined
+releases.status.value    // 'idle' | 'loading' | 'refreshing' | 'success' | 'error'
+releases.loading.value   // true while a fetch runs (loading or refreshing)
+releases.error.value     // what the last fetch threw
+releases.updatedAt.value // when data last arrived (Date.now()), 0 before
 await releases.refetch()
 ```
 
-Resources with the same `cacheKey` on a page are one data set: two islands that each call `resource(..., { cacheKey: 'releases' })` share `data`, `loading` and `error`, and the fetch started last, by either of them, is the one whose answer (or error) is shown. An older fetch that answers later is dropped, so a slow first request can't replace the newer result, on screen or in the cache. Without a `cacheKey`, each resource is on its own.
+In the browser a resource fetches at once. During server rendering it shows `initial` and fetches nothing: load
+server data with a route [`loader`](/docs/data-loading), and pass it as `initial`.
+
+### From a source
+
+Give a source first, and the fetcher gets its value and an `AbortSignal`:
+
+```ts
+const product = resource(
+  () => (id.value ? id.value : null), // tracked; null, false or undefined: nothing to fetch ('idle')
+  (id, { signal }) => fetch(`/api/products/${id}`, { signal }).then((r) => r.json()),
+  { keepPrevious: true }, // keep showing the last product while the next one loads
+)
+```
+
+When the source's value changes, the old request is aborted and its answer dropped, and the new one is fetched.
+A resource whose island goes away mid-fetch aborts it too, and writes nothing after.
+
+### One request for every reader: `key`
+
+Resources with the same `key` share one entry: its data, its state and the request in flight. Two islands that
+show the same product make one request:
+
+```ts
+resource(() => id.value, getProduct, {
+  key: (id) => ['product', id],
+  staleTime: 30_000, // fresh for 30 s: no request on use, focus or reconnect until then
+})
+```
+
+Keys are arrays (or a string). Objects in them match whatever the order of their fields. A stale entry is shown
+while it is fetched again (`refreshing`); a fresh one is not fetched. `initial` with a `staleTime` counts as fresh,
+so a page that has the data from its loader makes no request on start.
+
+The cache is bounded: an entry nothing uses is freed after `gcTime` (default 5 minutes), and past `maxEntries`
+unused entries (default 100) the least recently used goes first.
+
+Results under one key must be of one type: they are one data set.
+
+### Retries and refetching
+
+```ts
+resource(() => id.value, getProduct, {
+  retry: { count: 3, delay: (attempt) => 2 ** attempt * 250 }, // or retry: 3
+  refetchOn: { focus: true, reconnect: true, interval: 60_000 },
+})
+```
+
+Retries wait 250 ms, doubled each time up to 30 s, unless you give `delay`; an abort stops them. `refetchOn`
+fetches stale data again when the page is shown again, when the browser is back online, or on an interval while the
+page is shown. A refetch while a request runs joins it.
+
+### Making data stale: `invalidate`
+
+```ts
+import { invalidate } from 'fyrqo/store'
+
+await invalidate(['product'])                  // every key that starts with 'product'
+await invalidate((key) => key[1] === 42)       // every key that passes
+```
+
+Entries in use are fetched again (the promise resolves when they're done); the rest are marked stale and fetched
+by their next reader.
+
+### `cacheKey`: the last result across visits
+
+`cacheKey` keeps the last result in session storage (`storage` changes where), so a revisit renders it at once
+while it is fetched again. Without a `key`, resources with the same `cacheKey` on a page are one data set: two
+islands that each call `resource(..., { cacheKey: 'releases' })` share `data`, `loading` and `error`, and the fetch
+started last, by either of them, is the one whose answer (or error) is shown. An older fetch that answers later is
+dropped, so a slow first request can't replace the newer result, on screen or in the cache. Without either, each
+resource is on its own.
+
+## Writes: `mutation`
+
+```ts
+import { mutation } from 'fyrqo/store'
+
+const save = mutation((todo: Todo) => api.save(todo), {
+  optimistic: (todo) => todos.update((list) => list.map((t) => (t.id === todo.id ? todo : t))),
+  invalidate: [['todos']], // or (result, todo) => [['todos'], ['todo', todo.id]]
+})
+
+await save.run(todo) // the result, or undefined when it failed
+save.pending.value   // true while a write runs
+save.error.value     // what the last write threw
+save.data.value      // the last write's result
+```
+
+`optimistic` changes the page at once. When the write fails, its change is undone, and only its change: another
+write's optimistic change made since stays (it is applied again over the undone state), and data the server sent in
+the meantime is not replaced. When the write works, the resources under `invalidate` are fetched again. On the
+server a mutation only runs its write.
 
 ## API
 
 The storage drivers and the helpers of this page, from `fyrqo/store`. Every export of it is in the
 [API reference](/docs/api).
 
-<!-- api:start fyrqo/store: persisted, searchParam, resource, ResourceOptions, Resource, webStorage, indexedDBStorage, memoryStorage, StorageDriver (generated by scripts/gen-api-docs.ts) -->
+<!-- api:start fyrqo/store: persisted, searchParam, resource, ResourceOptions, Resource, invalidate, mutation, MutationOptions, Mutation, webStorage, indexedDBStorage, memoryStorage, StorageDriver (generated by scripts/gen-api-docs.ts) -->
 
 ### `persisted`
 
@@ -257,11 +351,15 @@ function searchParam(name: string, initial?: string): Signal<string>
 
 ### `resource`
 
-Async data with loading/error state. In the browser it starts fetching immediately; during server
-rendering it stays at `initial` (load server data with a route `loader` instead).
+Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
+value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
 
 ```ts
-function resource<T>(fetcher: () => Promise<T>, options?: ResourceOptions<T>): Resource<T>
+const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
+```
+
+```ts
+function resource<T>(fetcher: (ctx: FetchContext) => Promise<T>, options?: ResourceOptions<T>): Resource<T>
 ```
 
 ### `ResourceOptions`
@@ -271,9 +369,16 @@ Options of `resource`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
-| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
-| `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
-| `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. Default `true`. |
+| `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
+| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry. |
+| `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
+| `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
+| `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
+| `gcTime?` | `number` | How long a shared entry nothing uses is kept (ms). Default 5 minutes. |
+| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. |
+| `keepPrevious?` | `boolean` | Keep showing the last data while the next source's first fetch runs. Default `false`. |
+| `retry?` | `number \| RetryOptions` | Try a failed fetch again: a count, or a count and the wait before each. Default `0`. |
+| `refetchOn?` | `RefetchOn` | Fetch again when the page is shown, when back online, or on an interval. Default: none. |
 
 ### `Resource`
 
@@ -284,7 +389,54 @@ What `resource` returns.
 | `data` | `ReadonlySignal<T \| undefined>` | The last value fetched: `initial` (or `undefined`) until the first one arrives. |
 | `error` | `ReadonlySignal<unknown>` | What the last fetch threw; `undefined` while one runs and after one that worked. |
 | `loading` | `ReadonlySignal<boolean>` | Whether a fetch is running. |
-| `refetch` | `(): Promise<void>` | Fetches again; resolves when done. |
+| `status` | `ReadonlySignal<ResourceStatus>` | Where the resource is (`idle`, `loading`, `refreshing`, `success`, `error`). |
+| `updatedAt` | `ReadonlySignal<number>` | When `data` last arrived (`Date.now()`), `0` before it has. |
+| `refetch` | `(): Promise<void>` | Fetches again, even when fresh; resolves when done. |
+
+### `invalidate`
+
+Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use.
+
+```ts
+await invalidate(['product'])
+```
+
+```ts
+function invalidate(filter: KeyFilter): Promise<void>
+```
+
+### `mutation`
+
+A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
+change, even with others on the page), and the resources it makes stale.
+
+```ts
+const save = mutation((todo: Todo) => api.save(todo), { optimistic: (t) => todos.update(...), invalidate: [['todos']] })
+```
+
+```ts
+function mutation<I, R>(write: (input: I) => Promise<R>, options?: MutationOptions<I, R>): Mutation<I, R>
+```
+
+### `MutationOptions`
+
+Options of `mutation`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
+| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
+
+### `Mutation`
+
+What `mutation` returns.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `run` | `(input: I): Promise<R \| undefined>` | Runs the write: its result, or `undefined` when it failed (the error is in `error`). |
+| `pending` | `ReadonlySignal<boolean>` | Whether a write is running. |
+| `error` | `ReadonlySignal<unknown>` | What the last write threw; `undefined` while one runs and after one that worked. |
+| `data` | `ReadonlySignal<R \| undefined>` | The last write's result. |
 
 ### `webStorage`
 

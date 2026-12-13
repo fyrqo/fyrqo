@@ -1,6 +1,4 @@
-import { currentScope, effect, onCleanup, type ReadonlySignal, type Signal, signal } from '#core'
-import type { StorageDriver, StorageKind } from './drivers.ts'
-import { type ReconcileOptions, reconciler } from './reconcile.ts'
+import { currentScope, effect, onCleanup, type Signal, signal } from '#core'
 import { defineStore, type PersistOptions, type StoreDefinition, useStore } from './store.ts'
 
 const persistedDefs = new Map<string, StoreDefinition<{ value: Signal<unknown> }>>()
@@ -24,7 +22,8 @@ export function persisted<T>(
   return useStore(def).value as Signal<T>
 }
 
-const isBrowser = (): boolean => typeof location !== 'undefined' && !currentScope()
+/** In a browser, outside a server request's scope. */
+export const isBrowser = (): boolean => typeof location !== 'undefined' && !currentScope()
 
 /**
  * A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`.
@@ -53,87 +52,4 @@ export function searchParam(name: string, initial = ''): Signal<string> {
     document.removeEventListener('fyrqo:navigate-end', sync)
   })
   return s
-}
-
-/** What `resource` returns. */
-export interface Resource<T> {
-  /** The last value fetched: `initial` (or `undefined`) until the first one arrives. */
-  readonly data: ReadonlySignal<T | undefined>
-  /** What the last fetch threw; `undefined` while one runs and after one that worked. */
-  readonly error: ReadonlySignal<unknown>
-  /** Whether a fetch is running. */
-  readonly loading: ReadonlySignal<boolean>
-  /** Fetches again; resolves when done. */
-  refetch(): Promise<void>
-}
-
-/** Who fetches for the data under one `cacheKey`: the latest fetch started by any of its resources. */
-interface Owner {
-  run: number
-  error: Signal<unknown>
-  loading: Signal<boolean>
-}
-const owners = new Map<string, Owner>()
-
-/** Options of `resource`. */
-export interface ResourceOptions<T> {
-  /** The value of `data` before the first fetch ends, and during server rendering. */
-  initial?: T
-  /**
-   * Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one
-   * key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them
-   * started is the one that sets them, so an older answer arriving later can't replace a newer one.
-   */
-  cacheKey?: string
-  /** Where the cached result is kept. Used with `cacheKey`. Default `'session'`. */
-  storage?: StorageKind | StorageDriver
-  /**
-   * A result keeps the objects of the last one that didn't change, so an equal answer updates nothing (RFC 0016).
-   * `key` names the field that identifies array items (default `'id'`); `false` sets results as they come.
-   * Default `true`.
-   */
-  reconcile?: boolean | ReconcileOptions
-}
-
-/**
- * Async data with loading/error state. In the browser it starts fetching immediately; during server
- * rendering it stays at `initial` (load server data with a route `loader` instead).
- */
-export function resource<T>(
-  fetcher: () => Promise<T>,
-  options: ResourceOptions<T> = {},
-): Resource<T> {
-  const cache = options.cacheKey
-    ? persisted<T | undefined>(`resource:${options.cacheKey}`, options.initial, {
-        storage: options.storage ?? 'session',
-        sync: false,
-      })
-    : null
-  const data = cache ?? signal<T | undefined>(options.initial)
-  // The cached value is the page's (`persisted` shares it by key), so who may set it is too. On the server the
-  // cache is per request, and so is this.
-  const key = options.cacheKey && isBrowser() ? options.cacheKey : ''
-  const own: Owner = owners.get(key) ?? {
-    run: 0,
-    error: signal<unknown>(undefined),
-    loading: signal(false),
-  }
-  if (key) owners.set(key, own)
-  const { error, loading } = own
-  const merge = reconciler(options.reconcile)
-  const refetch = async (): Promise<void> => {
-    const id = ++own.run
-    loading.value = true
-    error.value = undefined
-    try {
-      const value = await fetcher()
-      if (id === own.run) data.value = merge(data.peek(), value)
-    } catch (e) {
-      if (id === own.run) error.value = e
-    } finally {
-      if (id === own.run) loading.value = false
-    }
-  }
-  if (isBrowser()) void refetch()
-  return { data, error, loading, refetch }
 }

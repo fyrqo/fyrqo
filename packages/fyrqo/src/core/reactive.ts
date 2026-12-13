@@ -79,6 +79,24 @@ const never = (): boolean => false
 const same = <T>(equals: Equals<T> | undefined): ((a: T, b: T) => boolean) =>
   equals === false ? never : (equals ?? Object.is)
 
+/** Told of each signal write while `recordWrites` runs, with the value the signal had before. */
+type Recorder = <T>(signal: Signal<T>, prev: T) => void
+let recorder: Recorder | undefined
+
+/**
+ * Runs `fn` and tells `record` of every signal it writes, so the writes can be undone (a mutation's optimistic
+ * update, RFC 0016). Internal: `#core/reactive`, not the public API.
+ */
+export function recordWrites(fn: () => void, record: Recorder): void {
+  const outer = recorder
+  recorder = record
+  try {
+    fn()
+  } finally {
+    recorder = outer
+  }
+}
+
 /** A writable reactive value. */
 export class Signal<T> implements Source {
   observers: Set<Computation<unknown>> = new Set()
@@ -97,6 +115,7 @@ export class Signal<T> implements Source {
 
   set value(next: T) {
     if (this.eq(next, this._value)) return
+    recorder?.(this, this._value)
     this._value = next
     batch(() => {
       for (const o of this.observers) o.mark(DIRTY)
