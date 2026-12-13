@@ -48,6 +48,14 @@
       "types": "./dist/cli/server-only.d.ts",
       "default": "./src/cli/server-only.ts"
     },
+    "./test": {
+      "types": "./dist/cli/test.d.ts",
+      "default": "./src/cli/test.ts"
+    },
+    "./test/dom": {
+      "types": "./dist/cli/test-dom.d.ts",
+      "default": "./src/cli/test-dom.ts"
+    },
     "./config": {
       "types": "./dist/cli/config.d.ts",
       "default": "./src/cli/config.ts"

@@ -1,0 +1,45 @@
+import type { StorageDriver } from '#store'
+import { memoryStorage, type Store, type StoreDefinition, useStore } from '#store'
+
+export interface TestStoreOptions {
+  /** Field values to start from (after `setup`, as if the visitor had set them). */
+  initial?: Record<string, unknown>
+  /** A server snapshot, as a page would carry it (`{ [storeId]: { field: value } }` is built from this). */
+  server?: Record<string, unknown>
+  /** For a persisted store: where it reads and writes. Default: fresh memory storage. */
+  storage?: StorageDriver
+}
+
+const STORES = Symbol.for('fyrqo.stores')
+
+/**
+ * A fresh instance of a store, as the browser creates it: nothing is shared with other tests or other calls.
+ * `const cart = testStore(cartStore, { initial: { items: [] } })`.
+ */
+export function testStore<T extends object>(
+  def: StoreDefinition<T>,
+  options: TestStoreOptions = {},
+): Store<T> {
+  // A registry of its own: the instance is new, and server state is only what the test gave.
+  Reflect.set(globalThis, STORES, {
+    stores: new Map(),
+    serverState: options.server ? { [def.id]: options.server } : {},
+  })
+  const persist = def.options.persist
+  const isolated: StoreDefinition<T> = persist
+    ? {
+        ...def,
+        options: {
+          ...def.options,
+          persist: {
+            ...(persist === true ? {} : persist),
+            storage: options.storage ?? memoryStorage(),
+          },
+        },
+      }
+    : def
+  const store = useStore(isolated)
+  if (options.initial) store.$patch(options.initial)
+  // The next `useStore` (the code under test) gets this instance.
+  return store
+}
