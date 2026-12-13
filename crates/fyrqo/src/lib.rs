@@ -37,6 +37,7 @@ pub mod router;
 pub mod schema;
 pub mod session;
 pub mod spec;
+pub mod trace;
 pub mod types;
 pub mod url;
 

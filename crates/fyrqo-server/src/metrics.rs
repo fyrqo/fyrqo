@@ -18,6 +18,19 @@ struct State {
 
 const ISR_STATES: [&str; 3] = ["HIT", "STALE", "MISS"];
 
+/// What the server has counted so far, for the OTLP exporter.
+pub struct Snapshot {
+    pub buckets: Vec<f64>,
+    /// Requests at or under each bucket (cumulative, as Prometheus counts them).
+    pub cumulative: Vec<u64>,
+    pub sum: f64,
+    pub total: u64,
+    /// `(method, status, count)`.
+    pub requests: Vec<(String, u16, u64)>,
+    /// `(state, count)`.
+    pub isr: Vec<(&'static str, u64)>,
+}
+
 /// What the server counts, and the text a scraper reads.
 pub struct Metrics {
     buckets: Vec<f64>,
@@ -56,6 +69,26 @@ impl Metrics {
         }
         s.sum += seconds;
         s.total += 1;
+    }
+
+    /// The counts as they are now.
+    pub fn snapshot(&self) -> Snapshot {
+        let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Snapshot {
+            buckets: self.buckets.clone(),
+            cumulative: s.hist.clone(),
+            sum: s.sum,
+            total: s.total,
+            requests: s
+                .counts
+                .iter()
+                .map(|(k, n)| {
+                    let (m, st) = k.split_once(' ').unwrap_or((k, "0"));
+                    (m.to_string(), st.parse().unwrap_or(0), *n)
+                })
+                .collect(),
+            isr: ISR_STATES.iter().zip(s.isr).map(|(st, n)| (*st, n)).collect(),
+        }
     }
 
     /// The Prometheus text exposition (version 0.0.4), with `inflight` requests being answered now.

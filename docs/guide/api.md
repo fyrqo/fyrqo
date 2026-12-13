@@ -398,6 +398,7 @@ What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
 | `ip` | `string \| null` | The client's address, when known. |
 | `user` | `string \| number \| null` | Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. |
 | `details` | `Record<string, unknown>` |  |
+| `traceId?` | `string` | With `server.telemetry` on: the request's trace, to find the event from a trace and back. |
 
 #### `AwaitProps`
 
@@ -3632,6 +3633,7 @@ What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
 | `ip` | `string \| null` | The client's address, when known. |
 | `user` | `string \| number \| null` | Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. |
 | `details` | `Record<string, unknown>` |  |
+| `traceId?` | `string` | With `server.telemetry` on: the request's trace, to find the event from a trace and back. |
 
 #### `Boundary`
 

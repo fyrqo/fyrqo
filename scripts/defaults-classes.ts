@@ -27,6 +27,10 @@ const CHANNEL_PROTOCOL =
   "Part of the protocol between Fyrqo's realtime client and server, which ship together."
 
 export const CLASSES: Record<string, DefaultClass> = {
+  OTLP_BATCH: fixed(
+    'Half of what most collectors accept in one request by default; a smaller batch only adds requests.',
+  ),
+  OTLP_QUEUE: fixed('Bounds the memory spans can take while the collector is away (RFC 0017).'),
   // Set where they are used
   RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
   CLOUDFLARE_TARGET: option('`cloudflare({ target })`'),

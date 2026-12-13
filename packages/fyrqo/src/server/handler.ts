@@ -1,4 +1,4 @@
-import { readEnv } from '#config'
+import { parseTraceparent, readEnv } from '#config'
 import {
   CACHE_PAGE,
   CHANNEL_PREFIX,
@@ -76,6 +76,7 @@ import {
   translateHead,
 } from './i18n.ts'
 import { idempotently } from './idempotency.ts'
+import { field, platformEnv } from './platform.ts'
 import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
 import {
   collectState,
@@ -496,8 +497,7 @@ function withHeaderRules(
 
 /** The client's address: the host's (through trusted proxies), else Cloudflare's header on Cloudflare. */
 function clientAddress(request: Request, platform: unknown): string | undefined {
-  const own: unknown =
-    platform && typeof platform === 'object' ? Reflect.get(platform, 'clientAddress') : undefined
+  const own = field(platform, 'clientAddress')
   if (typeof own === 'string') return own
   // `request.cf` exists only on Cloudflare, which sets this header itself.
   return Reflect.has(request, 'cf')
@@ -523,18 +523,19 @@ function withoutNonce(ctx: RequestContext): RequestContext {
   return rest
 }
 
+/** The trace id the server gave the request (`server.telemetry`), if any. */
+function traceIdOf(platform: unknown): string | undefined {
+  const id = field(field(platform, 'trace'), 'traceId')
+  return typeof id === 'string' ? id : undefined
+}
+
 /** The request's id: the host's, a valid `X-Request-Id`, the trace id of `traceparent`, or a new one. */
 function requestIdOf(request: Request, platform: unknown): string {
-  const own: unknown =
-    platform && typeof platform === 'object' ? Reflect.get(platform, 'requestId') : undefined
+  const own = field(platform, 'requestId')
   if (typeof own === 'string' && own) return own
   const given = request.headers.get('x-request-id')
   if (given && /^[\w.:-]{1,128}$/.test(given)) return given
-  const trace = /^[\da-f]{2}-([\da-f]{32})-[\da-f]{16}-[\da-f]{2}$/.exec(
-    request.headers.get('traceparent') ?? '',
-  )?.[1]
-  if (trace && !/^0+$/.test(trace)) return trace
-  return crypto.randomUUID()
+  return parseTraceparent(request.headers.get('traceparent'))?.traceId ?? crypto.randomUUID()
 }
 
 /** 16 random bytes, base64: a CSP nonce. */
@@ -738,6 +739,7 @@ export function createHandler(app: App): Handler {
     requestId: string,
     ip: string | null,
     locals: Record<string, unknown>,
+    traceId: string | undefined,
   ): void => {
     const u = locals.user
     const id: unknown = u && typeof u === 'object' ? Reflect.get(u, 'id') : u
@@ -748,6 +750,7 @@ export function createHandler(app: App): Handler {
       ip,
       user: typeof id === 'string' || typeof id === 'number' ? id : null,
       details,
+      ...(traceId ? { traceId } : {}),
     }
     const sink = app.hooks?.audit
     if (!sink) {
@@ -795,7 +798,7 @@ export function createHandler(app: App): Handler {
   const envMode = readEnv(ENV_MODE)
   /** `FYRQO_MODE` (process env or platform binding) wins over the build's `mode`. */
   const modeFor = (platform: unknown): 'app' | 'api' => {
-    const bound = (platform as { env?: Record<string, unknown> } | undefined)?.env?.[ENV_MODE]
+    const bound = platformEnv(platform)?.[ENV_MODE]
     const value = typeof bound === 'string' ? bound : envMode
     if (value === 'app' || value === 'api') return value
     if (value) console.warn(`[fyrqo] ignoring ${ENV_MODE}="${value}" (expected app or api)`)
@@ -1233,7 +1236,7 @@ export function createHandler(app: App): Handler {
     platform: unknown,
     nonce: string | undefined,
   ): Promise<Response> {
-    bindings = (platform as { env?: Record<string, unknown> } | undefined)?.env ?? bindings
+    bindings = platformEnv(platform) ?? bindings
     const url = new URL(request.url)
     if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
       // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
@@ -1255,7 +1258,14 @@ export function createHandler(app: App): Handler {
     const requestId = requestIdOf(request, platform)
     const locals: Record<string, unknown> = {}
     const audit = (event: string, details: Record<string, unknown> = {}): void =>
-      writeAudit(event, details, requestId, clientAddress(request, platform) ?? null, locals)
+      writeAudit(
+        event,
+        details,
+        requestId,
+        clientAddress(request, platform) ?? null,
+        locals,
+        traceIdOf(platform),
+      )
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
     const loaded = sessions
       ? await requestSession(cookies.getAll(), sessions, platform, dev, audit, kv)
@@ -1338,10 +1348,7 @@ export function createHandler(app: App): Handler {
         if (crossSite({ ...base, params: {}, search: {} }, trusted))
           return new Response('Cross-site channel connection', { status: 403 })
         // Cloudflare Workers with the channels Durable Object: the room's object serves it.
-        const ns = channelsNamespace(
-          (base.platform as { env?: unknown } | undefined)?.env,
-          CLOUDFLARE_CHANNELS_BINDING,
-        )
+        const ns = channelsNamespace(platformEnv(base.platform), CLOUDFLARE_CHANNELS_BINDING)
         if (ns) return forwardChannel(ns, name, request, url, base.locals)
         const upgrade = (base.platform as { upgradeWebSocket?: UpgradeWebSocket } | undefined)
           ?.upgradeWebSocket
@@ -1520,9 +1527,7 @@ export function createHandler(app: App): Handler {
 
 /** The host's `env` bindings on a platform object, if it has them. */
 function envOf(platform: unknown): Record<string, unknown> {
-  const env: unknown =
-    typeof platform === 'object' && platform !== null ? Reflect.get(platform, 'env') : undefined
-  return typeof env === 'object' && env !== null ? { ...env } : {}
+  return { ...platformEnv(platform) }
 }
 
 /** `decodeURIComponent(s)`, or `s` itself when its escapes are malformed. */

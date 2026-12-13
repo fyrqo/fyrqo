@@ -133,6 +133,22 @@ export const METRICS_PATH = '/_fyrqo/metrics'
 export const METRICS_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const
 /** When this environment variable is set, the metrics endpoint wants `Authorization: Bearer <its value>`. */
 export const METRICS_TOKEN_ENV = 'FYRQO_METRICS_TOKEN'
+/** Where spans and metrics go when `telemetry` is on and no endpoint is set: a collector on this machine (OTLP/HTTP). */
+export const OTLP_ENDPOINT = 'http://localhost:4318'
+/** Milliseconds between sends of spans and metrics to the collector. */
+export const OTLP_INTERVAL = 5_000
+/** Spans per request to the collector. */
+export const OTLP_BATCH = 512
+/** Spans held while the collector is slow or away; the oldest go first past this. */
+export const OTLP_QUEUE = 2_048
+/** `service.name` when neither `telemetry.serviceName` nor `OTEL_SERVICE_NAME` is set. */
+export const TELEMETRY_SERVICE_NAME = 'fyrqo-app'
+/** Share of new traces recorded (a trace continued from `traceparent` keeps its caller's choice). */
+export const TELEMETRY_SAMPLE = 1
+/** The OpenTelemetry environment variables `telemetry` reads, as every OpenTelemetry SDK does. */
+export const OTEL_ENDPOINT_ENV = 'OTEL_EXPORTER_OTLP_ENDPOINT'
+export const OTEL_SERVICE_NAME_ENV = 'OTEL_SERVICE_NAME'
+export const OTEL_HEADERS_ENV = 'OTEL_EXPORTER_OTLP_HEADERS'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
 /** Query parameters whose values access logs never write (any case); `logs.redact` adds to them. */

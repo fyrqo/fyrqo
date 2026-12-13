@@ -258,14 +258,18 @@ impl Ctx {
         };
         let user = if matches!(user, Value::String(_) | Value::Number(_)) { user } else { Value::Null };
         let details = if matches!(details, Value::Object(_)) { details } else { Value::object::<_, String>([]) };
-        let entry = Value::object([
+        let mut fields = vec![
             ("event", Value::str(event)),
             ("at", Value::str(crate::js::iso_string(self.platform.now_ms()))),
             ("requestId", Value::str(self.request_id())),
             ("ip", self.platform.client_address().map_or(Value::Null, Value::from)),
             ("user", user),
             ("details", details),
-        ]);
+        ];
+        if let Some(t) = self.platform.trace_id() {
+            fields.push(("traceId", Value::str(t)));
+        }
+        let entry = Value::object(fields);
         match &self.audit_sink {
             Some(sink) => {
                 let task = sink(entry);

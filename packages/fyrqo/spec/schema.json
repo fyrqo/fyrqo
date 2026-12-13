@@ -1238,6 +1238,58 @@
           ],
           "description": "Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default."
         },
+        "telemetry": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "dev": {
+                      "type": "boolean"
+                    },
+                    "preview": {
+                      "type": "boolean"
+                    },
+                    "production": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "endpoint": {
+                  "type": "string"
+                },
+                "serviceName": {
+                  "type": "string"
+                },
+                "headers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "interval": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sample": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            }
+          ],
+          "description": "OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default."
+        },
         "logs": {
           "anyOf": [
             {

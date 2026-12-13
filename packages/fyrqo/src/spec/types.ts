@@ -466,6 +466,21 @@ export interface ServeOptions {
         path?: string
         buckets?: number[]
       }
+  /** OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default. */
+  telemetry?:
+    | boolean
+    | {
+        dev?: boolean
+        preview?: boolean
+        production?: boolean
+      }
+    | {
+        endpoint?: string
+        serviceName?: string
+        headers?: Record<string, string>
+        interval?: number
+        sample?: number
+      }
   /** Access logs. Off by default. */
   logs?:
     | boolean

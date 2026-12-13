@@ -760,6 +760,21 @@ const ServeOptions = s
       .describe(
         'Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default.',
       ),
+    telemetry: s
+      .union([
+        Env(s.boolean()),
+        s.object({
+          endpoint: s.string().optional(),
+          serviceName: s.string().optional(),
+          headers: s.record(s.string()).optional(),
+          interval: nonNeg().optional(),
+          sample: s.number().min(0).max(1).optional(),
+        }),
+      ])
+      .optional()
+      .describe(
+        'OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default.',
+      ),
     logs: s
       .union([
         Env(s.boolean()),

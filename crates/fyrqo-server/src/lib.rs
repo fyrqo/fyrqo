@@ -20,6 +20,7 @@ pub mod files;
 pub mod host;
 pub mod metrics;
 pub mod options;
+pub mod otlp;
 pub mod proxy;
 pub mod server;
 pub mod service;
@@ -27,6 +28,7 @@ pub mod spec;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 pub mod start;
+pub mod trace;
 mod ws;
 
 pub use host::{Running, serve};

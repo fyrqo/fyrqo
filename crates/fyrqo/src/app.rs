@@ -1995,19 +1995,8 @@ fn request_id_of(headers: &HeaderMap, platform: &dyn Platform) -> String {
     {
         return v.to_string();
     }
-    if let Some(t) = header_str(headers, "traceparent") {
-        let parts: Vec<&str> = t.split('-').collect();
-        let hex =
-            |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        if let [v, trace, span, flags] = parts[..]
-            && hex(v, 2)
-            && hex(trace, 32)
-            && hex(span, 16)
-            && hex(flags, 2)
-            && trace.bytes().any(|b| b != b'0')
-        {
-            return trace.to_string();
-        }
+    if let Some((trace, _, _)) = crate::trace::parse_traceparent(header_str(headers, "traceparent")) {
+        return trace;
     }
     let mut b = [0u8; 16];
     crate::random::fill(&mut b);

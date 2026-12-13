@@ -173,6 +173,13 @@ pub const OG_WIDTH: u64 = 1_200;
 pub const OPENAPI_ENABLED: bool = false;
 pub const OPENAPI_PATH: &str = "/openapi.json";
 pub const OPENAPI_SERVE: bool = true;
+pub const OTEL_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+pub const OTEL_HEADERS_ENV: &str = "OTEL_EXPORTER_OTLP_HEADERS";
+pub const OTEL_SERVICE_NAME_ENV: &str = "OTEL_SERVICE_NAME";
+pub const OTLP_BATCH: u64 = 512;
+pub const OTLP_ENDPOINT: &str = "http://localhost:4318";
+pub const OTLP_INTERVAL: u64 = 5_000;
+pub const OTLP_QUEUE: u64 = 2_048;
 pub const OUT_DIR: &str = "dist";
 pub const PERMISSIONS_POLICY: &[&str] = &["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()"];
 pub const PORT_ATTEMPTS: u64 = 20;
@@ -237,6 +244,8 @@ pub const STRICT_OPTIONS: &[&str] = &["strict", "exactOptionalPropertyTypes"];
 pub const TAURI_ICNS_SIZES: &[u64] = &[16, 32, 64, 128, 256, 512, 1024];
 pub const TAURI_ICO_SIZES: &[u64] = &[16, 24, 32, 48, 64, 256];
 pub const TAURI_ICON_SIZES: &[u64] = &[32, 128, 256, 512];
+pub const TELEMETRY_SAMPLE: u64 = 1;
+pub const TELEMETRY_SERVICE_NAME: &str = "fyrqo-app";
 pub const TSCONFIG: &str = "tsconfig.json";
 pub const VERCEL_STATIC_HEADERS: &[&str] = &[
     "accept-ranges",

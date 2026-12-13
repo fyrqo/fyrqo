@@ -21,6 +21,10 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn request_id(&self) -> Option<String> {
         None
     }
+    /// The request's trace id, when the host traces requests (`fyrqo-server`'s `telemetry`).
+    fn trace_id(&self) -> Option<String> {
+        None
+    }
     /// Whether the host finishes WebSocket upgrades (a 101 carrying `realtime::WsUpgrade`).
     fn can_upgrade(&self) -> bool {
         false

@@ -361,6 +361,37 @@ export const serverSpec: Spec = {
       doc: `Prometheus metrics. Off by default. With \`${d.METRICS_TOKEN_ENV}\` set, the endpoint wants that bearer token.`,
       default: false,
     },
+    telemetry: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        {
+          type: 'object',
+          keys: {
+            endpoint: str(
+              `The collector's OTLP/HTTP address (spans to \`/v1/traces\`, metrics to \`/v1/metrics\`). \`${d.OTEL_ENDPOINT_ENV}\` overrides it.`,
+              d.OTLP_ENDPOINT,
+            ),
+            serviceName: str(
+              `\`service.name\` on everything sent. \`${d.OTEL_SERVICE_NAME_ENV}\` overrides it.`,
+              d.TELEMETRY_SERVICE_NAME,
+            ),
+            headers: {
+              type: 'record',
+              of: { type: 'string' },
+              doc: `Headers on every send (a vendor's key). \`${d.OTEL_HEADERS_ENV}\` (\`k=v,k2=v2\`) adds to them; keep keys there, not in the config.`,
+            },
+            interval: num('Milliseconds between sends.', d.OTLP_INTERVAL),
+            sample: num(
+              "Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice.",
+              d.TELEMETRY_SAMPLE,
+            ),
+          },
+        },
+      ],
+      doc: 'OpenTelemetry traces and metrics, sent to a collector. Off by default.',
+      default: false,
+    },
     logs: {
       type: 'union',
       of: [

@@ -21,6 +21,7 @@ import type { KvStore } from '#data'
 import type { CookieOptions, Session, SessionValues } from '#router'
 import type { SessionOptions } from '#spec'
 import { serializeCookie } from './cookies.ts'
+import { platformEnv } from './platform.ts'
 
 interface Payload {
   i: string
@@ -158,10 +159,7 @@ let devSecret: string | undefined
  * development without one, a key for this process (sessions end on restart), with a warning.
  */
 export function sessionSecrets(config: SessionConfig, platform: unknown, dev: boolean): string[] {
-  const env: unknown =
-    platform && typeof platform === 'object' ? Reflect.get(platform, 'env') : undefined
-  const bound: unknown =
-    env && typeof env === 'object' ? Reflect.get(env, config.secretEnv) : undefined
+  const bound = platformEnv(platform)?.[config.secretEnv]
   const raw = typeof bound === 'string' ? bound : (readEnv(config.secretEnv) ?? '')
   const secrets = raw
     .split(',')

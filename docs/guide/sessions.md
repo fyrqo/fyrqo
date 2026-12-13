@@ -255,6 +255,7 @@ Each event is `{ event, at, requestId, ip, user, details }`:
 - `user` is `ctx.locals.user`'s `id`, or `ctx.locals.user` itself when it is a string or a number. Otherwise it is
   `null`.
 - `ip` is the client's address when the host knows it.
+- `traceId` is added when [`server.telemetry`](/docs/deployment#tracing-opentelemetry) is on: the request's trace.
 
 Events go to `audit` in `src/hooks.ts`. It runs in the background and can't change the answer:
 

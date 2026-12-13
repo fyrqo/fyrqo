@@ -92,7 +92,8 @@ Bun.serve({ fetch: handler })
 
 Query parameters that carry secrets (`token`, `access_token`, `code`, `password`, `secret`, `key`, `signature`…) are
 written as `[redacted]`, in any case. `server.logs.redact` adds more names. Headers and bodies are never logged.
-`id` is the request id when `server.requestId` is on. `format: 'text'` writes `GET /path 200 4.1ms` instead.
+`id` is the request id when `server.requestId` is on; `traceId` and `spanId` are there when `server.telemetry` is.
+`format: 'text'` writes `GET /path 200 4.1ms` instead.
 
 ### Health, readiness and metrics
 
@@ -132,6 +133,33 @@ scrape_configs:
     authorization: { credentials_file: /etc/prometheus/fyrqo-token }
     static_configs: [{ targets: ['app:3000'] }]
 ```
+
+### Tracing (OpenTelemetry)
+
+`server.telemetry` records a server span for every request and sends the spans and the metrics above to an
+OpenTelemetry collector, as OTLP/HTTP JSON, from both the TS server and the Rust binary. No SDK to install:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  server: { telemetry: { endpoint: 'http://otel-collector:4318', serviceName: 'shop' } },
+})
+```
+
+- A request with a valid W3C `traceparent` continues that trace; one without starts a new one, recorded at
+  `telemetry.sample` (1 by default, every trace). A continued trace keeps its caller's sampling decision.
+- Spans carry `http.request.method`, `url.path`, `url.scheme`, `server.address`, `http.response.status_code`,
+  `client.address` and `user_agent.original`; a 5xx marks the span as an error. Query strings are not recorded.
+- Access log lines and [audit events](/docs/sessions#audit-events) gain `traceId` (logs also `spanId`), so a log line
+  leads to its trace and back.
+- In TS, `platform.trace.traceparent` is the header to send on your own calls to other services, so they join the
+  trace.
+- The standard variables win over the config: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and
+  `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config).
+- Spans are sent in batches every `telemetry.interval` ms (5000) and when the server shuts down. At most 2048
+  wait while the collector is away; the oldest go first, so memory stays bounded.
+- The Rust binary sends over plain HTTP, to a collector next to it (a sidecar or node agent), which forwards to a
+  vendor over TLS. An `https://` endpoint stops its start with that explanation. The TS server sends with `fetch`,
+  so `https://` works there too.
 
 ### An adapter of your own
 

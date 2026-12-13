@@ -327,6 +327,8 @@ export interface AuditEvent {
   /** Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. */
   user: string | number | null
   details: Record<string, unknown>
+  /** With `server.telemetry` on: the request's trace, to find the event from a trace and back. */
+  traceId?: string
 }
 
 /**

@@ -7,6 +7,17 @@ import { METRICS_BUCKETS } from '#config/defaults'
 
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
 
+/** What the server has counted so far. */
+export interface MetricsSnapshot {
+  buckets: readonly number[]
+  /** Requests at or under each bucket (cumulative, as Prometheus counts them). */
+  cumulative: number[]
+  sum: number
+  total: number
+  requests: { method: string; status: number; n: number }[]
+  isr: { state: string; n: number }[]
+}
+
 /** What the server counts, and the text a scraper reads. */
 export class Metrics {
   /** `method status` → requests. */
@@ -32,6 +43,21 @@ export class Metrics {
       if (seconds <= le) this.hist[i] = (this.hist[i] ?? 0) + 1
     this.sum += seconds
     this.total++
+  }
+
+  /** The counts as they are now, for the OTLP exporter. */
+  snapshot(): MetricsSnapshot {
+    return {
+      buckets: this.buckets,
+      cumulative: [...this.hist],
+      sum: this.sum,
+      total: this.total,
+      requests: [...this.counts].map(([key, n]) => {
+        const [method = 'OTHER', status = '0'] = key.split(' ')
+        return { method, status: Number(status), n }
+      }),
+      isr: ['HIT', 'STALE', 'MISS'].map((state) => ({ state, n: this.isr.get(state) ?? 0 })),
+    }
   }
 
   /** The Prometheus text exposition (version 0.0.4). */

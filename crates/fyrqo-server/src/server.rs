@@ -69,6 +69,8 @@ pub struct ServerPlatform {
     pub client: Option<String>,
     /// This request's id (`requestId`), when the server makes them.
     pub request_id: Option<String>,
+    /// The request's trace id, with `telemetry` on.
+    pub trace_id: Option<String>,
 }
 
 impl Platform for ServerPlatform {
@@ -90,6 +92,9 @@ impl Platform for ServerPlatform {
     fn request_id(&self) -> Option<String> {
         self.request_id.clone()
     }
+    fn trace_id(&self) -> Option<String> {
+        self.trace_id.clone()
+    }
     fn can_upgrade(&self) -> bool {
         true
     }
@@ -107,6 +112,11 @@ pub struct LogEntry {
     pub ip: Option<String>,
     /// Which server wrote it: `rust` here, `js` from `fyrqo/serve`.
     pub runtime: &'static str,
+    /// With `telemetry` on: the request's trace and its server span.
+    #[serde(rename = "traceId", skip_serializing_if = "Option::is_none")]
+    pub trace_id: Option<String>,
+    #[serde(rename = "spanId", skip_serializing_if = "Option::is_none")]
+    pub span_id: Option<String>,
 }
 
 type LogWriter = Arc<dyn Fn(&LogEntry) + Send + Sync>;
@@ -143,8 +153,12 @@ pub struct Server {
     health_path: Option<String>,
     /// `health.readyPath`: 503 until `init` has run, and while draining.
     ready_path: Option<String>,
-    /// `metrics`: what the server counts, its path, and `FYRQO_METRICS_TOKEN` when set.
-    metrics: Option<(crate::metrics::Metrics, String, Option<String>)>,
+    /// What the server counts (with `metrics` or `telemetry` on).
+    metrics: Option<crate::metrics::Metrics>,
+    /// `metrics`: where a scraper reads them, and `FYRQO_METRICS_TOKEN` when set.
+    metrics_path: Option<(String, Option<String>)>,
+    /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
+    pub(crate) telemetry: Option<Telemetry>,
     state: std::sync::atomic::AtomicU8,
     logs: Option<LogWriter>,
     /// Query parameters whose values the access log never writes, lowercased.
@@ -153,6 +167,45 @@ pub struct Server {
     inflight: AtomicUsize,
     pub(crate) tasks: TaskTracker,
     idle: tokio::sync::Notify,
+}
+
+/// `telemetry` as the server runs it.
+pub struct Telemetry {
+    pub exporter: crate::otlp::Exporter,
+    pub sample: f64,
+    pub interval: std::time::Duration,
+    pub since: u128,
+}
+
+/// A variable from the server's `env` bindings or the process, when set and not empty.
+fn setting(options: &ServeOptions, name: &str) -> Option<String> {
+    options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty())
+}
+
+/// `telemetry` from the options and the OpenTelemetry environment variables; `Err` when it can't run.
+pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String> {
+    let Some(o) = feature(options.telemetry.as_ref()) else { return Ok(None) };
+    let text = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let endpoint = setting(options, d::OTEL_ENDPOINT_ENV)
+        .or_else(|| text("endpoint"))
+        .unwrap_or_else(|| d::OTLP_ENDPOINT.to_string());
+    let service = setting(options, d::OTEL_SERVICE_NAME_ENV)
+        .or_else(|| text("serviceName"))
+        .unwrap_or_else(|| d::TELEMETRY_SERVICE_NAME.to_string());
+    let mut headers: Vec<(String, String)> = o
+        .get("headers")
+        .and_then(|v| v.as_object())
+        .map(|h| h.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+        .unwrap_or_default();
+    headers.extend(crate::otlp::otel_headers(setting(options, d::OTEL_HEADERS_ENV).as_deref()));
+    Ok(Some(Telemetry {
+        exporter: crate::otlp::Exporter::new(&endpoint, service, headers)?,
+        sample: o.get("sample").and_then(serde_json::Value::as_f64).unwrap_or(d::TELEMETRY_SAMPLE as f64),
+        interval: std::time::Duration::from_millis(
+            o.get("interval").and_then(serde_json::Value::as_u64).unwrap_or(d::OTLP_INTERVAL),
+        ),
+        since: crate::otlp::now_nanos(),
+    }))
 }
 
 /// Compares two strings in time that depends only on their length (a token check).
@@ -183,20 +236,27 @@ impl Server {
             health.as_ref().map(|o| o.get("path").and_then(|v| v.as_str()).unwrap_or(d::HEALTH_PATH).to_string());
         let ready_path =
             health.as_ref().map(|o| o.get("readyPath").and_then(|v| v.as_str()).unwrap_or(d::READY_PATH).to_string());
-        let metrics = feature(options.metrics.as_ref()).map(|o| {
-            let buckets = o
-                .get("buckets")
+        let metrics_option = feature(options.metrics.as_ref());
+        let telemetry = match telemetry_of(&options) {
+            Ok(t) => t,
+            Err(e) => {
+                // `serve()` refuses to start with this; a server made by hand reports it and goes on without.
+                eprintln!("[fyrqo] {e}");
+                None
+            }
+        };
+        let metrics = (metrics_option.is_some() || telemetry.is_some()).then(|| {
+            let buckets = metrics_option
+                .as_ref()
+                .and_then(|o| o.get("buckets"))
                 .and_then(|v| v.as_array())
                 .map(|a| a.iter().filter_map(serde_json::Value::as_f64).collect())
                 .unwrap_or_else(|| d::METRICS_BUCKETS.to_vec());
+            crate::metrics::Metrics::new(buckets)
+        });
+        let metrics_path = metrics_option.map(|o| {
             let path = o.get("path").and_then(|v| v.as_str()).unwrap_or(d::METRICS_PATH).to_string();
-            let token = options
-                .env
-                .get(d::METRICS_TOKEN_ENV)
-                .cloned()
-                .or_else(|| std::env::var(d::METRICS_TOKEN_ENV).ok())
-                .filter(|t| !t.is_empty());
-            (crate::metrics::Metrics::new(buckets), path, token)
+            (path, setting(&options, d::METRICS_TOKEN_ENV))
         });
         let state = if app.has_init() { STARTING } else { READY };
         let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
@@ -237,6 +297,8 @@ impl Server {
             health_path,
             ready_path,
             metrics,
+            metrics_path,
+            telemetry,
             state: std::sync::atomic::AtomicU8::new(state),
             logs,
             redact,
@@ -295,6 +357,21 @@ impl Server {
         }
         self.tasks.close();
         self.tasks.wait().await;
+        // What is left goes to the collector before the process ends.
+        self.flush_telemetry().await;
+    }
+
+    /// Sends the queued spans and the metrics to the collector (`telemetry`); nothing without it.
+    pub async fn flush_telemetry(&self) {
+        if let Some(t) = &self.telemetry {
+            let metrics = self.metrics.as_ref().map(|m| (m.snapshot(), self.inflight(), t.since));
+            t.exporter.flush(metrics).await;
+        }
+    }
+
+    /// How often `flush_telemetry` runs, when `telemetry` is on.
+    pub fn telemetry_interval(&self) -> Option<std::time::Duration> {
+        self.telemetry.as_ref().map(|t| t.interval)
     }
 
     /// Handles one request. `remote`: the socket peer address.
@@ -303,7 +380,51 @@ impl Server {
         self.inflight.fetch_add(1, Ordering::SeqCst);
         let method = request.method().clone();
         let req_headers = request.headers().clone();
-        let (mut response, id, ip, path) = self.handle(request, remote).await;
+        let trace = self.telemetry.as_ref().map(|t| {
+            let header = request.headers().get("traceparent").and_then(|v| v.to_str().ok());
+            crate::trace::trace_for(header, t.sample)
+        });
+        let span_start = crate::otlp::now_nanos();
+        let span_facts = trace.as_ref().map(|_| {
+            let h = request.headers();
+            let text = |k: http::HeaderName| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+            (
+                request.uri().scheme_str().unwrap_or("http").to_string(),
+                text(header::HOST).unwrap_or_default(),
+                text(header::USER_AGENT),
+            )
+        });
+        let (mut response, id, ip, path) =
+            self.handle(request, remote, trace.as_ref().map(|t| t.trace_id.clone())).await;
+        if let (Some(t), Some(tr), Some((scheme, host, agent))) = (&self.telemetry, &trace, span_facts)
+            && response.status() != http::StatusCode::SWITCHING_PROTOCOLS
+        {
+            let status = response.status().as_u16();
+            let mut attributes = vec![
+                ("http.request.method", serde_json::json!(method.as_str())),
+                ("url.path", serde_json::json!(path.split('?').next().unwrap_or(&path))),
+                ("url.scheme", serde_json::json!(scheme)),
+                ("server.address", serde_json::json!(host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h))),
+                ("http.response.status_code", serde_json::json!(status)),
+            ];
+            if let Some(ip) = &ip {
+                attributes.push(("client.address", serde_json::json!(ip)));
+            }
+            if let Some(a) = agent {
+                attributes.push(("user_agent.original", serde_json::json!(a)));
+            }
+            let full = t.exporter.record(crate::otlp::ServerSpan {
+                trace: tr.clone(),
+                name: method.to_string(),
+                start: span_start,
+                end: crate::otlp::now_nanos(),
+                attributes,
+                error: status >= 500,
+            });
+            if full {
+                self.flush_telemetry().await;
+            }
+        }
         if let Some(c) = &self.compressor {
             response = c.compress(&method, &path, &req_headers, response, &self.immutable_prefix).await;
         }
@@ -315,11 +436,12 @@ impl Server {
         if self.draining() {
             response.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
         }
-        if let Some((m, mp, _)) = &self.metrics {
+        if let Some(m) = &self.metrics {
             let bare = path.split('?').next().unwrap_or(&path);
             // The checks themselves are not traffic, and an upgraded WebSocket is not a response.
-            let check =
-                bare == mp || Some(bare) == self.health_path.as_deref() || Some(bare) == self.ready_path.as_deref();
+            let check = self.metrics_path.as_ref().is_some_and(|(mp, _)| bare == mp)
+                || Some(bare) == self.health_path.as_deref()
+                || Some(bare) == self.ready_path.as_deref();
             if !check && response.status() != http::StatusCode::SWITCHING_PROTOCOLS {
                 let cache = response.headers().get("x-fyrqo-cache").and_then(|v| v.to_str().ok());
                 m.observe(method.as_str(), response.status().as_u16(), started.elapsed().as_secs_f64(), cache);
@@ -340,6 +462,8 @@ impl Server {
                 ms: (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0,
                 ip,
                 runtime: "rust",
+                trace_id: trace.as_ref().map(|t| t.trace_id.clone()),
+                span_id: trace.as_ref().map(|t| t.span_id.clone()),
             });
         }
         if self.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
@@ -352,6 +476,7 @@ impl Server {
         &self,
         request: Request,
         remote: Option<String>,
+        trace_id: Option<String>,
     ) -> (Response, Option<String>, Option<String>, String) {
         let (mut parts, body) = request.into_parts();
         let mut ip = remote.clone();
@@ -432,7 +557,7 @@ impl Server {
             r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             return (r, id, ip, log_path);
         }
-        if let Some((m, mp, token)) = &self.metrics
+        if let (Some(m), Some((mp, token))) = (&self.metrics, &self.metrics_path)
             && read
             && path == *mp
         {
@@ -491,6 +616,7 @@ impl Server {
             tasks: self.tasks.clone(),
             client: ip.clone(),
             request_id: id.clone(),
+            trace_id,
         });
         let request = http::Request::from_parts(parts, body);
         let response = match AssertUnwindSafe(self.app.fetch(request, platform)).catch_unwind().await {
