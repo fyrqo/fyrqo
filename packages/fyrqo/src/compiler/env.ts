@@ -1,4 +1,5 @@
 import { type Program, parseSync } from 'oxc-parser'
+import { type AnyNode, isNode } from './ast.ts'
 import { SourceEdits } from './edits.ts'
 
 /** How a module's reads of environment variables are compiled (RFC 0015). */
@@ -37,17 +38,7 @@ export function builtInEnv(dev: boolean): Record<string, string> {
 export const mayReadEnv = (source: string): boolean =>
   /\b(?:meta|process)\s*(?:\?\.|\.)\s*env\b/.test(source)
 
-type Node = Record<string, unknown> & { type: string; start: number; end: number }
-
-const isNode = (v: unknown): v is Node =>
-  typeof v === 'object' &&
-  v !== null &&
-  'type' in v &&
-  typeof v.type === 'string' &&
-  'start' in v &&
-  typeof v.start === 'number' &&
-  'end' in v &&
-  typeof v.end === 'number'
+type Node = AnyNode
 
 const identifier = (v: unknown, name: string): boolean =>
   isNode(v) && v.type === 'Identifier' && v.name === name

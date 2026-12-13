@@ -440,6 +440,15 @@ These can't be changed, and this is why.
 | `CLOUDFLARE_CHANNELS_BINDING` | `"FYRQO_CHANNELS"` | The binding of the Durable Object class above. |
 | `CHANNEL_PREFIX` | `"/_fyrqo/ch/"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
 | `CHANNEL_TOKEN_HEADER` | `"x-fyrqo-channel-token"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
+| `CHANNEL_LOCALS_HEADER` | `"x-fyrqo-channel-locals"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
+| `PRERENDER_HEADER` | `"x-fyrqo-prerender"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `CACHE_STATE_HEADER` | `"x-fyrqo-cache"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `ISR_STATES` | `["HIT","STALE","MISS"]` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
+| `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
+| `NAV_HEADER` | `"x-fyrqo-nav"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `CORS_PROBE_HEADER` | `"x-fyrqo-probe"` | Never leaves the process: set and removed again on the same response. |
 | `CHANNEL_TOKEN_BYTES` | `32` | 256 bits of randomness for a session token: a security floor, not a preference. |
 | `FAVICON_SIZES` | `[16,32,48]` | The sizes the platform asks for. |
 | `APPLE_TOUCH_ICON_SIZE` | `180` | The sizes the platform asks for. |

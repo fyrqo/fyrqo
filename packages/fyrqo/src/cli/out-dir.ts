@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { type Kept, physicalPath, within } from '#adapters/utils/paths'
+import { SQLITE_PATH } from '#config/defaults'
 import type { ResolvedConfig } from './config.ts'
 import { crateDirs } from './crates.ts'
 
@@ -34,7 +35,7 @@ function inputs(config: InputDirs): Kept[] {
   const named = (name: string, path: string): Kept => ({ name: `${name} "${at(path)}"`, path })
   const data = config.app.data
   const stores = [data?.kv, data?.db, data?.files].flatMap((store) =>
-    store && 'path' in store && typeof store.path === 'string' && store.path !== ':memory:'
+    store && 'path' in store && typeof store.path === 'string' && store.path !== SQLITE_PATH
       ? [named('the data in', store.path)]
       : [],
   )

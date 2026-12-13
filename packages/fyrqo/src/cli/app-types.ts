@@ -1,6 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeIfChanged } from '#config/fs'
 import { routesRs, routeTypes, scanRoutes } from '#router/scan'
+
+export { writeIfChanged }
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'svg']
 
@@ -18,14 +21,6 @@ ${IMAGE_EXTENSIONS.map(
 }
 `,
 ).join('')}`
-
-/** Writes a file unless it already has this content, so the TS server only re-checks on change. */
-export function writeIfChanged(file: string, text: string): boolean {
-  if (existsSync(file) && readFileSync(file, 'utf8') === text) return false
-  mkdirSync(join(file, '..'), { recursive: true })
-  writeFileSync(file, text)
-  return true
-}
 
 /** Writes the app's generated declarations that do not depend on Rust or OpenAPI. */
 export function writeAppTypes(workDir: string): void {

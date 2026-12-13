@@ -53,11 +53,15 @@ fn is_ctx(ty: &Type) -> bool {
     }
 }
 
+/// `EXPORT_WRAPPER_PREFIX` of `packages/fyrqo/src/config/defaults.ts` (a proc-macro crate cannot depend on the
+/// `fyrqo` crate's defaults; `scripts/defaults.test.ts` keeps them the same).
+const EXPORT_WRAPPER_PREFIX: &str = "__fyrqo_export_";
+
 #[proc_macro_attribute]
 pub fn export(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let f = parse_macro_input!(item as ItemFn);
     let name = &f.sig.ident;
-    let wrapper = format_ident!("__fyrqo_export_{}", name);
+    let wrapper = format_ident!("{}{}", EXPORT_WRAPPER_PREFIX, name);
     let mut binds = Vec::new();
     let mut call_args = Vec::new();
     // A leading `ctx: &Ctx` is filled in here; the JSON arguments are the rest.

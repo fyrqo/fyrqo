@@ -42,7 +42,8 @@ export interface ScanResult {
 }
 
 const FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts|jsx|js)$/
-const urlPattern = (dir: string): string =>
+/** A route folder's URL pattern: route groups (`(app)`) add nothing to the URL. */
+export const urlPattern = (dir: string): string =>
   `/${(dir ? dir.split('/') : []).filter((p) => !/^\(.*\)$/.test(p)).join('/')}`
 
 /** Scans a routes directory using `+page`, `+layout`, `+server` and `+404` files. */

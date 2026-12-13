@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// `ctx.locals` of the request that opened a channel (the fetch Worker ran the hooks).
-pub const LOCALS_HEADER: &str = "x-fyrqo-channel-locals";
+pub const LOCALS_HEADER: &str = fyrqo::defaults::CHANNEL_LOCALS_HEADER;
 
 /// JSON with every character outside printable ASCII written as a `\uXXXX` escape (UTF-16, as
 /// JSON spells it), so it fits in a header; `asciiJson` in TS. Outside strings JSON has no such

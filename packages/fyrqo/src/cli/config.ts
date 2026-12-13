@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { ApiDocsOptions } from '#api-docs'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
 import * as d from '#config/defaults'
+import { SQLITE_PATH } from '#config/defaults'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import type { DataOptions } from '#data'
 import type { OpenApiOptions } from '#openapi'
@@ -684,7 +685,9 @@ async function resolveApi(
 /** SQLite paths are relative to the project root (`:memory:` stays). */
 function resolveDataPaths(root: string, data: DataOptions): DataOptions {
   const fix = <T extends { path?: string }>(d: T | undefined): T | undefined =>
-    d?.path && d.path !== ':memory:' && !isAbsolute(d.path) ? { ...d, path: join(root, d.path) } : d
+    d?.path && d.path !== SQLITE_PATH && !isAbsolute(d.path)
+      ? { ...d, path: join(root, d.path) }
+      : d
   const kv = fix(data.kv)
   const db = fix(data.db)
   // The `fs` file store always gets an absolute folder (`.data/files` by default).

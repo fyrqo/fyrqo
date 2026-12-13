@@ -84,3 +84,14 @@ test('the sizes the README and the guide quote are the budgets the size check en
   )
   expect(missing).toEqual([])
 })
+
+test('AGENTS.md names every example app', () => {
+  const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+  const row = agents.split('\n').find((l) => l.startsWith('| `examples/` |')) ?? ''
+  const named = [...row.matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1]).sort()
+  const apps = readdirSync(join(root, 'examples'), { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort()
+  expect(named).toEqual(apps)
+})

@@ -3,7 +3,7 @@ import { affected } from './affected.ts'
 
 test('each change runs the checks for what it touches', () => {
   expect(affected(['docs/guide/routing.md'])).toEqual({ ts: false, rust: false, docs: true })
-  expect(affected(['README.md', 'docs/ROADMAP.md'])).toEqual({
+  expect(affected(['README.md', 'docs/rfcs/0013-dependencies.md'])).toEqual({
     ts: false,
     rust: false,
     docs: false,

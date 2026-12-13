@@ -3,10 +3,7 @@
  * on the host (Fyrqo's server, a Worker, a test), so every read goes through here, typed, without casts.
  */
 
-/** Whether `o` is an object whose fields can be read. */
-export function isRecord(o: unknown): o is Record<string, unknown> {
-  return typeof o === 'object' && o !== null
-}
+import { isRecord } from '#config/guards'
 
 /** A field of an object the host passed, or `undefined`. */
 export function field(o: unknown, key: string): unknown {

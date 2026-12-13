@@ -17,6 +17,6 @@ export interface ExtensionOptions {
 
 export function extension(_options: ExtensionOptions): never {
   throw new Error(
-    '@fyrqo/target-extension is planned for phase 3 and not implemented yet. See ROADMAP.md.',
+    '@fyrqo/target-extension is planned for phase 3 and not implemented yet. See https://www.fyrqo.com/docs/roadmap.',
   )
 }

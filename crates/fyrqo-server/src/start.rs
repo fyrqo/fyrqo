@@ -50,7 +50,7 @@ pub fn load(builder: AppBuilder, dist: &Path) -> std::io::Result<fyrqo::App> {
 /// Sets up `ctx.kv` / `ctx.db` from the `data` options.
 pub fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions) -> std::io::Result<AppBuilder> {
     use fyrqo::data::Driver;
-    let path = |d: &fyrqo::data::DriverOptions| d.path.clone().unwrap_or_else(|| ":memory:".into());
+    let path = |d: &fyrqo::data::DriverOptions| d.path.clone().unwrap_or_else(|| fyrqo::defaults::SQLITE_PATH.into());
     if let Some(kv) = &data.kv {
         match kv.driver {
             Driver::Memory => {}
@@ -179,7 +179,7 @@ pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io
         let mut req = http::Request::builder()
             .uri(url)
             .header("accept", if job.page { "text/html" } else { "*/*" })
-            .header("x-fyrqo-prerender", "1");
+            .header(fyrqo::defaults::PRERENDER_HEADER, "1");
         for (k, v) in &job.headers {
             req = req.header(k.as_str(), v.as_str());
         }

@@ -1,11 +1,5 @@
 import type { Program } from 'oxc-parser'
-
-interface Spanned {
-  type: string
-  start: number
-  end: number
-}
-type AnyNode = Spanned & Record<string, unknown>
+import { type AnyNode, isNode } from './ast.ts'
 
 export type IslandSite =
   | { kind: 'declaration'; name: string; end: number }
@@ -30,9 +24,6 @@ const REACTIVE_SOURCES = new Set([
   'fyrqo/navigation',
   '@fyrqo/dom/navigation',
 ])
-
-const isNode = (v: unknown): v is AnyNode =>
-  typeof v === 'object' && v !== null && typeof (v as AnyNode).type === 'string'
 
 function some(node: AnyNode, test: (n: AnyNode) => boolean): boolean {
   if (test(node)) return true

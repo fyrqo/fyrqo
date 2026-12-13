@@ -12,17 +12,10 @@
  */
 import { parseSync } from 'oxc-parser'
 import { escapeMessage } from '#config/text'
+import { type AnyNode, isNode, jsxAttrName, jsxName } from './ast.ts'
 import { cleanJsxText, decodeEntities } from './html.ts'
 
-interface Spanned {
-  type: string
-  start: number
-  end: number
-}
-type Node = Spanned & Record<string, unknown>
-
-const isNode = (v: unknown): v is Node =>
-  typeof v === 'object' && v !== null && typeof (v as Node).type === 'string'
+type Node = AnyNode
 
 /** A message found in a module. */
 export interface ExtractedMessage {
@@ -153,27 +146,11 @@ const unwrap = (n: Node): Node => {
   return e
 }
 
-function tagName(name: Node): string {
-  if (name.type === 'JSXIdentifier') return name.name as string
-  if (name.type === 'JSXNamespacedName')
-    return `${(name.namespace as Node).name}:${(name.name as Node).name}`
-  if (name.type === 'JSXMemberExpression')
-    return `${tagName(name.object as Node)}.${(name.property as Node).name}`
-  return ''
-}
-
 const isComponent = (el: Node): boolean => {
   const name = (el.openingElement as Node).name as Node
   if (name.type === 'JSXMemberExpression') return true
-  const n = tagName(name)
+  const n = jsxName(name)
   return /^[A-Z]/.test(n)
-}
-
-const attrName = (a: Node): string => {
-  const n = a.name as Node
-  return n.type === 'JSXNamespacedName'
-    ? `${(n.namespace as Node).name}:${(n.name as Node).name}`
-    : (n.name as string)
 }
 
 function attrs(el: Node): Node[] {
@@ -181,7 +158,7 @@ function attrs(el: Node): Node[] {
 }
 
 function attrLiteral(el: Node, name: string): string | undefined {
-  const a = attrs(el).find((x) => attrName(x) === name)
+  const a = attrs(el).find((x) => jsxAttrName(x) === name)
   const v = a?.value as Node | null | undefined
   if (!v) return undefined
   if (v.type === 'Literal') return String(v.value)
@@ -474,7 +451,7 @@ class Localizer {
   }
 
   private element(el: Node, d: Directives = { notes: [] }): void {
-    const tag = tagName((el.openingElement as Node).name as Node)
+    const tag = jsxName((el.openingElement as Node).name as Node)
     const component = isComponent(el)
     if (!component && (SKIPPED.has(tag) || attrLiteral(el, 'translate') === 'no')) {
       // No text in here, but its links still go to the current locale.
@@ -493,10 +470,11 @@ class Localizer {
 
   /** Links of an element whose text is not extracted, and of everything inside it. */
   private links(el: Node): void {
-    const tag = tagName((el.openingElement as Node).name as Node)
+    const tag = jsxName((el.openingElement as Node).name as Node)
     const link = isComponent(el) ? undefined : LINKS[tag]
     if (link && attrLiteral(el, 'data-locale') !== 'off')
-      for (const a of attrs(el)) if (attrName(a) === link && a.value) this.link(el, a.value as Node)
+      for (const a of attrs(el))
+        if (jsxAttrName(a) === link && a.value) this.link(el, a.value as Node)
     for (const c of el.children as Node[]) if (c.type === 'JSXElement') this.links(c)
   }
 
@@ -504,7 +482,7 @@ class Localizer {
   private svg(el: Node): void {
     for (const c of el.children as Node[]) {
       if (c.type !== 'JSXElement') continue
-      const tag = tagName((c.openingElement as Node).name as Node)
+      const tag = jsxName((c.openingElement as Node).name as Node)
       if (tag === 'title' || tag === 'desc') this.textOnly(c.children as Node[])
       else this.svg(c)
     }
@@ -518,7 +496,7 @@ class Localizer {
         this.walk(a.argument as Node, true)
         continue
       }
-      const name = attrName(a)
+      const name = jsxAttrName(a)
       const value = a.value as Node | null
       if (!value) continue
       const d = this.leading(a.start)
@@ -561,7 +539,10 @@ class Localizer {
 
   /** `href`, `action`: localized (to `hreflang`'s locale when it has one). */
   private link(el: Node, value: Node): void {
-    const lang = attrs(el).find((a) => attrName(a) === 'hreflang')?.value as Node | null | undefined
+    const lang = attrs(el).find((a) => jsxAttrName(a) === 'hreflang')?.value as
+      | Node
+      | null
+      | undefined
     const target = !lang
       ? ''
       : lang.type === 'Literal'
@@ -781,7 +762,7 @@ class Localizer {
   /** Whether an element is part of the sentence around it (a tag) rather than a boundary. */
   private inline(el: Node, unit: boolean): boolean {
     if (isComponent(el)) return false
-    const tag = tagName((el.openingElement as Node).name as Node)
+    const tag = jsxName((el.openingElement as Node).name as Node)
     if (SKIPPED.has(tag) || attrLiteral(el, 'translate') === 'no') return INLINE.has(tag) || unit
     if (!unit && !INLINE.has(tag)) return false
     // Everything inside must be part of the sentence too.
@@ -811,14 +792,14 @@ class Localizer {
   }
 
   private tagHasText(el: Node): boolean {
-    const tag = tagName((el.openingElement as Node).name as Node)
+    const tag = jsxName((el.openingElement as Node).name as Node)
     if (SKIPPED.has(tag) || attrLiteral(el, 'translate') === 'no') return false
     return this.letters(this.pieces(el.children as Node[]))
   }
 
   /** A tag with content (`<0>…</0>`): text or slots inside; else it is `<0/>`. */
   private tagHasContent(el: Node): boolean {
-    const tag = tagName((el.openingElement as Node).name as Node)
+    const tag = jsxName((el.openingElement as Node).name as Node)
     if (SKIPPED.has(tag) || attrLiteral(el, 'translate') === 'no') return false
     return this.pieces(el.children as Node[]).some(
       (p) => p.kind !== 'text' || /[^ \t\n\r]/.test(p.text),
@@ -901,7 +882,7 @@ class Localizer {
           continue
         }
         const el = p.node
-        const tag = tagName((el.openingElement as Node).name as Node)
+        const tag = jsxName((el.openingElement as Node).name as Node)
         const i = tags.length
         tags.push('')
         if (this.tagHasContent(el)) {

@@ -7,6 +7,8 @@
  * and stores keep their values. A CSS-only change swaps the stylesheets and touches nothing else. A config
  * change, a lost connection or a failed update reloads the page.
  */
+
+import { scriptJson } from '#config/text'
 export const RELOAD_PATH = '/__fyrqo/reload'
 /** The page morph, served by the dev server for in-place updates. */
 export const MORPH_PATH = '/__fyrqo/morph.js'
@@ -173,10 +175,6 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
 
 /** The `<script>` to add to every dev page; `buildError` opens the overlay right away. */
 export function devClient(buildError: string | null = null): string {
-  const args =
-    `${JSON.stringify(RELOAD_PATH)},${JSON.stringify(MORPH_PATH)},${JSON.stringify(buildError)}`.replace(
-      /</g,
-      '\\u003c',
-    )
+  const args = [RELOAD_PATH, MORPH_PATH, buildError].map(scriptJson).join(',')
   return `<script type="module">(${client.toString()})(${args})</script>`
 }

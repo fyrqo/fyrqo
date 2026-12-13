@@ -1,3 +1,4 @@
+import { SQLITE_PATH } from '#config/defaults'
 import type { Database, FileStore, KvStore, StoredFile } from '#data'
 import { memoryKv, sqlite } from '#data'
 import type { Locale, Params, Platform, RequestContext, Session, SessionValues } from '#router'
@@ -159,7 +160,7 @@ export function createContext(options: ContextOptions = {}): TestContext {
     locals: options.locals ?? {},
     setHeader: (name: string, value: string) => responseHeaders.set(name, value),
     kv: options.kv ?? memoryKv(),
-    db: options.db ?? sqlite(':memory:'),
+    db: options.db ?? sqlite(SQLITE_PATH),
     files: options.files ?? memoryFiles(),
     locale: options.locale ?? 'en',
     cookies: createCookies(request, responseHeaders),

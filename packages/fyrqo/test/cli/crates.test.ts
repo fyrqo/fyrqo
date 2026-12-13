@@ -7,6 +7,7 @@ import {
   findCrates,
   rustDts,
   rustToTs,
+  scanCrate,
   workerClientGuard,
 } from '../../src/cli/crates.ts'
 import { dataRef, renameField, renameVariant, scanDataTypes } from '../../src/cli/data-types.ts'
@@ -71,6 +72,28 @@ test('Rust types map to TS like serde JSON', () => {
   expect(rustToTs('Result<User, Error>', known)).toBe('User')
   expect(rustToTs('serde_json::Value')).toBe('unknown')
   expect(rustToTs('SomethingElse')).toBe('unknown')
+  // The derive's mapping (dataRef), shared: paths, lifetimes, Cow, () and one-item tuples.
+  expect(rustToTs("std::collections::HashMap<String, Cow<'a, str>>")).toBe('Record<string, string>')
+  expect(rustToTs('Vec<()>')).toBe('null[]')
+  expect(rustToTs('()')).toBe('void')
+  expect(rustToTs('(u8,)')).toBe('number')
+  expect(rustToTs('anyhow::Result<Vec<User>>', known)).toBe('User[]')
+})
+
+test('an export whose parameter takes a closure (`->`) keeps its other parameters', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-arrow-'))
+  mkdirSync(join(root, 'src'), { recursive: true })
+  writeFileSync(join(root, 'Cargo.toml'), '[package]\nname = "arrows"\nversion = "0.1.0"\n')
+  writeFileSync(
+    join(root, 'src/lib.rs'),
+    '#[fyrqo::export]\npub fn apply(n: Box<dyn Fn(u8) -> u8>, f: Vec<(u8, u8)>, label: String) -> u8 { 0 }\n',
+  )
+  try {
+    const c = scanCrate(root)
+    expect(c?.exports[0]?.params.map((p) => p.name)).toEqual(['n', 'f', 'label'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('the generated declarations and dispatch', () => {

@@ -125,3 +125,15 @@ test('init writes a valid placeholder icon (Tauri needs one to compile)', async 
   const conf = JSON.parse(readFileSync(join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'))
   expect(conf.bundle.icon).toEqual(['icons/icon.png'])
 })
+
+test('the placeholder icon is a PNG of a rounded square: clear corners, an opaque middle', async () => {
+  const { placeholderIcon } = await import('../../../src/targets/tauri/init.ts')
+  const { decodePng } = await import('../../../src/config/raster.ts')
+  const image = decodePng(placeholderIcon(64, [1, 2, 3]))
+  expect([image.width, image.height]).toEqual([64, 64])
+  const at = (x: number, y: number) => [
+    ...image.data.subarray((y * 64 + x) * 4, (y * 64 + x) * 4 + 4),
+  ]
+  expect(at(0, 0)[3]).toBe(0)
+  expect(at(32, 32)).toEqual([1, 2, 3, 255])
+})

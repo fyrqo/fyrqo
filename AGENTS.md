@@ -26,7 +26,7 @@ optional Rust runtime that serves the same HTML byte for byte. Tooling runs on B
 | `crates/*` | Rust: `fyrqo` (runtime), `fyrqo-macros` (`#[fyrqo::export]`), `fyrqo-server`, `fyrqo-worker` (Cloudflare), `fyrqo-tauri` |
 | `docs/guide` | **The user docs, single source of truth.** www.fyrqo.com copies them at build time |
 | `docs/ARCHITECTURE.md`, `docs/adr`, `docs/rfcs` | Package boundaries, decisions, proposals |
-| `examples/` | `basic`, `blog`, `rust-app`: used by e2e and parity tests |
+| `examples/` | `basic`, `blog`, `cloudflare`, `i18n`, `rust-app`: used by e2e and parity tests |
 | `e2e/`, `scripts/` | Browser/adapter/runtime tests; codegen, size, release and parity scripts |
 
 ## Commands

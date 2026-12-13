@@ -6,6 +6,7 @@
  */
 
 import { escapeHtml } from '#config/text'
+import { jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
   cleanJsxText,
   decodeEntities,
@@ -16,6 +17,8 @@ import {
 } from '../html.ts'
 import { readIsoDate } from './date.ts'
 import { HINT, KIND_NAMES, notPortableBinding, PortableError } from './errors.ts'
+
+export { unwrapTs }
 
 /** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
 // biome-ignore lint/suspicious/noExplicitAny: the translator reads many node shapes by `type`
@@ -124,38 +127,11 @@ function unwrapChain(node: Node): Node {
   return e
 }
 
-export function unwrapTs(node: Node): Node {
-  let e = node
-  while (
-    e.type === 'TSAsExpression' ||
-    e.type === 'TSSatisfiesExpression' ||
-    e.type === 'TSNonNullExpression' ||
-    e.type === 'ParenthesizedExpression' ||
-    e.type === 'TSTypeAssertion' ||
-    e.type === 'TSInstantiationExpression'
-  )
-    e = e.expression as Node
-  return e
-}
-
 const isFn = (n: Node): boolean =>
   n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression'
 
-function tagName(name: Node): string {
-  if (name.type === 'JSXIdentifier') return name.name
-  if (name.type === 'JSXNamespacedName') return `${name.namespace.name}:${name.name.name}`
-  if (name.type === 'JSXMemberExpression') return `${tagName(name.object)}.${name.property.name}`
-  return 'this'
-}
-
 const isComponentTag = (name: Node): boolean =>
   name.type === 'JSXMemberExpression' || (name.type === 'JSXIdentifier' && /^[A-Z]/.test(name.name))
-
-function attrName(attr: Node): string {
-  return attr.name.type === 'JSXNamespacedName'
-    ? `${attr.name.namespace.name}:${attr.name.name.name}`
-    : attr.name.name
-}
 
 interface Child {
   kind: 'text' | 'element' | 'expr' | 'component'
@@ -2083,7 +2059,7 @@ export class Emitter {
       ops.push(code)
     }
     const build = (el: Node): void => {
-      const tag = tagName(el.openingElement.name)
+      const tag = jsxName(el.openingElement.name)
       push(`<${tag}`)
       let raw: string | undefined
       for (const attr of el.openingElement.attributes as Node[]) {
@@ -2091,7 +2067,7 @@ export class Emitter {
           op(`__h.push_str(&fyrqo::html::spread(&${this.expr(attr.argument, scope)}));`)
           continue
         }
-        let name = attrName(attr)
+        let name = jsxAttrName(attr)
         if (name === 'ref' || name.startsWith('client:') || /^on[A-Z]/.test(name)) continue
         if (name === 'className') name = 'class'
         if (name === 'htmlFor') name = 'for'
@@ -2155,7 +2131,7 @@ export class Emitter {
         groups.push(this.expr(attr.argument, scope))
         continue
       }
-      const name = attrName(attr)
+      const name = jsxAttrName(attr)
       if (skip.has(name)) continue
       const v = attr.value as Node | null
       let value: string
@@ -2185,7 +2161,7 @@ export class Emitter {
 
   private attr(node: Node, name: string): Node | null | undefined {
     for (const a of node.openingElement.attributes as Node[])
-      if (a.type === 'JSXAttribute' && attrName(a) === name) {
+      if (a.type === 'JSXAttribute' && jsxAttrName(a) === name) {
         const v = a.value as Node | null
         if (v === null) return null
         return v.type === 'JSXExpressionContainer' ? v.expression : v
@@ -2227,7 +2203,7 @@ export class Emitter {
   }
 
   private component(node: Node, scope: Scope): string {
-    const name = tagName(node.openingElement.name)
+    const name = jsxName(node.openingElement.name)
     const b = scope.get(name)
     if (b?.kind === 'builtin' && BUILTIN_FLOW.has(b.name)) return this.flow(b.name, node, scope)
     // `<Image>` from fyrqo/image: the same markup rules in Rust (`fyrqo::image`).

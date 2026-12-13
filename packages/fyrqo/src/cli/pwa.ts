@@ -15,8 +15,8 @@ import {
   SERVICE_WORKER_CACHE,
   SERVICE_WORKER_PATH,
 } from '#config/defaults'
+import { scriptJson } from '#config/text'
 import type { ManifestIcon } from './icons.ts'
-import { scriptJson } from './inline-script.ts'
 
 /** Offline behaviour of the service worker. */
 export interface OfflineConfig {

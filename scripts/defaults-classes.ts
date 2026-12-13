@@ -26,6 +26,9 @@ const PLATFORM_ICONS = 'The sizes the platform asks for.'
 const CHANNEL_PROTOCOL =
   "Part of the protocol between Fyrqo's realtime client and server, which ship together."
 
+const OWN_PARTS =
+  "A header between Fyrqo's own parts (the build, the server, the client router), which ship together."
+
 export const CLASSES: Record<string, DefaultClass> = {
   OTLP_BATCH: fixed(
     'Half of what most collectors accept in one request by default; a smaller batch only adds requests.',
@@ -105,6 +108,19 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_CHANNELS_BINDING: fixed('The binding of the Durable Object class above.'),
   CHANNEL_PREFIX: fixed(CHANNEL_PROTOCOL),
   CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
+  CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
+  PRERENDER_HEADER: fixed(OWN_PARTS),
+  CACHE_STATE_HEADER: fixed(OWN_PARTS),
+  ISR_STATES: fixed(OWN_PARTS),
+  CACHE_BUILTIN: fixed(
+    'The documents change with each build: browsers ask again every time, and get a 304 when unchanged.',
+  ),
+  DEV_PATH_PREFIX: fixed(OWN_PARTS),
+  EXPORT_WRAPPER_PREFIX: fixed(
+    'A name between the `fyrqo-macros` crate and the build, which ship together.',
+  ),
+  NAV_HEADER: fixed(OWN_PARTS),
+  CORS_PROBE_HEADER: fixed('Never leaves the process: set and removed again on the same response.'),
   CHANNEL_TOKEN_BYTES: fixed(
     '256 bits of randomness for a session token: a security floor, not a preference.',
   ),

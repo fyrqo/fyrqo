@@ -38,7 +38,7 @@ const cors: Spec = {
 const navigation: Spec = {
   type: 'union',
   doc: '`document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state.',
-  default: 'document',
+  default: d.NAVIGATION,
   of: [
     { type: 'enum', values: ['document', 'client'] },
     {
@@ -186,7 +186,7 @@ export const appSpec: Spec = {
               type: 'enum',
               values: ['memory', 'cloudflare-kv'],
               doc: '`cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent).',
-              default: 'memory',
+              default: d.ISR_STORE_DRIVER,
             },
             binding: str('Workers KV binding name (`cloudflare-kv`).'),
             prefix: str(
@@ -226,14 +226,14 @@ export const serverSpec: Spec = {
         ),
         immutableCacheControl: str('`cache-control` for hashed assets.', d.CACHE_IMMUTABLE),
         cacheControl: str('`cache-control` for other files.', d.CACHE_REVALIDATE),
-        htmlExtension: bool('Serve `/about` from `about.html`.', true),
+        htmlExtension: bool('Serve `/about` from `about.html`.', d.STATIC_HTML_EXTENSION),
         index: {
           type: 'union',
           of: [{ type: 'string' }, { type: 'enum', values: [false] }],
           doc: 'File for `/`.',
           default: d.INDEX_FILE,
         },
-        ranges: bool('Answer `Range` requests.', true),
+        ranges: bool('Answer `Range` requests.', d.STATIC_RANGES),
         etag: bool(
           'An `ETag` from the size and date of each file, with a 304 when the request has it.',
           d.STATIC_ETAG,
@@ -242,7 +242,7 @@ export const serverSpec: Spec = {
           '`Last-Modified` on each file, with a 304 for `If-Modified-Since`.',
           d.STATIC_LAST_MODIFIED,
         ),
-        dotfiles: bool('Serve dotfiles.', false),
+        dotfiles: bool('Serve dotfiles.', d.STATIC_DOTFILES),
         types: { type: 'record', of: { type: 'string' }, doc: 'Media types by extension.' },
       },
     },
@@ -825,9 +825,9 @@ export const configSpec: Spec = {
               type: 'enum',
               values: ['memory', 'sqlite', 'cloudflare-kv'],
               doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
-              default: 'memory',
+              default: d.KV_DRIVER,
             },
-            path: str('SQLite file.', ':memory:'),
+            path: str('SQLite file.', d.SQLITE_PATH),
             binding: str('Workers KV binding name (`cloudflare-kv`).'),
           },
         },
@@ -840,7 +840,7 @@ export const configSpec: Spec = {
               values: ['sqlite', 'd1'],
               doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
             },
-            path: str('SQLite file.', ':memory:'),
+            path: str('SQLite file.', d.SQLITE_PATH),
             binding: str('D1 binding name (`d1`).'),
           },
         },
@@ -960,7 +960,7 @@ export const configSpec: Spec = {
               type: 'enum',
               values: ['tags', 'paths'],
               doc: 'Group operations by tag or path.',
-              default: 'tags',
+              default: d.API_DOCS_GROUPS,
             },
             theme: {
               type: 'object',

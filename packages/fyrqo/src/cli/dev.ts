@@ -1,5 +1,6 @@
 import { type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { DEV_PATH_PREFIX } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import { isUpgraded, serveStatic } from '#serve'
 import { bunFiles, bunUpgrader, bunWebSocket } from '#serve/bun'
@@ -252,7 +253,7 @@ export async function dev(
         async fetch(request, srv) {
           const url = new URL(request.url)
           // The platform's dev endpoints (Cloudflare: `/_fyrqo/dev/scheduled` runs a cron).
-          if (url.pathname.startsWith('/_fyrqo/dev/')) {
+          if (url.pathname.startsWith(DEV_PATH_PREFIX)) {
             await platformChain
             const route = platform?.routes?.[url.pathname]
             if (route) return route(request)

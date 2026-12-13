@@ -1,6 +1,8 @@
 import { parseTraceparent, readEnv } from '#config'
 import {
+  CACHE_BUILTIN,
   CACHE_PAGE,
+  CACHE_STATE_HEADER,
   CHANNEL_PREFIX,
   CLOUDFLARE_CHANNELS_BINDING,
   ENV_MODE,
@@ -10,8 +12,10 @@ import {
   ISR_MAX_ENTRIES,
   ISR_SERVE_STALE,
   ISR_STALE_WHILE_REVALIDATE,
+  type ISR_STATES,
   LANG,
   MODE,
+  PRERENDER_HEADER,
   REALTIME_HEARTBEAT,
   REALTIME_MAX_MESSAGE_BYTES,
   REALTIME_TRANSPORTS,
@@ -32,6 +36,7 @@ import {
   withNonce,
 } from '#config/headers'
 import { isRequestId, noneMatch, varyWith } from '#config/http'
+import { scriptJson } from '#config/text'
 import { type JSX, Suspense } from '#core'
 import { createData } from '#data'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
@@ -293,7 +298,7 @@ const tag = (name: string, attrs: Record<string, string>): string =>
     .join('')}>`
 
 const stateScript = (state: Record<string, unknown>, first: boolean): string =>
-  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${JSON.stringify(state).replace(/</g, '\\u003c')}</script>`
+  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${scriptJson(state)}</script>`
 
 const loaderBody = (manifest: ClientManifest): string =>
   manifest.loader.replace(/<\/script/gi, '<\\/script')
@@ -839,7 +844,7 @@ export function createHandler(app: App): Handler {
         const headers = new Headers()
         // Complete HTML (no streaming): it's stored and replayed.
         const request = new Request(ctx.request.url, {
-          headers: { accept: 'text/html', 'x-fyrqo-prerender': '1' },
+          headers: { accept: 'text/html', [PRERENDER_HEADER]: '1' },
         })
         // The copy is for everyone, so nothing of the visitor who caused it gets in: the request has no
         // cookie or other header of theirs, and `locals` is empty (the hooks filled it for that visitor).
@@ -925,9 +930,9 @@ export function createHandler(app: App): Handler {
     // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
     const key = cacheKey(ctx.url, i18n ? ctx.locale : undefined, app.options?.isr?.maxHosts)
     const page = route.page as PageModule
-    const send = (entry: CacheEntry, state: 'HIT' | 'STALE' | 'MISS'): Response => {
+    const send = (entry: CacheEntry, state: (typeof ISR_STATES)[number]): Response => {
       const headers = new Headers(entry.headers)
-      headers.set('x-fyrqo-cache', state)
+      headers.set(CACHE_STATE_HEADER, state)
       headers.set('age', String(Math.floor((Date.now() - entry.time) / 1000)))
       // CDNs (Vercel, Netlify, Cloudflare...) keep a copy at the edge with the same rules.
       headers.set(
@@ -978,7 +983,7 @@ export function createHandler(app: App): Handler {
       dev,
       ...(propsWarn !== undefined ? { propsWarn } : {}),
     }
-    const prerender = ctx.request.headers.get('x-fyrqo-prerender') === '1'
+    const prerender = ctx.request.headers.get(PRERENDER_HEADER) === '1'
     let extras: PageExtras | undefined
     if (i18n || prefs) {
       const data = new Map<unknown, unknown>()
@@ -1364,7 +1369,7 @@ export function createHandler(app: App): Handler {
     const builtin = builtins.get(url.pathname)
     if (builtin && (request.method === 'GET' || request.method === 'HEAD')) {
       headers.set('content-type', builtin.type)
-      headers.set('cache-control', 'no-cache')
+      headers.set('cache-control', CACHE_BUILTIN)
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
     const api = modeFor(base.platform) === 'api'
@@ -1465,7 +1470,7 @@ export function createHandler(app: App): Handler {
         revalidate !== undefined &&
         !dev &&
         (request.method === 'GET' || request.method === 'HEAD') &&
-        request.headers.get('x-fyrqo-prerender') !== '1' &&
+        request.headers.get(PRERENDER_HEADER) !== '1' &&
         !notShared(route.page.cache) &&
         // Decided before the lookup: hooks that marked this request's answer personal (a cookie, `private`,
         // `no-store`) get a render of its own, whatever copy the cache holds.

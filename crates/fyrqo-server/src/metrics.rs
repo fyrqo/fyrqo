@@ -13,10 +13,10 @@ struct State {
     sum: f64,
     total: u64,
     /// ISR answers by `x-fyrqo-cache` state: HIT, STALE, MISS.
-    isr: [u64; 3],
+    isr: [u64; ISR_STATES.len()],
 }
 
-const ISR_STATES: [&str; 3] = ["HIT", "STALE", "MISS"];
+use fyrqo::defaults::ISR_STATES;
 
 /// What the server has counted so far, for the OTLP exporter.
 pub struct Snapshot {

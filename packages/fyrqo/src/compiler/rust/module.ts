@@ -4,6 +4,7 @@
  * module constants become functions and module `let`s become per-process state.
  */
 import { parseSync } from 'oxc-parser'
+import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import { findIslands } from '../islands.ts'
 import {
   type Binding,
@@ -427,7 +428,7 @@ export function bindingFor(scan: ModuleScan, d: Decl): Binding {
       return {
         kind: 'rust',
         path: d.rust as string,
-        wrapper: [...segs, `__fyrqo_export_${last}`].join('::'),
+        wrapper: [...segs, `${EXPORT_WRAPPER_PREFIX}${last}`].join('::'),
       }
     }
     case 'component':

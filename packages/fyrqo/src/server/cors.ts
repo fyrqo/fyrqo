@@ -1,4 +1,4 @@
-import { CORS_MAX_AGE, CORS_METHODS } from '#config/defaults'
+import { CORS_MAX_AGE, CORS_METHODS, CORS_PROBE_HEADER } from '#config/defaults'
 
 import type { CorsOptions } from '#spec'
 import { isUpgrade } from './upgrade.ts'
@@ -76,8 +76,8 @@ export function withCors(request: Request, response: Response, cors: CorsOptions
 /** Responses from `fetch` or `Response.redirect` have immutable headers: a copy (never of an upgrade). */
 function mutable(response: Response): Response {
   try {
-    response.headers.set('x-fyrqo-probe', '1')
-    response.headers.delete('x-fyrqo-probe')
+    response.headers.set(CORS_PROBE_HEADER, '1')
+    response.headers.delete(CORS_PROBE_HEADER)
     return response
   } catch {
     return isUpgrade(response) ? response : new Response(response.body, response)

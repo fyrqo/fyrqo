@@ -1,7 +1,11 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ENV_WORK_DIR, WORK_DIR } from '../packages/fyrqo/src/config/defaults.ts'
+import {
+  ENV_WORK_DIR,
+  EXPORT_WRAPPER_PREFIX,
+  WORK_DIR,
+} from '../packages/fyrqo/src/config/defaults.ts'
 import { CLASSES } from './defaults-classes.ts'
 import { generate } from './gen-defaults.ts'
 
@@ -76,4 +80,11 @@ test('the Rust macros look for the work folder under the same name and variable'
   )
   expect(macros).toContain(`const WORK_DIR: &str = ${JSON.stringify(WORK_DIR)};`)
   expect(macros).toContain(`const ENV_WORK_DIR: &str = ${JSON.stringify(ENV_WORK_DIR)};`)
+  const exportMacro = readFileSync(
+    join(import.meta.dir, '..', 'crates', 'fyrqo-macros', 'src', 'lib.rs'),
+    'utf8',
+  )
+  expect(exportMacro).toContain(
+    `const EXPORT_WRAPPER_PREFIX: &str = ${JSON.stringify(EXPORT_WRAPPER_PREFIX)};`,
+  )
 })

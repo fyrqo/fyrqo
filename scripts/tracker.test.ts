@@ -2,20 +2,10 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-
-interface Feature {
-  rfc: string
-  id: string
-  feature: string
-  status: 'todo' | 'done'
-  commit?: string
-  date?: string
-}
+import { readTracker } from './gen-roadmap.ts'
 
 const dir = join(import.meta.dir, '..', 'docs', 'rfcs')
-const { features } = JSON.parse(readFileSync(join(dir, 'tracker.json'), 'utf8')) as {
-  features: Feature[]
-}
+const { rfcs, features } = readTracker(readFileSync(join(dir, 'tracker.json'), 'utf8'))
 
 test('ids are unique', () => {
   const ids = features.map((f) => f.id)
@@ -42,4 +32,9 @@ test('every RFC numbered 0009 or later that is accepted or a draft has features 
     const status = readFileSync(join(dir, file), 'utf8').match(/^- Status: (\w+)/m)?.[1]
     if (status === 'accepted' || status === 'draft') expect(tracked.has(n), file).toBe(true)
   }
+})
+
+test('every RFC the features name says what it adds, and every RFC listed has features', () => {
+  const named = [...new Set(features.map((f) => f.rfc))].sort()
+  expect(Object.keys(rfcs).sort()).toEqual(named)
 })

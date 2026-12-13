@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { scriptJson } from '../../src/cli/inline-script.ts'
 import {
   type PwaConfig,
   registerScript,
@@ -7,6 +6,7 @@ import {
   serviceWorker,
   swLoads,
 } from '../../src/cli/pwa.ts'
+import { scriptJson } from '../../src/config/text.ts'
 
 test('the worker precaches what a page loads: build files named in its HTML', () => {
   const html =

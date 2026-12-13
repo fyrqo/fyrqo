@@ -2,6 +2,7 @@ import { readEnv, resolveEnv, type Stage, type TraceContext, traceFor } from '#c
 import {
   ASSETS_PREFIX,
   BODY_LIMIT,
+  CACHE_STATE_HEADER,
   ENV_STAGE,
   HEALTH_PATH,
   METRICS_PATH,
@@ -380,7 +381,7 @@ export function createServer(
               request.method,
               raw.status,
               (performance.now() - started) / 1000,
-              raw.headers.get('x-fyrqo-cache'),
+              raw.headers.get(CACHE_STATE_HEADER),
             )
         }
         let response = compression ? await compression.compress(request, raw, immutablePrefix) : raw

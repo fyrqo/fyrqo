@@ -1,6 +1,5 @@
 import type {
   Expression,
-  JSXAttribute,
   JSXAttributeItem,
   JSXChild,
   JSXElement,
@@ -10,6 +9,7 @@ import type {
   Program,
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
+import { type AnyNode, isNode, jsxAttrName, jsxName, unwrapTs } from './ast.ts'
 import { SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
@@ -63,17 +63,7 @@ export class CompileError extends Error {
   override name = 'CompileError'
 }
 
-interface Spanned {
-  type: string
-  start: number
-  end: number
-}
-
-type AnyNode = Spanned & Record<string, unknown>
 type JSXRoot = JSXElement | JSXFragment
-
-const isNode = (v: unknown): v is AnyNode =>
-  typeof v === 'object' && v !== null && typeof (v as AnyNode).type === 'string'
 
 /** Visits child nodes of `node` (not `node` itself). Return `false` from `fn` to skip a subtree. */
 export function walk(
@@ -125,19 +115,6 @@ function isDynamic(node: AnyNode): boolean {
   return dynamic
 }
 
-function unwrapTs(expr: AnyNode): AnyNode {
-  let e = expr
-  while (
-    e.type === 'TSAsExpression' ||
-    e.type === 'TSSatisfiesExpression' ||
-    e.type === 'TSNonNullExpression' ||
-    e.type === 'ParenthesizedExpression'
-  ) {
-    e = e.expression as AnyNode
-  }
-  return e
-}
-
 function literalValue(expr: AnyNode): { value: string | number | boolean | null } | undefined {
   const e = unwrapTs(expr)
   if (e.type === 'Literal') {
@@ -152,30 +129,11 @@ function literalValue(expr: AnyNode): { value: string | number | boolean | null 
   return undefined
 }
 
-function tagName(name: JSXElementName): string {
-  switch (name.type) {
-    case 'JSXIdentifier':
-      return name.name
-    case 'JSXNamespacedName':
-      return `${name.namespace.name}:${name.name.name}`
-    case 'JSXMemberExpression':
-      return `${tagName(name.object as JSXElementName)}.${name.property.name}`
-    default:
-      return 'this'
-  }
-}
-
 function isComponentName(name: JSXElementName): boolean {
   if (name.type === 'JSXMemberExpression') return true
   if (name.type !== 'JSXIdentifier') return false
   const first = name.name[0] ?? ''
   return first !== first.toLowerCase() || name.name.includes('.')
-}
-
-function attrName(attr: JSXAttribute): string {
-  return attr.name.type === 'JSXNamespacedName'
-    ? `${attr.name.namespace.name}:${attr.name.name.name}`
-    : attr.name.name
 }
 
 const propKey = (name: string): string =>
@@ -280,7 +238,7 @@ class Transformer {
   }
 
   component(node: JSXElement): string {
-    const name = tagName(node.openingElement.name)
+    const name = jsxName(node.openingElement.name)
     const props = this.componentProps(node.openingElement.attributes, node.children)
     return `${this.helper('c')}(${name}, ${props})`
   }
@@ -298,7 +256,7 @@ class Transformer {
         groups.push(this.code(attr.argument as unknown as AnyNode))
         continue
       }
-      const name = attrName(attr)
+      const name = jsxAttrName(attr)
       if (name.startsWith('client:') && this.mode === 'dom') continue
       current.push(this.propEntry(name, attr.value as AnyNode | null))
     }
@@ -352,7 +310,7 @@ class Transformer {
     }
 
     const build = (el: JSXElement, path: number[], inSvg: boolean): string => {
-      const tag = tagName(el.openingElement.name)
+      const tag = jsxName(el.openingElement.name)
       const svg = inSvg || tag === 'svg'
       let html = `<${tag}`
       // A <select>'s value picks one of its options: it is set once they are in (a dynamic list of them included).
@@ -379,7 +337,7 @@ class Transformer {
             html += build(
               kid.node as JSXElement,
               [...path, index],
-              svg && tagName((kid.node as JSXElement).openingElement.name) !== 'foreignObject',
+              svg && jsxName((kid.node as JSXElement).openingElement.name) !== 'foreignObject',
             )
             index++
             continue
@@ -399,7 +357,7 @@ class Transformer {
       return `${html}</${tag}>`
     }
 
-    const tag = tagName(node.openingElement.name)
+    const tag = jsxName(node.openingElement.name)
     const html = build(node, [], false)
     const tmpl = `_tmpl$${this.hoisted.length}`
     const svgRoot = SVG_ELEMENTS.has(tag)
@@ -422,7 +380,7 @@ class Transformer {
       )
       return ''
     }
-    let name = attrName(attr)
+    let name = jsxAttrName(attr)
     if (name.startsWith('client:')) return ''
     if (name === 'className') name = 'class'
     if (name === 'htmlFor') name = 'for'
@@ -476,7 +434,7 @@ class Transformer {
     }
 
     const build = (el: JSXElement): void => {
-      const tag = tagName(el.openingElement.name)
+      const tag = jsxName(el.openingElement.name)
       push(`<${tag}`)
       let raw: string | undefined
       for (const attr of el.openingElement.attributes) {
@@ -484,7 +442,7 @@ class Transformer {
           value(`${this.helper('ssrSpread')}(${this.code(attr.argument as unknown as AnyNode)})`)
           continue
         }
-        let name = attrName(attr)
+        let name = jsxAttrName(attr)
         if (name === 'ref' || name.startsWith('client:') || /^on[A-Z]/.test(name)) continue
         if (name === 'className') name = 'class'
         if (name === 'htmlFor') name = 'for'

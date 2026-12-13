@@ -1,5 +1,5 @@
 import { ISLAND_PROPS_WARN_BYTES, RENDER_TIMEOUT } from '#config/defaults'
-import { escapeHtml } from '#config/text'
+import { cssProperty, escapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
@@ -70,9 +70,6 @@ export function raw(value: unknown): string {
   return v == null ? '' : String(v)
 }
 
-const kebab = (key: string): string =>
-  key.startsWith('--') ? key : key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
-
 /** Renders one attribute, including its leading space, or nothing. */
 export function ssrAttr(name: string, value: unknown): string {
   let v = read(value)
@@ -87,7 +84,7 @@ export function ssrAttr(name: string, value: unknown): string {
     const style = v as Record<string, unknown>
     v = Object.keys(style)
       .filter((k) => style[k] != null && style[k] !== false)
-      .map((k) => `${kebab(k)}:${style[k]}`)
+      .map((k) => `${cssProperty(k)}:${style[k]}`)
       .join(';')
   }
   // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.

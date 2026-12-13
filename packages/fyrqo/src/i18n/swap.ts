@@ -4,6 +4,8 @@
  * catalogs, then swaps it in with the router's morph, in one frame: the old page stays whole
  * until then.
  */
+
+import { NAV_HEADER } from '#config/defaults'
 import { mergeHead, morph } from '#dom/morph'
 import { trustedHTML } from '#dom/trusted'
 import type { I18nConfig, SwapHooks } from './index.ts'
@@ -38,7 +40,7 @@ export async function swap(url: string): Promise<void> {
   const busy = setTimeout(() => (root.dataset.nav = 'loading'), 120)
   try {
     const res = await fetch(url, {
-      headers: { accept: 'text/html', 'x-fyrqo-nav': '1' },
+      headers: { accept: 'text/html', [NAV_HEADER]: '1' },
       credentials: 'same-origin',
     })
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('text/html'))

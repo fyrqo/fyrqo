@@ -185,7 +185,7 @@ pub async fn serve_static(
     if pathname.contains('\0') || pathname.contains('\\') || (pathname.ends_with('/') && pathname != "/") {
         return None;
     }
-    if options.dotfiles != Some(true) && pathname.contains("/.") {
+    if !options.dotfiles.unwrap_or(d::STATIC_DOTFILES) && pathname.contains("/.") {
         return None;
     }
     let index = match &options.index {
@@ -195,7 +195,7 @@ pub async fn serve_static(
     };
     let candidates: Vec<String> = if pathname == "/" {
         index.map(|i| vec![format!("/{i}")]).unwrap_or_default()
-    } else if !extension(&pathname).is_empty() || options.html_extension == Some(false) {
+    } else if !extension(&pathname).is_empty() || !options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION) {
         vec![pathname.clone()]
     } else {
         vec![format!("{pathname}.html"), pathname.clone()]
@@ -278,7 +278,7 @@ async fn respond(
     if unchanged {
         return build(304, Body::Empty, h);
     }
-    let ranges = o.ranges != Some(false);
+    let ranges = o.ranges.unwrap_or(d::STATIC_RANGES);
     if ranges {
         set(&mut h, "accept-ranges", "bytes");
     }

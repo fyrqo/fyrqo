@@ -10,6 +10,7 @@
  * a network failure), it falls back to a normal page load.
  */
 import {
+  NAV_HEADER,
   NAV_PREFETCH_MAX_BYTES,
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
@@ -219,7 +220,7 @@ const emit = (name: string, detail: unknown): boolean =>
 
 async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<Loaded> {
   const headers = new Headers(init.headers)
-  headers.set('x-fyrqo-nav', '1')
+  headers.set(NAV_HEADER, '1')
   headers.set('accept', 'text/html')
   const res = await fetch(url, {
     ...init,

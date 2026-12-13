@@ -1019,7 +1019,10 @@ impl App {
         headers: &[(String, String)],
         platform: Arc<dyn Platform>,
     ) -> (u16, Response) {
-        let mut req = http::Request::builder().uri(url).header("accept", "text/html").header("x-fyrqo-prerender", "1");
+        let mut req = http::Request::builder()
+            .uri(url)
+            .header("accept", "text/html")
+            .header(crate::defaults::PRERENDER_HEADER, "1");
         for (k, v) in headers {
             req = req.header(k.as_str(), v.as_str());
         }
@@ -1172,7 +1175,7 @@ impl Inner {
         {
             let mut r = Response::new(Body::from(b.body.clone()));
             set_header(r.headers_mut(), "content-type", &b.r#type);
-            set_header(r.headers_mut(), "cache-control", "no-cache");
+            set_header(r.headers_mut(), "cache-control", crate::defaults::CACHE_BUILTIN);
             return with_headers(r, &Self::out_headers(&base));
         }
         let api = self.mode(&*base.platform) == "api";
@@ -1300,7 +1303,7 @@ impl Inner {
             if let Some(seconds) = page.revalidate.filter(|_| {
                 !self.dev()
                     && get
-                    && ctx.header("x-fyrqo-prerender") != Some("1")
+                    && ctx.header(crate::defaults::PRERENDER_HEADER) != Some("1")
                     && !crate::cache::not_shared(page.cache.as_deref())
                     // Decided before the lookup: hooks that marked this request's answer personal (a cookie,
                     // `private`, `no-store`) get a render of its own, whatever copy the cache holds.
@@ -1446,7 +1449,7 @@ impl Inner {
         if let Some(h) = &leaf_head {
             head.merge(&h(&with_data(&cv, &leaf_data)));
         }
-        let prerender = ctx.header("x-fyrqo-prerender") == Some("1");
+        let prerender = ctx.header(crate::defaults::PRERENDER_HEADER) == Some("1");
         let (extras, page, prefs) = self.page_extras(ctx, &mut head, prerender);
         let render = Render::new(self.manifest.clone(), self.dev(), !prerender)
             .with_props_warn(self.options.islands.as_ref().and_then(|i| i.props_warn))
@@ -1803,7 +1806,7 @@ impl Inner {
                     headers.append(k, v);
                 }
             }
-            set_header(headers, "x-fyrqo-cache", state);
+            set_header(headers, crate::defaults::CACHE_STATE_HEADER, state);
             #[allow(clippy::cast_possible_truncation)]
             // A copy rendered for this request is newer than `now`: its age is 0, never negative.
             set_header(headers, "age", &(((now - entry.time) / 1000.0).floor().max(0.0) as i64).to_string());
@@ -1854,7 +1857,7 @@ impl Inner {
         let fut: BoxFuture<'static, Option<CacheEntry>> = Box::pin(async move {
             let mut parts = http::Request::new(()).into_parts().0;
             parts.headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
-            parts.headers.insert("x-fyrqo-prerender", HeaderValue::from_static("1"));
+            parts.headers.insert(crate::defaults::PRERENDER_HEADER, HeaderValue::from_static("1"));
             // The copy is for everyone, so nothing of the visitor who caused it gets in: a new context has no
             // cookie or other header of theirs, and no `locals` (the hooks filled those for that visitor).
             let mut fresh = Ctx::new(parts, ctx.url.clone(), Body::Empty, ctx.platform.clone());

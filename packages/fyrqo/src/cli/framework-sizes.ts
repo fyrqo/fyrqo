@@ -34,7 +34,9 @@ export const BUDGETS = {
   // 3.72 KB until `<Await>` rendered again only for its current value (finding 76): +30 B, 3,832 B.
   // 3.75 KB until templates were made through the `fyrqo` Trusted Types policy and signals and computeds took an
   // `equals` comparison (RFC 0018, RFC 0016): +172 B, 3,832 → 4,004 B.
-  runtime: 3.92 * 1024,
+  // 3.92 KB until the style-key helper became one shared copy (config/text.ts `cssProperty`, also the server's):
+  // the same minified bytes (11,131 B), placed elsewhere in the bundle, compress 12 B worse (4,004 → 4,016 B).
+  runtime: 3.93 * 1024,
   loader: 1 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
@@ -90,7 +92,10 @@ export const BUDGETS = {
   // router sent an idempotency key and refused a second submission while the first was on its way (RFC 0018):
   // +194 B, 6,192 → 6,386 B.
   // 6.24 KB until the same renaming (metrics and readiness defaults; no router code changed), +5 B (6,386 → 6,391 B).
-  router: 6.25 * 1024,
+  // 6.25 KB until the navigation request header was named once in the defaults, for the router, the handler and
+  // both runtimes, instead of written in each: the imported name stays a binding (+10 B minified), +11 B
+  // (6,391 → 6,402 B).
+  router: 6.26 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

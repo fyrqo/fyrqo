@@ -3,7 +3,10 @@
  * format. Labels are bounded (a fixed set of methods, the status code), so memory stays flat whatever the traffic.
  * `fyrqo-server` writes the same text.
  */
-import { METRICS_BUCKETS } from '#config/defaults'
+import { ISR_STATES, METRICS_BUCKETS } from '#config/defaults'
+
+const STATES: ReadonlySet<string> = new Set(ISR_STATES)
+const isrState = (s: string): s is (typeof ISR_STATES)[number] => STATES.has(s)
 
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
 
@@ -35,8 +38,7 @@ export class Metrics {
 
   /** Counts a finished request. */
   observe(method: string, status: number, seconds: number, cache: string | null): void {
-    if (cache === 'HIT' || cache === 'STALE' || cache === 'MISS')
-      this.isr.set(cache, (this.isr.get(cache) ?? 0) + 1)
+    if (cache && isrState(cache)) this.isr.set(cache, (this.isr.get(cache) ?? 0) + 1)
     const key = `${METHODS.has(method) ? method : 'OTHER'} ${status}`
     this.counts.set(key, (this.counts.get(key) ?? 0) + 1)
     for (const [i, le] of this.buckets.entries())
@@ -56,7 +58,7 @@ export class Metrics {
         const [method = 'OTHER', status = '0'] = key.split(' ')
         return { method, status: Number(status), n }
       }),
-      isr: ['HIT', 'STALE', 'MISS'].map((state) => ({ state, n: this.isr.get(state) ?? 0 })),
+      isr: ISR_STATES.map((state) => ({ state, n: this.isr.get(state) ?? 0 })),
     }
   }
 
@@ -86,7 +88,7 @@ export class Metrics {
       '# HELP fyrqo_isr_total Pages with `revalidate` answered, by cache state.',
       '# TYPE fyrqo_isr_total counter',
     )
-    for (const state of ['HIT', 'STALE', 'MISS'])
+    for (const state of ISR_STATES)
       lines.push(`fyrqo_isr_total{state="${state}"} ${this.isr.get(state) ?? 0}`)
     return `${lines.join('\n')}\n`
   }

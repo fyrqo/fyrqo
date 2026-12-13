@@ -438,7 +438,7 @@ impl Server {
                 || Some(bare) == self.health_path.as_deref()
                 || Some(bare) == self.ready_path.as_deref();
             if !check && response.status() != http::StatusCode::SWITCHING_PROTOCOLS {
-                let cache = response.headers().get("x-fyrqo-cache").and_then(|v| v.to_str().ok());
+                let cache = response.headers().get(fyrqo::defaults::CACHE_STATE_HEADER).and_then(|v| v.to_str().ok());
                 m.observe(method.as_str(), response.status().as_u16(), started.elapsed().as_secs_f64(), cache);
             }
         }

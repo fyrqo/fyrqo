@@ -1,5 +1,56 @@
 {
-  "$comment": "Every planned feature and whether it is built. A feature is done when it is committed to main: record the commit and its date. scripts/tracker.test.ts checks this file.",
+  "$comment": "Every planned feature and whether it is built. A feature is done when it is committed to main: record the commit and its date. scripts/tracker.test.ts checks this file. `rfcs` says in a sentence what each RFC adds; scripts/gen-roadmap.ts writes the roadmap page's table and feature list from this file.",
+  "rfcs": {
+    "dev": {
+      "title": "The dev server",
+      "adds": "`fyrqo dev` updates pages in place on every change (morph, CSS-only swaps), keeps memory flat across rebuilds and rebuilds only what a change affects"
+    },
+    "0009": {
+      "adds": "Each page loads only the CSS it uses: the build splits the app's styles by page and inlines or links what that page needs"
+    },
+    "0014": {
+      "adds": "Your own small scripts that run before the first paint, stores reflected to `<html>` with no script to write, and whether the server's or the browser's data shows first"
+    },
+    "0015": {
+      "adds": "`*.server.ts`, `src/server/` and `fyrqo/server-only` can't reach the browser (the build fails); only `FYRQO_PUBLIC_` environment variables do"
+    },
+    "0016": {
+      "adds": "The same stores in the browser and on the server (request, session or app scope), updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo"
+    },
+    "0017": {
+      "adds": "Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes"
+    },
+    "0018": {
+      "adds": "Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy"
+    },
+    "0019": {
+      "adds": "One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client"
+    },
+    "0020": {
+      "adds": "Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export"
+    },
+    "0021": {
+      "adds": "Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes"
+    },
+    "0022": {
+      "adds": "`bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects"
+    },
+    "0023": {
+      "adds": "`ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host"
+    },
+    "0024": {
+      "adds": "`fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types"
+    },
+    "0025": {
+      "adds": "`fetch()` in loaders, actions and endpoints on both runtimes, as the Fetch standard describes it for servers, with pooled connections, HTTP/2 and limits"
+    },
+    "0026": {
+      "adds": "Every core used on both runtimes (worker threads in Rust, worker processes in TypeScript), 10% of the machine left free by default, and a `503` instead of a freeze when full"
+    },
+    "0027": {
+      "adds": "Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX"
+    }
+  },
   "features": [
     {
       "rfc": "dev",

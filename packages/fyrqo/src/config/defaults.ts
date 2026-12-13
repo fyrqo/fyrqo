@@ -211,6 +211,12 @@ export const CACHE_PAGE = 'no-cache'
 export const STATIC_ETAG = true
 /** Static files get `Last-Modified` (`server.static.lastModified`). */
 export const STATIC_LAST_MODIFIED = true
+/** Serve `/about` from `about.html`. */
+export const STATIC_HTML_EXTENSION = true
+/** Answer `Range` requests with 206 (and 416 for a range past the end). */
+export const STATIC_RANGES = true
+/** Serve files whose path has a part starting with `.`. */
+export const STATIC_DOTFILES = false
 
 // Documents
 export const LANG = 'en'
@@ -363,6 +369,8 @@ export const API_DOCS_PATH = '/docs/api'
 export const API_DOCS_TRY_IT = true
 /** Where `api.docs.staticExport` writes the page, relative to the output directory. */
 export const API_DOCS_STATIC_OUT = 'api-docs/index.html'
+/** How the API reference groups operations: by tag, or by path. */
+export const API_DOCS_GROUPS = 'tags' as const
 
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
 export const CHANNEL_PREFIX = '/_fyrqo/ch/'
@@ -378,6 +386,8 @@ export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
  * client that opened the stream can send frames into it.
  */
 export const CHANNEL_TOKEN_HEADER = 'x-fyrqo-channel-token'
+/** The header that carries a channel connection's `locals` to the Durable Object that serves it (Cloudflare). */
+export const CHANNEL_LOCALS_HEADER = 'x-fyrqo-channel-locals'
 /** Random bytes in an SSE session's POST token (hex on the wire). */
 export const CHANNEL_TOKEN_BYTES = 32
 
@@ -547,3 +557,29 @@ export const ENV_SCAN_MIN_LENGTH = 8
 export const SERVER_ONLY_DIR = 'server'
 /** An island whose props serialize to more than this many bytes gets a warning in dev: they are in the page's HTML. */
 export const ISLAND_PROPS_WARN_BYTES = 16 * 1024
+
+// Headers between Fyrqo's own parts. Not options: both ends ship together.
+/** On a request the build (or ISR) renders a page with: the page renders as it would be served, uncached. */
+export const PRERENDER_HEADER = 'x-fyrqo-prerender'
+/** On an ISR page's response: `HIT`, `STALE` or `MISS`, which the metrics count. */
+export const CACHE_STATE_HEADER = 'x-fyrqo-cache'
+/** What `CACHE_STATE_HEADER` says: served from the cache, served stale while refreshed behind, or rendered now. */
+export const ISR_STATES = ['HIT', 'STALE', 'MISS'] as const
+/** On the client router's and the locale switch's page fetches: an in-place navigation, not a document load. */
+export const NAV_HEADER = 'x-fyrqo-nav'
+/** Set and removed again to learn whether a response's headers can still change (CORS on an immutable answer). */
+export const CORS_PROBE_HEADER = 'x-fyrqo-probe'
+/** `Cache-Control` of the documents the build hands both runtimes (the OpenAPI document, the API reference). */
+export const CACHE_BUILTIN = 'no-cache'
+/** The paths `fyrqo dev` keeps for the platform's own dev endpoints (Cloudflare: a cron run). */
+export const DEV_PATH_PREFIX = '/_fyrqo/dev/'
+/** The name `#[fyrqo::export]` gives a function's JSON wrapper: `<prefix><name>`, which the build calls. */
+export const EXPORT_WRAPPER_PREFIX = '__fyrqo_export_'
+
+/** `app.navigation`: normal page loads (no JavaScript for navigation). */
+export const NAVIGATION = 'document' as const
+/** Where `ctx.kv` keeps values, and where ISR keeps pages: in memory, per instance. */
+export const KV_DRIVER = 'memory' as const
+export const ISR_STORE_DRIVER = 'memory' as const
+/** The SQLite file of the `sqlite` drivers: an in-memory database, gone at exit. */
+export const SQLITE_PATH = ':memory:'

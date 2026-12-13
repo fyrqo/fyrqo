@@ -1,3 +1,4 @@
+import { cssProperty } from '#config/text'
 import { createRoot, effect, getOwner, isSignal, runWithOwner, untrack } from '#core'
 import { trustedHTML } from './trusted.ts'
 
@@ -249,10 +250,10 @@ export function style(el: HTMLElement | SVGElement, value: Value): void {
     } else {
       next = v as Record<string, unknown>
       // An empty value removes the property (CSSOM `setProperty`).
-      for (const key in prev) if (!(key in next)) el.style.setProperty(kebab(key), '')
+      for (const key in prev) if (!(key in next)) el.style.setProperty(cssProperty(key), '')
       for (const key in next) {
         const val = next[key]
-        el.style.setProperty(kebab(key), val == null || val === false ? '' : String(val))
+        el.style.setProperty(cssProperty(key), val == null || val === false ? '' : String(val))
       }
     }
     prev = next
@@ -260,9 +261,6 @@ export function style(el: HTMLElement | SVGElement, value: Value): void {
   if (reactive(value)) effect(() => set(read(value)))
   else set(value)
 }
-
-const kebab = (key: string): string =>
-  key.startsWith('--') ? key : key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
 
 /** Adds a non-delegated event listener. */
 export function on(el: Element, event: string, handler: EventListener): void {

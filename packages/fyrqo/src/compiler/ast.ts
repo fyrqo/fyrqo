@@ -1,0 +1,76 @@
+/**
+ * Reading oxc's syntax tree, one copy for every compiler pass (islands, transform, i18n, routes, env, server
+ * exports, the Rust translator): what a node is, TypeScript-only wrappers to see through, and JSX names.
+ */
+
+/** What every oxc node has. */
+export interface Spanned {
+  type: string
+  start: number
+  end: number
+}
+
+/** A node read field by field: each pass checks the shape it needs by `type`. */
+export type AnyNode = Spanned & Record<string, unknown>
+
+/** Whether `v` is a node of the tree. */
+export const isNode = (v: unknown): v is AnyNode =>
+  typeof v === 'object' &&
+  v !== null &&
+  'type' in v &&
+  typeof v.type === 'string' &&
+  'start' in v &&
+  typeof v.start === 'number' &&
+  'end' in v &&
+  typeof v.end === 'number'
+
+/**
+ * A node of the caller's node type: inside one tree, every node a pass reads has that type's shape, which
+ * `isNode` checks. The one place that says so to the type checker.
+ */
+const sameKind = <T extends Spanned>(v: unknown, _as: T): v is T => isNode(v)
+
+/** Expressions that only TypeScript sees (`x as T`, `x!`, `x satisfies T`, `<T>x`, `f<T>`), and parentheses. */
+const WRAPPERS = new Set([
+  'TSAsExpression',
+  'TSSatisfiesExpression',
+  'TSNonNullExpression',
+  'TSTypeAssertion',
+  'TSInstantiationExpression',
+  'ParenthesizedExpression',
+])
+
+/** The expression inside TypeScript-only wrappers and parentheses: what runs. */
+export function unwrapTs<T extends Spanned>(node: T): T {
+  let e = node
+  for (;;) {
+    const inner: unknown = WRAPPERS.has(e.type) ? Reflect.get(e, 'expression') : undefined
+    if (!sameKind(inner, e)) return e
+    e = inner
+  }
+}
+
+const field = (o: unknown, key: string): unknown =>
+  typeof o === 'object' && o !== null ? Reflect.get(o, key) : undefined
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+/** A JSX element's name as written: `div`, `svg:rect`, `Ui.Button`, `this.Item`. */
+export function jsxName(name: unknown): string {
+  switch (field(name, 'type')) {
+    case 'JSXIdentifier':
+      return text(field(name, 'name'))
+    case 'JSXNamespacedName':
+      return `${text(field(field(name, 'namespace'), 'name'))}:${text(field(field(name, 'name'), 'name'))}`
+    case 'JSXMemberExpression':
+      return `${jsxName(field(name, 'object'))}.${text(field(field(name, 'property'), 'name'))}`
+    default:
+      return 'this'
+  }
+}
+
+/** A JSX attribute's name as written: `class`, `xlink:href`. */
+export const jsxAttrName = (attr: unknown): string => {
+  const name = field(attr, 'name')
+  return field(name, 'type') === 'JSXNamespacedName' ? jsxName(name) : text(field(name, 'name'))
+}

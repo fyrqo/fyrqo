@@ -13,9 +13,12 @@ export const AREAS = {
   config: {
     defaults: 'defaults.ts',
     'deps-map.json': 'deps-map.json',
+    fs: 'fs.ts',
+    guards: 'guards.ts',
     headers: 'headers.ts',
     http: 'http.ts',
     packages: 'packages.ts',
+    raster: 'raster.ts',
     text: 'text.ts',
   },
   core: { 'jsx-runtime': 'jsx-runtime.ts', 'jsx-dev-runtime': 'jsx-runtime.ts' },
