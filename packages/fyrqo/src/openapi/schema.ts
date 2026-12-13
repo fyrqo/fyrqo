@@ -3,23 +3,12 @@
  * implements Standard Schema v1. Validation runs on the JSON Schema itself (`validate.ts`),
  * with the same algorithm and messages as the Rust runtime.
  */
+import type { StandardSchemaV1 } from '#config/standard-schema'
 import { type Issue, validate } from './validate.ts'
 
-export type JsonSchema = { [key: string]: unknown }
+export type { StandardSchemaV1 }
 
-/** Standard Schema v1 (https://standardschema.dev). */
-export interface StandardSchemaV1<Input = unknown, Output = Input> {
-  readonly '~standard': {
-    readonly version: 1
-    readonly vendor: string
-    readonly validate: (
-      value: unknown,
-    ) =>
-      | { value: Output; issues?: undefined }
-      | { issues: ReadonlyArray<{ message: string; path?: ReadonlyArray<PropertyKey> }> }
-    readonly types?: { readonly input: Input; readonly output: Output }
-  }
-}
+export type JsonSchema = { [key: string]: unknown }
 
 /** Turns a schema into JSON Schema: inline, or hoisting named schemas through `ref`. */
 export type Emit = (schema: Schema<unknown>) => JsonSchema

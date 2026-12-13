@@ -267,6 +267,9 @@ pub const STATIC_HTML_EXTENSION: bool = true;
 pub const STATIC_LAST_MODIFIED: bool = true;
 pub const STATIC_RANGES: bool = true;
 pub const STORE_DEBOUNCE: u64 = 0;
+pub const STORE_GUARD_MESSAGE: &str = "Leave this page? Changes you made will not be saved.";
+pub const STORE_HISTORY_GROUP_MS: u64 = 300;
+pub const STORE_HISTORY_LIMIT: u64 = 50;
 pub const STORE_VERSION: u64 = 1;
 pub const STRICT_CSP_DIRECTIVES: &[&str] =
     &["base-uri 'none'", "require-trusted-types-for 'script'", "trusted-types fyrqo"];

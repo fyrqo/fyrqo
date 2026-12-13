@@ -83,7 +83,14 @@ The server's values, a saved copy and other tabs' changes are [reconciled](/docs
 | `$id` | The store id |
 | `$snapshot()` | Plain values of all writable signals |
 | `$patch(data)` | Set several signals in one batch |
-| `$reset()` | Restore the initial values |
+| `$reset(fields?)` | Back to the values `setup` created (all fields, or these) |
+| `$revert(fields?)` | Back to the baseline (all fields, or these) |
+| `$commit()` | The current state becomes the baseline |
+| `$dirty` | Signal: anything differs from the baseline, compared all the way down |
+| `$isDirty(field)`, `$changes()` | One field; or what differs, by path: `{ 'address.city': { from, to } }` |
+| `$subscribe(fn, { fields? })` | Calls `fn(state, changes)` after each change, outside components; returns the unsubscribe |
+| `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)` | With [`history()`](#undo-and-redo-history) |
+| `$dispose()` | Ends this instance (see [instances](#an-instance-per-key)) |
 | `$ready` | Promise that resolves once persisted data is loaded |
 | `$hydrated` | Signal: `true` once persisted data has been applied |
 
@@ -92,6 +99,53 @@ const cart = useStore(cartStore)
 cart.$patch({ items: [] })
 await cart.$ready
 ```
+
+## Defaults, baseline and unsaved changes
+
+A store knows two starting points. The **defaults** are what `setup` returns; `$reset()` goes back to them ("clear filters", sign-out). The **baseline** is the last state known to be saved: the server's snapshot or the saved copy when the store starts, then whatever `$commit()` marks. `$revert()` goes back to it ("discard changes"), and `$dirty` says whether anything differs from it.
+
+```ts
+const settings = useStore(settingsStore)
+
+settings.$dirty.value            // false: as loaded
+settings.email.value = 'new@example.com'
+settings.$changes()              // { email: { from: 'old@example.com', to: 'new@example.com' } }
+await api.save(settings.$snapshot())
+settings.$commit()               // saved: this is the baseline now
+```
+
+Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A `$commit()` made while the saved copy is still being read keeps its baseline; the copy only sets the baseline when nothing was committed first.
+
+**Asking before leaving.** With `guard: 'dirty'`, a store that has unsaved changes asks before the page is left: a client navigation (refused, it is cancelled) and a reload or a closed tab (the browser's own question). `guard: { message }` words the question a client navigation asks; a function is read each time, for a translated message.
+
+```ts
+export const settingsStore = defineStore('settings', setup, { guard: { message: () => t('unsaved') } })
+```
+
+**Checking what arrives.** `schema` takes any [Standard Schema](https://standardschema.dev) (`s.object(…)`, Zod, Valibot, ArkType…) and checks data that comes from outside: the server's snapshot, the saved copy and other tabs' changes. What it rejects is dropped and the store keeps what it has (development shows why in the console); what it accepts is what it parsed to. A part (a copy saved with `pick`, another tab's change) is checked as part of the whole store.
+
+**Watching from outside components.** `$subscribe((state, changes) => …, { fields })` is for analytics, logging and code that isn't reactive. `select(store, (s) => s.items.value.length)` is a computed that updates only when its result changes (pass `{ equals }` to compare otherwise).
+
+## Undo and redo: `history()`
+
+```ts
+import { defineStore, history } from 'fyrqo/store'
+
+export const editor = defineStore('editor', setup, { history: history({ limit: 50, groupMs: 300 }) })
+
+doc.$undo()
+doc.$redo()
+doc.$canUndo.value
+doc.$batch(() => { doc.title.value = 'New'; doc.tags.value = [] })   // one step
+```
+
+Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
+
+## An instance per key
+
+Stores are global by default: one per page, one per request on the server. `useStore(def, { key })` gives an instance of its own per key, for two editors side by side or a list of widgets. Its `$id` is `<id>:<key>`, and a persisted one is saved under its own key (`fyrqo:<id>:<key>`). `$dispose()` ends an instance: what is waiting for its write is saved, then its effects, saving and cross-tab sync stop, later writes to it (a request answering late) are dropped, and the next `useStore` with that key makes a new one.
+
+In development every store of the page is listed on `globalThis.__FYRQO_STORES__`, for devtools; production builds leave this out.
 
 > [!TIP]
 > Keep stores in `src/stores/`. Rather than one giant store, prefer one store per domain (cart, session, preferences). Unused stores ship no code.

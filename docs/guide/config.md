@@ -413,6 +413,9 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `RESOURCE_RETRY` | `0` | `retry` (or `retry.count`) in `resource` |
 | `RESOURCE_RETRY_DELAY` | `250` | `retry.delay` in `resource` |
 | `RESOURCE_RETRY_MAX_DELAY` | `30000` | `retry.delay` in `resource` |
+| `STORE_GUARD_MESSAGE` | `"Leave this page? Changes you made will not be saved."` | `guard: { message }` in `defineStore` |
+| `STORE_HISTORY_LIMIT` | `50` | `limit` in `history()` |
+| `STORE_HISTORY_GROUP_MS` | `300` | `groupMs` in `history()` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `assetsPrefix` (encoded images are in its `img/` folder) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 

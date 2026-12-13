@@ -355,6 +355,12 @@ export const RESOURCE_RETRY = 0
 /** The wait before the first retry (ms); it doubles for each one after, up to `RESOURCE_RETRY_MAX_DELAY`. */
 export const RESOURCE_RETRY_DELAY = 250
 export const RESOURCE_RETRY_MAX_DELAY = 30_000
+/** What `guard: 'dirty'` asks before a client navigation leaves unsaved changes (browsers word their own on unload). */
+export const STORE_GUARD_MESSAGE = 'Leave this page? Changes you made will not be saved.'
+/** The most undo steps `history()` keeps. */
+export const STORE_HISTORY_LIMIT = 50
+/** Changes this close together (ms) are one undo step: typing a word is one step, not one per letter. */
+export const STORE_HISTORY_GROUP_MS = 300
 
 // Data (`ctx.kv`, `ctx.db`, `ctx.files`)
 /** The `fs` file store's folder, relative to the project root. */

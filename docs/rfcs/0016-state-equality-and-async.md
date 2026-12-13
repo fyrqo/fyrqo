@@ -497,3 +497,14 @@ Docs land with each step (see Docs). The generated API reference comes first, be
   `merge(list, [patch], { arrays: 'byKey' })`.
 - **`maxEntries` bounds the unused entries** of the resource cache: entries in use are bounded by what is on the
   page (RFC 0017).
+- **History is `history: history({ … })`**, a function rather than an options object: the store would have to
+  contain the undo code to read `{ limit }`, in every page that has a store. Given as a function, it is loaded
+  only by the apps that import it. Without it, `$undo` and `$redo` do nothing and `$canUndo` stays false.
+- **`schema` checks a part as part of the whole**: a copy saved with `pick` and another tab's change carry some
+  fields only, so the schema validates them merged into the current state, and only their fields are taken
+  (from what it parsed). An async schema applies the data when it answers.
+- **`maxAge` without a write time is expired**: a copy saved before write times were kept has no age, and
+  expiring it is the safe reading for drafts and caches.
+- **`guard: { message }`** words the question a client navigation asks (a function is read each time, for a
+  translated message); browsers word their own on reload and close.
+- **A disposed instance saves what waits for its write** before it stops, so `$dispose()` loses no edit.

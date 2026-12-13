@@ -73,6 +73,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   RESOURCE_RETRY: option('`retry` (or `retry.count`) in `resource`'),
   RESOURCE_RETRY_DELAY: option('`retry.delay` in `resource`'),
   RESOURCE_RETRY_MAX_DELAY: option('`retry.delay` in `resource`'),
+  STORE_GUARD_MESSAGE: option('`guard: { message }` in `defineStore`'),
+  STORE_HISTORY_LIMIT: option('`limit` in `history()`'),
+  STORE_HISTORY_GROUP_MS: option('`groupMs` in `history()`'),
   IMAGE_PREFIX: option('`assetsPrefix` (encoded images are in its `img/` folder)'),
   I18N_CHUNK_PREFIX: option('`assetsPrefix` (catalog chunks are in its `i18n/` folder)'),
 

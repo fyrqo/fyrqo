@@ -1,10 +1,24 @@
-import { STORE_DEBOUNCE, STORE_VERSION } from '#config/defaults'
+import { STORE_DEBOUNCE, STORE_GUARD_MESSAGE, STORE_VERSION } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { deserialize, SerialError, serialize } from '#config/serial'
-import { batch, createRoot, currentScope, effect, type ReadonlySignal, Signal, signal } from '#core'
+import { describeIssues, type StandardResult, type StandardSchemaV1 } from '#config/standard-schema'
+import {
+  batch,
+  computed,
+  createRoot,
+  currentScope,
+  effect,
+  onCleanup,
+  type ReadonlySignal,
+  Signal,
+  type SignalOptions,
+  signal,
+  untrack,
+} from '#core'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
+import { deep } from './equals.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
-import { type Field, fieldOf } from './shape.ts'
+import { type Field, fieldOf, isPlainObject } from './shape.ts'
 
 type Data = Record<string, unknown>
 
@@ -31,6 +45,11 @@ export interface PersistOptions<T> {
    * Default `true`.
    */
   enabled?: boolean | (() => boolean)
+  /**
+   * Drops a saved copy older than this (ms), counted from when it was written. One written "in the future" (the
+   * clock was changed) counts as expired too, and so does one saved before write times were kept.
+   */
+  maxAge?: number
 }
 
 export interface StoreOptions<T> {
@@ -41,6 +60,55 @@ export interface StoreOptions<T> {
    * `false` writes the data as it comes. Default `true`.
    */
   reconcile?: boolean | ReconcileOptions
+  /**
+   * Checks data arriving from outside (the server's snapshot, the saved copy, other tabs) with any Standard Schema
+   * (`s.object(…)`, Zod, Valibot, ArkType…). What it rejects is dropped, and shown in development; what it accepts
+   * is what it parsed to.
+   */
+  schema?: StandardSchemaV1
+  /**
+   * `'dirty'`: while the store differs from its baseline, leaving the page asks first (a client navigation, a
+   * reload, closing the tab). `{ message }` words the question a client navigation asks.
+   */
+  guard?: 'dirty' | { message: string | (() => string) }
+  /** Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. */
+  history?: StoreHistory
+}
+
+/** A field that differs from the baseline, by path (`email`, `address.city`): what it was and what it is. */
+export interface Change {
+  from: unknown
+  to: unknown
+}
+
+export type Changes = Record<string, Change>
+
+type Fields = [string, Field][]
+
+/** What a store gives the `history()` it is created with. */
+export interface HistoryHost {
+  readonly fields: Fields
+  /** Writes these fields, as one batch. */
+  patch(data: Data): void
+}
+
+/** What `history()` gives a store. */
+export interface HistoryControls {
+  undo(): void
+  redo(): void
+  readonly canUndo: ReadonlySignal<boolean>
+  readonly canRedo: ReadonlySignal<boolean>
+  batch<R>(fn: () => R): R
+}
+
+/** Undo and redo for a store (`history()`); loaded only by apps that use it. */
+export interface StoreHistory {
+  attach(host: HistoryHost): HistoryControls
+}
+
+export interface UseStoreOptions {
+  /** An instance of its own for this key (two editors, a list of widgets); without it, the one shared instance. */
+  key?: string
 }
 
 export interface StoreDefinition<T extends object> {
@@ -49,7 +117,8 @@ export interface StoreDefinition<T extends object> {
   readonly options: StoreOptions<T>
 }
 
-export interface StoreMeta {
+export interface StoreMeta<K extends string = string> {
+  /** The store's id, and `:<key>` for a keyed instance. */
   readonly $id: string
   /** Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). */
   readonly $ready: Promise<void>
@@ -59,11 +128,40 @@ export interface StoreMeta {
   $snapshot(): Data
   /** Sets several fields at once (one batch). */
   $patch(data: Data): void
-  /** Restores the values the store was created with. */
-  $reset(): void
+  /** Back to the values the store was created with (`setup`'s): all fields, or these. */
+  $reset(fields?: K[]): void
+  /** Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. */
+  $revert(fields?: K[]): void
+  /** The current state becomes the baseline: nothing is dirty. */
+  $commit(): void
+  /** Whether anything differs from the baseline, compared all the way down. */
+  readonly $dirty: ReadonlySignal<boolean>
+  $isDirty(field: K): boolean
+  /** What differs from the baseline, by path. */
+  $changes(): Changes
+  /** Calls `fn` after each change (all fields, or these), outside components; returns the unsubscribe. */
+  $subscribe(fn: (state: Data, changes: Changes) => void, options?: { fields?: K[] }): () => void
+  /** Ends this instance: its effects, saving and cross-tab sync stop, and later writes are dropped. */
+  $dispose(): void
+  /** With `history()`: one step back, or forward again. */
+  $undo(): void
+  $redo(): void
+  readonly $canUndo: ReadonlySignal<boolean>
+  readonly $canRedo: ReadonlySignal<boolean>
+  /** Runs `fn` as one batch, and one undo step. */
+  $batch<R>(fn: () => R): R
 }
 
-export type Store<T extends object> = T & StoreMeta
+export type Store<T extends object> = T & StoreMeta<keyof T & string>
+
+/** A computed of a store that updates only when its result changes (`equals` decides, `Object.is` by default). */
+export function select<T extends object, R>(
+  store: Store<T>,
+  fn: (store: Store<T>) => R,
+  options?: SignalOptions<R>,
+): ReadonlySignal<R> {
+  return computed(() => fn(store), options)
+}
 
 /** Defines a global store. Call `useStore(definition)` anywhere to get its instance. */
 export function defineStore<T extends object>(
@@ -80,6 +178,8 @@ const STORES_KEY = Symbol.for('fyrqo.stores')
 interface Registry {
   stores: Map<string, Store<object>>
   serverState?: Data | null
+  /** Development only: the page's stores, published as `globalThis.__FYRQO_STORES__`. */
+  devtools?: Map<string, object>
 }
 
 function browserRegistry(): Registry {
@@ -106,8 +206,6 @@ function serverSnapshot(id: string): Data | undefined {
   return reg.serverState?.[id] as Data | undefined
 }
 
-type Fields = [string, Field][]
-
 /** The fields a store saves and restores: its signals, and its `reactive` objects. */
 function signalFields(state: object): Fields {
   const out: Fields = []
@@ -126,8 +224,13 @@ const values = (fields: Fields): Data => Object.fromEntries(fields.map(([k, s]) 
  *   - in the browser: one instance per page, shared by every island;
  *   - during server rendering: one instance per request, serialized for the client;
  *   - elsewhere on the server (outside a render): a fresh instance, so nothing leaks between requests.
+ * With `key`, an instance of its own per key, in each of these.
  */
-export function useStore<T extends object>(def: StoreDefinition<T>): Store<T> {
+export function useStore<T extends object>(
+  def: StoreDefinition<T>,
+  options: UseStoreOptions = {},
+): Store<T> {
+  const id = options.key === undefined ? def.id : `${def.id}:${options.key}`
   const scope = currentScope()
   if (scope) {
     let map = scope.data.get(STORES_KEY) as Map<string, Store<object>> | undefined
@@ -135,71 +238,215 @@ export function useStore<T extends object>(def: StoreDefinition<T>): Store<T> {
       map = new Map()
       scope.data.set(STORES_KEY, map)
     }
-    let store = map.get(def.id) as Store<T> | undefined
+    let store = map.get(id) as Store<T> | undefined
     if (!store) {
-      store = create(def, false)
-      map.set(def.id, store as Store<object>)
+      const stores = map
+      store = create(def, id, options.key, false, () => stores.delete(id))
+      map.set(id, store as Store<object>)
       let state = scope.data.get(STATE_KEY) as Map<string, () => unknown> | undefined
       if (!state) {
         state = new Map()
         scope.data.set(STATE_KEY, state)
       }
       const s = store
-      state.set(def.id, () => s.$snapshot())
+      state.set(id, () => s.$snapshot())
     }
     return store
   }
-  if (typeof document === 'undefined') return create(def, false)
+  if (typeof document === 'undefined') return create(def, id, options.key, false, () => {})
   const reg = browserRegistry()
-  let store = reg.stores.get(def.id) as Store<T> | undefined
+  let store = reg.stores.get(id) as Store<T> | undefined
   if (!store) {
-    store = create(def, true)
-    reg.stores.set(def.id, store as Store<object>)
+    store = create(def, id, options.key, true, () => reg.stores.delete(id))
+    reg.stores.set(id, store as Store<object>)
   }
   return store
 }
 
-function create<T extends object>(def: StoreDefinition<T>, browser: boolean): Store<T> {
-  return createRoot(() => {
+/** What differs between two values, by path: plain objects are compared field by field, anything else whole. */
+function diff(from: unknown, to: unknown, path: string, out: Changes): void {
+  if (Object.is(from, to)) return
+  if (isPlainObject(from) && isPlainObject(to))
+    for (const k of new Set([...Object.keys(from), ...Object.keys(to)]))
+      diff(from[k], to[k], `${path}.${k}`, out)
+  else if (!deep(from, to)) out[path] = { from, to }
+}
+
+/** Only `keys` of `data`, as `pick` does. */
+const only = (data: Data, keys?: readonly string[]): Data =>
+  keys ? Object.fromEntries(Object.entries(data).filter(([k]) => keys.includes(k))) : data
+
+function create<T extends object>(
+  def: StoreDefinition<T>,
+  id: string,
+  key: string | undefined,
+  browser: boolean,
+  unregister: () => void,
+): Store<T> {
+  return createRoot((dispose) => {
+    const { schema, guard, history } = def.options
     const state = def.setup()
     const fields = signalFields(state)
-    const initial = values(fields)
+    const defaults = values(fields)
+    let disposed = false
 
     const write =
       (merge: <V>(old: unknown, next: V) => V) =>
       (data: Data): void => {
+        // A write after `$dispose` (a resource answering late) goes nowhere.
+        if (disposed) return
         batch(() => {
           for (const [k, s] of fields)
             if (Object.hasOwn(data, k)) s.value = merge(s.peek(), data[k])
         })
       }
     const patch = write((_old, next) => next)
-    // What arrives from outside the app's own code is reconciled.
-    const arrive = write(reconciler(def.options.reconcile))
+    const reconciled = write(reconciler(def.options.reconcile))
+    // What arrives from outside the app's own code is checked by the schema, if any, and reconciled. A part (a
+    // picked copy, another tab's change) is checked as part of the whole, and only its fields are taken.
+    const arrive = (data: Data, from: string): void => {
+      if (!schema) {
+        reconciled(data)
+        return
+      }
+      const take = (r: StandardResult<unknown>): void => {
+        if (r.issues) {
+          if (import.meta.env.DEV)
+            console.error(
+              `[fyrqo] store ${id}: ${from} rejected by its schema: ${describeIssues(r.issues)}`,
+            )
+        } else if (isRecord(r.value)) reconciled(only(r.value, Object.keys(data)))
+      }
+      const r = schema['~standard'].validate({ ...values(fields), ...data })
+      if (r instanceof Promise) r.then(take, reportError)
+      else take(r)
+    }
 
     // The read of the saved copy, when it is on its way (an async storage).
     let reading: Promise<void> | undefined
     if (browser) {
-      const fromServer = serverSnapshot(def.id)
-      if (fromServer) arrive(fromServer)
+      const fromServer = serverSnapshot(id)
+      if (fromServer) arrive(fromServer, 'the server snapshot')
       const persist = def.options.persist === true ? {} : def.options.persist
-      if (persist)
-        reading = setupPersistence(def.id, persist as PersistOptions<object>, fields, arrive)
+      if (persist) {
+        const own =
+          persist.key === undefined || key === undefined
+            ? persist
+            : { ...persist, key: `${persist.key}:${key}` }
+        reading = setupPersistence(id, own as PersistOptions<object>, fields, arrive)
+      }
     }
     const hydrated = signal(!reading)
+    // The baseline: the data the store started with (the server's, then the saved copy's), then each `$commit`.
+    const baseline = signal(values(fields))
+    let committed = false
+    const commit = (): void => {
+      committed = true
+      baseline.value = values(fields)
+    }
+    const dirty = computed(() => {
+      const base = baseline.value
+      return fields.some(([k, f]) => !deep(f.value, base[k]))
+    })
+    const changes = (base: Data, now: Data): Changes => {
+      const out: Changes = {}
+      for (const [k] of fields) diff(base[k], now[k], k, out)
+      return out
+    }
+
+    if (browser && guard) {
+      const message = (): string =>
+        guard === 'dirty'
+          ? STORE_GUARD_MESSAGE
+          : typeof guard.message === 'function'
+            ? guard.message()
+            : guard.message
+      const unload = (e: Event): void => e.preventDefault()
+      const navigate = (e: Event): void => {
+        const cancel: unknown = Reflect.get(Object(Reflect.get(e, 'detail')), 'cancel')
+        if (typeof cancel === 'function' && !confirm(message())) cancel()
+      }
+      // Listening only while dirty: a `beforeunload` listener keeps some browsers from caching the page for Back.
+      effect(() => {
+        if (!dirty.value) return
+        addEventListener('beforeunload', unload)
+        document.addEventListener('fyrqo:navigate-start', navigate)
+        onCleanup(() => {
+          removeEventListener('beforeunload', unload)
+          document.removeEventListener('fyrqo:navigate-start', navigate)
+        })
+      })
+    }
+
+    const steps = history?.attach({ fields, patch })
+    const subscriptions = new Set<() => void>()
 
     const meta: StoreMeta = {
-      $id: def.id,
+      $id: id,
       $ready: Promise.resolve(reading).then(() => {
+        // The saved copy decides the baseline, unless the app has committed meanwhile.
+        if (!committed) baseline.value = values(fields)
         hydrated.value = true
       }),
       $hydrated: hydrated,
       $snapshot: () => values(fields),
       $patch: patch,
-      $reset: () => patch(initial),
+      $reset: (keys) => patch(only(defaults, keys)),
+      $revert: (keys) => patch(only(baseline.peek(), keys)),
+      $commit: commit,
+      $dirty: dirty,
+      $isDirty: (k) => !deep(fields.find(([f]) => f === k)?.[1].peek(), baseline.peek()[k]),
+      $changes: () => changes(baseline.peek(), values(fields)),
+      $subscribe: (fn, options) => {
+        const watched = options?.fields
+          ? fields.filter(([k]) => options.fields?.includes(k))
+          : fields
+        let last = values(watched)
+        const stop = createRoot((end) => {
+          effect(() => {
+            for (const [, f] of watched) f.value
+            const now = values(watched)
+            const changed: Changes = {}
+            for (const [k] of watched) diff(last[k], now[k], k, changed)
+            last = now
+            if (Object.keys(changed).length) untrack(() => fn(values(fields), changed))
+          })
+          return end
+        }, null)
+        subscriptions.add(stop)
+        return () => {
+          subscriptions.delete(stop)
+          stop()
+        }
+      },
+      $dispose: () => {
+        if (disposed) return
+        for (const stop of subscriptions) stop()
+        dispose()
+        disposed = true
+        unregister()
+        if (import.meta.env.DEV && browser) devtools()?.delete(id)
+      },
+      $undo: () => steps?.undo(),
+      $redo: () => steps?.redo(),
+      $canUndo: steps?.canUndo ?? signal(false),
+      $canRedo: steps?.canRedo ?? signal(false),
+      $batch: (fn) => (steps ? steps.batch(fn) : batch(fn)),
     }
-    return Object.assign(state, meta) as Store<T>
+    const store = Object.assign(state, meta) as Store<T>
+    if (import.meta.env.DEV && browser) devtools(true)?.set(id, store)
+    return store
   }, null)
+}
+
+/** In development, every store of the page, for a devtools panel: `globalThis.__FYRQO_STORES__`. */
+function devtools(create?: boolean): Map<string, object> | undefined {
+  const reg = browserRegistry()
+  if (create && !reg.devtools) {
+    reg.devtools = new Map()
+    Object.assign(globalThis, { __FYRQO_STORES__: reg.devtools })
+  }
+  return reg.devtools
 }
 
 /** A store's data in the serialized form; what can't be serialized is an error naming the store and the field. */
@@ -215,6 +462,8 @@ interface Envelope {
   v: number
   /** `1`: `d` is in the serialized form (RFC 0016); absent in copies saved before it, as plain JSON. */
   f?: 1
+  /** When it was written (ms since the epoch), for `maxAge`; absent in copies saved before it was kept. */
+  w?: number
   d: unknown
 }
 
@@ -235,7 +484,7 @@ function setupPersistence(
   id: string,
   opts: PersistOptions<object>,
   fields: Fields,
-  patch: (data: Data) => void,
+  arrive: (data: Data, from: string) => void,
 ): Promise<void> | undefined {
   const driver = resolveStorage(opts.storage)
   const key = opts.key ?? `fyrqo:${id}`
@@ -274,20 +523,25 @@ function setupPersistence(
 
   // Takes the fields of `data` that are persisted and have no later change: an old or tampered
   // entry can't set a field that isn't listed.
-  const merge = (data: Data, t: number): void => {
+  const merge = (data: Data, t: number, from: string): void => {
     const d: Data = {}
     for (const [k] of persisted)
       if (Object.hasOwn(data, k) && t > (at[k] ?? 0)) {
         at[k] = t
         d[k] = known[k] = data[k]
       }
-    patch(d)
+    arrive(d, from)
   }
 
   const unwrap = (raw: unknown): Data | null => {
     if (!raw || typeof raw !== 'object') return null
     const env = raw as Envelope
     if (typeof env.v !== 'number' || !env.d) return null
+    // Expired, or written "in the future" (the clock moved back), or saved before write times were kept.
+    if (opts.maxAge !== undefined) {
+      const age = Date.now() - (env.w ?? Number.NaN)
+      if (!(age >= 0 && age <= opts.maxAge)) return null
+    }
     let d: unknown
     try {
       d = env.f === 1 ? deserialize(env.d) : env.d
@@ -302,7 +556,9 @@ function setupPersistence(
   const save = (): void => {
     wrote = clock = Math.max(Date.now() + tab, clock + 1)
     const d = values(persisted)
-    run(() => driver.set(key, { v: version, f: 1, d: encode(id, d) } satisfies Envelope))
+    run(() =>
+      driver.set(key, { v: version, f: 1, w: Date.now(), d: encode(id, d) } satisfies Envelope),
+    )
   }
   const flush = (): void => {
     const ok = on()
@@ -321,8 +577,19 @@ function setupPersistence(
   }
   const schedule = (): void => {
     clearTimeout(timer)
-    timer = setTimeout(flush, opts.debounce ?? STORE_DEBOUNCE)
+    timer = setTimeout(() => {
+      timer = undefined
+      flush()
+    }, opts.debounce ?? STORE_DEBOUNCE)
   }
+  // A disposed instance saves what is still waiting for its write, and stops listening to other tabs.
+  onCleanup(() => {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      flush()
+    }
+    channel?.close()
+  })
 
   const apply = (raw: unknown): void => {
     loaded = 0
@@ -333,7 +600,7 @@ function setupPersistence(
     }
     try {
       const data = unwrap(raw)
-      if (data) merge(data, 1)
+      if (data) merge(data, 1, 'the saved copy')
     } catch (e) {
       // A failing `migrate` (or odd saved data) drops the saved copy instead of breaking the page.
       reportError(e)
@@ -394,7 +661,7 @@ function setupPersistence(
       // field or the clock moves: during a deploy, a tab of the app's previous (or next) version writes another
       // shape. Anything else sent on the channel (a tab of an older Fyrqo, without a version) is left alone too.
       if (!on() || !d || v !== version) return
-      merge(d, t)
+      merge(d, t, 'another tab')
       if (t > clock) clock = t
       // This tab wrote after that one did, without its change: the saved copy may lack it.
       if (wrote > t) save()

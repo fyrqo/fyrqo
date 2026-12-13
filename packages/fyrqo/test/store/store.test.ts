@@ -293,10 +293,11 @@ describe('persistence', () => {
     const s = useStore(counter(sid, { persist: { storage: 'session' } }))
     s.inc()
     await tick()
-    // The exact bytes: the envelope flags the serialized form (`f: 1`) its data is in.
-    expect(sessionStorage.getItem(`fyrqo:${sid}`)).toBe(
-      '{"v":1,"f":1,"d":[{"count":1,"label":2},1,"x"]}',
-    )
+    // The envelope flags the serialized form (`f: 1`) its data is in, and when it was written (`w`, for `maxAge`).
+    const env = JSON.parse(sessionStorage.getItem(`fyrqo:${sid}`) ?? '{}')
+    expect(Object.keys(env)).toEqual(['v', 'f', 'w', 'd'])
+    expect([env.v, env.f, JSON.stringify(env.d)]).toEqual([1, 1, '[{"count":1,"label":2},1,"x"]'])
+    expect(Math.abs(Date.now() - env.w)).toBeLessThan(1000)
 
     const iid = uid('idb')
     await indexedDBStorage().set(`fyrqo:${iid}`, { v: 1, d: { count: 42 } })

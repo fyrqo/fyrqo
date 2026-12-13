@@ -782,6 +782,7 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | `deep` | Plain objects, arrays, dates, maps and sets compared all the way down. |
 | `defineStore` | Defines a global store. |
 | `draft` | Turns a function that changes a draft into one that gives the next value. |
+| `history` | Undo and redo for the store it is given to. |
 | `indexedDBStorage` | IndexedDB key-value storage (database `fyrqo`, object store `kv`). |
 | `invalidate` | Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use. |
 | `linked` | A writable value that is `compute(source)` again each time `source` changes, and what was written in between. |
@@ -796,6 +797,7 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | `remove` | Removes the items a test picks, or the items with a key. |
 | `resource` | Async data with its state. |
 | `searchParam` | A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`. |
+| `select` | A computed of a store that updates only when its result changes (`equals` decides, `Object.is` by default). |
 | `set` | Writes `value` into a reactive object property by property. |
 | `setIn` | Sets the value at a path, copying only the objects on it (and making the missing ones). |
 | `shallow` | Own keys, or array items, compared with `Object.is`. |
@@ -840,6 +842,14 @@ user.update(draft((d) => { d.address.city = 'Paris' }))
 
 ```ts
 function draft<T>(recipe: (draft: T) => T | undefined): (value: T) => T
+```
+
+#### `history`
+
+Undo and redo for the store it is given to: `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)`.
+
+```ts
+function history<K extends string = string>(options?: HistoryOptions<K>): StoreHistory
 ```
 
 #### `indexedDBStorage`
@@ -1006,6 +1016,14 @@ Back/forward and client navigation update it. On the server it holds `initial`.
 function searchParam(name: string, initial?: string): Signal<string>
 ```
 
+#### `select`
+
+A computed of a store that updates only when its result changes (`equals` decides, `Object.is` by default).
+
+```ts
+function select<T extends object, R>(store: Store<T>, fn: (store: Store<T>) => R, options?: SignalOptions<R>): ReadonlySignal<R>
+```
+
 #### `set`
 
 Writes `value` into a reactive object property by property: what is equal stays, so with `reconcile` only what
@@ -1072,8 +1090,10 @@ Returns the store instance:
 - elsewhere on the server (outside a render): a fresh instance, so nothing leaks between requests.
 ```
 
+With `key`, an instance of its own per key, in each of these.
+
 ```ts
-function useStore<T extends object>(def: StoreDefinition<T>): Store<T>
+function useStore<T extends object>(def: StoreDefinition<T>, options?: UseStoreOptions): Store<T>
 ```
 
 #### `webStorage`
@@ -1089,8 +1109,13 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | Type | What it is |
 | --- | --- |
 | `At` | The type of the value at `P` in `T`. |
+| `Change` | A field that differs from the baseline, by path (`email`, `address.city`). |
+| `Changes` |  |
 | `DeepPartial` | Every part of `T` optional, deeply. |
 | `FetchContext` | What a fetcher gets. |
+| `HistoryControls` | What `history()` gives a store. |
+| `HistoryHost` | What a store gives the `history()` it is created with. |
+| `HistoryOptions` |  |
 | `KeyFilter` | The entries `invalidate` marks stale. |
 | `KeyOptions` | Options of `upsert` and `remove` by key. |
 | `Linked` | A `linked` value. |
@@ -1113,8 +1138,10 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `StorageKind` |  |
 | `Store` |  |
 | `StoreDefinition` |  |
+| `StoreHistory` | Undo and redo for a store (`history()`); loaded only by apps that use it. |
 | `StoreMeta` |  |
 | `StoreOptions` |  |
+| `UseStoreOptions` |  |
 | `Writable` | A value that can be read and written. |
 
 #### `At`
@@ -1124,6 +1151,15 @@ The type of the value at `P` in `T`.
 ```ts
 type At<T, P> = P extends [infer K, ...infer R] ? T extends readonly (infer U)[] ? R extends [] ? U : At<NonNullable<U>, R> : K extends keyof T ? R extends [] ? T[K] : At<NonNullable<T[K]>, R> : never : T
 ```
+
+#### `Change`
+
+A field that differs from the baseline, by path (`email`, `address.city`): what it was and what it is.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `from` | `unknown` |  |
+| `to` | `unknown` |  |
 
 #### `DeepPartial`
 
@@ -1142,6 +1178,35 @@ What a fetcher gets: a signal that aborts when its answer is no longer wanted.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `signal` | `AbortSignal` |  |
+
+#### `HistoryControls`
+
+What `history()` gives a store.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `undo` | `(): void` |  |
+| `redo` | `(): void` |  |
+| `canUndo` | `ReadonlySignal<boolean>` |  |
+| `canRedo` | `ReadonlySignal<boolean>` |  |
+| `batch` | `<R>(fn: () => R): R` |  |
+
+#### `HistoryHost`
+
+What a store gives the `history()` it is created with.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `fields` | `Fields` |  |
+| `patch` | `(data: Data): void` | Writes these fields, as one batch. |
+
+#### `HistoryOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `limit?` | `number` | The most steps kept; the oldest goes first. |
+| `fields?` | `K[]` | Only these fields are undone and redone (default: all). |
+| `groupMs?` | `number` | Changes this close together (ms) are one step, as typing a word is. |
 
 #### `KeyFilter`
 
@@ -1220,6 +1285,7 @@ type Path<T, D extends number = 8> = [D] extends [never] ? never : T extends rea
 | `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Default `true`. |
 | `debounce?` | `number` | Delay writes by this many ms to coalesce bursts. Default 0 (next tick). |
 | `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a store that starts off leaves it alone, and merges what changed meanwhile with it once allowed. Default `true`. |
+| `maxAge?` | `number` | Drops a saved copy older than this (ms), counted from when it was written. One written "in the future" (the clock was changed) counts as expired too, and so does one saved before write times were kept. |
 
 #### `PreferenceDeclaration`
 
@@ -1342,16 +1408,36 @@ mode); a store reports a custom driver's, thrown or rejected, to the page's `err
 | `setup` | `() => T` |  |
 | `options` | `StoreOptions<T>` |  |
 
+#### `StoreHistory`
+
+Undo and redo for a store (`history()`); loaded only by apps that use it.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `attach` | `(host: HistoryHost): HistoryControls` |  |
+
 #### `StoreMeta`
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `$id` | `string` |  |
+| `$id` | `string` | The store's id, and `:<key>` for a keyed instance. |
 | `$ready` | `Promise<void>` | Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). |
 | `$hydrated` | `ReadonlySignal<boolean>` | True after persisted data has been applied. |
 | `$snapshot` | `(): Data` | Plain values of every writable signal field. |
 | `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |
-| `$reset` | `(): void` | Restores the values the store was created with. |
+| `$reset` | `(fields?: K[]): void` | Back to the values the store was created with (`setup`'s): all fields, or these. |
+| `$revert` | `(fields?: K[]): void` | Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. |
+| `$commit` | `(): void` | The current state becomes the baseline: nothing is dirty. |
+| `$dirty` | `ReadonlySignal<boolean>` | Whether anything differs from the baseline, compared all the way down. |
+| `$isDirty` | `(field: K): boolean` |  |
+| `$changes` | `(): Changes` | What differs from the baseline, by path. |
+| `$subscribe` | `(fn: (state: Data, changes: Changes) => void, options?: { fields?: K[]; }): () => void` | Calls `fn` after each change (all fields, or these), outside components; returns the unsubscribe. |
+| `$dispose` | `(): void` | Ends this instance: its effects, saving and cross-tab sync stop, and later writes are dropped. |
+| `$undo` | `(): void` | With `history()`: one step back, or forward again. |
+| `$redo` | `(): void` |  |
+| `$canUndo` | `ReadonlySignal<boolean>` |  |
+| `$canRedo` | `ReadonlySignal<boolean>` |  |
+| `$batch` | `<R>(fn: () => R): R` | Runs `fn` as one batch, and one undo step. |
 
 #### `StoreOptions`
 
@@ -1359,6 +1445,15 @@ mode); a store reports a custom driver's, thrown or rejected, to the page's `err
 | --- | --- | --- |
 | `persist?` | `PersistOptions<T> \| true` |  |
 | `reconcile?` | `boolean \| ReconcileOptions` | Data from outside (the server's snapshot, the saved copy, other tabs) keeps the objects that didn't change, so equal data updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` writes the data as it comes. Default `true`. |
+| `schema?` | `StandardSchemaV1` | Checks data arriving from outside (the server's snapshot, the saved copy, other tabs) with any Standard Schema (`s.object(…)`, Zod, Valibot, ArkType…). What it rejects is dropped, and shown in development; what it accepts is what it parsed to. |
+| `guard?` | `'dirty' \| { message: string \| (() => string); }` | `'dirty'`: while the store differs from its baseline, leaving the page asks first (a client navigation, a reload, closing the tab). `{ message }` words the question a client navigation asks. |
+| `history?` | `StoreHistory` | Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. |
+
+#### `UseStoreOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `key?` | `string` | An instance of its own for this key (two editors, a list of widgets); without it, the one shared instance. |
 
 #### `Writable`
 
@@ -2693,7 +2788,6 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `RouteSpec` |  |
 | `RouteTypes` | What the typed client reads from a `route()` endpoint. |
 | `SecurityScheme` |  |
-| `StandardSchemaV1` | Standard Schema v1 (https://standardschema.dev). |
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
 
 #### `ClientOptions`
@@ -2815,14 +2909,6 @@ What the typed client reads from a `route()` endpoint. Types only.
 | `name?` | `string` |  |
 | `in?` | `'query' \| 'header' \| 'cookie'` |  |
 | `description?` | `string` |  |
-
-#### `StandardSchemaV1`
-
-Standard Schema v1 (https://standardschema.dev).
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `~standard` | `{ readonly version: 1; readonly vendor: string; readonly validate: (value: unknown) => { value: Output; issues?: undefined; } \| { issues: ReadonlyArray<{ message: string; path?: ReadonlyArray<PropertyKey>; }>; }; readonly types?: { readonly input: Input; readonly output: Output; }; }` |  |
 
 #### `TypedRouteHandler`
 
