@@ -1,4 +1,5 @@
 import { createRoot, effect, getOwner, isSignal, runWithOwner, untrack } from '#core'
+import { trustedHTML } from './trusted.ts'
 
 type Value = unknown
 
@@ -79,7 +80,7 @@ export function template(html: string, svg = false): (bind?: (el: Node) => void)
   return (bind) => {
     if (!node) {
       const t = document.createElement('template')
-      t.innerHTML = svg ? `<svg>${html}</svg>` : html
+      t.innerHTML = trustedHTML(svg ? `<svg>${html}</svg>` : html)
       const first = t.content.firstChild as Node
       node = svg ? (first.firstChild as Node) : first
     }

@@ -5,6 +5,7 @@
  * until then.
  */
 import { mergeHead, morph } from '#dom/morph'
+import { trustedHTML } from '#dom/trusted'
 import type { I18nConfig, SwapHooks } from './index.ts'
 import { type LinkOptions, localizeHref, splitPrefix } from './link.ts'
 
@@ -42,7 +43,7 @@ export async function swap(url: string): Promise<void> {
     })
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('text/html'))
       return location.assign(url)
-    const next = new DOMParser().parseFromString(await res.text(), 'text/html')
+    const next = new DOMParser().parseFromString(trustedHTML(await res.text()), 'text/html')
     const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[Symbol.for('fyrqo.swap')]
     await hooks?.prepare(next)
     const run = (): void => {
