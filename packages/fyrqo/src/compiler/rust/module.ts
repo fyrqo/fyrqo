@@ -54,6 +54,10 @@ export interface ModuleScan {
     cache?: string
     ssr?: boolean
     search?: boolean
+    /** `export const rateLimit = { limit, window, key }`, as literals. */
+    rateLimit?: { limit: number; window: number; key?: string }
+    /** `export const idempotent = { ttl }`: the literal `ttl`, or `null` for the default. */
+    idempotent?: number | null
   }
 }
 
@@ -164,6 +168,54 @@ const literalOf = (n: Node | null | undefined): unknown => {
   return undefined
 }
 
+/** `export const rateLimit`'s object literal: numbers for `limit` and `window`, a string for `key`. */
+function rateLimitOf(n: Node | null | undefined, file: string, source: string) {
+  const e = n ? unwrapTs(n) : undefined
+  const fail = (): never => {
+    throw new PortableError(
+      'Write `rateLimit` as a literal: `{ limit: 5, window: 60, key: "ip" }`.',
+      file,
+      source,
+      e?.start ?? 0,
+    )
+  }
+  if (e?.type !== 'ObjectExpression') return fail()
+  const out: Record<string, unknown> = {}
+  const props: Node[] = e.properties
+  for (const p of props) {
+    if (p.type !== 'Property' || p.computed || p.key.type !== 'Identifier') return fail()
+    out[p.key.name] = literalOf(p.value)
+  }
+  const { limit, window, key } = out
+  if (typeof limit !== 'number' || typeof window !== 'number') return fail()
+  if (key !== undefined && key !== 'ip' && key !== 'session' && key !== 'global') return fail()
+  return { limit, window, ...(typeof key === 'string' ? { key } : {}) }
+}
+
+/** `export const idempotent`'s object literal: `{}` or `{ ttl: <seconds> }`. */
+function idempotentOf(n: Node | null | undefined, file: string, source: string): number | null {
+  const e = n ? unwrapTs(n) : undefined
+  const fail = (): never => {
+    throw new PortableError(
+      'Write `idempotent` as a literal: `{}` or `{ ttl: 3600 }`.',
+      file,
+      source,
+      e?.start ?? 0,
+    )
+  }
+  if (e?.type !== 'ObjectExpression') return fail()
+  let ttl: number | null = null
+  const props: Node[] = e.properties
+  for (const p of props) {
+    if (p.type !== 'Property' || p.computed || p.key.type !== 'Identifier' || p.key.name !== 'ttl')
+      return fail()
+    const v = literalOf(p.value)
+    if (typeof v !== 'number') return fail()
+    ttl = v
+  }
+  return ttl
+}
+
 export function scanModule(
   file: string,
   id: string,
@@ -259,6 +311,8 @@ export function scanModule(
               scan.options.ssr = literalOf(init) as boolean
             // The schema itself reaches the Rust runtime through operations.json.
             if (name === 'search') scan.options.search = true
+            if (name === 'rateLimit') scan.options.rateLimit = rateLimitOf(init, file, source)
+            if (name === 'idempotent') scan.options.idempotent = idempotentOf(init, file, source)
           }
         }
         if (exported) scan.exports.set(name, name)
@@ -601,8 +655,10 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     const exported = [...scan.exports].find(([, local]) => local === d.name)?.[0]
     const routeFn =
       exported &&
-      (scan.kind === 'page' || scan.kind === 'layout') &&
-      (exported === 'loader' || exported === 'action')
+      (((scan.kind === 'page' || scan.kind === 'layout') &&
+        (exported === 'loader' || exported === 'action')) ||
+        (exported === 'guard' &&
+          (scan.kind === 'page' || scan.kind === 'layout' || scan.kind === 'endpoint')))
     const endpoint =
       exported && scan.kind === 'endpoint' && /^(GET|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(exported)
     const hook = exported === 'handle' && scan.kind === 'hooks'

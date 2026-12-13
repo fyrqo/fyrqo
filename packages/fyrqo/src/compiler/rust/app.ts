@@ -148,17 +148,41 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       ? `Some(fyrqo::app::head_fn(${f}))`
       : `Some(fyrqo::app::head_fn(|_v| ${f}()))`
   }
-  const loadOf = (m: ModuleScan, name: 'loader' | 'action'): string => {
+  const loadOf = (m: ModuleScan, name: 'loader' | 'action' | 'guard'): string => {
     const f = exportFn(m, name)
     return f ? `Some(fyrqo::app::load_fn(${f}))` : 'None'
+  }
+  /** `p.rate_limit = …;` from `export const rateLimit`, or nothing. */
+  const rateLimitOf = (m: ModuleScan, v: string): string[] => {
+    const i = m.options.idempotent
+    const once =
+      i === undefined
+        ? []
+        : [
+            `${v}.idempotent = Some(${i === null ? 'fyrqo::defaults::IDEMPOTENCY_TTL' : `${Math.floor(i)}u64`});`,
+          ]
+    const r = m.options.rateLimit
+    if (!r) return once
+    const key = r.key
+      ? `Some(fyrqo::spec::RateLimitKey::${r.key[0]?.toUpperCase()}${r.key.slice(1)})`
+      : 'None'
+    return [
+      ...once,
+      `${v}.rate_limit = Some(fyrqo::spec::RateLimitRule { limit: ${Math.floor(r.limit)}, window: ${Math.floor(r.window)}, key: ${key} });`,
+    ]
   }
   const page = (file: string): string => {
     const m = mod(file)
     const lines = [
       `let mut p = fyrqo::PageModule::new(${renderOf(m)});`,
       `p.load = ${loadOf(m, 'loader')};`,
+      `p.guard = ${loadOf(m, 'guard')};`,
     ]
-    lines.push(`p.action = ${loadOf(m, 'action')};`, `p.head = ${headOf(m)};`)
+    lines.push(
+      `p.action = ${loadOf(m, 'action')};`,
+      `p.head = ${headOf(m)};`,
+      ...rateLimitOf(m, 'p'),
+    )
     if (m.options.prerender) lines.push('p.prerender = true;')
     if (m.options.search) lines.push('p.search = true;')
     if (m.options.revalidate !== undefined)
@@ -176,13 +200,17 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   }
   const layout = (file: string): string => {
     const m = mod(file)
-    return `std::sync::Arc::new(fyrqo::LayoutModule { render: ${renderOf(m)}, load: ${loadOf(m, 'loader')}, head: ${headOf(m)} })`
+    return `std::sync::Arc::new(fyrqo::LayoutModule { render: ${renderOf(m)}, load: ${loadOf(m, 'loader')}, head: ${headOf(m)}, guard: ${loadOf(m, 'guard')} })`
   }
   const boundary = (b: BoundaryFile): string =>
     `std::sync::Arc::new(fyrqo::Boundary { page: ${page(b.file)}, layouts: vec![${b.layouts.map(layout).join(', ')}] })`
   const endpoint = (file: string): string => {
     const m = mod(file)
-    const lines = ['let mut e = fyrqo::EndpointModule::default();']
+    const lines = [
+      'let mut e = fyrqo::EndpointModule::default();',
+      `e.guard = ${loadOf(m, 'guard')};`,
+      ...rateLimitOf(m, 'e'),
+    ]
     for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
       const f = exportFn(m, method)
       if (f)
@@ -225,6 +253,22 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   }
   const hooks = modules.get(hooksFile)
   const handle = hooks ? exportFn(hooks, 'handle') : undefined
+  // `handleError`: async, or a plain function wrapped into one.
+  const onError = hooks ? exportFn(hooks, 'handleError') : undefined
+  const onErrorAsync = hooks
+    ? hooks.locals.get(hooks.exports.get('handleError') ?? '')?.async === true
+    : false
+  const errorHook = onError
+    ? `  b = b.on_error(fyrqo::app::error_fn(${onErrorAsync ? onError : `|v| async move { ${onError}(v) }`}));\n`
+    : ''
+  // `audit`: same, for `ctx.audit` events.
+  const audit = hooks ? exportFn(hooks, 'audit') : undefined
+  const auditAsync = hooks
+    ? hooks.locals.get(hooks.exports.get('audit') ?? '')?.async === true
+    : false
+  const auditHook = audit
+    ? `  b = b.audit(fyrqo::app::error_fn(${auditAsync ? audit : `|v| async move { ${audit}(v) }`}));\n`
+    : ''
   const channels = channelFiles.map((f) => {
     const m = mod(f)
     const name = basename(f, '.ts')
@@ -276,7 +320,7 @@ pub fn app() -> fyrqo::AppBuilder {
   for f in fallbacks() {
     b = b.fallback(f);
   }
-${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${channels.join('')}  b
+${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${errorHook}${auditHook}${channels.join('')}  b
 }
 `)
   return {

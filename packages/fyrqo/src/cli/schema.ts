@@ -120,6 +120,51 @@ export const appSpec: Spec = {
         ),
       },
     },
+    session: {
+      type: 'object',
+      doc: '`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes).',
+      keys: {
+        cookie: str(
+          "The session cookie's name. `__Host-` makes browsers require Secure, Path=/ and no Domain; it is dropped in `fyrqo dev`.",
+          d.SESSION_COOKIE,
+        ),
+        maxAge: num(
+          'Seconds a session lasts from when it starts (absolute timeout).',
+          d.SESSION_MAX_AGE,
+        ),
+        idle: num(
+          'Seconds without a request after which a session ends (idle timeout).',
+          d.SESSION_IDLE,
+        ),
+        secretEnv: str(
+          'The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate without signing anyone out. 32+ characters each.',
+          d.SESSION_SECRET_ENV,
+        ),
+        store: {
+          type: 'enum',
+          values: ['cookie', 'kv'],
+          doc: "Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can.",
+          default: d.SESSION_STORE,
+        },
+      },
+    },
+    rateLimit: {
+      type: 'record',
+      of: {
+        type: 'object',
+        keys: {
+          limit: num('Requests allowed per window.'),
+          window: num('The window, in seconds.'),
+          key: {
+            type: 'enum',
+            values: ['ip', 'session', 'global'],
+            doc: "Who a count is for: the client's address, `ctx.session.id`, or everyone together.",
+            default: d.RATE_LIMIT_KEY,
+          },
+        },
+      },
+      doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a prefix ends in `*`), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes.",
+    },
     isr: {
       type: 'object',
       doc: 'Incremental static regeneration.',
@@ -298,6 +343,11 @@ export const serverSpec: Spec = {
               type: 'enum',
               values: ['json', 'text'],
               doc: 'How a request is written: one JSON object per line (when not set), or plain text.',
+            },
+            redact: {
+              type: 'array',
+              of: { type: 'string' },
+              doc: 'More query parameters whose values are written as `[redacted]`, in any case. `token`, `code`, `password`, `secret`, `key`, `signature` and the like always are.',
             },
           },
         },
@@ -609,6 +659,14 @@ export const configSpec: Spec = {
           'Send `Content-Security-Policy-Report-Only` instead, to try a policy first.',
           false,
         ),
+        sri: bool(
+          'Subresource Integrity: an `integrity` hash on every script and stylesheet the build wrote, and an import map with the hash of each module, so the browser refuses a file changed on a CDN or in transit.',
+          false,
+        ),
+        cspNonce: bool(
+          "A fresh nonce in `script-src` for every rendered page: on every script Fyrqo writes, and in `ctx.nonce` for the app's own (`<script nonce={…}>`). The hashes stay, so cached and prerendered pages still run.",
+          false,
+        ),
         hsts: {
           type: 'union',
           of: [
@@ -629,6 +687,20 @@ export const configSpec: Spec = {
           type: 'union',
           of: [{ type: 'boolean' }, { type: 'enum', values: ['DENY', 'SAMEORIGIN'] }],
           doc: '`X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`.',
+          default: false,
+        },
+        preset: {
+          type: 'enum',
+          values: ['strict'],
+          doc: "`strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, and `sri`. Set an option to change it.",
+        },
+        crossOriginResourcePolicy: {
+          type: 'union',
+          of: [
+            { type: 'boolean' },
+            { type: 'enum', values: ['same-origin', 'same-site', 'cross-origin'] },
+          ],
+          doc: '`Cross-Origin-Resource-Policy`. `true` is `same-origin`.',
           default: false,
         },
         crossOriginOpenerPolicy: {
@@ -1112,6 +1184,12 @@ export const configSpec: Spec = {
         ),
         css: num('Brotli KB for CSS.', d.BUDGET_CSS),
       },
+    },
+    sourcemap: {
+      type: 'union',
+      of: [{ type: 'boolean' }, { type: 'enum', values: ['hidden'] }],
+      doc: "Source maps of a production build: `'hidden'` writes them to `dist/sourcemaps/`, never served or linked, for an error reporter; `true` puts them next to the files, linked. The dev server always has them.",
+      default: d.SOURCEMAP,
     },
     navigation: { ...navigation, doc: 'Same as `app.navigation`.' },
     port: num('Dev server port; preview uses the next one.', d.DEV_PORT),

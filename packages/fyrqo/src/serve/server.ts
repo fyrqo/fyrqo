@@ -9,6 +9,7 @@ import {
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
+import { redactNames, redactQuery } from './log.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
 import type { AppLike, ExecutionContext, LogEntry, Platform, ServeOptions } from './types.ts'
@@ -92,10 +93,12 @@ export function createServer(
     : null
   const health = feature<{ path?: string }>(options.health, stage)
   const healthPath = health ? (health.path ?? HEALTH_PATH) : null
-  const logs = feature<{ format?: 'json' | 'text'; write?: (e: LogEntry) => void }>(
-    options.logs,
-    stage,
-  )
+  const logs = feature<{
+    format?: 'json' | 'text'
+    redact?: string[]
+    write?: (e: LogEntry) => void
+  }>(options.logs, stage)
+  const redacted = redactNames(logs?.redact)
   const write =
     logs?.write ??
     (logs?.format === 'text'
@@ -263,10 +266,11 @@ export function createServer(
             time: new Date().toISOString(),
             id,
             method: request.method,
-            path: url.pathname + url.search,
+            path: redactQuery(url.pathname + url.search, redacted),
             status: response.status,
             ms: Math.round((performance.now() - started) * 10) / 10,
             ip,
+            runtime: 'js',
           })
         }
         return response

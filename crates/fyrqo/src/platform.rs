@@ -17,6 +17,10 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn client_address(&self) -> Option<String> {
         None
     }
+    /// This request's id, when the host makes them (`fyrqo-server`'s `requestId`).
+    fn request_id(&self) -> Option<String> {
+        None
+    }
     /// Whether the host finishes WebSocket upgrades (a 101 carrying `realtime::WsUpgrade`).
     fn can_upgrade(&self) -> bool {
         false

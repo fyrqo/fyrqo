@@ -4,10 +4,12 @@ export type { CorsOptions } from './cors.ts'
 export type {
   App,
   AppOptions,
+  AuditSink,
   Builtin,
   ClientManifest,
   ClientNavigation,
   Handle,
+  HandleError,
   Handler,
   HookContext,
   Hooks,

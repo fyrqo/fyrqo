@@ -47,14 +47,30 @@ export const CLASSES: Record<string, DefaultClass> = {
   CROSS_ORIGIN_OPENER_POLICY: option(
     '`security.crossOriginOpenerPolicy` (the value `true` stands for)',
   ),
+  CROSS_ORIGIN_RESOURCE_POLICY: option(
+    '`security.crossOriginResourcePolicy` (the value `true` stands for)',
+  ),
   PERMISSIONS_POLICY: option('`security.permissionsPolicy` (the value `true` stands for)'),
   CSP_DIRECTIVES: option('`security.csp` (the policy `true` stands for)'),
+  IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
+  LOG_REDACT: option('`server.logs.redact` adds names to these'),
+  STRICT_CSP_DIRECTIVES: option("`security.csp` directives change them under `preset: 'strict'`"),
   STORE_VERSION: option('`persist.version` in `defineStore`'),
   STORE_DEBOUNCE: option('`persist.debounce` in `defineStore`'),
   IMAGE_PREFIX: option('`assetsPrefix` (encoded images are in its `img/` folder)'),
   I18N_CHUNK_PREFIX: option('`assetsPrefix` (catalog chunks are in its `i18n/` folder)'),
 
   // Fixed by design
+  LOG_REDACTED: fixed('What log readers search for; the same from both servers.'),
+  SESSION_KV_PREFIX: fixed(
+    'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
+  ),
+  SOURCEMAP_DIR: fixed(
+    "A folder of `outDir` that is never served; error reporters' upload steps look for it there.",
+  ),
+  CSP_NONCE_SOURCE: fixed(
+    "The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source.",
+  ),
   ENV_MODE: fixed(ENV_NAME),
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),

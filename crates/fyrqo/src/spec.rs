@@ -110,6 +110,12 @@ pub struct AppOptions {
     /// Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferences: Option<PreferencesOptions>,
+    /// `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionOptions>,
+    /// Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own.
+    #[serde(rename = "rateLimit", default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit: Option<IndexMap<String, RateLimitRule>>,
     /// Set by `fyrqo dev`.
     #[serde(default)]
     pub dev: bool,
@@ -173,6 +179,12 @@ pub struct ClientManifest {
     /// Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it).
     #[serde(default)]
     pub i18n: IndexMap<String, IndexMap<String, String>>,
+    /// `security.sri`: URL → `sha384-…` of every script and stylesheet the build wrote, for `integrity` attributes.
+    #[serde(default)]
+    pub integrity: IndexMap<String, String>,
+    /// `security.sri`: the import map with every script's integrity, so modules loaded by `import()` are checked too.
+    #[serde(rename = "importMap", default, skip_serializing_if = "Option::is_none")]
+    pub import_map: Option<String>,
 }
 
 /// A channel's contract as JSON Schemas: an entry of `channels.json` (channel name → contract).
@@ -647,6 +659,39 @@ impl Prerender {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum RateLimitKey {
+    #[serde(rename = "ip")]
+    Ip,
+    #[serde(rename = "session")]
+    Session,
+    #[serde(rename = "global")]
+    Global,
+}
+
+impl RateLimitKey {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RateLimitKey::Ip => "ip",
+            RateLimitKey::Session => "session",
+            RateLimitKey::Global => "global",
+        }
+    }
+}
+
+/// A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct RateLimitRule {
+    /// Requests allowed per window.
+    pub limit: u64,
+    /// The window, in seconds.
+    pub window: u64,
+    /// Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<RateLimitKey>,
+}
+
 /// Realtime channels: heartbeat, message size limit, transports.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct RealtimeOptions {
@@ -662,6 +707,45 @@ pub struct RealtimeOptions {
     /// Transports offered: `websocket`, `sse`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transports: Option<Vec<Transport>>,
+}
+
+/// `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct SessionOptions {
+    /// The session cookie's name. Default `__Host-fyrqo-session` (without `__Host-` in `fyrqo dev`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie: Option<String>,
+    /// Seconds a session lasts from when it starts (absolute timeout). Default 86 400.
+    #[serde(rename = "maxAge", default, skip_serializing_if = "Option::is_none")]
+    pub max_age: Option<u64>,
+    /// Seconds without a request after which a session ends (idle timeout). Default 1 800.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<u64>,
+    /// The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate. 32+ characters each. Default `SESSION_SECRET`.
+    #[serde(rename = "secretEnv", default, skip_serializing_if = "Option::is_none")]
+    pub secret_env: Option<String>,
+    /// Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<SessionOptionsStore>,
+}
+
+/// Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum SessionOptionsStore {
+    #[serde(rename = "cookie")]
+    Cookie,
+    #[serde(rename = "kv")]
+    Kv,
+}
+
+impl SessionOptionsStore {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SessionOptionsStore::Cookie => "cookie",
+            SessionOptionsStore::Kv => "kv",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]

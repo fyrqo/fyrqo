@@ -489,6 +489,41 @@ export class Emitter {
     }
   }
 
+  /**
+   * `ctx.cookies.get/set/delete(…)` and `ctx.session.get/has/set/delete/regenerate/destroy/authAge(…)`: the same
+   * cookies and session (format included) on the Rust runtime.
+   */
+  private cookieOrSessionCall(e: Node, callee: Node, scope: Scope): string | undefined {
+    const holder = unwrapTs(callee.object)
+    if (holder.type !== 'MemberExpression' || holder.computed) return undefined
+    const which = holder.property.name
+    if (which !== 'cookies' && which !== 'session') return undefined
+    const root = unwrapTs(holder.object)
+    const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+    if (b?.kind !== 'ctx') return undefined
+    const c = b.rust
+    const m = String(callee.property.name)
+    const a = this.args(e, scope)
+    const u = 'fyrqo::Value::Undefined'
+    const key = `&${a[0] ?? u}.to_js_string()`
+    const calls: Record<string, string> = {
+      'cookies.get': `${c}.cookie(${key}).map_or(${u}, fyrqo::Value::from)`,
+      'cookies.set': `{ ${c}.set_cookie(${key}, &${a[1] ?? u}.to_js_string(), &${a[2] ?? u}); ${u} }`,
+      'cookies.delete': `{ ${c}.delete_cookie(${key}, &${a[1] ?? u}); ${u} }`,
+      'session.get': `${c}.session_get(${key})?`,
+      'session.has': `${c}.session_has(${key})?`,
+      'session.set': `${c}.session_set(${key}, &${a[1] ?? u})?`,
+      'session.delete': `${c}.session_delete(${key})?`,
+      'session.regenerate': `${c}.session_regenerate()?`,
+      'session.destroy': `${c}.session_destroy()?`,
+      'session.authAge': `${c}.session_auth_age()?`,
+    }
+    const call = calls[`${which}.${m}`]
+    if (!call)
+      this.fail(callee.property, `\`ctx.${which}.${m}()\` is not portable to the Rust runtime.`)
+    return call
+  }
+
   /** `ctx.…` chains in loaders, actions and endpoints. */
   private ctxMember(e: Node, scope: Scope): string | undefined {
     const path: string[] = []
@@ -517,6 +552,10 @@ export class Emitter {
       return `fyrqo::Value::from(${c}.param(${rustStr(field)}).map(str::to_string))`
     if (a === 'search' && field) return `${c}.search().get(${rustStr(field)})`
     if (a === 'locals' && field) return `${c}.local(${rustStr(field)})`
+    if (a === 'nonce' && path.length === 1) return `${c}.nonce()`
+    if (a === 'requestId' && path.length === 1) return `fyrqo::Value::str(${c}.request_id())`
+    if (a === 'session' && field === 'id') return `${c}.session_id()?`
+    if (a === 'session' && field === 'isNew') return `${c}.session_is_new()?`
     if (a === 'request' && field === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
     if (a === 'request' && field === 'url') return `fyrqo::Value::str(${c}.url.href())`
     if (path.length === 1 && a) return `${c}.to_value().get(${rustStr(a)})`
@@ -698,8 +737,17 @@ export class Emitter {
     if (callee.type === 'MemberExpression' && !callee.computed) {
       const connCall = this.connCall(e, callee, scope)
       if (connCall) return connCall
+      const stateCall = this.cookieOrSessionCall(e, callee, scope)
+      if (stateCall) return stateCall
       const method = callee.property.name as string
       const obj = unwrapTs(callee.object)
+      // `ctx.audit(event, details)`: a statement, `undefined` as a value.
+      const holder = obj.type === 'Identifier' ? scope.get(obj.name) : undefined
+      if (method === 'audit' && holder?.kind === 'ctx') {
+        const c = holder.rust
+        const [event, details] = this.args(e, scope)
+        return `{ ${c}.audit(&${event ?? 'fyrqo::Value::Undefined'}.to_js_string(), ${details ?? 'fyrqo::Value::Undefined'}); fyrqo::Value::Undefined }`
+      }
       if (obj.type === 'Identifier' && !scope.get(obj.name)) {
         const g = this.staticCall(obj.name, method, e, scope)
         if (g) return g

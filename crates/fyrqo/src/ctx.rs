@@ -15,7 +15,7 @@ pub struct Ctx {
     pub headers: HeaderMap,
     pub params: Params,
     pub platform: Arc<dyn Platform>,
-    body: Mutex<Option<Body>>,
+    pub(crate) body: Mutex<Option<Body>>,
     body_limit: Option<usize>,
     /// Values hooks put here for loaders (`ctx.locals.user`).
     pub locals: Mutex<Object>,
@@ -41,6 +41,16 @@ pub struct Ctx {
     pub locale: String,
     /// The locale resolution (`i18n`), read when routing and rendering.
     pub(crate) resolution: Option<Arc<crate::i18n::Resolution>>,
+    /// `ctx.session` (`app.session`): shared by the copies made past routing, so a loader's change is kept.
+    pub(crate) session: Option<Arc<Mutex<crate::session::State>>>,
+    /// Why `ctx.session` can't be used (no keys in production), said on use: requests that don't use it still work.
+    pub(crate) session_error: Option<Arc<str>>,
+    /// This request's CSP nonce (`security.cspNonce`).
+    pub(crate) nonce: Option<Arc<str>>,
+    /// This request's id (`ctx.requestId`).
+    pub(crate) request_id: Arc<str>,
+    /// `audit` from hooks: where `ctx.audit` events go; without it, one JSON line on stdout.
+    pub(crate) audit_sink: Option<crate::app::AuditFn>,
 }
 
 impl Ctx {
@@ -65,6 +75,11 @@ impl Ctx {
             search: std::sync::OnceLock::new(),
             locale: crate::defaults::LANG.to_string(),
             resolution: None,
+            session: None,
+            session_error: None,
+            nonce: None,
+            request_id: Arc::from(""),
+            audit_sink: None,
         }
     }
 
@@ -90,6 +105,11 @@ impl Ctx {
             search: self.search.clone(),
             locale: self.locale.clone(),
             resolution: self.resolution.clone(),
+            session: self.session.clone(),
+            session_error: self.session_error.clone(),
+            nonce: self.nonce.clone(),
+            request_id: self.request_id.clone(),
+            audit_sink: self.audit_sink.clone(),
         })
     }
 
@@ -141,6 +161,133 @@ impl Ctx {
             }
         }
     }
+    /// `ctx.cookies.set(name, value, options)`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless `options`
+    /// (`maxAge`, `expires` as ms, `path`, `domain`, `secure`, `httpOnly`, `sameSite`, `partitioned`, `priority`) says otherwise.
+    pub fn set_cookie(&self, name: &str, value: &str, options: &Value) {
+        if let Some(line) = crate::session::cookie_line(name, value, options) {
+            self.set_header("set-cookie", &line);
+        }
+    }
+    /// `ctx.cookies.delete(name, { path, domain })`.
+    pub fn delete_cookie(&self, name: &str, options: &Value) {
+        let mut o = Object::new();
+        for k in ["path", "domain"] {
+            let v = options.get(k);
+            if !matches!(v, Value::Undefined) {
+                o.insert(k.to_string(), v);
+            }
+        }
+        o.insert("maxAge".to_string(), Value::Number(0.0));
+        o.insert("expires".to_string(), Value::Number(0.0));
+        self.set_cookie(name, "", &Value::Object(Arc::new(o)));
+    }
+
+    fn with_session<T>(&self, f: impl FnOnce(&mut crate::session::State) -> T) -> Result<T> {
+        let Some(s) = &self.session else {
+            return Err(Error::Other(
+                self.session_error
+                    .as_deref()
+                    .unwrap_or("[fyrqo] ctx.session needs `app.session` in fyrqo.config.ts")
+                    .to_string(),
+            ));
+        };
+        let mut guard = s.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(f(&mut guard))
+    }
+    fn now_s(&self) -> i64 {
+        (self.platform.now_ms() / 1000.0).floor() as i64
+    }
+    /// `ctx.session.get(key)`.
+    pub fn session_get(&self, key: &str) -> Result<Value> {
+        self.with_session(|s| s.get(key).cloned().map(Value::from).unwrap_or_default())
+    }
+    /// `ctx.session.has(key)`.
+    pub fn session_has(&self, key: &str) -> Result<Value> {
+        self.with_session(|s| Value::Bool(s.get(key).is_some()))
+    }
+    /// `ctx.session.set(key, value)`.
+    pub fn session_set(&self, key: &str, value: &Value) -> Result<Value> {
+        let json = value.to_json_value();
+        self.with_session(|s| s.set(key, json)).map(|()| Value::Undefined)
+    }
+    /// `ctx.session.delete(key)`.
+    pub fn session_delete(&self, key: &str) -> Result<Value> {
+        self.with_session(|s| s.delete(key)).map(|()| Value::Undefined)
+    }
+    /// `await ctx.session.regenerate()`.
+    pub fn session_regenerate(&self) -> Result<Value> {
+        let now = self.now_s();
+        if self.session.is_some() {
+            self.audit("session.regenerated", Value::object::<_, String>([]));
+        }
+        self.with_session(|s| s.regenerate(now)).map(|()| Value::Undefined)
+    }
+    /// `ctx.session.destroy()`.
+    pub fn session_destroy(&self) -> Result<Value> {
+        let now = self.now_s();
+        if self.session.is_some() {
+            self.audit("session.destroyed", Value::object::<_, String>([]));
+        }
+        self.with_session(|s| s.destroy(now)).map(|()| Value::Undefined)
+    }
+    /// The id of a session the visitor already has: `None` with sessions off or a new one (its id changes on each
+    /// request until the cookie comes back).
+    pub fn known_session_id(&self) -> Option<String> {
+        self.with_session(|s| (!s.is_new).then(|| s.id.clone())).ok().flatten()
+    }
+    /// `ctx.session.id`.
+    pub fn session_id(&self) -> Result<Value> {
+        self.with_session(|s| Value::str(s.id.as_str()))
+    }
+    /// `ctx.session.isNew`.
+    pub fn session_is_new(&self) -> Result<Value> {
+        self.with_session(|s| Value::Bool(s.is_new))
+    }
+    /// `ctx.session.authAge()`: seconds since the last `regenerate()`, `undefined` if never.
+    pub fn session_auth_age(&self) -> Result<Value> {
+        let now = self.now_s();
+        self.with_session(|s| s.auth_age(now).map_or(Value::Undefined, |a| Value::Number(a as f64)))
+    }
+
+    /// `ctx.audit(event, details)`: who (`ctx.locals.user`'s `id`, or the value itself), what, when, the request
+    /// id and the address, to `audit` in hooks, else one JSON line on stdout.
+    pub fn audit(&self, event: &str, details: Value) {
+        let user = match self.local("user") {
+            Value::Object(o) => o.get("id").cloned().unwrap_or(Value::Null),
+            v => v,
+        };
+        let user = if matches!(user, Value::String(_) | Value::Number(_)) { user } else { Value::Null };
+        let details = if matches!(details, Value::Object(_)) { details } else { Value::object::<_, String>([]) };
+        let entry = Value::object([
+            ("event", Value::str(event)),
+            ("at", Value::str(crate::js::iso_string(self.platform.now_ms()))),
+            ("requestId", Value::str(self.request_id())),
+            ("ip", self.platform.client_address().map_or(Value::Null, Value::from)),
+            ("user", user),
+            ("details", details),
+        ]);
+        match &self.audit_sink {
+            Some(sink) => {
+                let task = sink(entry);
+                self.platform.wait_until(Box::pin(async move {
+                    if let Err(e) = task.await {
+                        eprintln!("[fyrqo] audit failed: {e}");
+                    }
+                }));
+            }
+            None => println!("{}", Value::object([("audit", entry)]).to_json().unwrap_or_default()),
+        }
+    }
+
+    /// `ctx.requestId`.
+    pub fn request_id(&self) -> &str {
+        &self.request_id
+    }
+    /// `ctx.nonce`: this request's CSP nonce, `undefined` without `security.cspNonce`.
+    pub fn nonce(&self) -> Value {
+        self.nonce.as_deref().map_or(Value::Undefined, Value::str)
+    }
+
     /// `ctx.locals.<name>`.
     pub fn local(&self, name: &str) -> Value {
         self.locals.lock().ok().and_then(|l| l.get(name).cloned()).unwrap_or_default()

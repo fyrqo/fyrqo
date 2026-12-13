@@ -131,6 +131,14 @@ pub fn tag(name: &str, attrs: &[(&str, &str)]) -> String {
     out
 }
 
+/// `html` (markup Fyrqo wrote, never the page's own) with `nonce` on each script.
+pub fn with_nonce(html: &str, nonce: Option<&str>) -> String {
+    match nonce {
+        Some(n) => html.replace("<script", &format!("<script nonce=\"{n}\"")),
+        None => html.to_string(),
+    }
+}
+
 /// Replaces a streamed region's fallback; identical to the TS runtime's `SWAP_SCRIPT`.
 pub const SWAP_SCRIPT: &str = "<script>customElements.get(\"fyrqo-swap\")||customElements.define(\"fyrqo-swap\",class extends HTMLElement{connectedCallback(){const t=this.previousElementSibling;if(t?.dataset.fq){document.getElementById(\"fq\"+t.dataset.fq)?.replaceWith(t.content);t.remove()}this.remove()}})</script>";
 

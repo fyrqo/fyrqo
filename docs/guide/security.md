@@ -63,11 +63,35 @@ export default defineConfig({
 | `hsts` | `Strict-Transport-Security` | off (`true`: two years, with subdomains) |
 | `frameOptions` | `X-Frame-Options` (and CSP `frame-ancestors`) | off (`true`: `SAMEORIGIN`) |
 | `crossOriginOpenerPolicy` | `Cross-Origin-Opener-Policy` | off (`true`: `same-origin`) |
+| `crossOriginResourcePolicy` | `Cross-Origin-Resource-Policy` | off (`true`: `same-origin`) |
 | `permissionsPolicy` | `Permissions-Policy` | off (`true`: no camera, microphone, geolocation, payment, USB, topics) |
 
 `false` leaves a header out. The first two break nothing, so they are on. The others are yours to turn on: a CSP can
 block a third-party script your pages rely on, and browsers remember HSTS for as long as it says, so turn it on once
 HTTPS is there to stay.
+
+### The strict preset
+
+`preset: 'strict'` turns everything on at once. New apps from `bun create fyrqo` start with it:
+
+```ts
+export default defineConfig({
+  security: { preset: 'strict' },
+})
+```
+
+Every key you don't set takes its strictest value:
+
+- `csp`: the default policy, plus `base-uri 'none'` and Trusted Types (`require-trusted-types-for 'script'`,
+  `trusted-types fyrqo`);
+- `frameOptions: 'DENY'`, so `frame-ancestors 'none'`;
+- `crossOriginOpenerPolicy` and `crossOriginResourcePolicy`: `same-origin`;
+- `permissionsPolicy: true`;
+- `hsts` with `includeSubDomains` and `preload`;
+- `sri: true`.
+
+A key you set wins. Directives in a `csp` object change the strict policy: `{ 'trusted-types': ['fyrqo', 'dompurify'] }`
+adds a policy of yours. `hsts: false` leaves HSTS out until HTTPS is there to stay.
 
 ## Content Security Policy
 
@@ -100,6 +124,39 @@ export default defineConfig({
 })
 ```
 
+- **Scripts you can't hash** (a third-party tag manager, a widget that injects scripts): turn on
+  `cspNonce: true`. Every rendered page then gets a fresh nonce:
+  - The policy's `script-src` carries it.
+  - Every script Fyrqo writes carries it, as do the scripts of `app.head`.
+  - It's in `ctx.nonce` for your own, for example `<script src="https://…" nonce={data.nonce}>` with
+    `loader: (ctx) => ({ nonce: ctx.nonce })`.
+
+  Page content never gets the nonce, so markup injected into a page can't run. The hashes stay in the policy, so
+  prerendered and cached (ISR) pages, which can't carry a per-request nonce, still run Fyrqo's scripts. Put the
+  pages that load nonce-only scripts outside the cache. Both runtimes do the same.
+- **Files changed on a CDN or in transit:** `sri: true` turns on Subresource Integrity. The build hashes every script
+  and stylesheet it writes (SHA-384):
+  - the stylesheet, the island preloads and the router script get an `integrity` attribute;
+  - pages with islands start with an import map that lists the hash of every module, so the islands the loader
+    imports, and the chunks they import, are checked too.
+
+  A browser refuses a file whose bytes differ from its hash. The import map is an inline script: its hash is added
+  to the policy with the others. Both runtimes do the same.
+- **Trusted Types** make the browser refuse a string written into an HTML sink (`innerHTML`, `DOMParser`…), the way
+  most DOM XSS happens. Fyrqo's own sinks (compiled templates, pages the client router fetched) go through a policy
+  named `fyrqo`, so turning them on is two directives:
+
+  ```ts
+  security: {
+    csp: {
+      'require-trusted-types-for': ["'script'"],
+      'trusted-types': ['fyrqo'],
+    },
+  }
+  ```
+
+  An `innerHTML` prop of your own then needs a `TrustedHTML` from a policy you name in `trusted-types`, for example
+  one that runs a sanitizer. That is the point: raw HTML is a decision made in one place.
 - **Try a policy first** with `cspReportOnly: true`: browsers report what it would block
   (`Content-Security-Policy-Report-Only`) without blocking it.
 - **In dev** the policy is not sent, since the dev server adds scripts of its own. Ask for it there with

@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import type { Stage } from '../../src/config/env.ts'
 import {
   applyHeaderRules,
   cspValue,
   headerRules,
   inlineScripts,
   pathMatches,
+  resolveSecurity,
+  type SecurityConfig,
   scriptHash,
   securityRule,
 } from '../../src/config/headers.ts'
@@ -115,3 +118,49 @@ async function b64(text: string): Promise<string> {
   const hash = new Bun.CryptoHasher('sha256').update(text).digest('base64')
   return hash
 }
+
+describe("security.preset: 'strict'", () => {
+  const headers = (security: SecurityConfig, stage: Stage = 'production') =>
+    securityRule(security, stage, ["'sha256-x'"]).set
+
+  test('every option not set takes its strictest value', () => {
+    const set = headers({ preset: 'strict' })
+    expect(set['X-Frame-Options']).toBe('DENY')
+    expect(set['Cross-Origin-Opener-Policy']).toBe('same-origin')
+    expect(set['Cross-Origin-Resource-Policy']).toBe('same-origin')
+    expect(set['Strict-Transport-Security']).toContain('preload')
+    expect(set['Permissions-Policy']).toContain('camera=()')
+    const csp = set['Content-Security-Policy'] ?? ''
+    for (const d of [
+      "base-uri 'none'",
+      "frame-ancestors 'none'",
+      "object-src 'none'",
+      "require-trusted-types-for 'script'",
+      'trusted-types fyrqo',
+      "script-src 'self' 'sha256-x'",
+    ])
+      expect(csp).toContain(d)
+    expect(csp).not.toContain("script-src 'self' 'unsafe-inline'")
+    expect(resolveSecurity({ preset: 'strict' }).sri).toBe(true)
+  })
+
+  test("the app's own options win; its CSP directives change the strict policy", () => {
+    const set = headers({
+      preset: 'strict',
+      frameOptions: 'SAMEORIGIN',
+      hsts: false,
+      csp: { 'trusted-types': ['fyrqo', 'sanitize'], 'img-src': ["'self'", 'https:'] },
+    })
+    expect(set['X-Frame-Options']).toBe('SAMEORIGIN')
+    expect(set['Strict-Transport-Security']).toBeUndefined()
+    const csp = set['Content-Security-Policy'] ?? ''
+    expect(csp).toContain('trusted-types fyrqo sanitize')
+    expect(csp).toContain("img-src 'self' https:")
+    expect(csp).toContain("require-trusted-types-for 'script'")
+    expect(headers({ preset: 'strict', csp: false })['Content-Security-Policy']).toBeUndefined()
+    // Per stage: each stage's policy is the strict one, and dev still has none unless asked.
+    const staged: SecurityConfig = { preset: 'strict', csp: { production: true } }
+    expect(headers(staged)['Content-Security-Policy']).toContain('trusted-types fyrqo')
+    expect(headers(staged, 'dev')['Content-Security-Policy']).toBeUndefined()
+  })
+})

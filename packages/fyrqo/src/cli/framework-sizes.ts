@@ -32,7 +32,9 @@ export const BUDGETS = {
   // 3.69 KB until `reset()` of an `<ErrorBoundary>` recovered a failure of the first render
   // (finding 75): +24 B, 3,802 B.
   // 3.72 KB until `<Await>` rendered again only for its current value (finding 76): +30 B, 3,832 B.
-  runtime: 3.75 * 1024,
+  // 3.75 KB until templates were made through the `fyrqo` Trusted Types policy and signals and computeds took an
+  // `equals` comparison (RFC 0018, RFC 0016): +172 B, 3,832 → 4,004 B.
+  runtime: 3.92 * 1024,
   loader: 1 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
@@ -46,7 +48,9 @@ export const BUDGETS = {
   // other tabs' changes were taken only from the store's own version (finding 63, +13 B). 2.77 KB until
   // only switching saving off removed the saved copy (finding 71, +16 B). 2.79 KB until a storage driver's
   // failures were reported and a failed read was never written over (finding 72, +18 B).
-  'store-full': 2.8 * 1024,
+  // 2.8 KB until `shallow` and `deep` comparisons for `equals` (RFC 0016), which only apps that import them load:
+  // +271 B, 2,866 → 3,137 B.
+  'store-full': 3.07 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -76,7 +80,10 @@ export const BUDGETS = {
   // 5.93 KB until Back to a place the page was not tall enough for yet kept it: the entry holds the position owed,
   // it is tried again as the page grows (a ResizeObserver) and given up when the visitor scrolls, +125 B
   // (6,067 → 6,192 B; found by Prismora's changelog test in Firefox).
-  router: 6.06 * 1024,
+  // 6.06 KB until fetched pages were parsed through the `fyrqo` Trusted Types policy, and a form posted by the
+  // router sent an idempotency key and refused a second submission while the first was on its way (RFC 0018):
+  // +194 B, 6,192 → 6,386 B.
+  router: 6.24 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

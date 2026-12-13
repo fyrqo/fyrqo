@@ -24,6 +24,7 @@ import {
   type Navigation,
   shared,
 } from './navigation.ts'
+import { trustedHTML } from './trusted.ts'
 
 interface Config {
   /** `hover` (default), `viewport` or `none`. */
@@ -160,7 +161,7 @@ function showLoading(to: URL): void {
   const skeleton = document.createElement('div')
   skeleton.setAttribute('slot', SLOT)
   skeleton.style.display = 'contents'
-  skeleton.innerHTML = page.html
+  skeleton.innerHTML = trustedHTML(page.html)
   outlet.append(skeleton)
   stashed = { outlet, skeleton }
   slot(outlet, ` name="${SLOT}"`)
@@ -170,7 +171,7 @@ function showLoading(to: URL): void {
 /** What the outlet shows: its content (the default slot), or only the `+loading` page. */
 function slot(outlet: Element, name = ''): void {
   const shadow = outlet.shadowRoot ?? outlet.attachShadow({ mode: 'open' })
-  shadow.innerHTML = `<slot${name}></slot>`
+  shadow.innerHTML = trustedHTML(`<slot${name}></slot>`)
 }
 
 /** Takes the `+loading` page away: the outlet shows its own content again. */
@@ -464,7 +465,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const loaded = await page
     if (ctl !== controller) return
     const next = loaded.type.includes('text/html')
-      ? new DOMParser().parseFromString(loaded.html, 'text/html')
+      ? new DOMParser().parseFromString(trustedHTML(loaded.html), 'text/html')
       : null
     if (options.form && !next) {
       // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
@@ -610,6 +611,9 @@ window.addEventListener('click', (e) => {
   void go(url.href, { type: 'link' })
 })
 
+/** Forms whose submission is on its way. */
+const submitting = new WeakSet<HTMLFormElement>()
+
 /**
  * A form's fields as the browser sends them URL-encoded (HTML's "convert to a list of name-value pairs"): a file
  * is its name, and every line break in a name or a value is CRLF.
@@ -656,18 +660,26 @@ window.addEventListener('submit', (e) => {
     void go(action.href, { type: 'form' })
     return
   }
+  // A second click while the first submission is on its way sends nothing.
+  if (submitting.has(form)) return
+  submitting.add(form)
   // A post can change the session (signing in or out): pages fetched before it may be stale.
   for (const key of prefetched.keys()) drop(key)
+  // One key per submission: a server that keeps them (`export const idempotent`) runs a retried one once.
+  const key = { 'idempotency-key': `"${crypto.randomUUID()}"` }
   void go(action.href, {
     type: 'form',
     form: {
       method: method.toUpperCase(),
       // The content type as a form sends it (a fetch would add a charset to it).
       ...(enctype === 'multipart/form-data'
-        ? { body: data }
-        : { body: pairs(data), headers: { 'content-type': 'application/x-www-form-urlencoded' } }),
+        ? { body: data, headers: key }
+        : {
+            body: pairs(data),
+            headers: { ...key, 'content-type': 'application/x-www-form-urlencoded' },
+          }),
     },
-  })
+  }).finally(() => submitting.delete(form))
 })
 
 window.addEventListener('popstate', (e) => {

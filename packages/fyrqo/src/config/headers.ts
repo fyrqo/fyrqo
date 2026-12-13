@@ -25,6 +25,10 @@ export interface SecurityConfig {
   csp?: Env<boolean | CspDirectives>
   /** Send `Content-Security-Policy-Report-Only` instead, to try a policy before enforcing it. */
   cspReportOnly?: boolean
+  /** A fresh nonce in `script-src` for every rendered page, on every script Fyrqo writes and in `ctx.nonce`. */
+  cspNonce?: boolean
+  /** Subresource Integrity: `integrity` on every script and stylesheet the build wrote, and an import map for `import()`. */
+  sri?: boolean
   /** `Strict-Transport-Security`. Off by default: browsers remember it, so turn it on once HTTPS is there to stay. */
   hsts?: boolean | { maxAge?: number; includeSubDomains?: boolean; preload?: boolean }
   /** `X-Frame-Options` (and CSP `frame-ancestors`). Off by default; `true` is `SAMEORIGIN`. */
@@ -33,6 +37,13 @@ export interface SecurityConfig {
   crossOriginOpenerPolicy?: boolean | 'same-origin' | 'same-origin-allow-popups' | 'unsafe-none'
   /** `Permissions-Policy`: features by name, with the origins allowed (`[]` for none). Off by default; `true` turns off camera, microphone, geolocation, payment, USB and topics. */
   permissionsPolicy?: boolean | Record<string, string[]>
+  /** `Cross-Origin-Resource-Policy`. Off by default; `true` is `same-origin`. */
+  crossOriginResourcePolicy?: boolean | 'same-origin' | 'same-site' | 'cross-origin'
+  /**
+   * `strict`: every option not set takes its strictest value: the CSP with Trusted Types and `base-uri 'none'`,
+   * `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, and `sri`.
+   */
+  preset?: 'strict'
   /** `X-Content-Type-Options`. `nosniff` by default. */
   contentTypeOptions?: 'nosniff' | false
   /** `Referrer-Policy`. `strict-origin-when-cross-origin` by default. */
@@ -109,6 +120,25 @@ export function headerRules(config: HeadersConfig | undefined): Required<HeaderR
   })
 }
 
+/** Whether the rules hold a policy with `security.cspNonce`'s source, to replace per request. */
+export function wantsNonce(rules: readonly HeaderRule[]): boolean {
+  return rules.some((r) => Object.values(r.set ?? {}).some((v) => v.includes(d.CSP_NONCE_SOURCE)))
+}
+
+/** The policy headers with `nonce` in place of `security.cspNonce`'s source. */
+export function applyNonce(headers: Headers, nonce: string): void {
+  for (const name of ['content-security-policy', 'content-security-policy-report-only']) {
+    const v = headers.get(name)
+    if (v?.includes(d.CSP_NONCE_SOURCE))
+      headers.set(name, v.replaceAll(d.CSP_NONCE_SOURCE, `'nonce-${nonce}'`))
+  }
+}
+
+/** `html` (markup Fyrqo wrote, never the page's own) with `nonce` on each script. */
+export function withNonce(html: string, nonce: string | undefined): string {
+  return nonce ? html.replaceAll('<script', `<script nonce="${nonce}"`) : html
+}
+
 /** `'sha256-…'` of an inline script, as CSP wants it. */
 export async function scriptHash(text: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
@@ -156,6 +186,38 @@ export function cspValue(
   return [...policy].map(([name, sources]) => [name, ...sources].join(' ')).join('; ')
 }
 
+/** `security` with `preset` applied: what the options not set stand for. */
+export function resolveSecurity(security: SecurityConfig | undefined): SecurityConfig {
+  const s = security ?? {}
+  if (s.preset !== 'strict') return s
+  const strict: CspDirectives = {}
+  for (const line of d.STRICT_CSP_DIRECTIVES) {
+    const [name = '', ...sources] = line.split(' ')
+    strict[name] = sources
+  }
+  // An object of the app's own changes the strict policy; `true` or nothing is the strict policy as it is.
+  const harden = (v: boolean | CspDirectives | undefined): boolean | CspDirectives =>
+    v === false ? false : { ...strict, ...(v === true || v === undefined ? {} : v) }
+  const own = s.csp
+  const csp: Env<boolean | CspDirectives> = isPerStage(own)
+    ? {
+        ...(own.dev === undefined ? {} : { dev: harden(own.dev) }),
+        ...(own.preview === undefined ? {} : { preview: harden(own.preview) }),
+        ...(own.production === undefined ? {} : { production: harden(own.production) }),
+      }
+    : harden(own)
+  return {
+    frameOptions: 'DENY',
+    crossOriginOpenerPolicy: true,
+    crossOriginResourcePolicy: true,
+    permissionsPolicy: true,
+    hsts: { includeSubDomains: true, preload: true },
+    sri: true,
+    ...s,
+    csp,
+  }
+}
+
 /**
  * `security` as one rule for every path. `hashes` are the CSP hashes of the inline scripts the build writes;
  * the CSP is left out in dev unless asked for there.
@@ -165,7 +227,7 @@ export function securityRule(
   stage: Stage,
   hashes: readonly string[],
 ): Required<HeaderRule> {
-  const s = security ?? {}
+  const s = resolveSecurity(security)
   const set: Record<string, string> = {}
   const contentType = s.contentTypeOptions ?? d.CONTENT_TYPE_OPTIONS
   if (contentType) set['X-Content-Type-Options'] = contentType
@@ -176,6 +238,11 @@ export function securityRule(
   const coop =
     s.crossOriginOpenerPolicy === true ? d.CROSS_ORIGIN_OPENER_POLICY : s.crossOriginOpenerPolicy
   if (coop) set['Cross-Origin-Opener-Policy'] = coop
+  const corp =
+    s.crossOriginResourcePolicy === true
+      ? d.CROSS_ORIGIN_RESOURCE_POLICY
+      : s.crossOriginResourcePolicy
+  if (corp) set['Cross-Origin-Resource-Policy'] = corp
   if (s.hsts) {
     const h = s.hsts === true ? {} : s.hsts
     set['Strict-Transport-Security'] = [
@@ -200,7 +267,7 @@ export function securityRule(
   if (csp) {
     const ancestors = frame === 'DENY' ? "'none'" : frame ? "'self'" : undefined
     set[s.cspReportOnly ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy'] =
-      cspValue(csp, hashes, ancestors)
+      cspValue(csp, s.cspNonce ? [...hashes, d.CSP_NONCE_SOURCE] : hashes, ancestors)
   }
   return { path: '/*', set, remove: [] }
 }

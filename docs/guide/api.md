@@ -72,7 +72,7 @@ function batch<T>(fn: () => T): T
 Creates a lazily evaluated, cached derived value.
 
 ```ts
-function computed<T>(fn: (prev: T | undefined) => T): ReadonlySignal<T>
+function computed<T>(fn: (prev: T | undefined) => T, options?: SignalOptions<T>): ReadonlySignal<T>
 ```
 
 #### `createContext`
@@ -265,7 +265,8 @@ A writable reactive value.
 class Signal<T> implements Source {
     observers: Set<Computation<unknown>>;
     private _value;
-    constructor(value: T);
+    private readonly eq;
+    constructor(value: T, equals?: Equals<T>);
     get value(): T;
     set value(next: T);
     /** Reads without subscribing. */
@@ -282,7 +283,7 @@ class Signal<T> implements Source {
 Creates a writable signal.
 
 ```ts
-function signal<T>(value: T): Signal<T>
+function signal<T>(value: T, options?: SignalOptions<T>): Signal<T>
 ```
 
 #### `SSR_HOOKS`
@@ -335,14 +336,19 @@ function useContext<T>(ctx: Context<T>): T
 | Type | What it is |
 | --- | --- |
 | `ActionData` | The result of a route module's `action`, minus the `Response`s it may return. |
+| `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `AwaitProps` |  |
 | `Component` | A function component. |
 | `Context` |  |
+| `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
+| `Cookies` | `ctx.cookies`. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
+| `Equals` | When a new value counts as the old one, so nothing is told. |
 | `ErrorBoundaryProps` |  |
 | `ErrorProps` | Props of a `+error` or `+404` page. |
 | `ForProps` |  |
+| `Guard` | `export const guard` in a page, layout or endpoint. |
 | `HeadData` |  |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
@@ -350,6 +356,7 @@ function useContext<T>(ctx: Context<T>): T
 | `LayoutId` | Ids of layouts (`+layout` files). |
 | `LayoutProps` | Props of a layout. |
 | `LoaderData` | Loader data of a route module. |
+| `Locals` | `ctx.locals`. |
 | `PageId` | Ids of routes with a `+page`. |
 | `PageProps` | Props of a page. |
 | `Params` |  |
@@ -362,8 +369,11 @@ function useContext<T>(ctx: Context<T>): T
 | `Scope` | A render scope. |
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
+| `Session` | `ctx.session` (`app.session` in the config). |
+| `SessionData` | What sessions hold, by key. |
 | `Settled` | A promise's outcome, once known. |
 | `ShowProps` |  |
+| `SignalOptions` | Options of `signal` and `computed`. |
 | `SuspenseProps` |  |
 
 #### `ActionData`
@@ -375,6 +385,19 @@ type ActionData<Mod> = Mod extends {
     action: (...a: never[]) => infer T;
 } ? Exclude<Awaited<T>, Response> : never
 ```
+
+#### `AuditEvent`
+
+What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `event` | `string` | What happened: `order.refunded`, `session.destroyed`… |
+| `at` | `string` | When, as an ISO date. |
+| `requestId` | `string` |  |
+| `ip` | `string \| null` | The client's address, when known. |
+| `user` | `string \| number \| null` | Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. |
+| `details` | `Record<string, unknown>` |  |
 
 #### `AwaitProps`
 
@@ -400,6 +423,33 @@ type Component<P = Record<string, never>> = (props: P) => JSX.Element
 | `id` | `symbol` |  |
 | `defaultValue` | `T` |  |
 
+#### `CookieOptions`
+
+Options of a cookie set with `ctx.cookies.set`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `maxAge?` | `number` | Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. |
+| `expires?` | `Date` |  |
+| `path?` | `string` | Default `/`. |
+| `domain?` | `string` |  |
+| `secure?` | `boolean` | Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. |
+| `httpOnly?` | `boolean` | Default `true`: scripts can't read it. |
+| `sameSite?` | `'strict' \| 'lax' \| 'none'` | Default `'lax'`. `'none'` needs `secure`. |
+| `partitioned?` | `boolean` |  |
+| `priority?` | `'low' \| 'medium' \| 'high'` |  |
+
+#### `Cookies`
+
+`ctx.cookies`: the request's cookies, and the ones the response sets.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `get` | `(name: string): string \| undefined` | A cookie the request sent, decoded. |
+| `getAll` | `(): Record<string, string>` | Every cookie the request sent. |
+| `set` | `(name: string, value: string, options?: CookieOptions): void` | Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. |
+| `delete` | `(name: string, options?: Pick<CookieOptions, 'path' \| 'domain'>): void` | Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. |
+
 #### `EndpointHandler`
 
 An endpoint function: `EndpointHandler<'/api/users/[id]'>` types `ctx.params` and `ctx.search`.
@@ -420,6 +470,15 @@ type EndpointId = {
 }[RouteId]
 ```
 
+#### `Equals`
+
+When a new value counts as the old one, so nothing is told: `Object.is` by default, `false` to tell every time
+(a value changed in place), or a comparison (`shallow` and `deep` from `fyrqo/store`).
+
+```ts
+type Equals<T> = false | ((a: T, b: T) => boolean)
+```
+
 #### `ErrorBoundaryProps`
 
 | Member | Type | What it is |
@@ -438,6 +497,7 @@ Props of a `+error` or `+404` page.
 | `params` | `P` |  |
 | `url` | `URL` |  |
 | `stack?` | `string` | The stack of an unexpected error. Dev server only. |
+| `requestId?` | `string` | The request's id (`ctx.requestId`), so a visitor can quote it to support. |
 
 #### `ForProps`
 
@@ -446,6 +506,16 @@ Props of a `+error` or `+404` page.
 | `each` | `readonly T[] \| null \| undefined` |  |
 | `fallback?` | `JSX.Element` |  |
 | `children` | `(item: T, index: number) => U` | Called once per item, with the item and its position **when its row was created**: a row is kept when the list is reordered, so the number is not its current position. Use `key` for that. |
+
+#### `Guard`
+
+`export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
+covers every route below it, outermost first). `false` answers 403; a thrown `redirect()` or `error()` answers
+with that; anything else lets the request through.
+
+```ts
+type Guard = (ctx: RequestContext) => unknown
+```
 
 #### `HeadData`
 
@@ -511,6 +581,17 @@ Loader data of a route module: what its `loader` resolves to, `undefined` withou
 type LoaderData<Mod> = Mod extends {
     loader: (...a: never[]) => infer T;
 } ? Awaited<T> : undefined
+```
+
+#### `Locals`
+
+`ctx.locals`. Add what the app keeps there through declaration merging:
+`declare module 'fyrqo/router' { interface Locals { user?: User } }`.
+
+```ts
+interface Locals {
+    [key: string]: unknown;
+}
 ```
 
 #### `PageId`
@@ -619,6 +700,32 @@ page's when it exports one, else the endpoint's), `{}` without one.
 type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Record<string, never> : SchemaTypes<SearchSchema<R>, 'output'>
 ```
 
+#### `Session`
+
+`ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` | A random id for this session, new after `regenerate()`. For logs and audit, never as a secret. |
+| `isNew` | `boolean` | True when the request brought no valid session. |
+| `get` | `<K extends keyof SessionValues & string>(key: K): SessionValues[K] \| undefined` |  |
+| `has` | `(key: string): boolean` |  |
+| `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
+| `delete` | `(key: string): void` |  |
+| `regenerate` | `(): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `destroy` | `(): void` | Ends the session: its data is cleared and the cookie expired. |
+| `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
+
+#### `SessionData`
+
+What sessions hold, by key: extend it to type `ctx.session`
+(`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+
+```ts
+interface SessionData {
+}
+```
+
 #### `Settled`
 
 A promise's outcome, once known.
@@ -643,6 +750,14 @@ type Settled<T> = {
 | `fallback?` | `JSX.Element` |  |
 | `children` | `JSX.Element \| ((value: NonNullable<T>) => JSX.Element)` | JSX, or a function of the truthy value: called again when `when` changes to another truthy value. |
 
+#### `SignalOptions`
+
+Options of `signal` and `computed`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `equals?` | `Equals<T>` |  |
+
 #### `SuspenseProps`
 
 | Member | Type | What it is |
@@ -663,6 +778,7 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | Export | What it does |
 | --- | --- |
 | `declaredPreferences` | The preferences declared so far, in declaration order. |
+| `deep` | Plain objects, arrays, dates, maps and sets compared all the way down. |
 | `defineStore` | Defines a global store. |
 | `indexedDBStorage` | IndexedDB key-value storage (database `fyrqo`, object store `kv`). |
 | `memoryStorage` | In-memory storage (also the fallback when browser storage is unavailable). |
@@ -670,6 +786,7 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | `preference` | A reader preference (text size, density, motion…). |
 | `resource` | Async data with loading/error state. |
 | `searchParam` | A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`. |
+| `shallow` | Own keys, or array items, compared with `Object.is`. |
 | `useStore` | Returns the store instance. |
 | `webStorage` | `localStorage` / `sessionStorage`, JSON-encoded. |
 
@@ -679,6 +796,14 @@ The preferences declared so far, in declaration order.
 
 ```ts
 function declaredPreferences(): PreferenceDeclaration[]
+```
+
+#### `deep`
+
+Plain objects, arrays, dates, maps and sets compared all the way down.
+
+```ts
+function deep<T>(a: T, b: T): boolean
 ```
 
 #### `defineStore`
@@ -750,6 +875,14 @@ Back/forward and client navigation update it. On the server it holds `initial`.
 
 ```ts
 function searchParam(name: string, initial?: string): Signal<string>
+```
+
+#### `shallow`
+
+Own keys, or array items, compared with `Object.is`: a copy with the same contents is equal.
+
+```ts
+function shallow<T>(a: T, b: T): boolean
 ```
 
 #### `useStore`
@@ -1161,11 +1294,13 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 
 | Type | What it is |
 | --- | --- |
+| `AuditSink` | `audit` in `src/hooks.ts`. |
 | `CacheEntry` | A cached page. |
 | `CacheStore` | Where cached pages live. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
-| `Handle` | Middleware, exported as `handle` from `src/hooks.ts`. |
+| `Handle` |  |
+| `HandleError` | `handleError` in `src/hooks.ts`. |
 | `HookContext` | What `handle` in `src/hooks.ts` receives. |
 | `Platform` | What the host passes with each request. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
@@ -1173,6 +1308,14 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
+
+#### `AuditSink`
+
+`audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs).
+
+```ts
+type AuditSink = (event: AuditEvent) => unknown
+```
 
 #### `CacheEntry`
 
@@ -1217,25 +1360,21 @@ type EndpointId = {
 }[RouteId]
 ```
 
-#### `Handle`
+#### `HandleError`
 
-Middleware, exported as `handle` from `src/hooks.ts`. Runs for every request (pages,
-endpoints, errors): set `ctx.locals`, check auth, redirect, or change the response.
-
-```ts
-export const handle: Handle = async ({ ctx, resolve }) => {
-  ctx.locals.user = await userFrom(ctx.request)
-  const response = await resolve(ctx)
-  response.headers.set('x-frame-options', 'DENY')
-  return response
-}
-```
+`handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints,
+rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
+used, and an error it throws is logged, never shown.
 
 ```ts
-type Handle = (input: {
+type HandleError = (input: {
+    error: unknown;
     ctx: HookContext;
-    resolve: (ctx: HookContext) => Promise<Response>;
-}) => Response | Promise<Response>
+    /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
+    status: number;
+    /** Where it happened. */
+    where: 'request' | 'stream' | 'regenerate' | 'error-page';
+}) => unknown
 ```
 
 #### `HookContext`
@@ -1559,6 +1698,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `cssAssetInlineLimit?` | `number` | Fonts and images referenced from CSS under this many bytes stay inline as data URLs. |
 | `fontPreloads?` | `number` | Latin font files preloaded from CSS. |
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
+| `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 6 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
@@ -1641,6 +1781,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `cssAssetInlineLimit` | `number` |  |
 | `fontPreloads` | `number` |  |
 | `budgets` | `Required<Budgets>` |  |
+| `sourcemap` | `boolean \| 'hidden'` |  |
 | `port` | `number` |  |
 | `portAttempts` | `number` |  |
 
@@ -2768,6 +2909,7 @@ in-process, time and fetch. See [Testing](/docs/testing).
 | `hydrate` | Renders the export `name` of `file` on the server, puts the HTML in the DOM, then hydrates it with the browser build of the same module, as a page does. |
 | `loadApp` | Builds the app at `root` (development build, in a temporary folder) and returns its handler, for `testClient(await loadApp())`. |
 | `memoryFiles` | Files kept in memory, for tests (`ctx.files`). |
+| `memorySession` | A session in memory, for tests. |
 | `mockFetch` | Answers `fetch` calls from a table, for `resource` and for server code that calls other services. |
 | `render` | Renders a component in the test's DOM (`fyrqo/test/dom`). |
 | `testClient` | Calls the app in-process, through real routing, hooks, validation and rules, with no port. |
@@ -2849,6 +2991,14 @@ Files kept in memory, for tests (`ctx.files`).
 
 ```ts
 function memoryFiles(): FileStore
+```
+
+#### `memorySession`
+
+A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it.
+
+```ts
+function memorySession(values?: Partial<SessionValues>): Session
 ```
 
 #### `mockFetch`
@@ -2959,6 +3109,7 @@ type App = ((request: Request) => Response | Promise<Response>) | {
 | `db?` | `Database` | Default: a temporary SQLite database, fresh for each context. |
 | `files?` | `FileStore` | Default: in memory, fresh for each context. |
 | `locale?` | `string` |  |
+| `session?` | `Partial<SessionValues>` | What `ctx.session` holds. A session is always there in tests, configured or not. |
 
 #### `MockAnswer`
 
@@ -3021,6 +3172,11 @@ A request context for a test, with what the code under test set on the response.
 type TestContext<P extends Params = Params> = RequestContext<P> & {
     /** The headers `setHeader` added. */
     responseHeaders: Headers;
+    /** What `ctx.audit` wrote, in order. */
+    audits: {
+        event: string;
+        details: Record<string, unknown>;
+    }[];
 }
 ```
 
@@ -3396,7 +3552,10 @@ function searchString(search?: Record<string, unknown>): string
 | Type | What it is |
 | --- | --- |
 | `ActionData` | The result of a route module's `action`, minus the `Response`s it may return. |
+| `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `Boundary` | An error page plus the layouts that wrap it. |
+| `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
+| `Cookies` | `ctx.cookies`. |
 | `DataLayoutProps` | Props of a layout typed by hand. |
 | `DataPageProps` | Props of a page typed by hand. |
 | `EndpointHandler` | An endpoint function. |
@@ -3405,6 +3564,7 @@ function searchString(search?: Record<string, unknown>): string
 | `ErrorModule` |  |
 | `ErrorProps` | Props of a `+error` or `+404` page. |
 | `Fallback` | Error pages for URLs that match no route, chosen by URL prefix (deepest first). |
+| `Guard` | `export const guard` in a page, layout or endpoint. |
 | `HeadData` |  |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
@@ -3416,6 +3576,7 @@ function searchString(search?: Record<string, unknown>): string
 | `LoadingModule` | `+loading.tsx`. |
 | `Locale` | A locale of the app (`'en' \| 'es'`), or any string before `fyrqo sync` (or without `i18n`). |
 | `Locales` | The app's locales (`i18n.locales`). |
+| `Locals` | `ctx.locals`. |
 | `Match` |  |
 | `PageId` | Ids of routes with a `+page`. |
 | `PageModule` |  |
@@ -3432,6 +3593,9 @@ function searchString(search?: Record<string, unknown>): string
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SearchValue` | A value `href` can put in a query string. |
+| `Session` | `ctx.session` (`app.session` in the config). |
+| `SessionData` | What sessions hold, by key. |
+| `SessionValues` | A session's values. |
 | `UnknownRoute` | A literal that names no route or layout. |
 
 #### `ActionData`
@@ -3444,6 +3608,19 @@ type ActionData<Mod> = Mod extends {
 } ? Exclude<Awaited<T>, Response> : never
 ```
 
+#### `AuditEvent`
+
+What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `event` | `string` | What happened: `order.refunded`, `session.destroyed`… |
+| `at` | `string` | When, as an ISO date. |
+| `requestId` | `string` |  |
+| `ip` | `string \| null` | The client's address, when known. |
+| `user` | `string \| number \| null` | Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. |
+| `details` | `Record<string, unknown>` |  |
+
 #### `Boundary`
 
 An error page plus the layouts that wrap it.
@@ -3452,6 +3629,33 @@ An error page plus the layouts that wrap it.
 | --- | --- | --- |
 | `page` | `ErrorModule` |  |
 | `layouts` | `LayoutModule[]` |  |
+
+#### `CookieOptions`
+
+Options of a cookie set with `ctx.cookies.set`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `maxAge?` | `number` | Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. |
+| `expires?` | `Date` |  |
+| `path?` | `string` | Default `/`. |
+| `domain?` | `string` |  |
+| `secure?` | `boolean` | Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. |
+| `httpOnly?` | `boolean` | Default `true`: scripts can't read it. |
+| `sameSite?` | `'strict' \| 'lax' \| 'none'` | Default `'lax'`. `'none'` needs `secure`. |
+| `partitioned?` | `boolean` |  |
+| `priority?` | `'low' \| 'medium' \| 'high'` |  |
+
+#### `Cookies`
+
+`ctx.cookies`: the request's cookies, and the ones the response sets.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `get` | `(name: string): string \| undefined` | A cookie the request sent, decoded. |
+| `getAll` | `(): Record<string, string>` | Every cookie the request sent. |
+| `set` | `(name: string, value: string, options?: CookieOptions): void` | Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. |
+| `delete` | `(name: string, options?: Pick<CookieOptions, 'path' \| 'domain'>): void` | Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. |
 
 #### `DataLayoutProps`
 
@@ -3503,6 +3707,9 @@ type EndpointId = {
 | `PATCH?` | `EndpointHandler` |  |
 | `DELETE?` | `EndpointHandler` |  |
 | `OPTIONS?` | `EndpointHandler` |  |
+| `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
+| `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. |
+| `idempotent?` | `Idempotent` | Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. |
 | `search?` | `unknown` | The query string's schema, parsed into `ctx.search`. |
 
 #### `ErrorModule`
@@ -3523,6 +3730,7 @@ Props of a `+error` or `+404` page.
 | `params` | `P` |  |
 | `url` | `URL` |  |
 | `stack?` | `string` | The stack of an unexpected error. Dev server only. |
+| `requestId?` | `string` | The request's id (`ctx.requestId`), so a visitor can quote it to support. |
 
 #### `Fallback`
 
@@ -3533,6 +3741,16 @@ Error pages for URLs that match no route, chosen by URL prefix (deepest first).
 | `pattern` | `string` |  |
 | `error?` | `Boundary` |  |
 | `notFound?` | `Boundary` |  |
+
+#### `Guard`
+
+`export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
+covers every route below it, outermost first). `false` answers 403; a thrown `redirect()` or `error()` answers
+with that; anything else lets the request through.
+
+```ts
+type Guard = (ctx: RequestContext) => unknown
+```
 
 #### `HeadData`
 
@@ -3573,6 +3791,7 @@ type LayoutId = keyof Layouts & string
 | Member | Type | What it is |
 | --- | --- | --- |
 | `default` | `(props: DataLayoutProps<never>) => JSX.Element` |  |
+| `guard?` | `Guard` | Covers every page and endpoint below this layout, before their own guards. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `PageModule['head']` |  |
 
@@ -3631,6 +3850,17 @@ interface Locales {
 }
 ```
 
+#### `Locals`
+
+`ctx.locals`. Add what the app keeps there through declaration merging:
+`declare module 'fyrqo/router' { interface Locals { user?: User } }`.
+
+```ts
+interface Locals {
+    [key: string]: unknown;
+}
+```
+
 #### `Match`
 
 | Member | Type | What it is |
@@ -3655,6 +3885,9 @@ type PageId = {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `default` | `(props: DataPageProps<never>) => JSX.Element` |  |
+| `rateLimit?` | `RateLimit` | Limits requests to this page; past the limit, a 429 before anything runs. |
+| `idempotent?` | `Idempotent` | The action runs once per `Idempotency-Key`: a repeat gets the first answer. |
+| `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `action?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `HeadData \| ((ctx: RequestContext & { data: unknown; }) => HeadData)` |  |
@@ -3788,6 +4021,40 @@ A value `href` can put in a query string.
 
 ```ts
 type SearchValue = string | number | boolean
+```
+
+#### `Session`
+
+`ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` | A random id for this session, new after `regenerate()`. For logs and audit, never as a secret. |
+| `isNew` | `boolean` | True when the request brought no valid session. |
+| `get` | `<K extends keyof SessionValues & string>(key: K): SessionValues[K] \| undefined` |  |
+| `has` | `(key: string): boolean` |  |
+| `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
+| `delete` | `(key: string): void` |  |
+| `regenerate` | `(): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `destroy` | `(): void` | Ends the session: its data is cleared and the cookie expired. |
+| `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
+
+#### `SessionData`
+
+What sessions hold, by key: extend it to type `ctx.session`
+(`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+
+```ts
+interface SessionData {
+}
+```
+
+#### `SessionValues`
+
+A session's values: the typed keys of `SessionData`, and any other key as `unknown`.
+
+```ts
+type SessionValues = SessionData & Record<string, unknown>
 ```
 
 #### `UnknownRoute`

@@ -134,14 +134,15 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
   const files: Record<string, string> = {
     'src/routes/+layout.tsx':
-      'export default function L(props) { return <main>{props.children}</main> }',
+      "export const guard = (ctx) => ctx.session.has('user')\nexport default function L(props) { return <main>{props.children}</main> }",
     'src/routes/+page.tsx':
       'export const prerender = true\nexport default function H() { return <h1>Home</h1> }',
     'src/routes/blog/[slug]/+page.tsx':
       'export function loader(ctx) { return { slug: ctx.params.slug } }\nexport default function B(props) { return <p>{props.data.slug}</p> }',
     'src/routes/api/+server.ts':
-      "import { json } from 'fyrqo/server'\nexport function GET() { return json({ ok: true }) }",
-    'src/hooks.ts': 'export const handle = async ({ ctx, resolve }) => resolve(ctx)',
+      "import { json, redirect } from 'fyrqo/server'\nexport const rateLimit = { limit: 5, window: 60, key: 'session' }\nexport const idempotent = {}\nexport function guard(ctx) { if (!ctx.cookies.get('k')) throw redirect('/') }\nexport function GET() { return json({ ok: true }) }",
+    'src/hooks.ts':
+      'export const handle = async ({ ctx, resolve }) => resolve(ctx)\nexport function handleError(input) { return input.status }\nexport async function audit(entry) { return entry.event }',
   }
   for (const [f, s] of Object.entries(files)) {
     mkdirSync(dirname(join(root, f)), { recursive: true })
@@ -151,6 +152,16 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
   expect(app.code).toContain('fyrqo::Route::new("/blog/[slug]")')
   expect(app.code).toContain('e.handlers.insert("GET".to_string()')
   expect(app.code).toContain('b.hooks(fyrqo::app::hook_fn(')
+  expect(app.code).toContain('b = b.on_error(fyrqo::app::error_fn(|v| async move {')
+  expect(app.code).toContain('b = b.audit(fyrqo::app::error_fn(m_src_hooks::f_audit));')
+  // Guards: the layout's, the endpoint's; pages without one get `None`.
+  expect(app.code).toMatch(/guard: Some\(fyrqo::app::load_fn\(/)
+  expect(app.code).toMatch(/e\.guard = Some\(fyrqo::app::load_fn\(/)
+  expect(app.code).toContain('p.guard = None;')
+  expect(app.code).toContain('e.idempotent = Some(fyrqo::defaults::IDEMPOTENCY_TTL);')
+  expect(app.code).toContain(
+    'e.rate_limit = Some(fyrqo::spec::RateLimitRule { limit: 5, window: 60, key: Some(fyrqo::spec::RateLimitKey::Session) });',
+  )
   expect(app.code).toContain('pub const PRERENDER: &[&str] = &["/"];')
   expect(app.files.length).toBe(5)
 })
@@ -182,6 +193,50 @@ test('ctx.kv / ctx.db calls and try/catch', () => {
   expect(code).toContain('ctx.kv_delete(&')
   expect(code).toMatch(/Err\(__err\d+\) =>/)
   expect(code).toMatch(/return Err\(__err\d+\);/)
+})
+
+test('ctx.cookies and ctx.session compile to the Rust context', () => {
+  const code = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function POST(ctx) {
+      const theme = ctx.cookies.get('theme')
+      ctx.cookies.set('theme', 'dark', { maxAge: 60 })
+      ctx.cookies.delete('old')
+      await ctx.session.regenerate()
+      ctx.session.set('userId', 'u1')
+      ctx.session.delete('cart')
+      const user = ctx.session.get('userId')
+      const known = ctx.session.has('userId')
+      const age = ctx.session.authAge()
+      const id = ctx.session.id
+      const rid = ctx.requestId
+      const fresh = ctx.session.isNew
+      if (!user) ctx.session.destroy()
+      ctx.audit('profile.read', { id })
+      return json({ theme, user, known, age, id, fresh, rid })
+    }`)
+  for (const call of [
+    'ctx.cookie(&',
+    'ctx.set_cookie(&',
+    'ctx.delete_cookie(&',
+    'ctx.session_regenerate()',
+    'ctx.session_set(&',
+    'ctx.session_delete(&',
+    'ctx.session_get(&',
+    'ctx.session_has(&',
+    'ctx.session_auth_age()',
+    'ctx.session_id()',
+    'ctx.session_is_new()',
+    'ctx.session_destroy()',
+    'ctx.request_id()',
+    'ctx.audit(&',
+  ])
+    expect(code).toContain(call)
+  expect(() =>
+    emitEndpoint(`
+      import { json } from 'fyrqo/server'
+      export function GET(ctx) { return json(ctx.cookies.getAll()) }`),
+  ).toThrow('ctx.cookies.getAll()')
 })
 
 test('rust: imports call the #[fyrqo::export] wrapper', () => {

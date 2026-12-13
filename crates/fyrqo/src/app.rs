@@ -4,7 +4,7 @@
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, cache_key};
 use crate::cors::{is_preflight, preflight, with_cors};
 use crate::defaults as d;
-use crate::html::{SWAP_SCRIPT, escape, etag, not_modified, tag};
+use crate::html::{SWAP_SCRIPT, escape, etag, not_modified, tag, with_nonce};
 use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest, Css};
 use crate::render::{IslandUse, Render};
@@ -47,11 +47,25 @@ shared_fn!(/// An endpoint method handler.
     HandlerFn = Fn(Arc<Ctx>) -> BoxFuture<'static, Result<Response>>);
 shared_fn!(/// `handle` from hooks: call `next.resolve(ctx)` to continue.
     HookFn = Fn(Arc<Ctx>, Next) -> BoxFuture<'static, Result<Response>>);
+shared_fn!(/// `handleError` from hooks: `{ error: { name, message }, ctx: { requestId, url, request, params }, status, where }`.
+    ErrorFn = Fn(Value) -> BoxFuture<'static, Result<Value>>);
+shared_fn!(/// `audit` from hooks: gets each `ctx.audit` event, `{ event, at, requestId, ip, user, details }`.
+    AuditFn = Fn(Value) -> BoxFuture<'static, Result<Value>>);
+shared_fn!(
+    /// Reports a failure while a response streams.
+    StreamErrorFn = Fn(String)
+);
 
 /// A `+page`.
 #[derive(Clone)]
 pub struct PageModule {
     pub render: RenderFn,
+    /// `export const guard`: runs before the loaders and the action.
+    pub guard: Option<LoadFn>,
+    /// `export const rateLimit`.
+    pub rate_limit: Option<crate::spec::RateLimitRule>,
+    /// `export const idempotent = { ttl }`: the action runs once per `Idempotency-Key`; seconds a first answer is kept.
+    pub idempotent: Option<u64>,
     pub load: Option<LoadFn>,
     pub action: Option<LoadFn>,
     pub head: Option<HeadFn>,
@@ -70,6 +84,9 @@ impl PageModule {
     pub fn new(render: RenderFn) -> PageModule {
         PageModule {
             render,
+            guard: None,
+            rate_limit: None,
+            idempotent: None,
             load: None,
             action: None,
             head: None,
@@ -89,6 +106,8 @@ pub struct LayoutModule {
     pub render: RenderFn,
     pub load: Option<LoadFn>,
     pub head: Option<HeadFn>,
+    /// `export const guard`: covers every page and endpoint below this layout.
+    pub guard: Option<LoadFn>,
 }
 
 /// An error page (`+error` / `+404`) with its layouts.
@@ -102,6 +121,12 @@ pub struct Boundary {
 #[derive(Clone, Default)]
 pub struct EndpointModule {
     pub handlers: IndexMap<String, HandlerFn>,
+    /// `export const guard`: runs before every method's handler.
+    pub guard: Option<LoadFn>,
+    /// `export const rateLimit`.
+    pub rate_limit: Option<crate::spec::RateLimitRule>,
+    /// `export const idempotent = { ttl }`: unsafe methods run once per `Idempotency-Key`.
+    pub idempotent: Option<u64>,
 }
 
 /// One route.
@@ -182,6 +207,10 @@ impl HeadData {
 struct Inner {
     matcher: Matcher<Arc<Route>>,
     hooks: Option<HookFn>,
+    /// `handleError` from `src/hooks.ts`.
+    on_error: Option<ErrorFn>,
+    /// `audit` from `src/hooks.ts`.
+    audit: Option<AuditFn>,
     fallbacks: Vec<(PrefixMatcher, Fallback)>,
     not_found: Option<PageModule>,
     manifest: Arc<ClientManifest>,
@@ -219,6 +248,8 @@ pub struct App {
 pub struct AppBuilder {
     routes: Vec<Route>,
     hooks: Option<HookFn>,
+    on_error: Option<ErrorFn>,
+    audit: Option<AuditFn>,
     fallbacks: Vec<Fallback>,
     not_found: Option<PageModule>,
     manifest: ClientManifest,
@@ -273,7 +304,15 @@ where
     Arc::new(move |ctx| Box::pin(f(ctx)))
 }
 
-/// A [`HookFn`] from an async `handle`.
+/// Wraps a `handleError` function into an [`ErrorFn`].
+pub fn error_fn<F, Fut>(f: F) -> ErrorFn
+where
+    F: Fn(Value) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+    Fut: Future<Output = Result<Value>> + MaybeSend + 'static,
+{
+    Arc::new(move |v| Box::pin(f(v)))
+}
+
 pub fn hook_fn<F, Fut>(f: F) -> HookFn
 where
     F: Fn(Arc<Ctx>, Next) -> Fut + MaybeSend + crate::MaybeSync + 'static,
@@ -423,6 +462,16 @@ impl AppBuilder {
         self.hooks = Some(f);
         self
     }
+    /// `handleError` in `src/hooks.ts`: told of every unexpected error, with `{ error, ctx, status, where }`.
+    pub fn on_error(mut self, f: ErrorFn) -> Self {
+        self.on_error = Some(f);
+        self
+    }
+    /// `audit` in `src/hooks.ts`: where `ctx.audit` events go, instead of stdout.
+    pub fn audit(mut self, f: AuditFn) -> Self {
+        self.audit = Some(f);
+        self
+    }
     pub fn fallback(mut self, f: Fallback) -> Self {
         self.fallbacks.push(f);
         self
@@ -502,6 +551,8 @@ impl AppBuilder {
             inner: Arc::new(Inner {
                 matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),
                 hooks: self.hooks,
+                on_error: self.on_error,
+                audit: self.audit,
                 fallbacks: fallbacks.into_iter().map(|f| (PrefixMatcher::new(&f.pattern), f)).collect(),
                 not_found: self.not_found,
                 manifest: Arc::new(self.manifest),
@@ -592,8 +643,10 @@ fn vary_on(mut r: Response, field: &'static str) -> Response {
 }
 
 fn with_headers(mut r: Response, set: &HeaderMap) -> Response {
+    // What the response had before: a header set several times (`RateLimit-Policy`) keeps all its values.
+    let had: Vec<http::HeaderName> = set.keys().filter(|k| r.headers().contains_key(*k)).cloned().collect();
     for (k, v) in set {
-        if *k == header::SET_COOKIE || !r.headers().contains_key(k) {
+        if *k == header::SET_COOKIE || !had.contains(k) {
             r.headers_mut().append(k.clone(), v.clone());
         }
     }
@@ -650,6 +703,7 @@ struct PageExtras {
     seo: String,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn document_start(
     o: &AppOptions,
     m: &ClientManifest,
@@ -658,6 +712,7 @@ fn document_start(
     streaming: bool,
     extras: Option<&PageExtras>,
     path: &str,
+    nonce: Option<&str>,
 ) -> String {
     let nav = o.client_navigation();
     let mut h = String::from("<meta charset=\"utf-8\">");
@@ -670,8 +725,13 @@ fn document_start(
     if let Some(content) = viewport {
         h.push_str(&tag("meta", &[("name", "viewport"), ("content", content)]));
     }
+    // `security.sri`: the import map goes before any module loads, so `import()` of an island is checked too.
+    let modules = !islands.is_empty() || (nav.is_some() && m.router.is_some());
+    if let Some(map) = m.import_map.as_ref().filter(|_| modules) {
+        h.push_str(&with_nonce(&format!("<script type=\"importmap\">{map}</script>"), nonce));
+    }
     if let Some(x) = extras {
-        h.push_str(&x.scripts);
+        h.push_str(&with_nonce(&x.scripts, nonce));
     }
     h.push_str(&format!("<title>{}</title>", escape(head.title.as_deref().unwrap_or(""))));
     if let Some(desc) = head.description.as_deref().filter(|s| !s.is_empty()) {
@@ -713,7 +773,9 @@ fn document_start(
         ));
     }
     if let Some(Css::Href { href }) = &m.css {
-        h.push_str(&tag("link", &[("rel", "stylesheet"), ("href", href)]));
+        let mut a = vec![("rel", "stylesheet"), ("href", href.as_str())];
+        a.extend(m.integrity.get(href).map(|i| ("integrity", i.as_str())));
+        h.push_str(&tag("link", &a));
     }
     let mut preload: Vec<&str> = Vec::new();
     let preloads = o.islands.as_ref().and_then(|i| i.preload).unwrap_or(d::ISLAND_PRELOAD);
@@ -726,7 +788,9 @@ fn document_start(
         }
     }
     for href in preload {
-        h.push_str(&tag("link", &[("rel", "modulepreload"), ("href", href)]));
+        let mut a = vec![("rel", "modulepreload"), ("href", href)];
+        a.extend(m.integrity.get(href).map(|i| ("integrity", i.as_str())));
+        h.push_str(&tag("link", &a));
     }
     if let (Some(nav), Some(router)) = (&nav, &m.router) {
         let mut settings: Vec<(String, Value)> = nav.entries().into_iter().filter(|(k, _)| k != "mode").collect();
@@ -741,25 +805,31 @@ fn document_start(
         }
         let content = Value::object(settings).to_json().unwrap_or_default();
         h.push_str(&tag("meta", &[("name", "fyrqo-nav"), ("content", &content)]));
-        h.push_str(&format!("<script type=\"module\" src=\"{}\"></script>", escape(router)));
+        let integrity = m.integrity.get(router).map(|i| format!(" integrity=\"{i}\"")).unwrap_or_default();
+        h.push_str(&with_nonce(
+            &format!("<script type=\"module\" src=\"{}\"{integrity}></script>", escape(router)),
+            nonce,
+        ));
     }
     let prerender_off = o.prerender.as_ref().is_some_and(crate::spec::Toggle::is_off);
     if !prerender_off && !o.dev && nav.is_none() {
         let eagerness =
             o.prerender.as_ref().and_then(crate::spec::Toggle::on).map_or(d::SPECULATION_EAGERNESS, |p| p.as_str());
-        h.push_str(&format!(
+        h.push_str(&with_nonce(&format!(
             "<script type=\"speculationrules\">{{\"prerender\":[{{\"where\":{{\"and\":[{{\"href_matches\":\"/*\"}},{{\"not\":{{\"selector_matches\":\"[data-no-prerender]\"}}}}]}},\"eagerness\":{}}}]}}</script>",
             Value::str(eagerness).to_json().unwrap_or_default()
-        ));
+        ), nonce));
     }
+    // The app's own head, from its config: trusted, so its scripts get the nonce too.
     if let Some(extra) = &o.head {
-        h.push_str(extra);
+        h.push_str(&with_nonce(extra, nonce));
     }
     let html = match extras {
         Some(x) => x.html.clone(),
         None => format!(" lang=\"{}\"", escape(o.lang.as_deref().unwrap_or(d::LANG))),
     };
-    format!("<!doctype html><html{html}><head>{h}</head><body>{}", if streaming { SWAP_SCRIPT } else { "" })
+    let swap = if streaming { with_nonce(SWAP_SCRIPT, nonce) } else { String::new() };
+    format!("<!doctype html><html{html}><head>{h}</head><body>{swap}")
 }
 
 impl App {
@@ -821,14 +891,77 @@ impl App {
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
         ctx.files = inner.files.clone();
+        ctx.request_id = request_id_of(&ctx.headers, &*ctx.platform).into();
+        ctx.audit_sink = inner.audit.clone();
+        // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
+        let session = match &inner.options.session {
+            Some(o) => match crate::session::config(o, inner.dev(), &*ctx.platform) {
+                Ok(cfg) => {
+                    let now = (ctx.platform.now_ms() / 1000.0).floor() as i64;
+                    let raw = ctx.cookie(&cfg.cookie);
+                    let mut state = crate::session::State::load(raw.as_deref(), &cfg, now);
+                    if cfg.store_kv {
+                        // The data of a stored session: none there means it was ended on the server.
+                        let data = match (&ctx.kv, state.is_new || !state.stored) {
+                            (Some(kv), false) => kv.get(&crate::session::store_key(&state.id)).await.ok(),
+                            _ => None,
+                        };
+                        match data.map(|v| v.to_json_value()) {
+                            Some(serde_json::Value::Object(map)) => state.data = map,
+                            _ if !state.is_new => state = crate::session::State::fresh(now, raw.is_some()),
+                            _ => {}
+                        }
+                    }
+                    let state = Arc::new(std::sync::Mutex::new(state));
+                    ctx.session = Some(state.clone());
+                    Some((cfg, state))
+                }
+                Err(message) => {
+                    ctx.session_error = Some(message.into());
+                    None
+                }
+            },
+            None => None,
+        };
+        let now_ms = ctx.platform.now_ms();
+        let rules = inner.options.headers.as_deref().unwrap_or(&DEFAULT_RULES);
+        // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
+        let nonce: Option<Arc<str>> = crate::headers::wants_nonce(rules).then(|| {
+            let mut bytes = [0u8; 16];
+            crate::random::fill(&mut bytes);
+            crate::session::b64url(&bytes).into()
+        });
+        ctx.nonce = nonce.clone();
         let ctx = Arc::new(ctx);
         let path = target.split('?').next().unwrap_or("/").to_string();
-        let mut response = inner.finish(&method, &req_headers, inner.handle(ctx).await);
+        let mut answer = inner.handle(ctx).await;
+        if let Some((cfg, state)) = session {
+            let now = (now_ms / 1000.0).floor() as i64;
+            let commit = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).commit(&cfg, now);
+            for key in &commit.delete {
+                if let Err(e) = inner.kv.delete(key).await {
+                    eprintln!("[fyrqo] session store: {e}");
+                }
+            }
+            if let Some((key, data, ttl)) = &commit.set
+                && let Err(e) = inner.kv.set(key, &Value::from(data.clone()), Some(*ttl as f64)).await
+            {
+                eprintln!("[fyrqo] session store: {e}");
+            }
+            if let Some(line) = commit.cookie
+                && let Ok(v) = http::HeaderValue::from_str(&line)
+            {
+                answer.headers_mut().append(header::SET_COOKIE, v);
+            }
+        }
+        let mut response = inner.finish(&method, &req_headers, answer);
         // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
         let defaulted =
             response.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default();
-        let rules = inner.options.headers.as_deref().unwrap_or(&DEFAULT_RULES);
         crate::headers::apply_header_rules(response.headers_mut(), &path, rules, &defaulted);
+        if let Some(n) = &nonce {
+            crate::headers::apply_nonce(response.headers_mut(), n);
+        }
         match &cors {
             Some(c) => with_cors(&req_headers, response, c),
             None => response,
@@ -871,6 +1004,38 @@ impl App {
 impl Inner {
     fn dev(&self) -> bool {
         self.options.dev
+    }
+
+    /// Logs an unexpected error and tells `handleError` (in the background), which can't change the answer.
+    fn report(&self, message: &str, ctx: &Ctx, place: &'static str, status: u16, label: &str) {
+        eprintln!("[fyrqo] {label} (request {}): {message}", ctx.request_id());
+        let Some(hook) = self.on_error.clone() else { return };
+        let url = Value::object([
+            ("href", Value::str(ctx.url.href())),
+            ("pathname", Value::str(ctx.url.pathname.as_str())),
+            ("search", Value::str(ctx.url.search.as_str())),
+        ]);
+        let input = Value::object([
+            ("error", Value::object([("name", Value::str("Error")), ("message", Value::str(message))])),
+            (
+                "ctx",
+                Value::object([
+                    ("requestId", Value::str(ctx.request_id())),
+                    ("url", url),
+                    ("request", Value::object([("method", Value::str(ctx.method.as_str()))])),
+                    ("params", Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
+                ]),
+            ),
+            ("status", Value::from(status)),
+            ("where", Value::str(place)),
+        ]);
+        // Called now (it sees the request as it was); what it awaits runs in the background.
+        let task = hook(input);
+        ctx.platform.wait_until(Box::pin(async move {
+            if let Err(e) = task.await {
+                eprintln!("[fyrqo] handleError failed: {e}");
+            }
+        }));
     }
 
     fn mode(&self, platform: &dyn Platform) -> &'static str {
@@ -1020,8 +1185,52 @@ impl Inner {
             }
             return Ok(answer(r));
         }
+        let (leaf, own_limit, idempotent) = match route.endpoint.as_ref().filter(|_| !wants_page) {
+            Some(e) => (e.guard.as_ref(), e.rate_limit.as_ref(), e.idempotent),
+            None => route
+                .page
+                .as_ref()
+                .map_or((None, None, None), |p| (p.guard.as_ref(), p.rate_limit.as_ref(), p.idempotent)),
+        };
+        // `export const idempotent`: a repeated `Idempotency-Key` gets the first answer.
+        let scope = || {
+            let who = ctx.known_session_id().or_else(|| ctx.platform.client_address()).unwrap_or_default();
+            format!("{}:{who}", route.id)
+        };
+        // Rate limits first: a refused request runs nothing of the app.
+        let mut limits = crate::rate_limit::matching_rules(self.options.rate_limit.as_ref(), &ctx.url.pathname);
+        if let Some(r) = own_limit {
+            limits.push((route.id.clone(), r.clone()));
+        }
+        if !limits.is_empty()
+            && let Some(kv) = &ctx.kv
+        {
+            let who = |key: &crate::spec::RateLimitKey| match key {
+                crate::spec::RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
+                _ => ctx.platform.client_address(),
+            };
+            let limited = crate::rate_limit::check(&limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
+            if limited.retry_after.is_some() {
+                ctx.audit("rate.limited", Value::object([("route", Value::str(route.id.as_str()))]));
+                return Ok(answer(crate::rate_limit::too_many_requests(&limited)));
+            }
+            if let Ok(mut h) = ctx.out_headers.lock() {
+                crate::rate_limit::append(&mut h, &limited);
+            }
+        }
+        // The route's guards, outermost layout first: `false` is a 403, a thrown redirect or error answers.
+        for g in route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf) {
+            if matches!(g(ctx.clone()).await?, Value::Bool(false)) {
+                ctx.audit(
+                    "guard.denied",
+                    Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(403u16))]),
+                );
+                return Err(Error::Http { status: 403, message: "Forbidden".to_string() });
+            }
+        }
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
             if is_form(&ctx.method, &ctx.headers) && cross_site(ctx, &self.trusted) {
+                ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
                 return Ok(text("Cross-site form submission", 403));
             }
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
@@ -1034,7 +1243,13 @@ impl Inner {
                     let _ = ctx.input.set(input);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-                return f(ctx.clone()).await.map(|r| answer(with_headers(r, &Self::out_headers(ctx))));
+                let r = match (idempotent, &ctx.kv) {
+                    (Some(ttl), Some(kv)) => {
+                        crate::idempotency::once(ctx, kv.as_ref(), &scope(), ttl, || f(ctx.clone())).await?
+                    }
+                    _ => f(ctx.clone()).await?,
+                };
+                return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
             }
             let allow: Vec<&str> =
                 ENDPOINT_METHODS.iter().copied().filter(|m| endpoint.handlers.contains_key(*m)).collect();
@@ -1053,6 +1268,10 @@ impl Inner {
                     && !Self::personal(&Self::out_headers(ctx))
             }) {
                 return self.from_cache(route, ctx, seconds).await.map(answer);
+            }
+            if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {
+                let run = || self.render_page(route, ctx, HeaderMap::new());
+                return crate::idempotency::once(ctx, kv.as_ref(), &scope(), ttl, run).await.map(answer);
             }
             return self.render_page(route, ctx, HeaderMap::new()).await.map(answer);
         }
@@ -1079,6 +1298,7 @@ impl Inner {
                 return Ok(r);
             };
             if cross_site(ctx, &self.trusted) {
+                ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
                 return Ok(text("Cross-site form submission", 403));
             }
             form = action(ctx.clone()).await?;
@@ -1214,7 +1434,12 @@ impl Inner {
         let pending = render.take_deferred();
         let headers = Self::out_headers(ctx);
         if pending.is_empty() {
-            let tail = if islands.is_empty() { String::new() } else { loader_script(&self.manifest, false) };
+            let nonce = ctx.nonce.as_deref();
+            let tail = if islands.is_empty() {
+                String::new()
+            } else {
+                with_nonce(&loader_script(&self.manifest, false), nonce)
+            };
             let doc = format!(
                 "{}{shell}{tail}</body></html>",
                 document_start(
@@ -1224,7 +1449,8 @@ impl Inner {
                     &islands,
                     false,
                     extras.as_ref(),
-                    &ctx.url.pathname
+                    &ctx.url.pathname,
+                    nonce
                 )
             );
             return Ok(html_response(doc, status, headers));
@@ -1241,6 +1467,13 @@ impl Inner {
             deadline,
             extras.as_ref(),
             &ctx.url.pathname,
+            ctx.nonce.as_deref(),
+            {
+                let (me, c) = (self.clone(), ctx.clone());
+                let f: StreamErrorFn =
+                    Arc::new(move |m: String| me.report(&m, &c, "stream", status, "streaming failed"));
+                f
+            },
         ))
     }
 
@@ -1323,19 +1556,22 @@ impl Inner {
         deadline: f64,
         extras: Option<&PageExtras>,
         path: &str,
+        nonce: Option<&str>,
+        on_error: StreamErrorFn,
     ) -> Response {
         // The island loader goes out once, after the first HTML that holds an island: a page without one sends no
         // code for them. `async`: islands wake up without waiting for the rest of the stream.
-        let mut loader = Some(loader_script(&self.manifest, true));
+        let mut loader = Some(with_nonce(&loader_script(&self.manifest, true), nonce));
         let first = format!(
             "{}{shell}{}",
-            document_start(&self.options, &self.manifest, head, islands, true, extras, path),
+            document_start(&self.options, &self.manifest, head, islands, true, extras, path, nonce),
             if islands.is_empty() { String::new() } else { loader.take().unwrap_or_default() }
         );
         let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();
         let wrap = move |platform: Arc<dyn Platform>,
                          id: u32,
-                         fut: BoxFuture<'static, Result<Value>>|
+                         fut: BoxFuture<'static, Result<Value>>,
+                         on_error: StreamErrorFn|
               -> BoxFuture<'static, (u32, Option<String>)> {
             Box::pin(async move {
                 let left = (deadline - platform.now_ms()).max(0.0);
@@ -1343,7 +1579,7 @@ impl Inner {
                 match race(fut, platform.sleep(left as u64)).await {
                     Some(Ok(v)) => (id, Some(crate::html::esc(&v))),
                     Some(Err(e)) => {
-                        eprintln!("[fyrqo] streamed region {id} failed: {e}");
+                        on_error(format!("region {id}: {e}"));
                         (id, None)
                     }
                     None => (id, None),
@@ -1351,7 +1587,7 @@ impl Inner {
             })
         };
         for (id, fut) in pending {
-            running.push(wrap(platform.clone(), id, fut));
+            running.push(wrap(platform.clone(), id, fut, on_error.clone()));
         }
         struct S {
             running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>>,
@@ -1361,8 +1597,9 @@ impl Inner {
             /// The island loader, until it is sent.
             loader: Option<String>,
             done: bool,
+            on_error: StreamErrorFn,
         }
-        let state = S { running, render, platform, first: Some(first), loader, done: false };
+        let state = S { running, render, platform, first: Some(first), loader, done: false, on_error };
         let stream = futures_util::stream::unfold(state, move |mut s| async move {
             if let Some(f) = s.first.take() {
                 return Some((Ok::<Bytes, crate::body::BoxError>(Bytes::from(f)), s));
@@ -1377,7 +1614,7 @@ impl Inner {
                 };
                 // A finished region may contain regions of its own: they stream too.
                 for (nid, fut) in s.render.take_deferred() {
-                    s.running.push(wrap(s.platform.clone(), nid, fut));
+                    s.running.push(wrap(s.platform.clone(), nid, fut, s.on_error.clone()));
                 }
                 if let Some(h) = html {
                     let wake = if s.render.islands().is_empty() { None } else { s.loader.take() };
@@ -1443,6 +1680,7 @@ impl Inner {
             ("message".into(), Value::str(message)),
             ("params".into(), cv.get("params")),
             ("url".into(), cv.get("url")),
+            ("requestId".into(), Value::str(ctx.request_id())),
         ];
         if let Some(s) = stack {
             props.push(("stack".into(), Value::str(s)));
@@ -1466,7 +1704,7 @@ impl Inner {
             {
                 Ok(r) => return r,
                 Err(e) => {
-                    eprintln!("[fyrqo] error page failed to render: {e}");
+                    self.report(&e.to_string(), ctx, "error-page", status, "error page failed to render");
                     if empty {
                         break;
                     }
@@ -1488,7 +1726,8 @@ impl Inner {
                 Error::Timeout => (504, "The page took too long to load".to_string(), true),
                 Error::Http { status, message } => (status, message, true),
                 Error::Other(m) => {
-                    eprintln!("[fyrqo] {}: {m}", route.map_or(ctx.url.pathname.as_str(), |r| r.id.as_str()));
+                    let label = route.map_or_else(|| ctx.url.pathname.clone(), |r| format!("route {}", r.id));
+                    self.report(&m, ctx, "request", 500, &label);
                     (500, if self.dev() { m } else { "Something went wrong".into() }, false)
                 }
             };
@@ -1701,4 +1940,37 @@ async fn race<A: Future, B: Future>(a: A, b: B) -> Option<A::Output> {
 /// Route params, for handlers that build URLs.
 pub fn params_of(ctx: &Ctx) -> &Params {
     &ctx.params
+}
+
+/// The request's id: the host's, a valid `X-Request-Id`, the trace id of `traceparent`, or a new one.
+fn request_id_of(headers: &HeaderMap, platform: &dyn Platform) -> String {
+    if let Some(id) = platform.request_id().filter(|i| !i.is_empty()) {
+        return id;
+    }
+    let token = |b: u8| b.is_ascii_alphanumeric() || b"_.:-".contains(&b);
+    if let Some(v) =
+        header_str(headers, "x-request-id").filter(|v| !v.is_empty() && v.len() <= 128 && v.bytes().all(token))
+    {
+        return v.to_string();
+    }
+    if let Some(t) = header_str(headers, "traceparent") {
+        let parts: Vec<&str> = t.split('-').collect();
+        let hex =
+            |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if let [v, trace, span, flags] = parts[..]
+            && hex(v, 2)
+            && hex(trace, 32)
+            && hex(span, 16)
+            && hex(flags, 2)
+            && trace.bytes().any(|b| b != b'0')
+        {
+            return trace.to_string();
+        }
+    }
+    let mut b = [0u8; 16];
+    crate::random::fill(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }

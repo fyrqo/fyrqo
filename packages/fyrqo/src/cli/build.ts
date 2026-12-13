@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmdirSync,
   rmSync,
   writeFileSync,
@@ -13,8 +14,8 @@ import { brotliCompressSync } from 'node:zlib'
 import type { BuildMetafile, BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
-import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults'
-import type { HeaderRule } from '#config/headers'
+import { ASSETS_PREFIX, I18N_CHUNK_PREFIX, SOURCEMAP_DIR } from '#config/defaults'
+import { type HeaderRule, resolveSecurity } from '#config/headers'
 import { missingPackages } from '#config/packages'
 import { apiDts, openapiDocument, operationSchemas } from '#openapi'
 import { patternsError } from '#openapi/portable'
@@ -493,8 +494,8 @@ export async function build(
     outdir: serverDir,
     naming: 'app.js',
     target: config.adapter?.serverTarget ?? 'node',
-    // Dev: error stacks point at your source files.
-    sourcemap: dev ? 'inline' : 'none',
+    // Dev: error stacks point at your source files. The server's maps are never served.
+    sourcemap: dev ? 'inline' : config.sourcemap === false ? 'none' : 'linked',
     format: 'esm',
     minify: !dev,
     // The files it read: what the dev server watches.
@@ -555,7 +556,14 @@ export async function build(
       format: 'esm',
       splitting: true,
       minify: !dev,
-      sourcemap: dev ? 'inline' : 'none',
+      // `hidden`: maps without the comment that links them, moved out of the served files below.
+      sourcemap: dev
+        ? 'inline'
+        : config.sourcemap === 'hidden'
+          ? 'external'
+          : config.sourcemap
+            ? 'linked'
+            : 'none',
       // The import graph as the bundler resolved it: what the server-only check walks.
       metafile: true,
       naming: {
@@ -619,6 +627,9 @@ export async function build(
     for (const o of client.outputs)
       if (/\.(js|css|json|map|html|svg|txt)$/.test(o.path))
         browserFiles.push({ file: relative(clientDir, o.path), text: await o.text() })
+    // Scanned for secrets above like the rest; then out of what is served.
+    if (!dev && config.sourcemap === 'hidden')
+      hideMaps(clientDir, join(outDir, SOURCEMAP_DIR, 'client'))
     for (const [id, file] of islands) {
       const rel = relative(config.root, file).replace(/\.[jt]sx?$/, '')
       const out = client.outputs.find(
@@ -773,6 +784,9 @@ export async function build(
     ]
     manifest.build = Bun.hash(JSON.stringify(parts)).toString(36)
   }
+  // Subresource Integrity: a hash of every script and stylesheet, for the tags and for `import()` (an import map).
+  if (resolveSecurity(config.security).sri && !dev)
+    Object.assign(manifest, integrityOf(clientDir, assetsPrefix))
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime.
   const api = await apiArtifacts(config, serverDir, outDir)
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
@@ -924,4 +938,33 @@ export function checkBudgets(
 
 export function ensureDir(file: string): void {
   mkdirSync(dirname(file), { recursive: true })
+}
+
+/** Moves the browser build's source maps out of what is served (`sourcemap: 'hidden'`), keeping their paths. */
+function hideMaps(from: string, to: string): void {
+  for (const file of new Bun.Glob('**/*.map').scanSync({ cwd: from })) {
+    mkdirSync(dirname(join(to, file)), { recursive: true })
+    renameSync(join(from, file), join(to, file))
+  }
+}
+
+/** `sha384-…` of every JS and CSS file under `clientDir`, by URL, and the import map that checks modules. */
+function integrityOf(
+  clientDir: string,
+  assetsPrefix: string,
+): Pick<ClientManifest, 'integrity' | 'importMap'> {
+  const integrity: Record<string, string> = {}
+  const files = [...new Bun.Glob('**/*.{js,css}').scanSync({ cwd: clientDir })].sort()
+  for (const file of files) {
+    const url = `/${file.split('\\').join('/')}`
+    if (!url.startsWith(assetsPrefix)) continue
+    const digest = new Bun.CryptoHasher('sha384')
+      .update(readFileSync(join(clientDir, file)))
+      .digest('base64')
+    integrity[url] = `sha384-${digest}`
+  }
+  const modules = Object.fromEntries(
+    Object.entries(integrity).filter(([url]) => url.endsWith('.js')),
+  )
+  return { integrity, importMap: JSON.stringify({ integrity: modules }) }
 }

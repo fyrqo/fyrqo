@@ -56,13 +56,22 @@ export interface LogEntry {
   status: number
   ms: number
   ip: string | undefined
+  /** Which server wrote it: `js` here, `rust` from `fyrqo-server`. */
+  runtime: 'js' | 'rust'
 }
 
 export interface ServeOptions extends Omit<Spec.ServeOptions, 'compression' | 'logs' | 'env'> {
   /** Compression of text responses. On by default. */
   compression?: CompressionOptions | false
   /** Access logs. Off by default. */
-  logs?: Env<boolean> | { format?: 'json' | 'text'; write?: (entry: LogEntry) => void }
+  logs?:
+    | Env<boolean>
+    | {
+        format?: 'json' | 'text'
+        /** More query parameters whose values are never written (`token`, `code`, `password`… already are). */
+        redact?: string[]
+        write?: (entry: LogEntry) => void
+      }
   /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`. */
   env?: Record<string, unknown>
 }

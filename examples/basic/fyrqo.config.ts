@@ -4,6 +4,8 @@ export default defineConfig({
   app: {
     lang: 'en',
     head: '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#FF6A00">',
+    // `ctx.session` for /api/account: an encrypted cookie, keyed by SESSION_SECRET.
+    session: {},
   },
   // OpenAPI 3.2 at /openapi.json and the reference page at /docs/api (both opt-in).
   api: {

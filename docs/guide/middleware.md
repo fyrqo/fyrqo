@@ -12,13 +12,14 @@ Export `handle` from `src/hooks.ts` and it runs **for every request**: pages, en
 ```ts title="src/hooks.ts"
 import type { Handle } from 'fyrqo/server'
 import { redirect } from 'fyrqo/server'
-import { userFromSession } from './lib/auth.ts'
+import { findUser } from './lib/users.ts'
 
 export const handle: Handle = async ({ ctx, resolve }) => {
-  // 1. Share data with every loader, action and endpoint.
-  ctx.locals.user = await userFromSession(ctx.request)
+  // 1. Share data with every loader, action and endpoint (type it with `Locals`).
+  const id = ctx.session.get('userId')
+  ctx.locals.user = id ? await findUser(id) : undefined
 
-  // 2. Guard whole sections.
+  // 2. Refuse whole sections (or put a `guard` in the section's layout).
   if (ctx.url.pathname.startsWith('/admin') && !ctx.locals.user) throw redirect('/login')
 
   // 3. Render the page (or run the endpoint)...

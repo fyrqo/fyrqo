@@ -293,6 +293,12 @@ export interface FyrqoConfig {
   /** Size budgets enforced by `fyrqo build`. */
   budgets?: Budgets
   /**
+   * Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an
+   * error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev
+   * server always has them.
+   */
+  sourcemap?: boolean | 'hidden'
+  /**
    * `document` (default): normal page loads, made instant by prerendering, 0 KB of JS.
    * `client`: links and forms update the page in place (about 6 KB), with navigation state,
    * loading UI, prefetching and enhanced forms. Same as `app.navigation`.
@@ -535,6 +541,7 @@ export interface ResolvedConfig {
   cssAssetInlineLimit: number
   fontPreloads: number
   budgets: Required<Budgets>
+  sourcemap: boolean | 'hidden'
   port: number
   portAttempts: number
 }
@@ -833,6 +840,7 @@ export async function loadConfig(
       clientJs: config.budgets?.clientJs ?? d.BUDGET_CLIENT_JS,
       css: config.budgets?.css ?? d.BUDGET_CSS,
     },
+    sourcemap: config.sourcemap ?? d.SOURCEMAP,
     port: config.port ?? d.DEV_PORT,
     portAttempts: config.portAttempts ?? d.PORT_ATTEMPTS,
   }

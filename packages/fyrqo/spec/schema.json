@@ -136,6 +136,18 @@
           "$ref": "#/$defs/PreferencesOptions",
           "description": "Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages."
         },
+        "session": {
+          "$ref": "#/$defs/SessionOptions",
+          "description": "`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM)."
+        },
+        "rateLimit": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RateLimitRule",
+            "description": "A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`."
+          },
+          "description": "Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own."
+        },
         "dev": {
           "type": "boolean",
           "default": false,
@@ -253,6 +265,18 @@
           },
           "default": {},
           "description": "Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it)."
+        },
+        "integrity": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "`security.sri`: URL → `sha384-…` of every script and stylesheet the build wrote, for `integrity` attributes."
+        },
+        "importMap": {
+          "type": "string",
+          "description": "`security.sri`: the import map with every script's integrity, so modules loaded by `import()` are checked too."
         }
       },
       "required": ["islands", "loader"],
@@ -1019,6 +1043,33 @@
       "required": ["type", "title", "status"],
       "description": "An RFC 9457 problem body (`application/problem+json`)."
     },
+    "RateLimitKey": {
+      "type": "string",
+      "enum": ["ip", "session", "global"]
+    },
+    "RateLimitRule": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Requests allowed per window."
+        },
+        "window": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The window, in seconds."
+        },
+        "key": {
+          "$ref": "#/$defs/RateLimitKey",
+          "description": "Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together)."
+        }
+      },
+      "required": ["limit", "window"],
+      "description": "A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`."
+    },
     "RealtimeOptions": {
       "type": "object",
       "properties": {
@@ -1173,6 +1224,12 @@
                 "format": {
                   "type": "string",
                   "enum": ["json", "text"]
+                },
+                "redact": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               }
             }
@@ -1274,6 +1331,37 @@
         }
       ],
       "description": "Server → client realtime frame."
+    },
+    "SessionOptions": {
+      "type": "object",
+      "properties": {
+        "cookie": {
+          "type": "string",
+          "description": "The session cookie's name. Default `__Host-fyrqo-session` (without `__Host-` in `fyrqo dev`)."
+        },
+        "maxAge": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds a session lasts from when it starts (absolute timeout). Default 86 400."
+        },
+        "idle": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds without a request after which a session ends (idle timeout). Default 1 800."
+        },
+        "secretEnv": {
+          "type": "string",
+          "description": "The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate. 32+ characters each. Default `SESSION_SECRET`."
+        },
+        "store": {
+          "type": "string",
+          "enum": ["cookie", "kv"],
+          "description": "Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can."
+        }
+      },
+      "description": "`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM)."
     },
     "ShutdownOptions": {
       "type": "object",

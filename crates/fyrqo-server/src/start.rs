@@ -120,6 +120,7 @@ pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> s
         env: Arc::new(HashMap::new()),
         tasks: tokio_util::task::TaskTracker::new(),
         client: None,
+        request_id: None,
     });
     let mut done = Vec::new();
     for path in paths {
@@ -168,6 +169,7 @@ pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io
         env: Arc::new(HashMap::new()),
         tasks: tokio_util::task::TaskTracker::new(),
         client: None,
+        request_id: None,
     });
     for job in jobs {
         // An absolute URL: a locale's domain (`i18n` with `domain` routing).

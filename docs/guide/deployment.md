@@ -82,6 +82,18 @@ Bun.serve({ fetch: handler })
 // Deno.serve(handler) · export default { fetch: handler } · …
 ```
 
+### Access logs
+
+`server.logs: true` writes one JSON line per request, from both the TS server and the Rust binary:
+
+```json
+{"time":"2026-12-13T09:30:00.120Z","id":"4bf9…","method":"GET","path":"/cb?code=[redacted]&state=s1","status":302,"ms":4.1,"ip":"203.0.113.9","runtime":"js"}
+```
+
+Query parameters that carry secrets (`token`, `access_token`, `code`, `password`, `secret`, `key`, `signature`…) are
+written as `[redacted]`, in any case. `server.logs.redact` adds more names. Headers and bodies are never logged.
+`id` is the request id when `server.requestId` is on. `format: 'text'` writes `GET /path 200 4.1ms` instead.
+
 ### An adapter of your own
 
 An adapter is the `adapter` of `fyrqo.config.ts`: a `name` and a `build` step that turns the build (`ctx.serverEntry`, the static files in `ctx.clientDir`, the prerendered pages) into what a host deploys. Its type comes from `fyrqo/config`, the helpers the built-in adapters use from `fyrqo/adapters/utils`:

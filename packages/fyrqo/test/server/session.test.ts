@@ -1,0 +1,512 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { compile } from '#compiler'
+import type { PageModule } from '#router'
+import { SERVER_EXPORTS } from '../../src/compiler/server-exports.ts'
+import { securityRule } from '../../src/config/headers.ts'
+import { createCookies, parseCookies, serializeCookie } from '../../src/server/cookies.ts'
+import { createHandler, redirect } from '../../src/server/handler.ts'
+import {
+  loadSession,
+  noSession,
+  openSession,
+  sealSession,
+  sessionConfig,
+  sessionSecrets,
+} from '../../src/server/session.ts'
+
+const KEY = 'k'.repeat(32)
+
+const out = join(import.meta.dir, '.compiled-session')
+afterAll(() => rmSync(out, { recursive: true, force: true }))
+let seq = 0
+/** A route module compiled for the server, as the build does. */
+async function load<T>(source: string): Promise<T> {
+  const { code } = compile(source, 'test.tsx', {
+    mode: 'ssr',
+    id: 'src/test.tsx',
+    domRuntime: '#dom',
+    ssrRuntime: '#server/runtime',
+  })
+  const file = join(out, `m${seq++}.ts`)
+  await Bun.write(file, code)
+  return import(file)
+}
+
+describe('cookies', () => {
+  test('parse: decoded, the first of a name wins, bad names and encodings survive', () => {
+    expect(parseCookies('a=1; b=hello%20world; a=2; c="q"; bad name=x; d=%zz; =e')).toEqual({
+      a: '1',
+      b: 'hello world',
+      c: 'q',
+      d: '%zz',
+    })
+    expect(parseCookies(null)).toEqual({})
+  })
+  test('serialize: secure defaults, options, and what browsers would refuse', () => {
+    expect(serializeCookie('theme', 'dark mode')).toBe(
+      'theme=dark%20mode; Path=/; Secure; HttpOnly; SameSite=Lax',
+    )
+    expect(
+      serializeCookie('a', '1', {
+        maxAge: 60.9,
+        expires: new Date(0),
+        domain: 'x.com',
+        path: '/p',
+        secure: false,
+        httpOnly: false,
+        sameSite: 'strict',
+        partitioned: true,
+        priority: 'high',
+      }),
+    ).toBe(
+      'a=1; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Domain=x.com; Path=/p; SameSite=Strict; Partitioned; Priority=High',
+    )
+    expect(() => serializeCookie('bad name', '1')).toThrow('invalid cookie name')
+    expect(() => serializeCookie('a', '1', { sameSite: 'none', secure: false })).toThrow(
+      'SameSite=None needs Secure',
+    )
+    expect(() => serializeCookie('__Host-a', '1', { domain: 'x.com' })).toThrow('__Host-')
+    expect(() => serializeCookie('__Secure-a', '1', { secure: false })).toThrow('__Secure-')
+  })
+  test('ctx.cookies: reads the request, appends Set-Cookie, and later reads see what was set', () => {
+    const headers = new Headers()
+    const cookies = createCookies(
+      new Request('http://x/', { headers: { cookie: 'a=1; b=2' } }),
+      headers,
+    )
+    expect(cookies.get('a')).toBe('1')
+    cookies.set('c', '3')
+    cookies.delete('b')
+    expect(cookies.getAll()).toEqual({ a: '1', c: '3' })
+    expect(headers.getSetCookie()).toEqual([
+      'c=3; Path=/; Secure; HttpOnly; SameSite=Lax',
+      'b=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; Secure; HttpOnly; SameSite=Lax',
+    ])
+  })
+})
+
+/**
+ * Sealed once by the Rust runtime (`session::seal`, key `"k" × 32`, cookie `sid`): the formats are one. The Rust
+ * tests open one TS sealed the same way.
+ */
+const FROM_RUST =
+  'v1.WGfTCh_tGS_MOis_nEXO_3zOz_9tW0b8aN-w-rf5B0WnlomNFe6GV-K7BtT1LZpxhk2V6r2F7YQA0COV9O_AUVcJydZU'
+
+describe('session format', () => {
+  test('seals and opens with any listed key, bound to the cookie name', async () => {
+    const payload = { i: 'x', d: { a: 1 }, c: 1, a: 1 }
+    const sealed = await sealSession(payload, KEY, 'sid')
+    expect(sealed.startsWith('v1.')).toBe(true)
+    expect(await openSession(sealed, ['n'.repeat(32), KEY], 'sid')).toEqual(payload)
+    expect(await openSession(sealed, ['n'.repeat(32)], 'sid')).toBeNull()
+    expect(await openSession(sealed, [KEY], 'other')).toBeNull()
+    expect(await openSession('v2.x', [KEY], 'sid')).toBeNull()
+    expect(await openSession('v1.@@', [KEY], 'sid')).toBeNull()
+    expect(await openSession('v1.AAAA', [KEY], 'sid')).toBeNull()
+  })
+  test('opens a session the Rust runtime sealed, under its own cookie name only', async () => {
+    expect((await openSession(FROM_RUST, [KEY], 'sid'))?.d).toEqual({ userId: 'u1' })
+    expect(await openSession(FROM_RUST, [KEY], 'other')).toBeNull()
+  })
+})
+
+describe('sessions', () => {
+  const config = {
+    cookie: 'sid',
+    maxAge: 100,
+    idle: 40,
+    secretEnv: 'SESSION_SECRET',
+    store: 'cookie' as const,
+  }
+  const at = (seconds: number) => {
+    const real = Date.now
+    Date.now = () => seconds * 1000
+    return () => {
+      Date.now = real
+    }
+  }
+
+  test('timeouts, changes, regenerate and destroy', async () => {
+    let restore = at(1000)
+    const sealed = await sealSession({ i: 'x', d: { a: 1 }, c: 1000, a: 1000 }, KEY, 'sid')
+    restore()
+    restore = at(1005)
+    const live = await loadSession({ sid: sealed }, config, [KEY])
+    expect(live.session.isNew).toBe(false)
+    expect(live.session.get('a')).toBe(1)
+    expect(await live.commit()).toBeNull()
+    live.session.set('b', 'x')
+    expect(live.session.has('b')).toBe(true)
+    const line = await live.commit()
+    expect(line).toMatch(/^sid=v1\.[\w-]+; Max-Age=95; Path=\/; Secure; HttpOnly; SameSite=Lax$/)
+    const id = live.session.id
+    await live.session.regenerate()
+    expect(live.session.id).not.toBe(id)
+    expect(live.session.authAge()).toBe(0)
+    live.session.delete('b')
+    live.session.delete('missing')
+    live.session.destroy()
+    expect(live.session.get('a')).toBeUndefined()
+    expect(live.session.authAge()).toBeUndefined()
+    expect(await live.commit()).toBe('sid=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Lax')
+    restore()
+    restore = at(1041)
+    expect((await loadSession({ sid: sealed }, config, [KEY])).session.isNew).toBe(true)
+    restore()
+    restore = at(1015)
+    // Untouched for a quarter of the idle time: written again, so a busy session does not time out.
+    expect(await (await loadSession({ sid: sealed }, config, [KEY])).commit()).toMatch(/^sid=v1\./)
+    restore()
+    const empty = await loadSession({}, config, [KEY])
+    expect(await empty.commit()).toBeNull()
+    empty.session.destroy()
+    expect(await empty.commit()).toBeNull()
+  })
+
+  test('config and keys: defaults, dev cookie name, rotation, and what is refused', () => {
+    expect(sessionConfig({}, false).cookie).toBe('__Host-fyrqo-session')
+    expect(sessionConfig({}, true).cookie).toBe('fyrqo-session')
+    expect(sessionConfig({ cookie: 'x', maxAge: 5, idle: 2, secretEnv: 'K' }, false)).toEqual({
+      cookie: 'x',
+      maxAge: 5,
+      idle: 2,
+      secretEnv: 'K',
+      store: 'cookie',
+    })
+    const env = { env: { SESSION_SECRET: `${KEY}, ${'o'.repeat(32)}` } }
+    expect(sessionSecrets(config, env, false)).toEqual([KEY, 'o'.repeat(32)])
+    expect(() => sessionSecrets(config, { env: { SESSION_SECRET: 'short' } }, false)).toThrow(
+      'at least 32',
+    )
+    expect(() =>
+      sessionSecrets({ ...config, secretEnv: 'FYRQO_TEST_NO_SUCH_KEY' }, {}, false),
+    ).toThrow('need keys')
+    const dev = sessionSecrets({ ...config, secretEnv: 'FYRQO_TEST_NO_SUCH_KEY' }, {}, true)
+    expect(dev).toHaveLength(1)
+    expect(sessionSecrets({ ...config, secretEnv: 'FYRQO_TEST_NO_SUCH_KEY' }, {}, true)).toEqual(
+      dev,
+    )
+    expect(() => noSession.get('a')).toThrow('app.session')
+    expect(() => noSession.id).toThrow('app.session')
+    expect(() => noSession.isNew).toThrow('app.session')
+  })
+})
+
+describe('the handler', () => {
+  const manifest = { islands: {}, loader: '' }
+  const app = (session: boolean) =>
+    createHandler({
+      manifest,
+      routes: [
+        {
+          id: '/login',
+          pattern: '/login',
+          layouts: [],
+          endpoint: {
+            POST: async (ctx) => {
+              await ctx.session.regenerate()
+              ctx.session.set('userId', 'u1')
+              return Response.redirect('http://localhost/me', 303)
+            },
+          },
+        },
+        {
+          id: '/me',
+          pattern: '/me',
+          layouts: [],
+          endpoint: {
+            GET: (ctx) => {
+              ctx.cookies.set('seen', '1')
+              return Response.json({
+                user: ctx.session.get('userId') ?? null,
+                theme: ctx.cookies.get('theme') ?? null,
+              })
+            },
+          },
+        },
+      ],
+      ...(session
+        ? {
+            options: {
+              session: { cookie: 'sid', secretEnv: 'FYRQO_TEST_SESSION' },
+              builtins: [],
+              trustedOrigins: [],
+              dev: false,
+            },
+          }
+        : {}),
+    })
+
+  test('a session set in one request is read in the next; cookies on any response', async () => {
+    process.env.FYRQO_TEST_SESSION = KEY
+    try {
+      const handle = app(true)
+      const login = await handle(
+        new Request('http://localhost/login', {
+          method: 'POST',
+          headers: { origin: 'http://localhost' },
+        }),
+      )
+      expect(login.status).toBe(303)
+      const set = login.headers.getSetCookie().find((c) => c.startsWith('sid='))
+      expect(set).toBeDefined()
+      const sid = (set ?? '').split(';')[0] ?? ''
+      const me = await handle(
+        new Request('http://localhost/me', { headers: { cookie: `${sid}; theme=dark` } }),
+      )
+      expect(await me.json()).toEqual({ user: 'u1', theme: 'dark' })
+      expect(me.headers.getSetCookie()).toContain('seen=1; Path=/; Secure; HttpOnly; SameSite=Lax')
+    } finally {
+      delete process.env.FYRQO_TEST_SESSION
+    }
+  })
+
+  test('without app.session, ctx.session says how to turn it on', async () => {
+    const res = await app(false)(new Request('http://localhost/me'))
+    expect(res.status).toBe(500)
+  })
+})
+
+describe("app.session.store: 'kv'", () => {
+  const handle = createHandler({
+    manifest: { islands: {}, loader: '' },
+    routes: [
+      {
+        // What the store holds, through the app's own `ctx.kv`.
+        id: '/peek',
+        pattern: '/peek',
+        layouts: [],
+        endpoint: {
+          GET: async (ctx) =>
+            Response.json(await ctx.kv.get(`fyrqo:session:${ctx.url.searchParams.get('id')}`)),
+          DELETE: async (ctx) => {
+            await ctx.kv.delete(`fyrqo:session:${ctx.url.searchParams.get('id')}`)
+            return new Response(null, { status: 204 })
+          },
+        },
+      },
+      {
+        id: '/login',
+        pattern: '/login',
+        layouts: [],
+        endpoint: {
+          POST: async (ctx) => {
+            await ctx.session.regenerate()
+            ctx.session.set('userId', 'u1')
+            return new Response('in')
+          },
+        },
+      },
+      {
+        id: '/me',
+        pattern: '/me',
+        layouts: [],
+        endpoint: {
+          GET: (ctx) =>
+            Response.json({ user: ctx.session.get('userId') ?? null, id: ctx.session.id }),
+          DELETE: (ctx) => {
+            ctx.session.destroy()
+            return new Response('out')
+          },
+        },
+      },
+    ],
+    options: {
+      session: { cookie: 'sid', secretEnv: 'FYRQO_TEST_SESSION', store: 'kv' },
+      builtins: [],
+      trustedOrigins: [],
+      dev: false,
+    },
+  })
+  const env = { FYRQO_TEST_SESSION: KEY }
+  const sidOf = (r: Response): string =>
+    (r.headers.getSetCookie().find((c) => c.startsWith('sid=')) ?? '').split(';')[0] ?? ''
+  const peek = async (id: string, method = 'GET') =>
+    (await handle(new Request(`http://localhost/peek?id=${id}`, { method }), { env })).text()
+  const me = async (sid: string) =>
+    (await handle(new Request('http://localhost/me', { headers: { cookie: sid } }), { env })).json()
+
+  test('only the id in the cookie; the data in ctx.kv, read back on the next request', async () => {
+    const login = await handle(
+      new Request('http://localhost/login', {
+        method: 'POST',
+        headers: { origin: 'http://localhost' },
+      }),
+      { env },
+    )
+    const sid = sidOf(login)
+    const payload = await openSession(decodeURIComponent(sid.slice(4)), [KEY], 'sid')
+    expect(payload).toMatchObject({ d: {}, s: 1 })
+    expect(JSON.parse(await peek(payload?.i ?? ''))).toEqual({ userId: 'u1' })
+    expect(await me(sid)).toEqual({ user: 'u1', id: payload?.i })
+  })
+
+  test('deleting the key ends the session on the server; destroy deletes it', async () => {
+    const login = await handle(
+      new Request('http://localhost/login', {
+        method: 'POST',
+        headers: { origin: 'http://localhost' },
+      }),
+      { env },
+    )
+    const sid = sidOf(login)
+    const id = (await openSession(decodeURIComponent(sid.slice(4)), [KEY], 'sid'))?.i ?? ''
+    await peek(id, 'DELETE')
+    expect((await me(sid)).user).toBeNull()
+
+    const again = sidOf(
+      await handle(
+        new Request('http://localhost/login', {
+          method: 'POST',
+          headers: { origin: 'http://localhost' },
+        }),
+        { env },
+      ),
+    )
+    const next = (await openSession(decodeURIComponent(again.slice(4)), [KEY], 'sid'))?.i ?? ''
+    const out = await handle(
+      new Request('http://localhost/me', { method: 'DELETE', headers: { cookie: again } }),
+      { env },
+    )
+    expect(out.headers.getSetCookie().some((c) => c.startsWith('sid=;'))).toBe(true)
+    expect(JSON.parse(await peek(next))).toBeNull()
+  })
+})
+
+describe('guards', () => {
+  const manifest = { islands: {}, loader: '' }
+  const seen: string[] = []
+  const page = (name: string) => ({
+    default: () => name,
+    loader: () => {
+      seen.push(`${name} loader`)
+      return {}
+    },
+  })
+  const handle = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/admin',
+        pattern: '/admin',
+        layouts: [
+          {
+            default: (p: { children?: unknown }) => String(p.children),
+            guard: (ctx) => {
+              seen.push('layout guard')
+              if (ctx.url.searchParams.get('as') === 'guest') throw redirect('/login', 303)
+            },
+          },
+        ],
+        page: {
+          ...page('admin'),
+          guard: (ctx) => {
+            seen.push('page guard')
+            ctx.locals.user = 'ada'
+            return ctx.url.searchParams.get('as') !== 'member'
+          },
+        },
+      },
+      {
+        id: '/api/admin',
+        pattern: '/api/admin',
+        layouts: [],
+        endpoint: {
+          guard: (ctx) =>
+            ctx.request.headers.get('x-key') === 'k' ||
+            new Response('who are you', { status: 401 }),
+          GET: (ctx) => Response.json({ ok: true, user: ctx.locals.user ?? null }),
+        },
+      },
+    ],
+  })
+  const get = (path: string, headers: Record<string, string> = {}) =>
+    handle(new Request(`http://localhost${path}`, { headers: { accept: 'text/html', ...headers } }))
+
+  test('layout guards run first, then the page guard, then loaders', async () => {
+    seen.length = 0
+    const ok = await get('/admin')
+    expect(ok.status).toBe(200)
+    expect(seen).toEqual(['layout guard', 'page guard', 'admin loader'])
+  })
+  test('false is a 403 and no loader runs; a thrown redirect answers', async () => {
+    seen.length = 0
+    expect((await get('/admin?as=member')).status).toBe(403)
+    expect(seen).toEqual(['layout guard', 'page guard'])
+    const away = await get('/admin?as=guest')
+    expect(away.status).toBe(303)
+    expect(away.headers.get('location')).toBe('/login')
+  })
+  test('an endpoint guard may answer with its own response', async () => {
+    const denied = await get('/api/admin', { accept: 'application/json' })
+    expect(denied.status).toBe(401)
+    expect(await denied.text()).toBe('who are you')
+    const ok = await get('/api/admin', { accept: 'application/json', 'x-key': 'k' })
+    expect(await ok.json()).toEqual({ ok: true, user: null })
+  })
+  test('guard never reaches the browser bundle', () => {
+    expect(SERVER_EXPORTS.has('guard')).toBe(true)
+  })
+})
+
+describe('CSP nonces', () => {
+  test('securityRule holds the placeholder; nothing else changes without cspNonce', () => {
+    const on = securityRule({ csp: true, cspNonce: true }, 'production', ["'sha256-x'"])
+    expect(on.set['Content-Security-Policy']).toContain(
+      "script-src 'self' 'sha256-x' 'nonce-{fyrqo}'",
+    )
+    const off = securityRule({ csp: true }, 'production', ["'sha256-x'"])
+    expect(off.set['Content-Security-Policy']).not.toContain('nonce')
+  })
+  test('a fresh nonce per request, on Fyrqo scripts and ctx.nonce, never on the page markup', async () => {
+    const rawPage = await load<PageModule>(
+      'export default function P() { return <div innerHTML="<script>evil()</script>" /> }',
+    )
+    let seen: string | undefined
+    const handle = createHandler({
+      manifest: { islands: {}, loader: '', router: '/_fyrqo/fyrqo-router-x.js', build: 'b1' },
+      routes: [
+        {
+          id: '/',
+          pattern: '/',
+          layouts: [],
+          page: {
+            // Raw markup of the page's own (`innerHTML`), even with a script in it.
+            default: rawPage.default,
+            loader: (ctx) => {
+              seen = ctx.nonce
+              return {}
+            },
+          },
+        },
+      ],
+      options: {
+        navigation: 'client',
+        head: '<script src="https://cdn.example/a.js"></script>',
+        headers: [securityRule({ csp: true, cspNonce: true }, 'production', [])],
+        builtins: [],
+        trustedOrigins: [],
+      },
+    })
+    const get = async () => {
+      const res = await handle(
+        new Request('http://localhost/', { headers: { accept: 'text/html' } }),
+      )
+      const csp = res.headers.get('content-security-policy') ?? ''
+      const nonce = /'nonce-([^']+)'/.exec(csp)?.[1] ?? ''
+      return { nonce, body: await res.text() }
+    }
+    const a = await get()
+    expect(a.nonce).toMatch(/^[A-Za-z0-9+/=]{22,}$/)
+    expect(seen).toBe(a.nonce)
+    expect(a.body).toContain(
+      `<script nonce="${a.nonce}" type="module" src="/_fyrqo/fyrqo-router-x.js">`,
+    )
+    expect(a.body).toContain(`<script nonce="${a.nonce}" src="https://cdn.example/a.js">`)
+    expect(a.body).toContain('<script>evil()</script>')
+    const b = await get()
+    expect(b.nonce).not.toBe(a.nonce)
+  })
+})

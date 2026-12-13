@@ -143,26 +143,80 @@
     },
     {
       "rfc": "0018",
-      "id": "cookies-sessions",
-      "feature": "ctx.cookies, sessions (encrypted cookie; KV, D1, Redis stores), guards, typed ctx.locals",
+      "id": "cookies",
+      "feature": "ctx.cookies with secure defaults, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "sessions",
+      "feature": "ctx.session in an encrypted cookie: timeouts, key rotation, regenerate, destroy, authAge, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "session-stores",
+      "feature": "session stores: ctx.kv, D1/SQLite, Redis/Valkey, custom SessionStore",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "guards",
+      "feature": "export const guard in pages, layouts and endpoints, typed ctx.locals.user, step-up",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "csp-nonce",
+      "feature": "security.cspNonce: a nonce per request on Fyrqo scripts and ctx.nonce, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "sri",
+      "feature": "Subresource Integrity on build scripts and stylesheets, import map integrity for import()",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "trusted-types",
+      "feature": "Trusted Types: Fyrqo's HTML sinks through a fyrqo policy",
       "status": "todo"
     },
     {
       "rfc": "0018",
       "id": "strict-preset",
-      "feature": "strict security preset: CSP nonces, SRI, Trusted Types",
+      "feature": "strict security preset: everything on at once, the starter uses it",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "request-ids",
+      "feature": "ctx.requestId, request id on error pages, handleError on every server path, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "hidden-sourcemaps",
+      "feature": "sourcemap: 'hidden', maps out of the served files",
       "status": "todo"
     },
     {
       "rfc": "0018",
       "id": "request-logs",
-      "feature": "request ids, structured logs with redaction, handleError on every server path, hidden source maps",
+      "feature": "structured request logs with redaction on both runtimes",
       "status": "todo"
     },
     {
       "rfc": "0018",
       "id": "rate-limits",
-      "feature": "rate limits and idempotency keys as route rules",
+      "feature": "rate limits by path and per route, ctx.kv counts, 429 with IETF RateLimit fields, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "idempotency",
+      "feature": "idempotency keys for actions and endpoints",
       "status": "todo"
     },
     {

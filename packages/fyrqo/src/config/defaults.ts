@@ -127,6 +127,24 @@ export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
 export const HEALTH_PATH = '/_fyrqo/health'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
+/** Query parameters whose values access logs never write (any case); `logs.redact` adds to them. */
+export const LOG_REDACT = [
+  'token',
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'code',
+  'password',
+  'secret',
+  'key',
+  'api_key',
+  'apikey',
+  'signature',
+  'sig',
+  'auth',
+]
+/** What a redacted value is written as. */
+export const LOG_REDACTED = '[redacted]'
 /** Responses under this many bytes are sent uncompressed. */
 export const COMPRESS_MIN_BYTES = 512
 export const COMPRESS_ENCODINGS = ['br', 'gzip'] as const
@@ -152,6 +170,10 @@ export const CSS_ASSET_INLINE_LIMIT = 2048
 export const FONT_PRELOADS = 3
 /** Brotli KB budget for all island JS together (every page and shared chunk). */
 export const BUDGET_CLIENT_JS = 30
+/** Production builds write no source maps unless `sourcemap` asks. */
+export const SOURCEMAP = false
+/** `sourcemap: 'hidden'`: where the maps go, in `dist`, out of what is served. */
+export const SOURCEMAP_DIR = 'sourcemaps'
 /** Brotli KB budget for CSS. */
 export const BUDGET_CSS = 20
 
@@ -178,6 +200,23 @@ export const ETAG = true
 // Rendering
 /** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */
 export const RENDER_TIMEOUT = 10_000
+
+/** `session.cookie`: the session cookie's name (`__Host-`: Secure, Path=/, no Domain; dropped in `fyrqo dev`). */
+export const SESSION_COOKIE = '__Host-fyrqo-session'
+/** `session.maxAge`: seconds a session lasts from when it starts (absolute timeout). */
+export const SESSION_MAX_AGE = 86_400
+/** `session.idle`: seconds without a request after which a session ends (idle timeout). */
+export const SESSION_IDLE = 1_800
+/** `session.secretEnv`: the environment variable (or platform binding) holding the session keys. */
+export const SESSION_SECRET_ENV = 'SESSION_SECRET'
+/** `app.session.store`: the data in the encrypted cookie, nothing to set up. */
+export const SESSION_STORE = 'cookie'
+/** `app.session.store: 'kv'`: the `ctx.kv` key of a session's data is this and its id. */
+export const SESSION_KV_PREFIX = 'fyrqo:session:'
+/** `rateLimit` rules count per client address unless they say otherwise. */
+export const RATE_LIMIT_KEY = 'ip'
+/** Seconds the first answer to an `Idempotency-Key` is kept for repeats (`export const idempotent`). */
+export const IDEMPOTENCY_TTL = 86_400
 export const REDIRECT_STATUS = 303
 
 // Islands
@@ -224,6 +263,14 @@ export const CONTENT_TYPE_OPTIONS = 'nosniff'
 export const REFERRER_POLICY = 'strict-origin-when-cross-origin'
 export const FRAME_OPTIONS = 'SAMEORIGIN'
 export const CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+/** `security.crossOriginResourcePolicy: true`. */
+export const CROSS_ORIGIN_RESOURCE_POLICY = 'same-origin'
+/** `security.preset: 'strict'`: directives it adds to the policy, over the defaults. */
+export const STRICT_CSP_DIRECTIVES = [
+  "base-uri 'none'",
+  "require-trusted-types-for 'script'",
+  'trusted-types fyrqo',
+]
 /** `Strict-Transport-Security` max-age in seconds: two years, what the preload list asks for. */
 export const HSTS_MAX_AGE = 63_072_000
 export const HSTS_INCLUDE_SUBDOMAINS = true
@@ -252,6 +299,12 @@ export const CSP_DIRECTIVES = [
   "form-action 'self'",
   "frame-ancestors 'self'",
 ]
+
+/**
+ * `security.cspNonce`: the source the policy holds in place of each request's nonce. Not a valid nonce (`{`), so a
+ * host that serves the policy without replacing it (a static `_headers` file) only drops that source.
+ */
+export const CSP_NONCE_SOURCE = "'nonce-{fyrqo}'"
 
 // CORS (off unless `backend.cors` is set)
 export const CORS_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const

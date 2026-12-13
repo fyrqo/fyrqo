@@ -43,6 +43,7 @@ pub const CONTENT_TYPE_OPTIONS: &str = "nosniff";
 pub const CORS_MAX_AGE: u64 = 600;
 pub const CORS_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 pub const CROSS_ORIGIN_OPENER_POLICY: &str = "same-origin";
+pub const CROSS_ORIGIN_RESOURCE_POLICY: &str = "same-origin";
 pub const CSP_DIRECTIVES: &[&str] = &[
     "default-src 'self'",
     "script-src 'self'",
@@ -55,6 +56,7 @@ pub const CSP_DIRECTIVES: &[&str] = &[
     "form-action 'self'",
     "frame-ancestors 'self'",
 ];
+pub const CSP_NONCE_SOURCE: &str = "'nonce-{fyrqo}'";
 pub const CSS_ASSET_INLINE_LIMIT: u64 = 2_048;
 pub const DATA_FILES_DIR: &str = ".data/files";
 pub const DEV_PORT: u64 = 3_977;
@@ -103,6 +105,7 @@ pub const I18N_UNLOCALIZED: &[&str] = &["/api", "/_fyrqo"];
 pub const ICON_BACKGROUND: &str = "#ffffff";
 pub const ICON_MIN_SOURCE: u64 = 512;
 pub const ICONS_PREFIX: &str = "/icons/";
+pub const IDEMPOTENCY_TTL: u64 = 86_400;
 pub const IMAGE_AUTO_PRIORITY: &str = "first";
 pub const IMAGE_AVIF_SPEED: u64 = 6;
 pub const IMAGE_CACHE_MAX_AGE_DAYS: u64 = 30;
@@ -135,6 +138,22 @@ pub const ISR_STALE_WHILE_REVALIDATE: u64 = 86_400;
 pub const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];
 pub const KEEP_ALIVE_TIMEOUT: u64 = 5;
 pub const LANG: &str = "en";
+pub const LOG_REDACT: &[&str] = &[
+    "token",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "code",
+    "password",
+    "secret",
+    "key",
+    "api_key",
+    "apikey",
+    "signature",
+    "sig",
+    "auth",
+];
+pub const LOG_REDACTED: &str = "[redacted]";
 pub const MASKABLE_PADDING: f64 = 0.1;
 pub const MODE: &str = "app";
 pub const NAV_PREFETCH: &str = "hover";
@@ -166,6 +185,7 @@ pub const PWA_MANIFEST_PATH: &str = "/manifest.webmanifest";
 pub const PWA_OFFLINE: bool = true;
 pub const PWA_SCOPE: &str = "/";
 pub const PWA_START_URL: &str = "/";
+pub const RATE_LIMIT_KEY: &str = "ip";
 pub const REALTIME_HEARTBEAT: u64 = 25_000;
 pub const REALTIME_MAX_MESSAGE_BYTES: u64 = 65_536;
 pub const REALTIME_MAX_QUEUED_BYTES: u64 = 1_048_576;
@@ -191,14 +211,24 @@ pub const SERVER_ONLY_DIR: &str = "server";
 pub const SERVER_PORT: u64 = 3_000;
 pub const SERVICE_WORKER_CACHE: &str = "fyrqo-";
 pub const SERVICE_WORKER_PATH: &str = "/sw.js";
+pub const SESSION_COOKIE: &str = "__Host-fyrqo-session";
+pub const SESSION_IDLE: u64 = 1_800;
+pub const SESSION_KV_PREFIX: &str = "fyrqo:session:";
+pub const SESSION_MAX_AGE: u64 = 86_400;
+pub const SESSION_SECRET_ENV: &str = "SESSION_SECRET";
+pub const SESSION_STORE: &str = "cookie";
 pub const SHUTDOWN_SIGNALS: &[&str] = &["SIGTERM", "SIGINT"];
 pub const SHUTDOWN_TIMEOUT: u64 = 10_000;
+pub const SOURCEMAP: bool = false;
+pub const SOURCEMAP_DIR: &str = "sourcemaps";
 pub const SPECULATION_EAGERNESS: &str = "moderate";
 pub const SRC_DIR: &str = "src";
 pub const STATIC_ETAG: bool = true;
 pub const STATIC_LAST_MODIFIED: bool = true;
 pub const STORE_DEBOUNCE: u64 = 0;
 pub const STORE_VERSION: u64 = 1;
+pub const STRICT_CSP_DIRECTIVES: &[&str] =
+    &["base-uri 'none'", "require-trusted-types-for 'script'", "trusted-types fyrqo"];
 pub const STRICT_OPTIONS: &[&str] = &["strict", "exactOptionalPropertyTypes"];
 pub const TAURI_ICNS_SIZES: &[u64] = &[16, 32, 64, 128, 256, 512, 1024];
 pub const TAURI_ICO_SIZES: &[u64] = &[16, 24, 32, 48, 64, 256];

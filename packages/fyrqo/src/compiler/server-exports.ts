@@ -22,6 +22,9 @@ export const SERVER_EXPORTS = new Set([
   'cache',
   'ssr',
   'search',
+  'guard',
+  'rateLimit',
+  'idempotent',
 ])
 
 const isNode = (v: unknown): v is Node =>

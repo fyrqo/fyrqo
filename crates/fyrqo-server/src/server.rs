@@ -47,6 +47,8 @@ pub struct ServerPlatform {
     pub env: Arc<HashMap<String, String>>,
     pub tasks: TaskTracker,
     pub client: Option<String>,
+    /// This request's id (`requestId`), when the server makes them.
+    pub request_id: Option<String>,
 }
 
 impl Platform for ServerPlatform {
@@ -65,6 +67,9 @@ impl Platform for ServerPlatform {
     fn client_address(&self) -> Option<String> {
         self.client.clone()
     }
+    fn request_id(&self) -> Option<String> {
+        self.request_id.clone()
+    }
     fn can_upgrade(&self) -> bool {
         true
     }
@@ -80,9 +85,31 @@ pub struct LogEntry {
     pub status: u16,
     pub ms: f64,
     pub ip: Option<String>,
+    /// Which server wrote it: `rust` here, `js` from `fyrqo/serve`.
+    pub runtime: &'static str,
 }
 
 type LogWriter = Arc<dyn Fn(&LogEntry) + Send + Sync>;
+
+/// `path?query` with the values of the named query parameters (lowercase) replaced; the rest is kept byte for byte.
+pub fn redact_query(target: &str, names: &[String]) -> String {
+    let Some((path, query)) = target.split_once('?') else { return target.to_string() };
+    if names.is_empty() {
+        return target.to_string();
+    }
+    let parts: Vec<String> = query
+        .split('&')
+        .map(|part| match part.split_once('=') {
+            Some((raw, _)) => {
+                let spaced = raw.replace('+', " ");
+                let name = fyrqo::router::decode_uri_component(&spaced).unwrap_or(spaced).to_lowercase();
+                if names.contains(&name) { format!("{raw}={}", d::LOG_REDACTED) } else { part.to_string() }
+            }
+            None => part.to_string(),
+        })
+        .collect();
+    format!("{path}?{}", parts.join("&"))
+}
 
 pub struct Server {
     app: Arc<dyn Fetch>,
@@ -95,6 +122,8 @@ pub struct Server {
     id_header: Option<String>,
     health_path: Option<String>,
     logs: Option<LogWriter>,
+    /// Query parameters whose values the access log never writes, lowercased.
+    redact: Vec<String>,
     draining: AtomicBool,
     inflight: AtomicUsize,
     pub(crate) tasks: TaskTracker,
@@ -121,6 +150,12 @@ impl Server {
         };
         let health_path = feature(options.health.as_ref())
             .map(|o| o.get("path").and_then(|v| v.as_str()).unwrap_or(d::HEALTH_PATH).to_string());
+        let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
+        if let Some(extra) =
+            feature(options.logs.as_ref()).and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
+        {
+            redact.extend(extra.iter().filter_map(|v| v.as_str()).map(str::to_lowercase));
+        }
         let logs: Option<LogWriter> = feature(options.logs.as_ref()).map(|o| {
             let text = o.get("format").and_then(|v| v.as_str()) == Some("text");
             Arc::new(move |e: &LogEntry| {
@@ -152,6 +187,7 @@ impl Server {
             id_header,
             health_path,
             logs,
+            redact,
             options,
             draining: AtomicBool::new(false),
             inflight: AtomicUsize::new(0),
@@ -208,15 +244,19 @@ impl Server {
         }
         if let Some(log) = &self.logs {
             log(&LogEntry {
-                time: crate::files::http_date(
-                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+                // ISO 8601 with milliseconds, as `fyrqo/serve` writes it.
+                time: fyrqo::js::iso_string(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0.0, |d| d.as_millis() as f64),
                 ),
                 id,
                 method: method.to_string(),
-                path,
+                path: redact_query(&path, &self.redact),
                 status: response.status().as_u16(),
                 ms: (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0,
                 ip,
+                runtime: "rust",
             });
         }
         if self.inflight.fetch_sub(1, Ordering::SeqCst) == 1 {
@@ -323,8 +363,12 @@ impl Server {
         {
             return (file, id, ip, log_path);
         }
-        let platform: Arc<dyn Platform> =
-            Arc::new(ServerPlatform { env: self.env.clone(), tasks: self.tasks.clone(), client: ip.clone() });
+        let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
+            env: self.env.clone(),
+            tasks: self.tasks.clone(),
+            client: ip.clone(),
+            request_id: id.clone(),
+        });
         let request = http::Request::from_parts(parts, body);
         let response = match AssertUnwindSafe(self.app.fetch(request, platform)).catch_unwind().await {
             Ok(r) => r,
@@ -337,5 +381,21 @@ impl Server {
             return (too_large(self.limit), id, ip, log_path);
         }
         (response, id, ip, log_path)
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::redact_query;
+
+    #[test]
+    fn secrets_in_the_query_are_redacted_in_any_case() {
+        let names: Vec<String> =
+            fyrqo::defaults::LOG_REDACT.iter().map(|n| n.to_string()).chain(["email".to_string()]).collect();
+        assert_eq!(
+            redact_query("/cb?code=abc&state=s1&Access_Token=t&email=a%40b&page=2&flag", &names),
+            "/cb?code=[redacted]&state=s1&Access_Token=[redacted]&email=[redacted]&page=2&flag"
+        );
+        assert_eq!(redact_query("/plain", &names), "/plain");
     }
 }

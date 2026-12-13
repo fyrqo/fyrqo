@@ -1,6 +1,7 @@
 import type { Database, FileStore, KvStore, StoredFile } from '#data'
 import { memoryKv, sqlite } from '#data'
-import type { Locale, Params, Platform, RequestContext } from '#router'
+import type { Locale, Params, Platform, RequestContext, Session, SessionValues } from '#router'
+import { createCookies } from '#server/cookies'
 
 /** Files kept in memory, for tests (`ctx.files`). */
 export function memoryFiles(): FileStore {
@@ -61,12 +62,48 @@ export interface ContextOptions<P extends Params = Params> {
   /** Default: in memory, fresh for each context. */
   files?: FileStore
   locale?: string
+  /** What `ctx.session` holds. A session is always there in tests, configured or not. */
+  session?: Partial<SessionValues>
+}
+
+/** A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it. */
+export function memorySession(values: Partial<SessionValues> = {}): Session {
+  const data: Record<string, unknown> = { ...values }
+  let id = crypto.randomUUID()
+  let signedIn: number | undefined
+  return {
+    get id() {
+      return id
+    },
+    isNew: Object.keys(values).length === 0,
+    get: (key) => data[key],
+    has: (key) => Object.hasOwn(data, key),
+    set(key, value) {
+      data[key] = value
+    },
+    delete(key) {
+      delete data[key]
+    },
+    async regenerate() {
+      id = crypto.randomUUID()
+      signedIn = Date.now()
+    },
+    destroy() {
+      for (const k of Object.keys(data)) delete data[k]
+      id = crypto.randomUUID()
+      signedIn = undefined
+    },
+    authAge: () =>
+      signedIn === undefined ? undefined : Math.floor((Date.now() - signedIn) / 1000),
+  }
 }
 
 /** A request context for a test, with what the code under test set on the response. */
 export type TestContext<P extends Params = Params> = RequestContext<P> & {
   /** The headers `setHeader` added. */
   responseHeaders: Headers
+  /** What `ctx.audit` wrote, in order. */
+  audits: { event: string; details: Record<string, unknown> }[]
 }
 
 const isBody = (b: unknown): b is BodyInit =>
@@ -112,6 +149,7 @@ export function createContext(options: ContextOptions = {}): TestContext {
     ...(body === undefined ? {} : { body }),
   })
   const responseHeaders = new Headers()
+  const audits: TestContext['audits'] = []
   const ctx: TestContext = {
     request,
     url,
@@ -124,7 +162,14 @@ export function createContext(options: ContextOptions = {}): TestContext {
     db: options.db ?? sqlite(':memory:'),
     files: options.files ?? memoryFiles(),
     locale: options.locale ?? 'en',
+    cookies: createCookies(request, responseHeaders),
+    requestId: crypto.randomUUID(),
+    session: memorySession(options.session),
     responseHeaders,
+    audits,
+    audit: (event, details = {}) => {
+      audits.push({ event, details })
+    },
   }
   return ctx
 }
