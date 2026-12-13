@@ -15,6 +15,7 @@ export type {
   Handle,
   HandleError,
   HookContext,
+  Init,
   TypedResponse,
 } from '#server'
 export {

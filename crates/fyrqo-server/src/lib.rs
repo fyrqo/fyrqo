@@ -18,6 +18,7 @@ pub mod compress;
 pub mod file_store;
 pub mod files;
 pub mod host;
+pub mod metrics;
 pub mod options;
 pub mod proxy;
 pub mod server;

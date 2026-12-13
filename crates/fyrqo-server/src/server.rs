@@ -20,6 +20,14 @@ use tokio_util::task::TaskTracker;
 /// Anything that answers requests: a [`fyrqo::App`], or a plain async function.
 pub trait Fetch: Send + Sync + 'static {
     fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response>;
+    /// Whether the app runs something before it answers requests (`init` in `src/hooks.ts`).
+    fn has_init(&self) -> bool {
+        false
+    }
+    /// Runs that once with the server's `env` bindings; every call awaits the same run.
+    fn init(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 impl Fetch for fyrqo::App {
@@ -27,7 +35,19 @@ impl Fetch for fyrqo::App {
         let app = self.clone();
         Box::pin(async move { app.fetch(request, platform).await })
     }
+    fn has_init(&self) -> bool {
+        fyrqo::App::has_init(self)
+    }
+    fn init(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        let env = fyrqo::Value::object(env.iter().map(|(k, v)| (k.clone(), fyrqo::Value::String(v.as_str().into()))));
+        Box::pin(fyrqo::App::init(self, env))
+    }
 }
+
+/// Where `init` stands: readiness answers 503 until it is `READY`.
+const STARTING: u8 = 0;
+const READY: u8 = 1;
+const FAILED: u8 = 2;
 
 /// Wraps an async function as a [`Fetch`] app.
 pub struct FetchFn<F>(pub F);
@@ -121,6 +141,11 @@ pub struct Server {
     immutable_prefix: String,
     id_header: Option<String>,
     health_path: Option<String>,
+    /// `health.readyPath`: 503 until `init` has run, and while draining.
+    ready_path: Option<String>,
+    /// `metrics`: what the server counts, its path, and `FYRQO_METRICS_TOKEN` when set.
+    metrics: Option<(crate::metrics::Metrics, String, Option<String>)>,
+    state: std::sync::atomic::AtomicU8,
     logs: Option<LogWriter>,
     /// Query parameters whose values the access log never writes, lowercased.
     redact: Vec<String>,
@@ -128,6 +153,11 @@ pub struct Server {
     inflight: AtomicUsize,
     pub(crate) tasks: TaskTracker,
     idle: tokio::sync::Notify,
+}
+
+/// Compares two strings in time that depends only on their length (a token check).
+fn same_text(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 fn too_large(limit: u64) -> Response {
@@ -148,8 +178,27 @@ impl Server {
             }
             _ => None,
         };
-        let health_path = feature(options.health.as_ref())
-            .map(|o| o.get("path").and_then(|v| v.as_str()).unwrap_or(d::HEALTH_PATH).to_string());
+        let health = feature(options.health.as_ref());
+        let health_path =
+            health.as_ref().map(|o| o.get("path").and_then(|v| v.as_str()).unwrap_or(d::HEALTH_PATH).to_string());
+        let ready_path =
+            health.as_ref().map(|o| o.get("readyPath").and_then(|v| v.as_str()).unwrap_or(d::READY_PATH).to_string());
+        let metrics = feature(options.metrics.as_ref()).map(|o| {
+            let buckets = o
+                .get("buckets")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(serde_json::Value::as_f64).collect())
+                .unwrap_or_else(|| d::METRICS_BUCKETS.to_vec());
+            let path = o.get("path").and_then(|v| v.as_str()).unwrap_or(d::METRICS_PATH).to_string();
+            let token = options
+                .env
+                .get(d::METRICS_TOKEN_ENV)
+                .cloned()
+                .or_else(|| std::env::var(d::METRICS_TOKEN_ENV).ok())
+                .filter(|t| !t.is_empty());
+            (crate::metrics::Metrics::new(buckets), path, token)
+        });
+        let state = if app.has_init() { STARTING } else { READY };
         let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
         if let Some(extra) =
             feature(options.logs.as_ref()).and_then(|o| o.get("redact").and_then(|v| v.as_array()).cloned())
@@ -186,6 +235,9 @@ impl Server {
                 .unwrap_or_else(|| d::ASSETS_PREFIX.to_string()),
             id_header,
             health_path,
+            ready_path,
+            metrics,
+            state: std::sync::atomic::AtomicU8::new(state),
             logs,
             redact,
             options,
@@ -200,6 +252,27 @@ impl Server {
     pub fn with_logs(mut self, write: impl Fn(&LogEntry) + Send + Sync + 'static) -> Server {
         self.logs = Some(Arc::new(write));
         self
+    }
+
+    /// Runs the app's `init` (once; later calls await the same run) and records how it went.
+    pub async fn start(&self) -> bool {
+        if self.state.load(Ordering::SeqCst) == READY {
+            return true;
+        }
+        let ok = match self.app.init(&self.env).await {
+            Ok(()) => true,
+            Err(e) => {
+                // Logged once: later callers find FAILED and don't run it again.
+                if self.state.swap(FAILED, Ordering::SeqCst) != FAILED {
+                    eprintln!("[fyrqo] init failed: {e}");
+                }
+                false
+            }
+        };
+        if ok {
+            self.state.store(READY, Ordering::SeqCst);
+        }
+        ok
     }
 
     pub fn draining(&self) -> bool {
@@ -241,6 +314,16 @@ impl Server {
         }
         if self.draining() {
             response.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("close"));
+        }
+        if let Some((m, mp, _)) = &self.metrics {
+            let bare = path.split('?').next().unwrap_or(&path);
+            // The checks themselves are not traffic, and an upgraded WebSocket is not a response.
+            let check =
+                bare == mp || Some(bare) == self.health_path.as_deref() || Some(bare) == self.ready_path.as_deref();
+            if !check && response.status() != http::StatusCode::SWITCHING_PROTOCOLS {
+                let cache = response.headers().get("x-fyrqo-cache").and_then(|v| v.to_str().ok());
+                m.observe(method.as_str(), response.status().as_u16(), started.elapsed().as_secs_f64(), cache);
+            }
         }
         if let Some(log) = &self.logs {
             log(&LogEntry {
@@ -333,6 +416,39 @@ impl Server {
             r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             return (r, id, ip, log_path);
         }
+        let read = parts.method == http::Method::GET || parts.method == http::Method::HEAD;
+        if read && self.ready_path.as_deref() == Some(path.as_str()) {
+            let status = if self.draining() {
+                "draining"
+            } else {
+                match self.state.load(Ordering::SeqCst) {
+                    READY => "ready",
+                    FAILED => "failed",
+                    _ => "starting",
+                }
+            };
+            let mut r =
+                fyrqo::json_status(&serde_json::json!({ "status": status }), if status == "ready" { 200 } else { 503 });
+            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return (r, id, ip, log_path);
+        }
+        if let Some((m, mp, token)) = &self.metrics
+            && read
+            && path == *mp
+        {
+            let auth = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
+            // Not found rather than unauthorized: the endpoint does not say it is there.
+            if let Some(t) = token
+                && !same_text(auth, &format!("Bearer {t}"))
+            {
+                return (fyrqo::text("Not Found", 404), id, ip, log_path);
+            }
+            let mut r = Response::new(fyrqo::Body::from(m.text(self.inflight())));
+            r.headers_mut()
+                .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"));
+            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return (r, id, ip, log_path);
+        }
         // Body size: refuse declared oversize bodies up front; count streamed ones as they come.
         let declared =
             parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
@@ -362,6 +478,13 @@ impl Server {
             && let Some(file) = serve_static(&parts.method, &path, &parts.headers, s).await
         {
             return (file, id, ip, log_path);
+        }
+        // `init`: a request that comes in while it runs waits; one that failed keeps the instance out of rotation.
+        if self.state.load(Ordering::SeqCst) != READY && !self.start().await {
+            let mut r =
+                fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+            r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            return (r, id, ip, log_path);
         }
         let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
             env: self.env.clone(),

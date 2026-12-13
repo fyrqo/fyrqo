@@ -327,9 +327,38 @@ export const serverSpec: Spec = {
       type: 'union',
       of: [
         perStage({ type: 'boolean' }, ''),
-        { type: 'object', keys: { path: str('Path.', d.HEALTH_PATH) } },
+        {
+          type: 'object',
+          keys: {
+            path: str('Liveness path: 200 while serving, 503 while draining.', d.HEALTH_PATH),
+            readyPath: str(
+              'Readiness path: 503 until `init` in `src/hooks.ts` has finished, and while draining.',
+              d.READY_PATH,
+            ),
+          },
+        },
       ],
-      doc: 'Health endpoint. Off by default.',
+      doc: 'Health and readiness endpoints. Off by default.',
+      default: false,
+    },
+    metrics: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        {
+          type: 'object',
+          keys: {
+            path: str('Path.', d.METRICS_PATH),
+            buckets: {
+              type: 'array',
+              of: { type: 'number' },
+              doc: 'Upper bounds of the duration histogram, in seconds.',
+              default: d.METRICS_BUCKETS,
+            },
+          },
+        },
+      ],
+      doc: `Prometheus metrics. Off by default. With \`${d.METRICS_TOKEN_ENV}\` set, the endpoint wants that bearer token.`,
       default: false,
     },
     logs: {

@@ -125,6 +125,14 @@ export const SHUTDOWN_TIMEOUT = 10_000
 export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
 /** Health check path, when `health` is enabled. */
 export const HEALTH_PATH = '/_fyrqo/health'
+/** Readiness check path, when `health` is enabled: 503 until the app's `init` hook has finished. */
+export const READY_PATH = '/_fyrqo/ready'
+/** Prometheus metrics path, when `metrics` is enabled. */
+export const METRICS_PATH = '/_fyrqo/metrics'
+/** Upper bounds, in seconds, of the request duration histogram's buckets (Prometheus' usual ones). */
+export const METRICS_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const
+/** When this environment variable is set, the metrics endpoint wants `Authorization: Bearer <its value>`. */
+export const METRICS_TOKEN_ENV = 'FYRQO_METRICS_TOKEN'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
 /** Query parameters whose values access logs never write (any case); `logs.redact` adds to them. */

@@ -131,8 +131,12 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
 | `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
-| `server.health` | `boolean (or per stage) \| object` | `false` | Health endpoint. Off by default. |
-| `server.health.path` | `string` | `"/_fyrqo/health"` | Path. |
+| `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. |
+| `server.health.path` | `string` | `"/_fyrqo/health"` | Liveness path: 200 while serving, 503 while draining. |
+| `server.health.readyPath` | `string` | `"/_fyrqo/ready"` | Readiness path: 503 until `init` in `src/hooks.ts` has finished, and while draining. |
+| `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. |
+| `server.metrics.path` | `string` | `"/_fyrqo/metrics"` | Path. |
+| `server.metrics.buckets` | `number[]` | `[0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10]` | Upper bounds of the duration histogram, in seconds. |
 | `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. |
 | `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
 | `server.logs.redact` | `string[]` | — | More query parameters whose values are written as `[redacted]`, in any case. `token`, `code`, `password`, `secret`, `key`, `signature` and the like always are. |

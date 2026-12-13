@@ -39,7 +39,9 @@ export const BUDGETS = {
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
-  store: 1.76 * 1024,
+  // 1.76 KB until config/defaults.ts gained the server's metrics and readiness defaults: no store code changed, the
+  // minifier names the same identifiers differently with more exports in the graph, +9 B (1,797 → 1,806 B).
+  store: 1.77 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -83,7 +85,8 @@ export const BUDGETS = {
   // 6.06 KB until fetched pages were parsed through the `fyrqo` Trusted Types policy, and a form posted by the
   // router sent an idempotency key and refused a second submission while the first was on its way (RFC 0018):
   // +194 B, 6,192 → 6,386 B.
-  router: 6.24 * 1024,
+  // 6.24 KB until the same renaming (metrics and readiness defaults; no router code changed), +5 B (6,386 → 6,391 B).
+  router: 6.25 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

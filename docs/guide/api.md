@@ -1302,6 +1302,7 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `Handle` |  |
 | `HandleError` | `handleError` in `src/hooks.ts`. |
 | `HookContext` | What `handle` in `src/hooks.ts` receives. |
+| `Init` | `init` in `src/hooks.ts`. |
 | `Platform` | What the host passes with each request. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `RouteId` | Every route id. |
@@ -1383,6 +1384,17 @@ What `handle` in `src/hooks.ts` receives: the request, before routing.
 
 ```ts
 type HookContext = Omit<RequestContext, 'params' | 'search'>
+```
+
+#### `Init`
+
+`init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
+server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+
+```ts
+type Init = (input: {
+    env: Record<string, unknown>;
+}) => unknown
 ```
 
 #### `Platform`

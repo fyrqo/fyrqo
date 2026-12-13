@@ -743,10 +743,22 @@ const ServeOptions = s
         'Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default.',
       ),
     health: s
-      .union([Env(s.boolean()), s.object({ path: s.string().optional() })])
+      .union([
+        Env(s.boolean()),
+        s.object({ path: s.string().optional(), readyPath: s.string().optional() }),
+      ])
       .optional()
       .describe(
-        'A health endpoint for load balancers: 200 while serving, 503 while draining. Off by default.',
+        'Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default.',
+      ),
+    metrics: s
+      .union([
+        Env(s.boolean()),
+        s.object({ path: s.string().optional(), buckets: s.array(s.number()).optional() }),
+      ])
+      .optional()
+      .describe(
+        'Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default.',
       ),
     logs: s
       .union([

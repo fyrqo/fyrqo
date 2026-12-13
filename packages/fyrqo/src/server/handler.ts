@@ -145,6 +145,12 @@ export type Handle = (input: {
   resolve: (ctx: HookContext) => Promise<Response>
 }) => Response | Promise<Response>
 
+/**
+ * `init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
+ * server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+ */
+export type Init = (input: { env: Record<string, unknown> }) => unknown
+
 /** `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). */
 export type AuditSink = (event: AuditEvent) => unknown
 
@@ -152,6 +158,7 @@ export interface Hooks {
   handle?: Handle
   handleError?: HandleError
   audit?: AuditSink
+  init?: Init
 }
 
 export interface App {
@@ -172,7 +179,10 @@ export interface App {
   i18n?: I18nRuntime
 }
 
-export type Handler = (request: Request, platform?: unknown) => Promise<Response>
+export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
+  /** Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. */
+  init?(env?: Record<string, unknown>): Promise<void>
+}
 
 type Resolution = ReturnType<I18nRuntime['resolveLocale']>
 
@@ -1475,7 +1485,17 @@ export function createHandler(app: App): Handler {
     }
   }
 
-  return async (request, platform) => {
+  let initialized: Promise<void> | undefined
+  const init = (env?: Record<string, unknown>): Promise<void> => {
+    const hook = app.hooks?.init
+    initialized ??= hook
+      ? Promise.resolve().then(async () => void (await hook({ env: env ?? {} })))
+      : Promise.resolve()
+    return initialized
+  }
+  const respond: Handler = async (request, platform) => {
+    // On hosts that never call `init` first (Workers, functions), the first request runs it.
+    if (app.hooks?.init) await init(envOf(platform))
     try {
       if (cors && isPreflight(request)) return preflight(request, cors)
       const nonce = nonces ? newNonce() : undefined
@@ -1494,6 +1514,15 @@ export function createHandler(app: App): Handler {
       return headerRules.length > 0 ? withHeaderRules(request, failed, headerRules) : failed
     }
   }
+  if (app.hooks?.init) respond.init = init
+  return respond
+}
+
+/** The host's `env` bindings on a platform object, if it has them. */
+function envOf(platform: unknown): Record<string, unknown> {
+  const env: unknown =
+    typeof platform === 'object' && platform !== null ? Reflect.get(platform, 'env') : undefined
+  return typeof env === 'object' && env !== null ? { ...env } : {}
 }
 
 /** `decodeURIComponent(s)`, or `s` itself when its escapes are malformed. */

@@ -142,7 +142,7 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
     'src/routes/api/+server.ts':
       "import { json, redirect } from 'fyrqo/server'\nexport const rateLimit = { limit: 5, window: 60, key: 'session' }\nexport const idempotent = {}\nexport function guard(ctx) { if (!ctx.cookies.get('k')) throw redirect('/') }\nexport function GET() { return json({ ok: true }) }",
     'src/hooks.ts':
-      'export const handle = async ({ ctx, resolve }) => resolve(ctx)\nexport function handleError(input) { return input.status }\nexport async function audit(entry) { return entry.event }',
+      'export const handle = async ({ ctx, resolve }) => resolve(ctx)\nexport function handleError(input) { return input.status }\nexport async function audit(entry) { return entry.event }\nexport function init({ env }) { return env.DB }',
   }
   for (const [f, s] of Object.entries(files)) {
     mkdirSync(dirname(join(root, f)), { recursive: true })
@@ -154,6 +154,9 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
   expect(app.code).toContain('b.hooks(fyrqo::app::hook_fn(')
   expect(app.code).toContain('b = b.on_error(fyrqo::app::error_fn(|v| async move {')
   expect(app.code).toContain('b = b.audit(fyrqo::app::error_fn(m_src_hooks::f_audit));')
+  expect(app.code).toContain(
+    'b = b.init(fyrqo::app::error_fn(|v| async move { m_src_hooks::f_init(v) }));',
+  )
   // Guards: the layout's, the endpoint's; pages without one get `None`.
   expect(app.code).toMatch(/guard: Some\(fyrqo::app::load_fn\(/)
   expect(app.code).toMatch(/e\.guard = Some\(fyrqo::app::load_fn\(/)

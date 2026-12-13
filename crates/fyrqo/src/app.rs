@@ -51,6 +51,8 @@ shared_fn!(/// `handleError` from hooks: `{ error: { name, message }, ctx: { req
     ErrorFn = Fn(Value) -> BoxFuture<'static, Result<Value>>);
 shared_fn!(/// `audit` from hooks: gets each `ctx.audit` event, `{ event, at, requestId, ip, user, details }`.
     AuditFn = Fn(Value) -> BoxFuture<'static, Result<Value>>);
+shared_fn!(/// `init` from hooks: runs once, with `{ env }`, before the first request is answered.
+    InitFn = Fn(Value) -> BoxFuture<'static, Result<Value>>);
 shared_fn!(
     /// Reports a failure while a response streams.
     StreamErrorFn = Fn(String)
@@ -211,6 +213,9 @@ struct Inner {
     on_error: Option<ErrorFn>,
     /// `audit` from `src/hooks.ts`.
     audit: Option<AuditFn>,
+    /// `init` from `src/hooks.ts`, and its one run once started (every caller awaits the same one).
+    init: Option<InitFn>,
+    started: std::sync::OnceLock<Shared<BoxFuture<'static, std::result::Result<(), String>>>>,
     fallbacks: Vec<(PrefixMatcher, Fallback)>,
     not_found: Option<PageModule>,
     manifest: Arc<ClientManifest>,
@@ -250,6 +255,7 @@ pub struct AppBuilder {
     hooks: Option<HookFn>,
     on_error: Option<ErrorFn>,
     audit: Option<AuditFn>,
+    init: Option<InitFn>,
     fallbacks: Vec<Fallback>,
     not_found: Option<PageModule>,
     manifest: ClientManifest,
@@ -472,6 +478,11 @@ impl AppBuilder {
         self.audit = Some(f);
         self
     }
+    /// `init` in `src/hooks.ts`: runs once before the first request is answered; readiness waits for it.
+    pub fn init(mut self, f: InitFn) -> Self {
+        self.init = Some(f);
+        self
+    }
     pub fn fallback(mut self, f: Fallback) -> Self {
         self.fallbacks.push(f);
         self
@@ -553,6 +564,8 @@ impl AppBuilder {
                 hooks: self.hooks,
                 on_error: self.on_error,
                 audit: self.audit,
+                init: self.init,
+                started: std::sync::OnceLock::new(),
                 fallbacks: fallbacks.into_iter().map(|f| (PrefixMatcher::new(&f.pattern), f)).collect(),
                 not_found: self.not_found,
                 manifest: Arc::new(self.manifest),
@@ -848,7 +861,36 @@ impl App {
     }
 
     /// Handles one request (the WinterTC `fetch`).
+    /// Whether the app has an `init` hook (servers report "starting" until it has run).
+    pub fn has_init(&self) -> bool {
+        self.inner.init.is_some()
+    }
+
+    /// Runs `init` from `src/hooks.ts` once, with `{ env }`: the first call starts it, every call awaits the same
+    /// run. `Err` carries the failure's message; servers then keep the instance out of rotation.
+    pub fn init(&self, env: Value) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let hook = self.inner.init.clone();
+        self.inner
+            .started
+            .get_or_init(move || {
+                let run = async move {
+                    let Some(hook) = hook else { return Ok(()) };
+                    hook(Value::object([("env".to_string(), env)])).await.map(|_| ()).map_err(|e| e.to_string())
+                };
+                let boxed: BoxFuture<'static, std::result::Result<(), String>> = Box::pin(run);
+                boxed.shared()
+            })
+            .clone()
+    }
+
     pub async fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
+        // Hosts that never called `init` (Workers, tests) run it with the first request.
+        if self.inner.init.is_some() && self.init(Value::object(Vec::<(String, Value)>::new())).await.is_err() {
+            let mut r =
+                crate::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
+            r.headers_mut().insert(http::header::RETRY_AFTER, http::HeaderValue::from_static("5"));
+            return r;
+        }
         let inner = self.inner.clone();
         let (parts, body) = request.into_parts();
         let cors = inner.options.cors_options().cloned();

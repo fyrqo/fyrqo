@@ -269,6 +269,14 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const auditHook = audit
     ? `  b = b.audit(fyrqo::app::error_fn(${auditAsync ? audit : `|v| async move { ${audit}(v) }`}));\n`
     : ''
+  // `init`: same, run once before the first request.
+  const init = hooks ? exportFn(hooks, 'init') : undefined
+  const initAsync = hooks
+    ? hooks.locals.get(hooks.exports.get('init') ?? '')?.async === true
+    : false
+  const initHook = init
+    ? `  b = b.init(fyrqo::app::error_fn(${initAsync ? init : `|v| async move { ${init}(v) }`}));\n`
+    : ''
   const channels = channelFiles.map((f) => {
     const m = mod(f)
     const name = basename(f, '.ts')
@@ -320,7 +328,7 @@ pub fn app() -> fyrqo::AppBuilder {
   for f in fallbacks() {
     b = b.fallback(f);
   }
-${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${errorHook}${auditHook}${channels.join('')}  b
+${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${errorHook}${auditHook}${initHook}${channels.join('')}  b
 }
 `)
   return {

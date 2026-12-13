@@ -442,7 +442,7 @@ export interface ServeOptions {
     | {
         header?: string
       }
-  /** A health endpoint for load balancers: 200 while serving, 503 while draining. Off by default. */
+  /** Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default. */
   health?:
     | boolean
     | {
@@ -452,6 +452,19 @@ export interface ServeOptions {
       }
     | {
         path?: string
+        readyPath?: string
+      }
+  /** Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default. */
+  metrics?:
+    | boolean
+    | {
+        dev?: boolean
+        preview?: boolean
+        production?: boolean
+      }
+    | {
+        path?: string
+        buckets?: number[]
       }
   /** Access logs. Off by default. */
   logs?:

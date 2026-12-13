@@ -10,10 +10,15 @@ export interface FetchApp {
   ): Response | Promise<Response>
 }
 
+/** What an app may run once before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it. */
+export interface Starts {
+  init?(env: Record<string, unknown>): unknown
+}
+
 /** A plain handler is accepted too: `(request, platform) => Response`. */
 export type AppLike =
-  | FetchApp
-  | ((request: Request, platform: Platform) => Response | Promise<Response>)
+  | (FetchApp & Starts)
+  | (((request: Request, platform: Platform) => Response | Promise<Response>) & Starts)
 
 /** The WinterTC execution context, as Cloudflare defines it. */
 export interface ExecutionContext {

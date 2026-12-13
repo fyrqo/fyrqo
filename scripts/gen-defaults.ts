@@ -18,7 +18,9 @@ function rust(name: string, value: unknown): string {
       : `pub const ${name}: f64 = ${value};`
   if (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === 'number')) {
     const int = value.every((v) => Number.isInteger(v))
-    return `pub const ${name}: &[${int ? 'u64' : 'f64'}] = &[${value.join(', ')}];`
+    // A float array writes its whole numbers as floats too (`1.0`): Rust has no implicit widening.
+    const items = int ? value : value.map((v) => (Number.isInteger(v) ? `${v}.0` : `${v}`))
+    return `pub const ${name}: &[${int ? 'u64' : 'f64'}] = &[${items.join(', ')}];`
   }
   if (Array.isArray(value) && value.every((v) => typeof v === 'string')) {
     // Laid out as rustfmt does (max_width 120 in rustfmt.toml), so `cargo fmt --check` passes.

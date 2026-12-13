@@ -94,6 +94,45 @@ Query parameters that carry secrets (`token`, `access_token`, `code`, `password`
 written as `[redacted]`, in any case. `server.logs.redact` adds more names. Headers and bodies are never logged.
 `id` is the request id when `server.requestId` is on. `format: 'text'` writes `GET /path 200 4.1ms` instead.
 
+### Health, readiness and metrics
+
+`server.health: true` answers two paths, from both the TS server and the Rust binary:
+
+| Path | Answers | Use it as |
+| --- | --- | --- |
+| `/_fyrqo/health` (`health.path`) | 200 `{"status":"ok"}` while the process serves, 503 `{"status":"draining"}` once shutdown began | the liveness check |
+| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` when `init` threw, and while draining | the readiness check |
+
+`init` is in [Middleware](/docs/middleware#before-the-first-request-init). In Kubernetes:
+
+```yaml
+livenessProbe: { httpGet: { path: /_fyrqo/health, port: 3000 } }
+readinessProbe: { httpGet: { path: /_fyrqo/ready, port: 3000 } }
+```
+
+`server.metrics: true` serves Prometheus metrics at `/_fyrqo/metrics` (`metrics.path`):
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `fyrqo_requests_total` | counter | `method` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER), `status` |
+| `fyrqo_request_duration_seconds` | histogram | buckets `server.metrics.buckets` |
+| `fyrqo_requests_in_flight` | gauge | |
+| `fyrqo_isr_total` | counter | `state` (HIT, STALE or MISS) |
+
+Labels are a fixed set, so memory stays flat whatever URLs are requested. Health checks and scrapes are not
+counted. The path is on the app's own port: let the proxy in front refuse it from outside, or set the environment
+variable `FYRQO_METRICS_TOKEN`, and the endpoint answers 404 unless the scrape sends
+`Authorization: Bearer <that value>`:
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: fyrqo
+    metrics_path: /_fyrqo/metrics
+    authorization: { credentials_file: /etc/prometheus/fyrqo-token }
+    static_configs: [{ targets: ['app:3000'] }]
+```
+
 ### An adapter of your own
 
 An adapter is the `adapter` of `fyrqo.config.ts`: a `name` and a `build` step that turns the build (`ctx.serverEntry`, the static files in `ctx.clientDir`, the prerendered pages) into what a host deploys. Its type comes from `fyrqo/config`, the helpers the built-in adapters use from `fyrqo/adapters/utils`:

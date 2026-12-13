@@ -221,8 +221,14 @@
     },
     {
       "rfc": "0018",
+      "id": "metrics-readiness",
+      "feature": "Prometheus metrics (requests, durations, in flight, ISR), readiness check and the init hook, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
       "id": "otel",
-      "feature": "OpenTelemetry, metrics, readiness",
+      "feature": "OpenTelemetry: trace context (traceparent) in logs and audit events, OTLP export of spans and metrics",
       "status": "todo"
     },
     {

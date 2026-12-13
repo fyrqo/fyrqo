@@ -4,12 +4,16 @@ import {
   BODY_LIMIT,
   ENV_STAGE,
   HEALTH_PATH,
+  METRICS_PATH,
+  METRICS_TOKEN_ENV,
+  READY_PATH,
   REQUEST_ID_HEADER,
 } from '#config/defaults'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
 import { redactNames, redactQuery } from './log.ts'
+import { Metrics } from './metrics.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
 import type { AppLike, ExecutionContext, LogEntry, Platform, ServeOptions } from './types.ts'
@@ -91,8 +95,14 @@ export function createServer(
   const idHeader = idOption
     ? ((typeof idOption === 'object' ? idOption.header : undefined) ?? REQUEST_ID_HEADER)
     : null
-  const health = feature<{ path?: string }>(options.health, stage)
+  const health = feature<{ path?: string; readyPath?: string }>(options.health, stage)
   const healthPath = health ? (health.path ?? HEALTH_PATH) : null
+  const readyPath = health ? (health.readyPath ?? READY_PATH) : null
+  const metricsOption = feature<{ path?: string; buckets?: number[] }>(options.metrics, stage)
+  const metrics = metricsOption ? new Metrics(metricsOption.buckets) : null
+  const metricsPath = metrics ? (metricsOption?.path ?? METRICS_PATH) : null
+  /** `FYRQO_METRICS_TOKEN`: when set, a scrape must carry it as a bearer token. */
+  const metricsToken = metrics ? (env[METRICS_TOKEN_ENV] ?? readEnv(METRICS_TOKEN_ENV) ?? '') : ''
   const logs = feature<{
     format?: 'json' | 'text'
     redact?: string[]
@@ -108,6 +118,22 @@ export function createServer(
 
   let draining = false
   let inflight = 0
+  // `init` in `src/hooks.ts`: run once, now; readiness and every request wait for it. One that fails keeps the
+  // instance out of rotation (503) instead of serving half started.
+  let state: 'starting' | 'ready' | 'failed' = app.init ? 'starting' : 'ready'
+  const initialized: Promise<void> = app.init
+    ? Promise.resolve()
+        .then(() => app.init?.(env))
+        .then(
+          () => {
+            state = 'ready'
+          },
+          (e) => {
+            state = 'failed'
+            console.error('[fyrqo] init failed:', e)
+          },
+        )
+    : Promise.resolve()
   const tasks = new Set<Promise<unknown>>()
   let waiters: (() => void)[] = []
   const settle = (): void => {
@@ -154,11 +180,8 @@ export function createServer(
       const incoming = trust !== false ? request.headers.get(idHeader) : null
       id = incoming && /^[\w.:-]{1,128}$/.test(incoming) ? incoming : crypto.randomUUID()
     }
-    if (
-      healthPath &&
-      url.pathname === healthPath &&
-      (request.method === 'GET' || request.method === 'HEAD')
-    )
+    const read = request.method === 'GET' || request.method === 'HEAD'
+    if (healthPath && url.pathname === healthPath && read)
       return {
         response: Response.json(
           { status: draining ? 'draining' : 'ok' },
@@ -167,6 +190,33 @@ export function createServer(
         id,
         ip,
       }
+    if (readyPath && url.pathname === readyPath && read) {
+      const status = draining ? 'draining' : state
+      return {
+        response: Response.json(
+          { status },
+          { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
+        ),
+        id,
+        ip,
+      }
+    }
+    if (metrics && url.pathname === metricsPath && read) {
+      const auth = request.headers.get('authorization') ?? ''
+      // Not found rather than unauthorized: the endpoint does not say it is there.
+      if (metricsToken && !sameText(auth, `Bearer ${metricsToken}`))
+        return { response: new Response('Not Found', { status: 404 }), id, ip }
+      return {
+        response: new Response(metrics.text(inflight), {
+          headers: {
+            'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+            'cache-control': 'no-store',
+          },
+        }),
+        id,
+        ip,
+      }
+    }
 
     // Body size: refuse declared oversize bodies up front; count streamed ones as they are read.
     const declared = request.headers.get('content-length')
@@ -198,6 +248,18 @@ export function createServer(
     if (options.static) {
       const file = await serveStatic(request, options.static, files)
       if (file) return { response: file, id, ip }
+    }
+    if (state !== 'ready') {
+      await initialized
+      if (state === 'failed')
+        return {
+          response: Response.json(
+            { status: 503, message: 'Service Unavailable' },
+            { status: 503, headers: { 'retry-after': '5' } },
+          ),
+          id,
+          ip,
+        }
     }
     const ctx = ctxFor(upgrade)
     const platform: Platform = {
@@ -257,6 +319,17 @@ export function createServer(
         } = await handle(request, connection?.remoteAddress, connection?.upgradeWebSocket)
         // An upgraded WebSocket: the host binding finishes the handshake with this object.
         if (isUpgraded(raw)) return raw
+        if (metrics) {
+          const path = new URL(request.url).pathname
+          // The checks themselves are not traffic.
+          if (path !== metricsPath && path !== healthPath && path !== readyPath)
+            metrics.observe(
+              request.method,
+              raw.status,
+              (performance.now() - started) / 1000,
+              raw.headers.get('x-fyrqo-cache'),
+            )
+        }
         let response = compression ? await compression.compress(request, raw, immutablePrefix) : raw
         if (id || draining)
           response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], draining)
@@ -280,6 +353,14 @@ export function createServer(
       }
     },
   }
+}
+
+/** Compares two strings in time that depends only on their length (a token check). */
+function sameText(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
 }
 
 function tooLarge(limit: number): Response {

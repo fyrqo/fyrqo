@@ -155,6 +155,9 @@ pub const LOG_REDACT: &[&str] = &[
 ];
 pub const LOG_REDACTED: &str = "[redacted]";
 pub const MASKABLE_PADDING: f64 = 0.1;
+pub const METRICS_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0];
+pub const METRICS_PATH: &str = "/_fyrqo/metrics";
+pub const METRICS_TOKEN_ENV: &str = "FYRQO_METRICS_TOKEN";
 pub const MODE: &str = "app";
 pub const NAV_PREFETCH: &str = "hover";
 pub const NAV_PREFETCH_MAX_BYTES: u64 = 8_000_000;
@@ -186,6 +189,7 @@ pub const PWA_OFFLINE: bool = true;
 pub const PWA_SCOPE: &str = "/";
 pub const PWA_START_URL: &str = "/";
 pub const RATE_LIMIT_KEY: &str = "ip";
+pub const READY_PATH: &str = "/_fyrqo/ready";
 pub const REALTIME_HEARTBEAT: u64 = 25_000;
 pub const REALTIME_MAX_MESSAGE_BYTES: u64 = 65_536;
 pub const REALTIME_MAX_QUEUED_BYTES: u64 = 1_048_576;

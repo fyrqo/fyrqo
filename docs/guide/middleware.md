@@ -49,6 +49,29 @@ export const loader = ({ locals }: RequestContext) => ({ name: (locals.user as U
 
 `ctx` has `request`, `url`, `locals`, `platform` (Cloudflare bindings and the like, typed by `fyrqo sync`) and `setHeader`. Route `params` don't exist yet: routing happens inside `resolve`.
 
+## Before the first request: `init`
+
+`init` in the same file runs **once**, before the first request is answered: open a connection, warm a cache, check
+that a service answers. Both runtimes run it.
+
+```ts title="src/hooks.ts"
+import type { Init } from 'fyrqo/server'
+
+export const init: Init = async ({ env }) => {
+  await fetch(`${env.SEARCH_URL}/health`).then((r) => {
+    if (!r.ok) throw new Error('search is down')
+  })
+}
+```
+
+- `env` holds the host's bindings (`server.env` with Fyrqo's server, the Worker's `env` on Cloudflare).
+- A request that arrives while `init` runs waits for it. On hosts that start per request (Workers, functions),
+  the first request runs it.
+- With `server.health` on, the readiness check (`/_fyrqo/ready`) answers 503 until `init` has finished, so an
+  orchestrator sends no traffic before then. See [Health, readiness and metrics](/docs/deployment#health-readiness-and-metrics).
+- When `init` throws, the error is logged, readiness stays 503 and requests get a 503: an instance that could not
+  start never serves half started.
+
 ## Notes
 
 - **Prerendered pages and static files skip `handle`**: hosts serve them as files. `handle` runs once for each prerendered page at build time (with no cookies), never per visitor. Protect pages with a login by keeping them server-rendered.

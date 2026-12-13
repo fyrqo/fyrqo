@@ -1,0 +1,88 @@
+//! `server.metrics` (RFC 0018): request counts, a duration histogram and in-flight requests, in the Prometheus text
+//! format. Labels are bounded (a fixed set of methods, the status code). `fyrqo/serve` writes the same text.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+#[derive(Default)]
+struct State {
+    counts: BTreeMap<String, u64>,
+    hist: Vec<u64>,
+    sum: f64,
+    total: u64,
+    /// ISR answers by `x-fyrqo-cache` state: HIT, STALE, MISS.
+    isr: [u64; 3],
+}
+
+const ISR_STATES: [&str; 3] = ["HIT", "STALE", "MISS"];
+
+/// What the server counts, and the text a scraper reads.
+pub struct Metrics {
+    buckets: Vec<f64>,
+    state: Mutex<State>,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Metrics::new(fyrqo::defaults::METRICS_BUCKETS.to_vec())
+    }
+}
+
+/// A number as JavaScript writes it (`0.005`, `1`, `2.5`).
+fn js(n: f64) -> String {
+    fyrqo::js::number_to_string(n)
+}
+
+impl Metrics {
+    pub fn new(buckets: Vec<f64>) -> Metrics {
+        let state = State { hist: vec![0; buckets.len()], ..State::default() };
+        Metrics { buckets, state: Mutex::new(state) }
+    }
+
+    /// Counts a finished request.
+    pub fn observe(&self, method: &str, status: u16, seconds: f64, cache: Option<&str>) {
+        let method = if METHODS.contains(&method) { method } else { "OTHER" };
+        let mut s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(i) = cache.and_then(|c| ISR_STATES.iter().position(|s| *s == c)) {
+            s.isr[i] += 1;
+        }
+        *s.counts.entry(format!("{method} {status}")).or_default() += 1;
+        for (i, le) in self.buckets.iter().enumerate() {
+            if seconds <= *le {
+                s.hist[i] += 1;
+            }
+        }
+        s.sum += seconds;
+        s.total += 1;
+    }
+
+    /// The Prometheus text exposition (version 0.0.4), with `inflight` requests being answered now.
+    pub fn text(&self, inflight: usize) -> String {
+        let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut out = String::from(
+            "# HELP fyrqo_requests_total Requests answered, by method and status.\n# TYPE fyrqo_requests_total counter\n",
+        );
+        for (key, n) in &s.counts {
+            let (method, status) = key.split_once(' ').unwrap_or((key, ""));
+            out.push_str(&format!("fyrqo_requests_total{{method=\"{method}\",status=\"{status}\"}} {n}\n"));
+        }
+        out.push_str("# HELP fyrqo_request_duration_seconds Time to answer a request.\n# TYPE fyrqo_request_duration_seconds histogram\n");
+        for (i, le) in self.buckets.iter().enumerate() {
+            out.push_str(&format!("fyrqo_request_duration_seconds_bucket{{le=\"{}\"}} {}\n", js(*le), s.hist[i]));
+        }
+        out.push_str(&format!("fyrqo_request_duration_seconds_bucket{{le=\"+Inf\"}} {}\n", s.total));
+        out.push_str(&format!("fyrqo_request_duration_seconds_sum {}\n", js((s.sum * 1e6).round() / 1e6)));
+        out.push_str(&format!("fyrqo_request_duration_seconds_count {}\n", s.total));
+        out.push_str(
+            "# HELP fyrqo_requests_in_flight Requests being answered now.\n# TYPE fyrqo_requests_in_flight gauge\n",
+        );
+        out.push_str(&format!("fyrqo_requests_in_flight {inflight}\n"));
+        out.push_str("# HELP fyrqo_isr_total Pages with `revalidate` answered, by cache state.\n# TYPE fyrqo_isr_total counter\n");
+        for (i, state) in ISR_STATES.iter().enumerate() {
+            out.push_str(&format!("fyrqo_isr_total{{state=\"{state}\"}} {}\n", s.isr[i]));
+        }
+        out
+    }
+}

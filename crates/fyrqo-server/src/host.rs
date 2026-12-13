@@ -76,6 +76,9 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         None => d::SHUTDOWN_SIGNALS.iter().map(|s| (*s).to_string()).collect(),
     };
     let server = Arc::new(Server::new(app, options));
+    // `init` starts now, while the port opens: readiness is 503 until it has run.
+    let starting = server.clone();
+    tokio::spawn(async move { starting.start().await });
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     let addr = listener.local_addr()?;
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
