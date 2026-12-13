@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto'
 import '../dom/setup.ts'
 
 import { describe, expect, test } from 'bun:test'
+import { isRecord } from '#config/guards'
+import { deserialize, stringify } from '#config/serial'
 import { computed, createRoot, runInScope, signal } from '#core'
 import type { StorageDriver, StoreOptions } from '../../src/store/index.ts'
 import {
@@ -14,6 +16,14 @@ import {
   useStore,
   webStorage,
 } from '../../src/store/index.ts'
+
+/** A saved copy as the app wrote it: the envelope, its data read back from the serialized form. */
+const open = (env: unknown): { v: unknown; d: Record<string, unknown> } | null => {
+  if (!env || typeof env !== 'object') return null
+  const raw: unknown = Reflect.get(env, 'd')
+  const d = Reflect.get(env, 'f') === 1 ? deserialize(raw) : raw
+  return { v: Reflect.get(env, 'v'), d: isRecord(d) ? d : {} }
+}
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms))
 let n = 0
@@ -75,6 +85,63 @@ describe('global stores', () => {
     expect(useStore(counter(id)).count.value).toBe(7)
     el.remove()
   })
+
+  test('the serialized form keeps dates, maps and undefined across the handoff', () => {
+    const id = uid('typed-handoff')
+    const el = document.createElement('script')
+    el.id = 'fyrqo-state'
+    el.type = 'application/json'
+    el.textContent = stringify({
+      [id]: { when: new Date(0), seen: new Map([['a', 1]]), note: undefined },
+    })
+    document.body.append(el)
+    delete (globalThis as Record<symbol, { serverState?: unknown }>)[Symbol.for('fyrqo.stores')]
+    const store = useStore(
+      defineStore(id, () => ({
+        when: signal(new Date(5)),
+        seen: signal(new Map<string, number>()),
+        note: signal<string | undefined>('default'),
+      })),
+    )
+    expect(store.when.value).toEqual(new Date(0))
+    expect(store.seen.value.get('a')).toBe(1)
+    expect(store.note.value).toBeUndefined()
+    el.remove()
+  })
+})
+
+describe('persistence: the serialized form', () => {
+  test('a date and a set come back as a date and a set after a reload', async () => {
+    const id = uid('typed-save')
+    const make = () =>
+      defineStore(id, () => ({ due: signal(new Date(0)), tags: signal(new Set(['a'])) }), {
+        persist: true,
+      })
+    const store = useStore(make())
+    store.due.value = new Date(86_400_000)
+    store.tags.value = new Set(['a', 'b'])
+    await tick(20)
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for('fyrqo.stores')]
+    const again = useStore(make())
+    expect(again.due.value).toEqual(new Date(86_400_000))
+    expect([...again.tags.value]).toEqual(['a', 'b'])
+  })
+
+  test("a field that can't be saved is reported with the store and the field, not dropped", async () => {
+    const id = uid('unsaveable')
+    const errors: unknown[] = []
+    const original = globalThis.reportError
+    globalThis.reportError = (e) => void errors.push(e)
+    const store = useStore(
+      defineStore(id, () => ({ handler: signal<unknown>(null) }), { persist: true }),
+    )
+    store.handler.value = () => {}
+    await tick(20)
+    globalThis.reportError = original
+    expect(errors.map(String)).toEqual([
+      `SerialError: a function can't be serialized in store ${id} at .handler`,
+    ])
+  })
 })
 
 describe('persistence', () => {
@@ -125,7 +192,7 @@ describe('persistence', () => {
     // ...and then saves changes.
     store.inc()
     await tick()
-    expect(JSON.parse(localStorage.getItem(key) ?? '').d.count).toBe(8)
+    expect(open(JSON.parse(localStorage.getItem(key) ?? 'null'))?.d.count).toBe(8)
     // Revoking removes what was saved.
     consent.value = false
     await tick()
@@ -175,13 +242,13 @@ describe('persistence', () => {
     store.units.value = 'km'
     await tick()
     expect(log).toEqual([])
-    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'imperial', lang: 'fr' } })
+    expect(open(kept.get('prefs'))).toEqual({ v: 1, d: { units: 'imperial', lang: 'fr' } })
     // Granted: the saved copy is read, the edit wins over its units, and the result is saved.
     allowed.value = true
     await tick()
     expect(store.$snapshot()).toEqual({ units: 'km', lang: 'fr' })
     expect(log).toEqual(['get', 'set'])
-    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'km', lang: 'fr' } })
+    expect(open(kept.get('prefs'))).toEqual({ v: 1, d: { units: 'km', lang: 'fr' } })
     // Switching it off removes the copy, once; edits made while off don't touch storage again.
     allowed.value = false
     await tick()
@@ -190,7 +257,7 @@ describe('persistence', () => {
     expect(log).toEqual(['get', 'set', 'remove'])
     allowed.value = true
     await tick()
-    expect(kept.get('prefs')).toEqual({ v: 1, d: { units: 'km', lang: 'de' } })
+    expect(open(kept.get('prefs'))).toEqual({ v: 1, d: { units: 'km', lang: 'de' } })
   })
 
   test('localStorage: loads, writes, versions and picks', async () => {
@@ -201,7 +268,10 @@ describe('persistence', () => {
     expect(store.label.value).toBe('x')
     store.inc()
     await tick()
-    expect(JSON.parse(localStorage.getItem(`fyrqo:${id}`) ?? '')).toEqual({ v: 1, d: { count: 5 } })
+    expect(open(JSON.parse(localStorage.getItem(`fyrqo:${id}`) ?? 'null'))).toEqual({
+      v: 1,
+      d: { count: 5 },
+    })
   })
 
   test('migrates older versions and ignores unknown data', () => {
@@ -223,7 +293,10 @@ describe('persistence', () => {
     const s = useStore(counter(sid, { persist: { storage: 'session' } }))
     s.inc()
     await tick()
-    expect(sessionStorage.getItem(`fyrqo:${sid}`)).toBe('{"v":1,"d":{"count":1,"label":"x"}}')
+    // The exact bytes: the envelope flags the serialized form (`f: 1`) its data is in.
+    expect(sessionStorage.getItem(`fyrqo:${sid}`)).toBe(
+      '{"v":1,"f":1,"d":[{"count":1,"label":2},1,"x"]}',
+    )
 
     const iid = uid('idb')
     await indexedDBStorage().set(`fyrqo:${iid}`, { v: 1, d: { count: 42 } })
@@ -234,7 +307,7 @@ describe('persistence', () => {
     expect(store.count.value).toBe(42)
     store.inc()
     await tick(20)
-    expect(await indexedDBStorage().get(`fyrqo:${iid}`)).toEqual({
+    expect(open(await indexedDBStorage().get(`fyrqo:${iid}`))).toEqual({
       v: 1,
       d: { count: 43, label: 'x' },
     })
@@ -310,7 +383,7 @@ describe('persistence', () => {
     expect(store.count.value).toBe(2)
     store.inc()
     await tick()
-    expect(writes).toEqual([{ v: 1, d: { count: 3, label: 'x' } }])
+    expect(writes.map(open)).toEqual([{ v: 1, d: { count: 3, label: 'x' } }])
   })
 
   test('drivers handle custom, memory and failing storage', () => {
@@ -362,7 +435,7 @@ const prefs = (key: string, debounce: number) =>
   defineStore(uid('tab'), () => ({ units: signal('metric'), language: signal('en') }), {
     persist: { key, debounce },
   })
-const saved = (key: string): unknown => JSON.parse(localStorage.getItem(key) ?? 'null')?.d
+const saved = (key: string): unknown => open(JSON.parse(localStorage.getItem(key) ?? 'null'))?.d
 
 describe('persistence: edits that cross', () => {
   test('an edit made while an async read is on its way is kept, merged and saved', async () => {
@@ -384,12 +457,12 @@ describe('persistence: edits that cross', () => {
     store.title.value = 'Today'
     // Nothing is written before the saved copy has been read: the write would replace it.
     await tick()
-    expect(writes).toEqual([])
+    expect(writes.map(open)).toEqual([])
     resolve({ v: 1, d: { title: 'Yesterday', region: 'eu' } })
     await store.$ready
     expect(store.$snapshot()).toEqual({ title: 'Today', region: 'eu' })
     await tick()
-    expect(writes).toEqual([{ v: 1, d: { title: 'Today', region: 'eu' } }])
+    expect(writes.map(open)).toEqual([{ v: 1, d: { title: 'Today', region: 'eu' } }])
   })
 
   test('a field set back to its first value during the read still wins over the saved one', async () => {
@@ -597,13 +670,13 @@ describe('persistence: a driver that fails', () => {
         // An edit while the copy could not be read: in memory, and the read is tried again before any write.
         store.units.value = 'km'
         await tick()
-        expect(writes).toEqual([])
+        expect(writes.map(open)).toEqual([])
         expect(errors.length).toBe(2)
         up = true
         store.units.value = 'miles'
         await tick()
         expect(store.$snapshot()).toEqual({ units: 'miles', lang: 'fr' })
-        expect(writes).toEqual([{ v: 1, d: { units: 'miles', lang: 'fr' } }])
+        expect(writes.map(open)).toEqual([{ v: 1, d: { units: 'miles', lang: 'fr' } }])
       })
     })
 
@@ -631,7 +704,7 @@ describe('persistence: a driver that fails', () => {
         store.lang.value = 'fr'
         await tick()
         // Every field: the one whose write failed too.
-        expect(writes).toEqual([{ v: 1, d: { units: 'km', lang: 'fr' } }])
+        expect(writes.map(open)).toEqual([{ v: 1, d: { units: 'km', lang: 'fr' } }])
       })
     })
 })
@@ -643,7 +716,10 @@ describe('helpers', () => {
     expect(persisted(key, 'system')).toBe(theme)
     theme.value = 'dark'
     await tick()
-    expect(JSON.parse(localStorage.getItem(key) ?? '')).toEqual({ v: 1, d: { value: 'dark' } })
+    expect(open(JSON.parse(localStorage.getItem(key) ?? 'null'))).toEqual({
+      v: 1,
+      d: { value: 'dark' },
+    })
   })
 
   test('searchParam mirrors the URL', () => {
@@ -705,7 +781,7 @@ describe('helpers', () => {
     const cached = resource(async () => 'fresh', { cacheKey: key })
     await tick()
     expect(cached.data.value).toBe('fresh')
-    expect(JSON.parse(sessionStorage.getItem(`resource:${key}`) ?? '')).toEqual({
+    expect(open(JSON.parse(sessionStorage.getItem(`resource:${key}`) ?? 'null'))).toEqual({
       v: 1,
       d: { value: 'fresh' },
     })
@@ -730,7 +806,7 @@ describe('helpers', () => {
     // The first fetch began before the second: its answer is older, and is dropped.
     expect([first.data.value, second.data.value]).toEqual(['fresh', 'fresh'])
     expect([first.loading.value, second.loading.value]).toEqual([false, false])
-    expect(JSON.parse(sessionStorage.getItem(`resource:${key}`) ?? '')).toEqual({
+    expect(open(JSON.parse(sessionStorage.getItem(`resource:${key}`) ?? 'null'))).toEqual({
       v: 1,
       d: { value: 'fresh' },
     })

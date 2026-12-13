@@ -48,7 +48,10 @@ export const BUDGETS = {
   // `define`, which drops development warnings).
   // 2.18 KB until a store field could be a `reactive` object, saved and restored whole (RFC 0016); the store finds
   // its field through a small shared module, without loading `reactive`: +36 B, 2,225 → 2,261 B.
-  store: 2.21 * 1024,
+  // 2.21 KB until the server's state and saved copies used the serialized form (RFC 0016), which keeps dates,
+  // maps, sets, `undefined` and shared references that JSON loses, and reports a field it can't keep instead of
+  // dropping it: its reader (every handoff) and writer (every saved copy), +1,128 B, 2,261 → 3,389 B.
+  store: 3.31 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -66,7 +69,8 @@ export const BUDGETS = {
   // apps that import them load them: +1,761 B, 3,515 → 5,276 B.
   // 5.16 KB until drafts (`draft`), `reactive` with `set` and `toRaw`, `linked`, and `setIn`, `merge`, `upsert`,
   // `remove` and `move` (RFC 0016), each loaded only by the apps that import it: +2,855 B, 5,276 → 8,131 B.
-  'store-full': 7.95 * 1024,
+  // 7.95 KB until the serialized form (see `store`): +1,054 B, 8,131 → 9,185 B.
+  'store-full': 8.97 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

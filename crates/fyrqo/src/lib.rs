@@ -36,6 +36,7 @@ pub mod render;
 pub mod response;
 pub mod router;
 pub mod schema;
+pub mod serial;
 pub mod session;
 pub mod spec;
 pub mod trace;

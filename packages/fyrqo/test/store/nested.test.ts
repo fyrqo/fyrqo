@@ -1,5 +1,6 @@
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
+import { deserialize as parse } from '#config/serial'
 import { computed, effect, signal } from '#core'
 import {
   defineStore,
@@ -336,7 +337,7 @@ describe('reactive', () => {
     const store = useStore(def)
     store.prefs.recent.push('b')
     await tick()
-    expect(JSON.parse(localStorage.getItem(`fyrqo:${id}`) ?? '{}').d).toEqual({
+    expect(parse(JSON.parse(localStorage.getItem(`fyrqo:${id}`) ?? '{}').d)).toEqual({
       prefs: { theme: 'light', recent: ['a', 'b'] },
     })
     store.$patch({ prefs: { theme: 'dark', recent: [] } })

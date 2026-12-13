@@ -4,6 +4,13 @@
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
+/** An object literal's kind of object: its prototype is `Object.prototype` or none (not an array or class instance). */
+export const isPlainObject = (v: unknown): v is Record<PropertyKey, unknown> => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const proto: unknown = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
 /** `v` if it is an object with fields, else `undefined`. */
 export const record = (v: unknown): Record<string, unknown> | undefined =>
   isRecord(v) ? v : undefined

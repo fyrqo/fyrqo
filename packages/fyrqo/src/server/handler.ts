@@ -36,6 +36,7 @@ import {
   withNonce,
 } from '#config/headers'
 import { isRequestId, noneMatch, varyWith } from '#config/http'
+import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { type JSX, Suspense } from '#core'
 import { createData } from '#data'
@@ -298,7 +299,7 @@ const tag = (name: string, attrs: Record<string, string>): string =>
     .join('')}>`
 
 const stateScript = (state: Record<string, unknown>, first: boolean): string =>
-  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${scriptJson(state)}</script>`
+  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${scriptJson(serialize(state))}</script>`
 
 const loaderBody = (manifest: ClientManifest): string =>
   manifest.loader.replace(/<\/script/gi, '<\\/script')

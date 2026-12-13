@@ -392,7 +392,8 @@ pub fn string_to_number(s: &str) -> f64 {
     t.parse::<f64>().unwrap_or(f64::NAN)
 }
 
-fn write_json_string(out: &mut String, s: &str) {
+/// A string as `JSON.stringify` writes it.
+pub(crate) fn write_json_string(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
@@ -1590,6 +1591,17 @@ impl Default for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_parse_reads_numbers_as_javascript_does() {
+        // serde_json's default parse can be one unit off in the last place; `JSON.parse` never is.
+        for text in ["123456789012345680000", "0.30000000000000004", "1.7976931348623157e308", "5e-324"] {
+            let parsed = parse(text).unwrap();
+            let Value::Number(n) = parsed else { panic!("{text} is not a number") };
+            assert_eq!(n, text.parse::<f64>().unwrap(), "{text}");
+        }
+        assert_eq!(number_to_string(parse("123456789012345680000").unwrap().to_number()), "123456789012345680000");
+    }
 
     #[test]
     fn numbers_print_like_js() {

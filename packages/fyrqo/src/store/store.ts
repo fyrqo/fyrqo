@@ -1,4 +1,6 @@
 import { STORE_DEBOUNCE, STORE_VERSION } from '#config/defaults'
+import { isRecord } from '#config/guards'
+import { deserialize, SerialError, serialize } from '#config/serial'
 import { batch, createRoot, currentScope, effect, type ReadonlySignal, Signal, signal } from '#core'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
@@ -93,7 +95,10 @@ function serverSnapshot(id: string): Data | undefined {
     const state: Data = {}
     for (const el of document.querySelectorAll('#fyrqo-state,[data-fyrqo-state]')) {
       try {
-        Object.assign(state, JSON.parse(el.textContent ?? ''))
+        // The serialized form is an array; a page from before it (a cached one) has plain JSON.
+        const raw: unknown = JSON.parse(el.textContent ?? '')
+        const data = Array.isArray(raw) ? deserialize(raw) : raw
+        if (isRecord(data)) Object.assign(state, data)
       } catch {}
     }
     reg.serverState = state
@@ -197,9 +202,20 @@ function create<T extends object>(def: StoreDefinition<T>, browser: boolean): St
   }, null)
 }
 
+/** A store's data in the serialized form; what can't be serialized is an error naming the store and the field. */
+function encode(id: string, data: Data): unknown {
+  try {
+    return serialize(data)
+  } catch (e) {
+    throw e instanceof SerialError ? new SerialError(`${e.reason} in store ${id}`, e.path) : e
+  }
+}
+
 interface Envelope {
   v: number
-  d: Data
+  /** `1`: `d` is in the serialized form (RFC 0016); absent in copies saved before it, as plain JSON. */
+  f?: 1
+  d: unknown
 }
 
 /**
@@ -272,14 +288,21 @@ function setupPersistence(
     if (!raw || typeof raw !== 'object') return null
     const env = raw as Envelope
     if (typeof env.v !== 'number' || !env.d) return null
-    if (env.v === version) return env.d
-    return opts.migrate ? opts.migrate(env.d, env.v) : null
+    let d: unknown
+    try {
+      d = env.f === 1 ? deserialize(env.d) : env.d
+    } catch {
+      return null
+    }
+    if (!isRecord(d)) return null
+    if (env.v === version) return d
+    return opts.migrate ? opts.migrate(d, env.v) : null
   }
 
   const save = (): void => {
     wrote = clock = Math.max(Date.now() + tab, clock + 1)
     const d = values(persisted)
-    run(() => driver.set(key, { v: version, d } satisfies Envelope))
+    run(() => driver.set(key, { v: version, f: 1, d: encode(id, d) } satisfies Envelope))
   }
   const flush = (): void => {
     const ok = on()

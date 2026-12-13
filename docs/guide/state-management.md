@@ -65,10 +65,12 @@ That's why `defineStore` takes a *setup function* instead of an object: it can r
 When a store is used during server rendering, its writable signals are serialized into the page:
 
 ```html
-<script type="application/json" id="fyrqo-state">{"cart":{"items":[…]}}</script>
+<script type="application/json" id="fyrqo-state">[{"cart":1},{"items":2},[…]]</script>
 ```
 
 When the store is created in the browser, it starts from those values, so the islands render exactly what the server sent. Only signals are serialized: computed values and functions are rebuilt by `setup`.
+
+The form keeps what JSON loses: `Date`, `Map`, `Set`, `BigInt`, `URL`, `RegExp`, `undefined`, `NaN`, `±Infinity`, `-0`, and an object used in two places (or inside itself) stays one object. A field it can't keep (a function, a class instance without `toJSON`) is an error that says where: `a function can't be serialized at .cart.onPay`. Nothing is dropped without a word. Saved copies use the same form (see [persistence](/docs/persistence)); both runtimes write it byte for byte the same.
 
 The server's values, a saved copy and other tabs' changes are [reconciled](/docs/signals#keeping-what-didnt-change-reconcile) into the store: what equals the current value keeps its object, so nothing renders again for it.
 

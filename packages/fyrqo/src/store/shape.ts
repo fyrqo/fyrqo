@@ -1,11 +1,7 @@
 /** The shapes the store's helpers walk (`reconcile`, drafts, `merge`, `reactive`), one copy for all of them. */
+import { isPlainObject } from '#config/guards'
 
-/** An object literal's kind of object: its prototype is `Object.prototype` or none (not a class instance). */
-export const isPlainObject = (v: unknown): v is Record<PropertyKey, unknown> => {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
-  const proto: unknown = Object.getPrototypeOf(v)
-  return proto === Object.prototype || proto === null
-}
+export { isPlainObject }
 
 /** A plain object or an array: data the helpers go into part by part. */
 export const isTree = (v: unknown): v is Record<PropertyKey, unknown> | unknown[] =>

@@ -1,6 +1,7 @@
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
 import { PREFERENCES_STORAGE_KEY } from '#config/defaults'
+import { deserialize } from '#config/serial'
 import { runInScope, signal } from '#core'
 import { declaredPreferences, defineStore, preference, useStore } from '../../src/store/index.ts'
 
@@ -79,10 +80,12 @@ test('a persisted store cannot take the key preferences are kept under', async (
   prefs.sidebar.value = 'closed'
   await new Promise((r) => setTimeout(r, 20))
   // The store saved, and the reader's preference is still where a static page's head script reads it.
-  expect(JSON.parse(localStorage.getItem('fyrqo:prefs') ?? '{}')).toEqual({
-    v: 1,
-    d: { sidebar: 'closed' },
-  })
+  const savedStore = JSON.parse(localStorage.getItem('fyrqo:prefs') ?? '{}')
+  expect([savedStore.v, savedStore.f, deserialize(savedStore.d)]).toEqual([
+    1,
+    1,
+    { sidebar: 'closed' },
+  ])
   expect(JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}')).toEqual({
     fontSize: 'large',
   })
