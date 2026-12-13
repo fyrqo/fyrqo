@@ -64,13 +64,30 @@ function track(source: Source & object): void {
   }
 }
 
+/**
+ * When a new value counts as the old one, so nothing is told: `Object.is` by default, `false` to tell every time
+ * (a value changed in place), or a comparison (`shallow` and `deep` from `fyrqo/store`).
+ */
+export type Equals<T> = false | ((a: T, b: T) => boolean)
+
+/** Options of `signal` and `computed`. */
+export interface SignalOptions<T> {
+  equals?: Equals<T>
+}
+
+const never = (): boolean => false
+const same = <T>(equals: Equals<T> | undefined): ((a: T, b: T) => boolean) =>
+  equals === false ? never : (equals ?? Object.is)
+
 /** A writable reactive value. */
 export class Signal<T> implements Source {
   observers: Set<Computation<unknown>> = new Set()
   private _value: T
+  private readonly eq: (a: T, b: T) => boolean
 
-  constructor(value: T) {
+  constructor(value: T, equals?: Equals<T>) {
     this._value = value
+    this.eq = same(equals)
   }
 
   get value(): T {
@@ -79,7 +96,7 @@ export class Signal<T> implements Source {
   }
 
   set value(next: T) {
-    if (Object.is(next, this._value)) return
+    if (this.eq(next, this._value)) return
     this._value = next
     batch(() => {
       for (const o of this.observers) o.mark(DIRTY)
@@ -110,11 +127,15 @@ export class Computation<T> extends Owner implements Source {
   readonly fn: (prev: T | undefined) => T
   readonly effect: boolean
   _value: T | undefined = undefined
+  /** The value, boxed once it has one: the comparison never sees the missing first one. */
+  private last: { v: T } | null = null
+  private readonly eq: (a: T, b: T) => boolean
 
-  constructor(fn: (prev: T | undefined) => T, effect: boolean) {
+  constructor(fn: (prev: T | undefined) => T, effect: boolean, equals?: Equals<T>) {
     super(currentOwner)
     this.fn = fn
     this.effect = effect
+    this.eq = same(equals)
   }
 
   get value(): T {
@@ -171,7 +192,9 @@ export class Computation<T> extends Owner implements Source {
       currentOwner = prevOwner
       currentObserver = prevObserver
     }
-    if (!Object.is(next, this._value)) {
+    if (!this.last || !this.eq(next, this.last.v)) {
+      if (this.last) this.last.v = next
+      else this.last = { v: next }
       this._value = next
       for (const o of this.observers) o.state = DIRTY
     }
@@ -225,8 +248,8 @@ function flush(): void {
 }
 
 /** Creates a writable signal. */
-export function signal<T>(value: T): Signal<T> {
-  return new Signal(value)
+export function signal<T>(value: T, options?: SignalOptions<T>): Signal<T> {
+  return new Signal(value, options?.equals)
 }
 
 /** A read-only reactive value. */
@@ -236,8 +259,11 @@ export interface ReadonlySignal<T> {
 }
 
 /** Creates a lazily evaluated, cached derived value. */
-export function computed<T>(fn: (prev: T | undefined) => T): ReadonlySignal<T> {
-  return new Computation(fn, false)
+export function computed<T>(
+  fn: (prev: T | undefined) => T,
+  options?: SignalOptions<T>,
+): ReadonlySignal<T> {
+  return new Computation(fn, false, options?.equals)
 }
 
 /** Runs `fn` now and again whenever a signal it read changes. Returns a disposer. */

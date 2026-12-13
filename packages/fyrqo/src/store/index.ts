@@ -1,5 +1,6 @@
 export type { StorageDriver, StorageKind } from './drivers.ts'
 export { indexedDBStorage, memoryStorage, webStorage } from './drivers.ts'
+export { deep, shallow } from './equals.ts'
 export type { Resource, ResourceOptions } from './helpers.ts'
 export { persisted, resource, searchParam } from './helpers.ts'
 export type { PreferenceDeclaration, PreferenceOptions } from './preference.ts'

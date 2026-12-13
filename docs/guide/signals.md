@@ -26,8 +26,8 @@ batch(() => {
 
 | API | What it does |
 | --- | --- |
-| `signal(v)` | Writable value: `.value`, `.peek()`, `.update(fn)` |
-| `computed(fn)` | Derived, lazy, cached value |
+| `signal(v, { equals })` | Writable value: `.value`, `.peek()`, `.update(fn)` |
+| `computed(fn, { equals })` | Derived, lazy, cached value |
 | `effect(fn)` | Runs now and after every change; returns a disposer. Register teardown with `onCleanup` |
 | `batch(fn)` | Groups writes; effects run once, at the end |
 | `untrack(fn)` | Reads without subscribing |
@@ -42,6 +42,27 @@ Fyrqo uses a push-pull algorithm. A write marks the direct dependants *dirty* an
 
 - In a diamond (`a → b, c → d`), `d` runs once, never with half-updated inputs.
 - If a computed value comes out the same (`count % 2` is still `1`), nothing downstream runs.
+
+## When a value counts as changed
+
+A write that is equal to the value already there tells no one. Equal means `Object.is` by default, so `NaN` equals
+`NaN` and `-0` doesn't equal `0`. `equals` changes that:
+
+```ts
+import { shallow } from 'fyrqo/store'
+
+const list = signal([1], { equals: false }) // every write tells, for a value changed in place
+list.value.push(2)
+list.value = list.value
+
+const tags = signal(['a'], { equals: shallow }) // a copy with the same items is the same
+const user = signal(u, { equals: (a, b) => a.id === b.id })
+const page = computed(() => ({ n: Math.floor(index.value / 10) }), { equals: (a, b) => a.n === b.n })
+```
+
+`shallow` compares own keys or array items with `Object.is`; `deep` compares objects, arrays, dates, maps and sets
+all the way down. Both come from `fyrqo/store`, so pages that don't compare by value don't load them. A computed's
+`equals` is never called with its first value.
 
 ## onMount
 

@@ -49,9 +49,11 @@ and devalue-style serialization in SvelteKit and Qwik. Fyrqo should match them, 
 signal(value, { equals })    // and computed(fn, { equals })
 ```
 
-- `equals` is `Object.is` (the default, unchanged), `false` (always notify, for values mutated in place),
-  `'shallow'` (own keys or array items compared with `Object.is`), `'deep'`, or `(a, b) => boolean`.
-- `'shallow'` and `'deep'` live in `fyrqo/store`, so the core runtime only gains the option. The runtime budget is
+- `equals` is `Object.is` (the default, unchanged), `false` (always notify, for values mutated in place), or
+  `(a, b) => boolean`. `shallow` (own keys or array items compared with `Object.is`) and `deep` are such functions.
+- `shallow` and `deep` live in `fyrqo/store`, so the core runtime only gains the option. (Implemented as imported
+  functions rather than the strings `'shallow'`/`'deep'` first proposed: a string would make the core runtime carry
+  both comparisons.) The runtime budget is
   checked, and raised with a reason if it must be.
 
 ### 2. `reconcile()`: keep what didn't change

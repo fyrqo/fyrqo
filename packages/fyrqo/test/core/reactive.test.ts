@@ -15,6 +15,7 @@ import {
   untrack,
   useContext,
 } from '../../src/core/index.ts'
+import { deep, shallow } from '../../src/store/equals.ts'
 
 describe('signal', () => {
   test('reads, writes, peeks and updates', () => {
@@ -304,4 +305,92 @@ test('a computed that throws throws again on the next read', () => {
   n.value = 2
   expect(() => c.value).toThrow('too big')
   expect(() => c.value).toThrow('too big')
+})
+
+describe('equals', () => {
+  test('the default is Object.is: NaN stays equal, -0 and +0 differ', () => {
+    const n = signal(Number.NaN)
+    let runs = 0
+    effect(() => {
+      n.value
+      runs++
+    })
+    n.value = Number.NaN
+    expect(runs).toBe(1)
+    const z = signal(0)
+    let zr = 0
+    effect(() => {
+      z.value
+      zr++
+    })
+    z.value = -0
+    expect(zr).toBe(2)
+  })
+
+  test('false: every write tells, for a value changed in place', () => {
+    const list = signal([1], { equals: false })
+    const seen: number[] = []
+    effect(() => {
+      seen.push(list.value.length)
+    })
+    const same = list.value
+    same.push(2)
+    list.value = same
+    expect(seen).toEqual([1, 2])
+  })
+
+  test('a comparison of its own, on signals and computeds; never called on the first value', () => {
+    const calls: unknown[][] = []
+    const byId = (a: { id: number }, b: { id: number }) => {
+      calls.push([a, b])
+      return a.id === b.id
+    }
+    const user = signal({ id: 1, name: 'a' }, { equals: byId })
+    const seen: string[] = []
+    effect(() => {
+      seen.push(user.value.name)
+    })
+    user.value = { id: 1, name: 'b' }
+    expect(seen).toEqual(['a'])
+    user.value = { id: 2, name: 'c' }
+    expect(seen).toEqual(['a', 'c'])
+
+    const src = signal(1)
+    const parity = computed(() => ({ odd: src.value % 2 === 1 }), {
+      equals: (a, b) => a.odd === b.odd,
+    })
+    const odd: boolean[] = []
+    effect(() => {
+      odd.push(parity.value.odd)
+    })
+    src.value = 3
+    src.value = 4
+    expect(odd).toEqual([true, false])
+  })
+
+  test('shallow and deep from fyrqo/store', () => {
+    expect(shallow({ a: 1, b: [1] }, { a: 1, b: [1] })).toBe(false)
+    expect(shallow({ a: 1 }, { a: 1 })).toBe(true)
+    expect(shallow([1, 2], [1, 2])).toBe(true)
+    expect(shallow([1], { 0: 1 })).toBe(false)
+    expect(deep({ a: 1, b: [1, { c: new Date(5) }] }, { a: 1, b: [1, { c: new Date(5) }] })).toBe(
+      true,
+    )
+    expect(deep({ a: Number.NaN }, { a: Number.NaN })).toBe(true)
+    expect(deep(new Map([[1, { x: 1 }]]), new Map([[1, { x: 1 }]]))).toBe(true)
+    expect(deep(new Set([1, 2]), new Set([1, 3]))).toBe(false)
+    const a: Record<string, unknown> = { n: 1 }
+    a.self = a
+    const b: Record<string, unknown> = { n: 1 }
+    b.self = b
+    expect(deep(a, b)).toBe(true)
+    const tags = signal(['x'], { equals: shallow })
+    let runs = 0
+    effect(() => {
+      tags.value
+      runs++
+    })
+    tags.value = ['x']
+    expect(runs).toBe(1)
+  })
 })
