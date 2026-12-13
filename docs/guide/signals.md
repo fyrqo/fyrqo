@@ -64,6 +64,27 @@ const page = computed(() => ({ n: Math.floor(index.value / 10) }), { equals: (a,
 all the way down. Both come from `fyrqo/store`, so pages that don't compare by value don't load them. A computed's
 `equals` is never called with its first value.
 
+### Keeping what didn't change: `reconcile`
+
+Data that arrives from outside (a fetch, a message) is a new object even when nothing in it changed, so every row that
+reads it would render again. `reconcile(old, next)` gives back `next` with every part that equals the old value
+replaced by the old object: equal data is the very same reference and updates nothing; one changed item gives a new
+list in which only that item is new, so only its row renders.
+
+```ts
+import { reconcile } from 'fyrqo/store'
+
+orders.value = reconcile(orders.peek(), await (await fetch('/api/orders')).json())
+```
+
+Array items are matched by `id` when every item has one (a reordered list keeps its objects), by position otherwise;
+`{ key: 'slug' }` names another field. Items that share a key are matched by position, with a warning in
+development. It looks into arrays, plain objects and dates; anything else (a class instance) is taken as it comes.
+
+Stores do this for you with what arrives from outside: the server's snapshot, the saved copy and other tabs' changes.
+So does `resource()` with each result. Pass `reconcile: false` to a store or a resource to write data as it comes, or
+`reconcile: { key: 'slug' }` to match items by another field.
+
 ## onMount
 
 ```tsx

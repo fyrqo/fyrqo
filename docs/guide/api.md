@@ -785,6 +785,7 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | `memoryStorage` | In-memory storage (also the fallback when browser storage is unavailable). |
 | `persisted` | A single persisted value shared across the page (and tabs, with `sync`). |
 | `preference` | A reader preference (text size, density, motion…). |
+| `reconcile` | `next`, sharing what is equal to `old`. |
 | `resource` | Async data with loading/error state. |
 | `searchParam` | A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`. |
 | `shallow` | Own keys, or array items, compared with `Object.is`. |
@@ -860,6 +861,14 @@ textSize.value = 'large'
 function preference<V extends string>(name: string, options: PreferenceOptions<V>): Signal<V>
 ```
 
+#### `reconcile`
+
+`next`, sharing what is equal to `old`.
+
+```ts
+function reconcile<T>(old: unknown, next: T, options?: ReconcileOptions): T
+```
+
 #### `resource`
 
 Async data with loading/error state. In the browser it starts fetching immediately; during server
@@ -915,6 +924,7 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `PersistOptions` |  |
 | `PreferenceDeclaration` | A preference as the build and both runtimes see it. |
 | `PreferenceOptions` |  |
+| `ReconcileOptions` | `reconcile(old, next)` (RFC 0016). |
 | `Resource` | What `resource` returns. |
 | `ResourceOptions` | Options of `resource`. |
 | `StorageDriver` | Storage drivers. |
@@ -957,6 +967,17 @@ A preference as the build and both runtimes see it.
 | `default` | `NoInfer<V>` |  |
 | `attribute?` | `string` | The `<html>` attribute it is rendered as. Default `data-` and the name in kebab case. |
 
+#### `ReconcileOptions`
+
+`reconcile(old, next)` (RFC 0016): `next`, with every part that is deep-equal to the old value given back as the
+old object. Equal data is the very same reference (nothing updates); one changed array item makes a new array
+where only that item is new (only its row updates). Stores apply it to data that arrives from outside: the
+server's snapshot, the saved copy and other tabs' changes, and resources to their results.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `key?` | `string` | The field that identifies an array item, so a reordered list keeps its objects. Default `'id'`, used only when the items have one; items without it are matched by position. |
+
 #### `Resource`
 
 What `resource` returns.
@@ -977,6 +998,7 @@ Options of `resource`.
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
 | `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
+| `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. Default `true`. |
 
 #### `StorageDriver`
 
@@ -1013,6 +1035,7 @@ mode); a store reports a custom driver's, thrown or rejected, to the page's `err
 | Member | Type | What it is |
 | --- | --- | --- |
 | `persist?` | `PersistOptions<T> \| true` |  |
+| `reconcile?` | `boolean \| ReconcileOptions` | Data from outside (the server's snapshot, the saved copy, other tabs) keeps the objects that didn't change, so equal data updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` writes the data as it comes. Default `true`. |
 
 <!-- api:end -->
 

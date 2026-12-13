@@ -1,6 +1,7 @@
 import { STORE_DEBOUNCE, STORE_VERSION } from '#config/defaults'
 import { batch, createRoot, currentScope, effect, type ReadonlySignal, Signal, signal } from '#core'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
+import { type ReconcileOptions, reconciler } from './reconcile.ts'
 
 type Data = Record<string, unknown>
 
@@ -31,6 +32,12 @@ export interface PersistOptions<T> {
 
 export interface StoreOptions<T> {
   persist?: PersistOptions<T> | true
+  /**
+   * Data from outside (the server's snapshot, the saved copy, other tabs) keeps the objects that didn't change, so
+   * equal data updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`);
+   * `false` writes the data as it comes. Default `true`.
+   */
+  reconcile?: boolean | ReconcileOptions
 }
 
 export interface StoreDefinition<T extends object> {
@@ -146,20 +153,26 @@ function create<T extends object>(def: StoreDefinition<T>, browser: boolean): St
     const fields = signalFields(state)
     const initial = values(fields)
 
-    const patch = (data: Data): void => {
-      batch(() => {
-        for (const [k, s] of fields) if (Object.hasOwn(data, k)) s.value = data[k]
-      })
-    }
+    const write =
+      (merge: <V>(old: unknown, next: V) => V) =>
+      (data: Data): void => {
+        batch(() => {
+          for (const [k, s] of fields)
+            if (Object.hasOwn(data, k)) s.value = merge(s.peek(), data[k])
+        })
+      }
+    const patch = write((_old, next) => next)
+    // What arrives from outside the app's own code is reconciled.
+    const arrive = write(reconciler(def.options.reconcile))
 
     // The read of the saved copy, when it is on its way (an async storage).
     let reading: Promise<void> | undefined
     if (browser) {
       const fromServer = serverSnapshot(def.id)
-      if (fromServer) patch(fromServer)
+      if (fromServer) arrive(fromServer)
       const persist = def.options.persist === true ? {} : def.options.persist
       if (persist)
-        reading = setupPersistence(def.id, persist as PersistOptions<object>, fields, patch)
+        reading = setupPersistence(def.id, persist as PersistOptions<object>, fields, arrive)
     }
     const hydrated = signal(!reading)
 

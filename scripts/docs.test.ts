@@ -62,6 +62,7 @@ test('every command and option of `fyrqo --help` is in docs/guide/cli.md', () =>
 test('the sizes the README and the guide quote are the budgets the size check enforces', () => {
   const kb = (bytes: number): number => Number((bytes / 1024).toFixed(2))
   const router = Math.round(kb(BUDGETS.router))
+  const about = (bytes: number): string => (bytes / 1024).toFixed(1)
   // Where a size is quoted, and the sentence it is quoted in: a budget that moves fails here until the
   // sentence says the new number.
   const quoted: [file: string, text: string][] = [
@@ -75,6 +76,8 @@ test('the sizes the README and the guide quote are the budgets the size check en
     ],
     ['docs/guide/navigation.md', `about ${router} KB, loaded once`],
     ['docs/guide/navigation.md', `(about ${router} KB, compressed)`],
+    ['README.md', `cookie consent if you need to. About ${about(BUDGETS.store)} KB.`],
+    ['docs/guide/i18n.md', `the runtime is about ${about(BUDGETS.i18n)} KB`],
   ]
   const missing = quoted.filter(
     ([file, text]) => !readFileSync(join(root, file), 'utf8').includes(text),

@@ -1,5 +1,6 @@
 import { currentScope, effect, onCleanup, type ReadonlySignal, type Signal, signal } from '#core'
 import type { StorageDriver, StorageKind } from './drivers.ts'
+import { type ReconcileOptions, reconciler } from './reconcile.ts'
 import { defineStore, type PersistOptions, type StoreDefinition, useStore } from './store.ts'
 
 const persistedDefs = new Map<string, StoreDefinition<{ value: Signal<unknown> }>>()
@@ -86,6 +87,12 @@ export interface ResourceOptions<T> {
   cacheKey?: string
   /** Where the cached result is kept. Used with `cacheKey`. Default `'session'`. */
   storage?: StorageKind | StorageDriver
+  /**
+   * A result keeps the objects of the last one that didn't change, so an equal answer updates nothing (RFC 0016).
+   * `key` names the field that identifies array items (default `'id'`); `false` sets results as they come.
+   * Default `true`.
+   */
+  reconcile?: boolean | ReconcileOptions
 }
 
 /**
@@ -113,13 +120,14 @@ export function resource<T>(
   }
   if (key) owners.set(key, own)
   const { error, loading } = own
+  const merge = reconciler(options.reconcile)
   const refetch = async (): Promise<void> => {
     const id = ++own.run
     loading.value = true
     error.value = undefined
     try {
       const value = await fetcher()
-      if (id === own.run) data.value = value
+      if (id === own.run) data.value = merge(data.peek(), value)
     } catch (e) {
       if (id === own.run) error.value = e
     } finally {

@@ -769,3 +769,86 @@ describe('helpers', () => {
     expect([other.data.value, mine.data.value]).toEqual(['other', 'mine'])
   })
 })
+
+describe('reconcile (RFC 0016)', () => {
+  const list = (id: string, options: StoreOptions<{ items: unknown }> = {}) =>
+    defineStore(id, () => ({ items: signal<{ id: number; n: string }[]>([]) }), options)
+
+  const serverState = (id: string, state: unknown): (() => void) => {
+    const el = document.createElement('script')
+    el.id = 'fyrqo-state'
+    el.type = 'application/json'
+    el.textContent = JSON.stringify({ [id]: state })
+    document.body.append(el)
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for('fyrqo.stores')]
+    return () => el.remove()
+  }
+
+  test('a saved copy equal to the server state changes nothing', async () => {
+    const id = uid('rec-saved')
+    const items = [
+      { id: 1, n: 'a' },
+      { id: 2, n: 'b' },
+    ]
+    localStorage.setItem(`fyrqo:${id}`, JSON.stringify({ v: 1, d: { items } }))
+    const done = serverState(id, { items })
+    const store = useStore(list(id, { persist: true }))
+    const first = store.items.peek()
+    let runs = 0
+    createRoot(() => computed(() => runs++ + store.items.value.length).value)
+    await store.$ready
+    expect(store.items.peek()).toBe(first)
+    expect(runs).toBe(1)
+    done()
+  })
+
+  test('another tab changing one item replaces only that item', async () => {
+    const id = uid('rec-tab')
+    const store = useStore(list(id, { persist: true }))
+    store.items.value = [
+      { id: 1, n: 'a' },
+      { id: 2, n: 'b' },
+    ]
+    await tick()
+    const [a, b] = store.items.peek()
+    const otherTab = new BroadcastChannel(`fyrqo:${id}`)
+    otherTab.postMessage({
+      v: 1,
+      t: Date.now() + 1000,
+      d: {
+        items: [
+          { id: 1, n: 'a' },
+          { id: 2, n: 'B' },
+        ],
+      },
+    })
+    await tick(20)
+    otherTab.close()
+    expect(store.items.peek()[0]).toBe(a)
+    expect(store.items.peek()[1]).not.toBe(b)
+    expect(store.items.peek()[1]?.n).toBe('B')
+  })
+
+  test('reconcile: false writes outside data as it comes', () => {
+    const id = uid('rec-off')
+    const items = [{ id: 1, n: 'a' }]
+    const done = serverState(id, { items })
+    const store = useStore(list(id, { reconcile: false }))
+    expect(store.items.peek()).toEqual(items)
+    done()
+  })
+
+  test('a resource answering the same data again keeps its reference', async () => {
+    const r = resource(async () => [{ id: 1, n: 'a' }])
+    await tick()
+    const first = r.data.peek()
+    await r.refetch()
+    expect(r.data.peek()).toBe(first)
+    const off = resource(async () => [{ id: 1, n: 'a' }], { reconcile: false })
+    await tick()
+    const before = off.data.peek()
+    await off.refetch()
+    expect(off.data.peek()).not.toBe(before)
+    expect(off.data.peek()).toEqual(before)
+  })
+})

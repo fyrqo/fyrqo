@@ -70,6 +70,8 @@ When a store is used during server rendering, its writable signals are serialize
 
 When the store is created in the browser, it starts from those values, so the islands render exactly what the server sent. Only signals are serialized: computed values and functions are rebuilt by `setup`.
 
+The server's values, a saved copy and other tabs' changes are [reconciled](/docs/signals#keeping-what-didnt-change-reconcile) into the store: what equals the current value keeps its object, so nothing renders again for it.
+
 ## The store API
 
 `useStore` returns your setup's object plus a few `$` helpers:

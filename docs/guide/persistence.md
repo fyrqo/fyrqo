@@ -273,6 +273,7 @@ Options of `resource`.
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
 | `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
 | `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
+| `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. Default `true`. |
 
 ### `Resource`
 

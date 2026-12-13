@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
-import { fyrqoPlugin } from '#compiler'
+import { builtInEnv, fyrqoPlugin } from '#compiler'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
@@ -41,7 +41,10 @@ export const BUDGETS = {
   // driver's failures were reported (finding 72, +10 B).
   // 1.76 KB until config/defaults.ts gained the server's metrics and readiness defaults: no store code changed, the
   // minifier names the same identifiers differently with more exports in the graph, +9 B (1,797 → 1,806 B).
-  store: 1.77 * 1024,
+  // 1.77 KB until stores reconciled what arrives from outside (RFC 0016: the server's snapshot, the saved copy,
+  // other tabs), so equal data updates nothing: +419 B, 1,806 → 2,225 B, measured as shipped (the production
+  // `define`, which drops development warnings).
+  store: 2.18 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -52,7 +55,8 @@ export const BUDGETS = {
   // failures were reported and a failed read was never written over (finding 72, +18 B).
   // 2.8 KB until `shallow` and `deep` comparisons for `equals` (RFC 0016), which only apps that import them load:
   // +271 B, 2,866 → 3,137 B.
-  'store-full': 3.07 * 1024,
+  // 3.07 KB until `reconcile` (RFC 0016), applied to stores and resource results: +378 B, 3,137 → 3,515 B.
+  'store-full': 3.44 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -153,7 +157,8 @@ export async function measureSizes(): Promise<Size[]> {
       minify: true,
       format: 'esm',
       external,
-      ...(define ? { define } : {}),
+      // What a production build defines in every module, so development-only code is measured as shipped: dropped.
+      define: { ...builtInEnv(false), ...define },
       // `<Image>` is TSX: compiled as the build compiles islands.
       plugins: [
         fyrqoPlugin({ mode: 'dom', root: tmp }),
