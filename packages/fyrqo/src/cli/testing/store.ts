@@ -1,3 +1,4 @@
+import { STORES_KEY } from '#config/keys'
 import type { StorageDriver } from '#store'
 import { memoryStorage, type Store, type StoreDefinition, useStore } from '#store'
 
@@ -10,14 +11,14 @@ export interface TestStoreOptions {
   storage?: StorageDriver
 }
 
-const STORES = Symbol.for('fyrqo.stores')
+const STORES = STORES_KEY
 
 /**
  * A fresh instance of a store, as the browser creates it: nothing is shared with other tests or other calls.
  * `const cart = testStore(cartStore, { initial: { items: [] } })`.
  */
 export function testStore<T extends object>(
-  def: StoreDefinition<T>,
+  def: StoreDefinition<T, boolean>,
   options: TestStoreOptions = {},
 ): Store<T> {
   // A registry of its own: the instance is new, and server state is only what the test gave.
@@ -26,18 +27,20 @@ export function testStore<T extends object>(
     serverState: options.server ? { [def.id]: options.server } : {},
   })
   const persist = def.options.persist
-  const isolated: StoreDefinition<T> = persist
-    ? {
-        ...def,
-        options: {
+  // A definition of its own: in a test every member is there, `$patch` included, even for a read-only store.
+  const isolated: StoreDefinition<T> = {
+    id: def.id,
+    setup: def.setup,
+    options: persist
+      ? {
           ...def.options,
           persist: {
             ...(persist === true ? {} : persist),
             storage: options.storage ?? memoryStorage(),
           },
-        },
-      }
-    : def
+        }
+      : def.options,
+  }
   const store = useStore(isolated)
   if (options.initial) store.$patch(options.initial)
   // The next `useStore` (the code under test) gets this instance.

@@ -54,8 +54,10 @@ export const BUDGETS = {
   // 3.31 KB until the store lifecycle (RFC 0016): a baseline with `$revert`, `$commit`, `$dirty` (compared all the
   // way down), `$changes` and `$isDirty`; `$reset` by field; `$subscribe`; keyed instances and `$dispose`; `schema`
   // on what arrives; `persist.maxAge`; and the unsaved-changes guard. History and `select` are loaded only by apps
-  // that import them: +1,070 B, 3,389 → 4,459 B.
-  store: 4.36 * 1024,
+  // that import them: +1,070 B, 3,389 → 4,459 B. 4.36 KB until who may change a store (RFC 0016): `routes` (the
+  // instance ends when client navigation leaves them, with its saved copy), `provideStore`'s instances found by
+  // `useStore`, `readonly`; and one registry lookup for the page, the request and providers: +210 B, 4,459 → 4,669 B.
+  store: 4.56 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -77,7 +79,8 @@ export const BUDGETS = {
   // gained the validation rules both runtimes share: no store code changed and the minified size is the same
   // (26,807 B), but the minifier names things differently, which compresses 22 B worse: 9,185 → 9,207 B (budget 9 KB).
   // 9 KB until the store lifecycle (see `store`), with `history()` and `select`: +1,225 B, 9,207 → 10,432 B.
-  'store-full': 10.19 * 1024,
+  // 10.19 KB until who may change a store (see `store`): +298 B, 10,432 → 10,730 B.
+  'store-full': 10.48 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

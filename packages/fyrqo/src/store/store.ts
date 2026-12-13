@@ -1,19 +1,24 @@
 import { STORE_DEBOUNCE, STORE_GUARD_MESSAGE, STORE_VERSION } from '#config/defaults'
-import { isRecord } from '#config/guards'
+import { isRecord, trust } from '#config/guards'
+import { pathMatches } from '#config/headers'
+import { STATE_KEY, STORES_KEY, URL_KEY } from '#config/keys'
 import { deserialize, SerialError, serialize } from '#config/serial'
 import { describeIssues, type StandardResult, type StandardSchemaV1 } from '#config/standard-schema'
 import {
   batch,
   computed,
+  createContext,
   createRoot,
   currentScope,
   effect,
   onCleanup,
+  provide,
   type ReadonlySignal,
   Signal,
   type SignalOptions,
   signal,
   untrack,
+  useContext,
 } from '#core'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 import { deep } from './equals.ts'
@@ -73,6 +78,17 @@ export interface StoreOptions<T> {
   guard?: 'dirty' | { message: string | (() => string) }
   /** Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. */
   history?: StoreHistory
+  /**
+   * `false`: only the store's own functions change it. `$patch`, `$reset` and `$revert` leave its type (pair it with
+   * `readonly(signal)` for its fields). Saving, other tabs and the server's data still apply. Default `true`.
+   */
+  writable?: boolean
+  /**
+   * The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under
+   * it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it
+   * elsewhere is an error.
+   */
+  routes?: string[]
 }
 
 /** A field that differs from the baseline, by path (`email`, `address.city`): what it was and what it is. */
@@ -111,10 +127,12 @@ export interface UseStoreOptions {
   key?: string
 }
 
-export interface StoreDefinition<T extends object> {
+export interface StoreDefinition<T extends object, W extends boolean = true> {
   readonly id: string
   readonly setup: () => T
   readonly options: StoreOptions<T>
+  /** Type only: whether `$patch`, `$reset` and `$revert` are on the store (`writable`). */
+  readonly '~writable'?: W
 }
 
 export interface StoreMeta<K extends string = string> {
@@ -154,6 +172,13 @@ export interface StoreMeta<K extends string = string> {
 
 export type Store<T extends object> = T & StoreMeta<keyof T & string>
 
+/** A store defined with `writable: false`: only its own functions change it. */
+export type ReadonlyStore<T extends object> = T &
+  Omit<StoreMeta<keyof T & string>, '$patch' | '$reset' | '$revert'>
+
+/** The same signal, typed read-only: what a store returns for a field only its functions change. Free at run time. */
+export const readonly = <T>(signal: ReadonlySignal<T>): ReadonlySignal<T> => signal
+
 /** A computed of a store that updates only when its result changes (`equals` decides, `Object.is` by default). */
 export function select<T extends object, R>(
   store: Store<T>,
@@ -167,16 +192,23 @@ export function select<T extends object, R>(
 export function defineStore<T extends object>(
   id: string,
   setup: () => T,
+  options: StoreOptions<T> & { writable: false },
+): StoreDefinition<T, false>
+export function defineStore<T extends object>(
+  id: string,
+  setup: () => T,
+  options?: StoreOptions<T>,
+): StoreDefinition<T>
+export function defineStore<T extends object>(
+  id: string,
+  setup: () => T,
   options: StoreOptions<T> = {},
-): StoreDefinition<T> {
+): StoreDefinition<T, boolean> {
   return { id, setup, options }
 }
 
-const STATE_KEY = Symbol.for('fyrqo.state')
-const STORES_KEY = Symbol.for('fyrqo.stores')
-
 interface Registry {
-  stores: Map<string, Store<object>>
+  stores: Map<string, object>
   serverState?: Data | null
   /** Development only: the page's stores, published as `globalThis.__FYRQO_STORES__`. */
   devtools?: Map<string, object>
@@ -227,40 +259,94 @@ const values = (fields: Fields): Data => Object.fromEntries(fields.map(([k, s]) 
  * With `key`, an instance of its own per key, in each of these.
  */
 export function useStore<T extends object>(
+  def: StoreDefinition<T, false>,
+  options?: UseStoreOptions,
+): ReadonlyStore<T>
+export function useStore<T extends object>(
   def: StoreDefinition<T>,
+  options?: UseStoreOptions,
+): Store<T>
+export function useStore<T extends object>(
+  def: StoreDefinition<T, boolean>,
   options: UseStoreOptions = {},
 ): Store<T> {
+  return use(def, options)
+}
+
+function use<T extends object>(
+  def: StoreDefinition<T, boolean>,
+  options: UseStoreOptions,
+): Store<T> {
+  const provided = options.key === undefined ? useContext(PROVIDED)?.get(def.id) : undefined
+  // Only `provideStore` puts an instance of `def` under its id.
+  if (provided && trust<Store<T>>(provided)) return provided
   const id = options.key === undefined ? def.id : `${def.id}:${options.key}`
   const scope = currentScope()
   if (scope) {
-    let map = scope.data.get(STORES_KEY) as Map<string, Store<object>> | undefined
+    let map = scope.data.get(STORES_KEY) as Map<string, object> | undefined
     if (!map) {
       map = new Map()
       scope.data.set(STORES_KEY, map)
     }
-    let store = map.get(id) as Store<T> | undefined
-    if (!store) {
-      const stores = map
-      store = create(def, id, options.key, false, () => stores.delete(id))
-      map.set(id, store as Store<object>)
+    const stores = map
+    return instance(stores, id, () => {
+      const store = create(def, id, options.key, false, () => stores.delete(id))
       let state = scope.data.get(STATE_KEY) as Map<string, () => unknown> | undefined
       if (!state) {
         state = new Map()
         scope.data.set(STATE_KEY, state)
       }
-      const s = store
-      state.set(id, () => s.$snapshot())
-    }
-    return store
+      state.set(id, () => store.$snapshot())
+      return store
+    })
   }
   if (typeof document === 'undefined') return create(def, id, options.key, false, () => {})
   const reg = browserRegistry()
-  let store = reg.stores.get(id) as Store<T> | undefined
-  if (!store) {
-    store = create(def, id, options.key, true, () => reg.stores.delete(id))
-    reg.stores.set(id, store as Store<object>)
-  }
+  return instance(reg.stores, id, () =>
+    create(def, id, options.key, true, () => reg.stores.delete(id)),
+  )
+}
+
+/** The instance under `id` in `stores`, made by `make` on first use. */
+function instance<T extends object>(
+  stores: Map<string, object>,
+  id: string,
+  make: () => Store<T>,
+): Store<T> {
+  const known = stores.get(id)
+  // Only `make` puts a value under `id`, and ids are one store's: what is there is the `Store<T>` it made.
+  if (known && trust<Store<T>>(known)) return known
+  const store = make()
+  stores.set(id, store)
   return store
+}
+
+/** The instances `provideStore` gives the components below it, by store id. */
+const PROVIDED = /* @__PURE__ */ createContext<ReadonlyMap<string, object> | null>(
+  null,
+  'fyrqo.stores',
+)
+
+/**
+ * Runs `fn` (the components below) with an instance of `def` of their own: `useStore(def)` inside gets it, the
+ * nearest provider winning. With `key`, it's that keyed instance (handed off and saved as one); without, it lives
+ * with this provider only: it starts from `setup`, isn't saved, and ends with it. Context reaches the components
+ * of one island (and the whole page on the server), not another island.
+ */
+export function provideStore<T extends object, R>(
+  def: StoreDefinition<T, boolean>,
+  fn: () => R,
+  options: UseStoreOptions = {},
+): R {
+  let store: Store<T>
+  if (options.key === undefined) {
+    const own = create(def, def.id, undefined, false, () => {})
+    onCleanup(own.$dispose)
+    store = own
+  } else store = use(def, options)
+  const map = new Map(useContext(PROVIDED))
+  map.set(def.id, store)
+  return provide(PROVIDED, map, fn)
 }
 
 /** What differs between two values, by path: plain objects are compared field by field, anything else whole. */
@@ -277,7 +363,7 @@ const only = (data: Data, keys?: readonly string[]): Data =>
   keys ? Object.fromEntries(Object.entries(data).filter(([k]) => keys.includes(k))) : data
 
 function create<T extends object>(
-  def: StoreDefinition<T>,
+  def: StoreDefinition<T, boolean>,
   id: string,
   key: string | undefined,
   browser: boolean,
@@ -324,6 +410,7 @@ function create<T extends object>(
 
     // The read of the saved copy, when it is on its way (an async storage).
     let reading: Promise<void> | undefined
+    let forget: (() => void) | undefined
     if (browser) {
       const fromServer = serverSnapshot(id)
       if (fromServer) arrive(fromServer, 'the server snapshot')
@@ -333,7 +420,7 @@ function create<T extends object>(
           persist.key === undefined || key === undefined
             ? persist
             : { ...persist, key: `${persist.key}:${key}` }
-        reading = setupPersistence(id, own as PersistOptions<object>, fields, arrive)
+        ;({ reading, forget } = setupPersistence(id, own as PersistOptions<object>, fields, arrive))
       }
     }
     const hydrated = signal(!reading)
@@ -434,6 +521,30 @@ function create<T extends object>(
       $batch: (fn) => (steps ? steps.batch(fn) : batch(fn)),
     }
     const store = Object.assign(state, meta) as Store<T>
+    const routes = def.options.routes
+    if (routes) {
+      const inside = (path: string): boolean => routes.some((r) => pathMatches(r, path))
+      if (import.meta.env.DEV) {
+        const url: unknown = browser ? location : currentScope()?.data.get(URL_KEY)
+        const here: unknown = Reflect.get(Object(url), 'pathname')
+        if (typeof here === 'string' && !inside(here))
+          throw new Error(
+            `[fyrqo] useStore('${def.id}') on ${here}: this store lives on ${routes.join(', ')} only`,
+          )
+      }
+      if (browser) {
+        // `to` is where the navigation ended, after any redirect.
+        const leave = (e: Event): void => {
+          const to: unknown = Reflect.get(Object(Reflect.get(e, 'detail')), 'to')
+          if (to instanceof URL && !inside(to.pathname)) {
+            forget?.()
+            meta.$dispose()
+          }
+        }
+        document.addEventListener('fyrqo:navigate-end', leave)
+        onCleanup(() => document.removeEventListener('fyrqo:navigate-end', leave))
+      }
+    }
     if (import.meta.env.DEV && browser) devtools(true)?.set(id, store)
     return store
   }, null)
@@ -485,7 +596,7 @@ function setupPersistence(
   opts: PersistOptions<object>,
   fields: Fields,
   arrive: (data: Data, from: string) => void,
-): Promise<void> | undefined {
+): { reading: Promise<void> | undefined; forget: () => void } {
   const driver = resolveStorage(opts.storage)
   const key = opts.key ?? `fyrqo:${id}`
   const on = (): boolean =>
@@ -668,5 +779,11 @@ function setupPersistence(
     }
   }
 
-  if (on()) return load()
+  // Leaving a store's routes: nothing waiting is written, and the saved copy goes.
+  const forget = (): void => {
+    clearTimeout(timer)
+    timer = undefined
+    run(() => driver.remove(key))
+  }
+  return { reading: on() ? load() : undefined, forget }
 }

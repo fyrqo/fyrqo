@@ -30,6 +30,7 @@ export type {
   HistoryControls,
   HistoryHost,
   PersistOptions,
+  ReadonlyStore,
   Store,
   StoreDefinition,
   StoreHistory,
@@ -37,6 +38,6 @@ export type {
   StoreOptions,
   UseStoreOptions,
 } from './store.ts'
-export { defineStore, select, useStore } from './store.ts'
+export { defineStore, provideStore, readonly, select, useStore } from './store.ts'
 export type { At, DeepPartial, KeyOptions, MergeOptions, Path, Writable } from './update.ts'
 export { merge, move, remove, setIn, upsert } from './update.ts'

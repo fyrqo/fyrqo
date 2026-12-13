@@ -20,6 +20,7 @@ export const AREAS = {
     packages: 'packages.ts',
     raster: 'raster.ts',
     serial: 'serial.ts',
+    keys: 'keys.ts',
     'standard-schema': 'standard-schema.ts',
     text: 'text.ts',
   },

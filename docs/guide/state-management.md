@@ -141,6 +141,32 @@ doc.$batch(() => { doc.title.value = 'New'; doc.tags.value = [] })   // one step
 
 Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
 
+## Who can change a store
+
+The store's own code decides: what `setup` returns is its API. Return fields read-only and the functions allowed to change them, and set `writable: false` so `$patch`, `$reset` and `$revert` leave its type:
+
+```ts
+import { defineStore, readonly, upsert } from 'fyrqo/store'
+
+export const cartStore = defineStore('cart', () => {
+  const items = signal<Item[]>([])
+  return { items: readonly(items), add: (item: Item) => upsert(items, item, { key: 'id' }) }
+}, { writable: false })
+
+cart.add(item)         // allowed
+cart.items.value = []  // type error: read-only
+cart.$patch({})        // type error: writable: false
+```
+
+`readonly(signal)` is the same signal typed `ReadonlySignal`; it costs nothing at run time. Saving, other tabs and the server's data still apply to a read-only store.
+
+**Only on some routes.** `routes: ['/checkout', '/checkout/*']` (matched like header rules: a path exactly, or everything under a path ending in `*`) keeps the state while the page is on them. Leaving them by client navigation ends the instance and clears its saved copy, so a checkout wizard starts clean next time. In development, using the store elsewhere is an error naming the store and the path; production builds leave the check out.
+
+**Only in part of the page.** `provideStore(def, () => children)` in a component gives the components below it an instance of their own, and `useStore(def)` inside gets it (the nearest provider wins). It lives with that provider: it starts from `setup`, isn't saved and ends with it; pass `{ key }` to provide a keyed instance instead. Context reaches the components of one island, and the whole page on the server, not another island: across islands, use a key.
+
+> [!WARNING]
+> None of this keeps data from the person using the browser: devtools can read any store. Protect data on the server: [guards](/docs/sessions#guards) on routes, loaders that send only what the user may see, and [server-only code](/docs/server-and-browser-code#server-only-modules).
+
 ## An instance per key
 
 Stores are global by default: one per page, one per request on the server. `useStore(def, { key })` gives an instance of its own per key, for two editors side by side or a list of widgets. Its `$id` is `<id>:<key>`, and a persisted one is saved under its own key (`fyrqo:<id>:<key>`). `$dispose()` ends an instance: what is waiting for its write is saved, then its effects, saving and cross-tab sync stop, later writes to it (a request answering late) are dropped, and the next `useStore` with that key makes a new one.

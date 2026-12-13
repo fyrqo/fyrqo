@@ -6,6 +6,7 @@
  *   - `document` (default): `navigate()` falls back to normal page loads, and `historyLayer()`
  *     still makes the back button close overlays.
  */
+import { NAVIGATION_KEY } from '#config/keys'
 import { getOwner, onCleanup, type ReadonlySignal, Signal } from '#core'
 
 export type NavigationState = 'idle' | 'loading' | 'submitting'
@@ -45,7 +46,7 @@ interface Shared {
   go?: (href: string, options: NavigateOptions & { type: Navigation['type'] }) => Promise<void>
 }
 
-const KEY = Symbol.for('fyrqo.navigation')
+const KEY = NAVIGATION_KEY
 const g = globalThis as { [KEY]?: Shared }
 
 /** One shared instance, even if this module ends up in two bundles. */

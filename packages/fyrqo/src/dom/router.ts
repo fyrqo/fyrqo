@@ -9,6 +9,7 @@
  * Without JavaScript, or when anything unexpected happens (a non-HTML response, a new build,
  * a network failure), it falls back to a normal page load.
  */
+
 import {
   NAV_HEADER,
   NAV_PREFETCH_MAX_BYTES,
@@ -17,6 +18,7 @@ import {
   NAV_SHOW_AFTER,
   NAV_STEP_TIMEOUT,
 } from '#config/defaults'
+import { STORES_KEY, SWAP_KEY } from '#config/keys'
 import { attr, mergeHead, morph, remember, served } from './morph.ts'
 import {
   closeLayers,
@@ -58,7 +60,7 @@ interface SwapHooks {
   apply: (next: Document) => void
 }
 const swapHooks = (): SwapHooks | undefined =>
-  (globalThis as Record<symbol, SwapHooks | undefined>)[Symbol.for('fyrqo.swap')]
+  (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
 
 interface HistoryState {
   fyrqo?: 1
@@ -323,7 +325,7 @@ function swap(next: Document): void {
   restoreContent()
   morph(document.body, next.body)
   // New server state for stores created on this page (live stores keep their values).
-  const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[Symbol.for('fyrqo.stores')]
+  const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
   if (reg) reg.serverState = undefined
 }
 

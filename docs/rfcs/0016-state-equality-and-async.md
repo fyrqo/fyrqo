@@ -508,3 +508,8 @@ Docs land with each step (see Docs). The generated API reference comes first, be
 - **`guard: { message }`** words the question a client navigation asks (a function is read each time, for a
   translated message); browsers word their own on reload and close.
 - **A disposed instance saves what waits for its write** before it stops, so `$dispose()` loses no edit.
+- **`routes` matches paths as header rules do** (`pathMatches` in `#config/headers`: exact, or a prefix ending in
+  `*`), so `/checkout/**` is written `/checkout/*`: one path syntax across the config, the server and the stores.
+- **`provideStore(def, fn, { key? })`** follows `provide(ctx, value, fn)`. Without a key the instance lives with
+  its provider only (not handed off or saved: two providers of one store would otherwise share its saved copy and
+  server state); with one, it is that keyed instance. Context does not cross islands, which hydrate on their own.

@@ -6,6 +6,7 @@
  */
 
 import { NAV_HEADER } from '#config/defaults'
+import { NAVIGATION_KEY, SWAP_KEY } from '#config/keys'
 import { mergeHead, morph } from '#dom/morph'
 import { trustedHTML } from '#dom/trusted'
 import type { I18nConfig, SwapHooks } from './index.ts'
@@ -28,7 +29,7 @@ export async function switchLocale(
   if (config.switch === 'reload' || new URL(url, href).origin !== location.origin)
     return location.assign(url)
   const go = (globalThis as Record<symbol, { go?: (u: string, o: object) => Promise<void> }>)[
-    Symbol.for('fyrqo.navigation')
+    NAVIGATION_KEY
   ]?.go
   if (go) return go(url, { type: 'code', replace: url === href })
   return swap(url)
@@ -46,7 +47,7 @@ export async function swap(url: string): Promise<void> {
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('text/html'))
       return location.assign(url)
     const next = new DOMParser().parseFromString(trustedHTML(await res.text()), 'text/html')
-    const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[Symbol.for('fyrqo.swap')]
+    const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
     await hooks?.prepare(next)
     const run = (): void => {
       mergeHead(next)

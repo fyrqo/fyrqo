@@ -792,7 +792,9 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | `mutation` | A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own change, even with others on the page), and the resources it makes stale. |
 | `persisted` | A single persisted value shared across the page (and tabs, with `sync`). |
 | `preference` | A reader preference (text size, density, motion…). |
+| `provideStore` | Runs `fn` (the components below) with an instance of `def` of their own. |
 | `reactive` | Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a changed property updates. |
+| `readonly` | The same signal, typed read-only. |
 | `reconcile` | `next`, sharing what is equal to `old`. |
 | `remove` | Removes the items a test picks, or the items with a key. |
 | `resource` | Async data with its state. |
@@ -827,7 +829,9 @@ function deep<T>(a: T, b: T): boolean
 Defines a global store. Call `useStore(definition)` anywhere to get its instance.
 
 ```ts
-function defineStore<T extends object>(id: string, setup: () => T, options?: StoreOptions<T>): StoreDefinition<T>
+function defineStore<T extends object>(id: string, setup: () => T, options: StoreOptions<T> & {
+    writable: false;
+}): StoreDefinition<T, false>
 ```
 
 #### `draft`
@@ -959,6 +963,17 @@ textSize.value = 'large'
 function preference<V extends string>(name: string, options: PreferenceOptions<V>): Signal<V>
 ```
 
+#### `provideStore`
+
+Runs `fn` (the components below) with an instance of `def` of their own: `useStore(def)` inside gets it, the
+nearest provider winning. With `key`, it's that keyed instance (handed off and saved as one); without, it lives
+with this provider only: it starts from `setup`, isn't saved, and ends with it. Context reaches the components
+of one island (and the whole page on the server), not another island.
+
+```ts
+function provideStore<T extends object, R>(def: StoreDefinition<T, boolean>, fn: () => R, options?: UseStoreOptions): R
+```
+
 #### `reactive`
 
 Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a
@@ -971,6 +986,14 @@ user.address.city = 'Paris'
 
 ```ts
 function reactive<T extends object>(value: T): T
+```
+
+#### `readonly`
+
+The same signal, typed read-only: what a store returns for a field only its functions change. Free at run time.
+
+```ts
+const readonly: <T>(signal: ReadonlySignal<T>) => ReadonlySignal<T>
 ```
 
 #### `reconcile`
@@ -1093,7 +1116,7 @@ Returns the store instance:
 With `key`, an instance of its own per key, in each of these.
 
 ```ts
-function useStore<T extends object>(def: StoreDefinition<T>, options?: UseStoreOptions): Store<T>
+function useStore<T extends object>(def: StoreDefinition<T, false>, options?: UseStoreOptions): ReadonlyStore<T>
 ```
 
 #### `webStorage`
@@ -1127,6 +1150,7 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `PreferenceDeclaration` | A preference as the build and both runtimes see it. |
 | `PreferenceOptions` |  |
 | `Previous` | What `compute` is given besides the source's value. |
+| `ReadonlyStore` | A store defined with `writable. |
 | `ReconcileOptions` | Options of `reconcile`. |
 | `RefetchOn` | When a resource fetches again on its own, if its data is stale. |
 | `Resource` | What `resource` returns. |
@@ -1315,6 +1339,14 @@ What `compute` is given besides the source's value: the source and value before 
 | `source` | `S` |  |
 | `value` | `T` |  |
 
+#### `ReadonlyStore`
+
+A store defined with `writable: false`: only its own functions change it.
+
+```ts
+type ReadonlyStore<T extends object> = T & Omit<StoreMeta<keyof T & string>, '$patch' | '$reset' | '$revert'>
+```
+
 #### `ReconcileOptions`
 
 Options of `reconcile`.
@@ -1407,6 +1439,7 @@ mode); a store reports a custom driver's, thrown or rejected, to the page's `err
 | `id` | `string` |  |
 | `setup` | `() => T` |  |
 | `options` | `StoreOptions<T>` |  |
+| `~writable?` | `W` | Type only: whether `$patch`, `$reset` and `$revert` are on the store (`writable`). |
 
 #### `StoreHistory`
 
@@ -1448,6 +1481,8 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | `schema?` | `StandardSchemaV1` | Checks data arriving from outside (the server's snapshot, the saved copy, other tabs) with any Standard Schema (`s.object(…)`, Zod, Valibot, ArkType…). What it rejects is dropped, and shown in development; what it accepts is what it parsed to. |
 | `guard?` | `'dirty' \| { message: string \| (() => string); }` | `'dirty'`: while the store differs from its baseline, leaving the page asks first (a client navigation, a reload, closing the tab). `{ message }` words the question a client navigation asks. |
 | `history?` | `StoreHistory` | Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. |
+| `writable?` | `boolean` | `false`: only the store's own functions change it. `$patch`, `$reset` and `$revert` leave its type (pair it with `readonly(signal)` for its fields). Saving, other tabs and the server's data still apply. Default `true`. |
+| `routes?` | `string[]` | The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it elsewhere is an error. |
 
 #### `UseStoreOptions`
 
@@ -3113,7 +3148,6 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 
 | Export | What it does |
 | --- | --- |
-| `I18N_KEY` | Key of the request's `I18nState` in the render scope. |
 | `l` | A link in the current locale, or in `target` (`<a hreflang>`). |
 | `locale` | The current locale. |
 | `locales` | Every locale with its own name, in config order. |
@@ -3122,14 +3156,6 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 | `select` | A choice by value (`select(gender, { female. |
 | `setLocale` | Switches to `code` without a reload. |
 | `t` | A message as a string (attributes, string literals), in the current locale (compiled). |
-
-#### `I18N_KEY`
-
-Key of the request's `I18nState` in the render scope.
-
-```ts
-const I18N_KEY: unique symbol
-```
 
 #### `l`
 
@@ -3482,7 +3508,7 @@ A fresh instance of a store, as the browser creates it: nothing is shared with o
 `const cart = testStore(cartStore, { initial: { items: [] } })`.
 
 ```ts
-function testStore<T extends object>(def: StoreDefinition<T>, options?: TestStoreOptions): Store<T>
+function testStore<T extends object>(def: StoreDefinition<T, boolean>, options?: TestStoreOptions): Store<T>
 ```
 
 #### `user`

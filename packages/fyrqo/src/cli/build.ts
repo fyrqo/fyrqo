@@ -16,6 +16,7 @@ import { renderApiDocs } from '#api-docs'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX, SOURCEMAP_DIR } from '#config/defaults'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
+import { PREFERENCES_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
 import { apiDts, openapiDocument, operationSchemas } from '#openapi'
 import { patternsError } from '#openapi/portable'
@@ -356,7 +357,7 @@ async function declaredPreferences(
   let uses = false
   for (const o of outputs) if ((await o.text()).includes('fyrqo.preferences')) uses = true
   if (!uses) return []
-  const key = Symbol.for('fyrqo.preferences')
+  const key = PREFERENCES_KEY
   const g = globalThis as Record<symbol, Map<string, unknown> | undefined>
   // A dev rebuild: only what this build declares.
   g[key] = new Map()

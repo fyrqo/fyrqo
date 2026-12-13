@@ -95,3 +95,45 @@ test('AGENTS.md names every example app', () => {
     .sort()
   expect(named).toEqual(apps)
 })
+
+/**
+ * A heading's id as www.fyrqo.com makes it (`slugify` in the site's `build-content.ts`), from the heading's text:
+ * links become their text, and code, emphasis and punctuation drop out.
+ */
+const headingId = (text: string): string =>
+  text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .toLowerCase()
+    .replace(/<[^>]+>/g, '')
+    .replace(/&[a-z]+;/g, '')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+
+test('every link between guide pages goes to a page and a heading that exist', () => {
+  const dir = join(root, 'docs/guide')
+  const pages = new Map<string, Set<string>>()
+  const texts = new Map<string, string>()
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.md'))) {
+    const text = readFileSync(join(dir, file), 'utf8')
+    // Fenced code is not headings or links.
+    const prose = text.replace(/^```[\s\S]*?^```/gm, '')
+    const ids = new Set([...prose.matchAll(/^#{2,6} (.+)$/gm)].map((m) => headingId(m[1] ?? '')))
+    const page = file.replace(/\.md$/, '').replace(/^\d+-/, '')
+    pages.set(page, ids)
+    texts.set(page, prose)
+  }
+  const broken: string[] = []
+  for (const [page, prose] of texts)
+    for (const [link = '', docs, slug, anchor] of prose.matchAll(
+      /\]\((\/docs(?:\/([\w-]+))?)?(?:#([\w-]+))?\)/g,
+    )) {
+      if (!docs && !anchor) continue
+      // `/docs` is the introduction; a bare `#anchor` is this page.
+      const target = docs ? (slug ?? 'introduction') : page
+      const ids = pages.get(target)
+      if (!ids) broken.push(`${page}: ${link} is not a page`)
+      else if (anchor && !ids.has(anchor)) broken.push(`${page}: ${link} is not a heading`)
+    }
+  expect(broken).toEqual([])
+})

@@ -44,15 +44,16 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
   'packages/fyrqo/src': {
     any: 4,
     'as unknown as': 35,
-    'as never': 14,
+    'as never': 13,
     'as any': 0,
-    'cast to a named type': 764,
+    'cast to a named type': 760,
     'non-null assertion': 0,
     'suppressed error': 0,
     // Introduced 2026-12-14, replacing three always-true guards: reconcile's result, a shared resource entry,
     // and a draft standing for its value (twice). Then `setIn` and `merge` (a value rebuilt along a typed path or
-    // from a partial), and `reactive` (a proxy and its object read as each other), +4.
-    trusted: 8,
+    // from a partial), and `reactive` (a proxy and its object read as each other), +4. Then the store registries:
+    // one lookup for all three replaced four named casts, and a provided instance, +2.
+    trusted: 10,
   },
   'packages/create-fyrqo/src': {
     any: 0,

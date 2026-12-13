@@ -4,6 +4,7 @@
  * are no keys to write. On the server the locale comes from the request (the render scope); in
  * the browser from a signal, so islands re-render their text when it changes.
  */
+import { I18N_KEY, SWAP_KEY } from '#config/keys'
 import { currentScope, Signal } from '#core'
 import type { I18nCookie, I18nRouting } from '#spec'
 import { type LinkOptions, localizeHref } from './link.ts'
@@ -45,7 +46,7 @@ export interface I18nState {
 }
 
 /** Key of the request's `I18nState` in the render scope. */
-export const I18N_KEY: unique symbol = Symbol.for('fyrqo.i18n') as never
+export { I18N_KEY }
 
 declare const __FYRQO_I18N__: I18nConfig | undefined
 // Read once (a `typeof` check would repeat the defined object): undefined outside a translated build.
@@ -170,7 +171,7 @@ if (browser && config) {
       if (codes.includes(lang)) current().value = lang
     },
   }
-  ;(globalThis as Record<symbol, unknown>)[Symbol.for('fyrqo.swap')] = hooks
+  ;(globalThis as Record<symbol, unknown>)[SWAP_KEY] = hooks
 }
 
 /**

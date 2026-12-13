@@ -1,4 +1,5 @@
 import { PREFERENCES_COOKIE, PREFERENCES_MAX_AGE, PREFERENCES_STORAGE_KEY } from '#config/defaults'
+import { PREFERENCES_KEY, PREFS_KEY } from '#config/keys'
 import { currentScope, Signal } from '#core'
 
 /** A preference as the build and both runtimes see it. */
@@ -18,9 +19,9 @@ export interface PreferenceOptions<V extends string> {
 }
 
 /** Every declared preference: the build reads it to render them in both runtimes. */
-const REGISTRY = Symbol.for('fyrqo.preferences')
+const REGISTRY = PREFERENCES_KEY
 /** The request's values (set by the server for each render). */
-const REQUEST = Symbol.for('fyrqo.prefs')
+const REQUEST = PREFS_KEY
 
 /** The preferences declared so far, in declaration order. */
 export function declaredPreferences(): PreferenceDeclaration[] {

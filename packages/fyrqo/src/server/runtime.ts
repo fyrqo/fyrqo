@@ -1,4 +1,5 @@
 import { ISLAND_PROPS_WARN_BYTES, RENDER_TIMEOUT } from '#config/defaults'
+import { STATE_KEY } from '#config/keys'
 import { cssProperty, escapeHtml } from '#config/text'
 /**
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
@@ -160,7 +161,6 @@ export interface RenderContext {
 }
 
 /** Key under which stores register snapshot functions in a render scope. */
-export const STATE_KEY: symbol = Symbol.for('fyrqo.state')
 
 /** Collects `{ storeId: snapshot }` for stores used during a render. */
 export function collectState(scope: Scope): Record<string, unknown> | null {

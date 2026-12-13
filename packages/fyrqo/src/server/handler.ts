@@ -36,6 +36,7 @@ import {
   withNonce,
 } from '#config/headers'
 import { isRequestId, noneMatch, varyWith } from '#config/http'
+import { I18N_KEY, PREFS_KEY, URL_KEY } from '#config/keys'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { type JSX, Suspense } from '#core'
@@ -75,9 +76,7 @@ import { createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
 import {
   htmlLang,
-  I18N_KEY,
   type I18nRuntime,
-  PREFS_KEY,
   preferenceAttrs,
   readPreferences,
   seoTags,
@@ -986,8 +985,10 @@ export function createHandler(app: App): Handler {
     }
     const prerender = ctx.request.headers.get(PRERENDER_HEADER) === '1'
     let extras: PageExtras | undefined
+    // The render's scope: the request's URL (route-scoped stores check it), and translation and preferences.
+    const data = new Map<unknown, unknown>([[URL_KEY, ctx.url]])
+    renderCtx.scope = { data }
     if (i18n || prefs) {
-      const data = new Map<unknown, unknown>()
       extras = { html: '', scripts: '', seo: '' }
       if (i18n) {
         const { o, rt } = i18n
@@ -1028,7 +1029,6 @@ export function createHandler(app: App): Handler {
         extras.html += preferenceAttrs(prefs, values)
         if (prerender) extras.scripts = `<script>${prefs.script}</script>${extras.scripts}`
       }
-      renderCtx.scope = { data }
     }
     const base = { params: ctx.params, url: ctx.url }
     const outlet = clientNavigation(app.options ?? {}) !== null

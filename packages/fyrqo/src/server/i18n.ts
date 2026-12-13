@@ -33,9 +33,7 @@ export interface I18nRuntime {
 }
 
 /** Key of the request's locale state in the render scope (read by `fyrqo/i18n`). */
-export const I18N_KEY = Symbol.for('fyrqo.i18n')
 /** Key of the request's preference values in the render scope (read by `preference()`). */
-export const PREFS_KEY = Symbol.for('fyrqo.prefs')
 
 /** The request's locale, as rendering needs it. */
 export interface RequestLocale {

@@ -8,6 +8,7 @@
  * change, a lost connection or a failed update reloads the page.
  */
 
+import { STORES_KEY } from '#config/keys'
 import { scriptJson } from '#config/text'
 export const RELOAD_PATH = '/__fyrqo/reload'
 /** The page morph, served by the dev server for in-place updates. */
@@ -22,7 +23,13 @@ interface Morph {
   remember: () => void
 }
 
-const client = (reloadPath: string, morphPath: string, initial: string | null): void => {
+// Sent as source (`client.toString()`): it sees only its arguments, so the stores' key comes as its name.
+const client = (
+  reloadPath: string,
+  morphPath: string,
+  initial: string | null,
+  storesKey: string,
+): void => {
   const css = `:host{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgb(10 8 6/.72);backdrop-filter:blur(6px);font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#f6efe9}
 .box{inline-size:min(100% - 2rem,56rem);max-block-size:calc(100% - 2rem);overflow:auto;background:#1b1512;border:1px solid #ff6a0055;border-top:4px solid #ff6a00;border-radius:12px;padding:1.25rem 1.5rem;box-shadow:0 30px 80px #000a}
 header{display:flex;gap:1rem;align-items:center;justify-content:space-between}
@@ -150,7 +157,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     m.mergeHead(next)
     m.morph(document.body, next.body)
     // Stores created from now on read the new server state; live ones keep their values.
-    const reg: unknown = Reflect.get(globalThis, Symbol.for('fyrqo.stores'))
+    const reg: unknown = Reflect.get(globalThis, Symbol.for(storesKey))
     if (reg && typeof reg === 'object') Reflect.set(reg, 'serverState', undefined)
     dispatchEvent(new CustomEvent('fyrqo:dev-update', { detail: { kind } }))
   }
@@ -175,6 +182,8 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
 
 /** The `<script>` to add to every dev page; `buildError` opens the overlay right away. */
 export function devClient(buildError: string | null = null): string {
-  const args = [RELOAD_PATH, MORPH_PATH, buildError].map(scriptJson).join(',')
+  const args = [RELOAD_PATH, MORPH_PATH, buildError, STORES_KEY.description ?? '']
+    .map(scriptJson)
+    .join(',')
   return `<script type="module">(${client.toString()})(${args})</script>`
 }
