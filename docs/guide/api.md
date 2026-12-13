@@ -2681,7 +2681,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `Client` |  |
 | `ClientOptions` |  |
 | `Infer` |  |
-| `Issue` | JSON Schema 2020-12 validation for the keywords `s.*` emits (and common hand-written ones). |
+| `Issue` |  |
 | `JsonSchema` |  |
 | `ObjectOutput` | What an object parses to. |
 | `OpenApiOptions` |  |
@@ -2705,14 +2705,6 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `fetch?` | `typeof fetch` |  |
 
 #### `Issue`
-
-JSON Schema 2020-12 validation for the keywords `s.*` emits (and common hand-written ones).
-The Rust runtime (`fyrqo::schema`) implements the same rules with the same messages, so an
-invalid request gets the same problem response on both.
-
-Supported: type, enum, const, minLength, maxLength, pattern, format (email, uuid, uri, date,
-date-time), minimum, maximum, exclusiveMinimum, exclusiveMaximum, items, minItems, maxItems,
-properties, required, additionalProperties, anyOf, default.
 
 | Member | Type | What it is |
 | --- | --- | --- |

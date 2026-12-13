@@ -1,5 +1,5 @@
 {
-  "$comment": "`pattern` vectors shared by the TS (packages/fyrqo/test/openapi/patterns.test.ts) and Rust (crates/fyrqo/tests/patterns.rs) validators. `portable`: the same verdict on both runtimes. `unsupported`: rejected at build time, because Rust's regex-lite can't compile them.",
+  "$comment": "`pattern` vectors shared by the TS (packages/fyrqo/test/openapi/patterns.test.ts) and Rust (crates/fyrqo/tests/patterns.rs) validators. `portable`: the same verdict on both runtimes. `unsupported`: rejected at build time, because Rust's regex-lite can't compile them. `formats`: values each `format` accepts and rejects on both runtimes; whitespace is JavaScript's `\\s` (U+0085 and U+180E are not in it).",
   "portable": [
     {
       "pattern": "^[A-Z]{3}-\\d{4}$",
@@ -157,6 +157,105 @@
     {
       "pattern": "^[[]$",
       "uses": "a nested class"
+    }
+  ],
+  "formats": [
+    {
+      "format": "email",
+      "match": [
+        "a@b.c",
+        "a.b@c.d.e",
+        "a@.b.c",
+        "é@ü.de",
+        "ab@c.d",
+        "a᠎b@c.d"
+      ],
+      "reject": [
+        "a@b",
+        "a@b.",
+        "@b.c",
+        "a@@b.c",
+        "a@.c",
+        "a\tb@c.d",
+        "a\nb@c.d",
+        "a\u000bb@c.d",
+        "a\fb@c.d",
+        "a\rb@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a b@c.d",
+        "a　b@c.d",
+        "a﻿b@c.d"
+      ]
+    },
+    {
+      "format": "uri",
+      "match": [
+        "https://example.com/a?b=1",
+        "mailto:a@b.c",
+        "x:",
+        "a:"
+      ],
+      "reject": [
+        "1a:b",
+        "no-colon",
+        "a:\t",
+        "a:\n",
+        "a:\u000b",
+        "a:\f",
+        "a:\r",
+        "a: ",
+        "a: ",
+        "a: ",
+        "a: ",
+        "a: ",
+        "a: ",
+        "a: ",
+        "a: ",
+        "a: ",
+        "a: ",
+        "a:　",
+        "a:﻿"
+      ]
+    },
+    {
+      "format": "uuid",
+      "match": [
+        "123e4567-e89b-12d3-a456-426614174000"
+      ],
+      "reject": [
+        "123e4567e89b12d3a456426614174000",
+        "123e4567-e89b-12d3-a456-42661417400g"
+      ]
+    },
+    {
+      "format": "date",
+      "match": [
+        "2026-12-14"
+      ],
+      "reject": [
+        "2026-12-1",
+        "2026/12/14",
+        "٢٠٢٦-١٢-١٤"
+      ]
+    },
+    {
+      "format": "date-time",
+      "match": [
+        "2026-12-14T10:00:00Z",
+        "2026-12-14T10:00:00.123+05:30"
+      ],
+      "reject": [
+        "2026-12-14 10:00:00Z",
+        "2026-12-14T10:00:00"
+      ]
     }
   ]
 }

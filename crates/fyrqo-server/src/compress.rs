@@ -219,7 +219,8 @@ pub fn compress_all(raw: &[u8], enc: Encoding, level: u32) -> Vec<u8> {
 
 enum Encoder {
     Br(Box<brotli::CompressorWriter<Vec<u8>>>),
-    Gz(flate2::write::GzEncoder<Vec<u8>>),
+    // Boxed like `Br`: zlib-rs keeps its state inline, which would make every `Encoder` that large.
+    Gz(Box<flate2::write::GzEncoder<Vec<u8>>>),
 }
 
 impl Encoder {
@@ -255,7 +256,9 @@ pub fn stream_compress(
 ) -> impl futures_util::Stream<Item = Result<Bytes, fyrqo::body::BoxError>> + Send {
     let encoder = match enc {
         Encoding::Br => Encoder::Br(Box::new(brotli::CompressorWriter::new(Vec::new(), 4096, level, 22))),
-        Encoding::Gzip => Encoder::Gz(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level))),
+        Encoding::Gzip => {
+            Encoder::Gz(Box::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level))))
+        }
     };
     futures_util::stream::unfold((source, Some(encoder)), |(mut source, encoder)| async move {
         let mut encoder = encoder?;

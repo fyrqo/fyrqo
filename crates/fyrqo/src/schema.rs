@@ -5,7 +5,8 @@
 use crate::js::{Object, Value};
 use regex_lite::Regex;
 use serde_json::Value as Json;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 /// One validation failure: a JSON Pointer and a message.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,15 +19,17 @@ fn issue(issues: &mut Vec<Issue>, path: &str, message: impl Into<String>) {
     issues.push(Issue { path: path.to_string(), message: message.into() });
 }
 
+/// The formats checked, from the rules both runtimes share (`defaults.ts`).
 fn format_re(name: &str) -> Option<&'static Regex> {
+    use crate::defaults as d;
     static RES: OnceLock<Vec<(&'static str, Regex)>> = OnceLock::new();
     let all = RES.get_or_init(|| {
         [
-            ("email", r"^[^\s@]+@[^\s@]+\.[^\s@]+$"),
-            ("uuid", r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
-            ("uri", r"^[a-zA-Z][a-zA-Z0-9+.-]*:\S*$"),
-            ("date", r"^\d{4}-\d{2}-\d{2}$"),
-            ("date-time", r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$"),
+            ("email", d::SCHEMA_FORMAT_EMAIL),
+            ("uuid", d::SCHEMA_FORMAT_UUID),
+            ("uri", d::SCHEMA_FORMAT_URI),
+            ("date", d::SCHEMA_FORMAT_DATE),
+            ("date-time", d::SCHEMA_FORMAT_DATE_TIME),
         ]
         .into_iter()
         .map(|(k, p)| (k, Regex::new(p).expect("format regex")))
@@ -37,7 +40,24 @@ fn format_re(name: &str) -> Option<&'static Regex> {
 
 fn numeric(s: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$").expect("numeric regex")).is_match(s)
+    RE.get_or_init(|| Regex::new(crate::defaults::SCHEMA_NUMERIC).expect("numeric regex")).is_match(s)
+}
+
+/// Whether `text` matches the schema's `pattern`; one that doesn't compile matches nothing. Compiled patterns are
+/// kept for reuse up to a bound, so a schema's patterns are compiled once, not per request.
+fn matches_pattern(pattern: &str, text: &str) -> bool {
+    static PATTERNS: OnceLock<RwLock<HashMap<String, Option<Regex>>>> = OnceLock::new();
+    let cache = PATTERNS.get_or_init(Default::default);
+    if let Some(known) = cache.read().unwrap_or_else(PoisonError::into_inner).get(pattern) {
+        return known.as_ref().is_some_and(|r| r.is_match(text));
+    }
+    let compiled = Regex::new(pattern).ok();
+    let found = compiled.as_ref().is_some_and(|r| r.is_match(text));
+    let mut cache = cache.write().unwrap_or_else(PoisonError::into_inner);
+    if u64::try_from(cache.len()).is_ok_and(|n| n < crate::defaults::SCHEMA_PATTERN_CACHE) {
+        cache.insert(pattern.to_string(), compiled);
+    }
+    found
 }
 
 fn type_of(v: &Value) -> &'static str {
@@ -143,7 +163,7 @@ fn check(s: &Json, input: &Value, path: &str, issues: &mut Vec<Issue>, strings: 
             issue(issues, path, format!("At most {}", plural(m, "character")));
         }
         if let Some(p) = s.get("pattern").and_then(Json::as_str)
-            && !Regex::new(p).map(|r| r.is_match(text)).unwrap_or(false)
+            && !matches_pattern(p, text)
         {
             issue(issues, path, format!("Does not match {p}"));
         }

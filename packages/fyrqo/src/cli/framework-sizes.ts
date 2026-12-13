@@ -69,8 +69,10 @@ export const BUDGETS = {
   // apps that import them load them: +1,761 B, 3,515 → 5,276 B.
   // 5.16 KB until drafts (`draft`), `reactive` with `set` and `toRaw`, `linked`, and `setIn`, `merge`, `upsert`,
   // `remove` and `move` (RFC 0016), each loaded only by the apps that import it: +2,855 B, 5,276 → 8,131 B.
-  // 7.95 KB until the serialized form (see `store`): +1,054 B, 8,131 → 9,185 B.
-  'store-full': 8.97 * 1024,
+  // 7.95 KB until the serialized form (see `store`): +1,054 B, 8,131 → 9,185 B. 8.97 KB until config/defaults.ts
+  // gained the validation rules both runtimes share: no store code changed and the minified size is the same
+  // (26,807 B), but the minifier names things differently, which compresses 22 B worse: 9,185 → 9,207 B (budget 9 KB).
+  'store-full': 9 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

@@ -3,7 +3,11 @@
  * start-up time, for a few dynamic routes. One build gives both servers (`--runtime rust` keeps
  * the TS entry), so they serve identical pages.
  *
- *   bun scripts/bench.ts [exampleDir] [--seconds 5] [--connections 16] [--no-build]
+ *   bun scripts/bench.ts [exampleDir] [--seconds 5] [--connections 16] [--encoding br,identity] [--no-build]
+ *
+ * Both servers run with the app's own `serve.json` (compression included), as in production, and each path is
+ * measured per `Accept-Encoding` in `--encoding`. The client keeps responses compressed, so decompressing them
+ * takes no CPU from the servers.
  *
  * Numbers depend on the machine; compare the two columns, not across machines. The load
  * generator runs in this process, so it takes the same share of CPU from both servers, and on
@@ -22,6 +26,10 @@ const dir = resolve(
 )
 const seconds = flag('seconds', 5)
 const connections = flag('connections', 16)
+const encodingAt = args.indexOf('--encoding')
+const encodings = (encodingAt >= 0 ? (args[encodingAt + 1] ?? '') : 'br,identity')
+  .split(',')
+  .filter(Boolean)
 const cli = resolve(import.meta.dir, '../packages/fyrqo/bin/fyrqo.ts')
 const dist = join(dir, 'dist')
 
@@ -53,7 +61,9 @@ const TS_SERVER = `
 const [dist, port] = process.argv.slice(-2)
 const { handler } = await import(dist + '/server/entry.js')
 const { serve } = await import(${JSON.stringify(resolve(import.meta.dir, '../packages/fyrqo/src/serve/index.ts'))})
-await serve(handler, { port: Number(port), host: '127.0.0.1', static: { dir: dist + '/client' }, compression: false })
+// The options fyrqo-server reads too: the same compression, headers and static files.
+const options = JSON.parse(await Bun.file(dist + '/server/serve.json').text())
+await serve(handler, { ...options, port: Number(port), host: '127.0.0.1', static: { ...options.static, dir: dist + '/client' } })
 `
 
 interface Server {
@@ -98,6 +108,7 @@ function peakRss(pid: number): number | undefined {
 
 async function load(
   url: string,
+  encoding: string,
 ): Promise<{ rps: number; p50: number; p99: number; errors: number }> {
   const times: number[] = []
   let errors = 0
@@ -107,7 +118,10 @@ async function load(
       while (performance.now() < end) {
         const t = performance.now()
         try {
-          const r = await fetch(url, { headers: { accept: 'text/html' } })
+          const r = await fetch(url, {
+            headers: { accept: 'text/html', 'accept-encoding': encoding },
+            decompress: false,
+          })
           await r.arrayBuffer()
           if (r.status >= 500) errors++
         } catch {
@@ -141,12 +155,13 @@ for (const server of servers) {
     }
   }
   try {
-    for (const path of paths) {
-      await load(`${origin}${path}`) // warm-up (JIT, caches), not counted
-      const r = await load(`${origin}${path}`)
+    for (const [path, encoding] of paths.flatMap((p) => encodings.map((e) => [p, e] as const))) {
+      await load(`${origin}${path}`, encoding) // warm-up (JIT, caches), not counted
+      const r = await load(`${origin}${path}`, encoding)
       rows.push({
         server: server.name,
         path,
+        encoding,
         'req/s': String(r.rps),
         'p50 ms': r.p50.toFixed(2),
         'p99 ms': r.p99.toFixed(2),
@@ -156,6 +171,7 @@ for (const server of servers) {
     rows.push({
       server: server.name,
       path: '(start, peak memory)',
+      encoding: '',
       'req/s': '',
       'p50 ms': `${startMs.toFixed(0)} ms`,
       'p99 ms': `${peakRss(proc.pid) ?? '?'} MB`,

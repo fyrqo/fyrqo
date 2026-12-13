@@ -8,6 +8,7 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use hkdf::Hkdf;
 use sha2::Sha256;
+use std::sync::{Arc, PoisonError, RwLock};
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -61,14 +62,33 @@ fn cipher(secret: &str) -> Aes256Gcm {
     Aes256Gcm::new(&key.into())
 }
 
-/// Encrypts a session's JSON for the cookie `name`; `None` when no random bytes are available.
-pub fn seal(json: &str, secret: &str, name: &str) -> Option<String> {
+/// The ciphers of `secrets`, derived once: HKDF and the AES key schedule are most of the cost of opening a cookie,
+/// and the keys change only with the environment. One entry, replaced when the keys rotate.
+fn ciphers(secrets: &[String]) -> Arc<[Aes256Gcm]> {
+    /// The secrets, and their ciphers in the same order.
+    type Keys = (Vec<String>, Arc<[Aes256Gcm]>);
+    static KEYS: RwLock<Option<Keys>> = RwLock::new(None);
+    if let Some((known, ciphers)) = &*KEYS.read().unwrap_or_else(PoisonError::into_inner)
+        && known == secrets
+    {
+        return ciphers.clone();
+    }
+    let made: Arc<[Aes256Gcm]> = secrets.iter().map(|s| cipher(s)).collect();
+    *KEYS.write().unwrap_or_else(PoisonError::into_inner) = Some((secrets.to_vec(), made.clone()));
+    made
+}
+
+/// Encrypts a session's JSON for the cookie `name` with the first of `secrets` (the others still open older
+/// cookies); `None` without a key, or when no random bytes are available.
+pub fn seal(json: &str, secrets: &[String], name: &str) -> Option<String> {
     let mut iv = [0u8; 12];
     if !crate::random::fill(&mut iv) {
         return None;
     }
-    let data =
-        cipher(secret).encrypt(Nonce::from_slice(&iv), Payload { msg: json.as_bytes(), aad: name.as_bytes() }).ok()?;
+    let data = ciphers(secrets)
+        .first()?
+        .encrypt(&Nonce::from(iv), Payload { msg: json.as_bytes(), aad: name.as_bytes() })
+        .ok()?;
     let mut out = iv.to_vec();
     out.extend_from_slice(&data);
     Some(format!("v1.{}", b64url(&out)))
@@ -81,8 +101,9 @@ pub fn open(value: &str, secrets: &[String], name: &str) -> Option<String> {
         return None;
     }
     let (iv, data) = bytes.split_at(12);
-    secrets.iter().find_map(|secret| {
-        let plain = cipher(secret).decrypt(Nonce::from_slice(iv), Payload { msg: data, aad: name.as_bytes() }).ok()?;
+    let iv = Nonce::try_from(iv).ok()?;
+    ciphers(secrets).iter().find_map(|cipher| {
+        let plain = cipher.decrypt(&iv, Payload { msg: data, aad: name.as_bytes() }).ok()?;
         String::from_utf8(plain).ok()
     })
 }
@@ -321,7 +342,7 @@ impl State {
             payload.insert("s".into(), 1.into());
         }
         let json = serde_json::Value::Object(payload).to_string();
-        let sealed = seal(&json, cfg.secrets.first()?, &cfg.cookie)?;
+        let sealed = seal(&json, &cfg.secrets, &cfg.cookie)?;
         line(&sealed, left)
     }
 }
@@ -474,7 +495,7 @@ mod tests {
             secrets: vec!["k".repeat(32)],
             store_kv: false,
         };
-        let sealed = seal(r#"{"i":"x","d":{"a":1},"c":1000,"a":1000}"#, &cfg.secrets[0], "sid").expect("random");
+        let sealed = seal(r#"{"i":"x","d":{"a":1},"c":1000,"a":1000}"#, &cfg.secrets, "sid").expect("random");
         let live = State::load(Some(&sealed), &cfg, 1010);
         assert!(!live.is_new);
         assert_eq!(live.get("a"), Some(&serde_json::json!(1)));
@@ -515,7 +536,7 @@ mod tests {
     fn seals_and_opens_with_any_listed_key() {
         let old = "o".repeat(32);
         let new = "n".repeat(32);
-        let sealed = seal(r#"{"i":"x","d":{},"c":1,"a":1}"#, &old, "s").expect("random bytes");
+        let sealed = seal(r#"{"i":"x","d":{},"c":1,"a":1}"#, std::slice::from_ref(&old), "s").expect("random bytes");
         assert_eq!(open(&sealed, &[new.clone(), old.clone()], "s").as_deref(), Some(r#"{"i":"x","d":{},"c":1,"a":1}"#));
         assert_eq!(open(&sealed, &[new], "s"), None);
         // Bound to the cookie's name.

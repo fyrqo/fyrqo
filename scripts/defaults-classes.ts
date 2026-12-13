@@ -26,6 +26,9 @@ const PLATFORM_ICONS = 'The sizes the platform asks for.'
 const CHANNEL_PROTOCOL =
   "Part of the protocol between Fyrqo's realtime client and server, which ship together."
 
+const SCHEMA_RULE =
+  'A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`.'
+
 const OWN_PARTS =
   "A header between Fyrqo's own parts (the build, the server, the client router), which ship together."
 
@@ -124,6 +127,15 @@ export const CLASSES: Record<string, DefaultClass> = {
   DEV_PATH_PREFIX: fixed(OWN_PARTS),
   EXPORT_WRAPPER_PREFIX: fixed(
     'A name between the `fyrqo-macros` crate and the build, which ship together.',
+  ),
+  SCHEMA_FORMAT_EMAIL: fixed(SCHEMA_RULE),
+  SCHEMA_FORMAT_UUID: fixed(SCHEMA_RULE),
+  SCHEMA_FORMAT_URI: fixed(SCHEMA_RULE),
+  SCHEMA_FORMAT_DATE: fixed(SCHEMA_RULE),
+  SCHEMA_FORMAT_DATE_TIME: fixed(SCHEMA_RULE),
+  SCHEMA_NUMERIC: fixed(SCHEMA_RULE),
+  SCHEMA_PATTERN_CACHE: fixed(
+    'A bound on memory, not on behaviour: a pattern past it still validates, compiled again on each use.',
   ),
   NAV_HEADER: fixed(OWN_PARTS),
   CORS_PROBE_HEADER: fixed('Never leaves the process: set and removed again on the same response.'),

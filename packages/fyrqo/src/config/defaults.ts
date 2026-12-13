@@ -383,6 +383,25 @@ export const API_DOCS_STATIC_OUT = 'api-docs/index.html'
 /** How the API reference groups operations: by tag, or by path. */
 export const API_DOCS_GROUPS = 'tags' as const
 
+// Request validation: the rules both runtimes check values with, written once. Each runs in linear time in a
+// backtracking engine (JavaScript's) as well as in Rust's regex-lite, and spells out JavaScript's `\s`, which
+// regex-lite reads as ASCII whitespace only. Plain literals, not `String.raw`: a tagged template is a call, which
+// a bundler keeps in every bundle that imports this module.
+const SPACE =
+  '\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff'
+/** `format: 'email'`: one `@`, and a dot in the domain that is neither its first nor its last character. */
+export const SCHEMA_FORMAT_EMAIL = `^[^${SPACE}@]+@[^${SPACE}@][^${SPACE}@.]*\\.[^${SPACE}@]+$`
+export const SCHEMA_FORMAT_UUID =
+  '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+export const SCHEMA_FORMAT_URI = `^[a-zA-Z][a-zA-Z0-9+.-]*:[^${SPACE}]*$`
+export const SCHEMA_FORMAT_DATE = '^\\d{4}-\\d{2}-\\d{2}$'
+export const SCHEMA_FORMAT_DATE_TIME =
+  '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
+/** A number in a query string or a path param: decimal only. */
+export const SCHEMA_NUMERIC = '^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$'
+/** Compiled `pattern`s each runtime keeps for reuse; one past it compiles on each use. */
+export const SCHEMA_PATTERN_CACHE = 256
+
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
 export const CHANNEL_PREFIX = '/_fyrqo/ch/'
 /** Milliseconds between SSE keep-alive comments. */

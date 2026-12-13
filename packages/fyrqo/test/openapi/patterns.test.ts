@@ -1,12 +1,14 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { SCHEMA_FORMAT_URI } from '#config/defaults'
 import { nonPortablePatterns, patternIssue, patternsError } from '../../src/openapi/portable.ts'
 import { validate } from '../../src/openapi/validate.ts'
 
 interface Vectors {
   portable: { pattern: string; match: string[]; reject: string[] }[]
   unsupported: { pattern: string; uses: string }[]
+  formats: { format: string; match: string[]; reject: string[] }[]
 }
 const vectors = JSON.parse(
   readFileSync(
@@ -65,4 +67,23 @@ test('the build error lists every pattern, and none for portable schemas', () =>
   expect(error).toContain('channel chat /client/properties/y/pattern')
   expect(error).toContain('portable: false')
   expect(patternsError({ 'GET /a': { query: { pattern: '^\\d+$' } } })).toBeUndefined()
+})
+
+test('formats: the same verdicts as the Rust validator', () => {
+  for (const v of vectors.formats) {
+    const schema = { type: 'string', format: v.format }
+    for (const s of v.match) expect(validate(schema, s).issues, `${v.format} ${s}`).toEqual([])
+    for (const s of v.reject) expect(validate(schema, s).issues, `${v.format} ${s}`).toHaveLength(1)
+  }
+})
+
+test("the shared rules' whitespace is JavaScript's `\\s`, for every character", () => {
+  const uri = new RegExp(SCHEMA_FORMAT_URI)
+  const differ: string[] = []
+  for (let c = 0; c <= 0x10ffff; c++) {
+    if (c >= 0xd800 && c <= 0xdfff) continue
+    const s = `a:${String.fromCodePoint(c)}`
+    if (uri.test(s) !== /^a:\S$/u.test(s)) differ.push(c.toString(16))
+  }
+  expect(differ).toEqual([])
 })
