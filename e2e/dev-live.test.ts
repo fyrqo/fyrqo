@@ -1,0 +1,166 @@
+/**
+ * `fyrqo dev` updates open pages in place, driven by a real browser: an edit to a page, its CSS, a file
+ * outside the app (a linked package) or an island shows up without a reload, and what did not change keeps
+ * its state.
+ */
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Browser, Page } from 'playwright-core'
+import { chromium } from 'playwright-core'
+
+const root = join(import.meta.dir, '..')
+const temp = mkdtempSync(join(tmpdir(), 'fyrqo-dev-live-'))
+const app = join(temp, 'app')
+// A package the app links to from outside its folder (`file:`, a workspace): not under src/.
+const linked = join(temp, 'linked')
+cpSync(join(root, 'packages', 'create-fyrqo', 'template'), app, { recursive: true })
+writeFileSync(join(app, 'package.json'), '{"type":"module","private":true}')
+symlinkSync(join(root, 'examples', 'basic', 'node_modules'), join(app, 'node_modules'), 'dir')
+mkdirSync(linked)
+writeFileSync(join(linked, 'theme.css'), 'h1 { color: rgb(1, 2, 3); }\n')
+writeFileSync(join(linked, 'message.ts'), "export const message = 'from the package'\n")
+const css = join(app, 'src', 'app.css')
+writeFileSync(css, `@import "../../linked/theme.css";\n${await Bun.file(css).text()}`)
+const pageFile = join(app, 'src', 'routes', '+page.tsx')
+const counterFile = join(app, 'src', 'components', 'Counter.tsx')
+writeFileSync(
+  pageFile,
+  `import { message } from '../../../linked/message.ts'
+import { Counter } from '../components/Counter.tsx'
+
+export default function Home() {
+  return (
+    <>
+      <h1>First title</h1>
+      <p id="message">{message}</p>
+      <input id="typed" />
+      <Counter />
+    </>
+  )
+}
+`,
+)
+
+const port = 4993
+const origin = `http://localhost:${port}`
+const proc = Bun.spawn(
+  ['bun', join(root, 'packages', 'fyrqo', 'bin', 'fyrqo.ts'), 'dev', '--port', String(port)],
+  { cwd: app, stdout: 'ignore', stderr: 'ignore' },
+)
+let browser: Browser
+let page: Page
+
+async function until(check: () => Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 150; i++) {
+    if (await check().catch(() => false)) return
+    await Bun.sleep(100)
+  }
+  throw new Error('timed out')
+}
+
+/** Rewrites `file` with `edit` applied, then waits for `check` in the page. */
+async function change(
+  file: string,
+  edit: (text: string) => string,
+  check: () => Promise<boolean>,
+): Promise<void> {
+  writeFileSync(file, edit(await Bun.file(file).text()))
+  await until(check)
+}
+
+const text = (selector: string): Promise<string> =>
+  page
+    .locator(selector)
+    .textContent()
+    .then((t) => t ?? '')
+const colour = (): Promise<string> => page.$eval('h1', (h) => getComputedStyle(h).color)
+/** Set once; a reload clears it. */
+const notReloaded = (): Promise<boolean> =>
+  page.evaluate(() => Reflect.get(window, '__kept') === true)
+
+beforeAll(async () => {
+  await until(async () => (await fetch(origin, { headers: { accept: 'text/html' } })).ok)
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+  })
+  page = await browser.newPage()
+  await page.goto(origin)
+  await page.locator('button').click()
+  await page.locator('button').click()
+  await page.fill('#typed', 'still here')
+  await page.evaluate(() => Reflect.set(window, '__kept', true))
+  expect(await text('button')).toContain('2')
+})
+
+afterAll(async () => {
+  await browser?.close()
+  proc.kill()
+  rmSync(temp, { recursive: true, force: true })
+})
+
+test('an edit to the page updates it in place: the island and what was typed keep their state', async () => {
+  await change(
+    pageFile,
+    (t) => t.replace('First title', 'Second title'),
+    async () => (await text('h1')) === 'Second title',
+  )
+  expect(await notReloaded()).toBe(true)
+  expect(await text('button')).toContain('2')
+  expect(await page.inputValue('#typed')).toBe('still here')
+})
+
+test("an edit to the app's CSS swaps the stylesheet, nothing else", async () => {
+  await change(
+    css,
+    (t) => `${t}\nh1 { letter-spacing: 3px; }\n`,
+    async () => (await page.$eval('h1', (h) => getComputedStyle(h).letterSpacing)) === '3px',
+  )
+  expect(await notReloaded()).toBe(true)
+  expect(await text('button')).toContain('2')
+})
+
+test('an edit to CSS in a linked package outside the app is seen', async () => {
+  expect(await colour()).toBe('rgb(1, 2, 3)')
+  await change(
+    join(linked, 'theme.css'),
+    () => 'h1 { color: rgb(4, 5, 6); }\n',
+    async () => (await colour()) === 'rgb(4, 5, 6)',
+  )
+  expect(await notReloaded()).toBe(true)
+})
+
+test('an edit to a module in a linked package outside the app is seen', async () => {
+  await change(
+    join(linked, 'message.ts'),
+    () => "export const message = 'changed in the package'\n",
+    async () => (await text('#message')) === 'changed in the package',
+  )
+  expect(await notReloaded()).toBe(true)
+  expect(await text('button')).toContain('2')
+})
+
+test("an edit to an island's code renders it again from its new code, without a reload", async () => {
+  await change(
+    counterFile,
+    (t) => t.replace('Clicked', 'Pressed'),
+    async () => (await text('button')).startsWith('Pressed'),
+  )
+  expect(await notReloaded()).toBe(true)
+  await page.locator('button').click()
+  expect(await text('button')).toMatch(/Pressed \d+ times/)
+})
+
+test('a build error shows the overlay; the fix updates the page in place', async () => {
+  const good = await Bun.file(pageFile).text()
+  writeFileSync(pageFile, `${good}\nexport const broken = (`)
+  await until(async () => (await page.locator('fyrqo-dev-overlay').count()) === 1)
+  await change(
+    pageFile,
+    () => good.replace('Second title', 'Third title'),
+    async () => (await text('h1')) === 'Third title',
+  )
+  expect(await page.locator('fyrqo-dev-overlay').count()).toBe(0)
+  expect(await notReloaded()).toBe(true)
+})

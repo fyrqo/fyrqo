@@ -13,7 +13,7 @@ fyrqo <command> [options]
 
 | Command | What it does |
 | --- | --- |
-| `fyrqo dev` | Dev server with live reload (WebSocket). Rebuilds on save; build errors show in the terminal and as a page in the browser |
+| `fyrqo dev` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the public environment variables the config declares (`env.d.ts`), the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
@@ -55,6 +55,26 @@ command, with no versions: your package manager picks the latest and your lockfi
 
 Upgrading from 0.7: `fyrqo` 0.8 no longer installs the image codecs and resvg, and lists no optional peers. An app
 that uses `<Image>`, app icons from an SVG, link preview images, Cloudflare or Tauri runs the matching command once.
+
+
+## Live updates
+
+`fyrqo dev` rebuilds when you save and updates the pages you have open without reloading them:
+
+- **A page, layout, component or server file:** the page is fetched again and morphed into place, the way client
+  navigation does it. Scroll, focus, what you typed and open `<details>` stay as they are. An island whose code and
+  props did not change keeps its state, and stores keep their values. An island whose code changed renders again
+  from the new code.
+- **Only CSS:** the stylesheets are swapped; nothing else in the page is touched.
+- **`fyrqo.config.ts`:** the page reloads.
+- **A build error:** an overlay shows it; the fix updates the page and closes the overlay.
+
+Every file the build reads is watched, not only `src/` and `public/`: a package linked from outside the project
+(`file:`, `link:`, a workspace) and modules or CSS imported from another folder are seen too. Installed packages
+change only with an install, so `node_modules` is not watched.
+
+After each update the page gets a `fyrqo:dev-update` event (`detail.kind` is `'css'` or `'update'`), for code
+that must redo something by hand. If an update can't be applied, the page reloads.
 
 ## Ports
 

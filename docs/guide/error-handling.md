@@ -100,4 +100,4 @@ addEventListener('fyrqo:island-error', (e) => report((e as CustomEvent).detail))
 
 ## The dev overlay
 
-`fyrqo dev` shows an overlay for build errors, uncaught errors, unhandled promise rejections and failed islands, with the message and stack. Press Esc to dismiss it; it reloads by itself once you save a fix. It's never included in production builds.
+`fyrqo dev` shows an overlay for build errors, uncaught errors, unhandled promise rejections and failed islands, with the message and stack. Press Esc to dismiss it; the page updates by itself once you save a fix. It's never included in production builds.

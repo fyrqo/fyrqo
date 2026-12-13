@@ -8,9 +8,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
-import type { BunPlugin } from 'bun'
+import type { BuildMetafile, BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults'
@@ -165,6 +165,8 @@ export interface BuildResult {
   headers: Required<HeaderRule>[]
   /** The page `head`: the config's, plus the icon and PWA tags. */
   head: string
+  /** Every source file the bundler read (absolute paths): what `fyrqo dev` watches. */
+  inputs: string[]
 }
 
 const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
@@ -495,6 +497,8 @@ export async function build(
     sourcemap: dev ? 'inline' : 'none',
     format: 'esm',
     minify: !dev,
+    // The files it read: what the dev server watches.
+    metafile: dev,
     define: {
       ...builtInEnv(dev),
       ...imageDefine,
@@ -519,6 +523,12 @@ export async function build(
     throw: false,
   })
   if (!server.success) fail('Server build', server.logs)
+  const inputs = new Set<string>()
+  const read = (metafile: BuildMetafile | undefined, base: string): void => {
+    for (const key of Object.keys(metafile?.inputs ?? {}))
+      if (!key.includes(':')) inputs.add(resolve(base, key))
+  }
+  read(server.metafile, process.cwd())
 
   // 2. Client islands: one entry per island module, shared chunks split out.
   const manifestIslands: Record<string, string> = {}
@@ -584,6 +594,7 @@ export async function build(
       throw: false,
     })
     if (!client.success) fail('Client build', client.logs)
+    read(client.metafile, config.root)
     if (!client.metafile)
       refuse(
         clientDir,
@@ -685,9 +696,11 @@ export async function build(
       outdir: join(clientDir, assetDir),
       naming: { entry: 'styles-[hash].[ext]', asset: 'a-[hash].[ext]' },
       minify: !dev,
+      metafile: dev,
       throw: false,
     })
     if (!cssBuild.success) fail('CSS build', cssBuild.logs)
+    read(cssBuild.metafile, process.cwd())
     const out = cssBuild.outputs.find((o) => o.path.endsWith('.css'))
     if (out) {
       const text = extractDataUrls(
@@ -884,6 +897,7 @@ export default {
     builtins: api.builtins,
     headers,
     head,
+    inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
   }
 }
 
