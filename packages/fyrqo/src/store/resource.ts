@@ -11,6 +11,7 @@ import {
   RESOURCE_RETRY_MAX_DELAY,
   RESOURCE_STALE_TIME,
 } from '#config/defaults'
+import { trust } from '#config/guards'
 import {
   batch,
   computed,
@@ -131,12 +132,6 @@ interface Entry<T> extends Common {
 
 const cache = new Map<string, Common>()
 
-/**
- * Resources under one key share one entry, so they fetch one type (the documented rule of `key`). The one place that
- * says so to the type checker.
- */
-const isShared = <T>(_entry: Common, _make: () => Entry<T>): _entry is Entry<T> => true
-
 /** A key as text, with object keys in order, so equal keys are one entry. */
 const idOf = (key: readonly unknown[]): string =>
   JSON.stringify(key, (_k, v: unknown) =>
@@ -166,7 +161,8 @@ function entry<T>(key: readonly unknown[], data: Signal<T | undefined>): Entry<T
 /** The shared entry for `id`, made if missing; the most recently used go last, and past `max` unused ones go. */
 function shared<T>(id: string, make: () => Entry<T>, max: number): Entry<T> {
   const found = cache.get(id)
-  if (found && isShared(found, make)) {
+  // Resources under one key fetch one type (the documented rule of `key`).
+  if (found && trust<Entry<T>>(found)) {
     cache.delete(id)
     cache.set(id, found)
     return found

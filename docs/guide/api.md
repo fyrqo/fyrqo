@@ -781,16 +781,26 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 | `declaredPreferences` | The preferences declared so far, in declaration order. |
 | `deep` | Plain objects, arrays, dates, maps and sets compared all the way down. |
 | `defineStore` | Defines a global store. |
+| `draft` | Turns a function that changes a draft into one that gives the next value. |
 | `indexedDBStorage` | IndexedDB key-value storage (database `fyrqo`, object store `kv`). |
 | `invalidate` | Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use. |
+| `linked` | A writable value that is `compute(source)` again each time `source` changes, and what was written in between. |
 | `memoryStorage` | In-memory storage (also the fallback when browser storage is unavailable). |
+| `merge` | Deep-merges a partial into the value. |
+| `move` | Moves the item at `from` to `to` (both clamped to the list). |
 | `mutation` | A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own change, even with others on the page), and the resources it makes stale. |
 | `persisted` | A single persisted value shared across the page (and tabs, with `sync`). |
 | `preference` | A reader preference (text size, density, motion…). |
+| `reactive` | Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a changed property updates. |
 | `reconcile` | `next`, sharing what is equal to `old`. |
+| `remove` | Removes the items a test picks, or the items with a key. |
 | `resource` | Async data with its state. |
 | `searchParam` | A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`. |
+| `set` | Writes `value` into a reactive object property by property. |
+| `setIn` | Sets the value at a path, copying only the objects on it (and making the missing ones). |
 | `shallow` | Own keys, or array items, compared with `Object.is`. |
+| `toRaw` | The object behind a reactive one (the value itself otherwise). |
+| `upsert` | Replaces the items with `item`'s key by it (its fields over theirs), or adds it when none has that key. |
 | `useStore` | Returns the store instance. |
 | `webStorage` | `localStorage` / `sessionStorage`, JSON-encoded. |
 
@@ -818,6 +828,20 @@ Defines a global store. Call `useStore(definition)` anywhere to get its instance
 function defineStore<T extends object>(id: string, setup: () => T, options?: StoreOptions<T>): StoreDefinition<T>
 ```
 
+#### `draft`
+
+Turns a function that changes a draft into one that gives the next value: what it didn't touch is shared with
+the previous value, and nothing changed gives the previous value back. It may return a new value instead, but
+not change the draft and return one.
+
+```ts
+user.update(draft((d) => { d.address.city = 'Paris' }))
+```
+
+```ts
+function draft<T>(recipe: (draft: T) => T | undefined): (value: T) => T
+```
+
 #### `indexedDBStorage`
 
 IndexedDB key-value storage (database `fyrqo`, object store `kv`). Values are structured-cloned.
@@ -838,12 +862,49 @@ await invalidate(['product'])
 function invalidate(filter: KeyFilter): Promise<void>
 ```
 
+#### `linked`
+
+A writable value that is `compute(source)` again each time `source` changes, and what was written in between.
+
+```ts
+const selected = linked(() => visible.value, (items, prev) => items.find((i) => i.id === prev?.value.id) ?? items[0])
+```
+
+```ts
+function linked<S, T>(source: () => S, compute: (source: S, previous: Previous<S, T> | undefined) => T): Linked<T>
+```
+
 #### `memoryStorage`
 
 In-memory storage (also the fallback when browser storage is unavailable).
 
 ```ts
 function memoryStorage(): StorageDriver
+```
+
+#### `merge`
+
+Deep-merges a partial into the value: `undefined` leaves a part as it is, `null` sets it, a missing object is
+made. Only what differs is copied.
+
+```ts
+merge(user, { address: { zip: 'W1' } })
+```
+
+```ts
+function merge<T>(target: Writable<T>, patch: DeepPartial<T>, options?: MergeOptions): void
+```
+
+#### `move`
+
+Moves the item at `from` to `to` (both clamped to the list).
+
+```ts
+move(todos, 0, 3)
+```
+
+```ts
+function move<U>(target: Writable<U[]>, from: number, to: number): void
 ```
 
 #### `mutation`
@@ -888,12 +949,39 @@ textSize.value = 'large'
 function preference<V extends string>(name: string, options: PreferenceOptions<V>): Signal<V>
 ```
 
+#### `reactive`
+
+Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a
+changed property updates. A store field can be one (it is saved and restored whole).
+
+```ts
+const user = reactive({ name: 'Ada', address: { city: 'London' } })
+user.address.city = 'Paris'
+```
+
+```ts
+function reactive<T extends object>(value: T): T
+```
+
 #### `reconcile`
 
 `next`, sharing what is equal to `old`.
 
 ```ts
 function reconcile<T>(old: unknown, next: T, options?: ReconcileOptions): T
+```
+
+#### `remove`
+
+Removes the items a test picks, or the items with a key.
+
+```ts
+remove(todos, (t) => t.done)
+remove(todos, 2)
+```
+
+```ts
+function remove<U>(target: Writable<U[]>, which: ((item: U, index: number) => boolean) | string | number, options?: KeyOptions): void
 ```
 
 #### `resource`
@@ -918,12 +1006,60 @@ Back/forward and client navigation update it. On the server it holds `initial`.
 function searchParam(name: string, initial?: string): Signal<string>
 ```
 
+#### `set`
+
+Writes `value` into a reactive object property by property: what is equal stays, so with `reconcile` only what
+changed updates. Array items with the same `id` (or at the same place, without ids) are written into; others are
+replaced.
+
+```ts
+set(user, reconcile(toRaw(user), next))
+```
+
+```ts
+function set(target: object, value: unknown): void
+```
+
+#### `setIn`
+
+Sets the value at a path, copying only the objects on it (and making the missing ones). The path and the value
+are type-checked against the signal's type.
+
+```ts
+setIn(user, ['address', 'city'], 'Paris')
+```
+
+```ts
+function setIn<T, const P extends Path<T>>(target: Writable<T>, path: P, value: At<T, P>): void
+```
+
 #### `shallow`
 
 Own keys, or array items, compared with `Object.is`: a copy with the same contents is equal.
 
 ```ts
 function shallow<T>(a: T, b: T): boolean
+```
+
+#### `toRaw`
+
+The object behind a reactive one (the value itself otherwise).
+
+```ts
+function toRaw<T>(value: T): T
+```
+
+#### `upsert`
+
+Replaces the items with `item`'s key by it (its fields over theirs), or adds it when none has that key. For a
+partial update by key, `merge(list, [patch], { arrays: 'byKey' })`.
+
+```ts
+upsert(todos, { id: 2, title: 'Write docs', done: true })
+```
+
+```ts
+function upsert<U extends object>(target: Writable<U[]>, item: U, options?: KeyOptions): void
 ```
 
 #### `useStore`
@@ -952,14 +1088,21 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 
 | Type | What it is |
 | --- | --- |
+| `At` | The type of the value at `P` in `T`. |
+| `DeepPartial` | Every part of `T` optional, deeply. |
 | `FetchContext` | What a fetcher gets. |
 | `KeyFilter` | The entries `invalidate` marks stale. |
+| `KeyOptions` | Options of `upsert` and `remove` by key. |
+| `Linked` | A `linked` value. |
+| `MergeOptions` | Options of `merge`. |
 | `Mutation` | What `mutation` returns. |
 | `MutationOptions` | Options of `mutation`. |
+| `Path` | Every path into `T`. |
 | `PersistOptions` |  |
 | `PreferenceDeclaration` | A preference as the build and both runtimes see it. |
 | `PreferenceOptions` |  |
-| `ReconcileOptions` | `reconcile(old, next)` (RFC 0016). |
+| `Previous` | What `compute` is given besides the source's value. |
+| `ReconcileOptions` | Options of `reconcile`. |
 | `RefetchOn` | When a resource fetches again on its own, if its data is stale. |
 | `Resource` | What `resource` returns. |
 | `ResourceKey` | A cache key. |
@@ -972,6 +1115,25 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `StoreDefinition` |  |
 | `StoreMeta` |  |
 | `StoreOptions` |  |
+| `Writable` | A value that can be read and written. |
+
+#### `At`
+
+The type of the value at `P` in `T`.
+
+```ts
+type At<T, P> = P extends [infer K, ...infer R] ? T extends readonly (infer U)[] ? R extends [] ? U : At<NonNullable<U>, R> : K extends keyof T ? R extends [] ? T[K] : At<NonNullable<T[K]>, R> : never : T
+```
+
+#### `DeepPartial`
+
+Every part of `T` optional, deeply: what `merge` takes.
+
+```ts
+type DeepPartial<T> = T extends readonly (infer U)[] ? readonly DeepPartial<U>[] : T extends Date | Map<unknown, unknown> | Set<unknown> | ((...args: never[]) => unknown) ? T : T extends object ? {
+    [K in keyof T]?: DeepPartial<T[K]> | undefined;
+} : T
+```
 
 #### `FetchContext`
 
@@ -988,6 +1150,32 @@ The entries `invalidate` marks stale: a key (or the start of one), or a test of 
 ```ts
 type KeyFilter = ResourceKey | ((key: readonly unknown[]) => boolean)
 ```
+
+#### `KeyOptions`
+
+Options of `upsert` and `remove` by key.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `key?` | `string` | The field that identifies an item. Default `'id'`. |
+
+#### `Linked`
+
+A `linked` value: read and written like a signal.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `value` | `T` |  |
+| `update` | `(fn: (value: T) => T): void` | Sets the value from the current one. |
+
+#### `MergeOptions`
+
+Options of `merge`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `arrays?` | `'replace' \| 'concat' \| 'byKey'` | Arrays in the partial: `replace` the old one (default), `concat` to it, or merge items `byKey`. |
+| `key?` | `string` | The field that identifies an item for `arrays: 'byKey'`. Default `'id'`. |
 
 #### `Mutation`
 
@@ -1008,6 +1196,16 @@ Options of `mutation`.
 | --- | --- | --- |
 | `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
 | `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
+
+#### `Path`
+
+Every path into `T`: object keys and array indexes, up to eight deep.
+
+```ts
+type Path<T, D extends number = 8> = [D] extends [never] ? never : T extends readonly (infer U)[] ? [number] | [number, ...Path<NonNullable<U>, Depth[D]>] : T extends Date | Map<unknown, unknown> | Set<unknown> | ((...args: never[]) => unknown) ? never : T extends object ? {
+    [K in keyof T & string]-?: [K] | [K, ...Path<NonNullable<T[K]>, Depth[D]>];
+}[keyof T & string] : never
+```
 
 #### `PersistOptions`
 
@@ -1042,12 +1240,18 @@ A preference as the build and both runtimes see it.
 | `default` | `NoInfer<V>` |  |
 | `attribute?` | `string` | The `<html>` attribute it is rendered as. Default `data-` and the name in kebab case. |
 
+#### `Previous`
+
+What `compute` is given besides the source's value: the source and value before it changed.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `source` | `S` |  |
+| `value` | `T` |  |
+
 #### `ReconcileOptions`
 
-`reconcile(old, next)` (RFC 0016): `next`, with every part that is deep-equal to the old value given back as the
-old object. Equal data is the very same reference (nothing updates); one changed array item makes a new array
-where only that item is new (only its row updates). Stores apply it to data that arrives from outside: the
-server's snapshot, the saved copy and other tabs' changes, and resources to their results.
+Options of `reconcile`.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -1155,6 +1359,15 @@ mode); a store reports a custom driver's, thrown or rejected, to the page's `err
 | --- | --- | --- |
 | `persist?` | `PersistOptions<T> \| true` |  |
 | `reconcile?` | `boolean \| ReconcileOptions` | Data from outside (the server's snapshot, the saved copy, other tabs) keeps the objects that didn't change, so equal data updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` writes the data as it comes. Default `true`. |
+
+#### `Writable`
+
+A value that can be read and written: a `signal`, a `linked` value.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `value` | `T` |  |
+| `peek` | `(): T` |  |
 
 <!-- api:end -->
 

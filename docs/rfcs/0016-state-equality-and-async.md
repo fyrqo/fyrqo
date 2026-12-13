@@ -124,7 +124,7 @@ helpers for the common shapes.
 ```ts
 import { merge, remove, setIn, upsert, move } from 'fyrqo/store'
 
-user.update((draft) => { draft.address.city = 'Paris' })      // draft is copy-on-write, like Immer
+user.update(draft((d) => { d.address.city = 'Paris' }))      // copy-on-write, like Immer (see Decided)
 setIn(user, ['address', 'city'], 'Paris')                       // one key at a path (typed paths)
 merge(user, { address: { zip: 'W1' } })                         // deep merge of a partial
 merge(settings, patch, { arrays: 'replace' })                   // 'replace' (default) | 'concat' | 'byKey'
@@ -488,3 +488,12 @@ Docs land with each step (see Docs). The generated API reference comes first, be
 
 - **Keyed `For`** passes the item as an accessor.
 - **`reconcile`** matches array items by `id` when they have one, and by index otherwise. `key` overrides it.
+- **Drafts are asked for:** `signal.update(draft((d) => { … }))`, not a draft whenever `fn` mutates. The core
+  can't tell before calling `fn` whether it will mutate, so it would have to make a draft every time (the draft
+  code in every page's runtime), or have `fyrqo/store` install it on import (dropped by tree-shaking when the app
+  imports nothing else from it). `draft` is loaded only by the apps that import it, and a function that mutates
+  without it is a type error, since `update` takes `(prev) => T`.
+- **`upsert` takes a whole item**, since it may add it; a partial update by key is
+  `merge(list, [patch], { arrays: 'byKey' })`.
+- **`maxEntries` bounds the unused entries** of the resource cache: entries in use are bounded by what is on the
+  page (RFC 0017).

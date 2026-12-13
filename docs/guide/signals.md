@@ -85,6 +85,65 @@ Stores do this for you with what arrives from outside: the server's snapshot, th
 So does `resource()` with each result. Pass `reconcile: false` to a store or a resource to write data as it comes, or
 `reconcile: { key: 'slug' }` to match items by another field.
 
+## Nested data
+
+Two styles, chosen per value. Both make the smallest change, so only what reads the changed part updates.
+
+### Plain signals: drafts and update helpers
+
+`draft` turns a function that changes its argument into one that gives the next value, copy-on-write: what it
+didn't touch is shared with the old value, and the old value is never changed (a frozen one works too).
+
+```ts
+import { draft, merge, move, remove, setIn, upsert } from 'fyrqo/store'
+
+user.update(draft((d) => {
+  d.address.city = 'Paris'
+  d.tags.push('new')
+}))
+setIn(user, ['address', 'city'], 'Paris')            // one value at a path; a wrong key or type is a type error
+merge(user, { address: { zip: 'W1' } })              // deep: undefined leaves a part, null sets it
+merge(settings, patch, { arrays: 'concat' })         // 'replace' (default) | 'concat' | 'byKey'
+upsert(todos, { id: 2, title: 'Docs', done: true }) // replace the items with that id, or add it
+remove(todos, (t) => t.done)                         // or by id: remove(todos, 2)
+move(todos, 0, 3)                                    // reorder (indexes clamped to the list)
+```
+
+- A draft can return a new value instead, but not change the draft and return one (that throws). Writing what is
+  already there changes nothing, so the same value comes back and nothing updates.
+- Dates, maps and sets in a draft are copies: change them as usual. A map's values are drafts too.
+- `merge` makes a missing object, copies only what differs (it ends with `reconcile`), and with
+  `arrays: 'byKey'` merges items by `id` (or `key`). An array over an object, or the reverse, takes the partial's
+  value, with a warning in development. For a partial update of one item, `merge(todos, [patch], { arrays: 'byKey' })`.
+- Each helper is one write. Your own strategy is just a function: `signal.update((v) => myMerge(v, patch))`.
+
+### `reactive`: write it as plain JavaScript
+
+```ts
+import { reactive } from 'fyrqo/store'
+
+const user = reactive({ name: 'Ada', address: { city: 'London' }, tags: ['a'] })
+user.address.city = 'Paris' // only what reads user.address.city updates
+user.tags.push('b')         // what reads the length or the items
+```
+
+Each property is its own signal, made on its first read. Arrays track their items and length, and their methods
+are one write each; `Map` and `Set` track by key and by size. `set(user, value)` writes a whole value in, property
+by property, so with `reconcile` only what changed updates: `set(user, reconcile(toRaw(user), next))`. `toRaw` gives
+the object behind it. A store field can be a `reactive` object: it is saved, restored and synced whole.
+
+### `linked`: a value that starts again when its source changes
+
+```ts
+import { linked } from 'fyrqo/store'
+
+const selected = linked<Item[], Item | undefined>(
+  () => visible.value,
+  (items, previous) => items.find((i) => i.id === previous?.value?.id) ?? items[0],
+)
+selected.value = items[2] // sticks until `visible` changes; then `compute` runs again, given the previous value
+```
+
 ## onMount
 
 ```tsx

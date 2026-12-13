@@ -4,7 +4,10 @@
  * where only that item is new (only its row updates). Stores apply it to data that arrives from outside: the
  * server's snapshot, the saved copy and other tabs' changes, and resources to their results.
  */
+import { trust } from '#config/guards'
+import { isPlainObject, keyOf } from './shape.ts'
 
+/** Options of `reconcile`. */
 export interface ReconcileOptions {
   /**
    * The field that identifies an array item, so a reordered list keeps its objects. Default `'id'`, used only when
@@ -13,31 +16,19 @@ export interface ReconcileOptions {
   key?: string
 }
 
-/** Plain data: an array or an object made by `{}` / `JSON.parse`, the shapes reconcile looks into. */
-const isPlain = (v: unknown): v is Record<string, unknown> => {
-  if (typeof v !== 'object' || v === null) return false
-  const proto: unknown = Object.getPrototypeOf(v)
-  return proto === Object.prototype || proto === null
-}
-
 /** `next`, sharing what is equal to `old`. */
 export function reconcile<T>(old: unknown, next: T, options: ReconcileOptions = {}): T {
   const out = merge(old, next, options.key ?? 'id')
-  return isNext(out, next) ? out : next
+  // The result has `next`'s shape: every part is `next`'s own, or an old part deep-equal to it.
+  return trust<T>(out) ? out : next
 }
-
-/**
- * The result has `next`'s shape: every part of it is `next`'s own, or an old part that is deep-equal to it. The
- * one place that says so to the type checker.
- */
-const isNext = <T>(_value: unknown, _next: T): _value is T => true
 
 function merge(old: unknown, next: unknown, key: string): unknown {
   if (Object.is(old, next)) return old
   if (Array.isArray(next)) return Array.isArray(old) ? mergeArray(old, next, key) : next
   if (next instanceof Date)
     return old instanceof Date && Object.is(old.getTime(), next.getTime()) ? old : next
-  if (!isPlain(next) || !isPlain(old)) return next
+  if (!isPlainObject(next) || !isPlainObject(old)) return next
   const keys = Object.keys(next)
   let same = keys.length === Object.keys(old).length
   const out: Record<string, unknown> = {}
@@ -49,8 +40,6 @@ function merge(old: unknown, next: unknown, key: string): unknown {
   return same ? old : out
 }
 
-const keyOf = (item: unknown, key: string): unknown => (isPlain(item) ? item[key] : undefined)
-
 function mergeArray(old: unknown[], next: unknown[], key: string): unknown[] {
   const keys = next.map((item) => keyOf(item, key))
   // By key when every new item has one and no key repeats; by position otherwise.
@@ -58,7 +47,7 @@ function mergeArray(old: unknown[], next: unknown[], key: string): unknown[] {
   const unique = new Set(keys).size === keys.length
   // The build inlines `import.meta.env.DEV`, so production bundles drop the warning.
   if (import.meta.env.DEV && keyed && !unique)
-    console.warn(`[fyrqo] reconcile: items share a ${key}; matched by position`)
+    console.warn(`[fyrqo] reconcile: two items have the same ${key}; matched by position`)
   const byKey = keyed && unique ? new Map(old.map((item) => [keyOf(item, key), item])) : null
   let same = old.length === next.length
   const out = next.map((item, i) => {

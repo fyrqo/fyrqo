@@ -2,6 +2,7 @@ import { STORE_DEBOUNCE, STORE_VERSION } from '#config/defaults'
 import { batch, createRoot, currentScope, effect, type ReadonlySignal, Signal, signal } from '#core'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
+import { type Field, fieldOf } from './shape.ts'
 
 type Data = Record<string, unknown>
 
@@ -100,10 +101,16 @@ function serverSnapshot(id: string): Data | undefined {
   return reg.serverState?.[id] as Data | undefined
 }
 
-type Fields = [string, Signal<unknown>][]
+type Fields = [string, Field][]
 
+/** The fields a store saves and restores: its signals, and its `reactive` objects. */
 function signalFields(state: object): Fields {
-  return Object.entries(state).filter((e): e is [string, Signal<unknown>] => e[1] instanceof Signal)
+  const out: Fields = []
+  for (const [k, v] of Object.entries(state)) {
+    const field = v instanceof Signal ? v : fieldOf(v)
+    if (field) out.push([k, field])
+  }
+  return out
 }
 
 /** The plain value of each field. */

@@ -46,7 +46,9 @@ export const BUDGETS = {
   // 1.77 KB until stores reconciled what arrives from outside (RFC 0016: the server's snapshot, the saved copy,
   // other tabs), so equal data updates nothing: +419 B, 1,806 → 2,225 B, measured as shipped (the production
   // `define`, which drops development warnings).
-  store: 2.18 * 1024,
+  // 2.18 KB until a store field could be a `reactive` object, saved and restored whole (RFC 0016); the store finds
+  // its field through a small shared module, without loading `reactive`: +36 B, 2,225 → 2,261 B.
+  store: 2.21 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -62,7 +64,9 @@ export const BUDGETS = {
   // `staleTime`, `keepPrevious`, retries, refetching on focus, reconnect and an interval, `status` and
   // `updatedAt`, with `invalidate` and `mutation` (optimistic updates, each undone on its own; RFC 0016). Only
   // apps that import them load them: +1,761 B, 3,515 → 5,276 B.
-  'store-full': 5.16 * 1024,
+  // 5.16 KB until drafts (`draft`), `reactive` with `set` and `toRaw`, `linked`, and `setIn`, `merge`, `upsert`,
+  // `remove` and `move` (RFC 0016), each loaded only by the apps that import it: +2,855 B, 5,276 → 8,131 B.
+  'store-full': 7.95 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
