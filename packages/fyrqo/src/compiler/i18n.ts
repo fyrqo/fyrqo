@@ -11,6 +11,7 @@
  * The same pass runs without ids to extract only (`fyrqo i18n extract`).
  */
 import { parseSync } from 'oxc-parser'
+import { escapeMessage } from '#config/text'
 import { cleanJsxText, decodeEntities } from './html.ts'
 
 interface Spanned {
@@ -193,9 +194,6 @@ function attrLiteral(el: Node, name: string): string | undefined {
 
 /** Collapses whitespace runs (not `&nbsp;`, which is kept as the character it stands for). */
 const collapse = (s: string): string => s.replace(/[ \t\n\r\f]+/g, ' ')
-
-/** Escapes text so it reads as itself in a message. */
-const escapeMessage = (text: string): string => text.replace(/[\\{<]/g, '\\$&')
 
 interface Edit {
   start: number

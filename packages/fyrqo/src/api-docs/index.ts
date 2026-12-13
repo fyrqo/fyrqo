@@ -3,6 +3,7 @@
  * Prismora tokens (`--pm-*`, so a Prismora stylesheet themes it), served by both runtimes and
  * exportable as a static file. The only script is the optional "Try it" panel and the search.
  */
+import { escapeHtml } from '#config/text'
 
 type Json = Record<string, unknown>
 
@@ -30,12 +31,7 @@ export interface ApiDocsOptions {
   }
 }
 
-const esc = (v: unknown): string =>
-  String(v ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
+const esc = (v: unknown): string => escapeHtml(String(v ?? ''))
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'options'] as const
 

@@ -212,6 +212,8 @@ export const READS_EVERYTHING: Record<string, string> = {
   'test:scripts/registry':
     'it makes the registry from every file and compares it with scripts/registry.json',
   'test:scripts/preflight-cache': 'it hashes the work tree and the units of the registry',
+  'test:scripts/code-scanning':
+    'it parses every TS source under packages, scripts, e2e and examples (folders it names in a list, which imports do not reach)',
 }
 
 /**

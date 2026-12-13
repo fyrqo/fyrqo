@@ -1,0 +1,66 @@
+/**
+ * Small text and byte helpers every area uses: HTML escaping, hex, base64url, random ids and comparing secrets.
+ * One copy each here; the Rust runtime has its own in `crates/fyrqo/src/random.rs` and `html.rs`, with the same
+ * output.
+ */
+
+const ESC: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}
+
+/** Escapes text for HTML (and XML) content and quoted attributes. */
+export function escapeHtml(s: string): string {
+  return /[&<>"']/.test(s) ? s.replace(/[&<>"']/g, (c) => ESC[c] ?? c) : s
+}
+
+/** Lowercase hex of bytes. */
+export function toHex(bytes: ArrayBuffer | Uint8Array): string {
+  let out = ''
+  for (const b of bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))
+    out += b.toString(16).padStart(2, '0')
+  return out
+}
+
+/** Lowercase hex of `n` bytes from the platform's CSPRNG. */
+export function randomHex(n: number): string {
+  return toHex(crypto.getRandomValues(new Uint8Array(n)))
+}
+
+/** Base64url without padding (RFC 4648 §5), the same on both runtimes. */
+export function base64url(bytes: Uint8Array): string {
+  let s = ''
+  // In slices: spreading a large array into one call overflows the stack.
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
+
+/** The bytes of base64url text (padded or not), or `null` when it is not base64url. */
+export function unbase64url(text: string): Uint8Array<ArrayBuffer> | null {
+  try {
+    return Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) =>
+      c.charCodeAt(0),
+    )
+  } catch {
+    return null
+  }
+}
+
+/** Whether two secrets are equal, in time that depends only on their lengths (tokens, signatures). */
+export function sameSecret(a: string, b: string): boolean {
+  let diff = a.length ^ b.length
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1))
+  return diff === 0
+}
+
+/** Escapes text so it reads as itself in an i18n message (`plural`: `#` too); `unescapeMessage` undoes it. */
+export function escapeMessage(text: string, plural = false): string {
+  return text.replace(plural ? /[\\{<#]/g : /[\\{<]/g, '\\$&')
+}
+
+/** The text of a message with no slots: its `\x` escapes read as `x`. */
+export const unescapeMessage = (message: string): string => message.replace(/\\([\s\S])/g, '$1')

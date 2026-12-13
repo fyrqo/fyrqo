@@ -17,6 +17,7 @@ import {
   SESSION_SECRET_ENV,
   SESSION_STORE,
 } from '#config/defaults'
+import { base64url, unbase64url } from '#config/text'
 import type { KvStore } from '#data'
 import type { CookieOptions, Session, SessionValues } from '#router'
 import type { SessionOptions } from '#spec'
@@ -35,23 +36,6 @@ interface Payload {
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
-
-function b64url(bytes: Uint8Array): string {
-  let s = ''
-  for (const b of bytes) s += String.fromCharCode(b)
-  return btoa(s).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-}
-
-function unb64url(text: string): Uint8Array<ArrayBuffer> | null {
-  try {
-    const s = atob(text.replaceAll('-', '+').replaceAll('_', '/'))
-    const out = new Uint8Array(s.length)
-    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i)
-    return out
-  } catch {
-    return null
-  }
-}
 
 const keys = new Map<string, Promise<CryptoKey>>()
 
@@ -91,7 +75,7 @@ export async function sealSession(payload: Payload, secret: string, name: string
   const out = new Uint8Array(12 + data.byteLength)
   out.set(iv)
   out.set(new Uint8Array(data), 12)
-  return `v1.${b64url(out)}`
+  return `v1.${base64url(out)}`
 }
 
 const isPayload = (v: unknown): v is Payload =>
@@ -110,7 +94,7 @@ export async function openSession(
   name: string,
 ): Promise<Payload | null> {
   if (!value.startsWith('v1.')) return null
-  const bytes = unb64url(value.slice(3))
+  const bytes = unbase64url(value.slice(3))
   if (!bytes || bytes.length < 12 + 16) return null
   for (const secret of secrets) {
     try {
@@ -128,7 +112,7 @@ export async function openSession(
   return null
 }
 
-const newId = (): string => b64url(crypto.getRandomValues(new Uint8Array(16)))
+const newId = (): string => base64url(crypto.getRandomValues(new Uint8Array(16)))
 const now = (): number => Math.floor(Date.now() / 1000)
 
 /** The resolved session settings. */

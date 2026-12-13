@@ -366,25 +366,6 @@ pub fn problem(status: u16, title: &str, detail: Option<&str>, errors: Option<&[
     r
 }
 
-fn title(status: u16) -> &'static str {
-    match status {
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        410 => "Gone",
-        413 => "Content Too Large",
-        415 => "Unsupported Media Type",
-        422 => "Unprocessable Content",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        503 => "Service Unavailable",
-        _ => "Error",
-    }
-}
-
 /// `problem(status, details)` from compiled TS: `{ type, title, status, ...details }`.
 pub fn problem_value(status: &Value, details: &Value) -> crate::Response {
     let code = crate::js::status(status);
@@ -399,7 +380,7 @@ pub fn problem_value(status: &Value, details: &Value) -> crate::Response {
     o.insert(
         "title".into(),
         match details.get("title") {
-            Value::Undefined | Value::Null => Value::str(title(code)),
+            Value::Undefined | Value::Null => Value::str(crate::http_rules::status_title(code)),
             t => t,
         },
     );

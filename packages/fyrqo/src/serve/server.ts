@@ -16,6 +16,8 @@ import {
   TELEMETRY_SAMPLE,
   TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
+import { isRequestId } from '#config/http'
+import { sameSecret } from '#config/text'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
@@ -225,7 +227,7 @@ export function createServer(
     }
     if (idHeader) {
       const incoming = trust !== false ? request.headers.get(idHeader) : null
-      id = incoming && /^[\w.:-]{1,128}$/.test(incoming) ? incoming : crypto.randomUUID()
+      id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
     }
     const read = request.method === 'GET' || request.method === 'HEAD'
     if (healthPath && url.pathname === healthPath && read)
@@ -251,7 +253,7 @@ export function createServer(
     if (metrics && url.pathname === metricsPath && read) {
       const auth = request.headers.get('authorization') ?? ''
       // Not found rather than unauthorized: the endpoint does not say it is there.
-      if (metricsToken && !sameText(auth, `Bearer ${metricsToken}`))
+      if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`))
         return { response: new Response('Not Found', { status: 404 }), id, ip }
       return {
         response: new Response(metrics.text(inflight), {
@@ -394,7 +396,7 @@ export function createServer(
             attributes: {
               'http.request.method': request.method,
               'url.path': url.pathname,
-              'url.scheme': url.protocol.replace(':', ''),
+              'url.scheme': url.protocol.slice(0, -1),
               'server.address': url.hostname,
               'http.response.status_code': raw.status,
               ...(ip ? { 'client.address': ip } : {}),
@@ -443,14 +445,6 @@ function otelHeaders(value: string | undefined): Record<string, string> {
     }
   }
   return out
-}
-
-/** Compares two strings in time that depends only on their length (a token check). */
-function sameText(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
-  return diff === 0
 }
 
 function tooLarge(limit: number): Response {

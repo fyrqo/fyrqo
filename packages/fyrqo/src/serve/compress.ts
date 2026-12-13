@@ -16,6 +16,7 @@ import {
   GZIP_LEVEL,
   GZIP_LEVEL_STATIC,
 } from '#config/defaults'
+import { varyWith } from '#config/http'
 import type { CompressionOptions } from './types.ts'
 
 type Encoding = 'br' | 'gzip'
@@ -132,14 +133,14 @@ function cacheKey(
 }
 
 function withVary(response: Response): Response {
-  const vary = response.headers.get('vary')
-  if (vary && /\baccept-encoding\b/i.test(vary)) return response
+  const vary = varyWith(response.headers.get('vary'), 'accept-encoding')
+  if (vary === null) return response
   try {
-    response.headers.set('vary', vary ? `${vary}, accept-encoding` : 'accept-encoding')
+    response.headers.set('vary', vary)
     return response
   } catch {
     const copy = new Response(response.body, response)
-    copy.headers.set('vary', vary ? `${vary}, accept-encoding` : 'accept-encoding')
+    copy.headers.set('vary', vary)
     return copy
   }
 }
@@ -151,9 +152,8 @@ function encoded(response: Response, body: BodyInit, encoding: Encoding): Respon
   // Strong ETags name exact bytes; the encoded body is different bytes (RFC 9110 §8.8.3).
   const tag = headers.get('etag')
   if (tag && !tag.startsWith('W/')) headers.set('etag', `W/${tag}`)
-  const vary = headers.get('vary')
-  if (!vary || !/\baccept-encoding\b/i.test(vary))
-    headers.set('vary', vary ? `${vary}, accept-encoding` : 'accept-encoding')
+  const vary = varyWith(headers.get('vary'), 'accept-encoding')
+  if (vary !== null) headers.set('vary', vary)
   return new Response(body, { status: response.status, statusText: response.statusText, headers })
 }
 

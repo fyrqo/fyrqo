@@ -2,6 +2,8 @@
  * The OpenAPI 3.2 document for an app's endpoints, built from `route()` specs (endpoints without
  * one are listed with what the path tells). Both runtimes serve this exact document.
  */
+
+import { STATUS_TITLES } from '#config/http'
 import type { RouteDef } from '#router'
 import {
   Problem,
@@ -47,28 +49,6 @@ export interface OpenApiOptions {
 }
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
-
-const STATUS: Record<string, string> = {
-  200: 'OK',
-  201: 'Created',
-  202: 'Accepted',
-  204: 'No Content',
-  301: 'Moved Permanently',
-  302: 'Found',
-  303: 'See Other',
-  304: 'Not Modified',
-  307: 'Temporary Redirect',
-  308: 'Permanent Redirect',
-  400: 'Bad Request',
-  401: 'Unauthorized',
-  403: 'Forbidden',
-  404: 'Not Found',
-  409: 'Conflict',
-  422: 'Unprocessable Content',
-  429: 'Too Many Requests',
-  500: 'Internal Server Error',
-  default: 'Response',
-}
 
 /**
  * A route param (`[slug]`, `[...rest]`, `[[opt]]`). Its name has no `[`: with `[^\]]+`, a run of `[` with no `]` was
@@ -180,7 +160,7 @@ export function openapiDocument(
         const type =
           r.contentType ?? (problemBody ? 'application/problem+json' : 'application/json')
         responses[code] = {
-          description: r.description ?? STATUS[code] ?? 'Response',
+          description: r.description ?? STATUS_TITLES[Number(code)] ?? 'Response',
           ...(r.schema ? { content: { [type]: { schema: emit(r.schema) } } } : {}),
         }
       }

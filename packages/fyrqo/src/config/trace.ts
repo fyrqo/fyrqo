@@ -4,6 +4,8 @@
  * (spans) share it; `fyrqo-server` reads and writes the same header.
  */
 
+import { randomHex } from './text.ts'
+
 /** A request's place in a trace: the server span's own id, and what it belongs to. */
 export interface TraceContext {
   traceId: string
@@ -17,14 +19,6 @@ export interface TraceContext {
 }
 
 const HEX = /^[0-9a-f]+$/
-
-/** Lowercase hex of `n` random bytes. */
-export function randomHex(n: number): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(n))
-  let out = ''
-  for (const b of bytes) out += b.toString(16).padStart(2, '0')
-  return out
-}
 
 /** `traceparent`'s parts, or null when it is missing or not valid (an all-zero id is not valid). */
 export function parseTraceparent(

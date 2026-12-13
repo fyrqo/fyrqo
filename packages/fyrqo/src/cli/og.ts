@@ -11,6 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, join, resolve } from 'node:path'
 import { OG_DIR, OG_HEIGHT, OG_TEMPLATE, OG_WIDTH, WORK_DIR } from '#config/defaults'
 import { missingPackages } from '#config/packages'
+import { escapeHtml } from '#config/text'
 import { fileFor } from '#router'
 import { loadResvg } from './icons.ts'
 import { requirePackages, resolveFrom } from './packages.ts'
@@ -79,8 +80,6 @@ const decode = (s: string): string =>
     .replace(/&#39;/g, "'")
     .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
     .replace(/&amp;/g, '&')
-
-const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 /** Attributes of a tag's source (`<meta property="og:title" content="…">`). */
 function attrs(tag: string): Record<string, string> {

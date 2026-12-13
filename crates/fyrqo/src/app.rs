@@ -4,7 +4,8 @@
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, cache_key};
 use crate::cors::{is_preflight, preflight, with_cors};
 use crate::defaults as d;
-use crate::html::{SWAP_SCRIPT, escape, etag, not_modified, tag, with_nonce};
+use crate::html::{SWAP_SCRIPT, escape, etag, tag, with_nonce};
+use crate::http_rules::none_match;
 use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest, Css};
 use crate::render::{IslandUse, Render};
@@ -642,15 +643,11 @@ fn with_status(mut r: Response, status: u16) -> Response {
 /// Copies headers set during the request (cookies...) onto an early response.
 /// Adds `field` to the response's `Vary` unless it's there (or `*`).
 fn vary_on(mut r: Response, field: &'static str) -> Response {
-    let listed = r
-        .headers()
-        .get_all(header::VARY)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(','))
-        .any(|v| v.trim() == "*" || v.trim().eq_ignore_ascii_case(field));
-    if !listed {
-        r.headers_mut().append(header::VARY, HeaderValue::from_static(field));
+    let vary: Vec<&str> = r.headers().get_all(header::VARY).iter().filter_map(|v| v.to_str().ok()).collect();
+    if let Some(v) = crate::http_rules::vary_with(Some(&vary.join(", ")), field)
+        && let Ok(v) = HeaderValue::from_str(&v)
+    {
+        r.headers_mut().insert(header::VARY, v);
     }
     r
 }
@@ -1106,7 +1103,7 @@ impl Inner {
         if tagged && let Body::Full(bytes) = r.body() {
             let tag_value = etag(&String::from_utf8_lossy(bytes));
             set_header(r.headers_mut(), "etag", &tag_value);
-            if not_modified(header_str(req, "if-none-match"), &tag_value) {
+            if none_match(header_str(req, "if-none-match"), &tag_value) {
                 let mut headers = r.headers().clone();
                 headers.remove(header::CONTENT_LENGTH);
                 let mut out = with_status(http::Response::new(Body::Empty), 304);
@@ -1989,9 +1986,8 @@ fn request_id_of(headers: &HeaderMap, platform: &dyn Platform) -> String {
     if let Some(id) = platform.request_id().filter(|i| !i.is_empty()) {
         return id;
     }
-    let token = |b: u8| b.is_ascii_alphanumeric() || b"_.:-".contains(&b);
     if let Some(v) =
-        header_str(headers, "x-request-id").filter(|v| !v.is_empty() && v.len() <= 128 && v.bytes().all(token))
+        header_str(headers, crate::defaults::REQUEST_ID_HEADER).filter(|v| crate::http_rules::is_request_id(v))
     {
         return v.to_string();
     }

@@ -143,12 +143,10 @@ impl Ctx {
     }
     /// A cookie from the request.
     pub fn cookie(&self, name: &str) -> Option<String> {
-        self.headers.get_all(http::header::COOKIE).iter().filter_map(|v| v.to_str().ok()).find_map(|line| {
-            line.split(';').find_map(|pair| {
-                let (k, v) = pair.trim().split_once('=')?;
-                (k == name).then(|| crate::router::decode_uri_component(v).unwrap_or_else(|_| v.to_string()))
-            })
-        })
+        // HTTP/2 may split the header in several lines: they read as one.
+        let lines: Vec<&str> =
+            self.headers.get_all(http::header::COOKIE).iter().filter_map(|v| v.to_str().ok()).collect();
+        crate::http_rules::read_cookie(Some(&lines.join("; ")), name)
     }
     /// Sets a response header (cookies are appended).
     pub fn set_header(&self, name: &str, value: &str) {

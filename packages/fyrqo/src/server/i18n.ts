@@ -3,6 +3,9 @@
  * `@fyrqo/i18n/resolve`, which the generated server entry passes in (`App.i18n`): apps without
  * `i18n` bundle none of it, and their pages are byte for byte what they were.
  */
+
+import { readCookie } from '#config/http'
+import { escapeMessage, unescapeMessage } from '#config/text'
 import type * as Spec from '#spec'
 import { escapeHtml } from './runtime.ts'
 
@@ -41,10 +44,6 @@ export interface RequestLocale {
   path: string
   vary?: string[]
 }
-
-/** `\x` escapes of a message with no slots, read as text (head strings). */
-const unescapeMessage = (m: string): string => m.replace(/\\([\s\S])/g, '$1')
-const escapeMessage = (t: string): string => t.replace(/[\\{<]/g, '\\$&')
 
 /** A `head` string in the request's locale (by its text, as extracted). */
 export function translateHead(o: Spec.I18nOptions, locale: string, text: string): string {
@@ -98,17 +97,7 @@ export function readPreferences(
   p: Spec.PreferencesOptions,
   cookieHeader: string | null,
 ): Record<string, string> {
-  let raw = ''
-  for (const part of (cookieHeader ?? '').split(';')) {
-    const eq = part.indexOf('=')
-    if (eq > 0 && part.slice(0, eq).trim() === p.cookie) raw = part.slice(eq + 1).trim()
-  }
-  let saved: URLSearchParams
-  try {
-    saved = new URLSearchParams(decodeURIComponent(raw))
-  } catch {
-    saved = new URLSearchParams()
-  }
+  const saved = new URLSearchParams(readCookie(cookieHeader, p.cookie) ?? '')
   const out: Record<string, string> = {}
   for (const d of p.declared ?? []) {
     const v = saved.get(d.name)

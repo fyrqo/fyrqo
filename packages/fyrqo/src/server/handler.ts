@@ -17,6 +17,7 @@ import {
   REALTIME_TRANSPORTS,
   REDIRECT_STATUS,
   RENDER_TIMEOUT,
+  REQUEST_ID_HEADER,
   SPECULATION_EAGERNESS,
   VIEWPORT,
 } from '#config/defaults'
@@ -30,6 +31,7 @@ import {
   wantsNonce,
   withNonce,
 } from '#config/headers'
+import { isRequestId, noneMatch, varyWith } from '#config/http'
 import { type JSX, Suspense } from '#core'
 import { createData } from '#data'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
@@ -457,16 +459,6 @@ export function etag(body: string): string {
   return `W/"${body.length.toString(36)}-${(h >>> 0).toString(36)}"`
 }
 
-/** `If-None-Match` matches (weak comparison, as RFC 9110 asks for GET and HEAD). */
-function notModified(header: string | null, tag: string): boolean {
-  if (!header) return false
-  const bare = tag.replace(/^W\//, '')
-  return header.split(',').some((t) => {
-    const v = t.trim()
-    return v === '*' || v.replace(/^W\//, '') === bare
-  })
-}
-
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 const defaulted = new WeakMap<Response, Set<string>>()
 
@@ -533,8 +525,8 @@ function traceIdOf(platform: unknown): string | undefined {
 function requestIdOf(request: Request, platform: unknown): string {
   const own = field(platform, 'requestId')
   if (typeof own === 'string' && own) return own
-  const given = request.headers.get('x-request-id')
-  if (given && /^[\w.:-]{1,128}$/.test(given)) return given
+  const given = request.headers.get(REQUEST_ID_HEADER)
+  if (given && isRequestId(given)) return given
   return parseTraceparent(request.headers.get('traceparent'))?.traceId ?? crypto.randomUUID()
 }
 
@@ -558,7 +550,7 @@ function finish(request: Request, response: Response, tagged: boolean): Response
   ) {
     const tag = etag(body)
     response.headers.set('etag', tag)
-    if (notModified(request.headers.get('if-none-match'), tag)) {
+    if (noneMatch(request.headers.get('if-none-match'), tag)) {
       const headers = new Headers(response.headers)
       headers.delete('content-length')
       return new Response(null, { status: 304, headers })
@@ -589,7 +581,7 @@ function withCookie(response: Response, cookie: string): Response {
 
 function plainError(status: number, message: string, headers = new Headers()): Response {
   return htmlResponse(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${status}</title></head><body><h1>${status}</h1><p>${escapeHtml(message)}</p></body></html>`,
+    `<!doctype html><html lang="${LANG}"><head><meta charset="utf-8"><meta name="viewport" content="${VIEWPORT}"><title>${status}</title></head><body><h1>${status}</h1><p>${escapeHtml(message)}</p></body></html>`,
     status,
     headers,
   )
@@ -597,16 +589,16 @@ function plainError(status: number, message: string, headers = new Headers()): R
 
 /** Adds `field` to the response's `Vary` unless it's there (or `*`). */
 function varyOn(response: Response, field: string): Response {
-  const listed = (response.headers.get('vary') ?? '').split(',').map((v) => v.trim().toLowerCase())
-  if (listed.includes('*') || listed.includes(field.toLowerCase())) return response
+  const vary = varyWith(response.headers.get('vary'), field)
+  if (vary === null) return response
   try {
-    response.headers.append('vary', field)
+    response.headers.set('vary', vary)
     return response
   } catch {
     // Immutable headers (a fetched response): a copy that can carry it.
     if (isUpgrade(response)) return response
     const out = new Response(response.body, response)
-    out.headers.append('vary', field)
+    out.headers.set('vary', vary)
     const body = bodies.get(response)
     if (body !== undefined) bodies.set(out, body)
     return out

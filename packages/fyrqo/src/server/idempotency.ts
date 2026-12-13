@@ -4,6 +4,7 @@
  * stores and answers the same (crates/fyrqo/src/idempotency.rs).
  */
 import { IDEMPOTENCY_TTL } from '#config/defaults'
+import { base64url, toHex, unbase64url } from '#config/text'
 import type { KvStore } from '#data'
 
 /** `export const idempotent` in an endpoint or a page with an action. */
@@ -27,19 +28,6 @@ export function idempotencyKey(header: string): string | null {
   const key = /^"(.*)"$/.exec(header.trim())?.[1] ?? header.trim()
   return key.length > 0 && key.length <= 255 && /^[\x21\x23-\x5b\x5d-\x7e]+$/.test(key) ? key : null
 }
-
-const hex = (b: ArrayBuffer): string =>
-  [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('')
-
-/** Base64url without padding: the stored body, the same on both runtimes. */
-const base64url = (b: Uint8Array): string => {
-  let s = ''
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-const unbase64url = (s: string): Uint8Array<ArrayBuffer> =>
-  Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 
 const plain = (status: number, text: string): Response =>
   new Response(text, {
@@ -67,7 +55,7 @@ export async function idempotently(
   const all = new Uint8Array(head.length + body.byteLength)
   all.set(head)
   all.set(new Uint8Array(body), head.length)
-  const f = hex(await crypto.subtle.digest('SHA-256', all))
+  const f = toHex(await crypto.subtle.digest('SHA-256', all))
   const id = `fyrqo:idem:${scope}:${key}`
   const ttl = options.ttl ?? IDEMPOTENCY_TTL
   const seen = await kv.get<Stored>(id)

@@ -168,16 +168,6 @@ fn radix36(mut n: u64) -> String {
     String::from_utf8(digits).unwrap_or_default()
 }
 
-/// `If-None-Match` matches a tag (weak comparison).
-pub fn not_modified(header: Option<&str>, tag: &str) -> bool {
-    let Some(header) = header else { return false };
-    let bare = tag.strip_prefix("W/").unwrap_or(tag);
-    header.split(',').any(|t| {
-        let v = t.trim();
-        v == "*" || v.strip_prefix("W/").unwrap_or(v) == bare
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,8 +215,5 @@ mod tests {
         // Values computed with packages/fyrqo/src/server/handler.ts `etag`.
         assert_eq!(etag(""), "W/\"0-ztntfp\"");
         assert_eq!(etag("hello"), "W/\"5-m3bicr\"");
-        assert!(not_modified(Some("\"x\", W/\"5-m3bicr\""), "W/\"5-m3bicr\""));
-        assert!(not_modified(Some("*"), "W/\"a\""));
-        assert!(!not_modified(None, "W/\"a\""));
     }
 }

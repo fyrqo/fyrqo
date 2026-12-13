@@ -4,6 +4,8 @@
  * produces; loaders, actions, endpoints, hooks and helpers become async Rust functions.
  * Anything outside the portable subset is a `PortableError` with a code frame.
  */
+
+import { escapeHtml } from '#config/text'
 import {
   cleanJsxText,
   decodeEntities,
@@ -2350,11 +2352,4 @@ export class Emitter {
     }
     return this.fail(node, `<${kind}> is not supported.`)
   }
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
-  )
 }

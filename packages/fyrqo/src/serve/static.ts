@@ -8,8 +8,11 @@ import {
   STATIC_LAST_MODIFIED,
 } from '#config/defaults'
 import { applyHeaderRules, securityRule } from '#config/headers'
+import { noneMatch } from '#config/http'
 import type { Files } from './files.ts'
 import type { StaticOptions } from './types.ts'
+
+export { noneMatch }
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -67,15 +70,6 @@ export function ifRangeHolds(value: string, tag: string, mtimeMs: number): boole
   if (v.startsWith('"')) return !tag.startsWith('W/') && v === tag
   const date = Date.parse(v)
   return !Number.isNaN(date) && Math.floor(date / 1000) === Math.floor(mtimeMs / 1000)
-}
-
-/** RFC 9110 §13.1.2: weak comparison of `If-None-Match` against an ETag. */
-export function noneMatch(header: string, tag: string): boolean {
-  const bare = tag.replace(/^W\//, '')
-  return header
-    .split(',')
-    .map((t) => t.trim())
-    .some((t) => t === '*' || t.replace(/^W\//, '') === bare)
 }
 
 /** RFC 9110 §14.1.2: a single `bytes=` range; `null` = serve the whole file, `'invalid'` = 416. */

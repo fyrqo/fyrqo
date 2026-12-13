@@ -5,6 +5,8 @@
  */
 
 import { CHANNEL_TOKEN_BYTES, REALTIME_MAX_QUEUED_BYTES } from '#config/defaults'
+import { problemJson } from '#config/http'
+import { randomHex, sameSecret } from '#config/text'
 import { validate } from '#openapi'
 import type { Platform } from '#router'
 import type { RealtimeOptions } from '#spec'
@@ -243,21 +245,6 @@ export class Hub {
 
 const hubs = new Map<string, Hub>()
 
-/** Hex of `bytes` bytes from the platform's CSPRNG. */
-function randomHex(bytes: number): string {
-  let out = ''
-  for (const b of crypto.getRandomValues(new Uint8Array(bytes)))
-    out += b.toString(16).padStart(2, '0')
-  return out
-}
-
-/** Compares two strings in time that depends only on their lengths. */
-function sameSecret(a: string, b: string): boolean {
-  let diff = a.length ^ b.length
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1))
-  return diff === 0
-}
-
 /** The room a connection asked for (`connect(name, { room })`), joined before `join` runs. */
 export const ROOM_PARAM = 'room'
 
@@ -286,12 +273,9 @@ export async function open(
     await mod.join?.(s.conn())
   } catch (e) {
     await hub.close(s, false)
-    const p = isHttp(e) ? problemOf(e.status, e.message) : problemOf(500)
     if (!isHttp(e)) console.error(`[fyrqo] channel ${name} join:`, e)
-    return new Response(JSON.stringify(p), {
-      status: p.status,
-      headers: { 'content-type': 'application/problem+json' },
-    })
+    const p = isHttp(e) ? problemOf(e.status, e.message) : problemOf(500)
+    return problemJson(p, p.status)
   }
   return s
 }
@@ -338,10 +322,7 @@ export interface ChannelRequest {
 
 /** @internal */
 export const problemResponse = (status: number, detail: string): Response =>
-  new Response(JSON.stringify(problemOf(status, detail)), {
-    status,
-    headers: { 'content-type': 'application/problem+json' },
-  })
+  problemJson(problemOf(status, detail), status)
 
 /** Serves one channel request: a WebSocket upgrade, an SSE stream, or a POSTed frame. */
 export async function serveChannel(r: ChannelRequest): Promise<Response> {

@@ -251,18 +251,7 @@ pub fn problem(status: u16, detail: &str) -> Value {
 }
 
 fn problem_json(status: u16, detail: Option<&str>, errors: Option<&[Issue]>) -> Value {
-    let title = match status {
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        408 => "Request Timeout",
-        413 => "Content Too Large",
-        426 => "Upgrade Required",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        _ => "Error",
-    };
+    let title = crate::http_rules::status_title(status);
     let mut fields = vec![
         ("type", Value::str("about:blank")),
         ("title", Value::str(title)),

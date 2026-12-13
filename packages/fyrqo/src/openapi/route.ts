@@ -3,6 +3,8 @@
  * an RFC 9457 `application/problem+json` 400 before the handler runs. The same spec feeds the
  * OpenAPI document and the typed client.
  */
+
+import { problemJson, statusTitle } from '#config/http'
 import type { RequestContext } from '#router'
 import { type Infer, type ObjectSchema, type Schema, s } from './schema.ts'
 import { type Issue, validate } from './validate.ts'
@@ -86,22 +88,6 @@ export interface RouteHandler {
   openapi: RouteSpec<AnyObject | undefined, AnyObject | undefined, Schema<unknown> | undefined>
 }
 
-const TITLES: Record<number, string> = {
-  400: 'Bad Request',
-  401: 'Unauthorized',
-  403: 'Forbidden',
-  404: 'Not Found',
-  405: 'Method Not Allowed',
-  409: 'Conflict',
-  410: 'Gone',
-  413: 'Content Too Large',
-  415: 'Unsupported Media Type',
-  422: 'Unprocessable Content',
-  429: 'Too Many Requests',
-  500: 'Internal Server Error',
-  503: 'Service Unavailable',
-}
-
 export interface ProblemDetails {
   type?: string
   title?: string
@@ -114,14 +100,11 @@ export interface ProblemDetails {
 export function problem(status: number, details: ProblemDetails = {}): Response {
   const body = {
     type: details.type ?? 'about:blank',
-    title: details.title ?? TITLES[status] ?? 'Error',
+    title: details.title ?? statusTitle(status),
     status,
     ...details,
   }
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/problem+json' },
-  })
+  return problemJson(body, status)
 }
 
 /** The RFC 9457 body, for `responses: { 400: Problem }`. */

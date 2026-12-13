@@ -282,9 +282,16 @@ impl State {
         now: i64,
         set: &mut Option<(String, serde_json::Value, u64)>,
     ) -> Option<String> {
-        let attrs = "; Path=/; Secure; HttpOnly; SameSite=Lax";
+        // The defaults of `cookie_line`: `Path=/; Secure; HttpOnly; SameSite=Lax`, as the TS runtime writes them.
+        let line = |value: &str, max_age: i64| {
+            cookie_line(
+                &cfg.cookie,
+                value,
+                &crate::js::Value::object([("maxAge", crate::js::Value::Number(max_age as f64))]),
+            )
+        };
         if self.destroyed {
-            return self.had_cookie.then(|| format!("{}=; Max-Age=0{attrs}", cfg.cookie));
+            return if self.had_cookie { line("", 0) } else { None };
         }
         if self.data.is_empty() && !self.had_cookie {
             return None;
@@ -315,7 +322,7 @@ impl State {
         }
         let json = serde_json::Value::Object(payload).to_string();
         let sealed = seal(&json, cfg.secrets.first()?, &cfg.cookie)?;
-        Some(format!("{}={}; Max-Age={left}{attrs}", cfg.cookie, crate::router::encode_uri_component(&sealed)))
+        line(&sealed, left)
     }
 }
 
@@ -346,10 +353,6 @@ pub fn http_date(ms: f64) -> String {
     )
 }
 
-fn token(name: &str) -> bool {
-    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-}
-
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or_else(String::new, |f| f.to_ascii_uppercase().to_string() + c.as_str())
@@ -372,7 +375,7 @@ pub fn cookie_line(name: &str, value: &str, options: &crate::js::Value) -> Optio
         eprintln!("[fyrqo] cookie {name}: {why}");
         None
     };
-    if !token(name) {
+    if !crate::http_rules::is_cookie_name(name) {
         return refuse("invalid name");
     }
     if same_site == "none" && !secure {

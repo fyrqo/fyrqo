@@ -22,9 +22,8 @@ impl TraceContext {
 
 /// Lowercase hex of `n` random bytes.
 pub fn random_hex(n: usize) -> String {
-    let mut bytes = vec![0u8; n];
-    crate::random::fill(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    // No CSPRNG (never on the native server): zeros, which `parse_traceparent` refuses downstream.
+    crate::random::hex(n).unwrap_or_else(|| "0".repeat(n * 2))
 }
 
 fn hex(s: &str) -> bool {

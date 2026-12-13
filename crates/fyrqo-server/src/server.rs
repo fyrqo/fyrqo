@@ -208,11 +208,6 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
     }))
 }
 
-/// Compares two strings in time that depends only on their length (a token check).
-fn same_text(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
-}
-
 fn too_large(limit: u64) -> Response {
     let mut r = fyrqo::json_status(
         &serde_json::json!({ "status": 413, "message": format!("Request body is larger than {limit} bytes") }),
@@ -519,9 +514,7 @@ impl Server {
             } else {
                 parts.headers.get(h.as_str()).and_then(|v| v.to_str().ok())
             };
-            match incoming.filter(|v| {
-                !v.is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
-            }) {
+            match incoming.filter(|v| fyrqo::http_rules::is_request_id(v)) {
                 Some(v) => v.to_string(),
                 None => uuid::Uuid::new_v4().to_string(),
             }
@@ -564,7 +557,7 @@ impl Server {
             let auth = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
             // Not found rather than unauthorized: the endpoint does not say it is there.
             if let Some(t) = token
-                && !same_text(auth, &format!("Bearer {t}"))
+                && !fyrqo::random::same_secret(auth, &format!("Bearer {t}"))
             {
                 return (fyrqo::text("Not Found", 404), id, ip, log_path);
             }

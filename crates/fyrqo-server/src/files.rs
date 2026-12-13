@@ -120,11 +120,6 @@ fn digits(s: &str) -> Result<u64, ()> {
     Ok(s.parse().unwrap_or(u64::MAX))
 }
 
-fn none_match(header: &str, tag: &str) -> bool {
-    let bare = tag.trim_start_matches("W/");
-    header.split(',').map(str::trim).any(|t| t == "*" || t.trim_start_matches("W/") == bare)
-}
-
 /// Parses an HTTP date (IMF-fixdate) into seconds since the epoch.
 fn parse_http_date(s: &str) -> Option<u64> {
     let parts: Vec<&str> = s.split_whitespace().collect();
@@ -270,7 +265,7 @@ async fn respond(
     let get = |k: &str| req.get(k).and_then(|v| v.to_str().ok());
     let inm = tag.as_deref().and_then(|t| get("if-none-match").map(|inm| (inm, t)));
     let unchanged = match (inm, get("if-modified-since").filter(|_| dated)) {
-        (Some((inm, tag)), _) => none_match(inm, tag),
+        (Some((inm, tag)), _) => fyrqo::http_rules::none_match(Some(inm), tag),
         (None, Some(ims)) => parse_http_date(ims).is_some_and(|since| mtime / 1000 <= since),
         _ => false,
     };

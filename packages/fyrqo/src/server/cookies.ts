@@ -3,32 +3,14 @@
  * `Secure`, `HttpOnly`, `SameSite=Lax` and `Path=/` unless an option says otherwise.
  */
 
+import { isCookieName, parseCookies } from '#config/http'
 import type { CookieOptions, Cookies } from '#router'
 
-const NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
-
-/** The cookies of a `Cookie` header, decoded (a value that is not valid percent-encoding is kept as it is). */
-export function parseCookies(header: string | null): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const pair of (header ?? '').split(';')) {
-    const at = pair.indexOf('=')
-    if (at < 1) continue
-    const name = pair.slice(0, at).trim()
-    if (!NAME.test(name) || Object.hasOwn(out, name)) continue
-    let value = pair.slice(at + 1).trim()
-    if (value.startsWith('"') && value.endsWith('"') && value.length > 1) value = value.slice(1, -1)
-    try {
-      out[name] = decodeURIComponent(value)
-    } catch {
-      out[name] = value
-    }
-  }
-  return out
-}
+export { parseCookies }
 
 /** A `Set-Cookie` header value. */
 export function serializeCookie(name: string, value: string, options: CookieOptions = {}): string {
-  if (!NAME.test(name)) throw new Error(`[fyrqo] invalid cookie name: ${JSON.stringify(name)}`)
+  if (!isCookieName(name)) throw new Error(`[fyrqo] invalid cookie name: ${JSON.stringify(name)}`)
   const sameSite = options.sameSite ?? 'lax'
   const secure = options.secure ?? true
   if (sameSite === 'none' && !secure)

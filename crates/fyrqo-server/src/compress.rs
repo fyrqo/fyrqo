@@ -171,12 +171,10 @@ fn cache_key(method: &Method, r: &Response, enc: Encoding, path: &str) -> Option
 }
 
 fn add_vary(h: &mut HeaderMap) {
-    let vary = h.get(header::VARY).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if vary.as_deref().is_some_and(|v| v.to_ascii_lowercase().contains("accept-encoding")) {
-        return;
-    }
-    let v = vary.map_or_else(|| "accept-encoding".to_string(), |v| format!("{v}, accept-encoding"));
-    if let Ok(v) = HeaderValue::from_str(&v) {
+    let vary = h.get(header::VARY).and_then(|v| v.to_str().ok());
+    if let Some(v) = fyrqo::http_rules::vary_with(vary, "accept-encoding")
+        && let Ok(v) = HeaderValue::from_str(&v)
+    {
         h.insert(header::VARY, v);
     }
 }

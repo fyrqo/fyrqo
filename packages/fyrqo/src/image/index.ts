@@ -13,6 +13,7 @@ import {
   IMAGE_SIZES_AUTO,
   IMAGE_WIDTHS,
 } from '#config/defaults'
+import { escapeHtml } from '#config/text'
 import type { ImageOptions, ImageSource } from '#spec'
 
 export { Image } from './image.tsx'
@@ -87,15 +88,6 @@ try {
 export function imageOptions(): ImageOptions {
   return built
 }
-
-const ESC: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-}
-const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ESC[c] as string)
 
 /** The URL a runtime loader serves `src` at, `w` pixels wide. */
 export function loaderUrl(loader: ImageLoader, src: string, w: number, q: number): string {
