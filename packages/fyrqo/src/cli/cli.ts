@@ -8,6 +8,7 @@ import { build, channelFiles, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
+import { doctor, info } from './doctor.ts'
 import { appEnv, writeEnvTypes } from './env.ts'
 import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
@@ -70,6 +71,18 @@ export async function run(args: string[]): Promise<void> {
     return
   }
   if (command === 'dev') return dev(root, port, strict, overrides)
+  if (command === 'info') {
+    for (const l of await info(root, VERSION)) console.log(l)
+    return
+  }
+  if (command === 'doctor') {
+    const found = await doctor(root, VERSION)
+    for (const f of found)
+      console.log(`${f.level === 'error' ? '✗' : '!'} ${f.message}\n    fix: ${f.fix}`)
+    if (found.length === 0) console.log('✓ nothing to fix')
+    if (found.some((f) => f.level === 'error')) process.exitCode = 1
+    return
+  }
   if (command === 'sync') {
     const config = await loadConfig(root, 'dev', overrides)
     const crates = findCrates(root, config.backend.crate)
