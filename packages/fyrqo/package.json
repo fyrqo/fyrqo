@@ -68,6 +68,10 @@
       "types": "./dist/cli/jsx-runtime.d.ts",
       "default": "./src/cli/jsx-runtime.ts"
     },
+    "./before-paint": {
+      "types": "./dist/cli/before-paint.d.ts",
+      "default": "./src/cli/before-paint.ts"
+    },
     "./store": {
       "types": "./dist/cli/store.d.ts",
       "default": "./src/cli/store.ts"

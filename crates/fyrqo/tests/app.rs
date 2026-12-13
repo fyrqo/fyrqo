@@ -1440,6 +1440,37 @@ fn sri_puts_the_import_map_first_and_integrity_on_the_build_files() {
     assert!(body.contains("integrity=\"sha384-BBB\""), "{body}");
 }
 
+/// `app.beforePaint` (RFC 0014): the build's scripts in order, after the viewport and before any stylesheet, with
+/// the request's nonce on the tag only.
+#[test]
+fn before_paint_scripts_go_first_in_every_page_with_the_nonce_on_the_tag() {
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": {}, "loader": "", "css": { "href": "/_fyrqo/app.css" },
+        "beforePaint": ["document.documentElement.dataset.a=\"<script x\"", "b()"]
+    }))
+    .unwrap();
+    let options: AppOptions = serde_json::from_value(serde_json::json!({
+        "headers": [{ "path": "/*", "set": { "Content-Security-Policy": "script-src 'nonce-{fyrqo}'" } }]
+    }))
+    .unwrap();
+    let mut r = Route::new("/");
+    r.page = Some(page(|_| "<p>hi</p>".into()));
+    let plain = App::builder().manifest(manifest.clone()).route(r.clone()).build().unwrap();
+    let (_, _, body) = send(&plain, req("GET", "/", &[HTML], ""));
+    let a = body.find("<script>document.documentElement.dataset.a=\"<script x\"</script>").expect(&body);
+    let b = body.find("<script>b()</script>").expect(&body);
+    assert!(body.find("name=\"viewport\"").unwrap() < a && a < b, "{body}");
+    assert!(b < body.find("rel=\"stylesheet\"").unwrap(), "{body}");
+    let nonced = App::builder().options(options).manifest(manifest).route(r).build().unwrap();
+    let (_, h, body) = send(&nonced, req("GET", "/", &[HTML], ""));
+    let csp = h["content-security-policy"].to_str().unwrap().to_string();
+    let n = csp.trim_start_matches("script-src 'nonce-").trim_end_matches('\'');
+    assert!(
+        body.contains(&format!("<script nonce=\"{n}\">document.documentElement.dataset.a=\"<script x\"</script>")),
+        "{body}"
+    );
+}
+
 static KV: std::sync::LazyLock<Arc<dyn fyrqo::data::KvStore>> =
     std::sync::LazyLock::new(|| Arc::new(fyrqo::data::MemoryKv::default()));
 

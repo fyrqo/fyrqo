@@ -86,6 +86,15 @@ export const appSpec: Spec = {
       d.ETAG,
     ),
     head: str('Extra HTML appended to every `<head>`.'),
+    beforePaint: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Modules that run in `<head>` before the first paint (`export default beforePaint(…)` from `fyrqo/before-paint`): paths in the app, or package specifiers. Each becomes a minified inline script on every page.',
+    },
+    beforePaintMaxBytes: num(
+      'The most bytes a before-paint script may have once minified: the build fails over it, since these scripts block rendering.',
+      d.BEFORE_PAINT_MAX_BYTES,
+    ),
     navigation,
     renderTimeout: num('Milliseconds a page may wait for its data.', d.RENDER_TIMEOUT),
     trustedOrigins: {

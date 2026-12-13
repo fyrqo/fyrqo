@@ -579,6 +579,12 @@ const ClientManifest = s
       .describe(
         "`security.sri`: the import map with every script's integrity, so modules loaded by `import()` are checked too.",
       ),
+    beforePaint: s
+      .array(s.string())
+      .default([])
+      .describe(
+        "`app.beforePaint`: each module's minified script, in order, written into every page's `<head>` after Fyrqo's own preference and locale scripts.",
+      ),
   })
   .named('ClientManifest')
   .describe('`manifest.json`: what the client build produced.')

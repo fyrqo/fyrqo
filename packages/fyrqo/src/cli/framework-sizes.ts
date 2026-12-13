@@ -61,7 +61,10 @@ export const BUDGETS = {
   // `useStore`, `readonly`; and one registry lookup for the page, the request and providers: +210 B, 4,459 → 4,669 B.
   // 4.56 KB until stores on the server (RFC 0016): `scope` (request, session, app, browser), `handoff`, `$queue`,
   // and saving a `session` store into the request's session: +343 B, 4,669 → 5,012 B.
-  store: 4.9 * 1024,
+  // 4.9 KB until the browser's state before the paint (RFC 0014): `persist.reflect` (keeps `<html>` in step),
+  // `persist.source` (the server's snapshot or the saved copy), `bootValue`, and the saved copy's reader shared
+  // with before-paint scripts: +243 B, 5,012 → 5,255 B.
+  store: 5.14 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -85,7 +88,8 @@ export const BUDGETS = {
   // 9 KB until the store lifecycle (see `store`), with `history()` and `select`: +1,225 B, 9,207 → 10,432 B.
   // 10.19 KB until who may change a store (see `store`): +298 B, 10,432 → 10,730 B.
   // 10.48 KB until stores on the server (see `store`): +292 B, 10,732 → 11,024 B.
-  'store-full': 10.77 * 1024,
+  // 10.77 KB until the browser's state before the paint (see `store`): +325 B, 11,024 → 11,349 B.
+  'store-full': 11.09 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

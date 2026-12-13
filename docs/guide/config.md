@@ -68,6 +68,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.viewport` | `string \| false` | `"width=device-width, initial-scale=1"` | `content` of the `<meta name="viewport">` of every page, or `false` for no tag. |
 | `app.etag` | `boolean` | `true` | A weak `ETag` on pages and `json()` responses, with a 304 when the request has it. `false`: neither, and no hash of the body is taken. |
 | `app.head` | `string` | — | Extra HTML appended to every `<head>`. |
+| `app.beforePaint` | `string[]` | — | Modules that run in `<head>` before the first paint (`export default beforePaint(…)` from `fyrqo/before-paint`): paths in the app, or package specifiers. Each becomes a minified inline script on every page. |
+| `app.beforePaintMaxBytes` | `number` | `4096` | The most bytes a before-paint script may have once minified: the build fails over it, since these scripts block rendering. |
 | `app.navigation` | `"document" \| "client" \| object` | `"document"` | `document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state. |
 | `app.navigation.mode` | `"client"` | — | The object form is client navigation: its other keys tune it. |
 | `app.navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |

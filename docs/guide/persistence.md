@@ -194,11 +194,151 @@ export function TextSize() {
 ```
 
 - **The server renders it.** The value is kept in one small cookie (`fyrqo-prefs`, set only when the reader changes something), which the server reads: `<html data-text-size="large">` is in the first byte of the page, on both runtimes. Only the declared values are accepted; anything else is the default.
-- **Prerendered pages** get a tiny head script that sets the attributes from `localStorage` before the first paint.
+- **Prerendered pages** get a tiny head script that sets the attributes from `localStorage` before the first paint (see [before the first paint](#before-the-first-paint) for state of your own).
 - **Every open tab** follows a change at once.
 - `attribute` names the `<html>` attribute (default `data-` and the name in kebab case). `preferences.cookie` and `preferences.maxAge` in the config rename the cookie and set how long it is kept; `preferences.storageKey` renames the `localStorage` key (`fyrqo-prefs`), which two apps on one origin each need their own of.
 
 The [language](/docs/i18n) works the same way. Fyrqo defines no colour theme preference of its own: a UI library declares its settings with `preference()`.
+
+## Before the first paint
+
+Whatever a page shows from state only the browser has (a saved store, a media query, a cookie the server never sees) flashes: the HTML draws the default, then the right state arrives once JavaScript runs. Two tools put that state on the page before the first frame, on prerendered and server-rendered pages alike.
+
+**A persisted store's fields, with no code:** `persist.reflect` names the fields to mirror onto `<html>`.
+
+```ts
+export const prefs = defineStore('prefs', () => ({ mode: signal<'light' | 'dark' | 'system'>('system'), width: signal(240) }), {
+  persist: {
+    reflect: {
+      mode: { attribute: 'data-mode', omit: ['system'] }, // `system` leaves it off: CSS follows the device
+      width: { property: '--sidebar-width' },
+    },
+  },
+})
+```
+
+```css
+html[data-mode='dark'] { color-scheme: dark; }
+aside { inline-size: var(--sidebar-width, 240px); }
+```
+
+The build writes a small script that reads the saved copy and sets them, and the store keeps them in step after. `true` is an empty attribute, `false`, `null` and an omitted value remove it. Only `local` and `session` storage can be read before the paint; any other is a build error.
+
+**Anything else:** a before-paint module, listed in the config.
+
+```ts
+// src/before-paint.ts
+import { beforePaint, media, ready, root, store } from 'fyrqo/before-paint'
+
+export default beforePaint(() => {
+  const mode = store('prefs')?.mode
+  root().dataset.mode = mode === 'light' || mode === 'dark' ? mode : media('(prefers-color-scheme: dark)') ? 'dark' : 'light'
+  // Once the document is parsed, before islands start: mark the saved choice in static markup.
+  ready(() => {
+    for (const b of document.querySelectorAll('[data-mode-option]'))
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-mode-option') === (mode ?? 'system')))
+  })
+})
+```
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ app: { beforePaint: ['./src/before-paint.ts', 'some-ui-library/before-paint'] } })
+```
+
+- The build bundles each module into one minified inline script with nothing left to load, after Fyrqo's own preference and locale scripts (so a module can read their attributes) and before any stylesheet, on every page both runtimes serve.
+- These scripts block rendering: one over 4096 bytes once minified fails the build (`app.beforePaintMaxBytes` changes it), and so does an `import()` left to load. Each helper is its own export, so a script carries only the ones it uses: one that sets an attribute from a media query is a few dozen bytes, and `store()` brings the reader of typed saved data, about 2 KB minified (under 1 KB compressed with the page).
+- An exception skips only that script, and development shows it in the console.
+- [Content Security Policy](/docs/security) hashes cover them, and with nonces each tag gets the request's nonce.
+- A module runs once per page load. After a [client navigation](/docs/navigation) the `<html>` attributes stay; a module that must run again listens to `fyrqo:navigate-end`.
+- `set(name, value)` hands a value to the page's runtime: `bootValue(name)` from `fyrqo/store` reads it, so a store's `setup` can start from it and its island renders it the first time.
+
+For anything visible before islands start (a pressed state, an open panel, a layout), use an `<html>` attribute and CSS: JavaScript state can't be in a prerendered file.
+
+### Whose state a store starts from: `persist.source`
+
+A persisted store applies the server's snapshot, then its saved copy, so the device wins. That's right for a theme or a draft, and wrong for a cart or a profile kept in the database: the copy from the last visit would cover what the server just rendered. `persist.source` says who owns it:
+
+| `source` | The browser starts from | For |
+| --- | --- | --- |
+| `'storage'` (default) | The saved copy, else the server's snapshot | Theme, layout, dismissed banners, unsent drafts |
+| `'server'` | The server's snapshot when the page has one, which replaces the saved copy; without one (a prerendered page, offline) the saved copy | Cart, profile, anything in the database |
+| `(server, saved) => data` | What it returns, given both (`undefined` when one is missing); what it returns is saved | Newest-wins across devices, a guest cart merged into a signed-in one |
+
+In development, when the saved copy changes fields the server rendered, the console names the store and the fields: islands showing them change after they start.
+
+<!-- api:start fyrqo/before-paint: beforePaint, store, SavedStore, reflect, ReflectTarget, ready, set (generated by scripts/gen-api-docs.ts) -->
+
+### `beforePaint`
+
+A before-paint module's default export: `export default beforePaint(() => { … })`. The build runs it in `<head>`;
+an exception skips only this script (and is shown in development).
+
+```ts
+function beforePaint(fn: () => void): () => void
+```
+
+### `store`
+
+The saved data of `defineStore(id, …, { persist })`, or `null`: none, unreadable, expired or of another version.
+Pass the store's `persist` options that differ from the defaults.
+
+```ts
+function store(id: string, options?: SavedStore): Record<string, unknown> | null
+```
+
+### `SavedStore`
+
+Where a persisted store is saved, as its `persist` options say.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `storage?` | `'local' \| 'session'` | `persist.storage`: `'local'` (default) or `'session'`; asynchronous storage can't be read before the paint. |
+| `key?` | `string` | `persist.key`. Default `fyrqo:<id>`. |
+| `version?` | `number` | `persist.version`: a copy of another version is ignored. |
+| `maxAge?` | `number` | `persist.maxAge`: an older copy is ignored. |
+
+### `reflect`
+
+Puts `value` on `el` as `persist.reflect` does: `true` is an empty attribute; `null`, `undefined`, `false` and an
+omitted value remove it. A property gets the value as text.
+
+```ts
+function reflect(el: HTMLElement, to: ReflectTarget, value: unknown): void
+```
+
+### `ReflectTarget`
+
+Where `reflect` puts a value: an attribute (`'data-mode'`, or `{ attribute, omit }` with values that leave it off)
+or a CSS custom property (`{ property: '--sidebar-width' }`).
+
+```ts
+type ReflectTarget = string | {
+    attribute: string;
+    omit?: readonly unknown[];
+} | {
+    property: string;
+}
+```
+
+### `ready`
+
+Runs `fn` once the document is parsed, before islands start (deferred and module scripts run after this). Once
+per page load: after a client navigation, listen to `fyrqo:navigate-end` to run again.
+
+```ts
+function ready(fn: () => void): void
+```
+
+### `set`
+
+Hands a JSON value to the page's runtime: `bootValue(name)` from `fyrqo/store` reads it.
+
+```ts
+function set(name: string, value: unknown): void
+```
+
+<!-- api:end -->
 
 ## URL state: `searchParam`
 

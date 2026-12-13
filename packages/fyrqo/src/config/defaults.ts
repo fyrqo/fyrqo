@@ -224,6 +224,11 @@ export const SPECULATION_EAGERNESS = 'moderate' as const
 export const VIEW_TRANSITIONS = true
 /** `content` of the `<meta name="viewport">` of every page (`app.viewport`; `false` leaves the tag out). */
 export const VIEWPORT = 'width=device-width, initial-scale=1'
+/**
+ * The most bytes a before-paint script (`app.beforePaint`) may have once minified: these block rendering. Reading a
+ * store's saved copy (`store()`) alone is about 2 KB, the deserializer of typed data (under 1 KB compressed).
+ */
+export const BEFORE_PAINT_MAX_BYTES = 4096
 /** Pages and `json()` responses get a weak `ETag`, and a 304 when it matches (`app.etag`). */
 export const ETAG = true
 

@@ -1,7 +1,15 @@
 import { STORE_DEBOUNCE, STORE_GUARD_MESSAGE, STORE_VERSION } from '#config/defaults'
 import { isRecord, trust } from '#config/guards'
 import { pathMatches } from '#config/headers'
-import { END_KEY, SESSION_KEY, STATE_KEY, STORES_KEY, URL_KEY } from '#config/keys'
+import {
+  BOOT_KEY,
+  END_KEY,
+  REFLECT_KEY,
+  SESSION_KEY,
+  STATE_KEY,
+  STORES_KEY,
+  URL_KEY,
+} from '#config/keys'
 import { deserialize, SerialError, serialize, stringify } from '#config/serial'
 import { describeIssues, type StandardResult, type StandardSchemaV1 } from '#config/standard-schema'
 import {
@@ -21,7 +29,9 @@ import {
   untrack,
   useContext,
 } from '#core'
+import { type ReflectTarget, reflect } from './before-paint.ts'
 import { resolveStorage, type StorageDriver, type StorageKind } from './drivers.ts'
+import { type Envelope, openEnvelope } from './envelope.ts'
 import { deep } from './equals.ts'
 import { type ReconcileOptions, reconciler } from './reconcile.ts'
 import { type Field, fieldOf, isPlainObject } from './shape.ts'
@@ -56,6 +66,21 @@ export interface PersistOptions<T> {
    * clock was changed) counts as expired too, and so does one saved before write times were kept.
    */
   maxAge?: number
+  /**
+   * Fields mirrored onto `<html>` (RFC 0014): `{ mode: 'data-mode' }`, `{ mode: { attribute: 'data-mode', omit:
+   * ['system'] } }` (those values leave it off), or `{ width: { property: '--sidebar-width' } }`. The build writes a
+   * before-paint script that sets them from the saved copy, so the first frame is right; the store keeps them in
+   * step after. Only `local` and `session` storage, which can be read before the paint.
+   */
+  reflect?: { [K in keyof T & string]?: ReflectTarget }
+  /**
+   * Who owns the state, which decides what the browser starts from (RFC 0014):
+   *   - `'storage'` (default): the device. The saved copy, else the server's snapshot;
+   *   - `'server'`: the server. Its snapshot when the page has one, which replaces the saved copy; without one (a
+   *     prerendered page, offline) the saved copy;
+   *   - `(server, saved) => data`: what it returns, given both (`undefined` when one is missing).
+   */
+  source?: 'storage' | 'server' | ((server: Data | undefined, saved: Data | undefined) => Data)
 }
 
 export interface StoreOptions<T> {
@@ -197,6 +222,15 @@ export type Store<T extends object> = T & StoreMeta<keyof T & string>
 export type ReadonlyStore<T extends object> = T &
   Omit<StoreMeta<keyof T & string>, '$patch' | '$reset' | '$revert'>
 
+/**
+ * What a before-paint script handed over with `set(name, value)` (`fyrqo/before-paint`), or `undefined`: a store's
+ * setup can start from the browser's state, so its island renders it the first time.
+ */
+export function bootValue(name: string): unknown {
+  const values: unknown = Reflect.get(globalThis, BOOT_KEY)
+  return values instanceof Map ? values.get(name) : undefined
+}
+
 /** The same signal, typed read-only: what a store returns for a field only its functions change. Free at run time. */
 export const readonly = <T>(signal: ReadonlySignal<T>): ReadonlySignal<T> => signal
 
@@ -213,18 +247,26 @@ export function select<T extends object, R>(
 export function defineStore<T extends object>(
   id: string,
   setup: () => T,
-  options: StoreOptions<T> & { writable: false },
+  // The store's type is `setup`'s: options only follow it.
+  options: StoreOptions<NoInfer<T>> & { writable: false },
 ): StoreDefinition<T, false>
 export function defineStore<T extends object>(
   id: string,
   setup: () => T,
-  options?: StoreOptions<T>,
+  options?: StoreOptions<NoInfer<T>>,
 ): StoreDefinition<T>
 export function defineStore<T extends object>(
   id: string,
   setup: () => T,
-  options: StoreOptions<T> = {},
+  options: StoreOptions<NoInfer<T>> = {},
 ): StoreDefinition<T, boolean> {
+  const { persist } = options
+  // The build reads these (importing the server bundle) to write their before-paint script.
+  if (typeof persist === 'object' && persist.reflect) {
+    const g: unknown = Reflect.get(globalThis, REFLECT_KEY)
+    const reflected = g instanceof Map ? g : new Map<string, unknown>()
+    Reflect.set(globalThis, REFLECT_KEY, reflected.set(id, persist))
+  }
   return { id, setup, options }
 }
 
@@ -461,10 +503,8 @@ function create<T extends object>(
     // The read of the saved copy, when it is on its way (an async storage).
     let reading: Promise<void> | undefined
     let forget: (() => void) | undefined
-    if (browser) {
-      const fromServer = serverSnapshot(id)
-      if (fromServer) arrive(fromServer, 'the server snapshot')
-    }
+    const fromServer = browser ? serverSnapshot(id) : undefined
+    if (fromServer) arrive(fromServer, 'the server snapshot')
     const persist = def.options.persist === true ? {} : def.options.persist
     // On the server only an `app` store is saved, to the driver the app chose; other tabs are the browser's.
     if (persist && (browser || def.options.scope === 'app')) {
@@ -478,11 +518,21 @@ function create<T extends object>(
           (browser ? own : { ...own, sync: own.sync === true }) as PersistOptions<object>,
           fields,
           arrive,
+          fromServer,
         ))
       else if (import.meta.env.DEV)
         console.warn(
           `[fyrqo] store '${id}': saving on the server needs a \`persist.storage\` driver`,
         )
+      // The page's attributes follow the fields the build reflected before the paint.
+      const mirrored = browser ? own.reflect : undefined
+      if (mirrored)
+        effect(() => {
+          for (const [k, f] of fields) {
+            const to: ReflectTarget | undefined = Reflect.get(mirrored, k)
+            if (to) reflect(document.documentElement, to, f.value)
+          }
+        })
     }
     if (request) fromSession(id, request, fields, arrive)
     const hydrated = signal(!reading)
@@ -618,6 +668,17 @@ function create<T extends object>(
   }, null)
 }
 
+/** Development: the saved copy changes what the server rendered, so islands will change after they start. */
+function mismatch(id: string, server: Data, data: Data): void {
+  const fields = Object.keys(data).filter(
+    (k) => Object.hasOwn(server, k) && !deep(server[k], data[k]),
+  )
+  if (fields.length)
+    console.warn(
+      `[fyrqo] store '${id}': the saved copy changes ${fields.join(', ')} from what the server rendered, so islands that show them change after they start. If the server owns this state, set \`persist.source: 'server'\`; if the device does, reflect it (\`persist.reflect\`) or set it before the paint (\`app.beforePaint\`).`,
+    )
+}
+
 /** A request's session, as far as a `session` store needs it. */
 interface SessionLike {
   get(key: string): unknown
@@ -683,15 +744,6 @@ function encode(id: string, data: Data): unknown {
   }
 }
 
-interface Envelope {
-  v: number
-  /** `1`: `d` is in the serialized form (RFC 0016); absent in copies saved before it, as plain JSON. */
-  f?: 1
-  /** When it was written (ms since the epoch), for `maxAge`; absent in copies saved before it was kept. */
-  w?: number
-  d: unknown
-}
-
 /**
  * What a tab tells the others after a write: the store's `version`, the fields it changed, and when. A tab takes
  * only messages of its own version: a field of another shape can't be migrated alone, from a partial patch.
@@ -710,6 +762,8 @@ function setupPersistence(
   opts: PersistOptions<object>,
   fields: Fields,
   arrive: (data: Data, from: string) => void,
+  /** The server's snapshot, which `source` weighs against the saved copy. */
+  server: Data | undefined,
 ): { reading: Promise<void> | undefined; forget: () => void } {
   const driver = resolveStorage(opts.storage)
   const key = opts.key ?? `fyrqo:${id}`
@@ -758,25 +812,8 @@ function setupPersistence(
     arrive(d, from)
   }
 
-  const unwrap = (raw: unknown): Data | null => {
-    if (!raw || typeof raw !== 'object') return null
-    const env = raw as Envelope
-    if (typeof env.v !== 'number' || !env.d) return null
-    // Expired, or written "in the future" (the clock moved back), or saved before write times were kept.
-    if (opts.maxAge !== undefined) {
-      const age = Date.now() - (env.w ?? Number.NaN)
-      if (!(age >= 0 && age <= opts.maxAge)) return null
-    }
-    let d: unknown
-    try {
-      d = env.f === 1 ? deserialize(env.d) : env.d
-    } catch {
-      return null
-    }
-    if (!isRecord(d)) return null
-    if (env.v === version) return d
-    return opts.migrate ? opts.migrate(d, env.v) : null
-  }
+  const unwrap = (raw: unknown): Data | null =>
+    openEnvelope(raw, { version, maxAge: opts.maxAge, migrate: opts.migrate })
 
   const save = (): void => {
     wrote = clock = Math.max(Date.now() + tab, clock + 1)
@@ -824,8 +861,20 @@ function setupPersistence(
       return
     }
     try {
-      const data = unwrap(raw)
-      if (data) merge(data, 1, 'the saved copy')
+      const saved = unwrap(raw) ?? undefined
+      const { source } = opts
+      const data =
+        typeof source === 'function'
+          ? source(server, saved)
+          : source === 'server' && server
+            ? undefined
+            : saved
+      if (data) {
+        if (import.meta.env.DEV && server) mismatch(id, server, data)
+        merge(data, 1, 'the saved copy')
+      }
+      // The store holds something other than the saved copy (the server's, or what `source` chose): save it.
+      if (data !== saved) edited = true
     } catch (e) {
       // A failing `migrate` (or odd saved data) drops the saved copy instead of breaking the page.
       reportError(e)

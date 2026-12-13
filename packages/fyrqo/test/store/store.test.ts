@@ -801,6 +801,29 @@ describe('helpers', () => {
       return value
     }
 
+  test("initial (the loader's) wins over the cacheKey copy from an earlier visit, and replaces it", async () => {
+    const key = uid('cached-initial')
+    sessionStorage.setItem(
+      `resource:${key}`,
+      JSON.stringify({ v: 1, f: 1, w: Date.now(), d: [{ value: 1 }, 'last visit'] }),
+    )
+    let fetched = 0
+    const r = resource(
+      async () => {
+        fetched++
+        return 'fetched'
+      },
+      { cacheKey: key, initial: 'from the loader', staleTime: 60_000 },
+    )
+    expect(r.data.value).toBe('from the loader')
+    await tick()
+    // Fresh for `staleTime`: not fetched again at once.
+    expect(fetched).toBe(0)
+    expect(open(JSON.parse(sessionStorage.getItem(`resource:${key}`) ?? 'null'))?.d).toEqual({
+      value: 'from the loader',
+    })
+  })
+
   test('two resources under one cacheKey: an older answer arriving later does not roll the data back', async () => {
     const key = uid('orders-grid')
     const first = resource(answers(45, 'stale'), { cacheKey: key })

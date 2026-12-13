@@ -345,6 +345,7 @@ export function inlineScriptBodies(manifest: ClientManifest, options: AppOptions
   // Prerendered pages: preferences and the locale set before the first paint.
   if (options.preferences?.declared?.length) out.push(options.preferences.script)
   if (options.i18n?.script) out.push(options.i18n.script)
+  out.push(...(manifest.beforePaint ?? []))
   return out
 }
 
@@ -404,6 +405,10 @@ function documentStart(
   const checked = (href: string): Record<string, string> =>
     sri[href] ? { integrity: sri[href] } : {}
   if (extras) h += withNonce(extras.scripts, nonce)
+  // `app.beforePaint`, after Fyrqo's own (a module can read the attributes they set), before any stylesheet.
+  // The nonce on the tag only: the script's own text is the module's.
+  for (const script of app.manifest.beforePaint ?? [])
+    h += `<script${nonce ? ` nonce="${nonce}"` : ''}>${script}</script>`
   h += `<title>${escapeHtml(head.title ?? '')}</title>`
   if (head.description) h += tag('meta', { name: 'description', content: head.description })
   for (const m of head.meta ?? []) h += tag('meta', m)

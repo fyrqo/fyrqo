@@ -222,8 +222,16 @@ export interface FyrqoConfig {
     maxQueuedBytes?: number
     transports?: ('websocket' | 'sse')[]
   }
-  /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`. */
-  app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data' | 'headers'>
+  /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. */
+  app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data' | 'headers'> & {
+    /**
+     * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package
+     * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`.
+     */
+    beforePaint?: string[]
+    /** The most bytes a before-paint script may have once minified. Default 4096. */
+    beforePaintMaxBytes?: number
+  }
   /**
    * Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`.
    * An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`.
@@ -513,6 +521,8 @@ export interface ResolvedConfig {
   api: ResolvedApi
   rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
   app: Omit<AppOptions, 'dev'>
+  /** `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. */
+  beforePaint: { modules: string[]; maxBytes: number }
   headers: HeadersConfig
   security: SecurityConfig
   icon?: ResolvedIcon
@@ -776,9 +786,13 @@ export async function loadConfig(
         ...(await packageName(root)),
       })
     : undefined
-  const app = config.navigation
-    ? { ...config.app, navigation: config.navigation }
-    : { ...config.app }
+  // Before-paint modules are the build's input; the runtimes get the scripts it makes (the manifest).
+  const {
+    beforePaint = [],
+    beforePaintMaxBytes = d.BEFORE_PAINT_MAX_BYTES,
+    ...appOptions
+  } = config.app ?? {}
+  const app = config.navigation ? { ...appOptions, navigation: config.navigation } : appOptions
   const resolved: ResolvedConfig = {
     root,
     stage,
@@ -805,6 +819,7 @@ export async function loadConfig(
       ...(config.realtime ? { realtime: config.realtime } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),
     },
+    beforePaint: { modules: beforePaint, maxBytes: beforePaintMaxBytes },
     headers: config.headers ?? {},
     security: config.security ?? {},
     ...(icon ? { icon } : {}),

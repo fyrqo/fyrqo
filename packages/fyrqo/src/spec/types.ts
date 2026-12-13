@@ -99,6 +99,8 @@ export interface ClientManifest {
   integrity?: Record<string, string>
   /** `security.sri`: the import map with every script's integrity, so modules loaded by `import()` are checked too. */
   importMap?: string
+  /** `app.beforePaint`: each module's minified script, in order, written into every page's `<head>` after Fyrqo's own preference and locale scripts. */
+  beforePaint?: string[]
 }
 
 export interface ClientNavigation {

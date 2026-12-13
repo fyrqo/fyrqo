@@ -338,12 +338,14 @@ function sourced<S, T>(
     updatedAt: computed(() => current.value?.updatedAt.value ?? 0),
     refetch: () => Promise.resolve(),
   }
-  // `initial` (from the loader) is the first source's data; a later source starts with none.
+  // `initial` (from the loader) is the first source's data; a later source starts with none. It wins over the
+  // `cacheKey` copy, which may be older (RFC 0014), and replaces it.
   const store = (name: string, seed: T | undefined): Signal<T | undefined> =>
     cacheKey
       ? persisted<T | undefined>(`resource:${name}`, seed, {
           storage: options.storage ?? 'session',
           sync: false,
+          ...(seed === undefined ? {} : { source: () => ({ value: seed }) }),
         })
       : signal<T | undefined>(seed)
 

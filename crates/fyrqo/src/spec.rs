@@ -185,6 +185,9 @@ pub struct ClientManifest {
     /// `security.sri`: the import map with every script's integrity, so modules loaded by `import()` are checked too.
     #[serde(rename = "importMap", default, skip_serializing_if = "Option::is_none")]
     pub import_map: Option<String>,
+    /// `app.beforePaint`: each module's minified script, in order, written into every page's `<head>` after Fyrqo's own preference and locale scripts.
+    #[serde(rename = "beforePaint", default)]
+    pub before_paint: Vec<String>,
 }
 
 /// A channel's contract as JSON Schemas: an entry of `channels.json` (channel name → contract).

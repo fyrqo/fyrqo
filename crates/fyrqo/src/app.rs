@@ -743,6 +743,14 @@ fn document_start(
     if let Some(x) = extras {
         h.push_str(&with_nonce(&x.scripts, nonce));
     }
+    // `app.beforePaint`, after Fyrqo's own (a module can read the attributes they set), before any stylesheet.
+    // The nonce on the tag only: the script's own text is the module's.
+    for script in &m.before_paint {
+        match nonce {
+            Some(n) => h.push_str(&format!("<script nonce=\"{n}\">{script}</script>")),
+            None => h.push_str(&format!("<script>{script}</script>")),
+        }
+    }
     h.push_str(&format!("<title>{}</title>", escape(head.title.as_deref().unwrap_or(""))));
     if let Some(desc) = head.description.as_deref().filter(|s| !s.is_empty()) {
         h.push_str(&tag("meta", &[("name", "description"), ("content", desc)]));

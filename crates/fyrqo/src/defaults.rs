@@ -9,6 +9,7 @@ pub const API_DOCS_TRY_IT: bool = true;
 pub const APPLE_TOUCH_ICON_SIZE: u64 = 180;
 pub const APPLE_TOUCH_PADDING: u64 = 0;
 pub const ASSETS_PREFIX: &str = "/_fyrqo/";
+pub const BEFORE_PAINT_MAX_BYTES: u64 = 4_096;
 pub const BODY_LIMIT: u64 = 10_485_760;
 pub const BROTLI_QUALITY: u64 = 5;
 pub const BROTLI_QUALITY_STATIC: u64 = 11;

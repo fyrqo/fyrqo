@@ -15,8 +15,9 @@ import type { BuildMetafile, BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX, SOURCEMAP_DIR } from '#config/defaults'
+import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
-import { PREFERENCES_KEY } from '#config/keys'
+import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
 import { apiDts, openapiDocument, operationSchemas } from '#openapi'
 import { patternsError } from '#openapi/portable'
@@ -49,6 +50,7 @@ import {
   serverEnvMessage,
   writeEnvTypes,
 } from './env.ts'
+import { beforePaintScripts, type ReflectedStore, reflectModule } from './head-scripts.ts'
 import { resolveHeaderRules } from './headers.ts'
 import {
   appI18nOptions,
@@ -346,29 +348,51 @@ export function channelFiles(dir: string): { name: string; file: string }[] {
     .map((f) => ({ name: f.replace(/\.ts$/, ''), file: join(dir, f) }))
 }
 
+/** A preference as the build sees it. */
+interface DeclaredPreference {
+  name: string
+  values: string[]
+  default: string
+  attribute: string
+}
+
 /**
- * The preferences the app declares (`preference()` from `fyrqo/store`): read from the server
- * bundle's registry, only when the bundle has one.
+ * What the app declares at module level, read from the server bundle's registries (only when the bundle has one):
+ * its preferences (`preference()` from `fyrqo/store`) and the stores that reflect fields (`persist.reflect`).
  */
-async function declaredPreferences(
+async function declarations(
   outputs: readonly { path: string; text: () => Promise<string> }[],
   serverDir: string,
-): Promise<{ name: string; values: string[]; default: string; attribute: string }[]> {
-  let uses = false
-  for (const o of outputs) if ((await o.text()).includes('fyrqo.preferences')) uses = true
-  if (!uses) return []
-  const key = PREFERENCES_KEY
-  const g = globalThis as Record<symbol, Map<string, unknown> | undefined>
+): Promise<{ preferences: DeclaredPreference[]; reflected: ReflectedStore[] }> {
+  const keys = [PREFERENCES_KEY, REFLECT_KEY]
+  const used = new Set<symbol>()
+  for (const o of outputs) {
+    const text = await o.text()
+    for (const key of keys) if (key.description && text.includes(key.description)) used.add(key)
+  }
+  if (used.size === 0) return { preferences: [], reflected: [] }
   // A dev rebuild: only what this build declares.
-  g[key] = new Map()
-  await import(`${join(serverDir, 'app.js')}?prefs=${Date.now()}`)
-  const found = [...(g[key]?.values() ?? [])] as {
-    name: string
-    values: readonly string[]
-    default: string
-    attribute: string
-  }[]
-  return found.map((p) => ({ ...p, values: [...p.values] }))
+  for (const key of keys) Reflect.set(globalThis, key, new Map())
+  await import(`${join(serverDir, 'app.js')}?declared=${Date.now()}`)
+  const entries = (key: symbol): [unknown, unknown][] => {
+    const found: unknown = Reflect.get(globalThis, key)
+    return found instanceof Map ? [...found.entries()] : []
+  }
+  const text = (v: unknown): v is string => typeof v === 'string'
+  const preferences = entries(PREFERENCES_KEY).flatMap(([, p]) =>
+    isRecord(p) &&
+    text(p.name) &&
+    text(p.default) &&
+    text(p.attribute) &&
+    Array.isArray(p.values) &&
+    p.values.every(text)
+      ? [{ name: p.name, values: [...p.values], default: p.default, attribute: p.attribute }]
+      : [],
+  )
+  const reflected = entries(REFLECT_KEY).flatMap(([id, persist]) =>
+    text(id) && isRecord(persist) ? [{ id, persist }] : [],
+  )
+  return { preferences, reflected }
 }
 
 /**
@@ -691,6 +715,21 @@ export async function build(
   if (!loaderBuild.success) fail('Loader build', loaderBuild.logs)
   const loader = (await loaderBuild.outputs[0]?.text())?.trim() ?? ''
 
+  // 3b. Before-paint scripts: the stores' `persist.reflect`, then `app.beforePaint`. Browser code too, so the
+  // secret scan below reads them.
+  const { preferences, reflected } = await declarations(server.outputs, serverDir)
+  const reflection = reflectModule(reflected)
+  const painted = await beforePaintScripts({
+    ...config.beforePaint,
+    ...(reflection ? { generated: [{ name: 'persist.reflect', source: reflection }] } : {}),
+    root: config.root,
+    dir: join(config.workDir, 'cache', 'before-paint'),
+    define: builtInEnv(dev),
+    plugins: [frameworkResolver(config.root), fyrqoPlugin({ mode: 'dom', root: config.root, env })],
+  })
+  for (const { where, code } of painted) browserFiles.push({ file: where, text: code })
+  const beforePaint = painted.map((p) => p.code)
+
   // 4. CSS: src/app.css plus every CSS file imported by components, in import order.
   let css: ClientManifest['css']
   let fonts: string[] = []
@@ -747,6 +786,7 @@ export async function build(
     loader,
     ...(css ? { css } : {}),
     ...(fonts.length > 0 ? { fonts } : {}),
+    ...(beforePaint.length > 0 ? { beforePaint } : {}),
   }
   // Each island's catalog chunk per locale, preloaded with it.
   if (i18n && extraction && islands.size > 0) {
@@ -806,7 +846,6 @@ export async function build(
   if (config.pwa) generated += writePwa(config.pwa, manifestIcons, clientDir, dev, assetsPrefix)
   const head = mergeHead(config.app.head ?? '', generated)
   // 8. Translation and reader preferences: what both runtimes render them with.
-  const preferences = await declaredPreferences(server.outputs, serverDir)
   const baseOptions = {
     ...config.app,
     ...(head ? { head } : {}),

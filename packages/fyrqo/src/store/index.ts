@@ -38,6 +38,6 @@ export type {
   StoreOptions,
   UseStoreOptions,
 } from './store.ts'
-export { defineStore, provideStore, readonly, select, useStore } from './store.ts'
+export { bootValue, defineStore, provideStore, readonly, select, useStore } from './store.ts'
 export type { At, DeepPartial, KeyOptions, MergeOptions, Path, Writable } from './update.ts'
 export { merge, move, remove, setIn, upsert } from './update.ts'
