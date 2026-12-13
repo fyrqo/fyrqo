@@ -109,6 +109,7 @@ describe('hashes', () => {
       'gen-check',
       'test:scripts/preflight-cache',
       'test:scripts/registry',
+      'test:scripts/tracker',
     ])
   })
 
