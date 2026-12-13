@@ -36,6 +36,7 @@ export {
   runInScope,
   runWithOwner,
   Signal,
+  setScopeLookup,
   signal,
   untrack,
 } from './reactive.ts'

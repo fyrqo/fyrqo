@@ -26,7 +26,7 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `computed` | Creates a lazily evaluated, cached derived value. |
 | `createContext` | Creates a context with a default value used when no provider is found. |
 | `createRoot` | Creates a detached ownership scope. |
-| `currentScope` | The active render scope (server only), or `null` in the browser. |
+| `currentScope` | The active request or render scope (server only), or `null` in the browser. |
 | `effect` | Runs `fn` now and again whenever a signal it read changes. |
 | `ErrorBoundary` | Renders `fallback` instead of `children` when they throw. |
 | `For` | Renders `children` for each item of `each`. |
@@ -42,6 +42,7 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `provide` | Runs `fn` in a new scope where `ctx` resolves to `value`. |
 | `runInScope` | Runs `fn` with `s` as the active scope. |
 | `runWithOwner` | Runs `fn` with `owner` as the active owner. |
+| `setScopeLookup` | Server only. |
 | `settled` | Tracks a promise's outcome so it can be read synchronously. |
 | `Show` | Renders `children` when `when` is truthy, otherwise `fallback`. |
 | `Signal` | A writable reactive value. |
@@ -93,7 +94,7 @@ function createRoot<T>(fn: (dispose: () => void) => T, owner?: Owner | null): T
 
 #### `currentScope`
 
-The active render scope (server only), or `null` in the browser.
+The active request or render scope (server only), or `null` in the browser.
 
 ```ts
 function currentScope(): Scope | null
@@ -238,6 +239,14 @@ Runs `fn` with `owner` as the active owner.
 
 ```ts
 function runWithOwner<T>(owner: Owner | null, fn: () => T): T
+```
+
+#### `setScopeLookup`
+
+Server only: how `currentScope` finds the request's scope after an `await`.
+
+```ts
+function setScopeLookup(fn: () => Scope | undefined): void
 ```
 
 #### `settled`
@@ -1471,6 +1480,7 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | `$canUndo` | `ReadonlySignal<boolean>` |  |
 | `$canRedo` | `ReadonlySignal<boolean>` |  |
 | `$batch` | `<R>(fn: () => R): R` | Runs `fn` as one batch, and one undo step. |
+| `$queue` | `<R>(step: () => R \| Promise<R>): Promise<R>` | Runs async read-modify-write steps on this instance one at a time, in the order queued (for `app` and `session` stores that requests share). A step that throws rejects its own promise; the next still runs. |
 
 #### `StoreOptions`
 
@@ -1483,6 +1493,8 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | `history?` | `StoreHistory` | Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. |
 | `writable?` | `boolean` | `false`: only the store's own functions change it. `$patch`, `$reset` and `$revert` leave its type (pair it with `readonly(signal)` for its fields). Saving, other tabs and the server's data still apply. Default `true`. |
 | `routes?` | `string[]` | The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it elsewhere is an error. |
+| `scope?` | `'request' \| 'session' \| 'app' \| 'browser'` | Which instance `useStore` gets on the server (RFC 0016). In the browser every scope is the page's one instance. |
+| `handoff?` | `boolean \| (keyof T & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
 
 #### `UseStoreOptions`
 

@@ -58,7 +58,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0009 Each page loads only its own CSS](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0009-page-css.md) | Each page loads only the CSS it uses: the build splits the app's styles by page and inlines or links what that page needs | 0 of 1 |
 | [0014 Before-paint scripts](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0014-before-paint.md) | Your own small scripts that run before the first paint, stores reflected to `<html>` with no script to write, and whether the server's or the browser's data shows first | 0 of 2 |
 | [0015 Server-only code and public environment variables](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0015-server-only-code.md) | `*.server.ts`, `src/server/` and `fyrqo/server-only` can't reach the browser (the build fails); only `FYRQO_PUBLIC_` environment variables do | 3 of 3 |
-| [0016 Updates only for real changes, keyed lists, and complete async state](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0016-state-equality-and-async.md) | The same stores in the browser and on the server (request, session or app scope), updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo | 1 of 9 |
+| [0016 Updates only for real changes, keyed lists, and complete async state](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0016-state-equality-and-async.md) | The same stores in the browser and on the server (request, session or app scope), updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo | 1 of 11 |
 | [0017 Performance and memory contract](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0017-performance-contract.md) | Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes | 0 of 4 |
 | [0018 Enterprise readiness: security, compliance, operations and support](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0018-enterprise-readiness.md) | Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy | 0 of 22 |
 | [0019 Complete APIs, and end-to-end types in every topology](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0019-apis-and-end-to-end-types.md) | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client | 0 of 11 |
@@ -104,7 +104,9 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - typed serializer, TS and Rust, spec, parity
 - store $revert, $commit, $dirty, $changes, guard, history, $subscribe, select, keyed instances, $dispose, schema, maxAge
 - readonly, writable: false, routes, provideStore
-- store scopes request, session, app, handoff, $queue, sync on both runtimes
+- store scopes request, session, app and browser, handoff, $queue, server persist
+- app store sync across server instances through an adapter (pub/sub, Durable Objects, ctx.kv)
+- stores in the Rust runtime: store modules compiled to Rust, with the same scopes and handoff
 
 #### RFC 0017: Performance and memory contract
 

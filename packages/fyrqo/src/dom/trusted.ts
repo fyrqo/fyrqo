@@ -3,6 +3,7 @@
  * in an HTML sink. Fyrqo's own sinks (compiled templates, pages the router fetched from this origin) go through a
  * policy named `fyrqo`; an app's `innerHTML` prop does not, so it needs a sanitizer or a policy of its own.
  */
+import { TRUSTED_TYPES_KEY } from '#config/keys'
 
 /** The part of the `trustedTypes` global used here. */
 interface Policy {
@@ -10,7 +11,6 @@ interface Policy {
   createHTML(html: string): string
 }
 
-const KEY = Symbol.for('fyrqo.trustedTypes')
 const plain: Policy = { createHTML: (html) => html }
 
 /** Whether `o` has a method `k`: one guard for the global's factory and for the policy kept on the global. */
@@ -21,13 +21,13 @@ const has = <K extends string, F>(o: unknown, k: K): o is Record<K, F> =>
 export function trustedHTML(html: string): string {
   // One policy per page, kept on the global: chunks loaded apart (router, islands, i18n) share it, since a second
   // `createPolicy('fyrqo')` is refused unless the CSP allows duplicates.
-  let policy: unknown = Reflect.get(globalThis, KEY)
+  let policy: unknown = Reflect.get(globalThis, TRUSTED_TYPES_KEY)
   if (!policy) {
     const tt: unknown = Reflect.get(globalThis, 'trustedTypes')
     policy = has<'createPolicy', (name: string, rules: Policy) => unknown>(tt, 'createPolicy')
       ? tt.createPolicy('fyrqo', plain)
       : plain
-    Reflect.set(globalThis, KEY, policy)
+    Reflect.set(globalThis, TRUSTED_TYPES_KEY, policy)
   }
   return has<'createHTML', Policy['createHTML']>(policy, 'createHTML')
     ? policy.createHTML(html)

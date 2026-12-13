@@ -418,9 +418,17 @@ export function runInScope<T>(s: Scope, fn: () => T): T {
   }
 }
 
-/** The active render scope (server only), or `null` in the browser. */
+/** Where the server keeps the request's scope across `await` (its AsyncLocalStorage), when it has one. */
+let lookup: (() => Scope | undefined) | undefined
+
+/** Server only: how `currentScope` finds the request's scope after an `await`. */
+export function setScopeLookup(fn: () => Scope | undefined): void {
+  lookup = fn
+}
+
+/** The active request or render scope (server only), or `null` in the browser. */
 export function currentScope(): Scope | null {
-  return scope
+  return scope ?? lookup?.() ?? null
 }
 
 /**

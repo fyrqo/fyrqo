@@ -55,14 +55,40 @@ Both components are islands, because they call `useStore`. They load independent
 | Environment | Instance |
 | --- | --- |
 | Browser | One per page, shared by every island and module |
-| Server render | One per request. State **never leaks between users** |
-| Server, outside a render | A fresh instance per `useStore` call |
+| Server, in a request | One per request (the default `scope`): the same in hooks, guards, loaders, actions, endpoints and rendering. State **never leaks between users** |
+| Server, outside any request | A fresh instance per `useStore` call (a script, a test) |
 
 That's why `defineStore` takes a *setup function* instead of an object: it can run once per request on the server.
 
+### Scopes on the server
+
+`scope` decides which instance `useStore` gets on the server. In the browser every scope is the page's one instance.
+
+```ts
+defineStore('cart', setup)                                    // 'request' (default)
+defineStore('wizard', setup, { scope: 'session' })            // per visitor, kept in their session
+defineStore('flags', setup, { scope: 'app', handoff: false }) // one per server instance, shared by all requests
+defineStore('drawer', setup, { scope: 'browser' })            // none: the server renders the defaults
+```
+
+| Scope | One instance per | Sent to the browser | Typical use |
+| --- | --- | --- | --- |
+| `request` | Request | Yes, when a page with islands uses it in rendering | Data assembled for this response |
+| `session` | [Session](/docs/sessions): loaded from it on first use, saved to it when the response is ready, if it changed | Yes, as `request` | Multi-step flows, per-visitor state kept on the server |
+| `app` | Server instance (one process or isolate), shared by every request and user | Only the fields `handoff` names | Caches, feature flags, counters, configuration loaded at start |
+| `browser` | None on the server | No | State that only means something in the browser |
+
+- **`handoff`** says what goes to the browser, for any scope: `true`, `false`, or a list of fields, so server-only fields (a token, an internal id) never reach the HTML. An `app` store is shared by every user, so it sends nothing unless `handoff` lists fields; development warns when a page uses one without it.
+- **A `session` store** is kept in the session under `fyrqo:<id>`, wherever the [session store](/docs/sessions) keeps its data (with the default cookie store, it counts toward the cookie's size). An action that changes it and redirects has saved it. When the session ends or expires it starts from the defaults again. Changes made while a page streams after its first bytes aren't saved: make them in a loader or an action. Without `session` in the config it lives for the request, and development says so.
+- **An `app` store with `persist`** is saved on the server to the `storage` driver you give it (`persist: { storage: myDriver }`, any [`StorageDriver`](/docs/persistence#custom-drivers)); without one it lives in memory and a restart starts it from `setup`. It is one copy per process or isolate: on Workers, each isolate has its own, and three servers have three copies.
+- **Concurrent requests:** a signal write is synchronous, so one update can't interleave with another. For an `await` between reading and writing, `$queue(async () => …)` runs such steps on one instance one at a time, in order; a step that throws rejects its own promise and the next still runs.
+- **`routes`** is checked on the server too, against the request's path.
+
+The request's instance follows it across `await` through AsyncLocalStorage (Bun, Node, Deno, and Cloudflare with `nodejs_compat`). Where the runtime has none, a hook or loader sees it only until its first `await`.
+
 ## Server → browser handoff
 
-When a store is used during server rendering, its writable signals are serialized into the page:
+When a store is used while a page with islands renders on the server, its writable signals (those `handoff` allows) are serialized into the page:
 
 ```html
 <script type="application/json" id="fyrqo-state">[{"cart":1},{"items":2},[…]]</script>
@@ -91,6 +117,7 @@ The server's values, a saved copy and other tabs' changes are [reconciled](/docs
 | `$subscribe(fn, { fields? })` | Calls `fn(state, changes)` after each change, outside components; returns the unsubscribe |
 | `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)` | With [`history()`](#undo-and-redo-history) |
 | `$dispose()` | Ends this instance (see [instances](#an-instance-per-key)) |
+| `$queue(step)` | Runs async steps on this instance one at a time (see [scopes](#scopes-on-the-server)) |
 | `$ready` | Promise that resolves once persisted data is loaded |
 | `$hydrated` | Signal: `true` once persisted data has been applied |
 

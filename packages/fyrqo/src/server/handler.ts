@@ -36,10 +36,18 @@ import {
   withNonce,
 } from '#config/headers'
 import { isRequestId, noneMatch, varyWith } from '#config/http'
-import { I18N_KEY, PREFS_KEY, URL_KEY } from '#config/keys'
+import {
+  END_KEY,
+  I18N_KEY,
+  PREFS_KEY,
+  SESSION_KEY,
+  STATE_KEY,
+  STORES_KEY,
+  URL_KEY,
+} from '#config/keys'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
-import { type JSX, Suspense } from '#core'
+import { currentScope, type JSX, Suspense } from '#core'
 import { createData } from '#data'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
@@ -94,6 +102,7 @@ import {
   RenderTimeoutError,
   renderToStream,
   renderToStringAsync,
+  runInRequest,
   SSRNode,
   SWAP_SCRIPT,
 } from './runtime.ts'
@@ -985,8 +994,10 @@ export function createHandler(app: App): Handler {
     }
     const prerender = ctx.request.headers.get(PRERENDER_HEADER) === '1'
     let extras: PageExtras | undefined
-    // The render's scope: the request's URL (route-scoped stores check it), and translation and preferences.
-    const data = new Map<unknown, unknown>([[URL_KEY, ctx.url]])
+    // The render's scope: the request's (its URL, stores and session), the state this render hands to the browser,
+    // and translation and preferences.
+    const data = new Map<unknown, unknown>(currentScope()?.data ?? [[URL_KEY, ctx.url]])
+    data.set(STATE_KEY, new Map())
     renderCtx.scope = { data }
     if (i18n || prefs) {
       extras = { html: '', scripts: '', seo: '' }
@@ -1299,7 +1310,19 @@ export function createHandler(app: App): Handler {
         return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
       }
     }
-    const response = await answer()
+    // The request's scope: one instance of each store for its hooks, guards, loaders, actions, endpoints and renders.
+    const ends = new Set<() => void>()
+    const scope = {
+      data: new Map<unknown, unknown>([
+        [URL_KEY, url],
+        [STORES_KEY, new Map()],
+        [END_KEY, ends],
+        ...(loaded ? [[SESSION_KEY, loaded.session] as const] : []),
+      ]),
+    }
+    const response = await runInRequest(scope, answer)
+    // Before the session is written: `session`-scoped stores save into it.
+    for (const end of ends) end()
     const cookie = await loaded?.commit()
     return cookie ? withCookie(response, cookie) : response
   }

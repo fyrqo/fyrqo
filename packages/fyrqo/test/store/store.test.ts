@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { STATE_KEY, STORES_KEY } from '#config/keys'
 import '../dom/setup.ts'
 
 import { describe, expect, test } from 'bun:test'
@@ -60,8 +61,9 @@ describe('global stores', () => {
 
   test('server renders get an isolated instance per request scope', () => {
     const def = counter(uid('server'))
-    const r1 = { data: new Map() }
-    const r2 = { data: new Map() }
+    // Render scopes: each collects the state its stores hand to the browser.
+    const r1 = { data: new Map<unknown, unknown>([[STATE_KEY, new Map()]]) }
+    const r2 = { data: new Map<unknown, unknown>() }
     const a = runInScope(r1, () => useStore(def))
     const a2 = runInScope(r1, () => useStore(def))
     const b = runInScope(r2, () => useStore(def))
@@ -70,8 +72,10 @@ describe('global stores', () => {
     a.count.value = 3
     expect(b.count.value).toBe(0)
     expect(useStore(def)).not.toBe(a)
-    const state = r1.data.get(Symbol.for('fyrqo.state')) as Map<string, () => unknown>
+    const state = r1.data.get(STATE_KEY) as Map<string, () => unknown>
     expect(state.get(def.id)?.()).toEqual({ count: 3, label: 'x' })
+    // A request scope that isn't a render hands nothing over.
+    expect(r2.data.has(STATE_KEY)).toBe(false)
   })
 
   test('client stores start from the serialized server state', () => {
@@ -81,7 +85,7 @@ describe('global stores', () => {
     el.type = 'application/json'
     el.textContent = JSON.stringify({ [id]: { count: 7 } })
     document.body.append(el)
-    delete (globalThis as Record<symbol, { serverState?: unknown }>)[Symbol.for('fyrqo.stores')]
+    delete (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
     expect(useStore(counter(id)).count.value).toBe(7)
     el.remove()
   })
@@ -95,7 +99,7 @@ describe('global stores', () => {
       [id]: { when: new Date(0), seen: new Map([['a', 1]]), note: undefined },
     })
     document.body.append(el)
-    delete (globalThis as Record<symbol, { serverState?: unknown }>)[Symbol.for('fyrqo.stores')]
+    delete (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
     const store = useStore(
       defineStore(id, () => ({
         when: signal(new Date(5)),
@@ -121,7 +125,7 @@ describe('persistence: the serialized form', () => {
     store.due.value = new Date(86_400_000)
     store.tags.value = new Set(['a', 'b'])
     await tick(20)
-    delete (globalThis as Record<symbol, unknown>)[Symbol.for('fyrqo.stores')]
+    delete (globalThis as Record<symbol, unknown>)[STORES_KEY]
     const again = useStore(make())
     expect(again.due.value).toEqual(new Date(86_400_000))
     expect([...again.tags.value]).toEqual(['a', 'b'])
@@ -857,7 +861,7 @@ describe('reconcile (RFC 0016)', () => {
     el.type = 'application/json'
     el.textContent = JSON.stringify({ [id]: state })
     document.body.append(el)
-    delete (globalThis as Record<symbol, unknown>)[Symbol.for('fyrqo.stores')]
+    delete (globalThis as Record<symbol, unknown>)[STORES_KEY]
     return () => el.remove()
   }
 

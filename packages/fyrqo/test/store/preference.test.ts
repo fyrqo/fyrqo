@@ -1,6 +1,7 @@
 import '../dom/setup.ts'
 import { describe, expect, test } from 'bun:test'
 import { PREFERENCES_STORAGE_KEY } from '#config/defaults'
+import { PREFS_KEY } from '#config/keys'
 import { deserialize } from '#config/serial'
 import { runInScope, signal } from '#core'
 import { declaredPreferences, defineStore, preference, useStore } from '../../src/store/index.ts'
@@ -56,11 +57,9 @@ describe('preference', () => {
 
   test('on the server, each request reads its own values', () => {
     const size = preference('fontSize', { values: ['s', 'l'], default: 's' })
-    const data = new Map<unknown, unknown>([[Symbol.for('fyrqo.prefs'), { fontSize: 'l' }]])
+    const data = new Map<unknown, unknown>([[PREFS_KEY, { fontSize: 'l' }]])
     expect(runInScope({ data }, () => size.value)).toBe('l')
-    expect(runInScope({ data: new Map([[Symbol.for('fyrqo.prefs'), {}]]) }, () => size.value)).toBe(
-      's',
-    )
+    expect(runInScope({ data: new Map([[PREFS_KEY, {}]]) }, () => size.value)).toBe('s')
     // Not set while rendering.
     runInScope({ data }, () => {
       size.value = 'l'

@@ -5,7 +5,17 @@ import { cssProperty, escapeHtml } from '#config/text'
  * Helpers imported by ssr-mode compiled code. Rendering is synchronous string building, so
  * the per-render context can live in a module variable for the duration of one render call.
  */
-import { isSignal, isThenable, runInScope, type Scope, SSR_HOOKS, settled, untrack } from '#core'
+import {
+  isSignal,
+  isThenable,
+  runInScope,
+  type Scope,
+  SSR_HOOKS,
+  setScopeLookup,
+  settled,
+  untrack,
+} from '#core'
+import { asyncContext } from './async-context.ts'
 
 export { mergeProps } from '#core'
 
@@ -174,27 +184,23 @@ export function collectState(scope: Scope): Record<string, unknown> | null {
 let context: RenderContext | null = null
 let islandDepth = 0
 
-interface ContextStorage {
-  run<T>(store: RenderContext, fn: () => T): T
-  getStore(): RenderContext | undefined
-}
-
 /**
  * Carries the render context across `await` inside async components, so islands they render
- * still become interactive. Uses AsyncLocalStorage where the runtime has it (Bun, Node 22+,
- * Deno, Cloudflare with nodejs_compat); elsewhere islands after an `await` stay static HTML.
+ * still become interactive. Without AsyncLocalStorage, islands after an `await` stay static HTML.
  */
-const storage: ContextStorage | null = (() => {
-  try {
-    const p = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process
-    const hooks = p?.getBuiltinModule?.('node:async_hooks') as
-      | { AsyncLocalStorage: new () => ContextStorage }
-      | undefined
-    return hooks ? new hooks.AsyncLocalStorage() : null
-  } catch {
-    return null
-  }
-})()
+const storage = asyncContext<RenderContext>()
+/** The request a call belongs to, across its `await`s: hooks, loaders, actions and endpoints share its stores. */
+const requests = asyncContext<Scope>()
+// After an `await`, a render's own scope first, then its request's.
+if (requests) setScopeLookup(() => storage?.getStore()?.scope ?? requests.getStore())
+
+/**
+ * Runs a request's `fn` with `scope` as its scope, through every `await` where the runtime has AsyncLocalStorage;
+ * elsewhere until its first `await` only.
+ */
+export function runInRequest<T>(scope: Scope, fn: () => T): T {
+  return requests ? requests.run(scope, fn) : runInScope(scope, fn)
+}
 
 /** Async renders in progress, to explain islands that lost their context. */
 let rendering = 0
@@ -305,7 +311,8 @@ function pass(
   SSR_HOOKS.boundary = r ? boundary : undefined
   // Each pass of the document starts the automatic image priority afresh.
   SSR_HOOKS.image = at ? undefined : { auto: true }
-  ctx.scope ??= { data: new Map() }
+  // A render collects the state its stores hand to the browser.
+  ctx.scope ??= { data: new Map<unknown, unknown>([[STATE_KEY, new Map()]]) }
   try {
     const scope = ctx.scope
     const run = (): string => runInScope(scope, () => esc(untrack(fn)))

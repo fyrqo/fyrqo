@@ -3,11 +3,11 @@
  * a bundle and a test) still meet; `@__PURE__`, so a bundle keeps only the keys it uses.
  */
 
-/** The page's stores (on `globalThis`), and a request's (in its render scope). */
+/** The page's stores (on `globalThis`), and a request's (in its scope, shared by its renders). */
 export const STORES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.stores')
-/** Each store's snapshot function, in a render scope: the state handed to the browser. */
+/** Each store's snapshot function, in a render scope only: the state that render hands to the browser. */
 export const STATE_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.state')
-/** The request's URL, in its render scope (route-scoped stores check it). */
+/** The request's URL, in its scope (route-scoped stores check it). */
 export const URL_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.url')
 /** The locale, catalog and link options of a render, in its scope. */
 export const I18N_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.i18n')
@@ -19,3 +19,13 @@ export const PREFERENCES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.
 export const SWAP_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.swap')
 /** The client router's navigation state (on `globalThis`). */
 export const NAVIGATION_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.navigation')
+/** The Trusted Types policy Fyrqo's DOM runtime creates once (on `globalThis`). */
+export const TRUSTED_TYPES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.trustedTypes')
+/** The Cloudflare adapter's options (on `globalThis`), so a module bundled twice sees the same. */
+export const CLOUDFLARE_OPTIONS_KEY: unique symbol = /* @__PURE__ */ Symbol.for(
+  'fyrqo.cloudflare.options',
+)
+/** The request's session (`ctx.session`), in its scope: `session`-scoped stores load from it and save to it. */
+export const SESSION_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.session')
+/** What runs when the request's response is ready, before its session is written (a `Set` of functions). */
+export const END_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.end')

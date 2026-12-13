@@ -36,7 +36,9 @@ export const BUDGETS = {
   // `equals` comparison (RFC 0018, RFC 0016): +172 B, 3,832 → 4,004 B.
   // 3.92 KB until the style-key helper became one shared copy (config/text.ts `cssProperty`, also the server's):
   // the same minified bytes (11,131 B), placed elsewhere in the bundle, compress 12 B worse (4,004 → 4,016 B).
-  runtime: 3.93 * 1024,
+  // 3.93 KB until stores on the server (RFC 0016): `currentScope` finds a request's scope after an `await`
+  // (`setScopeLookup`, set by the server runtime): +35 B, 4,022 → 4,057 B.
+  runtime: 3.97 * 1024,
   loader: 1 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
@@ -57,7 +59,9 @@ export const BUDGETS = {
   // that import them: +1,070 B, 3,389 → 4,459 B. 4.36 KB until who may change a store (RFC 0016): `routes` (the
   // instance ends when client navigation leaves them, with its saved copy), `provideStore`'s instances found by
   // `useStore`, `readonly`; and one registry lookup for the page, the request and providers: +210 B, 4,459 → 4,669 B.
-  store: 4.56 * 1024,
+  // 4.56 KB until stores on the server (RFC 0016): `scope` (request, session, app, browser), `handoff`, `$queue`,
+  // and saving a `session` store into the request's session: +343 B, 4,669 → 5,012 B.
+  store: 4.9 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -80,7 +84,8 @@ export const BUDGETS = {
   // (26,807 B), but the minifier names things differently, which compresses 22 B worse: 9,185 → 9,207 B (budget 9 KB).
   // 9 KB until the store lifecycle (see `store`), with `history()` and `select`: +1,225 B, 9,207 → 10,432 B.
   // 10.19 KB until who may change a store (see `store`): +298 B, 10,432 → 10,730 B.
-  'store-full': 10.48 * 1024,
+  // 10.48 KB until stores on the server (see `store`): +292 B, 10,732 → 11,024 B.
+  'store-full': 10.77 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

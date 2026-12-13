@@ -1,9 +1,10 @@
 import './setup.ts'
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { TRUSTED_TYPES_KEY } from '#config/keys'
 import { template } from '../../src/dom/runtime.ts'
 import { trustedHTML } from '../../src/dom/trusted.ts'
 
-const KEY = Symbol.for('fyrqo.trustedTypes')
+const KEY = TRUSTED_TYPES_KEY
 // Other test files' templates made a policy already, kept on the global as in a page: start from none.
 const reset = (): void => {
   Reflect.deleteProperty(globalThis, KEY)

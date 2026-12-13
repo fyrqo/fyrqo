@@ -1,8 +1,8 @@
 import { STORE_DEBOUNCE, STORE_GUARD_MESSAGE, STORE_VERSION } from '#config/defaults'
 import { isRecord, trust } from '#config/guards'
 import { pathMatches } from '#config/headers'
-import { STATE_KEY, STORES_KEY, URL_KEY } from '#config/keys'
-import { deserialize, SerialError, serialize } from '#config/serial'
+import { END_KEY, SESSION_KEY, STATE_KEY, STORES_KEY, URL_KEY } from '#config/keys'
+import { deserialize, SerialError, serialize, stringify } from '#config/serial'
 import { describeIssues, type StandardResult, type StandardSchemaV1 } from '#config/standard-schema'
 import {
   batch,
@@ -14,6 +14,7 @@ import {
   onCleanup,
   provide,
   type ReadonlySignal,
+  type Scope,
   Signal,
   type SignalOptions,
   signal,
@@ -89,6 +90,21 @@ export interface StoreOptions<T> {
    * elsewhere is an error.
    */
   routes?: string[]
+  /**
+   * Which instance `useStore` gets on the server (RFC 0016). In the browser every scope is the page's one instance.
+   *   - `'request'` (default): one per request, the same in hooks, guards, loaders, actions, endpoints and rendering;
+   *   - `'session'`: one per session (`session` in the config), loaded from it on first use and saved to it when the
+   *     response is ready, if it changed;
+   *   - `'app'`: one per server instance (process or isolate), shared by every request and user; never sent to the
+   *     browser unless `handoff` says what may go. `persist` with a `storage` driver saves it on the server;
+   *   - `'browser'`: none: the server renders the defaults, and sends nothing.
+   */
+  scope?: 'request' | 'session' | 'app' | 'browser'
+  /**
+   * What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the
+   * fields that may (server-only fields such as tokens never reach the HTML).
+   */
+  handoff?: boolean | (keyof T & string)[]
 }
 
 /** A field that differs from the baseline, by path (`email`, `address.city`): what it was and what it is. */
@@ -168,6 +184,11 @@ export interface StoreMeta<K extends string = string> {
   readonly $canRedo: ReadonlySignal<boolean>
   /** Runs `fn` as one batch, and one undo step. */
   $batch<R>(fn: () => R): R
+  /**
+   * Runs async read-modify-write steps on this instance one at a time, in the order queued (for `app` and `session`
+   * stores that requests share). A step that throws rejects its own promise; the next still runs.
+   */
+  $queue<R>(step: () => R | Promise<R>): Promise<R>
 }
 
 export type Store<T extends object> = T & StoreMeta<keyof T & string>
@@ -214,14 +235,14 @@ interface Registry {
   devtools?: Map<string, object>
 }
 
-function browserRegistry(): Registry {
+function registry(): Registry {
   const g = globalThis as { [STORES_KEY]?: Registry }
   g[STORES_KEY] ??= { stores: new Map() }
   return g[STORES_KEY]
 }
 
 function serverSnapshot(id: string): Data | undefined {
-  const reg = browserRegistry()
+  const reg = registry()
   // Read again on a miss: a streamed page adds state for its later regions as they arrive.
   if (!reg.serverState?.[id] && typeof document !== 'undefined') {
     const state: Data = {}
@@ -280,32 +301,59 @@ function use<T extends object>(
   const provided = options.key === undefined ? useContext(PROVIDED)?.get(def.id) : undefined
   // Only `provideStore` puts an instance of `def` under its id.
   if (provided && trust<Store<T>>(provided)) return provided
-  const id = options.key === undefined ? def.id : `${def.id}:${options.key}`
+  const { key } = options
+  const id = key === undefined ? def.id : `${def.id}:${key}`
+  const { scope: where, handoff = where !== 'app' } = def.options
   const scope = currentScope()
-  if (scope) {
+  const server = typeof document === 'undefined'
+  // The server renders a browser-only store's defaults, and keeps nothing.
+  if (where === 'browser' && (scope || server)) return create(def, id, key, false, () => {})
+  let store: Store<T>
+  if (where === 'app') {
+    // One per page in the browser, one per server instance on the server.
+    const { stores } = registry()
+    store = instance(stores, id, () =>
+      create(def, id, key, !scope && !server, () => stores.delete(id)),
+    )
+  } else if (scope) {
     let map = scope.data.get(STORES_KEY) as Map<string, object> | undefined
     if (!map) {
       map = new Map()
       scope.data.set(STORES_KEY, map)
     }
     const stores = map
-    return instance(stores, id, () => {
-      const store = create(def, id, options.key, false, () => stores.delete(id))
-      let state = scope.data.get(STATE_KEY) as Map<string, () => unknown> | undefined
-      if (!state) {
-        state = new Map()
-        scope.data.set(STATE_KEY, state)
-      }
-      state.set(id, () => store.$snapshot())
-      return store
-    })
+    store = instance(stores, id, () =>
+      create(def, id, key, false, () => stores.delete(id), where === 'session' ? scope : undefined),
+    )
+  } else if (server) {
+    // Outside any request (a script, a test): a fresh instance, so nothing is shared by accident.
+    return create(def, id, key, false, () => {})
+  } else {
+    const { stores } = registry()
+    return instance(stores, id, () => create(def, id, key, true, () => stores.delete(id)))
   }
-  if (typeof document === 'undefined') return create(def, id, options.key, false, () => {})
-  const reg = browserRegistry()
-  return instance(reg.stores, id, () =>
-    create(def, id, options.key, true, () => reg.stores.delete(id)),
-  )
+  // In a render, what goes to the browser with the page.
+  const state: unknown = scope?.data.get(STATE_KEY)
+  if (state instanceof Map) {
+    if (handoff)
+      state.set(id, () => only(store.$snapshot(), handoff === true ? undefined : handoff))
+    else if (
+      import.meta.env.DEV &&
+      where === 'app' &&
+      def.options.handoff === undefined &&
+      !warned.has(id)
+    ) {
+      warned.add(id)
+      console.warn(
+        `[fyrqo] store '${id}' (scope: 'app') is shared by every user, so a page that uses it sends none of it to the browser: islands start from its defaults. Set \`handoff\` to the fields that may go, or \`false\` to keep this quiet.`,
+      )
+    }
+  }
+  return store
 }
+
+/** Development: the `app` stores already warned about. */
+const warned = new Set<string>()
 
 /** The instance under `id` in `stores`, made by `make` on first use. */
 function instance<T extends object>(
@@ -368,6 +416,8 @@ function create<T extends object>(
   key: string | undefined,
   browser: boolean,
   unregister: () => void,
+  /** For a `session` store: the request's scope, with its session. */
+  request?: Scope,
 ): Store<T> {
   return createRoot((dispose) => {
     const { schema, guard, history } = def.options
@@ -414,15 +464,27 @@ function create<T extends object>(
     if (browser) {
       const fromServer = serverSnapshot(id)
       if (fromServer) arrive(fromServer, 'the server snapshot')
-      const persist = def.options.persist === true ? {} : def.options.persist
-      if (persist) {
-        const own =
-          persist.key === undefined || key === undefined
-            ? persist
-            : { ...persist, key: `${persist.key}:${key}` }
-        ;({ reading, forget } = setupPersistence(id, own as PersistOptions<object>, fields, arrive))
-      }
     }
+    const persist = def.options.persist === true ? {} : def.options.persist
+    // On the server only an `app` store is saved, to the driver the app chose; other tabs are the browser's.
+    if (persist && (browser || def.options.scope === 'app')) {
+      const own =
+        persist.key === undefined || key === undefined
+          ? persist
+          : { ...persist, key: `${persist.key}:${key}` }
+      if (browser || typeof own.storage === 'object')
+        ({ reading, forget } = setupPersistence(
+          id,
+          (browser ? own : { ...own, sync: own.sync === true }) as PersistOptions<object>,
+          fields,
+          arrive,
+        ))
+      else if (import.meta.env.DEV)
+        console.warn(
+          `[fyrqo] store '${id}': saving on the server needs a \`persist.storage\` driver`,
+        )
+    }
+    if (request) fromSession(id, request, fields, arrive)
     const hydrated = signal(!reading)
     // The baseline: the data the store started with (the server's, then the saved copy's), then each `$commit`.
     const baseline = signal(values(fields))
@@ -467,6 +529,7 @@ function create<T extends object>(
 
     const steps = history?.attach({ fields, patch })
     const subscriptions = new Set<() => void>()
+    let queue: Promise<unknown> = Promise.resolve()
 
     const meta: StoreMeta = {
       $id: id,
@@ -519,6 +582,11 @@ function create<T extends object>(
       $canUndo: steps?.canUndo ?? signal(false),
       $canRedo: steps?.canRedo ?? signal(false),
       $batch: (fn) => (steps ? steps.batch(fn) : batch(fn)),
+      $queue: (step) => {
+        const run = queue.then(step)
+        queue = run.then(undefined, () => {})
+        return run
+      },
     }
     const store = Object.assign(state, meta) as Store<T>
     const routes = def.options.routes
@@ -550,9 +618,55 @@ function create<T extends object>(
   }, null)
 }
 
+/** A request's session, as far as a `session` store needs it. */
+interface SessionLike {
+  get(key: string): unknown
+  set(key: string, value: unknown): void
+}
+
+const isSession = (v: unknown): v is SessionLike =>
+  typeof Reflect.get(Object(v), 'get') === 'function' &&
+  typeof Reflect.get(Object(v), 'set') === 'function'
+
+/**
+ * A `session` store starts from its copy in the request's session (none once it expired: the defaults), and saves
+ * itself there when the response is ready, if it changed.
+ */
+function fromSession(
+  id: string,
+  request: Scope,
+  fields: Fields,
+  arrive: (data: Data, from: string) => void,
+): void {
+  const session: unknown = request.data.get(SESSION_KEY)
+  const ends: unknown = request.data.get(END_KEY)
+  if (!isSession(session) || !(ends instanceof Set)) {
+    if (import.meta.env.DEV)
+      console.warn(
+        `[fyrqo] store '${id}' has scope: 'session', but this request has no session (set \`session\` in the config): it lives for the request only`,
+      )
+    return
+  }
+  const name = `fyrqo:${id}`
+  const saved = session.get(name)
+  try {
+    const data: unknown = saved === undefined ? undefined : deserialize(saved)
+    if (isRecord(data)) arrive(data, 'the session copy')
+  } catch (e) {
+    // A copy from an older release, or one changed by hand: the defaults, and the next save replaces it.
+    if (import.meta.env.DEV)
+      console.warn(`[fyrqo] store '${id}': its session copy is unreadable`, e)
+  }
+  const start = stringify(values(fields))
+  ends.add(() => {
+    const now = serialize(values(fields))
+    if (JSON.stringify(now) !== start) session.set(name, now)
+  })
+}
+
 /** In development, every store of the page, for a devtools panel: `globalThis.__FYRQO_STORES__`. */
 function devtools(create?: boolean): Map<string, object> | undefined {
-  const reg = browserRegistry()
+  const reg = registry()
   if (create && !reg.devtools) {
     reg.devtools = new Map()
     Object.assign(globalThis, { __FYRQO_STORES__: reg.devtools })

@@ -165,7 +165,19 @@
     {
       "rfc": "0016",
       "id": "server-scopes",
-      "feature": "store scopes request, session, app, handoff, $queue, sync on both runtimes",
+      "feature": "store scopes request, session, app and browser, handoff, $queue, server persist",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "store-sync-adapter",
+      "feature": "app store sync across server instances through an adapter (pub/sub, Durable Objects, ctx.kv)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "stores-rust",
+      "feature": "stores in the Rust runtime: store modules compiled to Rust, with the same scopes and handoff",
       "status": "todo"
     },
     {

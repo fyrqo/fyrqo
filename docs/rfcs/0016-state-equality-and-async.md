@@ -513,3 +513,15 @@ Docs land with each step (see Docs). The generated API reference comes first, be
 - **`provideStore(def, fn, { key? })`** follows `provide(ctx, value, fn)`. Without a key the instance lives with
   its provider only (not handed off or saved: two providers of one store would otherwise share its saved copy and
   server state); with one, it is that keyed instance. Context does not cross islands, which hydrate on their own.
+- **A request scope for every request.** The handler runs each request in one (AsyncLocalStorage across `await`),
+  holding its URL, stores and session; a render's scope starts from it with a state map of its own, so a store goes
+  to the browser only when a render with islands used it, never because a hook did.
+- **`$queue(step)`'s step takes no argument**: it closes over the instance it was called on, as `$batch` does.
+- **A `session` store is kept in the session** (`fyrqo:<id>`), wherever `session.store` keeps its data, and saved
+  when the response is ready (before the session cookie is written), only if it changed. So it takes no `persist`:
+  the session store is its storage. Changes made while a page streams after its first bytes aren't saved.
+- **An `app` store saves on the server only to an explicit `persist.storage` driver**, and syncs between threads
+  only with `sync: true`; across servers, `sync` with an adapter waits for the pub/sub adapters (RFC 0025).
+- **`scope: 'browser'`** gives the server a fresh instance per use, never registered or handed off.
+- **Stores in the Rust runtime** are their own item in the tracker: the Rust runtime renders no stores yet, so
+  there is no parity to keep until the TS → Rust compiler handles store modules.
