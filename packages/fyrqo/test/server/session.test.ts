@@ -11,6 +11,7 @@ import {
   loadSession,
   noSession,
   openSession,
+  requestSession,
   sealSession,
   sessionConfig,
   sessionSecrets,
@@ -191,6 +192,30 @@ describe('sessions', () => {
     expect(() => noSession.get('a')).toThrow('app.session')
     expect(() => noSession.id).toThrow('app.session')
     expect(() => noSession.isNew).toThrow('app.session')
+  })
+
+  test('without keys, a request gets an unusable session without an error made for it (RFC 0017)', async () => {
+    const config = sessionConfig({ secretEnv: 'FYRQO_TEST_NO_SUCH_KEY' }, false)
+    // Every request of such an app asks: an error made each time (its stack captured) cost a fifth more memory.
+    const real = globalThis.Error
+    let made = 0
+    // A plain function, so a call with `new` or without one is counted alike.
+    function counting(message?: string): Error {
+      made++
+      return new real(message)
+    }
+    counting.prototype = real.prototype
+    globalThis.Error = counting as ErrorConstructor
+    let sessions: Awaited<ReturnType<typeof requestSession>>[]
+    try {
+      sessions = await Promise.all(
+        Array.from({ length: 3 }, () => requestSession({}, config, {}, false)),
+      )
+    } finally {
+      globalThis.Error = real
+    }
+    expect(made).toBe(0)
+    for (const { session } of sessions) expect(() => session.get('a')).toThrow('need keys')
   })
 })
 

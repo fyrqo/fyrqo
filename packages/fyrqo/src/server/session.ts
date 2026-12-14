@@ -143,23 +143,49 @@ let devSecret: string | undefined
  * development without one, a key for this process (sessions end on restart), with a warning.
  */
 export function sessionSecrets(config: SessionConfig, platform: unknown, dev: boolean): string[] {
+  const keys = sessionKeys(config, platform, dev)
+  if (typeof keys === 'string') throw new Error(keys)
+  return [...keys]
+}
+
+/** The keys last read, and what they gave: one value in a process, so it is parsed once, not per request. */
+let lastKeys:
+  | { raw: string; env: string; dev: boolean; keys: readonly string[] | string }
+  | undefined
+
+/**
+ * `sessionSecrets`, or why there are none as a message: every request of an app without keys asks again, and a
+ * thrown error a request (its stack captured each time) cost that app a fifth more memory under load.
+ */
+function sessionKeys(
+  config: SessionConfig,
+  platform: unknown,
+  dev: boolean,
+): readonly string[] | string {
   const bound = platformEnv(platform)?.[config.secretEnv]
   const raw = typeof bound === 'string' ? bound : (readEnv(config.secretEnv) ?? '')
+  const last = lastKeys
+  if (last && last.raw === raw && last.env === config.secretEnv && last.dev === dev)
+    return last.keys
+  const keys = parseKeys(raw, config.secretEnv, dev)
+  lastKeys = { raw, env: config.secretEnv, dev, keys }
+  return keys
+}
+
+function parseKeys(raw: string, env: string, dev: boolean): readonly string[] | string {
   const secrets = raw
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
   if (secrets.some((s) => s.length < 32))
-    throw new Error(`[fyrqo] ${config.secretEnv}: each session key needs at least 32 characters`)
+    return `[fyrqo] ${env}: each session key needs at least 32 characters`
   if (secrets.length > 0) return secrets
   if (!dev)
-    throw new Error(
-      `[fyrqo] sessions need keys: set ${config.secretEnv} (32+ random characters; comma-separated to rotate)`,
-    )
+    return `[fyrqo] sessions need keys: set ${env} (32+ random characters; comma-separated to rotate)`
   if (!devSecret) {
     devSecret = newId() + newId()
     console.warn(
-      `[fyrqo] ${config.secretEnv} is not set: sessions use a key for this dev server, and end when it restarts`,
+      `[fyrqo] ${env} is not set: sessions use a key for this dev server, and end when it restarts`,
     )
   }
   return [devSecret]
@@ -204,13 +230,9 @@ export async function requestSession(
   onEvent?: (event: string) => void,
   kv?: KvStore,
 ): Promise<LoadedSession> {
-  let secrets: string[]
-  try {
-    secrets = sessionSecrets(config, platform, dev)
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
-    return { session: unavailableSession(message), commit: async () => null }
-  }
+  const secrets = sessionKeys(config, platform, dev)
+  if (typeof secrets === 'string')
+    return { session: unavailableSession(secrets), commit: async () => null }
   return loadSession(cookies, config, secrets, onEvent, kv)
 }
 
