@@ -187,9 +187,9 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 - custom data drivers, named stores, conformance suite, typed ctx.db, transaction/batch/dialect
 - Rust driver traits and config for custom drivers (interfaces only)
-- ✅ ctx.jobs on every host: memory and Database drivers, retries, dead letters ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
-- ✅ schedules with a cross-instance lock, host cron config ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
-- ✅ Cloudflare Queues job driver (the host's queue) and fyrqo jobs ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
+- ✅ ctx.jobs on every host: memory and Database drivers, retries, dead letters ([5a9ac46](https://github.com/fyrqo/fyrqo/commit/5a9ac46), 2026-12-14)
+- ✅ schedules with a cross-instance lock, host cron config ([5a9ac46](https://github.com/fyrqo/fyrqo/commit/5a9ac46), 2026-12-14)
+- ✅ Cloudflare Queues job driver (the host's queue) and fyrqo jobs ([5a9ac46](https://github.com/fyrqo/fyrqo/commit/5a9ac46), 2026-12-14)
 
 #### RFC 0024: Testing kit (`fyrqo/test`)
 
