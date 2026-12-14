@@ -9,6 +9,9 @@ import { serveNode } from '../../src/serve/hosts/node.ts'
 import { serve } from '../../src/serve/index.ts'
 import { type App, createHandler } from '../../src/server/index.ts'
 
+/** Settled when the app's endless stream is cancelled: the host let go of a body the client stopped reading. */
+let cancelled = Promise.withResolvers<void>()
+
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-hosts-'))
 writeFileSync(join(dir, 'file.txt'), '0123456789')
 
@@ -26,6 +29,22 @@ const app = async (request: Request): Promise<Response> => {
         },
       }),
       { headers: { 'content-type': 'text/plain', 'x-accel-buffering': 'no' } },
+    )
+  }
+  if (url.pathname === '/endless') {
+    let i = 0
+    return new Response(
+      new ReadableStream({
+        async pull(c) {
+          await Bun.sleep(20)
+          c.enqueue(new TextEncoder().encode(`chunk${i++}\n`))
+        },
+        cancel() {
+          cancelled.resolve()
+        },
+      }),
+      // As a streamed page is: sent as it is made, not gathered to be compressed whole.
+      { headers: { 'content-type': 'text/html', 'x-accel-buffering': 'no' } },
     )
   }
   if (url.pathname === '/slow') {
@@ -110,6 +129,23 @@ for (const [name, start] of [
         )
         for (const host of ['x/admin?', '[::1]/admin?', 'a@b'])
           expect((await get('/public', host)).status).toBe(400)
+      } finally {
+        await s.stop()
+      }
+    })
+    test('a client that leaves mid-stream cancels the body: nothing is held for it', async () => {
+      const s = await start()
+      cancelled = Promise.withResolvers<void>()
+      try {
+        const abort = new AbortController()
+        const res = await fetch(`http://127.0.0.1:${s.port}/endless`, { signal: abort.signal })
+        await (res.body as ReadableStream<Uint8Array>).getReader().read()
+        abort.abort()
+        const gone = await Promise.race([
+          cancelled.promise.then(() => true),
+          Bun.sleep(1000).then(() => false),
+        ])
+        expect(gone).toBe(true)
       } finally {
         await s.stop()
       }

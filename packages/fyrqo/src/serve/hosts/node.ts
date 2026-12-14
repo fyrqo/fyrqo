@@ -82,20 +82,28 @@ export async function writeResponse(
   // Each chunk goes out as soon as it exists (streamed pages, SSE).
   res.flushHeaders()
   const reader = response.body.getReader()
+  // A client that leaves while the loop waits for the next chunk cancels the body there and then, so the render
+  // and its compressor (native memory, outside the heap) end now, not when a chunk that has nowhere to go arrives.
+  const gone = (): void => void reader.cancel().catch(() => {})
+  res.once('close', gone)
   try {
     for (;;) {
-      if (res.destroyed) {
-        await reader.cancel()
-        return
-      }
+      if (res.destroyed) break
       const { done, value } = await reader.read()
-      if (done) break
+      if (done || res.destroyed) break
       if (!res.write(value))
-        await new Promise<void>((resolve) => res.once('drain', resolve).once('close', resolve))
+        await new Promise<void>((resolve) => {
+          // `close` may have fired already: waiting for it then would hold the body forever.
+          if (res.destroyed) return resolve()
+          res.once('drain', resolve).once('close', resolve)
+        })
     }
-    res.end()
+    if (res.destroyed) await reader.cancel()
+    else res.end()
   } catch (e) {
     res.destroy(e as Error)
+  } finally {
+    res.off('close', gone)
   }
 }
 
