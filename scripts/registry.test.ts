@@ -10,6 +10,15 @@ import { closure, format, generate, listFiles, pathTo, REGISTRY_FILE } from './r
 import { report, usage } from './registry-usage.ts'
 
 const ROOT = join(import.meta.dir, '..')
+
+/**
+ * `git init` in `dir`, and only there. Git hooks export `GIT_DIR` (the pre-push hook runs these tests), and `git init`
+ * under it re-initialises that repository instead, marking it bare: every checkout of it then refuses to work.
+ */
+function gitInit(dir: string): void {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: dir, env })
+}
 const reg = generate()
 
 describe('registry', () => {
@@ -130,7 +139,7 @@ describe('registry', () => {
       writeFileSync(join(dir, 'src/page.html'), '<pm-tabs></pm-tabs>')
       writeFileSync(join(dir, 'src/app.css'), "@import '@prismora/elements/css/foundation.css';")
       writeFileSync(join(dir, 'package.json'), '{}')
-      Bun.spawnSync(['git', 'init', '-q'], { cwd: dir })
+      gitInit(dir)
       const repo = relative(join(ROOT, '..'), dir)
       const u = usage(ROOT, {
         app: { repo: [repo], why: 'a test' },
@@ -152,4 +161,35 @@ describe('registry', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+})
+
+test("a test's `git init` leaves the repository a git hook names alone", () => {
+  // As under the pre-push hook of a linked worktree: `GIT_DIR` is the worktree's git directory.
+  const repo = mkdtempSync(join(tmpdir(), 'repo-'))
+  const dir = mkdtempSync(join(tmpdir(), 'consumer-'))
+  const clean = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+  )
+  const git = (...args: string[]) =>
+    Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: repo,
+      env: clean,
+    })
+  try {
+    git('init', '-q')
+    git('commit', '-q', '--allow-empty', '-m', 'x')
+    git('worktree', 'add', '-q', join(repo, 'wt'))
+    const before = process.env.GIT_DIR
+    process.env.GIT_DIR = join(repo, '.git', 'worktrees', 'wt')
+    try {
+      gitInit(dir)
+    } finally {
+      if (before === undefined) delete process.env.GIT_DIR
+      else process.env.GIT_DIR = before
+    }
+    expect(git('config', '--get', 'core.bare').stdout.toString().trim()).toBe('false')
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
