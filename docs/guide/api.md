@@ -3123,6 +3123,8 @@ abstract class Schema<T> implements StandardSchemaV1<T> {
     /** Component name (`components.schemas.<name>` in OpenAPI). */
     componentName?: string;
     isOptional: boolean;
+    /** Whether `default()` gave it a value for when it is missing. */
+    get hasDefault(): boolean;
     protected abstract body(emit: Emit): JsonSchema;
     /** JSON Schema; named schemas become `$ref`s when `emit` hoists them. */
     toJsonSchema(emit?: Emit): JsonSchema;
@@ -3446,7 +3448,7 @@ What an endpoint built with `route()` carries for the document generator.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `openapi` | `RouteSpec<SchemaSource \| undefined, SchemaSource \| undefined, SchemaSource \| undefined>` |  |
+| `openapi` | `Omit<RouteSpec<SchemaSource \| undefined, SchemaSource \| undefined, SchemaSource \| undefined>, 'before'>` | The spec, as the OpenAPI document and the schema files read it. The `before` hooks are left out: each takes its route's own typed input, and only the route's handler runs them. |
 
 #### `RouteInput`
 
@@ -3588,7 +3590,7 @@ Opens a WebRTC connection to another connection of the channel. Offers, answers 
 the channel's `signal` events.
 
 ```ts
-function peer(conn: Connection<any>, options: PeerOptions): RTCPeerConnection
+function peer(conn: Signalling, options: PeerOptions): RTCPeerConnection
 ```
 
 #### `setIpcTransport`
@@ -3610,7 +3612,7 @@ function setIpcTransport(transport: IpcTransport | null): void
 | `Connection` |  |
 | `ConnectOptions` |  |
 | `IpcTransport` | An in-process transport (Tauri IPC in an app that embeds the Rust runtime). |
-| `PeerOptions` |  |
+| `PeerOptions` | Where `peer` connects to, and how. |
 | `Problem` | An RFC 9457 problem body (`application/problem+json`). |
 | `State` |  |
 | `Transport` |  |
@@ -3694,6 +3696,8 @@ session, delivers server frames to `onFrame`, calls `onClose` when the session e
 | `open` | `(name: string, url: string, onFrame: (text: string) => void, onClose: () => void): Promise<{ send(text: string): void; close(): void; }>` |  |
 
 #### `PeerOptions`
+
+Where `peer` connects to, and how.
 
 | Member | Type | What it is |
 | --- | --- | --- |

@@ -4,6 +4,8 @@
  * The channel relays them with one handler:
  *   export function signal(conn, msg) { conn.to(`conn:${msg.to}`).emit('signal', { from: conn.id, data: msg.data }) }
  */
+
+/** Where `peer` connects to, and how. */
 export interface PeerOptions {
   /** The other connection's id (`connection.id` on its side). */
   to: string
