@@ -687,7 +687,7 @@
       "id": "rust-test-client",
       "feature": "testClient on the Rust runtime",
       "status": "done",
-      "commit": "385f7c6",
+      "commit": "3b9f745",
       "date": "2026-12-14"
     },
     {

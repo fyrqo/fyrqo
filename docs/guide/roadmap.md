@@ -199,7 +199,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ fyrqo/test testStore ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
 - ✅ fyrqo/test clock and mockFetch ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
 - fyrqo/test job helpers (ctx.jobs.sent(), runJobs()), with RFC 0023 jobs
-- ✅ testClient on the Rust runtime ([385f7c6](https://github.com/fyrqo/fyrqo/commit/385f7c6), 2026-12-14)
+- ✅ testClient on the Rust runtime ([3b9f745](https://github.com/fyrqo/fyrqo/commit/3b9f745), 2026-12-14)
 
 #### RFC 0025: Outbound HTTP in portable code
 
