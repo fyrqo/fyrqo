@@ -2292,6 +2292,7 @@ What `types` and `devPlatform` receive.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
+| `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
 | `docs?` | `Omit<ApiDocsOptions, 'tryIt'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
 
 #### `BackendOptions`
@@ -2412,6 +2413,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `openapiPath` | `string \| null` | Serve the document at this path. |
 | `output` | `string \| null` |  |
 | `docs` | `(ApiDocsOptions & { path: string; staticOut: string \| null; }) \| null` |  |
+| `toJsonSchema` | `JsonSchemaConverter \| null` | `api.toJsonSchema`. |
 
 #### `ResolvedConfig`
 
@@ -2675,13 +2677,17 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `Problem` | The RFC 9457 body, for `responses. |
 | `problem` | An RFC 9457 problem response. |
 | `readInput` | Validates params, query and body against a route's JSON Schemas (also used for docs tests). |
+| `resolveSchema` | A source's JSON Schema and validator, worked out once per source. |
 | `route` | An endpoint with typed, validated input. |
-| `routeSchemas` | The JSON Schemas a route validates with (written to `api.json` for the Rust runtime). |
+| `routeSchemas` | The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without. |
 | `s` | The schema builders. |
 | `Schema` | A value's shape. |
 | `SchemaError` | What `parse` throws. |
+| `schemaGaps` | The inputs whose schema has no JSON Schema form (`"POST /x body"`). |
 | `schemaToTs` | A JSON Schema as a TS type; `$ref`s point at `ApiSchemas`. |
-| `searchSchema` | The JSON Schema of a route module's `search` export (an `s.object(…)`, or JSON Schema). |
+| `searchSchema` | The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. |
+| `type` | A type for `route()`, `search` and the rest, with no validation. |
+| `useJsonSchemaConverter` | Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. |
 | `validate` | Validates `value`; returns it with defaults filled in, plus any issues. |
 
 #### `apiDts`
@@ -2800,11 +2806,11 @@ values: with `strict`, a 400 problem response (like `route()`); otherwise the ba
 dropped and their defaults applied. The Rust runtime does the same (`fyrqo::schema`).
 
 ```ts
-function parseSearch(search: unknown, params: URLSearchParams, strict?: boolean): {
+function parseSearch(search: unknown, params: URLSearchParams, strict?: boolean): Promise<{
     value: Record<string, unknown>;
 } | {
     response: Response;
-}
+}>
 ```
 
 #### `Problem`
@@ -2812,14 +2818,14 @@ function parseSearch(search: unknown, params: URLSearchParams, strict?: boolean)
 The RFC 9457 body, for `responses: { 400: Problem }`.
 
 ```ts
-const Problem: ObjectSchema<{
+const Problem: import("./schema.ts").ObjectSchema<{
     type: import("./schema.ts").StringSchema<string>;
     title: import("./schema.ts").StringSchema<string>;
     status: import("./schema.ts").NumberSchema;
-    detail: Schema<string | undefined> & {
+    detail: import("./schema.ts").Schema<string | undefined> & {
         isOptional: true;
     };
-    errors: Schema<{
+    errors: import("./schema.ts").Schema<{
         message: string;
         path: string;
     }[] | undefined> & {
@@ -2856,18 +2862,26 @@ function readInput(ctx: RequestContext, schemas: {
 }>
 ```
 
+#### `resolveSchema`
+
+A source's JSON Schema and validator, worked out once per source.
+
+```ts
+function resolveSchema(source: SchemaSource | object): Resolved
+```
+
 #### `route`
 
 An endpoint with typed, validated input:
 `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
 
 ```ts
-function route<P extends AnyObject | undefined = undefined, Q extends AnyObject | undefined = undefined, B extends Schema<unknown> | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response>(spec: RouteSpec<P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>>
+function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response>(spec: RouteSpec<P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>>
 ```
 
 #### `routeSchemas`
 
-The JSON Schemas a route validates with (written to `api.json` for the Rust runtime).
+The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without.
 
 ```ts
 function routeSchemas(spec: RouteHandler['openapi']): {
@@ -2952,6 +2966,16 @@ class SchemaError extends Error {
 }
 ```
 
+#### `schemaGaps`
+
+The inputs whose schema has no JSON Schema form (`"POST /x body"`): a library's validation-only rule or
+`type<T>()`. The Rust runtime can't validate them, so a portable build fails on them (`portable: false` keeps
+them, validated by their library on the TS runtime); the document shows them as `{}`.
+
+```ts
+function schemaGaps(routes: RouteDef[]): string[]
+```
+
 #### `schemaToTs`
 
 A JSON Schema as a TS type; `$ref`s point at `ApiSchemas`.
@@ -2962,10 +2986,26 @@ function schemaToTs(s: Json | undefined, indent?: string): string
 
 #### `searchSchema`
 
-The JSON Schema of a route module's `search` export (an `s.object(…)`, or JSON Schema).
+The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form.
 
 ```ts
 function searchSchema(search: unknown): Record<string, unknown>
+```
+
+#### `type`
+
+A type for `route()`, `search` and the rest, with no validation: the input is trusted, and documented as `{}`.
+
+```ts
+function type<T>(): TypeOnly<T>
+```
+
+#### `useJsonSchemaConverter`
+
+Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema.
+
+```ts
+function useJsonSchemaConverter(fn: JsonSchemaConverter | undefined): void
 ```
 
 #### `validate`
@@ -2983,9 +3023,13 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | --- | --- |
 | `Client` |  |
 | `ClientOptions` |  |
+| `FromSchema` | The TS type a JSON Schema describes. |
 | `Infer` |  |
+| `InferSource` | The type a source accepts after parsing. |
 | `Issue` |  |
 | `JsonSchema` |  |
+| `JsonSchemaConverter` | Turns a schema of another library into JSON Schema (`api.toJsonSchema`); `undefined` when it can't. |
+| `JsonSchemaSource` | A JSON Schema object. |
 | `ObjectOutput` | What an object parses to. |
 | `OpenApiOptions` |  |
 | `ProblemDetails` |  |
@@ -2995,8 +3039,10 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
 | `RouteSpec` |  |
 | `RouteTypes` | What the typed client reads from a `route()` endpoint. |
+| `SchemaSource` | What a schema can be given as, wherever one goes. |
 | `SecurityScheme` |  |
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
+| `TypeOnly` | `type<T>()`. |
 
 #### `ClientOptions`
 
@@ -3006,12 +3052,64 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `headers?` | `HeadersInit` |  |
 | `fetch?` | `typeof fetch` |  |
 
+#### `FromSchema`
+
+The TS type a JSON Schema describes.
+
+```ts
+type FromSchema<S> = S extends {
+    readonly static: infer T;
+} ? T : S extends {
+    readonly const: infer C;
+} ? C : S extends {
+    readonly enum: readonly (infer E)[];
+} ? E : S extends {
+    readonly anyOf: readonly (infer A)[];
+} ? FromSchema<A> : S extends {
+    readonly oneOf: readonly (infer A)[];
+} ? FromSchema<A> : S extends {
+    readonly allOf: infer A extends readonly unknown[];
+} ? Simplify<UnionToIntersection<FromSchema<A[number]>>> : S extends Json ? Typed<S> : unknown
+```
+
+#### `InferSource`
+
+The type a source accepts after parsing: `s.*` with its defaults, a Standard Schema's output, a JSON Schema's.
+
+```ts
+type InferSource<S> = S extends Schema<unknown> ? Infer<S> : S extends {
+    readonly '~standard': {
+        readonly types?: {
+            readonly output: infer O;
+        };
+    };
+} ? O : S extends JsonSchemaSource ? FromSchema<S> : unknown
+```
+
 #### `Issue`
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `path` | `string` | JSON Pointer to the value, e.g. `/body/tags/0`. |
 | `message` | `string` |  |
+
+#### `JsonSchemaConverter`
+
+Turns a schema of another library into JSON Schema (`api.toJsonSchema`); `undefined` when it can't.
+
+```ts
+type JsonSchemaConverter = (schema: unknown) => JsonSchema | undefined
+```
+
+#### `JsonSchemaSource`
+
+A JSON Schema object: TypeBox's, a generated file's, or written by hand (`as const` for its type).
+
+```ts
+interface JsonSchemaSource {
+    readonly [keyword: string]: unknown;
+}
+```
 
 #### `ObjectOutput`
 
@@ -3060,7 +3158,7 @@ What an endpoint built with `route()` carries for the document generator.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `openapi` | `RouteSpec<AnyObject \| undefined, AnyObject \| undefined, Schema<unknown> \| undefined>` |  |
+| `openapi` | `RouteSpec<SchemaSource \| undefined, SchemaSource \| undefined, SchemaSource \| undefined>` |  |
 
 #### `RouteInput`
 
@@ -3068,7 +3166,7 @@ What an endpoint built with `route()` carries for the document generator.
 | --- | --- | --- |
 | `params` | `In<P>` |  |
 | `query` | `In<Q>` |  |
-| `body` | `B extends Schema<unknown> ? Infer<B> : undefined` |  |
+| `body` | `Body<B>` |  |
 
 #### `RoutePaths`
 
@@ -3104,8 +3202,16 @@ What the typed client reads from a `route()` endpoint. Types only.
 | --- | --- | --- |
 | `params` | `In<P>` |  |
 | `query` | `In<Q>` |  |
-| `body` | `B extends Schema<unknown> ? Infer<B> : undefined` |  |
+| `body` | `Body<B>` |  |
 | `response` | `R` | The 2xx schema of `responses`, else what the handler's `json()` returns. |
+
+#### `SchemaSource`
+
+What a schema can be given as, wherever one goes.
+
+```ts
+type SchemaSource = Schema<unknown> | StandardSchemaV1 | JsonSchemaSource
+```
 
 #### `SecurityScheme`
 
@@ -3125,6 +3231,14 @@ A `route()` endpoint with its input and response types (for the typed client).
 | Member | Type | What it is |
 | --- | --- | --- |
 | `~types?` | `RouteTypes<P, Q, B, R>` |  |
+
+#### `TypeOnly`
+
+`type<T>()`: a type with no validation, for trusted input (Kysely or plain SQL types).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `~typeOnly` | `true` |  |
 
 <!-- api:end -->
 

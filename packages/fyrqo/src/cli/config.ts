@@ -7,7 +7,7 @@ import * as d from '#config/defaults'
 import { SQLITE_PATH } from '#config/defaults'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import type { DataOptions } from '#data'
-import type { OpenApiOptions } from '#openapi'
+import type { JsonSchemaConverter, OpenApiOptions } from '#openapi'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
 import type { DepEquivalent } from './add.ts'
@@ -626,6 +626,11 @@ export interface ApiConfig {
     include?: string[]
     exclude?: string[]
   }
+  /**
+   * Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library
+   * doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`).
+   */
+  toJsonSchema?: JsonSchemaConverter
   docs?: Omit<ApiDocsOptions, 'tryIt'> & {
     /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */
     enabled?: Env<boolean>
@@ -644,6 +649,8 @@ export interface ResolvedApi {
   openapiPath: string | null
   output: string | null
   docs: (ApiDocsOptions & { path: string; staticOut: string | null }) | null
+  /** `api.toJsonSchema`. */
+  toJsonSchema: JsonSchemaConverter | null
 }
 
 async function resolveApi(
@@ -655,7 +662,9 @@ async function resolveApi(
   const dc = api?.docs
   const openapiOn = resolveEnv(o?.enabled, stage, d.OPENAPI_ENABLED)
   const docsOn = resolveEnv(dc?.enabled, stage, d.API_DOCS_ENABLED)
-  if (!openapiOn && !docsOn) return { document: null, openapiPath: null, output: null, docs: null }
+  const toJsonSchema = api?.toJsonSchema ?? null
+  if (!openapiOn && !docsOn)
+    return { document: null, openapiPath: null, output: null, docs: null, toJsonSchema }
   let info = o?.info
   if (!info) {
     const file = join(root, 'package.json')
@@ -689,6 +698,7 @@ async function resolveApi(
         : null,
     output: openapiOn && o?.output ? join(root, o.output) : null,
     docs,
+    toJsonSchema,
   }
 }
 

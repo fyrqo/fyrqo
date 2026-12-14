@@ -19,7 +19,13 @@ import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
 import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
-import { apiDts, openapiDocument, operationSchemas } from '#openapi'
+import {
+  apiDts,
+  openapiDocument,
+  operationSchemas,
+  schemaGaps,
+  useJsonSchemaConverter,
+} from '#openapi'
 import { patternsError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
@@ -299,7 +305,14 @@ async function apiArtifacts(
     routes: RouteDef[]
     channels?: Record<string, { contract?: Contract }>
   }
+  // Asked for a library schema's JSON Schema when the library has no Standard JSON Schema of its own (RFC 0021).
+  useJsonSchemaConverter(api.toJsonSchema ?? undefined)
   if (portable) {
+    const gaps = schemaGaps(routes)
+    if (gaps.length)
+      throw new Error(
+        `Schemas with no JSON Schema form, which the Rust runtime can't validate (give the library's JSON Schema with \`api.toJsonSchema\`, or set \`portable: false\` for a TS-only app):\n${gaps.map((g) => `  ${g}`).join('\n')}`,
+      )
     const operations = operationSchemas(routes)
     const contracts: Record<string, ContractSchemas> = {}
     for (const [name, mod] of Object.entries(channels ?? {}))

@@ -13,7 +13,9 @@ export {
   openapiPath,
   operationSchemas,
   type SecurityScheme,
+  schemaGaps,
 } from './document.ts'
+export type { FromSchema } from './from-schema.ts'
 export {
   invalid,
   Problem,
@@ -41,5 +43,15 @@ export {
   type StandardSchemaV1,
   s,
 } from './schema.ts'
+export {
+  type InferSource,
+  type JsonSchemaConverter,
+  type JsonSchemaSource,
+  resolveSchema,
+  type SchemaSource,
+  type TypeOnly,
+  type,
+  useJsonSchemaConverter,
+} from './source.ts'
 export { apiDts, schemaToTs } from './types.ts'
 export { type Issue, validate } from './validate.ts'

@@ -258,6 +258,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `typescript.require` | `string[]` | `["strict","exactOptionalPropertyTypes"]` | Compiler options that must be true. |
 | `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
+| `api.toJsonSchema` | `any` | — | A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own. |
 | `api.openapi` | `object` | — | The OpenAPI 3.2 document. |
 | `api.openapi.enabled` | `boolean (or per stage)` | `false` | Generate the document. |
 | `api.openapi.serve` | `boolean (or per stage)` | `true` | Serve it over HTTP (else only written at build time). |

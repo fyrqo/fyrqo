@@ -130,7 +130,10 @@ export type SearchParser = (
   search: unknown,
   params: URLSearchParams,
   strict: boolean,
-) => { value: Record<string, unknown> } | { response: Response }
+) =>
+  | { value: Record<string, unknown> }
+  | { response: Response }
+  | Promise<{ value: Record<string, unknown> } | { response: Response }>
 
 /**
  * Middleware, exported as `handle` from `src/hooks.ts`. Runs for every request (pages,
@@ -1431,7 +1434,7 @@ export function createHandler(app: App): Handler {
         if (!app.parseSearch)
           throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
         const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
-        const parsed = app.parseSearch(schema, url.searchParams, strict)
+        const parsed = await app.parseSearch(schema, url.searchParams, strict)
         if ('response' in parsed) return withHeaders(parsed.response, headers)
         ctx.search = parsed.value
       }

@@ -7,7 +7,7 @@
 import { CHANNEL_TOKEN_BYTES, REALTIME_MAX_QUEUED_BYTES } from '#config/defaults'
 import { problemJson } from '#config/http'
 import { randomHex, sameSecret } from '#config/text'
-import { validate } from '#openapi'
+import { resolveSchema } from '#openapi'
 import type { Platform } from '#router'
 import type { RealtimeOptions } from '#spec'
 import type { Contract } from './channel.ts'
@@ -155,7 +155,8 @@ export class Session {
     let data: unknown = frame.d
     const schema = frame.t === 'rpc' ? contract?.rpc[name]?.input : contract?.client[name]
     if (schema) {
-      const r = validate(schema.toJsonSchema(), frame.d, '', false)
+      // Resolved once per schema: a message no longer rebuilds its JSON Schema (RFC 0021).
+      const r = await resolveSchema(schema).check(frame.d, '', false)
       if (r.issues.length > 0) return this.fail(problemOf(400, 'Invalid message', r.issues), id)
       data = r.value
     }

@@ -929,6 +929,10 @@ export const configSpec: Spec = {
       type: 'object',
       doc: 'OpenAPI document and API reference page (both off unless enabled).',
       keys: {
+        toJsonSchema: {
+          type: 'any',
+          doc: "A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own.",
+        },
         openapi: {
           type: 'object',
           doc: 'The OpenAPI 3.2 document.',

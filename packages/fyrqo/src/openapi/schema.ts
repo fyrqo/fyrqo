@@ -10,6 +10,20 @@ export type { StandardSchemaV1 }
 
 export type JsonSchema = { [key: string]: unknown }
 
+/**
+ * Each schema's JSON Schema (inline, no `$ref`s), built on first use. Schemas never change once made (every method returns a copy), so it
+ * is never stale; a WeakMap, so a copy never inherits its original's.
+ */
+const builtJson = new WeakMap<object, JsonSchema>()
+export const built = (schema: Schema<unknown>): JsonSchema => {
+  let json = builtJson.get(schema)
+  if (!json) {
+    json = schema.toJsonSchema()
+    builtJson.set(schema, json)
+  }
+  return json
+}
+
 /** Turns a schema into JSON Schema: inline, or hoisting named schemas through `ref`. */
 export type Emit = (schema: Schema<unknown>) => JsonSchema
 
@@ -79,7 +93,7 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
 
   /** Validates and returns the value (defaults filled in), or throws a `SchemaError`. */
   parse(value: unknown): T {
-    const r = validate(this.toJsonSchema(), value)
+    const r = validate(built(this), value)
     if (r.issues.length > 0) throw new SchemaError(r.issues)
     return r.value as T
   }
@@ -89,7 +103,7 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
       version: 1,
       vendor: 'fyrqo',
       validate: (value) => {
-        const r = validate(this.toJsonSchema(), value)
+        const r = validate(built(this), value)
         if (r.issues.length === 0) return { value: r.value as T }
         return {
           issues: r.issues.map((i) => ({

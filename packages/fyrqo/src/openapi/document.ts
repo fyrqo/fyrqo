@@ -5,16 +5,12 @@
 
 import { STATUS_TITLES } from '#config/http'
 import type { RouteDef } from '#router'
-import {
-  Problem,
-  type ResponseSpec,
-  type RouteHandler,
-  routeSchemas,
-  searchSchema,
-} from './route.ts'
+import { Problem, type RouteHandler, responseSpec, routeSchemas, searchSchema } from './route.ts'
 import type { JsonSchema, Schema } from './schema.ts'
+import { resolveSchema, type SchemaSource } from './source.ts'
 
-const isSchema = (v: unknown): v is Schema<unknown> =>
+/** An `s.*` schema (from any copy of this package: the routes may come from a server bundle). */
+const isFyrqoSchema = (v: unknown): v is Schema<unknown> =>
   typeof (v as { toJsonSchema?: unknown } | null)?.toJsonSchema === 'function'
 
 /** The OpenAPI version of the document `fyrqo/openapi` writes. */
@@ -97,6 +93,9 @@ export function openapiDocument(
     components[name] = json
     return { $ref: `#/components/schemas/${name}` }
   }
+  /** Any source: `s.*` with its named schemas hoisted; another's JSON Schema; `{}` for one without (RFC 0021). */
+  const of = (source: SchemaSource): JsonSchema =>
+    isFyrqoSchema(source) ? emit(source) : (resolveSchema(source).json ?? {})
   const tags: string[] = []
   const paths: Record<string, Record<string, unknown>> = {}
   const sorted = [...routes]
@@ -118,7 +117,7 @@ export function openapiDocument(
       op.operationId = spec.operationId ?? `${method.toLowerCase()}${camel(path)}`
       if (spec.deprecated) op.deprecated = true
       const parameters: Record<string, unknown>[] = []
-      const paramProps = (spec.params?.toJsonSchema(emit).properties ?? {}) as Record<
+      const paramProps = ((spec.params ? of(spec.params) : {}).properties ?? {}) as Record<
         string,
         JsonSchema
       >
@@ -130,7 +129,7 @@ export function openapiDocument(
           schema: paramProps[name] ?? { type: 'string' },
         })
       if (spec.query) {
-        const q = spec.query.toJsonSchema(emit)
+        const q = of(spec.query)
         const required = new Set((q.required ?? []) as string[])
         for (const [name, schema] of Object.entries(
           (q.properties ?? {}) as Record<string, JsonSchema>,
@@ -149,19 +148,21 @@ export function openapiDocument(
       if (parameters.length > 0) op.parameters = parameters
       if (spec.body)
         op.requestBody = {
-          required: !spec.body.isOptional,
-          content: { 'application/json': { schema: emit(spec.body) } },
+          required: !resolveSchema(spec.body).optional(),
+          content: { 'application/json': { schema: of(spec.body) } },
         }
       const responses: Record<string, unknown> = {}
       for (const [code, value] of Object.entries(spec.responses ?? {})) {
         // Duck-typed: the routes may come from another copy of this package (a server bundle).
-        const r = isSchema(value) ? ({ schema: value } as ResponseSpec) : (value as ResponseSpec)
-        const problemBody = r.schema?.componentName === Problem.componentName
+        if (value === undefined) continue
+        const r = responseSpec(value)
+        const problemBody =
+          isFyrqoSchema(r.schema) && r.schema.componentName === Problem.componentName
         const type =
           r.contentType ?? (problemBody ? 'application/problem+json' : 'application/json')
         responses[code] = {
           description: r.description ?? STATUS_TITLES[Number(code)] ?? 'Response',
-          ...(r.schema ? { content: { [type]: { schema: emit(r.schema) } } } : {}),
+          ...(r.schema ? { content: { [type]: { schema: of(r.schema) } } } : {}),
         }
       }
       const validates = spec.params || spec.query || spec.body
@@ -207,6 +208,28 @@ export function operationSchemas(
     // A route's `search` schema (the page's, else the endpoint's): `ctx.search` on both runtimes.
     const search = r.page?.search ?? r.endpoint?.search
     if (search !== undefined) out[`SEARCH ${r.pattern}`] = { query: searchSchema(search) }
+  }
+  return out
+}
+
+/**
+ * The inputs whose schema has no JSON Schema form (`"POST /x body"`): a library's validation-only rule or
+ * `type<T>()`. The Rust runtime can't validate them, so a portable build fails on them (`portable: false` keeps
+ * them, validated by their library on the TS runtime); the document shows them as `{}`.
+ */
+export function schemaGaps(routes: RouteDef[]): string[] {
+  const out: string[] = []
+  const gap = (source: unknown): boolean =>
+    typeof source === 'object' && source !== null && resolveSchema(source).json === undefined
+  for (const r of routes) {
+    for (const method of METHODS) {
+      const spec = (r.endpoint?.[method] as Partial<RouteHandler> | undefined)?.openapi
+      if (!spec) continue
+      for (const part of ['params', 'query', 'body'] as const)
+        if (gap(spec[part])) out.push(`${method} ${r.pattern} ${part}`)
+    }
+    const search = r.page?.search ?? r.endpoint?.search
+    if (gap(search)) out.push(`SEARCH ${r.pattern}`)
   }
   return out
 }

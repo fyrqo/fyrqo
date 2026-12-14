@@ -1,6 +1,6 @@
 ---
 title: OpenAPI & validation
-description: Describe endpoints once with s.* schemas: validated input, RFC 9457 problems, an OpenAPI 3.2 document, a reference page and a typed client, on both runtimes.
+description: Describe endpoints once with s.*, any Standard Schema or JSON Schema: validated input, RFC 9457 problems, an OpenAPI 3.2 document, a reference page and a typed client, on both runtimes.
 section: Data & server
 order: 10
 ---
@@ -32,6 +32,40 @@ export const GET = route(
 
 - **Schemas:** `s.string()` (`.min`, `.max`, `.email()`, `.uuid()`, `.url()`, `.pattern()`), `s.number()`, `s.integer()`, `s.boolean()`, `s.enum([...])`, `s.array()`, `s.object()` (`.strict()`), `s.union()`, `s.unknown()`, plus `.optional()`, `.nullable()`, `.default()`, `.describe()`, `.named()`. They emit **JSON Schema 2020-12** and implement **Standard Schema**.
 - **Validation:** bad params, query or body get `400 application/problem+json` (**RFC 9457**) listing each failing field. Query strings are coerced (`"10"` → `10`). The TS and Rust runtimes give identical messages.
+
+### Schemas from any library
+
+A schema can come from what the app already uses, in `params`, `query`, `body`, `responses` and a route's `search`:
+
+| Source | Example | Validated by | In the document | Rust runtime |
+| --- | --- | --- | --- | --- |
+| `s.*` | `s.object({ id: s.string().uuid() })` | Fyrqo | yes | yes |
+| JSON Schema (TypeBox, a generated file, an object `as const`) | `{ type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } as const` | Fyrqo | yes | yes |
+| A Standard Schema library with JSON Schema output (Zod 4, ArkType) | `z.object({ id: z.uuid() })` | the library | yes, its JSON Schema | yes, by that JSON Schema |
+| A Standard Schema library without it (Valibot, a custom refinement) | `v.object({ id: v.string() })` | the library | `{}`, unless `api.toJsonSchema` converts it | only with `api.toJsonSchema` |
+| A type only | `type<User>()` | nothing: trusted input | `{}` | no |
+
+```ts
+import { z } from 'zod'
+import { route, type } from 'fyrqo/openapi'
+
+export const POST = route({ body: z.object({ title: z.string().min(1) }) }, async (ctx, { body }) => {
+  body.title // string
+  return json(await save(body))
+})
+```
+
+- **Types:** the handler's input is typed from each: a Standard Schema's output type, a JSON Schema's own type
+  when it is written `as const` (or TypeBox's), and `T` for `type<T>()`.
+- **Query and form values** are strings. A library schema with JSON Schema output gets them coerced by it first
+  (`?page=2` arrives as `2`), then validates them itself.
+- **Fyrqo never depends on a schema library.** For one without Standard JSON Schema, give its converter:
+  `api: { toJsonSchema: (schema) => toJsonSchema(schema) }` (Valibot's `@valibot/to-json-schema`, for example).
+- **The Rust runtime** validates with JSON Schema. A build for it (or any `portable` build) fails on an input
+  whose schema has none, and names it (`POST /api/items body`): give a converter, or set `portable: false` for a
+  TS-only app.
+- **Built once:** each schema's JSON Schema and validator are worked out on first use and kept, so no request,
+  `parse()` or channel message rebuilds them.
 
 ### Portable patterns
 

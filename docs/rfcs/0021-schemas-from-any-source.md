@@ -119,3 +119,8 @@ Additive: `s.*` keeps working unchanged and gets faster.
 ## Decided
 
 - **`type<T>()` is included.** It is unvalidated, says so in its docs, and is what Kysely and plain-SQL apps need.
+- **Step 1 as built:** a library schema's JSON Schema comes from Standard JSON Schema
+  (`~standard.jsonSchema.input`), else `api.toJsonSchema` in the config, which the build uses for the document and
+  the Rust runtime. A `responses` entry is a `ResponseSpec` when it has `schema` or `contentType` (or only a
+  `description`), else a schema. A body is optional when its library accepts `undefined`. Query and form strings
+  are coerced by the source's JSON Schema, when it has one, before its library validates them.
