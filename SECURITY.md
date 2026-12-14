@@ -2,13 +2,21 @@
 
 ## Supported versions
 
-Before 1.0, only the latest `0.x` minor receives security fixes. After 1.0, each major is supported for 18 months.
+Before 1.0, only the latest `0.x` minor receives security fixes. From 1.0, each major gets 18 months of long-term
+support with security fixes. The [support policy](https://www.fyrqo.com/docs/support) has the details, and the
+runtimes each release is tested on.
 
 ## Reporting a vulnerability
 
 **Do not open a public issue.** Use [GitHub private vulnerability reporting](https://github.com/fyrqo/fyrqo/security/advisories/new) or email security@fyrqo.com.
 
-You'll get an acknowledgement within 3 working days and a fix or mitigation plan within 14 days for confirmed issues. We credit reporters in the advisory unless you prefer otherwise.
+| Step | Target |
+| --- | --- |
+| Acknowledgement of a report | 2 business days |
+| Fix or mitigation of a critical issue | 7 days |
+| Disclosure | a GitHub security advisory, with a CVE id |
+
+We credit reporters in the advisory unless you prefer otherwise.
 
 ## Scope highlights
 

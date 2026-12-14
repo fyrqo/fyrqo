@@ -6518,10 +6518,10 @@ See [Rust backend](/docs/rust-backend).
 
 #### `dockerfile`
 
-The Dockerfile for `dist/`: the binary, the build's JSON files and the static client.
+The Dockerfile for `dist/`: the binary, the build's JSON files and the static client, run as `user`.
 
 ```ts
-function dockerfile(binary: string, image: string, port: number): string
+function dockerfile(binary: string, image: string, port: number, user?: string): string
 ```
 
 #### `rustAdapter`
@@ -6560,7 +6560,7 @@ Matches `AdapterContext` from `fyrqo/config`, kept structural.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `docker?` | `false \| { image?: string; port?: number; }` | Write `Dockerfile` next to the build output. `false` to skip. Default: on. |
+| `docker?` | `false \| { image?: string; port?: number; user?: string; }` | Write `Dockerfile` next to the build output. `false` to skip. Default: on. `user` is who runs the binary (`uid:gid`), not root by default. |
 
 <!-- api:end -->
 

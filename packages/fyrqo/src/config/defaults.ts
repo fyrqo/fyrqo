@@ -42,6 +42,11 @@ export const RUST_BINARY = 'app'
 export const RUST_RELEASE = true
 /** Base image of the Dockerfile adapter-rust writes (glibc, no shell). */
 export const RUST_DOCKER_IMAGE = 'gcr.io/distroless/cc-debian12'
+/**
+ * The user the Dockerfile adapter-rust writes runs the binary as: distroless's `nonroot` (65532), as numbers so
+ * Kubernetes' `runAsNonRoot` can check it, and any image runs it without a passwd entry.
+ */
+export const RUST_DOCKER_USER = '65532:65532'
 /** The `worker` crate (workers-rs) the Cloudflare Rust Worker is built with, and its features. */
 export const RUST_WORKER_CRATE = '0.9'
 export const RUST_WORKER_FEATURES = ['http', 'd1', 'queue']

@@ -424,6 +424,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | --- | --- | --- |
 | `TEST_START_TIMEOUT` | `30000` | `loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test` |
 | `RUST_DOCKER_IMAGE` | `"gcr.io/distroless/cc-debian12"` | `rust({ docker: { image } })` |
+| `RUST_DOCKER_USER` | `"65532:65532"` | `rust({ docker: { user } })` |
 | `CLOUDFLARE_TARGET` | `"workers"` | `cloudflare({ target })` |
 | `CLOUDFLARE_DIR` | `"cloudflare"` | `cloudflare({ dir })` |
 | `CLOUDFLARE_RUN_WORKER_FIRST` | `false` | `cloudflare({ runWorkerFirst })` |

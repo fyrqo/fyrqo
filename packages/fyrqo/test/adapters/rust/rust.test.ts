@@ -37,3 +37,23 @@ test('docker: false skips the Dockerfile', async () => {
   expect(existsSync(join(outDir, 'Dockerfile'))).toBe(false)
   expect(dockerfile('srv', 'img', 1)).toContain('FROM img')
 })
+
+test('the Dockerfile runs the binary as a numeric non-root user, which docker.user changes', async () => {
+  const outDir = mkdtempSync(join(tmpdir(), 'fyrqo-rust-'))
+  const binary = join(outDir, 'app')
+  writeFileSync(binary, '')
+  await rustAdapter().build({ outDir, rust: { binary }, log: () => {} })
+  const lines = readFileSync(join(outDir, 'Dockerfile'), 'utf8').split('\n')
+  // Kubernetes' runAsNonRoot can only check a numeric user, and the user must come before the entrypoint.
+  expect(lines).toContain('USER 65532:65532')
+  expect(lines.indexOf('USER 65532:65532')).toBeLessThan(
+    lines.findIndex((l) => l.startsWith('ENTRYPOINT')),
+  )
+  expect(dockerfile('app', 'img', 1, '1000:1000')).toContain('USER 1000:1000\n')
+  await rustAdapter({ docker: { user: '10001:10001' } }).build({
+    outDir,
+    rust: { binary },
+    log: () => {},
+  })
+  expect(readFileSync(join(outDir, 'Dockerfile'), 'utf8')).toContain('USER 10001:10001\n')
+})
