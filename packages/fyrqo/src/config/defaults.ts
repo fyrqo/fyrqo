@@ -120,6 +120,20 @@ export const HEADERS_TIMEOUT = 30_000
 export const REQUEST_TIMEOUT = 60_000
 /** Seconds an idle keep-alive connection stays open. */
 export const KEEP_ALIVE_TIMEOUT = 5
+/** How many run requests in parallel (RFC 0026): `'auto'` is every core the process may use. */
+export const SERVER_WORKERS = 'auto' as const
+/** The part of the machine's CPU the server leaves free: above `1 - reserve`, new requests wait. */
+export const SERVER_RESERVE = 0.1
+/** Requests that may wait while the server is at its limit; past it, 503 with `Retry-After`. */
+export const SERVER_QUEUE = 1024
+/** Overrides `server.workers` where the server runs, as `PORT` does the port. */
+export const ENV_WORKERS = 'FYRQO_WORKERS'
+/** Milliseconds between two measurements of the CPU the server uses, for the reserve. */
+export const CAPACITY_INTERVAL = 1000
+/** `Retry-After` seconds of the 503 a full queue answers. */
+export const CAPACITY_RETRY_AFTER = 1
+/** Milliseconds before a TypeScript worker process that died is started again. */
+export const WORKER_RESTART_DELAY = 1000
 /** Milliseconds in-flight requests get to finish on shutdown before connections are closed. */
 export const SHUTDOWN_TIMEOUT = 10_000
 export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const

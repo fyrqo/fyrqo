@@ -82,6 +82,18 @@ pub struct ServeOptions {
     /// Interface. Default: `--host`, then `$HOST`, then `0.0.0.0`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript. `'auto'`: every core the process may use. Default: `--workers`, then `$FYRQO_WORKERS`, then `'auto'`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workers: Option<serde_json::Value>,
+    /// The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserve: Option<f64>,
+    /// Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<u64>,
+    /// Written by the build: what the app keeps in one process's memory (`isr`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker.
+    #[serde(rename = "perProcess", default, skip_serializing_if = "Option::is_none")]
+    pub per_process: Option<Vec<String>>,
     /// Static files, served before the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#static: Option<StaticOptions>,

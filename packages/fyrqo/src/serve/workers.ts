@@ -1,0 +1,73 @@
+import { ENV_WORKERS } from '#config/defaults'
+
+/** `server.workers`: `'auto'` (every core the process may use) or a count. */
+export type Workers = 'auto' | number
+
+/** A `--workers` or `FYRQO_WORKERS` value: `auto` or a whole number from 1; `undefined` for anything else. */
+export function parseWorkers(value: string): Workers | undefined {
+  if (value === 'auto') return 'auto'
+  const n = Number(value)
+  return Number.isInteger(n) && n >= 1 ? n : undefined
+}
+
+/** What the host can do: the cores this process may use, and whether processes can share one port. */
+export interface Machine {
+  cores: number
+  /** `null`: they can. A reason when they can't (said when a count above 1 is asked for). */
+  noSharedPort: string | null
+}
+
+/**
+ * How many worker processes to start for `workers` on `port`, and a note to print when the choice can't be
+ * followed (the server starts anyway, with one). Port `0` picks a free port in each process, so it runs one.
+ */
+export function workerCount(
+  workers: Workers,
+  port: number,
+  machine: Machine,
+): { count: number; note?: string } {
+  const wanted = workers === 'auto' ? Math.max(1, machine.cores) : workers
+  if (wanted <= 1) return { count: 1 }
+  if (port === 0)
+    return workers === 'auto'
+      ? { count: 1 }
+      : {
+          count: 1,
+          note: `[fyrqo] workers: ${wanted} needs a fixed port (port 0 picks a different free port in each process): running 1.`,
+        }
+  if (machine.noSharedPort !== null)
+    return workers === 'auto'
+      ? { count: 1 }
+      : {
+          count: 1,
+          note: `[fyrqo] workers: ${wanted} needs processes that share a port, and ${machine.noSharedPort}: running 1. Run more instances behind a proxy, or use the Rust runtime, to use more cores.`,
+        }
+  return { count: wanted }
+}
+
+/** What each `perProcess` entry is, and how to share it. */
+const STATE: Record<string, { what: string; share?: string }> = {
+  isr: { what: 'the ISR page cache', share: 'a shared `cache` store' },
+  kv: { what: "`ctx.kv`'s memory store", share: "`data.kv: { driver: 'sqlite' }`" },
+  rateLimit: {
+    what: 'rate limit counts (each worker counts its own)',
+    share: "`data.kv: { driver: 'sqlite' }`",
+  },
+  // Nothing shares them yet but one process.
+  channels: { what: 'realtime channels (a message reaches the clients of its own worker only)' },
+}
+
+/**
+ * The one warning a server with more than one worker prints when the app keeps state in a process's memory
+ * (`perProcess`, from the build): what is split and how to share it. `undefined` when nothing is.
+ */
+export function perProcessWarning(
+  count: number,
+  perProcess: readonly string[] = [],
+): string | undefined {
+  const known = perProcess.flatMap((k) => STATE[k] ?? [])
+  if (count <= 1 || known.length === 0) return undefined
+  const shares = [...new Set(known.flatMap((s) => s.share ?? []))]
+  const share = shares.length > 0 ? `To share them: ${shares.join(', ')}; or set` : 'Set'
+  return `[fyrqo] ${count} workers, and each keeps its own ${known.map((s) => s.what).join(', ')}. ${share} \`server.workers: 1\` (or ${ENV_WORKERS}=1) to run one process.`
+}

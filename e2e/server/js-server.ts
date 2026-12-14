@@ -78,6 +78,7 @@ const running = await serve(
     trustProxy: 1,
     limits: { bodyBytes: 1000 },
     shutdown: { timeout: 3000 },
+    workers: 1,
   },
   args,
 )

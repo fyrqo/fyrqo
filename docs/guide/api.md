@@ -2522,7 +2522,7 @@ data, because it is written into the build. `--port`, `--host` and `--mode` and 
 `HOST` environment variables override it at deploy time.
 
 ```ts
-type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs' | 'requiredEnv'> & {
+type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs' | 'requiredEnv' | 'perProcess'> & {
     static?: Omit<NonNullable<ServeOptions['static']>, 'dir'>;
     logs?: boolean | {
         dev?: boolean;

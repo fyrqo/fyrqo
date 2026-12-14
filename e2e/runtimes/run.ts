@@ -323,7 +323,7 @@ const targets: Record<string, Target> = {
     start: async () => {
       const out = await buildWith('node')
       return Bun.spawn(['node', join(out, 'node', 'index.js')], {
-        env: { ...process.env, PORT: '5101' },
+        env: { ...process.env, PORT: '5101', FYRQO_WORKERS: '1' },
         stdout: 'ignore',
         stderr: 'ignore',
       })
@@ -362,7 +362,7 @@ const targets: Record<string, Target> = {
     start: async () => {
       const out = await buildWith('deno')
       return Bun.spawn(['deno', 'run', '-A', join(out, 'deno', 'server.js')], {
-        env: { ...process.env, PORT: '5104', DENO_NO_UPDATE_CHECK: '1' },
+        env: { ...process.env, PORT: '5104', FYRQO_WORKERS: '1', DENO_NO_UPDATE_CHECK: '1' },
         stdout: 'ignore',
         stderr: 'ignore',
       })

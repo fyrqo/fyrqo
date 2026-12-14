@@ -2,7 +2,9 @@
 
 - Start date: 2026-12-12
 - Author(s): axxra
-- Status: accepted (the maintainer asked for it on 2026-12-12; the option names are open until this is merged)
+- Status: implemented (2026-12-14). As decided by the maintainer: the server never refuses to start for a choice
+  (state split across TypeScript workers, a count the platform can't follow, an option a serverless adapter ignores
+  is a warning, and it starts); the CI benchmark runs (1 worker against `'auto'`, the overload run) are left for later
 - Tracking issue:
 
 ## Summary

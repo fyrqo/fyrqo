@@ -736,6 +736,31 @@ const ServeOptions = s
       .string()
       .optional()
       .describe('Interface. Default: `--host`, then `$HOST`, then `0.0.0.0`.'),
+    workers: s
+      .union([s.literal('auto'), s.integer().min(1).max(4096)])
+      .optional()
+      .describe(
+        "How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript. `'auto'`: every core the process may use. Default: `--workers`, then `$FYRQO_WORKERS`, then `'auto'`.",
+      ),
+    reserve: s
+      .number()
+      .min(0)
+      .max(0.9)
+      .optional()
+      .describe(
+        'The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1.',
+      ),
+    queue: u64()
+      .optional()
+      .describe(
+        'Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024.',
+      ),
+    perProcess: s
+      .array(s.string())
+      .optional()
+      .describe(
+        "Written by the build: what the app keeps in one process's memory (`isr`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker.",
+      ),
     static: StaticOptions.optional().describe('Static files, served before the app.'),
     compression: s
       .union([CompressionOptions, s.literal(false)])

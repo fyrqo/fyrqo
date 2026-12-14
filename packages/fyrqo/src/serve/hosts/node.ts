@@ -20,6 +20,7 @@ import { createServer, type FyrqoServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
+import { listening, plan, supervise } from './cluster.ts'
 import { processReading } from './memory.ts'
 
 /**
@@ -196,14 +197,34 @@ export const nodeMemory: Memory = {
   },
 }
 
-/** Runs `app` on `node:http` (Node 20+, also Bun and Deno's Node compatibility). */
+/**
+ * Runs `app` on `node:http` (Node 20+, also Bun and Deno's Node compatibility). With `workers` above 1, this
+ * process supervises that many `node:cluster` workers sharing the port, and resolves once they all listen.
+ */
 export async function serveNode(
   app: AppLike,
   options: ServeOptions = {},
   argv: readonly string[] = [],
 ): Promise<Running> {
   const opts = withDeployArgs(options, argv)
-  const server = createServer(app, opts, { host: 'node', memory: nodeMemory })
+  // Bun's `node:http` shares a port the way `Bun.serve` does: spread over processes on Linux only.
+  const role = plan(
+    opts,
+    'Bun' in globalThis && process.platform !== 'linux'
+      ? `Bun on ${process.platform} gives every connection to one of the processes sharing a port`
+      : null,
+  )
+  if (role.role === 'primary') {
+    const { running, ready } = supervise(role.count, opts)
+    await ready
+    return running
+  }
+  const server = createServer(app, opts, {
+    host: 'node',
+    memory: nodeMemory,
+    cpu: role.cpu,
+    cores: role.cores,
+  })
   const http = createHttpServer(nodeListener(server))
   http.on(
     'upgrade',
@@ -242,5 +263,6 @@ export async function serveNode(
       ),
   }
   removeSignals = onSignals(opts, running.stop)
+  listening()
   return running
 }

@@ -6,7 +6,14 @@ import { createServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
+import { listening, plan, supervise } from './cluster.ts'
 import { processReading } from './memory.ts'
+
+/** Bun spreads the connections of a shared port (`reusePort`) over processes on Linux only. */
+const noSharedPort =
+  process.platform === 'linux'
+    ? null
+    : `Bun on ${process.platform} gives every connection to one of the processes sharing a port`
 
 /** `Bun.file` streams with sendfile where it can. */
 export const bunFiles: Files = {
@@ -70,17 +77,35 @@ export const bunMemory: Memory = {
   snapshot: async () => Bun.generateHeapSnapshot('v8'),
 }
 
-/** Runs `app` with `Bun.serve`. */
+/**
+ * Runs `app` with `Bun.serve`. With `workers` above 1 (on Linux), this process supervises that many copies of
+ * itself sharing the port, and the `Running` it returns stops them all.
+ */
 export function serveBun(
   app: AppLike,
   options: ServeOptions = {},
   argv: readonly string[] = [],
 ): Running {
   const opts = withDeployArgs(options, argv)
-  const server = createServer(app, opts, { files: bunFiles, host: 'bun', memory: bunMemory })
+  const role = plan(opts, noSharedPort)
+  if (role.role === 'primary') {
+    const { running, ready } = supervise(role.count, opts)
+    // A worker that can't start is said, and stops the supervisor.
+    ready.catch(() => {})
+    return running
+  }
+  const server = createServer(app, opts, {
+    files: bunFiles,
+    host: 'bun',
+    memory: bunMemory,
+    cpu: role.cpu,
+    cores: role.cores,
+  })
   const bun = Bun.serve({
     port: opts.port,
     hostname: opts.host,
+    // Workers share the port; Linux spreads the connections over them.
+    ...(role.role === 'worker' ? { reusePort: true } : {}),
     idleTimeout: opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT,
     // One more byte than the limit, so our own check answers with a clear 413.
     ...(opts.limits?.bodyBytes !== undefined
@@ -117,5 +142,6 @@ export function serveBun(
       ),
   }
   removeSignals = onSignals(opts, running.stop)
+  listening()
   return running
 }

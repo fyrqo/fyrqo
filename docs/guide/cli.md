@@ -34,6 +34,7 @@ fyrqo <command> [options]
 | `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
 | `--mode <app\|api>` | Serve pages and API, or only the API (env `FYRQO_MODE`) |
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
+| `--workers <auto\|n>` | The built server (`bun dist/index.js`, `node dist/node/index.js`, `dist/server/app`): how many run requests in parallel (env `FYRQO_WORKERS`; default `server.workers`). See [Capacity](/docs/deployment#capacity) |
 | `--strict-port` | Fail if the port is taken, instead of moving to the next free one |
 | `--root <dir>` | Project root (default: current directory). Its [`.env` files](/docs/server-and-browser-code#env-files) are the ones read, not those of the folder the command is run from |
 | `--cf-env <name>` | Cloudflare: the Wrangler environment to build, sync or dev for (env `CLOUDFLARE_ENV`) |

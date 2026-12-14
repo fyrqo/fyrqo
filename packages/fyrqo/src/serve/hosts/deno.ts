@@ -1,8 +1,11 @@
+import { SERVER_RESERVE, WORKER_RESTART_DELAY } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
+import type { CpuClock } from '../capacity.ts'
 import { createServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
+import { perProcessWarning, workerCount } from '../workers.ts'
 
 interface DenoServer {
   addr: { hostname: string; port: number }
@@ -15,15 +18,100 @@ interface DenoSocket {
   addEventListener(type: string, fn: (e: { data: unknown }) => void): void
 }
 interface DenoLike {
+  build: { os: string }
+  mainModule: string
   memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number }
   upgradeWebSocket(request: Request): { socket: DenoSocket; response: Response }
   serve(
-    options: { port: number; hostname: string; signal?: AbortSignal; onListen?: () => void },
+    options: {
+      port: number
+      hostname: string
+      signal?: AbortSignal
+      onListen?: () => void
+      reusePort?: boolean
+    },
     handler: (request: Request, info: { remoteAddr: { hostname: string } }) => Promise<Response>,
   ): DenoServer
 }
 
-/** Runs `app` with `Deno.serve`. */
+/** A worker thread of this server is named `fyrqo-worker:<count>`. */
+const WORKER_NAME = 'fyrqo-worker:'
+const STOP = 'fyrqo:stop'
+const STOPPED = 'fyrqo:stopped'
+
+/** The count, in a worker thread this server started; `undefined` in the main thread. */
+function threadCount(): number | undefined {
+  const name: unknown = Reflect.get(globalThis, 'name')
+  return typeof name === 'string' && name.startsWith(WORKER_NAME)
+    ? Number(name.slice(WORKER_NAME.length))
+    : undefined
+}
+
+/** Calls a function of the worker scope (`postMessage`, `close`), where there is one. */
+function scope(name: string, ...args: unknown[]): void {
+  const fn: unknown = Reflect.get(globalThis, name)
+  if (typeof fn === 'function') Reflect.apply(fn, globalThis, args)
+}
+
+/** The process's CPU time (all threads), from Deno's `process.cpuUsage`. */
+function denoCpu(): CpuClock | undefined {
+  const proc: unknown = Reflect.get(globalThis, 'process')
+  const fn: unknown =
+    typeof proc === 'object' && proc !== null ? Reflect.get(proc, 'cpuUsage') : undefined
+  if (typeof fn !== 'function') return undefined
+  return () => {
+    const u: unknown = Reflect.apply(fn, proc, [])
+    return typeof u === 'object' && u !== null
+      ? Number(Reflect.get(u, 'user')) + Number(Reflect.get(u, 'system'))
+      : 0
+  }
+}
+
+/**
+ * Deno's parallel serving: `count - 1` worker threads run the main module again, each serving the same port
+ * (`reusePort`, spread over them by Linux). One that fails is started again; `stop` drains them all.
+ */
+function threads(count: number, main: string, timeout: number): { stop(): Promise<void> } {
+  let stopping = false
+  const live = new Set<Worker>()
+  const start = (): void => {
+    const worker = new Worker(main, { type: 'module', name: `${WORKER_NAME}${count}` })
+    live.add(worker)
+    worker.addEventListener('error', (e) => {
+      e.preventDefault()
+      live.delete(worker)
+      worker.terminate()
+      if (stopping) return
+      console.error('[fyrqo] a worker thread failed: starting another')
+      setTimeout(start, WORKER_RESTART_DELAY)
+    })
+  }
+  for (let i = 1; i < count; i++) start()
+  const ended = (worker: Worker): Promise<void> =>
+    new Promise<void>((resolve) => {
+      const done = (): void => {
+        clearTimeout(late)
+        worker.terminate()
+        resolve()
+      }
+      const late = setTimeout(done, timeout)
+      worker.addEventListener('message', (e) => {
+        if (e.data === STOPPED) done()
+      })
+      worker.postMessage(STOP)
+    })
+  return {
+    stop: async () => {
+      stopping = true
+      await Promise.all([...live].map(ended))
+    },
+  }
+}
+
+/**
+ * Runs `app` with `Deno.serve`. With `workers` above 1 (on Linux), worker threads serve the same port beside this
+ * one, and the `Running` it returns stops them all.
+ */
 export function serveDeno(
   app: AppLike,
   options: ServeOptions = {},
@@ -31,14 +119,42 @@ export function serveDeno(
 ): Running {
   const deno = (globalThis as unknown as { Deno: DenoLike }).Deno
   const opts = withDeployArgs(options, argv)
-  // Deno has no heap snapshot API for a running program: readings only.
+  const inThread = threadCount()
+  const cores = Math.max(1, navigator.hardwareConcurrency || 1)
+  let count = inThread ?? 1
+  if (inThread === undefined) {
+    const plan = workerCount(opts.workers, opts.port, {
+      cores,
+      noSharedPort:
+        deno.build.os === 'linux'
+          ? null
+          : `Deno on ${deno.build.os} gives every connection to one of the servers sharing a port`,
+    })
+    if (plan.note) console.warn(plan.note)
+    count = plan.count
+    const warning = perProcessWarning(count, opts.perProcess)
+    if (warning) console.warn(warning)
+  }
+  const cpu = (opts.reserve ?? SERVER_RESERVE) > 0 ? denoCpu() : undefined
+  if (!cpu && inThread === undefined && (opts.reserve ?? SERVER_RESERVE) > 0)
+    console.warn("[fyrqo] this host can't read the process's CPU time: server.reserve is off")
+  // Deno has no heap snapshot API for a running program: readings only. The threads share one process, so its
+  // CPU time is measured against every core.
   const server = createServer(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
+    cpu,
+    cores,
   })
   const abort = new AbortController()
   const ds = deno.serve(
-    { port: opts.port, hostname: opts.host, signal: abort.signal, onListen: () => {} },
+    {
+      port: opts.port,
+      hostname: opts.host,
+      signal: abort.signal,
+      onListen: () => {},
+      ...(count > 1 ? { reusePort: true } : {}),
+    },
     (request, info) =>
       server.fetch(request, {
         remoteAddress: info.remoteAddr.hostname,
@@ -69,11 +185,24 @@ export function serveDeno(
         async () => {
           removeSignals()
           // Stops accepting and resolves when in-flight requests are done.
-          await ds.shutdown()
+          await Promise.all([ds.shutdown(), others?.stop()])
         },
         () => abort.abort(),
       ),
   }
-  removeSignals = onSignals(opts, running.stop)
+  const others =
+    inThread === undefined && count > 1
+      ? threads(count, deno.mainModule, shutdownTimeout(opts))
+      : null
+  if (inThread === undefined) removeSignals = onSignals(opts, running.stop)
+  // A thread stops when the main one asks.
+  else
+    globalThis.addEventListener('message', (e) => {
+      if (e instanceof MessageEvent && e.data === STOP)
+        void running.stop().then(() => {
+          scope('postMessage', STOPPED)
+          scope('close')
+        })
+    })
   return running
 }

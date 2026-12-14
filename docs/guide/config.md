@@ -25,7 +25,7 @@ export default defineConfig({
 
 Any option can be set per stage where its type says so: `{ dev: true, production: false }`. Invalid or unknown options stop `fyrqo dev` and `fyrqo build` with a message naming the option. The Rust runtime reads the same options, with the same defaults.
 
-Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `HOST`, and `--runtime` / `FYRQO_RUNTIME` at build time.
+Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `HOST`, `--workers` / `FYRQO_WORKERS`, and `--runtime` / `FYRQO_RUNTIME` at build time.
 
 ## TypeScript
 
@@ -101,9 +101,12 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.isr.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
 | `app.isr.store.prefix` | `string` | `"isr:"` | Key prefix of the cached pages in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each. |
 | `app.isr.maxHosts` | `number` | `256` | Hosts `revalidatePath` remembers for a custom `cache` store that has no `keys()`; the oldest is forgotten first, and its pages wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime. |
-| `server` | `object` | — | The production server. Flags (`--port`, `--host`, `--mode`) and `PORT` / `HOST` override it. |
+| `server` | `object` | — | The production server. Flags (`--port`, `--host`, `--mode`, `--workers`) and `PORT` / `HOST` / `FYRQO_WORKERS` override it. |
 | `server.port` | `number` | `3000` | Port. |
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
+| `server.workers` | `"auto" \| number` | `"auto"` | How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript (Bun on Linux, Node, Deno on Linux). `'auto'`: every core the process may use. `--workers` and `FYRQO_WORKERS` override it. |
+| `server.reserve` | `number` | `0.1` | The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off. |
+| `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After: 1`, counted in the metrics. |
 | `server.static` | `object` | — | Static files (the build's client folder). |
 | `server.static.immutablePrefix` | `string` | — | URL prefix of the files cached for good (`immutableCacheControl`). Default: `assetsPrefix`. |
 | `server.static.immutableCacheControl` | `string` | `"public, max-age=31536000, immutable"` | `cache-control` for hashed assets. |
@@ -443,6 +446,10 @@ These can't be changed, and this is why.
 | `ENV_MODE` | `"FYRQO_MODE"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_RUNTIME` | `"FYRQO_RUNTIME"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_STAGE` | `"FYRQO_ENV"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
+| `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
+| `CAPACITY_INTERVAL` | `1000` | Often enough to follow a peak, rarely enough that measuring costs nothing (RFC 0026). |
+| `CAPACITY_RETRY_AFTER` | `1` | A queue that is full now has room within the next measurement, one second later (RFC 0026). |
+| `WORKER_RESTART_DELAY` | `1000` | Keeps a worker that dies at once from restarting in a tight loop; long enough for that, short for a crash. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
 | `ENV_WORK_DIR` | `"FYRQO_WORK_DIR"` | The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it. |
 | `ENV_HOST` | `"HOST"` | The variable hosts set for the address to listen on. |

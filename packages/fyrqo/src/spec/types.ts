@@ -433,6 +433,14 @@ export interface ServeOptions {
   port?: number
   /** Interface. Default: `--host`, then `$HOST`, then `0.0.0.0`. */
   host?: string
+  /** How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript. `'auto'`: every core the process may use. Default: `--workers`, then `$FYRQO_WORKERS`, then `'auto'`. */
+  workers?: 'auto' | number
+  /** The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1. */
+  reserve?: number
+  /** Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024. */
+  queue?: number
+  /** Written by the build: what the app keeps in one process's memory (`isr`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker. */
+  perProcess?: string[]
   /** Static files, served before the app. */
   static?: StaticOptions
   /** Compression of text responses. On by default. */

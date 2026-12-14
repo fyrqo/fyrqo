@@ -82,6 +82,39 @@ Bun.serve({ fetch: handler })
 // Deno.serve(handler) · export default { fetch: handler } · …
 ```
 
+### Capacity
+
+A built server uses every core it may use (`server.workers: 'auto'`, which follows a container's CPU limit) and
+keeps part of the machine free, so a peak slows answers down instead of freezing the host:
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `server.workers` | `'auto'` | How many run requests in parallel. Rust: worker threads. TypeScript: processes sharing the port (one supervises them, starts another when one dies, and stops them together on `SIGTERM`/`SIGINT`). `--workers` or `FYRQO_WORKERS` set it at deploy time |
+| `server.reserve` | `0.1` | The part of the CPU left free. `0` turns it off |
+| `server.queue` | `1024` | Requests that may wait while the server is at its limit |
+
+**Sizing.** One machine, nothing else on it: keep `'auto'`. Several servers or other services on one machine: give
+each a count (`--workers 2`), or a container CPU limit. Processes need memory each (the app is loaded once in every
+TypeScript worker); threads on Rust don't. Bun spreads a shared port over processes on Linux only, and Deno serves
+on more threads on Linux only: elsewhere `'auto'` is 1, and a larger number prints why and runs 1. `fyrqo preview`
+on the TypeScript runtime runs one; port `0` (a free port) runs one.
+
+**The reserve.** Once a second the server measures the CPU its process used. While that is above `1 - reserve`
+(90%), a new request waits in the queue; running ones go on, and the queue moves as they finish. Health, readiness,
+metrics and profile endpoints answer at once, so an orchestrator still sees a live server. Below the limit nothing
+waits: the check is one comparison.
+
+**Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` and
+`{"status":503,"message":"Service Unavailable"}`, counted in `fyrqo_requests_total{status="503"}`. It means this
+server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
+something else: the app's `init` failed.
+
+**What each TypeScript worker keeps alone.** The in-memory ISR cache, `ctx.kv`'s memory driver, rate limit counts
+and realtime channels live in one process each. With more than one worker the server says which of them the app uses
+when it starts, and starts: share them with a shared driver (`data.kv: { driver: 'sqlite' }`, a `cache` store), or
+set `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
+do nothing there, and the build says so when one is set.
+
 ### Access logs
 
 `server.logs: true` writes one JSON line per request, from both the TS server and the Rust binary:
