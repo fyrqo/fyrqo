@@ -402,6 +402,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 
 | Default | Value | Change it with |
 | --- | --- | --- |
+| `TEST_START_TIMEOUT` | `30000` | `loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test` |
 | `RUST_DOCKER_IMAGE` | `"gcr.io/distroless/cc-debian12"` | `rust({ docker: { image } })` |
 | `CLOUDFLARE_TARGET` | `"workers"` | `cloudflare({ target })` |
 | `CLOUDFLARE_DIR` | `"cloudflare"` | `cloudflare({ dir })` |

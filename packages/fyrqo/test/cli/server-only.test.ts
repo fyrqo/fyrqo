@@ -220,6 +220,21 @@ export default function Home() {
     })
     expect(await buildError(root)).toBe('')
   })
+
+  test('fyrqo/test is for test files: app code that imports it fails the server build (RFC 0024)', async () => {
+    const root = create({
+      'src/routes/+page.tsx': `import { createContext } from '../lib/fake.ts'
+export const loader = () => ({ url: createContext().url.href })
+export default function Home() {
+  return <h1>Home</h1>
+}
+`,
+      'src/lib/fake.ts': "export { createContext } from 'fyrqo/test'",
+    })
+    expect(await buildError(root)).toContain(
+      'src/lib/fake.ts imports fyrqo/test, which is for test files only',
+    )
+  })
 })
 
 describe('the import graph walk', () => {

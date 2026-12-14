@@ -157,3 +157,20 @@ export function builtinGuard(): BunPlugin {
     },
   }
 }
+
+/**
+ * `fyrqo/test` is for test files (RFC 0024): the app's own modules, which the builds bundle, can't import it, so
+ * test helpers (and happy-dom) never ship. Its import fails the server build with the importing file.
+ */
+export function testKitGuard(root: string): BunPlugin {
+  return {
+    name: 'fyrqo:test-kit',
+    setup(build) {
+      build.onResolve({ filter: /^fyrqo\/test(\/.*)?$/ }, (args) => {
+        throw new Error(
+          `[fyrqo] ${display(root, args.importer)} imports ${args.path}, which is for test files only: move what it uses into the test, or into a module of the app that both import`,
+        )
+      })
+    },
+  }
+}

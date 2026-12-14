@@ -680,7 +680,9 @@
       "rfc": "0024",
       "id": "rust-test-client",
       "feature": "testClient on the Rust runtime",
-      "status": "todo"
+      "status": "done",
+      "commit": "385f7c6",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0025",

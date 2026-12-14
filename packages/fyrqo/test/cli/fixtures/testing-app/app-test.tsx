@@ -62,6 +62,16 @@ test('testClient: the whole app in-process, with a cookie jar and redirects', as
   expect(app.cookies.get('sid')).toBe('abc')
 })
 
+test('testClient as(): a visitor signed in through the session cookie the app reads', async () => {
+  await using built = await loadApp(import.meta.dir)
+  const app = testClient(built)
+  expect(await (await app.fetch('/api/whoami')).json()).toEqual({ user: null, authAge: null })
+  const ann = app.as({ user: 'ann' })
+  const me = await (await ann.fetch('/api/whoami')).json()
+  expect(me.user).toBe('ann')
+  expect(me.authAge).toBeLessThan(5)
+})
+
 test('clock and mockFetch', async () => {
   const start = Date.now()
   clock.advance('2h')

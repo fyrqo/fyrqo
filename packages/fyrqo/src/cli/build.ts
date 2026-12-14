@@ -40,7 +40,7 @@ import {
 } from '#router/scan'
 import type { Builtin, ClientManifest } from '#server'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
-import { builtinGuard, serverOnlyMessage, serverOnlyReaches } from './boundary.ts'
+import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
 import {
   ADDON_FILE,
@@ -588,6 +588,7 @@ export async function build(
       ...i18nDefine,
     },
     plugins: [
+      testKitGuard(config.root),
       frameworkResolver(config.root),
       images.plugin(),
       rustImportPlugin(rustLoader.crates, rustLoader.loader),
