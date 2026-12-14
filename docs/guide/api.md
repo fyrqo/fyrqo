@@ -5563,7 +5563,20 @@ See [Deployment](/docs/deployment).
 
 | Export | What it does |
 | --- | --- |
+| `notWritten` | What a static build leaves out, by route, and why. |
 | `staticAdapter` | Prerenders every page (and static GET endpoints) to files that any static host can serve. |
+
+#### `notWritten`
+
+What a static build leaves out, by route, and why: a static host serves files, so a dynamic route without
+`prerender = { entries }`, an endpoint's other methods and a page's `action` answer 404 there.
+
+```ts
+function notWritten(routes: readonly RouteDef[]): {
+    route: string;
+    why: string;
+}[]
+```
 
 #### `staticAdapter`
 

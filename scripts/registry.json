@@ -464,6 +464,7 @@
     ".changeset/server-workers.md": {"module":".changeset"},
     ".changeset/session-keys-once.md": {"module":".changeset"},
     ".changeset/starter-strict.md": {"module":".changeset"},
+    ".changeset/static-report.md": {"module":".changeset"},
     ".changeset/store-access.md": {"module":".changeset"},
     ".changeset/store-lifecycle.md": {"module":".changeset"},
     ".changeset/store-scopes.md": {"module":".changeset"},
