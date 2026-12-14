@@ -23,8 +23,8 @@ function noneLeft(): boolean {
 describe('leaks (RFC 0017)', () => {
   test('trees rendered with effects and listeners, then disposed, leave nothing', async () => {
     // Into a host out of the document: happy-dom keeps some of every node put into a document and taken out
-    // (about 44 bytes, with no Fyrqo code at all), which is not what is measured here.
-    const bytes = await growth(() => {
+    // (an object or so, with no Fyrqo code at all), which is not what is measured here.
+    const objects = await growth(() => {
       const host = document.createElement('div')
       const dispose = render(() => {
         const button = document.createElement('button')
@@ -37,7 +37,7 @@ describe('leaks (RFC 0017)', () => {
       }, host)
       dispose()
     })
-    expect(bytes).toBeLessThan(MAX_GROWTH)
+    expect(objects).toBeLessThan(MAX_GROWTH)
     expect(noneLeft()).toBe(true)
   })
 })

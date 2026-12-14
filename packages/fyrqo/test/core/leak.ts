@@ -3,13 +3,15 @@
  */
 import { heapStats } from 'bun:jsc'
 
-/** How many times each case runs; enough that a few bytes kept per run stand out from the heap's own noise. */
+/** How many times each case runs; enough that one object kept per run stands out from the engine's own caches. */
 export const RUNS = 10_000
 /**
- * The most the heap may grow per run, in bytes, once collected: a run that keeps even one small object (an effect,
- * a listener, a closure: 40 bytes and up) goes over it, while the engine's own caches settle well under it.
+ * The most live objects the heap may gain per run, once collected: a run that keeps even one (an effect, a listener,
+ * a closure) gains 1, while the engine's own caches settle near 0.03. Objects, not bytes: the heap's size also
+ * moves with memory the engine frees on its own (compiled code, and coverage's records under `--coverage`), which
+ * once showed a run that kept 10,000 objects as a heap 27 KB smaller.
  */
-export const MAX_GROWTH = 16
+export const MAX_GROWTH = 0.5
 
 /** The most collections `collect` runs while the heap still shrinks. */
 const MAX_COLLECTIONS = 20
@@ -24,21 +26,21 @@ export async function collect(): Promise<void> {
   for (let i = 0; i < MAX_COLLECTIONS; i++) {
     await Bun.sleep(0)
     Bun.gc(true)
-    const now = heapStats().heapSize
+    const now = heapStats().objectCount
     if (i >= 1 && now >= size) return
     size = now
   }
 }
 
-/** Runs `run` `RUNS` times after a warm-up, and gives how many bytes per run the collected heap grew by. */
+/** Runs `run` `RUNS` times after a warm-up, and gives how many live objects per run the collected heap gained. */
 export async function growth(run: () => unknown, runs = RUNS): Promise<number> {
   // The warm-up: the engine compiles, and caches fill, before the first measurement.
   for (let i = 0; i < runs / 10; i++) await run()
   await collect()
-  const before = heapStats().heapSize
+  const before = heapStats().objectCount
   for (let i = 0; i < runs; i++) await run()
   await collect()
-  return (heapStats().heapSize - before) / runs
+  return (heapStats().objectCount - before) / runs
 }
 
 /** Whether what `make` gives back is collected once nothing holds it: a `WeakRef` to it is cleared. */

@@ -214,7 +214,7 @@ export const __fr = render
 `,
   )
   try {
-    // What happy-dom keeps of an element put into the document and taken out (about 44 bytes, with no Fyrqo code
+    // What happy-dom keeps of an element put into the document and taken out (an object or so, with no Fyrqo code
     // at all), with the same waits: not what is measured here.
     const own = await growth(async () => {
       const plain = document.createElement('x-plain')
@@ -225,7 +225,7 @@ export const __fr = render
       await Promise.resolve()
     })
     let mounted = 0
-    const bytes = await growth(async () => {
+    const objects = await growth(async () => {
       const island = document.createElement('fyrqo-island')
       Object.assign(island.dataset, { c: leaky, e: 'Leak', p: '{}', s: 'load' })
       document.body.append(island)
@@ -237,7 +237,7 @@ export const __fr = render
       await Promise.resolve()
     })
     expect(mounted).toBeGreaterThan(0)
-    expect(bytes - own).toBeLessThan(MAX_GROWTH)
+    expect(objects - own).toBeLessThan(MAX_GROWTH)
     // No island's effect is left: changing the signal runs none.
     ran = 0
     shared.value++
