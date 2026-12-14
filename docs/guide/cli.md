@@ -98,6 +98,11 @@ bun create fyrqo my-app                       # Bun server
 bun create fyrqo my-site --adapter static     # static site
 bun create fyrqo my-app --adapter cloudflare  # Cloudflare Workers
 bun create fyrqo my-api --backend rust        # compiled to Rust, with a server/ crate
+bun create fyrqo my-api --include /api        # serves /api and what is under it (backend.routes)
 ```
+
+In a terminal, `bun create fyrqo` asks for what the flags leave out: the name, TypeScript or Rust, where it
+deploys, and which routes the app serves (all, only some, or all but some). `--yes`, or no terminal (CI), takes the
+defaults: TypeScript, the Bun server, every route.
 
 The template contains a layout, a home page with a counter island, a stylesheet, a favicon, `fyrqo.config.ts`, a strict `tsconfig.json`, `.gitignore`, and an `AGENTS.md` (with a `CLAUDE.md` that imports it) that tells AI coding assistants how to write Fyrqo code for this app.

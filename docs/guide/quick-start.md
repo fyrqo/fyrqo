@@ -16,6 +16,9 @@ bun install
 bun run dev
 ```
 
+`bun create fyrqo` asks a few questions (TypeScript or Rust, where it deploys, which routes it serves); press Enter
+for the defaults.
+
 Open http://localhost:3977 (if that port is taken, the next free one; the terminal shows which). Edit `src/routes/+page.tsx`, and the page reloads as soon as you save.
 
 ## Scripts
