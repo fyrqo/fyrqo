@@ -54,8 +54,17 @@ const problemJson = (status: number, body: object, headers: Record<string, strin
     headers: { 'content-type': 'application/problem+json', ...headers },
   })
 
-const random = spyOn(Math, 'random')
-afterEach(() => random.mockReset())
+// Jitter is random: a test that needs a known draw spies on Math.random, and every test gives it back, since other
+// files share this process (CI's coverage run) and Math.random() returning undefined broke their tab and port ids.
+let random: ReturnType<typeof spyOn<Math, 'random'>> | undefined
+const draw = (value: number): void => {
+  random ??= spyOn(Math, 'random')
+  random.mockReturnValue(value)
+}
+afterEach(() => {
+  random?.mockRestore()
+  random = undefined
+})
 
 describe('typed errors', () => {
   test('throw: false resolves to a result narrowed by ok and status', async () => {
@@ -158,7 +167,7 @@ describe('timeout', () => {
 
 describe('retry', () => {
   test('retryable statuses of idempotent methods, waiting what Retry-After asks', async () => {
-    random.mockReturnValue(0)
+    draw(0)
     const { fetch, seen } = scripted([
       problemJson(503, { title: 'Busy' }, { 'retry-after': '0' }),
       new Response('', { status: 502 }),
@@ -170,7 +179,7 @@ describe('retry', () => {
   })
 
   test('POST only with an Idempotency-Key; never past the limit; `retry: false` per call', async () => {
-    random.mockReturnValue(0)
+    draw(0)
     const busy = () => problemJson(503, { title: 'Busy' })
     const a = scripted([busy(), busy()])
     const api = createClient<Record<never, never>>({
@@ -204,7 +213,7 @@ describe('retry', () => {
   })
 
   test('network failures and timeouts are retried; other errors are not', async () => {
-    random.mockReturnValue(0)
+    draw(0)
     const { fetch, seen } = scripted([
       () => {
         throw new TypeError('Failed to fetch')
@@ -236,11 +245,11 @@ describe('retry', () => {
     })
     const busy = (after?: string) =>
       new Response('', { status: 503, headers: after ? { 'retry-after': after } : {} })
-    random.mockReturnValue(1)
+    draw(1)
     expect([1, 2, 3, 4, 5].map((n) => policy(failure(n, busy())))).toEqual([
       100, 200, 400, 800, 1000,
     ])
-    random.mockReturnValue(0.5)
+    draw(0.5)
     expect(policy(failure(2, busy()))).toBe(100)
     expect(policy(failure(1, busy('3')))).toBe(3000)
     expect(policy(failure(1, busy('6')))).toBeUndefined()
@@ -275,7 +284,7 @@ describe('retry', () => {
 
 describe('hooks', () => {
   test('onRequest before each try, onResponse may replace the answer, onError once at the end', async () => {
-    random.mockReturnValue(0)
+    draw(0)
     const { fetch, seen } = scripted([
       new Response('', { status: 401 }),
       new Response('', { status: 503 }),
