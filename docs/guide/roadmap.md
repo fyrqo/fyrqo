@@ -122,7 +122,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ ctx.cookies with secure defaults, both runtimes ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
 - ✅ ctx.session in an encrypted cookie: timeouts, key rotation, regenerate, destroy, authAge, both runtimes ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
 - ✅ sessions kept in ctx.kv (app.session.store: 'kv'): only the id in the cookie, ended on the server, both runtimes ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
-- a custom SessionStore interface for sessions, beyond ctx.kv
+- ✅ a custom SessionStore interface for sessions, beyond ctx.kv ([f2d4f8b](https://github.com/fyrqo/fyrqo/commit/f2d4f8b), 2026-12-15)
 - ✅ export const guard in pages, layouts and endpoints, typed ctx.locals.user, step-up ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
 - ✅ security.cspNonce: a nonce per request on Fyrqo scripts and ctx.nonce, both runtimes ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
 - ✅ Subresource Integrity on build scripts and stylesheets, import map integrity for import() ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
