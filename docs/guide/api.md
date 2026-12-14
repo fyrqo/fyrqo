@@ -344,7 +344,7 @@ function useContext<T>(ctx: Context<T>): T
 
 | Type | What it is |
 | --- | --- |
-| `ActionData` | The result of a route module's `action`, minus the `Response`s it may return. |
+| `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `AwaitProps` |  |
 | `Component` | A function component. |
@@ -364,7 +364,7 @@ function useContext<T>(ctx: Context<T>): T
 | `KeyedForProps` | `For` with a `key`. |
 | `LayoutId` | Ids of layouts (`+layout` files). |
 | `LayoutProps` | Props of a layout. |
-| `LoaderData` | Loader data of a route module. |
+| `LoaderData` | Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module. |
 | `Locals` | `ctx.locals`. |
 | `PageId` | Ids of routes with a `+page`. |
 | `PageProps` | Props of a page. |
@@ -387,12 +387,10 @@ function useContext<T>(ctx: Context<T>): T
 
 #### `ActionData`
 
-The result of a route module's `action`, minus the `Response`s it may return.
+The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return.
 
 ```ts
-type ActionData<Mod> = Mod extends {
-    action: (...a: never[]) => infer T;
-} ? Exclude<Awaited<T>, Response> : never
+type ActionData<Mod> = Mod extends `/${string}` ? ModuleActionData<PageOf<Mod>> : ModuleActionData<Mod>
 ```
 
 #### `AuditEvent`
@@ -585,12 +583,10 @@ type LayoutProps<R = unknown, P extends Params = Params> = IsId<R> extends true 
 
 #### `LoaderData`
 
-Loader data of a route module: what its `loader` resolves to, `undefined` without one.
+Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to.
 
 ```ts
-type LoaderData<Mod> = Mod extends {
-    loader: (...a: never[]) => infer T;
-} ? Awaited<T> : undefined
+type LoaderData<Mod> = Mod extends `/${string}` ? ModuleLoaderData<PageOf<Mod>> : ModuleLoaderData<Mod>
 ```
 
 #### `Locals`
@@ -2604,9 +2600,16 @@ function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Clien
 | --- | --- |
 | `ApiPaths` | Filled in by the generated `.fyrqo/types/api.d.ts`. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
+| `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
 | `ClientOptions` |  |
+| `ErrorOf` | The error answers an operation declares. |
+| `HttpMethod` | The methods an endpoint answers. |
 | `Operation` |  |
+| `Params` | A route's params (the same for every method), or a contract's. |
+| `Query` | The validated query of an operation. |
+| `RequestOf` | Everything a call sends. |
+| `ResponseOf` | The body of a response. |
 | `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
 
 #### `ApiPaths`
@@ -2627,6 +2630,14 @@ interface ApiSchemas {
 }
 ```
 
+#### `Body`
+
+The validated body of an operation, `undefined` without one.
+
+```ts
+type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
+```
+
 #### `ClientOptions`
 
 | Member | Type | What it is |
@@ -2634,6 +2645,27 @@ interface ApiSchemas {
 | `baseUrl?` | `string` | Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. |
 | `headers?` | `HeadersInit` |  |
 | `fetch?` | `typeof fetch` |  |
+
+#### `ErrorOf`
+
+The error answers an operation declares: `{ status: 404; problem: NotFound } | …`.
+
+```ts
+type ErrorOf<E, M extends HttpMethod = 'GET'> = {
+    [S in keyof Responses<Op<E, M>>]: `${S & (number | string)}` extends `2${string}` ? never : {
+        status: S;
+        problem: Responses<Op<E, M>>[S];
+    };
+}[keyof Responses<Op<E, M>>]
+```
+
+#### `HttpMethod`
+
+The methods an endpoint answers.
+
+```ts
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+```
 
 #### `Operation`
 
@@ -2643,6 +2675,42 @@ interface ApiSchemas {
 | `query?` | `Record<string, unknown>` |  |
 | `body?` | `unknown` |  |
 | `response` | `unknown` |  |
+
+#### `Params`
+
+A route's params (the same for every method), or a contract's.
+
+```ts
+type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, M>, 'params', Record<string, never>>
+```
+
+#### `Query`
+
+The validated query of an operation.
+
+```ts
+type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<string, never>>
+```
+
+#### `RequestOf`
+
+Everything a call sends.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `params` | `Params<E, M>` |  |
+| `query` | `Query<E, M>` |  |
+| `body` | `Body<E, M>` |  |
+| `headers` | `Headers` |  |
+
+#### `ResponseOf`
+
+The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`,
+`ResponseOf<'/api/users', 'POST', 201>`).
+
+```ts
+type ResponseOf<E, A extends HttpMethod | number = 'GET', S extends number = never> = A extends number ? StatusBody<Op<E, 'GET'>, A> : A extends HttpMethod ? [S] extends [never] ? Field<Op<E, A>, 'response', unknown> : StatusBody<Op<E, A>, S> : never
+```
 
 #### `RoutePaths`
 
@@ -2670,7 +2738,10 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `apiDts` | `.fyrqo/types/api.d.ts`. |
 | `ApiError` | A non-2xx answer; `problem` is the RFC 9457 body when the server sent one. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
+| `contract` | Declares an endpoint's contract. |
+| `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
 | `createClient` | Creates the typed client. |
+| `implement` | The server side of a contract. |
 | `invalid` | The 400 every validated route can answer with (same bytes on the Rust runtime). |
 | `ObjectSchema` | The schema `s.object()` returns. |
 | `OPENAPI_VERSION` | The OpenAPI version of the document `fyrqo/openapi` writes. |
@@ -2738,12 +2809,43 @@ query (arrays repeat the key).
 function buildUrl(base: string, path: string, params?: Record<string, unknown>, query?: Record<string, unknown>): string
 ```
 
+#### `contract`
+
+Declares an endpoint's contract. It holds only schemas, so it is safe to import anywhere.
+
+```ts
+function contract<const M extends HttpMethod, const Path extends string, P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>>(spec: RouteSpec<P, Q, B, Rs> & {
+    method: M;
+    path: Path;
+}): Contract<M, Path, P, Q, B, Rs>
+```
+
+#### `contractMismatches`
+
+Endpoints whose `implement(contract, …)` names another method or path than their route's
+(`"GET /api/users/[id]: the contract says POST /api/user/{id}"`): a build error.
+
+```ts
+function contractMismatches(routes: RouteDef[]): string[]
+```
+
 #### `createClient`
 
 Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths.
 
 ```ts
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+```
+
+#### `implement`
+
+The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
+(a `json()` of another type is a type error). The build checks the contract's method and path are the route's.
+
+```ts
+function implement<M extends HttpMethod, Path extends string, P extends SchemaSource | undefined, Q extends SchemaSource | undefined, B extends SchemaSource | undefined, Rs extends Responses>(c: Contract<M, Path, P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
+    readonly contract: Contract<M, Path, P, Q, B, Rs>;
+}
 ```
 
 #### `invalid`
@@ -2880,7 +2982,9 @@ An endpoint with typed, validated input:
 `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
 
 ```ts
-function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response>(spec: RouteSpec<P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>>
+function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response>(spec: RouteSpec<P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [
+    OkBody<Rs>
+] extends [undefined] ? ResponseData<Res> : OkBody<Rs>, ResponseTypes<Rs>>
 ```
 
 #### `routeSchemas`
@@ -3025,9 +3129,13 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 
 | Type | What it is |
 | --- | --- |
+| `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
 | `ClientOptions` |  |
+| `Contract` | An endpoint's contract. |
+| `ErrorOf` | The error answers an operation declares. |
 | `FromSchema` | The TS type a JSON Schema describes. |
+| `HttpMethod` | The methods an endpoint answers. |
 | `Infer` |  |
 | `InferSource` | The type a source accepts after parsing. |
 | `Issue` |  |
@@ -3036,8 +3144,13 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `JsonSchemaSource` | A JSON Schema object. |
 | `ObjectOutput` | What an object parses to. |
 | `OpenApiOptions` |  |
+| `Params` | A route's params (the same for every method), or a contract's. |
 | `ProblemDetails` |  |
+| `Query` | The validated query of an operation. |
+| `RequestOf` | Everything a call sends. |
 | `ResponseData` | The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`. |
+| `ResponseOf` | The body of a response. |
+| `ResponseTypes` | Each declared response's body, by status (`{ 200. |
 | `RouteHandler` | What an endpoint built with `route()` carries for the document generator. |
 | `RouteInput` |  |
 | `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
@@ -3048,6 +3161,14 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
 | `TypeOnly` | `type<T>()`. |
 
+#### `Body`
+
+The validated body of an operation, `undefined` without one.
+
+```ts
+type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
+```
+
 #### `ClientOptions`
 
 | Member | Type | What it is |
@@ -3055,6 +3176,29 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `baseUrl?` | `string` | Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. |
 | `headers?` | `HeadersInit` |  |
 | `fetch?` | `typeof fetch` |  |
+
+#### `Contract`
+
+An endpoint's contract: `contract({ method, path, …schemas })`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `method` | `M` |  |
+| `path` | `Path` | A route id (`/api/users/[id]`) or OpenAPI path (`/api/users/{id}`). |
+| `~types?` | `RouteTypes<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>>` | Types only: what a call sends and gets back. |
+
+#### `ErrorOf`
+
+The error answers an operation declares: `{ status: 404; problem: NotFound } | …`.
+
+```ts
+type ErrorOf<E, M extends HttpMethod = 'GET'> = {
+    [S in keyof Responses<Op<E, M>>]: `${S & (number | string)}` extends `2${string}` ? never : {
+        status: S;
+        problem: Responses<Op<E, M>>[S];
+    };
+}[keyof Responses<Op<E, M>>]
+```
 
 #### `FromSchema`
 
@@ -3074,6 +3218,14 @@ type FromSchema<S> = S extends {
 } ? FromSchema<A> : S extends {
     readonly allOf: infer A extends readonly unknown[];
 } ? Simplify<UnionToIntersection<FromSchema<A[number]>>> : S extends Json ? Typed<S> : unknown
+```
+
+#### `HttpMethod`
+
+The methods an endpoint answers.
+
+```ts
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 ```
 
 #### `InferSource`
@@ -3137,6 +3289,14 @@ type ObjectOutput<S extends Shape> = Simplify<{
 | `include?` | `string[]` | Path globs (`/api/*`) or tag names to include; default: every endpoint. |
 | `exclude?` | `string[]` | Path globs or tag names to leave out. |
 
+#### `Params`
+
+A route's params (the same for every method), or a contract's.
+
+```ts
+type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, M>, 'params', Record<string, never>>
+```
+
 #### `ProblemDetails`
 
 | Member | Type | What it is |
@@ -3146,6 +3306,25 @@ type ObjectOutput<S extends Shape> = Simplify<{
 | `detail?` | `string` |  |
 | `instance?` | `string` |  |
 
+#### `Query`
+
+The validated query of an operation.
+
+```ts
+type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<string, never>>
+```
+
+#### `RequestOf`
+
+Everything a call sends.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `params` | `Params<E, M>` |  |
+| `query` | `Query<E, M>` |  |
+| `body` | `Body<E, M>` |  |
+| `headers` | `Headers` |  |
+
 #### `ResponseData`
 
 The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`.
@@ -3154,6 +3333,27 @@ The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Res
 type ResponseData<T> = Awaited<T> extends {
     readonly '~data'?: () => infer D;
 } ? D : unknown
+```
+
+#### `ResponseOf`
+
+The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`,
+`ResponseOf<'/api/users', 'POST', 201>`).
+
+```ts
+type ResponseOf<E, A extends HttpMethod | number = 'GET', S extends number = never> = A extends number ? StatusBody<Op<E, 'GET'>, A> : A extends HttpMethod ? [S] extends [never] ? Field<Op<E, A>, 'response', unknown> : StatusBody<Op<E, A>, S> : never
+```
+
+#### `ResponseTypes`
+
+Each declared response's body, by status (`{ 200: User; 404: Problem }`).
+
+```ts
+type ResponseTypes<Rs> = {
+    [K in keyof Rs]: Rs[K] extends {
+        schema: infer S;
+    } ? InferSource<S> : Rs[K] extends ResponseSpec ? unknown : InferSource<Rs[K]>;
+}
 ```
 
 #### `RouteHandler`
@@ -3208,6 +3408,7 @@ What the typed client reads from a `route()` endpoint. Types only.
 | `query` | `In<Q>` |  |
 | `body` | `Body<B>` |  |
 | `response` | `R` | The 2xx schema of `responses`, else what the handler's `json()` returns. |
+| `responses` | `Rs` | Every declared response's body, by status. |
 
 #### `SchemaSource`
 
@@ -3234,7 +3435,7 @@ A `route()` endpoint with its input and response types (for the typed client).
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `~types?` | `RouteTypes<P, Q, B, R>` |  |
+| `~types?` | `RouteTypes<P, Q, B, R, Rs>` |  |
 
 #### `TypeOnly`
 
@@ -4315,7 +4516,7 @@ function searchString(search?: Record<string, unknown>): string
 
 | Type | What it is |
 | --- | --- |
-| `ActionData` | The result of a route module's `action`, minus the `Response`s it may return. |
+| `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `Boundary` | An error page plus the layouts that wrap it. |
 | `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
@@ -4336,7 +4537,7 @@ function searchString(search?: Record<string, unknown>): string
 | `LayoutModule` |  |
 | `LayoutProps` | Props of a layout. |
 | `Layouts` | Layouts by folder id. |
-| `LoaderData` | Loader data of a route module. |
+| `LoaderData` | Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module. |
 | `LoadingModule` | `+loading.tsx`. |
 | `Locale` | A locale of the app (`'en' \| 'es'`), or any string before `fyrqo sync` (or without `i18n`). |
 | `Locales` | The app's locales (`i18n.locales`). |
@@ -4364,12 +4565,10 @@ function searchString(search?: Record<string, unknown>): string
 
 #### `ActionData`
 
-The result of a route module's `action`, minus the `Response`s it may return.
+The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return.
 
 ```ts
-type ActionData<Mod> = Mod extends {
-    action: (...a: never[]) => infer T;
-} ? Exclude<Awaited<T>, Response> : never
+type ActionData<Mod> = Mod extends `/${string}` ? ModuleActionData<PageOf<Mod>> : ModuleActionData<Mod>
 ```
 
 #### `AuditEvent`
@@ -4582,12 +4781,10 @@ interface Layouts {
 
 #### `LoaderData`
 
-Loader data of a route module: what its `loader` resolves to, `undefined` without one.
+Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to.
 
 ```ts
-type LoaderData<Mod> = Mod extends {
-    loader: (...a: never[]) => infer T;
-} ? Awaited<T> : undefined
+type LoaderData<Mod> = Mod extends `/${string}` ? ModuleLoaderData<PageOf<Mod>> : ModuleLoaderData<Mod>
 ```
 
 #### `LoadingModule`

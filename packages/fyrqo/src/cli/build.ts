@@ -21,6 +21,7 @@ import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
 import {
   apiDts,
+  contractMismatches,
   openapiDocument,
   operationSchemas,
   schemaGaps,
@@ -286,6 +287,14 @@ export function createApp(manifest, options) {
   return file
 }
 
+/** Whether any route file's text has `needle` (cheap: read, not imported; whatever the files are named). */
+function routesUse(dir: string, needle: string): boolean {
+  if (!existsSync(dir)) return false
+  for (const f of new Bun.Glob('**/*.{ts,tsx,js,jsx,mts}').scanSync({ cwd: dir }))
+    if (readFileSync(join(dir, f), 'utf8').includes(needle)) return true
+  return false
+}
+
 /**
  * From the built routes: the OpenAPI document and docs page (served as builtins by both
  * runtimes), `.fyrqo/types/api.d.ts` for the typed client, and `operations.json` (the JSON
@@ -300,11 +309,18 @@ async function apiArtifacts(
   const rust = config.backend.runtime === 'rust'
   // A portable app's schemas must validate the same on the Rust runtime (`pattern` syntax).
   const portable = rust || config.portable
-  if (!api.document && !portable) return { builtins: [] }
+  // `implement(contract, …)` in a route: its contract's method and path are checked against the route's.
+  const contracts = routesUse(config.routesDir, 'implement(')
+  if (!api.document && !portable && !contracts) return { builtins: [] }
   const { routes, channels } = (await import(`${join(serverDir, 'app.js')}?api=${Date.now()}`)) as {
     routes: RouteDef[]
     channels?: Record<string, { contract?: Contract }>
   }
+  const wrong = contractMismatches(routes)
+  if (wrong.length)
+    throw new Error(
+      `Endpoints that implement another endpoint's contract:\n${wrong.map((w) => `  ${w}`).join('\n')}`,
+    )
   // Asked for a library schema's JSON Schema when the library has no Standard JSON Schema of its own (RFC 0021).
   useJsonSchemaConverter(api.toJsonSchema ?? undefined)
   if (portable) {

@@ -94,11 +94,15 @@ function describesApi(init: Node | null | undefined, scope: Scope): boolean {
   return false
 }
 
-/** `route(spec, handler)` → the handler (the spec becomes `operations.json` at build time). */
+/**
+ * `route(spec, handler)` and `implement(contract, handler)` → the handler (the spec becomes `operations.json` at
+ * build time).
+ */
 function routeHandler(init: Node | null): Node | undefined {
   if (init?.type !== 'CallExpression') return undefined
   const callee = unwrapTs(init.callee)
-  if (callee.type !== 'Identifier' || callee.name !== 'route') return undefined
+  if (callee.type !== 'Identifier' || (callee.name !== 'route' && callee.name !== 'implement'))
+    return undefined
   const fn = init.arguments[1] ? unwrapTs(init.arguments[1]) : undefined
   return fn && isFnNode(fn) ? fn : undefined
 }

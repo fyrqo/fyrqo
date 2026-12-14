@@ -1,13 +1,22 @@
 /** Type assertions over the generated `routes.d.ts`; `route-types.test.ts` runs tsc on this app. */
 import {
+  type ActionData,
   type EndpointId,
   href,
   type LayoutProps,
+  type LoaderData,
   type PageId,
   type PageProps,
   type RequestContext,
 } from 'fyrqo'
-import { createClient } from 'fyrqo/client'
+import {
+  type Body,
+  createClient,
+  type Params,
+  type Query,
+  type RequestOf,
+  type ResponseOf,
+} from 'fyrqo/client'
 import { connect } from 'fyrqo/realtime'
 import type { Post } from './routes/blog/[slug]/+page.tsx'
 
@@ -35,6 +44,16 @@ export type Checks = [
   Expect<Equal<RequestContext<'/api/users/[id]'>['params'], { id: string }>>,
   Expect<Equal<RequestContext<'/blog/[slug]'>['search'], { page: number; q?: string | undefined }>>,
   Expect<Equal<RequestContext<'/about'>['search'], Record<string, never>>>,
+  // Loader and action data by route id, as by module.
+  Expect<Equal<LoaderData<'/blog/[slug]'>, { post: Post; page: number }>>,
+  Expect<Equal<ActionData<'/blog/[slug]'>, { saved: true }>>,
+  // Request and response types by route id: from route()'s schemas, else from the handler and json().
+  Expect<Equal<Params<'/api/users/[id]'>, { id: string }>>,
+  Expect<Equal<ResponseOf<'/api/users/[id]', 'GET'>, { id: string; name: string }>>,
+  Expect<Equal<Body<'/api/items', 'POST'>, { name: string }>>,
+  Expect<Equal<ResponseOf<'/api/items', 'POST', 201>, { id: number; name: string }>>,
+  Expect<Equal<Query<'/api/items', 'GET'>, { limit: number }>>,
+  Expect<Equal<RequestOf<'/api/items', 'POST'>['body'], { name: string }>>,
   // A literal that is no route: `never`, not `unknown`.
   Expect<Equal<PageProps<'/blgo'>['data'], never>>,
   // The generic forms still work.

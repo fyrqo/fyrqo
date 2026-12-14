@@ -1,6 +1,14 @@
 /** TS declarations for the typed client, from the OpenAPI document. */
 
 type Json = Record<string, unknown>
+const isJson = (v: unknown): v is Json => typeof v === 'object' && v !== null
+
+/** A response's body as a TS type: its first media type's schema, `unknown` without one. */
+function bodyType(response: unknown, indent: string): string {
+  const content = isJson(response) ? response.content : undefined
+  const first = isJson(content) ? Object.values(content)[0] : undefined
+  return isJson(first) && isJson(first.schema) ? schemaToTs(first.schema, indent) : 'unknown'
+}
 
 const key = (k: string): string => (/^[A-Za-z_$][\w$]*$/.test(k) ? k : JSON.stringify(k))
 
@@ -69,10 +77,11 @@ export function apiDts(doc: Json, module = 'fyrqo/client'): string {
         fields.push(`body: ${schemaToTs(Object.values(body)[0]?.schema as Json, '        ')}`)
       const responses = (op.responses ?? {}) as Record<string, Json>
       const ok = Object.keys(responses).find((c) => /^2\d\d$/.test(c))
-      const content = ok ? (responses[ok]?.content as Record<string, Json> | undefined) : undefined
-      fields.push(
-        `response: ${content ? schemaToTs(Object.values(content)[0]?.schema as Json, '        ') : 'unknown'}`,
-      )
+      fields.push(`response: ${ok ? bodyType(responses[ok], '        ') : 'unknown'}`)
+      const byStatus = Object.entries(responses)
+        .filter(([code]) => /^\d{3}$/.test(code))
+        .map(([code, r]) => `${code}: ${bodyType(r, '          ')}`)
+      fields.push(`responses: { ${byStatus.join('; ')} }`)
       out += `      ${method}: {\n${fields.map((f) => `        ${f}`).join('\n')}\n      }\n`
     }
     out += '    }\n'

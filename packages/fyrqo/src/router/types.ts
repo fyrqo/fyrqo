@@ -96,12 +96,18 @@ export type SearchInput<R extends string> = [SearchSchema<R>] extends [undefined
 /** A value `href` can put in a query string. */
 export type SearchValue = string | number | boolean
 
-/** Loader data of a route module: what its `loader` resolves to, `undefined` without one. */
-export type LoaderData<Mod> = Mod extends { loader: (...a: never[]) => infer T }
+/** Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to. */
+export type LoaderData<Mod> = Mod extends `/${string}`
+  ? ModuleLoaderData<PageOf<Mod>>
+  : ModuleLoaderData<Mod>
+type ModuleLoaderData<Mod> = Mod extends { loader: (...a: never[]) => infer T }
   ? Awaited<T>
   : undefined
-/** The result of a route module's `action`, minus the `Response`s it may return. */
-export type ActionData<Mod> = Mod extends { action: (...a: never[]) => infer T }
+/** The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. */
+export type ActionData<Mod> = Mod extends `/${string}`
+  ? ModuleActionData<PageOf<Mod>>
+  : ModuleActionData<Mod>
+type ModuleActionData<Mod> = Mod extends { action: (...a: never[]) => infer T }
   ? Exclude<Awaited<T>, Response>
   : never
 

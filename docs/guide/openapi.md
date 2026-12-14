@@ -33,6 +33,37 @@ export const GET = route(
 - **Schemas:** `s.string()` (`.min`, `.max`, `.email()`, `.uuid()`, `.url()`, `.pattern()`), `s.number()`, `s.integer()`, `s.boolean()`, `s.enum([...])`, `s.array()`, `s.object()` (`.strict()`), `s.union()`, `s.unknown()`, plus `.optional()`, `.nullable()`, `.default()`, `.describe()`, `.named()`. They emit **JSON Schema 2020-12** and implement **Standard Schema**.
 - **Validation:** bad params, query or body get `400 application/problem+json` (**RFC 9457**) listing each failing field. Query strings are coerced (`"10"` → `10`). The TS and Rust runtimes give identical messages.
 
+### Contract first
+
+A contract holds an endpoint's method, path and schemas, and nothing else, so islands, tests and other services can import it. The route implements it:
+
+```ts title="src/contracts/users.ts"
+import { contract, Problem, s } from 'fyrqo/openapi'
+
+export const User = s.object({ id: s.string().uuid(), name: s.string() }).named('User')
+
+export const getUser = contract({
+  method: 'GET',
+  path: '/api/users/[id]', // a route id, or the OpenAPI path '/api/users/{id}'
+  params: s.object({ id: s.string().uuid() }),
+  query: s.object({ limit: s.integer().min(1).max(50).default(10) }),
+  responses: { 200: User, 404: Problem },
+})
+```
+
+```ts title="src/routes/api/users/[id]/+server.ts"
+import { implement, problem } from 'fyrqo/openapi'
+import { json } from 'fyrqo/server'
+import { getUser } from '../../../../contracts/users.ts'
+
+export const GET = implement(getUser, async (ctx, { params, query }) => {
+  const user = await findUser(params.id)
+  return user ? json(user) : problem(404, { detail: `No user ${params.id}` })
+})
+```
+
+`implement` validates and types the input as `route()` does, and the contract's schemas document the endpoint. A `json()` that is not the contract's 2xx body is a type error; other responses (`problem()`, a plain `Response`) are allowed. A contract whose method or path is not the route's fails the build, naming both. Both runtimes serve it: the Rust compiler reads `implement` like `route()`.
+
 ### Schemas from any library
 
 A schema can come from what the app already uses, in `params`, `query`, `body`, `responses` and a route's `search`:
@@ -115,5 +146,28 @@ const user = await api.get('/api/users/[id]', { params: { id } })
 ```
 
 A `route()` handler is typed from its schemas; a plain `GET = () => json(data)` endpoint from what it passes to `json()`. Arguments are required when the route has params or a body. Where both name the same URL, the OpenAPI path (`{id}`) and the route id (`[id]`) give the same types.
+
+A contract is called with `call`, which takes its method and path from it. `import type` is enough, so the contract adds no bytes to the island:
+
+```ts
+import type { getUser } from '../contracts/users.ts'
+const user = await api.call(getUser, { params: { id } })
+```
+
+**Types for every part of a call**, from `fyrqo/client`. Each takes a route id, an OpenAPI path, a contract (`typeof getUser`) or a `route()` handler (`typeof GET`):
+
+```ts
+import type { Body, ErrorOf, Params, Query, RequestOf, ResponseOf } from 'fyrqo/client'
+
+type P = Params<'/api/users/[id]'>              // { id: string }
+type Q = Query<'/api/users/[id]', 'GET'>        // the validated query: { limit: number }
+type B = Body<'/api/users', 'POST'>             // the validated body
+type R = ResponseOf<'/api/users/[id]', 'GET'>   // the 2xx body
+type C = ResponseOf<'/api/users', 'POST', 201>  // one status' body
+type E = ErrorOf<typeof getUser>                // { status: 404; problem: … } | …
+type All = RequestOf<typeof getUser>            // { params; query; body; headers }
+```
+
+Pages have the same by route id: `LoaderData<'/blog/[slug]'>` and `ActionData<'/cart'>`, as well as `LoaderData<typeof import('./+page.tsx')>`.
 
 A `+server.ts` or `+page.tsx` can also export `search` (an `s.object`): the query string is then parsed into `ctx.search` for every method, and the schema appears in the document. See [Search params](/docs/routing#search-params).

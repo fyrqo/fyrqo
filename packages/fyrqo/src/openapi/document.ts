@@ -233,3 +233,23 @@ export function schemaGaps(routes: RouteDef[]): string[] {
   }
   return out
 }
+
+/**
+ * Endpoints whose `implement(contract, …)` names another method or path than their route's
+ * (`"GET /api/users/[id]: the contract says POST /api/user/{id}"`): a build error.
+ */
+export function contractMismatches(routes: RouteDef[]): string[] {
+  const out: string[] = []
+  for (const r of routes)
+    for (const method of METHODS) {
+      const fn: unknown = r.endpoint?.[method]
+      const c: unknown = typeof fn === 'function' ? Reflect.get(fn, 'contract') : undefined
+      if (typeof c !== 'object' || c === null) continue
+      const m = Reflect.get(c, 'method')
+      const p = Reflect.get(c, 'path')
+      if (typeof m !== 'string' || typeof p !== 'string') continue
+      if (m !== method || openapiPath(p) !== openapiPath(r.pattern))
+        out.push(`${method} ${r.pattern}: the contract says ${m} ${p}`)
+    }
+  return out
+}

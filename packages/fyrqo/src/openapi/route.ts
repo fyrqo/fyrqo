@@ -17,7 +17,7 @@ export interface ResponseSpec {
   contentType?: string
 }
 
-type Responses = Partial<Record<number | 'default', SchemaSource | ResponseSpec>>
+export type Responses = Partial<Record<number | 'default', SchemaSource | ResponseSpec>>
 
 /**
  * A `responses` entry is a `ResponseSpec` when it has `schema` or `contentType`, or nothing but a `description`;
@@ -59,7 +59,7 @@ export interface RouteSpec<
 
 type Ok = 200 | 201 | 202 | 203 | 204 | 206
 /** The body type of a spec's 2xx response, `undefined` when it names none. */
-type OkBody<Rs> = [keyof Rs & Ok] extends [never]
+export type OkBody<Rs> = [keyof Rs & Ok] extends [never]
   ? undefined
   : {
       [K in keyof Rs & Ok]: Rs[K] extends { schema: infer S }
@@ -69,18 +69,29 @@ type OkBody<Rs> = [keyof Rs & Ok] extends [never]
           : InferSource<Rs[K]>
     }[keyof Rs & Ok]
 
+/** Each declared response's body, by status (`{ 200: User; 404: Problem }`). */
+export type ResponseTypes<Rs> = {
+  [K in keyof Rs]: Rs[K] extends { schema: infer S }
+    ? InferSource<S>
+    : Rs[K] extends ResponseSpec
+      ? unknown
+      : InferSource<Rs[K]>
+}
+
 /** What the typed client reads from a `route()` endpoint. Types only. */
-export interface RouteTypes<P, Q, B, R> {
+export interface RouteTypes<P, Q, B, R, Rs = Record<never, never>> {
   params: In<P>
   query: In<Q>
   body: Body<B>
   /** The 2xx schema of `responses`, else what the handler's `json()` returns. */
   response: R
+  /** Every declared response's body, by status. */
+  responses: Rs
 }
 
 /** A `route()` endpoint with its input and response types (for the typed client). */
-export interface TypedRouteHandler<P, Q, B, R> extends RouteHandler {
-  readonly '~types'?: RouteTypes<P, Q, B, R>
+export interface TypedRouteHandler<P, Q, B, R, Rs = Record<never, never>> extends RouteHandler {
+  readonly '~types'?: RouteTypes<P, Q, B, R, Rs>
 }
 
 /** The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`. */
@@ -325,7 +336,13 @@ export function route<
 >(
   spec: RouteSpec<P, Q, B, Rs>,
   handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>,
-): TypedRouteHandler<P, Q, B, [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>> {
+): TypedRouteHandler<
+  P,
+  Q,
+  B,
+  [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>,
+  ResponseTypes<Rs>
+> {
   // Resolved on the first request, then kept: no schema is rebuilt per request (RFC 0021).
   let sources: Sources | undefined
   const fn = (async (ctx: RequestContext) => {
