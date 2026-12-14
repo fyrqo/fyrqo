@@ -618,7 +618,9 @@
       "rfc": "0023",
       "id": "custom-drivers",
       "feature": "custom data drivers, named stores, conformance suite, typed ctx.db, transaction/batch/dialect",
-      "status": "todo"
+      "status": "done",
+      "commit": "2e125b0",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0023",
