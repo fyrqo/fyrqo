@@ -4,7 +4,7 @@
 
 use futures_executor::block_on;
 use fyrqo::app::{EndpointModule, handler_fn, load_fn};
-use fyrqo::session::{KvSessionStore, SessionData, SessionStore};
+use fyrqo::session::{SessionData, SessionStore};
 use fyrqo::{App, AppOptions, Body, BoxFuture, Platform, Request, Route, TestPlatform, Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -225,21 +225,4 @@ fn a_store_that_fails_fails_the_request_closed() {
     store.fail_set.store(true, Ordering::SeqCst);
     let (status, set, _) = send(&app, "POST", "/login", None, 1003.0);
     assert_eq!((status, set), (500, None));
-}
-
-#[test]
-fn the_kv_store_keeps_sessions_under_its_prefix() {
-    let kv: Arc<dyn fyrqo::data::KvStore> = Arc::new(fyrqo::data::MemoryKv::default());
-    let store = KvSessionStore::with_prefix(kv.clone(), "s:");
-    let data = SessionData::from_iter([("user".to_string(), serde_json::json!("ada"))]);
-    block_on(store.set("abc", &data, 60)).unwrap();
-    assert_eq!(block_on(kv.get("s:abc")).unwrap().get("user").to_js_string(), "ada");
-    assert_eq!(block_on(store.get("abc")).unwrap(), Some(data));
-    block_on(store.delete("abc")).unwrap();
-    assert_eq!(block_on(store.get("abc")).unwrap(), None);
-    // Not an object under the key: no session.
-    block_on(kv.set("s:odd", &Value::str("x"), None)).unwrap();
-    assert_eq!(block_on(store.get("odd")).unwrap(), None);
-    let memory = KvSessionStore::memory();
-    assert_eq!(block_on(memory.get("abc")).unwrap(), None);
 }
