@@ -62,7 +62,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0017 Performance and memory contract](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0017-performance-contract.md) | Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes | 4 of 4 |
 | [0018 Enterprise readiness: security, compliance, operations and support](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0018-enterprise-readiness.md) | Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy | 16 of 23 |
 | [0019 Complete APIs, and end-to-end types in every topology](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0019-apis-and-end-to-end-types.md) | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client | 4 of 14 |
-| [0020 Fyrqo's principles, enforced by CI](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0020-principles-enforced.md) | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export | 3 of 5 |
+| [0020 Fyrqo's principles, enforced by CI](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0020-principles-enforced.md) | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export | 4 of 5 |
 | [0021 Schemas and types from any source](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0021-schemas-from-any-source.md) | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes | 1 of 4 |
 | [0022 Project setup: interactive create, init, add and generate](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0022-project-setup.md) | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects | 2 of 5 |
 | [0023 Pluggable data drivers, jobs and schedules](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md) | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host | 3 of 5 |
@@ -165,7 +165,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ type-escape ratchet and defaults classification with the Fixed by design table ([52ce7f7](https://github.com/fyrqo/fyrqo/commit/52ce7f7), 2026-12-11)
 - ✅ options for every default that should have one, renamed-conventions fixture ([3ad822c](https://github.com/fyrqo/fyrqo/commit/3ad822c), 2026-12-11)
 - ✅ no-JS fixture ([bf31e3c](https://github.com/fyrqo/fyrqo/commit/bf31e3c), 2026-12-11)
-- typed AST adapter and DOM guards: as unknown as to 0
+- ✅ typed AST adapter and DOM guards: as unknown as to 0 ([95fabba](https://github.com/fyrqo/fyrqo/commit/95fabba), 2026-12-14)
 - type tests for every public export
 
 #### RFC 0021: Schemas and types from any source

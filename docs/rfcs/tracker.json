@@ -532,7 +532,9 @@
       "rfc": "0020",
       "id": "zero-escapes",
       "feature": "typed AST adapter and DOM guards: as unknown as to 0",
-      "status": "todo"
+      "status": "done",
+      "commit": "95fabba",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0020",
