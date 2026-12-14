@@ -111,3 +111,20 @@ test('a Cloudflare app gets wrangler.jsonc, the adapter and wrangler, on either 
   // `fyrqo add cloudflare` writes the same file.
   expect(wranglerStarter('a')).toBe(addStarter('a'))
 })
+
+test('--include and --exclude choose the routes the app serves (backend.routes)', () => {
+  expect(parseArgs(['api', '--include', '/api,health', '--exclude', '/api/internal'])).toEqual({
+    name: 'api',
+    adapter: 'bun',
+    backend: 'ts',
+    routes: { include: ['/api', '/health'], exclude: ['/api/internal'] },
+  })
+  const dir = join(mkdtempSync(join(tmpdir(), 'create-fyrqo-')), 'api')
+  scaffold(
+    { name: 'api', adapter: 'rust', backend: 'rust', routes: { include: ['/api'] } },
+    dir,
+    '0.1.0',
+  )
+  const config = readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')
+  expect(config).toContain("backend: { runtime: 'rust', routes: { include: ['/api'] } },")
+})

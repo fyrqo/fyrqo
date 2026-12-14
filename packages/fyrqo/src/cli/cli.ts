@@ -19,6 +19,7 @@ import { generatePreviews } from './og.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
+import { formatRouteReport, routeReport } from './routes.ts'
 import {
   buildRust,
   buildWorker,
@@ -221,6 +222,14 @@ export async function run(args: string[]): Promise<void> {
     console.log(`
 ${configured ? '' : "  Add the target to fyrqo.config.ts:  adapter: tauri()  (from 'fyrqo/tauri')\n"}  Then: bun run build, and bunx @tauri-apps/cli dev (or build; android init / ios init for mobile).
 ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a placeholder was written); every build updates them.\n"}`)
+    return
+  }
+  if (command === 'routes') {
+    const config = await loadConfig(root, 'production', overrides)
+    const lists = config.backend.routes
+    console.log(
+      formatRouteReport(await routeReport(config.routesDir, lists, config.api.base), lists),
+    )
     return
   }
   if (command === 'preview') return preview(root, port, strict, overrides)
