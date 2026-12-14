@@ -29,7 +29,7 @@ Route files in a folder under `src/routes` (`blog/[slug]`, `docs/[...path]`, `[[
 
 | File | Purpose |
 | --- | --- |
-| `+page.tsx` | Page. Exports `default` (receives `{ data, params, url, form }`), and optionally `loader`, `action`, `head`, `prerender`, `entries`, `revalidate`, `ssr`, `cache` |
+| `+page.tsx` | Page. Exports `default` (receives `{ data, params, url, form }`), and optionally `loader`, `action`, `head`, `prerender`, `revalidate`, `ssr`, `cache` |
 | `+layout.tsx` | Wraps pages below it: `export default function Layout(props: LayoutProps<'/'>)` renders `{props.children}`; may export `loader` and `head` |
 | `+server.ts` | Endpoint: `export const GET = (ctx: RequestContext<'/api/x'>) => json(…)`; also `POST`, `PUT`, … |
 | `+error.tsx` | Error page for this folder and below; receives `ErrorProps` (`status`, `message`) |
@@ -44,7 +44,9 @@ Route files in a folder under `src/routes` (`blog/[slug]`, `docs/[...path]`, `[[
 - Short-circuit with `throw notFound()`, `throw error(403, 'msg')`, `throw redirect('/login')` (all from `fyrqo/server`).
 - `action` handles `<form method="post">` on the same page; its return value arrives as `form`. Works without JS.
 - `head`: an object or `({ data }) => ({ title, description, meta, links })`. Deeper levels replace `title` and `description`.
-- `export const prerender = true` renders at build time; dynamic routes list params with `export const entries = () => [{ slug: 'a' }]`.
+- `export const prerender = true` renders at build time; a dynamic route lists its params with `export const prerender = { entries: () => [{ slug: 'a' }] }`.
+- `export const revalidate = 60` caches the page and refreshes it on the first request after 60 s; `{ every: 60 }` refreshes on a timer instead, `{ stale: false }` makes requests wait for a fresh copy, `{ tags: ['posts'] }` lets `revalidateTag('posts')` drop it. With `prerender` too, the build's copy starts the cache.
+- `export const cache` sets `Cache-Control`: a string, `{ maxAge, sMaxAge, ... }`, or `false` (`no-store`). The same three exports work on a `GET` endpoint.
 - Loaders, actions and `head` never reach the browser. Only what you render or pass to an island as props does.
 
 ## Islands
@@ -113,4 +115,4 @@ API on the server, set `portable: false` in `fyrqo.config.ts`. See https://www.f
 - Adding `.js` files, loosening `tsconfig.json`, or editing `.fyrqo/` or `dist/`.
 - `prerender` or `revalidate` on pages that read cookies or need a login (everyone gets the same file).
 - With the static adapter there is no server: no `action`s, no per-request loaders or middleware.
-- Forgetting `entries` for a dynamic route that should be prerendered.
+- Forgetting `prerender = { entries }` for a dynamic route that should be prerendered.
