@@ -187,9 +187,9 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 - custom data drivers, named stores, conformance suite, typed ctx.db, transaction/batch/dialect
 - Rust driver traits and config for custom drivers (interfaces only)
-- ✅ ctx.jobs on every host: memory and Database drivers, retries, dead letters ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
-- ✅ schedules with a cross-instance lock, host cron config ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
-- ✅ Cloudflare Queues job driver (the host's queue) and fyrqo jobs ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
+- ✅ ctx.jobs on every host: memory and Database drivers, retries, dead letters ([5a9ac46](https://github.com/fyrqo/fyrqo/commit/5a9ac46), 2026-12-14)
+- ✅ schedules with a cross-instance lock, host cron config ([5a9ac46](https://github.com/fyrqo/fyrqo/commit/5a9ac46), 2026-12-14)
+- ✅ Cloudflare Queues job driver (the host's queue) and fyrqo jobs ([5a9ac46](https://github.com/fyrqo/fyrqo/commit/5a9ac46), 2026-12-14)
 
 #### RFC 0024: Testing kit (`fyrqo/test`)
 
@@ -199,7 +199,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ fyrqo/test testStore ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
 - ✅ fyrqo/test clock and mockFetch ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
 - fyrqo/test job helpers (ctx.jobs.sent(), runJobs()), with RFC 0023 jobs
-- ✅ testClient on the Rust runtime ([385f7c6](https://github.com/fyrqo/fyrqo/commit/385f7c6), 2026-12-14)
+- ✅ testClient on the Rust runtime ([3b9f745](https://github.com/fyrqo/fyrqo/commit/3b9f745), 2026-12-14)
 
 #### RFC 0025: Outbound HTTP in portable code
 

@@ -72,6 +72,12 @@ fn platform(env: &[(&str, &str)]) -> Arc<dyn Platform> {
     Arc::new(TestPlatform { env: env.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect() })
 }
 
+/// The real time. The platform a request sets is the process's clock for `ctx.kv` expiry while tests run in
+/// parallel, so a test platform never fakes it: another test's stored session would read as expired.
+fn real_now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+}
+
 fn send(app: &App, r: Request) -> (u16, fyrqo::http::HeaderMap, String) {
     send_on(app, r, platform(&[]))
 }
@@ -765,7 +771,7 @@ impl Platform for Forwarding {
         drop(task);
     }
     fn now_ms(&self) -> f64 {
-        0.0
+        real_now_ms()
     }
     fn sleep(&self, _ms: u64) -> fyrqo::BoxFuture<'static, ()> {
         Box::pin(futures_util::future::pending())
@@ -1555,7 +1561,7 @@ impl Platform for KeepsTasks {
         self.tasks.lock().unwrap().push(task);
     }
     fn now_ms(&self) -> f64 {
-        0.0
+        real_now_ms()
     }
     fn sleep(&self, _ms: u64) -> fyrqo::BoxFuture<'static, ()> {
         Box::pin(std::future::pending())

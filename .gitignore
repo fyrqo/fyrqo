@@ -17,3 +17,7 @@ target
 
 # scripts/bench-compare.ts checks the base out here while it runs.
 .bench/
+
+# Claude Code session state (locks, local settings): never part of the repository
+.claude/*.lock
+.claude/settings.local.json

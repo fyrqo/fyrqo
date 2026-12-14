@@ -617,7 +617,7 @@
       "id": "jobs",
       "feature": "ctx.jobs on every host: memory and Database drivers, retries, dead letters",
       "status": "done",
-      "commit": "38e8e81",
+      "commit": "5a9ac46",
       "date": "2026-12-14"
     },
     {
@@ -625,7 +625,7 @@
       "id": "schedules",
       "feature": "schedules with a cross-instance lock, host cron config",
       "status": "done",
-      "commit": "38e8e81",
+      "commit": "5a9ac46",
       "date": "2026-12-14"
     },
     {
@@ -633,7 +633,7 @@
       "id": "job-drivers",
       "feature": "Cloudflare Queues job driver (the host's queue) and fyrqo jobs",
       "status": "done",
-      "commit": "38e8e81",
+      "commit": "5a9ac46",
       "date": "2026-12-14"
     },
     {
@@ -687,7 +687,7 @@
       "id": "rust-test-client",
       "feature": "testClient on the Rust runtime",
       "status": "done",
-      "commit": "385f7c6",
+      "commit": "3b9f745",
       "date": "2026-12-14"
     },
     {
