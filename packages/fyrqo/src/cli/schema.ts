@@ -1074,6 +1074,11 @@ export const configSpec: Spec = {
           type: 'string',
           doc: 'Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them.',
         },
+        validateResponses: perStage(
+          { type: 'boolean' },
+          "Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Both runtimes.",
+          { dev: d.API_VALIDATE_RESPONSES_DEV, production: d.API_VALIDATE_RESPONSES },
+        ),
         toJsonSchema: {
           type: 'any',
           doc: "A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own.",

@@ -5,6 +5,7 @@
  */
 import type { RouteParams, Routes } from '#router'
 import type { ApiPaths, RoutePaths } from './client.ts'
+import type { Result, Thrown } from './errors.ts'
 
 /** The methods an endpoint answers. */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -70,3 +71,12 @@ export interface RequestOf<E, M extends HttpMethod = 'GET'> {
   body: Body<E, M>
   headers: Headers
 }
+
+/** What a call with `throw: false` resolves to: `{ ok: true; data } | { ok: false; status: 404; problem } | …`. */
+export type ApiResult<E, M extends HttpMethod = 'GET'> = Result<
+  Op<E, M>,
+  Field<Op<E, M>, 'response', unknown>
+>
+
+/** The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it). */
+export type ApiErrorOf<E, M extends HttpMethod = 'GET'> = Thrown<Op<E, M>>

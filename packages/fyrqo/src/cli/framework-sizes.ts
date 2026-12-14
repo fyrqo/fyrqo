@@ -13,6 +13,8 @@
  *   i18n:        the fyrqo/i18n runtime of a translated app (lookups, links, locale); core excluded
  *   i18n-switch: what `setLocale()` loads on first use (the in-place swap); core and dom's morph excluded
  *   preference:  `preference()` from fyrqo/store; core excluded
+ *   client:      `createClient` from fyrqo/client, as an island calling the API loads it
+ *   client-retry: `createClient` with `backoff()`, the retry policy only apps that retry load
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -145,6 +147,11 @@ export const BUDGETS = {
   i18n: 1.75 * 1024,
   'i18n-switch': 1 * 1024,
   preference: 0.75 * 1024,
+  // Measured from RFC 0019's typed errors on: 821 B before them. Typed errors (`throw: false`), `timeout`, the hooks
+  // and the retry loop are in `createClient` (+496 B, 1,317 B); the retry policy is `backoff()`, its own module.
+  client: 1.3 * 1024,
+  // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B).
+  'client-retry': 1.67 * 1024,
 }
 
 export interface Size {
@@ -251,6 +258,11 @@ export async function measureSizes(): Promise<Size[]> {
         /\/link\.ts$/,
       ),
       await measure('preference', `export { preference } from ${q('#store')}`, ['#core']),
+      await measure('client', `export { createClient } from ${q('#openapi/client')}`),
+      await measure(
+        'client-retry',
+        `export { backoff, createClient } from ${q('#openapi/client')}`,
+      ),
     ]
   } finally {
     rmSync(tmp, { recursive: true, force: true })

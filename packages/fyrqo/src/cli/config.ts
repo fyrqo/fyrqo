@@ -675,6 +675,12 @@ export interface ApiConfig {
    * at `/v1/users`. Pages stay where their folders put them. Default: none.
    */
   base?: string
+  /**
+   * Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't
+   * match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in
+   * `preview` and production builds (which then carry none of it).
+   */
+  validateResponses?: Env<boolean>
   docs?: Omit<ApiDocsOptions, 'tryIt'> & {
     /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */
     enabled?: Env<boolean>
@@ -697,6 +703,8 @@ export interface ResolvedApi {
   toJsonSchema: JsonSchemaConverter | null
   /** `api.base`, when set. */
   base: string | undefined
+  /** `api.validateResponses` for this stage. */
+  validateResponses: boolean
 }
 
 async function resolveApi(
@@ -710,8 +718,21 @@ async function resolveApi(
   const docsOn = resolveEnv(dc?.enabled, stage, d.API_DOCS_ENABLED)
   const toJsonSchema = api?.toJsonSchema ?? null
   const base = api?.base
+  const validateResponses = resolveEnv(
+    api?.validateResponses,
+    stage,
+    stage === 'dev' ? d.API_VALIDATE_RESPONSES_DEV : d.API_VALIDATE_RESPONSES,
+  )
   if (!openapiOn && !docsOn)
-    return { document: null, openapiPath: null, output: null, docs: null, toJsonSchema, base }
+    return {
+      document: null,
+      openapiPath: null,
+      output: null,
+      docs: null,
+      toJsonSchema,
+      base,
+      validateResponses,
+    }
   let info = o?.info
   if (!info) {
     const file = join(root, 'package.json')
@@ -747,6 +768,7 @@ async function resolveApi(
     docs,
     toJsonSchema,
     base,
+    validateResponses,
   }
 }
 

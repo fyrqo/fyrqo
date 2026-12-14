@@ -263,6 +263,9 @@ async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise
     [r.page, r.endpoint].some((f) => f !== undefined && exportsSearch(f)),
   )
   if (search) imports.push("import { parseSearch } from '@fyrqo/openapi'")
+  // Response validation: only a build that checks responses bundles the check.
+  const checkResponse = config.api.validateResponses
+  if (checkResponse) imports.push("import { checkResponse } from '@fyrqo/openapi'")
   // Realtime: src/channels/<name>.ts.
   const channels = channelFiles(config.channelsDir)
   for (const [i, c] of channels.entries())
@@ -298,7 +301,7 @@ export function renderLoading() {
 }
 
 export function createApp(manifest, options, seed) {
-  return createHandler({ routes, fallbacks, manifest, options, seed${hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${i18n ? ', i18n' : ''}${jobs.arg} })
+  return createHandler({ routes, fallbacks, manifest, options, seed${hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${checkResponse ? ', checkResponse' : ''}${i18n ? ', i18n' : ''}${jobs.arg} })
 }
 `
   const file = join(genDir, 'server-entry.js')
@@ -349,7 +352,7 @@ async function apiArtifacts(
       throw new Error(
         `Schemas with no JSON Schema form, which the Rust runtime can't validate (give the library's JSON Schema with \`api.toJsonSchema\`, or set \`portable: false\` for a TS-only app):\n${gaps.map((g) => `  ${g}`).join('\n')}`,
       )
-    const operations = operationSchemas(routes)
+    const operations = operationSchemas(routes, api.validateResponses)
     const contracts: Record<string, ContractSchemas> = {}
     for (const [name, mod] of Object.entries(channels ?? {}))
       if (mod.contract) contracts[name] = contractSchemas(mod.contract)

@@ -32,6 +32,25 @@ export const GET = route(
 
 - **Schemas:** `s.string()` (`.min`, `.max`, `.email()`, `.uuid()`, `.url()`, `.pattern()`), `s.number()`, `s.integer()`, `s.boolean()`, `s.enum([...])`, `s.array()`, `s.object()` (`.strict()`), `s.union()`, `s.unknown()`, plus `.optional()`, `.nullable()`, `.default()`, `.describe()`, `.named()`. They emit **JSON Schema 2020-12** and implement **Standard Schema**.
 - **Validation:** bad params, query or body get `400 application/problem+json` (**RFC 9457**) listing each failing field. Query strings are coerced (`"10"` → `10`). The TS and Rust runtimes give identical messages.
+- **Responses:** `responses` maps each status (or `default`) to its body's schema. It documents the endpoint, types the client's errors by status ([Typed errors](#typed-errors)), and checks your handler's answers in development ([Response validation](#response-validation)).
+
+### Response validation
+
+In `fyrqo dev` and in tests (`loadApp`), each endpoint's answer is checked against the schema its `responses` declare for the status, or `default` for a status they don't list. A JSON body that doesn't match is replaced by a `500` problem that names the operation and each wrong field, and the same lines are logged in the terminal:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Internal Server Error",
+  "status": 500,
+  "detail": "The 200 response of GET /api/users/[id] does not match its schema.",
+  "errors": [{ "path": "/name", "message": "Expected string" }]
+}
+```
+
+- **What is checked:** `application/json` and `+json` bodies (`problem()`'s `application/problem+json` included) whose status has a schema. Other answers, statuses the route doesn't declare, and `HEAD` requests go out as they are.
+- **Production:** off in `preview` and production builds, which then carry none of the check (the server entry doesn't import it) and spend nothing on it. `api: { validateResponses: true }` turns it on everywhere, or per stage (`{ dev: true, production: false }` is the default).
+- **Both runtimes:** the Rust runtime checks the same answers against the JSON Schemas the build writes into `operations.json`, and answers with the same bytes. A library schema without JSON Schema is checked by its library on the TS runtime only.
 
 ### Contract first
 
@@ -169,5 +188,64 @@ type All = RequestOf<typeof getUser>            // { params; query; body; header
 ```
 
 Pages have the same by route id: `LoaderData<'/blog/[slug]'>` and `ActionData<'/cart'>`, as well as `LoaderData<typeof import('./+page.tsx')>`.
+
+### Typed errors
+
+An answer that isn't 2xx throws `ApiError`, with `status`, `problem` (the RFC 9457 body, `null` when the answer isn't JSON) and `response`. Its `problem` is typed by the statuses the endpoint declares in `responses`: `isApiError` narrows it for the endpoint you name, the way `ErrorOf` takes one.
+
+```ts
+import { isApiError } from 'fyrqo/client'
+
+try {
+  await api.call(getUser, { params: { id } })
+} catch (e) {
+  if (isApiError<typeof getUser>(e) && e.status === 404) e.problem // the 404 schema's type
+  throw e
+}
+```
+
+`throw: false` resolves to a result instead, for every status, that you narrow with `ok` and `status`:
+
+```ts
+const r = await api.get('/api/users/[id]', { params: { id }, throw: false })
+if (r.ok) show(r.data)                        // the 2xx body
+else if (r.status === 404) notFound(r.problem) // the 404 body the route declares
+else report(r.problem)                        // any other status: a plain problem, or null
+```
+
+- **Undeclared statuses** (a `502` from a proxy, a `429` from a rate limit) get `ProblemBody | null`, the RFC 9457 fields any server may send. Statuses are a finite union (`ErrorStatus`, 300 to 599), so a check for a declared one narrows to its type alone.
+- **Types:** `ApiResult<E, M>` is what `throw: false` resolves to and `ApiErrorOf<E, M>` the error a call throws, for a route id, an OpenAPI path, a contract or a `route()` handler.
+- **Network failures and timeouts** still reject, also with `throw: false`: there is no answer to describe.
+
+### Timeouts, retries and hooks
+
+```ts
+import { backoff, createClient } from 'fyrqo/client'
+
+const api = createClient({
+  timeout: 5_000,                   // each try: AbortSignal.timeout semantics
+  retry: backoff(),                 // idempotent methods, exponential backoff with jitter
+  onRequest: (req) => req.init.headers.set('authorization', `Bearer ${token()}`),
+  onResponse: (res, req) => {},     // return a Response to replace the answer
+  onError: (error, req) => log(error),
+})
+await api.get('/api/feed', { timeout: 1_000, signal })
+await api.post('/api/orders', { body, retry: false })
+```
+
+- **`timeout`** (ms) bounds each try: it fails with a `TimeoutError` `DOMException`, as `AbortSignal.timeout()` does. It is combined with the call's own `signal` (`AbortSignal.any`), so either one stops the try. Bound a whole call, retries included, with `signal: AbortSignal.timeout(ms)`.
+- **`retry`** is a policy: `(failure) => milliseconds to wait, or undefined to stop`. `backoff()` is the one Fyrqo ships, and only apps that import it carry it:
+  - it retries `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` (idempotent, RFC 9110 §9.2.2), and any method sent with an `Idempotency-Key` header;
+  - after a network failure, a timeout, or a `408`, `425`, `429`, `500`, `502`, `503` or `504`;
+  - up to `limit` times (2), waiting a random time below a ceiling that starts at `delay` (300 ms) and doubles up to `maxDelay` (10 s), so clients that failed together don't retry together;
+  - a `Retry-After` header (seconds or an HTTP-date, RFC 9110 §10.2.3) replaces the wait. One longer than `maxRetryAfter` (60 s) is not waited for: the call fails with that answer.
+
+  `backoff({ limit, methods, statuses, delay, maxDelay, maxRetryAfter })` changes any of them. A call's `retry` replaces the client's, and `retry: false` turns it off. Aborting the call's `signal` stops a retry and the wait before it.
+- **Hooks** take one function or a list:
+  - `onRequest(req)` runs before each try, so a token is fresh on a retry. `req` is `{ url, init, attempt }`, and a hook may change `url` and `init` (`init.headers` is a `Headers`).
+  - `onResponse(res, req)` runs on each answer before it is read, and may return another `Response` (after refreshing a token, say).
+  - `onError(error, req)` runs once when a call fails, after its retries: an `ApiError` (also with `throw: false`), a `TimeoutError` or a network error.
+
+The typed client's size is budgeted: `createClient` is {{size:client}} brotli, {{size:client-retry}} with `backoff()` ([budgets](/docs/budgets)).
 
 A `+server.ts` or `+page.tsx` can also export `search` (an `s.object`): the query string is then parsed into `ctx.search` for every method, and the schema appears in the document. See [Search params](/docs/routing#search-params).

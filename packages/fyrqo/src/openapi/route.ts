@@ -339,20 +339,40 @@ export function readInput(
   )
 }
 
-/** The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without. */
-export function routeSchemas(spec: RouteHandler['openapi']): {
+/**
+ * The JSON Schemas a route validates with (written to `operations.json` for the Rust runtime); `{}` for a source
+ * without. `responses`: also its responses' schemas by status, for response validation (`api.validateResponses`).
+ */
+export function routeSchemas(
+  spec: RouteHandler['openapi'],
+  responses = false,
+): {
   params?: Record<string, unknown>
   query?: Record<string, unknown>
   body?: Record<string, unknown>
   bodyOptional?: boolean
+  responses?: Record<string, Record<string, unknown>>
 } {
   const json = (source: SchemaSource): Record<string, unknown> => resolveSchema(source).json ?? {}
+  const checked: Record<string, Record<string, unknown>> = {}
+  let any = false
+  if (responses)
+    for (const [status, entry] of Object.entries(spec.responses ?? {})) {
+      if (!entry) continue
+      // Every declared status, so `default` covers only the others. Without a JSON Schema (none given, or a library's
+      // validation-only schema, which the TS runtime alone checks), `{}`: anything goes.
+      const schema = responseSpec(entry).schema
+      const resolved = schema && resolveSchema(schema).json
+      checked[status] = resolved ?? {}
+      any ||= resolved !== undefined
+    }
   return {
     ...(spec.params ? { params: json(spec.params) } : {}),
     ...(spec.query ? { query: json(spec.query) } : {}),
     ...(spec.body
       ? { body: json(spec.body), bodyOptional: resolveSchema(spec.body).optional() }
       : {}),
+    ...(any ? { responses: checked } : {}),
   }
 }
 

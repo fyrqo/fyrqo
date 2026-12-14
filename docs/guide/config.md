@@ -287,6 +287,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
 | `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
+| `api.validateResponses` | `boolean (or per stage)` | `{"dev":true,"production":false}` | Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Both runtimes. |
 | `api.toJsonSchema` | `any` | — | A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own. |
 | `api.openapi` | `object` | — | The OpenAPI 3.2 document. |
 | `api.openapi.enabled` | `boolean (or per stage)` | `false` | Generate the document. |
@@ -451,6 +452,12 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `RESOURCE_RETRY` | `0` | `retry` (or `retry.count`) in `resource` |
 | `RESOURCE_RETRY_DELAY` | `250` | `retry.delay` in `resource` |
 | `RESOURCE_RETRY_MAX_DELAY` | `30000` | `retry.delay` in `resource` |
+| `CLIENT_RETRY_LIMIT` | `2` | `backoff({ limit })` in `fyrqo/client` |
+| `CLIENT_RETRY_DELAY` | `300` | `backoff({ delay })` in `fyrqo/client` |
+| `CLIENT_RETRY_MAX_DELAY` | `10000` | `backoff({ maxDelay })` in `fyrqo/client` |
+| `CLIENT_RETRY_AFTER_MAX` | `60000` | `backoff({ maxRetryAfter })` in `fyrqo/client` |
+| `CLIENT_RETRY_METHODS` | `["GET","HEAD","OPTIONS","PUT","DELETE"]` | `backoff({ methods })` in `fyrqo/client` |
+| `CLIENT_RETRY_STATUSES` | `[408,425,429,500,502,503,504]` | `backoff({ statuses })` in `fyrqo/client` |
 | `STORE_GUARD_MESSAGE` | `"Leave this page? Changes you made will not be saved."` | `guard: { message }` in `defineStore` |
 | `STORE_HISTORY_LIMIT` | `50` | `limit` in `history()` |
 | `STORE_HISTORY_GROUP_MS` | `300` | `groupMs` in `history()` |

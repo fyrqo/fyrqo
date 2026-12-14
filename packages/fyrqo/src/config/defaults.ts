@@ -441,6 +441,26 @@ export const API_DOCS_TRY_IT = true
 export const API_DOCS_STATIC_OUT = 'api-docs/index.html'
 /** How the API reference groups operations: by tag, or by path. */
 export const API_DOCS_GROUPS = 'tags' as const
+/** `api.validateResponses` in `fyrqo dev` and tests: endpoint answers are checked against their declared schemas. */
+export const API_VALIDATE_RESPONSES_DEV = true
+/** `api.validateResponses` in `preview` and production builds: off, so they carry none of the check. */
+export const API_VALIDATE_RESPONSES = false
+
+// The typed client (`fyrqo/client`): `backoff()`, the retry policy
+/** How many times `backoff()` tries a failed call again. */
+export const CLIENT_RETRY_LIMIT = 2
+/**
+ * The ceiling of `backoff()`'s first wait (ms); it doubles for each retry after, up to `CLIENT_RETRY_MAX_DELAY`.
+ * Each wait is a random part of its ceiling (full jitter), so clients that failed together don't retry together.
+ */
+export const CLIENT_RETRY_DELAY = 300
+export const CLIENT_RETRY_MAX_DELAY = 10_000
+/** The longest `Retry-After` (ms) `backoff()` waits for: a server that asks for longer gets no retry. */
+export const CLIENT_RETRY_AFTER_MAX = 60_000
+/** Methods `backoff()` retries without an `Idempotency-Key`: the idempotent ones (RFC 9110 §9.2.2). */
+export const CLIENT_RETRY_METHODS = ['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE']
+/** Statuses `backoff()` retries: timeouts, too early, too many requests, and the server errors a retry may get past. */
+export const CLIENT_RETRY_STATUSES = [408, 425, 429, 500, 502, 503, 504]
 
 // Request validation: the rules both runtimes check values with, written once. Each runs in linear time in a
 // backtracking engine (JavaScript's) as well as in Rust's regex-lite, and spells out JavaScript's `\s`, which

@@ -1,0 +1,493 @@
+{
+  "$comment": "Response validation (`api.validateResponses`) vectors shared by the TS (packages/fyrqo/test/openapi/check-response.test.ts) and Rust (crates/fyrqo/tests/responses.rs) runtimes. `responses`: status (or `default`) → JSON Schema, as `operations.json` holds them. `problem`: the exact body each runtime answers with, `null` when the response passes through as it was.",
+  "cases": [
+    {
+      "name": "a body that matches its schema",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "404": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"u1\",\"name\":\"Ann\"}",
+      "problem": null
+    },
+    {
+      "name": "a field of the wrong type",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "404": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":\"u1\",\"name\":5}",
+      "problem": "{\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"detail\":\"The 200 response of GET /api/users/[id] does not match its schema.\",\"errors\":[{\"path\":\"/name\",\"message\":\"Expected string\"}]}"
+    },
+    {
+      "name": "a missing field and a wrong item",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "404": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "body": "{\"id\":\"u1\",\"tags\":[\"a\",2]}",
+      "problem": "{\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"detail\":\"The 200 response of GET /api/users/[id] does not match its schema.\",\"errors\":[{\"path\":\"/name\",\"message\":\"Required\"},{\"path\":\"/tags/1\",\"message\":\"Expected string\"}]}"
+    },
+    {
+      "name": "a declared error status, as application/problem+json",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "404": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 404,
+      "contentType": "application/problem+json",
+      "body": "{\"type\":\"about:blank\",\"title\":\"Not Found\"}",
+      "problem": "{\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"detail\":\"The 404 response of GET /api/users/[id] does not match its schema.\",\"errors\":[{\"path\":\"/status\",\"message\":\"Required\"}]}"
+    },
+    {
+      "name": "the wrong type at the root",
+      "operation": "POST /api/users",
+      "responses": {
+        "201": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        }
+      },
+      "status": 201,
+      "contentType": "application/json",
+      "body": "[]",
+      "problem": "{\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"detail\":\"The 201 response of POST /api/users does not match its schema.\",\"errors\":[{\"path\":\"\",\"message\":\"Expected object\"}]}"
+    },
+    {
+      "name": "a body that is not JSON",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "404": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"id\":",
+      "problem": "{\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"detail\":\"The 200 response of GET /api/users/[id] does not match its schema.\",\"errors\":[{\"path\":\"\",\"message\":\"Invalid JSON\"}]}"
+    },
+    {
+      "name": "a status it does not declare: not checked",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "404": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 409,
+      "contentType": "application/json",
+      "body": "{\"any\":1}",
+      "problem": null
+    },
+    {
+      "name": "`default` covers the statuses it does not declare",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "default": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 503,
+      "contentType": "application/problem+json",
+      "body": "{\"title\":\"Busy\"}",
+      "problem": "{\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"detail\":\"The 503 response of GET /api/users/[id] does not match its schema.\",\"errors\":[{\"path\":\"/type\",\"message\":\"Required\"},{\"path\":\"/status\",\"message\":\"Required\"}]}"
+    },
+    {
+      "name": "an empty schema (a status declared without one) takes anything, even with a `default`",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "204": {},
+        "default": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 204,
+      "contentType": "application/json",
+      "body": "null",
+      "problem": null
+    },
+    {
+      "name": "a body that is not JSON by its type: not checked",
+      "operation": "GET /api/users/[id]",
+      "responses": {
+        "200": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "404": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "status": {
+              "type": "integer"
+            },
+            "detail": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "title",
+            "status"
+          ]
+        }
+      },
+      "status": 200,
+      "contentType": "text/plain",
+      "body": "not json",
+      "problem": null
+    }
+  ]
+}

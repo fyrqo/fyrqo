@@ -1615,7 +1615,9 @@ impl Inner {
     async fn call_endpoint(self: &Arc<Self>, route: &Route, ctx: &Arc<Ctx>, method: &str) -> Result<Response> {
         let endpoint = route.endpoint.as_ref().ok_or_else(crate::not_found)?;
         let f = endpoint.handlers.get(method).ok_or_else(crate::not_found)?;
-        if let Some(op) = self.operations.get(&format!("{method} {}", route.pattern)) {
+        let operation = format!("{method} {}", route.pattern);
+        let op = self.operations.get(&operation);
+        if let Some(op) = op {
             let (input, issues) = crate::schema::read_input(op, ctx).await;
             if !issues.is_empty() {
                 return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
@@ -1627,6 +1629,12 @@ impl Inner {
             && !r.headers().contains_key(header::CACHE_CONTROL)
         {
             set_header(r.headers_mut(), "cache-control", cache);
+        }
+        // Response validation: `operations.json` has response schemas only when the build checks responses.
+        if let Some(op) = op.filter(|o| o.responses.is_some())
+            && ctx.method != Method::HEAD
+        {
+            r = crate::schema::check_response(op, &operation, r).await;
         }
         Ok(r)
     }

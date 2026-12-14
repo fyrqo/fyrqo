@@ -1,0 +1,337 @@
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import {
+  ApiError,
+  type ClientRequest,
+  createClient,
+  type ErrorStatus,
+  isApiError,
+} from '../../src/openapi/client.ts'
+import { contract } from '../../src/openapi/contract.ts'
+import type { ProblemBody } from '../../src/openapi/errors.ts'
+import type { ApiErrorOf, ApiResult } from '../../src/openapi/helpers.ts'
+import { backoff, retryAfter } from '../../src/openapi/retry.ts'
+import { Problem } from '../../src/openapi/route.ts'
+import { s } from '../../src/openapi/schema.ts'
+
+/** Compile-time equality: `true` only when A and B are the same type. */
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+const same = <A, B>(_: Equal<A, B>): void => {}
+type ProblemOrNull = ProblemBody | null
+
+const User = s.object({ id: s.string(), name: s.string() })
+const NotFound = s.object({ type: s.string(), title: s.string(), id: s.string() })
+const getUser = contract({
+  method: 'GET',
+  path: '/api/users/[id]',
+  params: s.object({ id: s.string() }),
+  responses: { 200: User, 404: NotFound, 409: Problem },
+})
+const createUser = contract({
+  method: 'POST',
+  path: '/api/users',
+  body: s.object({ name: s.string() }),
+  responses: { 201: User },
+})
+
+type Answer = Response | (() => Response | Promise<Response>)
+
+/** A fetch that answers from a list, one per call, and records what it was sent. */
+function scripted(answers: Answer[]) {
+  const seen: { url: string; init: RequestInit }[] = []
+  const fetch = (async (url: string, init: RequestInit) => {
+    seen.push({ url, init })
+    const next = answers.shift()
+    if (next === undefined) throw new Error('no more answers')
+    return typeof next === 'function' ? next() : next
+  }) as typeof globalThis.fetch
+  return { fetch, seen }
+}
+
+const problemJson = (status: number, body: object, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/problem+json', ...headers },
+  })
+
+const random = spyOn(Math, 'random')
+afterEach(() => random.mockReset())
+
+describe('typed errors', () => {
+  test('throw: false resolves to a result narrowed by ok and status', async () => {
+    const { fetch } = scripted([
+      Response.json({ id: 'u1', name: 'Ann' }),
+      problemJson(404, { type: 'about:blank', title: 'Not Found', id: 'u2' }),
+      new Response('Bad gateway', { status: 502 }),
+    ])
+    const api = createClient<Record<never, never>>({ baseUrl: 'http://x', fetch })
+    const ok = await api.call(getUser, { params: { id: 'u1' }, throw: false })
+    same<typeof ok, ApiResult<typeof getUser>>(true)
+    expect(ok).toMatchObject({ ok: true, status: 200, data: { id: 'u1', name: 'Ann' } })
+    if (ok.ok) same<typeof ok.data, { id: string; name: string }>(true)
+    const missing = await api.call(getUser, { params: { id: 'u2' }, throw: false })
+    expect(missing).toMatchObject({ ok: false, status: 404, problem: { id: 'u2' } })
+    if (!missing.ok && missing.status === 404)
+      same<typeof missing.problem, { type: string; title: string; id: string }>(true)
+    if (!missing.ok && missing.status === 409) same<typeof missing.problem.status, number>(true)
+    // A status the contract doesn't declare: the plain problem, `null` without a JSON body.
+    const other = await api.call(getUser, { params: { id: 'u3' }, throw: false })
+    expect(other).toMatchObject({ ok: false, status: 502, problem: null })
+    expect(other.response.status).toBe(502)
+    if (!other.ok && other.status === 502) same<typeof other.problem, ProblemOrNull>(true)
+  })
+
+  test('the default still throws ApiError; isApiError types it by the endpoint', async () => {
+    const { fetch } = scripted([
+      problemJson(404, { type: 'about:blank', title: 'Not Found', id: 'u2', detail: 'No u2' }),
+    ])
+    const api = createClient<Record<never, never>>({ baseUrl: 'http://x', fetch })
+    const user = await api.call(getUser, { params: { id: 'u2' } }).catch((e: unknown) => e)
+    expect(user).toBeInstanceOf(ApiError)
+    expect(String(user)).toBe('ApiError: No u2')
+    if (isApiError<typeof getUser>(user)) {
+      same<typeof user, ApiErrorOf<typeof getUser>>(true)
+      expect(user.status).toBe(404)
+      if (user.status === 404) same<typeof user.problem.id, string>(true)
+    } else throw new Error('expected an ApiError')
+    // Untyped: the plain problem.
+    if (isApiError(user)) same<typeof user.problem, ProblemOrNull>(true)
+    expect(isApiError(new Error('x'))).toBe(false)
+  })
+
+  test('statuses: a finite union, so an undeclared one is told apart from a declared one', () => {
+    same<404 extends ErrorStatus ? true : false, true>(true)
+    same<200 extends ErrorStatus ? true : false, false>(true)
+    const narrowed = (r: ApiResult<typeof createUser, 'POST'>): void => {
+      if (r.ok) same<typeof r.data, { id: string; name: string }>(true)
+      else if (r.status === 404) same<typeof r.problem, ProblemOrNull>(true)
+    }
+    expect(narrowed).toBeFunction()
+  })
+
+  test('an empty body is `undefined`; text stays text', async () => {
+    const { fetch } = scripted([new Response(null, { status: 204 }), new Response('hi')])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch })
+    expect(await api.delete('/a')).toBeUndefined()
+    expect(await api.get('/b')).toBe('hi')
+  })
+})
+
+describe('timeout', () => {
+  /** A fetch that never answers, failing with the signal's reason once it aborts. */
+  const hanging = (seen: (AbortSignal | undefined)[]) =>
+    ((_url: string, init: RequestInit) => {
+      seen.push(init.signal ?? undefined)
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+      })
+    }) as typeof globalThis.fetch
+
+  test('each try fails with a TimeoutError after `timeout` ms; a call can set its own', async () => {
+    const seen: (AbortSignal | undefined)[] = []
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch: hanging(seen), timeout: 10 })
+    const err = await api.get('/slow').catch((e: unknown) => e)
+    expect(err).toMatchObject({ name: 'TimeoutError' })
+    const started = performance.now()
+    await api.get('/slow', { timeout: 30 }).catch(() => {})
+    expect(performance.now() - started).toBeGreaterThanOrEqual(25)
+  })
+
+  test("composed with the caller's signal: an abort wins, and is never retried", async () => {
+    const seen: (AbortSignal | undefined)[] = []
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({
+      baseUrl: 'http://x',
+      fetch: hanging(seen),
+      timeout: 1000,
+      retry: backoff({ limit: 5 }),
+    })
+    const controller = new AbortController()
+    const pending = api.get('/slow', { signal: controller.signal }).catch((e: unknown) => e)
+    controller.abort(new DOMException('stop', 'AbortError'))
+    expect(await pending).toMatchObject({ name: 'AbortError' })
+    expect(seen).toHaveLength(1)
+  })
+})
+
+describe('retry', () => {
+  test('retryable statuses of idempotent methods, waiting what Retry-After asks', async () => {
+    random.mockReturnValue(0)
+    const { fetch, seen } = scripted([
+      problemJson(503, { title: 'Busy' }, { 'retry-after': '0' }),
+      new Response('', { status: 502 }),
+      Response.json({ id: 'u1', name: 'Ann' }),
+    ])
+    const api = createClient<Record<never, never>>({ baseUrl: 'http://x', fetch, retry: backoff() })
+    expect(await api.call(getUser, { params: { id: 'u1' } })).toEqual({ id: 'u1', name: 'Ann' })
+    expect(seen).toHaveLength(3)
+  })
+
+  test('POST only with an Idempotency-Key; never past the limit; `retry: false` per call', async () => {
+    random.mockReturnValue(0)
+    const busy = () => problemJson(503, { title: 'Busy' })
+    const a = scripted([busy(), busy()])
+    const api = createClient<Record<never, never>>({
+      baseUrl: 'http://x',
+      fetch: a.fetch,
+      retry: backoff(),
+    })
+    await expect(api.call(createUser, { body: { name: 'a' } })).rejects.toThrow('Busy')
+    expect(a.seen).toHaveLength(1)
+    const b = scripted([busy(), busy(), busy(), busy()])
+    const keyed = createClient<Record<never, never>>({
+      baseUrl: 'http://x',
+      fetch: b.fetch,
+      retry: backoff({ limit: 2 }),
+    })
+    const r = await keyed.call(createUser, {
+      body: { name: 'a' },
+      headers: { 'Idempotency-Key': '"k1"' },
+      throw: false,
+    })
+    expect(r).toMatchObject({ ok: false, status: 503 })
+    expect(b.seen).toHaveLength(3)
+    const c = scripted([busy()])
+    const off = createClient<Record<never, never>>({
+      baseUrl: 'http://x',
+      fetch: c.fetch,
+      retry: backoff(),
+    })
+    await expect(off.call(getUser, { params: { id: 'u' }, retry: false })).rejects.toThrow('Busy')
+    expect(c.seen).toHaveLength(1)
+  })
+
+  test('network failures and timeouts are retried; other errors are not', async () => {
+    random.mockReturnValue(0)
+    const { fetch, seen } = scripted([
+      () => {
+        throw new TypeError('Failed to fetch')
+      },
+      () => {
+        throw new DOMException('slow', 'TimeoutError')
+      },
+      Response.json({ ok: 1 }),
+      () => {
+        throw new RangeError('a bug')
+      },
+    ])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch, retry: backoff({ limit: 3 }) })
+    expect(await api.get('/a')).toEqual({ ok: 1 })
+    expect(seen).toHaveLength(3)
+    await expect(api.get('/a')).rejects.toThrow('a bug')
+    expect(seen).toHaveLength(4)
+  })
+
+  test('backoff: exponential ceilings with full jitter, capped; long Retry-After gives up', () => {
+    const policy = backoff({ limit: 10, delay: 100, maxDelay: 1000, maxRetryAfter: 5000 })
+    const failure = (attempt: number, response?: Response) => ({
+      attempt,
+      method: 'GET',
+      headers: new Headers(),
+      response,
+      error: undefined,
+    })
+    const busy = (after?: string) =>
+      new Response('', { status: 503, headers: after ? { 'retry-after': after } : {} })
+    random.mockReturnValue(1)
+    expect([1, 2, 3, 4, 5].map((n) => policy(failure(n, busy())))).toEqual([
+      100, 200, 400, 800, 1000,
+    ])
+    random.mockReturnValue(0.5)
+    expect(policy(failure(2, busy()))).toBe(100)
+    expect(policy(failure(1, busy('3')))).toBe(3000)
+    expect(policy(failure(1, busy('6')))).toBeUndefined()
+    expect(policy(failure(11, busy()))).toBeUndefined()
+    expect(policy(failure(1, new Response('', { status: 400 })))).toBeUndefined()
+    expect(policy({ ...failure(1), method: 'PATCH' })).toBeUndefined()
+  })
+
+  test('Retry-After: delay-seconds or an HTTP-date (RFC 9110 §10.2.3)', () => {
+    const now = Date.parse('2026-12-15T10:00:00Z')
+    expect(retryAfter('120', now)).toBe(120_000)
+    expect(retryAfter(' 0 ', now)).toBe(0)
+    expect(retryAfter('Tue, 15 Dec 2026 10:00:30 GMT', now)).toBe(30_000)
+    expect(retryAfter('Tue, 15 Dec 2026 09:00:00 GMT', now)).toBe(0)
+    expect(retryAfter('soon', now)).toBeUndefined()
+    expect(retryAfter('-5', now)).toBeUndefined()
+    expect(retryAfter(null, now)).toBeUndefined()
+  })
+
+  test('a wait is cut short when the caller aborts', async () => {
+    const { fetch, seen } = scripted([problemJson(503, { title: 'Busy' }, { 'retry-after': '30' })])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch, retry: backoff() })
+    const controller = new AbortController()
+    const pending = api.get('/a', { signal: controller.signal }).catch((e: unknown) => e)
+    await Bun.sleep(5)
+    controller.abort(new DOMException('stop', 'AbortError'))
+    expect(await pending).toMatchObject({ name: 'AbortError' })
+    expect(seen).toHaveLength(1)
+  })
+})
+
+describe('hooks', () => {
+  test('onRequest before each try, onResponse may replace the answer, onError once at the end', async () => {
+    random.mockReturnValue(0)
+    const { fetch, seen } = scripted([
+      new Response('', { status: 401 }),
+      new Response('', { status: 503 }),
+      new Response('', { status: 503 }),
+    ])
+    const tries: number[] = []
+    const errors: unknown[] = []
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({
+      baseUrl: 'http://x',
+      fetch,
+      retry: backoff({ limit: 1 }),
+      onRequest: [
+        (r: ClientRequest) => {
+          tries.push(r.attempt)
+          r.init.headers.set('authorization', `Bearer t${r.attempt}`)
+        },
+        async (r: ClientRequest) => {
+          r.url += '?traced'
+        },
+      ],
+      // A 401 is answered by trying again with a fresh token: here, the next scripted answer.
+      onResponse: async (res: Response, r: ClientRequest) =>
+        res.status === 401 ? fetch(r.url, r.init) : undefined,
+      onError: (e: unknown) => {
+        errors.push(e)
+      },
+    })
+    await expect(api.get('/a')).rejects.toBeInstanceOf(ApiError)
+    expect(tries).toEqual([0, 1])
+    expect(seen.map((x) => x.url)).toEqual([
+      'http://x/a?traced',
+      'http://x/a?traced',
+      'http://x/a?traced',
+    ])
+    expect(seen.map((x) => new Headers(x.init.headers).get('authorization'))).toEqual([
+      'Bearer t0',
+      'Bearer t0',
+      'Bearer t1',
+    ])
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject({ status: 503 })
+  })
+
+  test('onError also hears failures a `throw: false` call resolves with, and network errors', async () => {
+    const errors: unknown[] = []
+    const { fetch } = scripted([
+      new Response('', { status: 500 }),
+      () => {
+        throw new TypeError('offline')
+      },
+    ])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch, onError: (e) => errors.push(e) })
+    expect(await api.get('/a', { throw: false })).toMatchObject({ ok: false, status: 500 })
+    await expect(api.get('/a', { throw: false })).rejects.toThrow('offline')
+    expect(errors.map((e) => (e instanceof Error ? e.name : e))).toEqual(['ApiError', 'TypeError'])
+  })
+})
