@@ -54,10 +54,15 @@ fn app(dev: bool) -> App {
     let mut p = page("no");
     p.guard = Some(load_fn(|_| async { Ok(Value::Bool(false)) }));
     private.page = Some(p);
+    let mut members = Route::new("/members");
+    let mut p = page("no");
+    p.load = Some(load_fn(|_| async { Err::<Value, _>(fyrqo::error(403, "Members only")) }));
+    members.page = Some(p);
     App::builder()
         .route(blog)
         .route(about)
         .route(private)
+        .route(members)
         .api(Method::GET, "/api/items", |_ctx| async move { Ok(json(&[1, 2])) })
         .options(AppOptions { dev, ..AppOptions::default() })
         .build()

@@ -5,6 +5,7 @@ import { ROUTE_HEADER, TIMING_HEADER } from '../../src/config/defaults.ts'
 import { phasesOf, Timing, withTotal } from '../../src/config/timing.ts'
 import type { LayoutModule } from '../../src/router/index.ts'
 import { createHandler } from '../../src/server/handler.ts'
+import { error } from '../../src/server/index.ts'
 
 /** The cases both runtimes answer with the same phase names (`crates/fyrqo/tests/timing.rs` reads them too). */
 const fixture: {
@@ -40,6 +41,18 @@ function app(dev: boolean) {
         pattern: '/private',
         layouts: [],
         page: { default: () => 'no' as never, guard: () => false },
+      },
+      {
+        id: '/members',
+        pattern: '/members',
+        layouts: [],
+        // Not `async`: it throws before it returns a promise.
+        page: {
+          default: () => 'no' as never,
+          loader: (): never => {
+            throw error(403, 'Members only')
+          },
+        },
       },
       {
         id: '/api/items',
