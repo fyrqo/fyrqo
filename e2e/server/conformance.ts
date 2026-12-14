@@ -55,6 +55,8 @@ const servers: Record<string, () => Promise<string[]>> = {
 
 type Check = [string, (base: string) => Promise<true | string>]
 const ok = (cond: boolean, why: unknown): true | string => (cond ? true : String(why))
+/** `FYRQO_PROFILE_TOKEN` in both apps' `env`: `Server-Timing` goes to requests that carry it. */
+const PROFILE_TOKEN = 'conformance-profile'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 const checks: Check[] = [
@@ -336,6 +338,37 @@ const checks: Check[] = [
     async (b) => {
       const j = await (await fetch(`${b}/env`)).json()
       return ok(j.include === '/', JSON.stringify(j))
+    },
+  ],
+  [
+    "the app's route labels the metrics and never reaches the client",
+    async (b) => {
+      const r = await fetch(`${b}/routed`)
+      await r.text()
+      const text = await (await fetch(`${b}/_fyrqo/metrics`)).text()
+      return ok(
+        r.headers.get('x-fyrqo-route') === null &&
+          text.includes('fyrqo_requests_total{method="GET",route="/items/[id]",status="200"}'),
+        [...r.headers, text.split('\n').filter((l) => l.startsWith('fyrqo_requests_total'))],
+      )
+    },
+  ],
+  [
+    "Server-Timing only with the profile token: the app's phases and the total",
+    async (b) => {
+      const without = await fetch(`${b}/routed`)
+      const auth = { authorization: `Bearer ${PROFILE_TOKEN}` }
+      const timed = await fetch(`${b}/routed`, { headers: auth })
+      await Promise.all([without.text(), timed.text()])
+      const names = (timed.headers.get('server-timing') ?? '')
+        .split(',')
+        .map((e) => e.split(';')[0]?.trim())
+      return ok(
+        without.headers.get('server-timing') === null &&
+          timed.headers.get('x-fyrqo-timing') === null &&
+          names.join() === 'handler,total',
+        [...timed.headers],
+      )
     },
   ],
   [

@@ -49,6 +49,7 @@ where
             client: None,
             request_id: None,
             trace_id: None,
+            observe: fyrqo::timing::Observe::default(),
         });
         let fut = self.app.fetch(request, platform);
         Box::pin(async move { Ok(fut.await) })

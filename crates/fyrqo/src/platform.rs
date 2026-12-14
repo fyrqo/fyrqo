@@ -39,6 +39,11 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn can_upgrade(&self) -> bool {
         false
     }
+    /// What a Fyrqo server in front wants told of this request (the matched route, the phases), which the app
+    /// answers in headers the server removes. Nothing by default.
+    fn observe(&self) -> crate::timing::Observe {
+        crate::timing::Observe::default()
+    }
     /// The concrete platform, for host crates' extension traits (`fyrqo_worker::CloudflarePlatform`).
     /// `fyrqo` itself never depends on a host's types.
     fn as_any(&self) -> Option<&dyn std::any::Any> {

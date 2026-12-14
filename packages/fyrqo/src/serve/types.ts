@@ -1,4 +1,5 @@
 import type { Env, TraceContext } from '#config'
+import type { Observe } from '#config/timing'
 import type * as Spec from '#spec'
 
 /** A WinterTC (Ecma-429) fetch handler: what Cloudflare, Deno and Bun call, and what Fyrqo apps export. */
@@ -51,6 +52,11 @@ export interface Platform {
   host: string
   /** Upgrades the request to a WebSocket (Bun, Deno, Node). */
   upgradeWebSocket?: import('./websocket.ts').UpgradeWebSocket
+  /**
+   * Between Fyrqo's own parts: what the server wants told of this request (the matched route, the phases), which a
+   * Fyrqo app answers in headers the server removes. Set when the metrics, telemetry, logs or `profile` need it.
+   */
+  observe?: Observe | undefined
 }
 
 // The JSON shapes (`serve.json`, read by fyrqo-server too) come from `@fyrqo/spec`. Only what
@@ -67,6 +73,8 @@ export interface LogEntry {
   id: string | undefined
   method: string
   path: string
+  /** The matched route's pattern (`/blog/[slug]`), when one matched. */
+  route?: string
   status: number
   ms: number
   ip: string | undefined

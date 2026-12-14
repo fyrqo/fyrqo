@@ -101,9 +101,9 @@ describe('metrics', () => {
     const res = await s.fetch(new Request('http://x/_fyrqo/metrics'))
     expect(res.headers.get('content-type')).toBe('text/plain; version=0.0.4; charset=utf-8')
     const text = await res.text()
-    expect(text).toContain('fyrqo_requests_total{method="GET",status="200"} 2\n')
-    expect(text).toContain('fyrqo_requests_total{method="GET",status="404"} 1\n')
-    expect(text).toContain('fyrqo_requests_total{method="OTHER",status="200"} 1\n')
+    expect(text).toContain('fyrqo_requests_total{method="GET",route="",status="200"} 2\n')
+    expect(text).toContain('fyrqo_requests_total{method="GET",route="",status="404"} 1\n')
+    expect(text).toContain('fyrqo_requests_total{method="OTHER",route="",status="200"} 1\n')
     expect(text).toContain('fyrqo_request_duration_seconds_bucket{le="+Inf"} 4\n')
     expect(text).toContain('fyrqo_request_duration_seconds_count 4\n')
     expect(text).toContain('fyrqo_request_duration_seconds_bucket{le="10"} 4\n')
@@ -193,13 +193,16 @@ describe('profile', () => {
       path: '/_fyrqo/profile',
       token: '',
       heap: true,
+      timing: true,
     })
     expect(profileOf(true, 'production', undefined)?.heap).toBe(false)
     expect(profileOf(true, 'preview', 't')?.heap).toBe(true)
-    expect(profileOf({ path: '/p', heap: true }, 'production', 7)).toEqual({
+    expect(profileOf({ path: '/p', heap: true, slow: 250 }, 'production', 7)).toEqual({
       path: '/p',
       token: '',
       heap: false,
+      timing: false,
+      slow: 250,
     })
   })
 

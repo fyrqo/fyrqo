@@ -1,0 +1,22 @@
+{
+  "about": "The Server-Timing phases both runtimes write for the same app (RFC 0029): a page under a layout with loaders, a guard and a before hook at /blog/[slug], a page without a loader at /about, a refusing guard at /private, an endpoint at /api/items, and nothing at /missing. `names` are the phases asked for by a server (without `total`, which the server adds); in dev the handler writes them with `total` itself. Read by crates/fyrqo/tests/timing.rs and packages/fyrqo/test/server/timing.test.ts.",
+  "cases": [
+    {
+      "path": "/blog/hello",
+      "accept": "text/html",
+      "route": "/blog/[slug]",
+      "status": 200,
+      "names": ["hooks", "guard", "load", "render"]
+    },
+    { "path": "/about", "accept": "text/html", "route": "/about", "status": 200, "names": ["render"] },
+    { "path": "/private", "accept": "text/html", "route": "/private", "status": 403, "names": ["guard"] },
+    {
+      "path": "/api/items",
+      "accept": "application/json",
+      "route": "/api/items",
+      "status": 200,
+      "names": ["handler"]
+    },
+    { "path": "/missing", "accept": "text/html", "route": null, "status": 404, "names": [] }
+  ]
+}

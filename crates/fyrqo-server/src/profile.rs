@@ -11,6 +11,10 @@ pub struct Profile {
     pub token: Option<String>,
     /// Heap profiles are served: with a token, or in `dev`.
     pub heap: bool,
+    /// `Server-Timing` is sent: to requests with the token, or in `dev` when none is set.
+    pub timing: bool,
+    /// `profile.slow`: requests slower than this many milliseconds are logged with their phases.
+    pub slow: Option<f64>,
 }
 
 /// The process's memory in bytes, as `fyrqo/serve` names it: `rss` and `peakRss` (Linux), and with the

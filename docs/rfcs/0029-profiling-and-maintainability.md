@@ -40,6 +40,13 @@ of where a slow request spends its time. In a codebase this size, files that onl
   Bun's and Node's inspector, Deno's where it has one, and on Rust a pprof profile (the `cpu-profile` feature,
   like `memory-profile`). Never on by default; the token rules of `server.profile` apply.
 - **Slow requests are logged** with their phases when they pass `server.profile.slow` milliseconds.
+- **The route travels with the response.** The handler knows the matched route; the server in front records the
+  metrics and spans. A server asks for what it needs per request (`platform.observe` in TS, `Platform::observe` in
+  Rust: the route, the phases), and the app answers in two headers between Fyrqo's own parts, `x-fyrqo-route` (the
+  pattern, `/blog/[slug]`) and `x-fyrqo-timing` (the phases as `Server-Timing` entries), which the server removes
+  before the response leaves. The server adds `total`. Metrics gain a `route` label, spans `http.route` and the
+  name `{method} {route}`, access logs a `route` field. In `fyrqo dev` no server stands in between, so the handler
+  writes `Server-Timing` itself.
 
 ### 2. Trends
 
@@ -63,13 +70,19 @@ of where a slow request spends its time. In a codebase this size, files that onl
 
 ## Cost
 
-Profiling code runs only when asked for (dev, or a token), so production pays nothing by default. The preflight
+Profiling code runs only when asked for (dev, a token, or `slow`), so production pays nothing by default: with
+neither, no clock is read per phase. The preflight
 gains a few milliseconds per unit. The ratchets run with the unit tests.
 
 ## Implementation plan
 
 1. Preflight history, regressions and flaky detection; `--bench`.
 2. The maintainability ratchets with today's counts.
-3. `Server-Timing` on both runtimes, with parity of the names.
-4. CPU profiles (Bun, Node, Deno; Rust behind `cpu-profile`) and slow-request logs.
-5. Splitting the largest files, one at a time.
+3. `Server-Timing` on both runtimes, with parity of the names. **Done** (branch `feat/observability`): phases in
+   `config/timing.ts` / `crates/fyrqo/src/timing.rs`, names in `SERVER_TIMING_PHASES`; parity by the shared cases of
+   `crates/fyrqo/tests/fixtures/server-timing.json` (both runtimes' unit tests), by `scripts/rust-parity.ts` on
+   examples/basic, and by the server conformance suite. With it, the route on metrics, spans and access logs.
+4. CPU profiles (Bun, Node, Deno; Rust behind `cpu-profile`) and slow-request logs. Slow-request logs **done**
+   (`server.profile.slow`, both servers); CPU profiles to do.
+5. Splitting the largest files, one at a time. Started: `renderTree` in `server/handler.ts` and `render_tree` in
+   `app.rs` split from the documents they render.

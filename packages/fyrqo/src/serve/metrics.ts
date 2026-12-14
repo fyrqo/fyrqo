@@ -1,7 +1,7 @@
 /**
  * `server.metrics` (RFC 0018): request counts, a duration histogram and in-flight requests, in the Prometheus text
- * format. Labels are bounded (a fixed set of methods, the status code), so memory stays flat whatever the traffic.
- * `fyrqo-server` writes the same text.
+ * format. Labels are bounded (a fixed set of methods, the app's route patterns, the status code), so memory stays
+ * flat whatever the traffic. `fyrqo-server` writes the same text.
  */
 import { ISR_STATES, METRICS_BUCKETS } from '#config/defaults'
 
@@ -17,13 +17,14 @@ export interface MetricsSnapshot {
   cumulative: number[]
   sum: number
   total: number
-  requests: { method: string; status: number; n: number }[]
+  /** `route`: the matched route's pattern, '' when none matched. */
+  requests: { method: string; route: string; status: number; n: number }[]
   isr: { state: string; n: number }[]
 }
 
 /** What the server counts, and the text a scraper reads. */
 export class Metrics {
-  /** `method status` → requests. */
+  /** `method status route` → requests (the route last: a pattern may hold a space). */
   private readonly counts = new Map<string, number>()
   /** Requests at or under each bucket's seconds (cumulative), then all of them. */
   private readonly hist: number[]
@@ -36,10 +37,16 @@ export class Metrics {
     this.hist = buckets.map(() => 0)
   }
 
-  /** Counts a finished request. */
-  observe(method: string, status: number, seconds: number, cache: string | null): void {
+  /** Counts a finished request; `route` is the matched route's pattern, '' when none matched. */
+  observe(
+    method: string,
+    route: string,
+    status: number,
+    seconds: number,
+    cache: string | null,
+  ): void {
     if (cache && isrState(cache)) this.isr.set(cache, (this.isr.get(cache) ?? 0) + 1)
-    const key = `${METHODS.has(method) ? method : 'OTHER'} ${status}`
+    const key = `${METHODS.has(method) ? method : 'OTHER'} ${status} ${route}`
     this.counts.set(key, (this.counts.get(key) ?? 0) + 1)
     for (const [i, le] of this.buckets.entries())
       if (seconds <= le) this.hist[i] = (this.hist[i] ?? 0) + 1
@@ -55,8 +62,8 @@ export class Metrics {
       sum: this.sum,
       total: this.total,
       requests: [...this.counts].map(([key, n]) => {
-        const [method = 'OTHER', status = '0'] = key.split(' ')
-        return { method, status: Number(status), n }
+        const { method, status, route } = parts(key)
+        return { method, route, status: Number(status), n }
       }),
       isr: ISR_STATES.map((state) => ({ state, n: this.isr.get(state) ?? 0 })),
     }
@@ -65,12 +72,14 @@ export class Metrics {
   /** The Prometheus text exposition (version 0.0.4). */
   text(inflight: number): string {
     const lines = [
-      '# HELP fyrqo_requests_total Requests answered, by method and status.',
+      '# HELP fyrqo_requests_total Requests answered, by method, route and status.',
       '# TYPE fyrqo_requests_total counter',
     ]
     for (const [key, n] of [...this.counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      const [method, status] = key.split(' ')
-      lines.push(`fyrqo_requests_total{method="${method}",status="${status}"} ${n}`)
+      const { method, status, route } = parts(key)
+      lines.push(
+        `fyrqo_requests_total{method="${method}",route="${label(route)}",status="${status}"} ${n}`,
+      )
     }
     lines.push(
       '# HELP fyrqo_request_duration_seconds Time to answer a request.',
@@ -92,4 +101,16 @@ export class Metrics {
       lines.push(`fyrqo_isr_total{state="${state}"} ${this.isr.get(state) ?? 0}`)
     return `${lines.join('\n')}\n`
   }
+}
+
+/** A counts key's method, status and route. */
+function parts(key: string): { method: string; status: string; route: string } {
+  const a = key.indexOf(' ')
+  const b = key.indexOf(' ', a + 1)
+  return { method: key.slice(0, a), status: key.slice(a + 1, b), route: key.slice(b + 1) }
+}
+
+/** A label value in the text format: backslashes, quotes and line breaks escaped. */
+function label(value: string): string {
+  return value.replace(/[\\"\n]/g, (c) => (c === '\n' ? '\\n' : `\\${c}`))
 }

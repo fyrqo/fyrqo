@@ -10,6 +10,7 @@ const app = async (
     env: Record<string, unknown>
     clientAddress: string | undefined
     upgradeWebSocket?: never
+    observe?: { route: boolean; timing: boolean }
   },
 ) => {
   const url = new URL(request.url)
@@ -56,6 +57,12 @@ const app = async (
       return Response.json({ include: platform.env.FYRQO_ROUTES_INCLUDE ?? null })
     case '/whoami':
       return Response.json({ url: request.url, ip: platform.clientAddress ?? null })
+    // What a Fyrqo app tells the server it asks: its route, and its phases.
+    case '/routed': {
+      const headers = new Headers({ 'x-fyrqo-route': '/items/[id]' })
+      if (platform.observe?.timing) headers.set('x-fyrqo-timing', 'handler;dur=1')
+      return new Response('routed', { headers })
+    }
     case '/panic':
       throw new Error('boom')
     default:
@@ -78,6 +85,9 @@ const running = await serve(
     trustProxy: 1,
     limits: { bodyBytes: 1000 },
     shutdown: { timeout: 3000 },
+    metrics: true,
+    profile: true,
+    env: { FYRQO_PROFILE_TOKEN: 'conformance-profile' },
     workers: 1,
   },
   args,

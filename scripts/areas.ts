@@ -24,6 +24,7 @@ export const AREAS = {
     keys: 'keys.ts',
     'standard-schema': 'standard-schema.ts',
     text: 'text.ts',
+    timing: 'timing.ts',
   },
   core: {
     'jsx-runtime': 'jsx-runtime.ts',
