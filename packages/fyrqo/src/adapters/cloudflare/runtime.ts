@@ -4,10 +4,12 @@
  * app's `data` options, which the generated Worker entry hands over with `configure()`.
  */
 import { CLOUDFLARE_OPTIONS_KEY } from '#config/keys'
-import { createData, type Database, type DataOptions, type KvStore } from '#data'
+import { createData, type Database, type DataOptions, type Drivers, type KvStore } from '#data'
 
 interface Options {
   data?: DataOptions
+  /** `drivers` in src/hooks.ts. */
+  drivers?: Drivers
 }
 
 /** Called by the generated Worker entry with the build's app options. */
@@ -19,15 +21,18 @@ export function configure(options: Options): void {
 export interface PlatformContext<E, C> {
   kv: KvStore
   db: Database
+  kvs: Readonly<Record<string, KvStore>>
+  dbs: Readonly<Record<string, Database>>
   platform: { env: E; ctx: C }
 }
 
-/** `ctx.kv`, `ctx.db` and `ctx.platform` for Worker code outside a request (queue, scheduled, Durable Objects). */
+/** `ctx.kv`, `ctx.db`, the named stores and `ctx.platform` for Worker code outside a request (queue, scheduled, Durable Objects). */
 export function platformContext<E extends object, C = undefined>(
   env: E,
   ctx?: C,
 ): PlatformContext<E, C> {
   const options = ((globalThis as Record<symbol, unknown>)[CLOUDFLARE_OPTIONS_KEY] ?? {}) as Options
-  const { kv, db } = createData(options.data, () => env as Record<string, unknown>)
-  return { kv, db, platform: { env, ctx: ctx as C } }
+  const data = createData(options.data, () => env as Record<string, unknown>, options.drivers)
+  const { kv, db, kvs, dbs } = data
+  return { kv, db, kvs, dbs, platform: { env, ctx: ctx as C } }
 }

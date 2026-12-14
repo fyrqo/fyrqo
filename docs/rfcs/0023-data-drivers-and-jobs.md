@@ -155,6 +155,17 @@ Step 1 lands in 0.9, because RFCs 0016, 0018 and 0019 build on the store model. 
   the job queue, and their Rust traits), the conformance suite a driver proves itself with, the built-in memory and
   SQLite drivers, and the host's own bindings (Cloudflare KV, D1, R2, Queues).
 
+- **Where a driver object lives** (steps 1 and 2, 2026-12-15). The options of `fyrqo.config.ts` reach the built
+  server as JSON (`options.json`, the Rust server's `app.json`), where an object loses its methods, and a driver
+  written there would also run at build time with the build's secrets. So a driver of the app's is exported as
+  `drivers` from `src/hooks.ts`, which the build already bundles into every server (`fyrqo dev`, each JS adapter,
+  the Cloudflare Worker and its `platformContext()`), next to `audit` and `init`. A value there is an object or a
+  function of `{ env }`, made once on first use, when a Worker's bindings are known. `fyrqo sync` types `ctx.db`
+  from it. A driver object in `data` is refused when the config is read, with where it goes. The first example above
+  is written `export const drivers = { db: ({ env }) => postgres({ url: env.DATABASE_URL }) } satisfies Drivers`.
+  On the Rust runtime a driver is a Rust type given to `App::builder()` (`.db`, `.named_kv`, `.named_db`); naming
+  one in the config for the compiled server is step 3.
+
 ## Unresolved questions
 
 None.

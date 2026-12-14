@@ -37,6 +37,7 @@ function app(files: Record<string, string> = {}) {
     serverEntry,
     `export const routes = [{ pattern: '/' }, { pattern: '/blog/[slug]' }]
 export const options = { data: { kv: { driver: 'cloudflare-kv', binding: 'KV' } } }
+export const drivers = undefined
 export async function handler(request, platform) {
   return new Response('env ' + JSON.stringify(platform?.env ?? null))
 }
@@ -232,6 +233,7 @@ async function pagesExclude(
     a.serverEntry,
     `export const routes = ${JSON.stringify(routes.map((pattern) => ({ pattern })))}
 export const options = ${options}
+export const drivers = undefined
 export async function handler() { return new Response('ok') }
 `,
   )

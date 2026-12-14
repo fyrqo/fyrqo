@@ -23,7 +23,13 @@ import {
 import { s } from '#openapi'
 import { memoryFiles } from '../../src/cli/testing/context.ts'
 
-const data = () => ({ kv: memoryKv(), db: sqlite(':memory:'), files: memoryFiles() })
+const data = () => ({
+  kv: memoryKv(),
+  db: sqlite(':memory:'),
+  files: memoryFiles(),
+  kvs: {},
+  dbs: {},
+})
 
 function runtime(jobs: Record<string, Job>, extra: Partial<JobsRuntimeOptions> = {}) {
   const events: JobEvent[] = []

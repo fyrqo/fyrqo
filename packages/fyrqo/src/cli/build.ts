@@ -39,7 +39,7 @@ import {
   scanRoutes,
 } from '#router/scan'
 import type { Builtin, ClientManifest } from '#server'
-import { writeAppTypes, writeRouteTypes } from './app-types.ts'
+import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
 import {
@@ -288,6 +288,8 @@ ${fallbacks.join(',\n')}
 ]
 
 ${channels.length ? `export const channels = { ${channelMap} }\n` : ''}${jobs.exports}
+/** \`drivers\` in src/hooks.ts: the app's own data drivers (RFC 0023). */
+export const drivers = ${hooks ? 'hooks.drivers' : 'undefined'}
 export const loading = [
 ${scan.loading.map((l) => `  { pattern: ${JSON.stringify(l.pattern)}, page: ${name(l.file)} }`).join(',\n')}
 ]
@@ -480,7 +482,10 @@ export async function build(
   options: BuildOptions = {},
 ): Promise<BuildResult> {
   assertSources(config.root, config.srcDir, config.typescript, config.workDir)
-  writeAppTypes(config.workDir)
+  writeAppTypes(config.workDir, {
+    hooksFile: hooksModule(config.hooksFile),
+    data: config.app.data,
+  })
   // Public variables are part of the build: both bundles inline them, so a required one must be set now.
   const buildEnv = options.env ?? process.env
   writeEnvTypes(config.workDir, config.env)
@@ -1005,6 +1010,8 @@ export { routes, manifest }
 export const channels = app.channels
 /** \`src/jobs/*\` modules: the adapters read their schedules. */
 export const jobs = app.jobs
+/** \`drivers\` in src/hooks.ts: Worker code outside a request makes its stores with them too. */
+export const drivers = app.drivers
 export const options = ${JSON.stringify(appOptions)}
 /** Prerendered copies of routes with \`revalidate\`: the cache starts with them (\`prerender\` fills seed.js). */
 export const handler = createApp(manifest, options, seed)

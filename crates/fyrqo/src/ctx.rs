@@ -37,6 +37,8 @@ pub struct Ctx {
     pub db: Option<Arc<dyn crate::data::Database>>,
     /// `ctx.files`.
     pub files: Option<Arc<dyn crate::data::FileStore>>,
+    /// `ctx.kvs` and `ctx.dbs`: the named stores.
+    pub named: Arc<crate::data::Named>,
     /// `ctx.jobs` (`src/jobs`).
     pub jobs: Option<Arc<crate::jobs::Jobs>>,
     /// `ctx.job`: in a job's run, which job and which attempt.
@@ -88,6 +90,7 @@ impl Ctx {
             kv: None,
             db: None,
             files: None,
+            named: Arc::default(),
             jobs: None,
             job: None,
             input: std::sync::OnceLock::new(),
@@ -138,6 +141,7 @@ impl Ctx {
             kv: self.kv.clone(),
             db: self.db.clone(),
             files: self.files.clone(),
+            named: self.named.clone(),
             jobs: self.jobs.clone(),
             job: self.job.clone(),
             input: self.input.clone(),
@@ -433,29 +437,53 @@ impl Ctx {
         self.kv.as_ref().ok_or_else(|| crate::other("ctx.kv is not configured"))
     }
     fn database(&self) -> Result<&Arc<dyn crate::data::Database>> {
-        self.db.as_ref().ok_or_else(|| crate::other("ctx.db is not configured: set `data.db` in fyrqo.config.ts"))
+        self.db.as_ref().ok_or_else(|| {
+            crate::other("ctx.db is not configured: set `data.db` in fyrqo.config.ts, or give the app a database")
+        })
     }
     /// `await ctx.kv.get(key)`: the value, or `null`.
     pub async fn kv_get(&self, key: &Value) -> Result<Value> {
-        self.kv_store()?.get(&key.to_js_string()).await
+        crate::data::KvCalls(self.kv_store()?.as_ref()).get(key).await
     }
     /// `await ctx.kv.set(key, value, { ttl })`.
     pub async fn kv_set(&self, key: &Value, value: &Value, options: &Value) -> Result<Value> {
-        self.kv_store()?.set(&key.to_js_string(), value, crate::data::ttl_of(options)).await?;
-        Ok(Value::Undefined)
+        crate::data::KvCalls(self.kv_store()?.as_ref()).set(key, value, options).await
     }
     /// `await ctx.kv.delete(key)`.
     pub async fn kv_delete(&self, key: &Value) -> Result<Value> {
-        self.kv_store()?.delete(&key.to_js_string()).await?;
-        Ok(Value::Undefined)
+        crate::data::KvCalls(self.kv_store()?.as_ref()).delete(key).await
     }
     /// `await ctx.db.query(sql, params)`: rows.
     pub async fn db_query(&self, sql: &Value, params: &Value) -> Result<Value> {
-        Ok(Value::array(self.database()?.query(&sql.to_js_string(), params.items()).await?))
+        crate::data::DbCalls(self.database()?.as_ref()).query(sql, params).await
     }
     /// `await ctx.db.run(sql, params)`: `{ changes, lastInsertRowid }`.
     pub async fn db_run(&self, sql: &Value, params: &Value) -> Result<Value> {
-        self.database()?.run(&sql.to_js_string(), params.items()).await
+        crate::data::DbCalls(self.database()?.as_ref()).run(sql, params).await
+    }
+    /// `await ctx.db.batch(statements)`: atomic; one `{ changes, lastInsertRowid }` per statement.
+    pub async fn db_batch(&self, statements: &Value) -> Result<Value> {
+        crate::data::DbCalls(self.database()?.as_ref()).batch(statements).await
+    }
+    /// `ctx.db.dialect`: `sqlite` for the built-in drivers, or `undefined`.
+    pub fn db_dialect(&self) -> Result<Value> {
+        Ok(crate::data::DbCalls(self.database()?.as_ref()).dialect())
+    }
+    /// `ctx.kvs.<name>`: a named KV store (`data.kvs`).
+    pub fn kvs(&self, name: &str) -> Result<crate::data::KvCalls<'_>> {
+        self.named
+            .kvs
+            .get(name)
+            .map(|kv| crate::data::KvCalls(kv.as_ref()))
+            .ok_or_else(|| crate::other(format!("ctx.kvs.{name} is not configured: set `data.kvs.{name}`")))
+    }
+    /// `ctx.dbs.<name>`: a named database (`data.dbs`).
+    pub fn dbs(&self, name: &str) -> Result<crate::data::DbCalls<'_>> {
+        self.named
+            .dbs
+            .get(name)
+            .map(|db| crate::data::DbCalls(db.as_ref()))
+            .ok_or_else(|| crate::other(format!("ctx.dbs.{name} is not configured: set `data.dbs.{name}`")))
     }
     fn jobs_of(&self) -> Result<&Arc<crate::jobs::Jobs>> {
         self.jobs.as_ref().ok_or_else(|| crate::other("[fyrqo] ctx.jobs: this app has no jobs (a module in src/jobs/)"))

@@ -84,7 +84,7 @@ export default defineConfig({
 | Driver | Where jobs wait |
 | --- | --- |
 | `memory` (default) | In the process. Fine for development and tests; a queued job is lost on restart, and with several instances each runs its own |
-| `database` | A table in [`ctx.db`](/docs/storage) (`fyrqo_jobs`, created on first use): every instance shares it, and each job is taken by one. Any `Database` works: SQLite, D1, or your own ([Storage](/docs/storage)) |
+| `database` | A table in [`ctx.db`](/docs/storage) (`fyrqo_jobs`, created on first use): every instance shares it, and each job is taken by one. Any `Database` works: SQLite, D1, or your own driver ([Your own driver](/docs/storage#your-own-driver)) |
 | `cloudflare-queues` | The Worker's own queue ([Cloudflare](#cloudflare-workers)) |
 | a `JobQueue` object | Your own queue: any object with the methods of the `JobQueue` interface (`push`, `claim`, `complete`, `fail`, `release`, `failed`, `retry`, `lock`). `memoryQueue()` and `databaseQueue(db)` are the built-in ones |
 

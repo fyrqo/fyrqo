@@ -100,7 +100,7 @@
         },
         "data": {
           "$ref": "#/$defs/DataOptions",
-          "description": "`ctx.kv`, `ctx.db` and `ctx.files` drivers."
+          "description": "`ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`."
         },
         "builtins": {
           "type": "array",
@@ -526,9 +526,23 @@
         "files": {
           "$ref": "#/$defs/DriverOptions",
           "description": "File store (`ctx.files`). Off unless set."
+        },
+        "kvs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DriverOptions"
+          },
+          "description": "More key-value stores, by name: `ctx.kvs.<name>`."
+        },
+        "dbs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/DriverOptions"
+          },
+          "description": "More SQL databases, by name: `ctx.dbs.<name>`."
         }
       },
-      "description": "`ctx.kv`, `ctx.db` and `ctx.files` drivers."
+      "description": "`ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`."
     },
     "Driver": {
       "type": "string",

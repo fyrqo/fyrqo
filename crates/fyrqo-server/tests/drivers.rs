@@ -1,0 +1,88 @@
+//! The built-in drivers of the native server pass the conformance checks of `fyrqo::data::conformance`, the same
+//! checks (by name) the TS drivers pass in `fyrqo/test/drivers`.
+#![cfg(feature = "sqlite")]
+
+use fyrqo::data::conformance::{self, KvOptions};
+use fyrqo::data::{Database, TxBody};
+use fyrqo::platform::{Platform, TestPlatform};
+use fyrqo::{BoxFuture, Value};
+use fyrqo_server::file_store::FsFiles;
+use fyrqo_server::sqlite::{Sqlite, SqliteKv};
+use std::sync::Arc;
+
+/// The system clock and tokio's timers.
+struct Timers;
+
+impl Platform for Timers {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        drop(task);
+    }
+    fn now_ms(&self) -> f64 {
+        TestPlatform::default().now_ms()
+    }
+    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
+        Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))
+    }
+}
+
+fn dir() -> std::path::PathBuf {
+    let d =
+        std::env::temp_dir().join(format!("fyrqo-drivers-{}-{}", std::process::id(), TestPlatform::default().now_ms()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_built_in_drivers_pass_the_conformance_checks() {
+    fyrqo::platform::set_current(Arc::new(Timers));
+    let kv = SqliteKv::open(":memory:").unwrap();
+    let failures = conformance::kv_store(&kv, KvOptions::default()).await;
+    assert!(failures.is_empty(), "sqlite kv: {failures:#?}");
+
+    let db = Sqlite::open(":memory:").unwrap();
+    let failures = conformance::database(&db).await;
+    assert!(failures.is_empty(), "sqlite: {failures:#?}");
+    let file = dir().join("app.db");
+    let failures = conformance::database(&Sqlite::open(file.to_str().unwrap()).unwrap()).await;
+    assert!(failures.is_empty(), "sqlite in a file: {failures:#?}");
+
+    let files = FsFiles::new(dir().to_string_lossy().into_owned());
+    let failures = conformance::file_store(&files).await;
+    assert!(failures.is_empty(), "fs files: {failures:#?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nested_transaction_is_a_savepoint_and_a_handle_after_its_end_fails() {
+    let db = Arc::new(Sqlite::open(":memory:").unwrap());
+    db.run("CREATE TABLE t (name TEXT)", &[]).await.unwrap();
+    let leaked: Arc<std::sync::Mutex<Option<Arc<dyn Database>>>> = Arc::default();
+    let keep = leaked.clone();
+    let body: TxBody<'_> = Box::new(move |tx: Arc<dyn Database>| {
+        Box::pin(async move {
+            tx.run("INSERT INTO t VALUES (?)", &[Value::from("outer")]).await?;
+            let undone: TxBody<'_> = Box::new(|inner: Arc<dyn Database>| {
+                Box::pin(async move {
+                    inner.run("INSERT INTO t VALUES (?)", &[Value::from("inner")]).await?;
+                    Err(fyrqo::other("undo inner"))
+                })
+            });
+            assert!(tx.transaction(undone).unwrap().await.is_err());
+            let kept: TxBody<'_> = Box::new(|inner: Arc<dyn Database>| {
+                Box::pin(async move { inner.run("INSERT INTO t VALUES (?)", &[Value::from("kept")]).await })
+            });
+            tx.transaction(kept).unwrap().await?;
+            *keep.lock().unwrap() = Some(tx);
+            Ok(Value::Undefined)
+        })
+    });
+    db.transaction(body).unwrap().await.unwrap();
+    let rows = db.query("SELECT name FROM t ORDER BY name", &[]).await.unwrap();
+    let names: Vec<String> = rows.iter().map(|r| r.get("name").to_js_string()).collect();
+    assert_eq!(names, ["kept", "outer"]);
+    let tx = leaked.lock().unwrap().take().unwrap();
+    let late = tx.run("INSERT INTO t VALUES (?)", &[Value::from("late")]).await.unwrap_err();
+    assert!(late.to_string().contains("this transaction has ended"), "{late}");
+}

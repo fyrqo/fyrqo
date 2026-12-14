@@ -2,7 +2,7 @@
 
 import type { CHANNEL_PREFIX } from '#config/defaults'
 import type { JSX } from '#core'
-import type { Database, FileStore, KvStore } from '#data'
+import type { Database, DriverInput, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
 import type { CacheHeader, Prerender, Revalidate } from './render-options.ts'
 
@@ -15,6 +15,49 @@ export type Params = Record<string, string>
  */
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
 export interface Platform {}
+
+/**
+ * The app's stores, for the types of `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. Empty here;
+ * `fyrqo sync` fills it in from `drivers` in `src/hooks.ts` and the `data` options (`.fyrqo/types/data.d.ts`), so
+ * a driver's own methods are there without a cast.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface DataRegistry {}
+
+/** A driver of `drivers`, as `ctx` holds it: what its function returns, or the object itself. */
+type Made<S, Fallback> = S extends (input: DriverInput) => infer R
+  ? R extends Fallback
+    ? R
+    : Fallback
+  : S extends Fallback
+    ? S
+    : Fallback
+/** `drivers` in `src/hooks.ts`, once `fyrqo sync` has seen it. */
+type OwnDrivers = DataRegistry extends { hooks: { drivers: infer D } } ? D : unknown
+type Slot<K extends string, Fallback> = OwnDrivers extends { [P in K]?: infer S }
+  ? Made<Exclude<S, undefined>, Fallback>
+  : Fallback
+/** The names of the `data` options' `kvs` or `dbs`. */
+type OptionNames<K extends string> = DataRegistry extends { [P in K]: infer N } ? N & string : never
+type OwnNamed<K extends string> = OwnDrivers extends { [P in K]?: infer R }
+  ? Exclude<R, undefined>
+  : Record<never, never>
+type Named<K extends 'kvs' | 'dbs', Fallback> = [OptionNames<K> | keyof OwnNamed<K>] extends [never]
+  ? Readonly<Record<string, Fallback>>
+  : { readonly [N in OptionNames<K>]: Fallback } & {
+      readonly [N in keyof OwnNamed<K>]: Made<OwnNamed<K>[N], Fallback>
+    }
+
+/** `ctx.kv`: the `KvStore` of `data.kv`, or the type of `drivers.kv`. */
+export type AppKv = Slot<'kv', KvStore>
+/** `ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included). */
+export type AppDatabase = Slot<'db', Database>
+/** `ctx.files`: the `FileStore` of `data.files`, or the type of `drivers.files`. */
+export type AppFiles = Slot<'files', FileStore>
+/** `ctx.kvs`: the named KV stores (`data.kvs`, `drivers.kvs`). */
+export type AppKvs = Named<'kvs', KvStore>
+/** `ctx.dbs`: the named databases (`data.dbs`, `drivers.dbs`). */
+export type AppDbs = Named<'dbs', Database>
 
 /** The app's locales (`i18n.locales`): `fyrqo sync` fills it in. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by the generated types
@@ -298,12 +341,16 @@ interface ContextBase<P, S, R = unknown> {
   defer: (task: PromiseLike<unknown> | (() => unknown)) => void
   /** Adds a header to the response. */
   setHeader: (name: string, value: string) => void
-  /** Key-value storage (`data.kv`; in memory by default). The same on the Rust runtime. */
-  kv: KvStore
-  /** SQL database (`data.db`). The same on the Rust runtime. */
-  db: Database
-  /** Files (`data.files`: R2 on Workers, a folder on servers). */
-  files: FileStore
+  /** Key-value storage (`data.kv`, or `drivers.kv` in `src/hooks.ts`; in memory by default). The same on the Rust runtime. */
+  kv: AppKv
+  /** SQL database (`data.db`, or `drivers.db` in `src/hooks.ts`), typed as its driver. The same on the Rust runtime. */
+  db: AppDatabase
+  /** Files (`data.files`: R2 on Workers, a folder on servers; or `drivers.files`). */
+  files: AppFiles
+  /** More KV stores, by name (`data.kvs`, `drivers.kvs`): `ctx.kvs.cache`. */
+  kvs: AppKvs
+  /** More databases, by name (`data.dbs`, `drivers.dbs`): `ctx.dbs.analytics`. */
+  dbs: AppDbs
   /**
    * Background jobs (`src/jobs/<name>.ts`): `ctx.jobs.send(name, payload)` queues a run that must happen, retried
    * with backoff, carrying this request's id. The same on both runtimes.

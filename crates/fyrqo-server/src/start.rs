@@ -57,32 +57,59 @@ pub fn load(builder: AppBuilder, dist: &Path) -> std::io::Result<fyrqo::App> {
     builder.manifest(manifest).options(options).build().map_err(|e| invalid("app", e))
 }
 
-/// Sets up `ctx.kv` / `ctx.db` from the `data` options.
+/// A KV store of the `data` options: `None` for the in-memory default (and for Workers KV, which runs on Workers).
+fn kv_store(o: &fyrqo::data::DriverOptions, what: &str) -> std::io::Result<Option<Arc<dyn fyrqo::data::KvStore>>> {
+    use fyrqo::data::Driver;
+    match o.driver {
+        Driver::Memory => Ok(None),
+        #[cfg(feature = "sqlite")]
+        Driver::Sqlite => {
+            let path = o.path.clone().unwrap_or_else(|| fyrqo::defaults::SQLITE_PATH.into());
+            Ok(Some(Arc::new(crate::sqlite::SqliteKv::open(&path).map_err(|e| invalid(what, e))?)))
+        }
+        // Workers bindings: the native binary (here, prerendering) runs without them.
+        Driver::CloudflareKv => {
+            eprintln!("[fyrqo] {what}: cloudflare-kv runs on Workers only; memory KV here");
+            Ok(None)
+        }
+        other => Err(invalid(what, format!("the {} driver is not available for kv", other.as_str()))),
+    }
+}
+
+/// A database of the `data` options: `None` for D1, which runs on Workers.
+fn database(o: &fyrqo::data::DriverOptions, what: &str) -> std::io::Result<Option<Arc<dyn fyrqo::data::Database>>> {
+    use fyrqo::data::Driver;
+    match o.driver {
+        #[cfg(feature = "sqlite")]
+        Driver::Sqlite => {
+            let path = o.path.clone().unwrap_or_else(|| fyrqo::defaults::SQLITE_PATH.into());
+            Ok(Some(Arc::new(crate::sqlite::Sqlite::open(&path).map_err(|e| invalid(what, e))?)))
+        }
+        Driver::D1 => {
+            eprintln!("[fyrqo] {what}: d1 runs on Workers only; it is off here");
+            Ok(None)
+        }
+        other => Err(invalid(what, format!("the {} driver is not available for db", other.as_str()))),
+    }
+}
+
+/// Sets up `ctx.kv`, `ctx.db`, `ctx.files` and the named stores from the `data` options.
 pub fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions) -> std::io::Result<AppBuilder> {
     use fyrqo::data::Driver;
-    let path = |d: &fyrqo::data::DriverOptions| d.path.clone().unwrap_or_else(|| fyrqo::defaults::SQLITE_PATH.into());
-    if let Some(kv) = &data.kv {
-        match kv.driver {
-            Driver::Memory => {}
-            #[cfg(feature = "sqlite")]
-            Driver::Sqlite => {
-                builder =
-                    builder.kv(Arc::new(crate::sqlite::SqliteKv::open(&path(kv)).map_err(|e| invalid("data.kv", e))?));
-            }
-            // Workers bindings: the native binary (here, prerendering) runs without them.
-            Driver::CloudflareKv => eprintln!("[fyrqo] data.kv: cloudflare-kv runs on Workers only; memory KV here"),
-            other => return Err(invalid("data.kv", format!("the {} driver is not available for kv", other.as_str()))),
-        }
+    if let Some(kv) = data.kv.as_ref().map(|o| kv_store(o, "data.kv")).transpose()?.flatten() {
+        builder = builder.kv(kv);
     }
-    if let Some(db) = &data.db {
-        match db.driver {
-            #[cfg(feature = "sqlite")]
-            Driver::Sqlite => {
-                builder =
-                    builder.db(Arc::new(crate::sqlite::Sqlite::open(&path(db)).map_err(|e| invalid("data.db", e))?));
-            }
-            Driver::D1 => eprintln!("[fyrqo] data.db: d1 runs on Workers only; ctx.db is off here"),
-            other => return Err(invalid("data.db", format!("the {} driver is not available for db", other.as_str()))),
+    if let Some(db) = data.db.as_ref().map(|o| database(o, "data.db")).transpose()?.flatten() {
+        builder = builder.db(db);
+    }
+    for (name, o) in data.kvs.iter().flatten() {
+        // A named store is always there: the in-memory one where the driver gives none here.
+        let kv = kv_store(o, &format!("data.kvs.{name}"))?;
+        builder = builder.named_kv(name.clone(), kv.unwrap_or_else(|| Arc::new(fyrqo::data::MemoryKv::new())));
+    }
+    for (name, o) in data.dbs.iter().flatten() {
+        if let Some(db) = database(o, &format!("data.dbs.{name}"))? {
+            builder = builder.named_db(name.clone(), db);
         }
     }
     if let Some(files) = &data.files {
@@ -97,7 +124,6 @@ pub fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions) -> std
             }
         }
     }
-    let _ = path;
     Ok(builder)
 }
 

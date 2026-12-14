@@ -4,7 +4,7 @@
  * jobs once due, retries after their backoff. Nothing runs by itself in a test.
  */
 import { duration } from '#config/duration'
-import type { Database, FileStore, KvStore } from '#data'
+import type { Data } from '#data'
 import {
   createJobs,
   isJob,
@@ -157,7 +157,7 @@ const NO_MODULES =
  */
 export function contextJobs(o: {
   jobs: ContextJobs | undefined
-  data: { kv: KvStore; db: Database; files: FileStore }
+  data: Data
   platform: unknown
   requestId: string
 }): { jobs: Jobs & SentJobs; run: Run } {

@@ -1,10 +1,16 @@
-//! `ctx.kv` and `ctx.db`: the storage interfaces portable server code uses, identical on the TS
-//! and Rust runtimes. Drivers: in-memory KV here; SQLite (KV and database) in `fyrqo-server`.
+//! `ctx.kv`, `ctx.db` and `ctx.files`: the storage interfaces portable server code uses, identical on the TS
+//! and Rust runtimes. Drivers: in-memory KV here; SQLite (KV and database) and a folder of files in
+//! `fyrqo-server`; Workers KV, D1 and R2 in `fyrqo-worker`.
+//!
+//! A driver of your own implements a trait and is given to the app: `App::builder().db(Arc::new(MyDb))`, or a
+//! named store with `.named_db("analytics", …)`. [`conformance`] checks it behaves as the built-in ones do.
+
+pub mod conformance;
 
 use crate::js::Value;
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Key-value storage: values are JSON, with an optional time to live (seconds).
 pub trait KvStore: MaybeSend + MaybeSync {
@@ -13,11 +19,47 @@ pub trait KvStore: MaybeSend + MaybeSync {
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>>;
 }
 
-/// A SQL database: `?` placeholders, rows as objects (column order kept).
+/// One statement of a [`Database::batch`]: SQL with `?` placeholders, and its values.
+#[derive(Clone, Debug)]
+pub struct SqlStatement {
+    pub sql: String,
+    pub params: Vec<Value>,
+}
+
+/// The body of a [`Database::transaction`]: it runs its statements on the handle it is given (`tx`), and what it
+/// returns is the transaction's value. `Ok` commits; `Err` rolls back.
+#[cfg(not(target_arch = "wasm32"))]
+pub type TxBody<'a> = Box<dyn FnOnce(Arc<dyn Database>) -> BoxFuture<'a, Result<Value>> + Send + 'a>;
+/// The body of a [`Database::transaction`] (Workers: single-threaded).
+#[cfg(target_arch = "wasm32")]
+pub type TxBody<'a> = Box<dyn FnOnce(Arc<dyn Database>) -> BoxFuture<'a, Result<Value>> + 'a>;
+
+/// A SQL database: `?` placeholders, rows as objects (column order kept). `transaction`, `batch` and `dialect` are
+/// optional, as on the TS runtime: a driver without one returns `None`.
 pub trait Database: MaybeSend + MaybeSync {
     fn query<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Vec<Value>>>;
     /// Runs a statement: `{ changes, lastInsertRowid }`.
     fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, Result<Value>>;
+    /// The SQL it speaks (`sqlite`, `postgres`…), for a query builder on top.
+    fn dialect(&self) -> Option<&str> {
+        None
+    }
+    /// Runs statements in order, atomically (all or none): one `{ changes, lastInsertRowid }` each.
+    fn batch<'a>(&'a self, statements: &'a [SqlStatement]) -> Option<BoxFuture<'a, Result<Vec<Value>>>> {
+        let _ = statements;
+        None
+    }
+    /// Runs `body` in a transaction: committed when it returns `Ok`, rolled back on `Err` (which goes on). Other
+    /// statements on this database never land inside it.
+    fn transaction<'a>(&'a self, body: TxBody<'a>) -> Option<BoxFuture<'a, Result<Value>>> {
+        let _ = body;
+        None
+    }
+}
+
+/// `{ changes, lastInsertRowid }`, as `run` returns it.
+pub fn run_result(changes: f64, last_insert_rowid: f64) -> Value {
+    Value::object([("changes", Value::Number(changes)), ("lastInsertRowid", Value::Number(last_insert_rowid))])
 }
 
 /// Files by key (`ctx.files`): R2 on Workers (`fyrqo-worker`), a folder on servers
@@ -118,3 +160,61 @@ impl KvStore for MemoryKv {
 }
 
 pub use crate::spec::{DataOptions, Driver, DriverOptions};
+
+/// The named stores of an app: `ctx.kvs.<name>` and `ctx.dbs.<name>` (`data.kvs`, `data.dbs`, or your own).
+#[derive(Clone, Default)]
+pub struct Named {
+    pub kvs: indexmap::IndexMap<String, Arc<dyn KvStore>>,
+    pub dbs: indexmap::IndexMap<String, Arc<dyn Database>>,
+}
+
+/// A KV store as compiled TS calls it: `Value` arguments, JS results.
+pub struct KvCalls<'a>(pub &'a dyn KvStore);
+
+impl KvCalls<'_> {
+    /// `await kv.get(key)`: the value, or `null`.
+    pub async fn get(&self, key: &Value) -> Result<Value> {
+        self.0.get(&key.to_js_string()).await
+    }
+    /// `await kv.set(key, value, { ttl })`.
+    pub async fn set(&self, key: &Value, value: &Value, options: &Value) -> Result<Value> {
+        self.0.set(&key.to_js_string(), value, ttl_of(options)).await?;
+        Ok(Value::Undefined)
+    }
+    /// `await kv.delete(key)`.
+    pub async fn delete(&self, key: &Value) -> Result<Value> {
+        self.0.delete(&key.to_js_string()).await?;
+        Ok(Value::Undefined)
+    }
+}
+
+/// A database as compiled TS calls it.
+pub struct DbCalls<'a>(pub &'a dyn Database);
+
+impl DbCalls<'_> {
+    /// `await db.query(sql, params)`: rows.
+    pub async fn query(&self, sql: &Value, params: &Value) -> Result<Value> {
+        Ok(Value::array(self.0.query(&sql.to_js_string(), params.items()).await?))
+    }
+    /// `await db.run(sql, params)`: `{ changes, lastInsertRowid }`.
+    pub async fn run(&self, sql: &Value, params: &Value) -> Result<Value> {
+        self.0.run(&sql.to_js_string(), params.items()).await
+    }
+    /// `await db.batch([{ sql, params }, …])`: one `{ changes, lastInsertRowid }` per statement. A driver without
+    /// batches fails as calling the missing method does in TS.
+    pub async fn batch(&self, statements: &Value) -> Result<Value> {
+        let statements: Vec<SqlStatement> = statements
+            .items()
+            .iter()
+            .map(|s| SqlStatement { sql: s.get("sql").to_js_string(), params: s.get("params").items().to_vec() })
+            .collect();
+        match self.0.batch(&statements) {
+            Some(run) => Ok(Value::array(run.await?)),
+            None => Err(crate::other("ctx.db.batch is not a function: this driver has no batches")),
+        }
+    }
+    /// `db.dialect`: its name, or `undefined`.
+    pub fn dialect(&self) -> Value {
+        self.0.dialect().map_or(Value::Undefined, Value::from)
+    }
+}

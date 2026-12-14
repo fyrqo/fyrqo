@@ -210,47 +210,71 @@ pub fn build(builder: AppBuilder, build: &Build, env: &worker::Env) -> Result<Ap
     builder.manifest(manifest).options(options).build().map_err(|e| format!("app: {e}"))
 }
 
-/// `ctx.kv` / `ctx.db` from the `data` options, on Workers bindings.
+fn binding(d: &DriverOptions, what: &str) -> Result<String, String> {
+    d.binding.clone().ok_or_else(|| format!("{what}: the {} driver needs `binding`", d.driver.as_str()))
+}
+
+/// A KV store of the `data` options on Workers: `None` where the driver doesn't run here (warned).
+fn workers_kv(o: &DriverOptions, what: &str, env: &worker::Env) -> Result<Option<Arc<dyn KvStore>>, String> {
+    use fyrqo::data::Driver;
+    match o.driver {
+        Driver::Memory => Ok(None),
+        Driver::CloudflareKv => {
+            let name = binding(o, what)?;
+            let store = env.kv(&name).map_err(|e| format!("{what}: binding {name}: {e}"))?;
+            Ok(Some(Arc::new(WorkersKv(store))))
+        }
+        // Like the TS runtime: the app still serves; using the store reports the problem.
+        other => {
+            worker::console_warn!("[fyrqo] {what}: the \"{}\" driver does not run on Workers", other.as_str());
+            Ok(None)
+        }
+    }
+}
+
+/// A database of the `data` options on Workers: D1.
+fn workers_db(o: &DriverOptions, what: &str, env: &worker::Env) -> Result<Option<Arc<dyn Database>>, String> {
+    use fyrqo::data::Driver;
+    match o.driver {
+        Driver::D1 => {
+            let name = binding(o, what)?;
+            let d1 = env.d1(&name).map_err(|e| format!("{what}: binding {name}: {e}"))?;
+            Ok(Some(Arc::new(D1(d1))))
+        }
+        other => {
+            worker::console_warn!("[fyrqo] {what}: the \"{}\" driver does not run on Workers", other.as_str());
+            Ok(None)
+        }
+    }
+}
+
+/// `ctx.kv`, `ctx.db`, `ctx.files` and the named stores from the `data` options, on Workers bindings.
 fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions, env: &worker::Env) -> Result<AppBuilder, String> {
     use fyrqo::data::Driver;
-    let binding = |d: &DriverOptions, what: &str| {
-        d.binding.clone().ok_or_else(|| format!("data.{what}: the {} driver needs `binding`", d.driver.as_str()))
-    };
-    if let Some(kv) = &data.kv {
-        match kv.driver {
-            Driver::Memory => {}
-            Driver::CloudflareKv => {
-                let name = binding(kv, "kv")?;
-                let store = env.kv(&name).map_err(|e| format!("data.kv: binding {name}: {e}"))?;
-                builder = builder.kv(Arc::new(WorkersKv(store)));
-            }
-            // Like the TS runtime: the app still serves; using `ctx.kv` reports the problem.
-            other => {
-                worker::console_warn!("[fyrqo] data.kv: the \"{}\" driver does not run on Workers", other.as_str())
-            }
+    if let Some(kv) = data.kv.as_ref().map(|o| workers_kv(o, "data.kv", env)).transpose()?.flatten() {
+        builder = builder.kv(kv);
+    }
+    if let Some(db) = data.db.as_ref().map(|o| workers_db(o, "data.db", env)).transpose()?.flatten() {
+        builder = builder.db(db);
+    }
+    for (name, o) in data.kvs.iter().flatten() {
+        let kv = workers_kv(o, &format!("data.kvs.{name}"), env)?;
+        builder = builder.named_kv(name.clone(), kv.unwrap_or_else(|| Arc::new(fyrqo::data::MemoryKv::new())));
+    }
+    for (name, o) in data.dbs.iter().flatten() {
+        if let Some(db) = workers_db(o, &format!("data.dbs.{name}"), env)? {
+            builder = builder.named_db(name.clone(), db);
         }
     }
     if let Some(files) = &data.files {
         match files.driver {
             Driver::R2 => {
-                let name = binding(files, "files")?;
+                let name = binding(files, "data.files")?;
                 let bucket = env.bucket(&name).map_err(|e| format!("data.files: binding {name}: {e}"))?;
                 builder = builder.files(Arc::new(R2(bucket)));
             }
             other => {
                 worker::console_warn!("[fyrqo] data.files: the \"{}\" driver does not run on Workers", other.as_str())
-            }
-        }
-    }
-    if let Some(db) = &data.db {
-        match db.driver {
-            Driver::D1 => {
-                let name = binding(db, "db")?;
-                let d1 = env.d1(&name).map_err(|e| format!("data.db: binding {name}: {e}"))?;
-                builder = builder.db(Arc::new(D1(d1)));
-            }
-            other => {
-                worker::console_warn!("[fyrqo] data.db: the \"{}\" driver does not run on Workers", other.as_str())
             }
         }
     }
@@ -348,6 +372,13 @@ fn bind(params: &[Value]) -> Vec<worker::wasm_bindgen::JsValue> {
         .collect()
 }
 
+#[allow(clippy::cast_precision_loss)]
+fn d1_run_result(meta: Option<worker::D1ResultMeta>) -> Value {
+    let (changes, last) =
+        meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
+    fyrqo::data::run_result(changes, last)
+}
+
 impl Database for D1 {
     fn query<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Vec<Value>>> {
         Box::pin(async move {
@@ -359,12 +390,28 @@ impl Database for D1 {
     fn run<'a>(&'a self, sql: &'a str, params: &'a [Value]) -> BoxFuture<'a, fyrqo::Result<Value>> {
         Box::pin(async move {
             let stmt = self.0.prepare(sql).bind(&bind(params)).map_err(other)?;
-            let meta = stmt.run().await.map_err(other)?.meta().map_err(other)?;
-            #[allow(clippy::cast_precision_loss)]
-            let (changes, last) =
-                meta.map_or((0.0, 0.0), |m| (m.changes.unwrap_or(0) as f64, m.last_row_id.unwrap_or(0) as f64));
-            Ok(Value::object([("changes", Value::Number(changes)), ("lastInsertRowid", Value::Number(last))]))
+            Ok(d1_run_result(stmt.run().await.map_err(other)?.meta().map_err(other)?))
         })
+    }
+    fn dialect(&self) -> Option<&str> {
+        Some("sqlite")
+    }
+    /// D1's own batch: one transaction, all or none.
+    fn batch<'a>(
+        &'a self,
+        statements: &'a [fyrqo::data::SqlStatement],
+    ) -> Option<BoxFuture<'a, fyrqo::Result<Vec<Value>>>> {
+        Some(Box::pin(async move {
+            if statements.is_empty() {
+                return Ok(Vec::new());
+            }
+            let prepared = statements
+                .iter()
+                .map(|s| self.0.prepare(&s.sql).bind(&bind(&s.params)).map_err(other))
+                .collect::<fyrqo::Result<Vec<_>>>()?;
+            let results = self.0.batch(prepared).await.map_err(other)?;
+            results.into_iter().map(|r| r.meta().map(d1_run_result).map_err(other)).collect()
+        }))
     }
 }
 

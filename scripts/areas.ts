@@ -32,7 +32,7 @@ export const AREAS = {
     'jsx-dev-runtime': 'jsx-runtime.ts',
     reactive: 'reactive.ts',
   },
-  data: {},
+  data: { conformance: 'conformance.ts' },
   dom: {
     loader: 'loader.ts',
     router: 'router.ts',

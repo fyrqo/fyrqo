@@ -47,7 +47,7 @@ import { deployLists, type RouteLists, servedByAll } from '#config/paths'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { currentScope, type JSX, Suspense } from '#core'
-import { createData } from '#data'
+import { createData, type Drivers, deferredKv } from '#data'
 import type { JobContext, JobInfo, JobsConfig, JobsHost } from '#jobs'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
@@ -74,6 +74,7 @@ import type {
 } from '#router'
 import {
   cacheControlOf,
+  contextStores,
   createMatcher,
   createPrefixMatcher,
   hostPlatform,
@@ -234,6 +235,8 @@ export interface Hooks {
   handleError?: HandleError
   audit?: AuditSink
   init?: Init
+  /** The app's own data drivers, in place of the `data` options of the same name (RFC 0023). */
+  drivers?: Drivers
 }
 
 export interface App {
@@ -877,12 +880,13 @@ export function createHandler(app: App): Handler {
   }
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
-  const { kv, db, files } = createData(app.options?.data, () => bindings)
+  // The app's own drivers (`drivers` in src/hooks.ts) are made on first use, once the host's bindings are known.
+  const data = createData(app.options?.data, () => bindings, app.hooks?.drivers)
   const jobs = appJobs({
     jobs: app.jobs,
     options: app.options?.jobs,
-    data: { kv, db, files },
-    dataOptions: app.options?.data,
+    data,
+    hasDb: app.options?.data?.db !== undefined || app.hooks?.drivers?.db !== undefined,
     bindings: () => bindings,
     bind: (platform) => {
       bindings = platformEnv(platform) ?? bindings
@@ -905,7 +909,13 @@ export function createHandler(app: App): Handler {
     dev,
   })
   const sessions = app.options?.session ? sessionConfig(app.options.session, dev) : undefined
-  const sessionStore = sessions ? sessionStoreOf(sessions, kv) : undefined
+  // `ctx.kv` is made on first use (a driver of the app's may need the host's bindings), so sessions reach it lazily.
+  const sessionStore = sessions
+    ? sessionStoreOf(
+        sessions,
+        deferredKv(() => data.kv),
+      )
+    : undefined
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
   const trusted = [
@@ -1424,9 +1434,7 @@ export function createHandler(app: App): Handler {
       audit,
       defer,
       setHeader: (name, value) => headers.set(name, value),
-      kv,
-      db,
-      files,
+      ...contextStores(data),
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
       get cookies() {

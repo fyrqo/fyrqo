@@ -17,7 +17,7 @@ import {
   Scope,
   unwrapTs,
 } from './emit.ts'
-import { PortableError } from './errors.ts'
+import { HINT, PortableError } from './errors.ts'
 import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import {
   describesApi,
@@ -142,6 +142,8 @@ export function scanModule(
             v.start,
           )
         const name = v.id.name as string
+        if (exported && kind === 'hooks' && name === 'drivers')
+          throw new PortableError(HINT.drivers, file, source, v.start)
         const init = v.init ? unwrapTs(v.init) : null
         const routed = d.kind === 'const' && kind === 'endpoint' ? routeHandler(init) : undefined
         if (routed) {

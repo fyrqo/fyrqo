@@ -56,6 +56,10 @@
       "types": "./dist/cli/test-dom.d.ts",
       "default": "./src/cli/test-dom.ts"
     },
+    "./test/drivers": {
+      "types": "./dist/cli/test-drivers.d.ts",
+      "default": "./src/cli/test-drivers.ts"
+    },
     "./config": {
       "types": "./dist/cli/config.d.ts",
       "default": "./src/cli/config.ts"

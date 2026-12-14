@@ -28,16 +28,36 @@ export function resolveEnv<T>(
   return value as T
 }
 
+/** The process environment's holders: `process` (Node, Bun) and `Deno`, where they exist. */
+const host = globalThis as {
+  process?: { env?: Record<string, string | undefined> }
+  Deno?: { env?: { get(n: string): string | undefined; toObject(): Record<string, string> } }
+}
+
 /** Reads an environment variable on any runtime (Node, Bun, Deno), or `undefined`. */
 export function readEnv(name: string): string | undefined {
-  const g = globalThis as {
-    process?: { env?: Record<string, string | undefined> }
-    Deno?: { env?: { get(n: string): string | undefined } }
-  }
+  const g = host
   try {
     return g.process?.env?.[name] ?? g.Deno?.env?.get(name)
   } catch {
     // Deno without --allow-env
     return undefined
+  }
+}
+
+/** Every environment variable of the process (Node, Bun, Deno), or none where there is no process (Workers). */
+export function processEnv(): Record<string, string> {
+  const g = host
+  try {
+    const env = g.process?.env
+    if (env) {
+      const out: Record<string, string> = {}
+      for (const [k, v] of Object.entries(env)) if (v !== undefined) out[k] = v
+      return out
+    }
+    return g.Deno?.env?.toObject() ?? {}
+  } catch {
+    // Deno without --allow-env
+    return {}
   }
 }

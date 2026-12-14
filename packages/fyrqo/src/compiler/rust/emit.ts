@@ -199,6 +199,24 @@ function namesIn(node: Node, out = new Set<string>()): Set<string> {
 
 const U = 'fyrqo::Value::Undefined'
 
+/** `transaction(fn)` takes a callback the Rust build can't hand a database handle to yet. */
+/** The methods of a named store the Rust build compiles, with their argument counts. */
+const NAMED_STORE_METHODS = {
+  kvs: new Map([
+    ['get', 1],
+    ['set', 3],
+    ['delete', 1],
+  ]),
+  dbs: new Map([
+    ['query', 2],
+    ['run', 2],
+    ['batch', 1],
+  ]),
+}
+
+const TRANSACTION_NOT_PORTABLE =
+  '`ctx.db.transaction()` runs on the TS runtime only for now: use `ctx.db.batch([{ sql, params }, …])` for atomic writes (portable), or a `rust:` function with `Database::transaction`.'
+
 /**
  * Methods with a direct runtime equivalent: `max` is how many arguments the Rust build passes on.
  * A call with more is a compile error, never an argument dropped in silence.
@@ -557,6 +575,40 @@ export class Emitter {
     return call
   }
 
+  /** `await ctx.kvs.<name>.get(k)`, `ctx.dbs.<name>.query(sql, params)`…: a call on a named store, or undefined. */
+  private namedStoreCall(call: Node, scope: Scope): string | undefined {
+    const callee = unwrapTs(call.callee)
+    if (callee.computed) return undefined
+    const store = unwrapTs(callee.object)
+    if (store.type !== 'MemberExpression' || store.computed) return undefined
+    const group = unwrapTs(store.object)
+    if (group.type !== 'MemberExpression' || group.computed) return undefined
+    const kind: unknown = group.property.name
+    if (kind !== 'kvs' && kind !== 'dbs') return undefined
+    const root = unwrapTs(group.object)
+    const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+    if (b?.kind !== 'ctx') return undefined
+    const method = String(callee.property.name)
+    if (kind === 'dbs' && method === 'transaction')
+      this.fail(callee.property, TRANSACTION_NOT_PORTABLE)
+    const arity = NAMED_STORE_METHODS[kind].get(method)
+    if (arity === undefined)
+      this.fail(
+        callee.property,
+        `\`ctx.${kind}.<name>.${method}()\` is not part of the portable storage API.`,
+      )
+    const a = this.args(call, scope)
+    const defaults =
+      kind === 'dbs' && method !== 'batch'
+        ? ['fyrqo::Value::Undefined', 'fyrqo::Value::array(Vec::new())']
+        : []
+    const args = Array.from(
+      { length: arity },
+      (_, i) => `&${a[i] ?? defaults[i] ?? 'fyrqo::Value::Undefined'}`,
+    )
+    return `${b.rust}.${kind}(${rustStr(store.property.name)})?.${method}(${args.join(', ')}).await?`
+  }
+
   /** `ctx.…` chains in loaders, actions and endpoints. */
   private ctxMember(e: Node, scope: Scope): string | undefined {
     const path: string[] = []
@@ -594,6 +646,9 @@ export class Emitter {
     if (a === 'session' && field === 'isNew') return `${c}.session_is_new()?`
     if (a === 'request' && field === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
     if (a === 'request' && field === 'url') return `fyrqo::Value::str(${c}.url.href())`
+    if (a === 'db' && field === 'dialect') return `${c}.db_dialect()?`
+    if (a === 'dbs' && k && path[2] === 'dialect' && path.length === 3)
+      return `${c}.dbs(${rustStr(k)})?.dialect()`
     if (path.length === 1 && a) return `${c}.to_value().get(${rustStr(a)})`
     // Iterable in JavaScript, with `has`, `getAll` and `size`; a read of anything but one name would be
     // `undefined` here, and a loop over it would run zero times.
@@ -1336,6 +1391,9 @@ export class Emitter {
           return this.builtinCall('sleep', arg, scope)
         if (b?.kind === 'rust') return this.call(arg, scope)
       }
+      // await ctx.kvs.<name>.get(k) …, ctx.dbs.<name>.query(sql, params) …: the named stores.
+      const named = callee.type === 'MemberExpression' ? this.namedStoreCall(arg, scope) : undefined
+      if (named) return named
       // await ctx.kv.get(k) / set(k, v, opts) / delete(k), ctx.db.query(sql, params) / run(...)
       if (callee.type === 'MemberExpression' && !callee.computed) {
         const store = unwrapTs(callee.object)
@@ -1351,6 +1409,7 @@ export class Emitter {
           const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
           if (b?.kind === 'ctx') {
             const m = `${store.property.name}.${callee.property.name}`
+            if (m === 'db.transaction') this.fail(callee.property, TRANSACTION_NOT_PORTABLE)
             const a = this.args(arg, scope)
             const u = 'fyrqo::Value::Undefined'
             const calls: Record<string, string> = {
@@ -1359,6 +1418,7 @@ export class Emitter {
               'kv.delete': `${b.rust}.kv_delete(&${a[0] ?? u})`,
               'db.query': `${b.rust}.db_query(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::array(Vec::new())'})`,
               'db.run': `${b.rust}.db_run(&${a[0] ?? u}, &${a[1] ?? 'fyrqo::Value::array(Vec::new())'})`,
+              'db.batch': `${b.rust}.db_batch(&${a[0] ?? u})`,
               'files.put': `${b.rust}.files_put(&${a[0] ?? u}, &${a[1] ?? u}, &${a[2] ?? u})`,
               'files.delete': `${b.rust}.files_delete(&${a[0] ?? u})`,
               'files.list': `${b.rust}.files_list(&${a[0] ?? u})`,

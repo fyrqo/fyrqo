@@ -2,8 +2,10 @@
  * What the request handler and the hosts get from the jobs of an app: `ctx.jobs`, the runner a server starts, the
  * calls a host's cron and Cloudflare's queue consumer make, the cron path, and the list `fyrqo jobs` prints.
  */
+
 import { JOBS_CRON_PATH, JOBS_CRON_SECRET_ENV, JOBS_QUEUE_BINDING } from '#config/defaults'
 import { sameSecret } from '#config/text'
+import { deferredDb, deferredKv } from '#data'
 import type { JobSpec } from '#spec'
 import { cloudflareQueue, consume, type QueueBatch } from './cloudflare.ts'
 import { nextRun } from './cron.ts'
@@ -66,8 +68,8 @@ export function jobsHost(o: JobsHostOptions): JobsHost {
       ? cloudflareQueue({
           bindings: o.bindings,
           binding: o.options?.binding ?? JOBS_QUEUE_BINDING,
-          store: o.hasDb ? databaseQueue(o.data.db) : memoryQueue(),
-          kv: o.data.kv,
+          store: o.hasDb ? databaseQueue(deferredDb(() => o.data.db)) : memoryQueue(),
+          kv: deferredKv(() => o.data.kv),
         })
       : undefined
   const runtime = createJobs({ ...o, ...(cf ? { queue: cf } : {}) })

@@ -75,9 +75,19 @@ const DataOptions = s
     kv: DriverOptions.optional().describe('Key-value store. Default: in memory.'),
     db: DriverOptions.optional().describe('SQL database. Off unless set.'),
     files: DriverOptions.optional().describe('File store (`ctx.files`). Off unless set.'),
+    kvs: s
+      .record(DriverOptions)
+      .optional()
+      .describe('More key-value stores, by name: `ctx.kvs.<name>`.'),
+    dbs: s
+      .record(DriverOptions)
+      .optional()
+      .describe('More SQL databases, by name: `ctx.dbs.<name>`.'),
   })
   .named('DataOptions')
-  .describe('`ctx.kv`, `ctx.db` and `ctx.files` drivers.')
+  .describe(
+    '`ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`.',
+  )
 
 const Transport = s.enum(['websocket', 'sse']).named('Transport')
 

@@ -1,7 +1,12 @@
 import { SQLITE_PATH } from '#config/defaults'
-import type { Database, FileStore, KvStore, StoredFile } from '#data'
+import type { FileStore, StoredFile } from '#data'
 import { memoryKv, sqlite } from '#data'
 import type {
+  AppDatabase,
+  AppDbs,
+  AppFiles,
+  AppKv,
+  AppKvs,
   Locale,
   Params,
   Platform,
@@ -69,11 +74,15 @@ export interface ContextOptions<P extends Params = Params> {
   locals?: Record<string, unknown>
   platform?: Platform
   /** Default: in memory, fresh for each context. */
-  kv?: KvStore
-  /** Default: a temporary SQLite database, fresh for each context. */
-  db?: Database
+  kv?: AppKv
+  /** Default: a temporary SQLite database, fresh for each context. Give your own driver to test with it. */
+  db?: AppDatabase
   /** Default: in memory, fresh for each context. */
-  files?: FileStore
+  files?: AppFiles
+  /** `ctx.kvs`, the named KV stores. Default: none. */
+  kvs?: AppKvs
+  /** `ctx.dbs`, the named databases. Default: none. */
+  dbs?: AppDbs
   /**
    * The app's jobs, by name (`{ 'send-receipt': sendReceipt }`, each module's default export): sends are checked by
    * their schemas and queued in memory, and `runJobs(ctx)` runs them with this context's stores. Or a `Jobs` of your
@@ -181,6 +190,8 @@ export function createContext(options: ContextOptions = {}): TestContext {
     kv: options.kv ?? memoryKv(),
     db: options.db ?? sqlite(SQLITE_PATH),
     files: options.files ?? memoryFiles(),
+    kvs: options.kvs ?? {},
+    dbs: options.dbs ?? {},
   }
   const requestId = crypto.randomUUID()
   const jobs = contextJobs({ jobs: options.jobs, data, platform, requestId })

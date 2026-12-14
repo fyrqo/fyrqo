@@ -76,7 +76,7 @@ expect(ctx.responseHeaders.get('cache-control')).toBe('max-age=60')
 
 - `createContext()` builds a typed request context: `url`, `method`, `headers`, `body` (a plain object is sent
   as JSON), `cookies`, `params`, `route` (`ctx.route.id`, the URL's path by default), `search`, `locals` and `platform`.
-- `ctx.kv`, `ctx.db` (SQLite) and `ctx.files` are fresh and in memory unless you pass your own.
+- `ctx.kv`, `ctx.db` (SQLite) and `ctx.files` are fresh and in memory unless you pass your own (`db: myDriver`), and `kvs` / `dbs` give the named stores. A driver of your own proves itself with [`fyrqo/test/drivers`](/docs/storage#testing-a-driver).
 - What the code sets with `setHeader` is in `ctx.responseHeaders`.
 - With the DOM preload, route modules (`+page.tsx`, `+layout.tsx`) are compiled for the server, so their
   `loader` and `action` exports are there to call.
