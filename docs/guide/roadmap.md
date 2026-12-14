@@ -66,7 +66,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0021 Schemas and types from any source](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0021-schemas-from-any-source.md) | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes | 1 of 4 |
 | [0022 Project setup: interactive create, init, add and generate](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0022-project-setup.md) | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects | 2 of 5 |
 | [0023 Pluggable data drivers, jobs and schedules](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md) | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host | 0 of 5 |
-| [0024 Testing kit (`fyrqo/test`)](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0024-testing-kit.md) | `fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types | 5 of 7 |
+| [0024 Testing kit (`fyrqo/test`)](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0024-testing-kit.md) | `fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types | 6 of 7 |
 | [0025 Outbound HTTP in portable code](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0025-outbound-http.md) | `fetch()` in loaders, actions and endpoints on both runtimes, as the Fetch standard describes it for servers, with pooled connections, HTTP/2 and limits | 0 of 1 |
 | [0026 Server capacity: every core, with room left to breathe](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0026-server-capacity.md) | Every core used on both runtimes (worker threads in Rust, worker processes in TypeScript), 10% of the machine left free by default, and a `503` instead of a freeze when full | 2 of 3 |
 | [0027 Custom elements: defined when a page has them, typed in JSX](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0027-custom-elements.md) | Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX | 0 of 1 |
@@ -199,7 +199,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ fyrqo/test testStore ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
 - ✅ fyrqo/test clock and mockFetch ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
 - fyrqo/test job helpers (ctx.jobs.sent(), runJobs()), with RFC 0023 jobs
-- testClient on the Rust runtime
+- ✅ testClient on the Rust runtime ([385f7c6](https://github.com/fyrqo/fyrqo/commit/385f7c6), 2026-12-14)
 
 #### RFC 0025: Outbound HTTP in portable code
 
