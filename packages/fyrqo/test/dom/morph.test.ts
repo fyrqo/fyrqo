@@ -1,5 +1,5 @@
 import './setup.ts'
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { mergeHead, morph, remember } from '../../src/dom/morph.ts'
 
 const parse = (html: string): HTMLElement => {
@@ -466,4 +466,34 @@ test('mergeHead puts kept and new tags in the next page order, reusing kept node
   // The same style elements, moved, not recreated.
   expect(document.head.children[1]).toBe(blue as Element)
   expect(document.head.children[3]).toBe(red as Element)
+})
+
+describe('inline module scripts (RFC 0017)', () => {
+  test('one this document ran is not run again when navigation brings it back', () => {
+    // happy-dom runs no module script: what runs is what the morph makes anew (an imported copy does not run).
+    const made = spyOn(document, 'createElement')
+    const fresh = (): number => made.mock.calls.filter(([tag]) => tag === 'script').length
+    const body = document.createElement('div')
+    document.body.append(body)
+    const script = '<script type="module">globalThis.__modules++</script>'
+    try {
+      morph(body, parse(`<p>with</p>${script}`))
+      expect(fresh()).toBe(1)
+      // Left for a page without it, then back: the copy put back does not run (the browser keeps every inline
+      // module it runs, so running it on each visit would grow the page).
+      morph(body, parse('<p>without</p>'))
+      morph(body, parse(`<p>with again</p>${script}`))
+      expect(fresh()).toBe(1)
+      expect(body.querySelector('script')?.textContent).toBe('globalThis.__modules++')
+      // A module with other text runs, and so does a classic script each time it is brought in.
+      morph(body, parse('<p>other</p><script type="module">globalThis.__modules += 10</script>'))
+      morph(body, parse('<p>a</p><script>1</script>'))
+      morph(body, parse('<p>b</p>'))
+      morph(body, parse('<p>a</p><script>1</script>'))
+      expect(fresh()).toBe(4)
+    } finally {
+      made.mockRestore()
+      body.remove()
+    }
+  })
 })

@@ -144,6 +144,8 @@ export function NavSpinner() {
 
 **3. Events**, for analytics or third-party scripts: `fyrqo:navigate-start`, `fyrqo:navigate-end`, `fyrqo:navigate-cancel` and `fyrqo:navigate-error` on `document`.
 
+A page's scripts run when navigation brings them in, as they would on a document load, with one exception: an inline `<script type="module">` with the same text as one navigation has already run is not run again. A module is evaluated once per document, as one loaded from a URL is, and the browser keeps every inline module it runs until the page closes, so running the same one on every visit would grow the page. Code that should run on every page listens to `fyrqo:navigate-end`.
+
 ## Guards and hooks
 
 ```tsx

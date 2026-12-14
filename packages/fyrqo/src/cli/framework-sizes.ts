@@ -126,7 +126,10 @@ export const BUDGETS = {
   // 6.25 KB until the navigation request header was named once in the defaults, for the router, the handler and
   // both runtimes, instead of written in each: the imported name stays a binding (+10 B minified), +11 B
   // (6,391 → 6,402 B).
-  router: 6.26 * 1024,
+  // 6.26 KB until client navigation ran an inline module script only once per text (RFC 0017): Chromium keeps
+  // every inline module it runs until the page closes, and running the island loader again on each visit to a page
+  // with islands kept about 1 KB per navigation (found by e2e/leaks.test.ts), +56 B (6,409 → 6,465 B).
+  router: 6.32 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

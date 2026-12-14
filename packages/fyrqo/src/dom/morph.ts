@@ -132,7 +132,27 @@ function compatible(a: Node, b: Node): boolean {
   return true
 }
 
-/** Imports a node from the fetched document; scripts in it are recreated so they run. */
+/**
+ * The inline module scripts navigation has run, by their text. One is not run again: like a module from a URL the
+ * document has loaded, it is the same module, and the browser keeps the record of every inline module it runs until
+ * the page closes (Chromium: about 1 KB each), so running the island loader again on every visit to a page with
+ * islands would grow the page without end. (The page's own, which the browser ran, can run once more: one each.)
+ */
+const modules = new Set<string>()
+
+/** Whether `script` is an inline module navigation has run; notes it as run. */
+function ranBefore(script: Element): boolean {
+  if (script.getAttribute('type') !== 'module' || script.hasAttribute('src')) return false
+  const text = script.textContent ?? ''
+  const ran = modules.has(text)
+  modules.add(text)
+  return ran
+}
+
+/**
+ * Imports a node from the fetched document; scripts in it are recreated so they run, but an inline module the
+ * document has run stays the imported copy, which does not run.
+ */
 function adopt(node: Node): Node {
   const copy = document.importNode(node, true)
   if (isElement(node) && isElement(copy)) {
@@ -146,6 +166,7 @@ function adopt(node: Node): Node {
   if (isElement(copy)) {
     const scripts = copy.tagName === 'SCRIPT' ? [copy] : [...copy.querySelectorAll('script')]
     for (const old of scripts) {
+      if (ranBefore(old)) continue
       const fresh = document.createElement('script')
       for (const attr of old.attributes) fresh.setAttribute(attr.name, attr.value)
       fresh.textContent = old.textContent
@@ -320,7 +341,7 @@ export function mergeHead(next: Document): void {
     let el = kept.get(want.outerHTML)
     kept.delete(want.outerHTML)
     if (!el) {
-      if (want.tagName === 'SCRIPT') {
+      if (want.tagName === 'SCRIPT' && !ranBefore(want)) {
         el = document.createElement('script')
         for (const a of want.attributes) el.setAttribute(a.name, a.value)
         el.textContent = want.textContent
