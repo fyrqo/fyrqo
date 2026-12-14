@@ -55,6 +55,8 @@ pub fn unb64url(text: &str) -> Option<Vec<u8>> {
 }
 
 fn cipher(secret: &str) -> Aes256Gcm {
+    // The salt is public by design (RFC 5869, section 3.1: it separates this use of the key from any other); the
+    // secret is the key from the environment. The TS runtime uses the same salt, so either opens the other's cookies.
     let hk = Hkdf::<Sha256>::new(Some(b"fyrqo/session"), secret.as_bytes());
     let mut key = [0u8; 32];
     // 32 bytes is far below HKDF-SHA256's limit (8160): this can't fail.
@@ -130,9 +132,10 @@ pub fn config(
 ) -> Result<SessionConfig, String> {
     use crate::defaults as d;
     let cookie = options.cookie.clone().unwrap_or_else(|| d::SESSION_COOKIE.to_string());
-    let secret_env = options.secret_env.clone().unwrap_or_else(|| d::SESSION_SECRET_ENV.to_string());
+    // The name of the environment variable that holds the keys (never the keys): it is all a message shows.
+    let keys_var = options.secret_env.clone().unwrap_or_else(|| d::SESSION_SECRET_ENV.to_string());
     let secrets: Vec<String> = platform
-        .env(&secret_env)
+        .env(&keys_var)
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
@@ -140,20 +143,20 @@ pub fn config(
         .map(str::to_string)
         .collect();
     if secrets.iter().any(|s| s.len() < 32) {
-        return Err(format!("[fyrqo] {secret_env}: each session key needs at least 32 characters"));
+        return Err(format!("[fyrqo] {keys_var}: each session key needs at least 32 characters"));
     }
     let secrets = if !secrets.is_empty() {
         secrets
     } else if dev {
         vec![DEV_SECRET
             .get_or_init(|| {
-                eprintln!("[fyrqo] {secret_env} is not set: sessions use a key for this dev server, and end when it restarts");
+                eprintln!("[fyrqo] {keys_var} is not set: sessions use a key for this dev server, and end when it restarts");
                 format!("{}{}", new_id(), new_id())
             })
             .clone()]
     } else {
         return Err(format!(
-            "[fyrqo] sessions need keys: set {secret_env} (32+ random characters; comma-separated to rotate)"
+            "[fyrqo] sessions need keys: set {keys_var} (32+ random characters; comma-separated to rotate)"
         ));
     };
     Ok(SessionConfig {
