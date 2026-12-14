@@ -6,6 +6,7 @@ import {
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { Readable } from 'node:stream'
+import { getHeapSnapshot } from 'node:v8'
 import {
   HEADERS_TIMEOUT,
   KEEP_ALIVE_TIMEOUT,
@@ -13,11 +14,13 @@ import {
   REQUEST_TIMEOUT,
 } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
+import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { createServer, type FyrqoServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
+import { processReading } from './memory.ts'
 
 /**
  * The request's URL: the scheme and `Host`, then the path and query of the request target, set
@@ -175,6 +178,24 @@ export function nodeUpgradeListener(
   }
 }
 
+/** Node: readings, and V8 heap snapshots streamed as they are written (they can be large). */
+export const nodeMemory: Memory = {
+  read: processReading,
+  snapshot: async () => {
+    const chunks: AsyncIterator<Uint8Array> = getHeapSnapshot()[Symbol.asyncIterator]()
+    return new ReadableStream<Uint8Array>({
+      async pull(c) {
+        const { done, value } = await chunks.next()
+        if (done) c.close()
+        else c.enqueue(value)
+      },
+      async cancel() {
+        await chunks.return?.()
+      },
+    })
+  },
+}
+
 /** Runs `app` on `node:http` (Node 20+, also Bun and Deno's Node compatibility). */
 export async function serveNode(
   app: AppLike,
@@ -182,7 +203,7 @@ export async function serveNode(
   argv: readonly string[] = [],
 ): Promise<Running> {
   const opts = withDeployArgs(options, argv)
-  const server = createServer(app, opts, { host: 'node' })
+  const server = createServer(app, opts, { host: 'node', memory: nodeMemory })
   const http = createHttpServer(nodeListener(server))
   http.on(
     'upgrade',

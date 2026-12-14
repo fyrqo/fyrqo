@@ -222,10 +222,16 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
         return Ok(());
     }
     let options = serve_options(&dist)?;
+    // A profiling build (`server.profile: { heap: true }`): the heap profile is written beside the binary when the
+    // server stops, and served at the profile endpoint on request.
+    #[cfg(feature = "memory-profile")]
+    crate::profile::heap::start(dist.join("server").join("memory-profile.json"));
     rt.block_on(async move {
         let running = serve(Arc::new(app), options, args).await?;
         println!("fyrqo listening on {}", running.url());
         running.wait().await;
+        #[cfg(feature = "memory-profile")]
+        crate::profile::heap::stop();
         Ok(())
     })
 }

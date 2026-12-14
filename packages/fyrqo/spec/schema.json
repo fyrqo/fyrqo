@@ -1246,6 +1246,43 @@
           ],
           "description": "Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default."
         },
+        "profile": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "dev": {
+                      "type": "boolean"
+                    },
+                    "preview": {
+                      "type": "boolean"
+                    },
+                    "production": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "heap": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ],
+          "description": "Memory readings of the running server at an endpoint, and heap profiles on request (`?heap`). Off by default."
+        },
         "telemetry": {
           "anyOf": [
             {

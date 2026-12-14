@@ -69,7 +69,7 @@ The value is a path on your own site: it starts and ends with `/`, and each fold
 Three URLs stay where they are:
 
 - Realtime channels are served at `/_fyrqo/ch/<name>`. That path is part of the protocol: a client built in another app, or a Tauri app, connects to it without knowing this app's config. See [Fixed by design](/docs/config#fixed-by-design).
-- The health and readiness checks have their own options, `server.health.path` (default `/_fyrqo/health`) and `server.health.readyPath` (default `/_fyrqo/ready`); metrics have `server.metrics.path` (default `/_fyrqo/metrics`).
+- The health and readiness checks have their own options, `server.health.path` (default `/_fyrqo/health`) and `server.health.readyPath` (default `/_fyrqo/ready`); metrics have `server.metrics.path` (default `/_fyrqo/metrics`), and memory profiles `server.profile.path` (default `/_fyrqo/profile`).
 - `fyrqo dev` has two endpoints of its own, for live reload and for running a Cloudflare cron by hand. They don't exist in a build.
 
 ## The work folder

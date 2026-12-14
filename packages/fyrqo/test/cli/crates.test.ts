@@ -162,6 +162,21 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
   expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
 })
 
+test('the heap profiler is in the Rust binary only when server.profile.heap asks for it', async () => {
+  const { CRATE_VERSION, cargoToml, serverFeatures } = await import('../../src/cli/rust.ts')
+  for (const profile of [undefined, false, true, { dev: true }, { path: '/p' }, { heap: false }])
+    expect(serverFeatures({ profile })).toEqual([])
+  expect(serverFeatures({ profile: { heap: true } })).toEqual(['memory-profile'])
+  const server = (toml: string) => toml.split('\n').find((l) => l.startsWith('fyrqo-server ='))
+  expect(server(cargoToml('app', '/c'))).toBe('fyrqo-server = { path = "/c/fyrqo-server" }')
+  expect(server(cargoToml('app', '/c', [], ['memory-profile']))).toBe(
+    'fyrqo-server = { path = "/c/fyrqo-server", features = ["memory-profile"] }',
+  )
+  expect(server(cargoToml('app', undefined, [], ['memory-profile']))).toBe(
+    `fyrqo-server = { version = "=${CRATE_VERSION}", features = ["memory-profile"] }`,
+  )
+})
+
 test('workerClientGuard: an island importing a file the host runs only on the server fails the client build', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-worker-guard-'))
   mkdirSync(join(dir, 'src', 'islands'), { recursive: true })

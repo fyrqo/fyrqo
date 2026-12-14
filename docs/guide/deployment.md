@@ -134,6 +134,49 @@ scrape_configs:
     static_configs: [{ targets: ['app:3000'] }]
 ```
 
+### Memory profiles
+
+`server.profile` reads the server's memory while it runs, from the TS server, the Rust binary and `fyrqo dev`.
+It is off by default and opt-in per stage, like metrics: `profile: true`, or `profile: { dev: true }` for
+`fyrqo dev` only.
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ server: { profile: true } })
+```
+
+`GET /_fyrqo/profile` (`profile.path`) answers the readings, in bytes:
+
+```json
+{ "runtime": "bun", "rss": 61210624, "peakRss": 70123520, "heapUsed": 8327168, "heapTotal": 9175040, "external": 1250120 }
+```
+
+| Field | Bun, Node | Deno | Rust |
+| --- | --- | --- | --- |
+| `rss`, `peakRss` | yes | `rss` | yes (Linux) |
+| `heapUsed`, `heapTotal`, `external` | yes | yes | `heapUsed` with `heap: true` |
+| `heap` (bytes and blocks now, at the peak, and in total) | | | with `heap: true` |
+
+`GET /_fyrqo/profile?heap` downloads a heap profile:
+
+- **Bun and Node:** a V8 heap snapshot (`.heapsnapshot`); open it in Chrome DevTools, Memory panel, Load.
+- **Rust:** needs `profile: { heap: true }`. `fyrqo build` then compiles the binary with the heap profiler, which
+  counts every allocation by where it was made, at a cost to speed, so use it for a profiling deploy. The download is
+  [dhat](https://docs.rs/dhat)'s JSON (open it in dhat's viewer), covering the time since the last one; the
+  binary also writes `dist/server/memory-profile.json` when it stops. A build without `heap: true` has no profiler
+  compiled in.
+- **Deno:** readings only.
+
+A heap snapshot holds the heap's contents, secrets included. Outside `fyrqo dev` it is served only when the
+environment variable `FYRQO_PROFILE_TOKEN` is set, and with the token set the whole endpoint answers 404 unless
+the request sends `Authorization: Bearer <that value>`:
+
+```sh
+curl -H "Authorization: Bearer $FYRQO_PROFILE_TOKEN" -o app.heapsnapshot 'https://app.example/_fyrqo/profile?heap'
+```
+
+Requests to the endpoint are not counted in the metrics.
+
 ### Tracing (OpenTelemetry)
 
 `server.telemetry` records a server span for every request and sends the spans and the metrics above to an

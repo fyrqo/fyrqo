@@ -1,9 +1,9 @@
 import { type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { DEV_PATH_PREFIX } from '#config/defaults'
+import { DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
-import { isUpgraded, serveStatic } from '#serve'
-import { bunFiles, bunUpgrader, bunWebSocket } from '#serve/bun'
+import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
+import { bunFiles, bunMemory, bunUpgrader, bunWebSocket } from '#serve/bun'
 import type { ClientManifest } from '#server'
 import { build } from './build.ts'
 import {
@@ -245,6 +245,8 @@ export async function dev(
     return (await out.outputs[0]?.text()) ?? ''
   }
 
+  // `server.profile` on in `dev` (`true`, or `{ dev: true }`): the dev process's memory, and heap snapshots.
+  const profile = profileOf(config.server.profile, 'dev', process.env[PROFILE_TOKEN_ENV])
   const wanted = port ?? config.port
   const listening = listen(
     (p) =>
@@ -258,6 +260,8 @@ export async function dev(
             const route = platform?.routes?.[url.pathname]
             if (route) return route(request)
           }
+          if (profile && url.pathname === profile.path)
+            return profileResponse(request, url, profile, bunMemory, 'bun')
           if (url.pathname === MORPH_PATH) {
             morphModule ??= buildMorph()
             return new Response(await morphModule, {

@@ -370,6 +370,25 @@ export const serverSpec: Spec = {
       doc: `Prometheus metrics. Off by default. With \`${d.METRICS_TOKEN_ENV}\` set, the endpoint wants that bearer token.`,
       default: false,
     },
+    profile: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        {
+          type: 'object',
+          keys: {
+            path: str('Path.', d.PROFILE_PATH),
+            heap: {
+              type: 'boolean',
+              doc: 'Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it.',
+              default: false,
+            },
+          },
+        },
+      ],
+      doc: `Memory readings at an endpoint, and heap profiles on request (\`?heap\`). Off by default. With \`${d.PROFILE_TOKEN_ENV}\` set, the endpoint wants that bearer token; heap profiles hold the heap's contents, so outside \`dev\` they need it.`,
+      default: false,
+    },
     telemetry: {
       type: 'union',
       of: [

@@ -185,10 +185,14 @@ Nothing changes for apps. Contributors get failing checks with the numbers when 
   peak memory under load from 81 to 105 MB on TS and from 33 to 42 MB on Rust. On TS, an app with `app.session`
   and no keys made an error, with its stack, on every request; the keys are now read once, and it is back to
   82 MB. On Rust, the head scripts and island loader were copied on every render; they no longer are, which brought
-  `/news` back to `main`'s time per request, but not its memory. The 9 MB are open: they come only with brotli
-  (17 MB both before and after without compression; 10 MB idle), and are not the sessions, those copies, or the
-  window size (sizing it to the page changed nothing, and under 17 bits brotli's other hasher made pages 16 times
-  slower).
+  `/news` back to `main`'s time per request, but not its memory. The last 9 MB came only with brotli. A heap
+  profile (`server.profile: { heap: true }`, below) showed every request compressing its page again, with a 1 MB
+  table each (7,615 MB over 7,615 requests). A shareable page is now compressed once per body, keyed by its
+  SHA-256, and Rust is back to 32 MB.
+- **Memory is readable in production, opt-in** (maintainer, 2026-12-14): `server.profile`, configured like
+  `metrics` and `telemetry`, serves the process's memory on both runtimes and `fyrqo dev`, and heap profiles
+  (V8 snapshots on Bun and Node; dhat's on Rust, from a binary built with the profiler only when
+  `profile.heap` asks). Heap profiles hold the heap's contents, so outside `dev` they need `FYRQO_PROFILE_TOKEN`.
 - **`benchmarks/README.md` holds no numbers.** It says what each benchmark measures, how to run it and which job
   checks it. A timing written into the repo is out of date at the next change and differs per runner; the checks
   compare runs on one machine, and the numbers are in their jobs' summaries.

@@ -1,4 +1,4 @@
-//! Readiness, `init` and metrics: the same cases as `packages/fyrqo/test/serve/ops.test.ts`.
+//! Readiness, `init`, metrics and the profile endpoint: the same cases as `packages/fyrqo/test/serve/ops.test.ts`.
 
 use fyrqo::{App, Body, PageModule, Request, Response, Route, Value};
 use fyrqo_server::{ServeOptions, Server};
@@ -127,4 +127,60 @@ async fn metrics_are_off_by_default_and_want_the_token_when_one_is_set() {
     assert_eq!(locked.fetch(get("/_fyrqo/metrics", &[]), None).await.status(), 404);
     assert_eq!(locked.fetch(get("/_fyrqo/metrics", &[("authorization", "Bearer nope!!")]), None).await.status(), 404);
     assert_eq!(locked.fetch(get("/_fyrqo/metrics", &[("authorization", "Bearer s3cret")]), None).await.status(), 200);
+}
+
+#[tokio::test]
+async fn profile_is_off_by_default_and_serves_readings_and_heap_profiles_only_with_the_token() {
+    let off = server(App::builder().build().unwrap(), serde_json::json!({}));
+    assert_eq!(off.fetch(get("/_fyrqo/profile", &[]), None).await.status(), 404);
+    let open = server(App::builder().build().unwrap(), serde_json::json!({ "profile": true, "metrics": true }));
+    let r = open.fetch(get("/_fyrqo/profile", &[]), None).await;
+    assert_eq!(r.headers()["cache-control"], "no-store");
+    let v: serde_json::Value = serde_json::from_str(&text(r).await).unwrap();
+    assert_eq!(v["runtime"], "rust");
+    #[cfg(target_os = "linux")]
+    assert!(v["rss"].as_u64().unwrap() > 0 && v["peakRss"].as_u64().unwrap() >= v["rss"].as_u64().unwrap(), "{v}");
+    // The profile is not traffic.
+    let scrape = text(open.fetch(get("/_fyrqo/metrics", &[]), None).await).await;
+    assert!(!scrape.contains("status=\"200\""), "{scrape}");
+    // No token in production: no heap profile (it would hold the heap's contents).
+    assert_eq!(open.fetch(get("/_fyrqo/profile?heap", &[]), None).await.status(), 404);
+    let locked = server(
+        App::builder().build().unwrap(),
+        serde_json::json!({ "profile": { "path": "/p" }, "env": { "FYRQO_PROFILE_TOKEN": "s3cret" } }),
+    );
+    assert_eq!(locked.fetch(get("/p", &[]), None).await.status(), 404);
+    assert_eq!(locked.fetch(get("/p?heap", &[("authorization", "Bearer nope!!")]), None).await.status(), 404);
+    assert_eq!(locked.fetch(get("/p", &[("authorization", "Bearer s3cret")]), None).await.status(), 200);
+    // A build without the heap profiler says how to get one (the profiling build is `a_profiling_build_…`).
+    #[cfg(not(feature = "memory-profile"))]
+    {
+        let heap = locked.fetch(get("/p?heap", &[("authorization", "Bearer s3cret")]), None).await;
+        assert_eq!(heap.status(), 404);
+        assert!(text(heap).await.contains("server.profile.heap"));
+    }
+}
+
+/// A `memory-profile` build: dhat counts allocations, and each heap profile covers the time since the last.
+#[cfg(feature = "memory-profile")]
+#[tokio::test]
+async fn a_profiling_build_serves_dhat_profiles() {
+    let file = std::env::temp_dir().join(format!("fyrqo-dhat-{}.json", std::process::id()));
+    fyrqo_server::profile::heap::start(file.clone());
+    let s = server(
+        with_page(App::builder()).build().unwrap(),
+        serde_json::json!({ "profile": true, "env": { "FYRQO_PROFILE_TOKEN": "t" } }),
+    );
+    s.fetch(get("/page", &[]), None).await;
+    let auth = [("authorization", "Bearer t")];
+    let v: serde_json::Value =
+        serde_json::from_str(&text(s.fetch(get("/_fyrqo/profile", &auth), None).await).await).unwrap();
+    assert!(v["heap"]["totalBlocks"].as_u64().unwrap() > 0, "{v}");
+    let r = s.fetch(get("/_fyrqo/profile?heap", &auth), None).await;
+    assert_eq!(r.status(), 200);
+    assert!(r.headers()["content-disposition"].to_str().unwrap().ends_with(".dhat.json\""));
+    let profile: serde_json::Value = serde_json::from_str(&text(r).await).unwrap();
+    assert_eq!(profile["dhatFileVersion"], 2);
+    fyrqo_server::profile::heap::stop();
+    let _ = std::fs::remove_file(file);
 }

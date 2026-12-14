@@ -12,6 +12,8 @@ import {
   OTEL_SERVICE_NAME_ENV,
   OTLP_ENDPOINT,
   OTLP_INTERVAL,
+  PROFILE_PATH,
+  PROFILE_TOKEN_ENV,
   READY_PATH,
   REQUEST_ID_HEADER,
   TELEMETRY_SAMPLE,
@@ -25,6 +27,7 @@ import { type Files, nodeFiles } from './files.ts'
 import { redactNames, redactQuery } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { Exporter, nowNanos } from './otlp.ts'
+import { type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
 import type { AppLike, ExecutionContext, LogEntry, Platform, ServeOptions } from './types.ts'
@@ -56,6 +59,8 @@ export interface ServerInternals {
   host?: string
   /** How telemetry is sent (tests); the global `fetch` by default. */
   fetch?: typeof fetch
+  /** How the host reads its memory, for `profile`. */
+  memory?: Memory
 }
 
 class BodyTooLarge extends Error {}
@@ -75,6 +80,18 @@ function feature<T extends object>(
   if (keys.length && keys.every((k) => k === 'dev' || k === 'preview' || k === 'production'))
     return resolveEnv(value as { dev?: boolean }, stage, false) ? ({} as T) : null
   return value as T
+}
+
+/** `profile` as a server in `stage` runs it, with `FYRQO_PROFILE_TOKEN`'s value; null when off. */
+export function profileOf(
+  option: ServeOptions['profile'],
+  stage: Stage,
+  tokenSet: unknown,
+): Profile | null {
+  const on = feature<{ path?: string; heap?: boolean }>(option, stage)
+  if (!on) return null
+  const token = typeof tokenSet === 'string' ? tokenSet : ''
+  return { path: on.path ?? PROFILE_PATH, token, heap: token !== '' || stage === 'dev' }
 }
 
 /** Normalizes a Fyrqo app, a WinterTC `{ fetch }` object or a plain handler into one call shape. */
@@ -126,6 +143,11 @@ export function createServer(
   const metricsPath = metricsOption ? (metricsOption.path ?? METRICS_PATH) : null
   /** `FYRQO_METRICS_TOKEN`: when set, a scrape must carry it as a bearer token. */
   const metricsToken = metrics ? (env[METRICS_TOKEN_ENV] ?? readEnv(METRICS_TOKEN_ENV) ?? '') : ''
+  const profile = profileOf(
+    options.profile,
+    stage,
+    env[PROFILE_TOKEN_ENV] ?? readEnv(PROFILE_TOKEN_ENV),
+  )
   const logs = feature<{
     format?: 'json' | 'text'
     redact?: string[]
@@ -251,6 +273,12 @@ export function createServer(
         ip,
       }
     }
+    if (profile && url.pathname === profile.path && read)
+      return {
+        response: await profileResponse(request, url, profile, internals.memory, host),
+        id,
+        ip,
+      }
     if (metrics && url.pathname === metricsPath && read) {
       const auth = request.headers.get('authorization') ?? ''
       // Not found rather than unauthorized: the endpoint does not say it is there.
@@ -376,7 +404,12 @@ export function createServer(
         if (metrics) {
           const path = new URL(request.url).pathname
           // The checks themselves are not traffic.
-          if (path !== metricsPath && path !== healthPath && path !== readyPath)
+          if (
+            path !== metricsPath &&
+            path !== healthPath &&
+            path !== readyPath &&
+            path !== profile?.path
+          )
             metrics.observe(
               request.method,
               raw.status,

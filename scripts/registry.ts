@@ -719,6 +719,32 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['cargo', 'test', '-p', c.name],
       roots: [`crate:${c.name}`],
     }
+  // The profiling build (`server.profile.heap`): dhat as the allocator, which no other unit compiles.
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out['memory-profile'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: [
+        'cargo',
+        'clippy',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'memory-profile',
+        '--all-targets',
+        '--',
+        '-D',
+        'warnings',
+      ],
+      roots: ['crate:fyrqo-server'],
+    }
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out['memory-profile-test'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'memory-profile', '--test', 'ops'],
+      roots: ['crate:fyrqo-server'],
+    }
   const wasm = 'wasm32-unknown-unknown'
   if (crateList.some((c) => c.name === 'fyrqo'))
     out.wasm32 = {

@@ -766,6 +766,15 @@ const ServeOptions = s
       .describe(
         'Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default.',
       ),
+    profile: s
+      .union([
+        Env(s.boolean()),
+        s.object({ path: s.string().optional(), heap: s.boolean().optional() }),
+      ])
+      .optional()
+      .describe(
+        'Memory readings of the running server at an endpoint, and heap profiles on request (`?heap`). Off by default.',
+      ),
     telemetry: s
       .union([
         Env(s.boolean()),

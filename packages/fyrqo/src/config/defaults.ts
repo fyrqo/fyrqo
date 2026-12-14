@@ -133,6 +133,10 @@ export const METRICS_PATH = '/_fyrqo/metrics'
 export const METRICS_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const
 /** When this environment variable is set, the metrics endpoint wants `Authorization: Bearer <its value>`. */
 export const METRICS_TOKEN_ENV = 'FYRQO_METRICS_TOKEN'
+/** Memory readings path, when `profile` is enabled. */
+export const PROFILE_PATH = '/_fyrqo/profile'
+/** When set, the profile endpoint wants `Authorization: Bearer <its value>`, and heap profiles are served outside `dev`. */
+export const PROFILE_TOKEN_ENV = 'FYRQO_PROFILE_TOKEN'
 /** Where spans and metrics go when `telemetry` is on and no endpoint is set: a collector on this machine (OTLP/HTTP). */
 export const OTLP_ENDPOINT = 'http://localhost:4318'
 /** Milliseconds between sends of spans and metrics to the collector. */

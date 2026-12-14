@@ -157,6 +157,8 @@ pub struct Server {
     metrics: Option<crate::metrics::Metrics>,
     /// `metrics`: where a scraper reads them, and `FYRQO_METRICS_TOKEN` when set.
     metrics_path: Option<(String, Option<String>)>,
+    /// `profile`: memory readings and heap profiles.
+    profile: Option<crate::profile::Profile>,
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
     pub(crate) telemetry: Option<Telemetry>,
     state: std::sync::atomic::AtomicU8,
@@ -253,6 +255,14 @@ impl Server {
             let path = o.get("path").and_then(|v| v.as_str()).unwrap_or(d::METRICS_PATH).to_string();
             (path, setting(&options, d::METRICS_TOKEN_ENV))
         });
+        let profile = feature(options.profile.as_ref()).map(|o| {
+            let token = setting(&options, d::PROFILE_TOKEN_ENV);
+            crate::profile::Profile {
+                path: o.get("path").and_then(|v| v.as_str()).unwrap_or(d::PROFILE_PATH).to_string(),
+                heap: token.is_some() || crate::options::stage() == "dev",
+                token,
+            }
+        });
         let state = if app.has_init() { STARTING } else { READY };
         let mut redact: Vec<String> = d::LOG_REDACT.iter().map(|n| n.to_ascii_lowercase()).collect();
         if let Some(extra) =
@@ -293,6 +303,7 @@ impl Server {
             ready_path,
             metrics,
             metrics_path,
+            profile,
             telemetry,
             state: std::sync::atomic::AtomicU8::new(state),
             logs,
@@ -435,6 +446,7 @@ impl Server {
             let bare = path.split('?').next().unwrap_or(&path);
             // The checks themselves are not traffic, and an upgraded WebSocket is not a response.
             let check = self.metrics_path.as_ref().is_some_and(|(mp, _)| bare == mp)
+                || self.profile.as_ref().is_some_and(|p| bare == p.path)
                 || Some(bare) == self.health_path.as_deref()
                 || Some(bare) == self.ready_path.as_deref();
             if !check && response.status() != http::StatusCode::SWITCHING_PROTOCOLS {
@@ -465,6 +477,41 @@ impl Server {
             self.idle.notify_waiters();
         }
         response
+    }
+
+    /// The profile endpoint: readings as JSON, or with `?heap`, the heap profile since the last one. 404 without the
+    /// token when one is set; heap profiles outside `dev` only with one (`fyrqo/serve` answers the same).
+    fn profile_response(&self, p: &crate::profile::Profile, parts: &http::request::Parts) -> Response {
+        let auth = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
+        if let Some(t) = &p.token
+            && !fyrqo::random::same_secret(auth, &format!("Bearer {t}"))
+        {
+            return fyrqo::text("Not Found", 404);
+        }
+        let heap = parts.uri.query().is_some_and(|q| q.split('&').any(|kv| kv.split('=').next() == Some("heap")));
+        let mut r = if !heap {
+            fyrqo::json_status(&crate::profile::readings(), 200)
+        } else if !p.heap {
+            fyrqo::text("Heap snapshots need FYRQO_PROFILE_TOKEN outside dev.", 404)
+        } else if let Some(text) = crate::profile::heap_profile() {
+            let mut r = fyrqo::text(text, 200);
+            r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            let name = format!(
+                "attachment; filename=\"fyrqo-rust-{}.dhat.json\"",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
+            );
+            if let Ok(v) = HeaderValue::from_str(&name) {
+                r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+            }
+            r
+        } else {
+            fyrqo::text(
+                "Heap snapshots are not available on rust without `server.profile.heap` (a profiling build).",
+                404,
+            )
+        };
+        r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        r
     }
 
     async fn handle(
@@ -549,6 +596,12 @@ impl Server {
                 fyrqo::json_status(&serde_json::json!({ "status": status }), if status == "ready" { 200 } else { 503 });
             r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             return (r, id, ip, log_path);
+        }
+        if let Some(p) = &self.profile
+            && read
+            && path == p.path
+        {
+            return (self.profile_response(p, &parts), id, ip, log_path);
         }
         if let (Some(m), Some((mp, token))) = (&self.metrics, &self.metrics_path)
             && read

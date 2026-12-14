@@ -21,6 +21,7 @@ pub mod host;
 pub mod metrics;
 pub mod options;
 pub mod otlp;
+pub mod profile;
 pub mod proxy;
 pub mod server;
 pub mod service;
@@ -28,6 +29,12 @@ pub mod spec;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 pub mod start;
+
+/// With `memory-profile` (`server.profile: { heap: true }`), every allocation goes through dhat, which counts it by
+/// where it was made. Never in a build without it.
+#[cfg(feature = "memory-profile")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
 pub mod trace;
 mod ws;
 

@@ -468,6 +468,18 @@ export interface ServeOptions {
         path?: string
         buckets?: number[]
       }
+  /** Memory readings of the running server at an endpoint, and heap profiles on request (`?heap`). Off by default. */
+  profile?:
+    | boolean
+    | {
+        dev?: boolean
+        preview?: boolean
+        production?: boolean
+      }
+    | {
+        path?: string
+        heap?: boolean
+      }
   /** OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default. */
   telemetry?:
     | boolean

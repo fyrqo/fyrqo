@@ -32,10 +32,13 @@ tokio-util.workspace = true
 tower-service.workspace = true
 uuid.workspace = true
 rusqlite = { workspace = true, optional = true }
+dhat = { workspace = true, optional = true }
 
 [features]
 default = ["sqlite"]
 ## SQLite drivers for `ctx.db` and `ctx.kv` (`data: { db: { driver: 'sqlite' } }`).
 sqlite = ["dep:rusqlite"]
+## The heap profiler: every allocation counted, by where it was made. For a profiling build only, never production.
+memory-profile = ["dep:dhat"]
 
 [dev-dependencies]

@@ -1,10 +1,12 @@
 import { KEEP_ALIVE_TIMEOUT } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
 import type { Files } from '../files.ts'
+import type { Memory } from '../profile.ts'
 import { createServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
+import { processReading } from './memory.ts'
 
 /** `Bun.file` streams with sendfile where it can. */
 export const bunFiles: Files = {
@@ -62,6 +64,12 @@ export const bunWebSocket = {
   },
 }
 
+/** Bun: readings, and heap snapshots in V8's format (Chrome DevTools opens them). */
+export const bunMemory: Memory = {
+  read: processReading,
+  snapshot: async () => Bun.generateHeapSnapshot('v8'),
+}
+
 /** Runs `app` with `Bun.serve`. */
 export function serveBun(
   app: AppLike,
@@ -69,7 +77,7 @@ export function serveBun(
   argv: readonly string[] = [],
 ): Running {
   const opts = withDeployArgs(options, argv)
-  const server = createServer(app, opts, { files: bunFiles, host: 'bun' })
+  const server = createServer(app, opts, { files: bunFiles, host: 'bun', memory: bunMemory })
   const bun = Bun.serve({
     port: opts.port,
     hostname: opts.host,

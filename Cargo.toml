@@ -31,6 +31,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 hyper-util = { version = "0.1", features = ["server-auto", "server-graceful", "tokio"] }
 http-body-util = "0.1"
 brotli = "9"
+# The heap profiler behind fyrqo-server's `memory-profile` feature: never in a production build.
+dhat = "0.3"
 # zlib-rs: the faster, maintained pure-Rust backend (the default is miniz_oxide).
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
