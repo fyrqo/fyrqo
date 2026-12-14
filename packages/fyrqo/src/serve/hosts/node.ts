@@ -1,10 +1,13 @@
+import { readFileSync, statSync } from 'node:fs'
 import {
   createServer as createHttpServer,
-  type IncomingMessage,
-  type ServerResponse,
+  Server as HttpServer,
+  type IncomingHttpHeaders,
+  type OutgoingHttpHeaders,
 } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import type { Duplex } from 'node:stream'
+import { createSecureServer, type Http2Session } from 'node:http2'
+import type { AddressInfo, Socket } from 'node:net'
+import type { Duplex, Writable } from 'node:stream'
 import { Readable } from 'node:stream'
 import { getHeapSnapshot } from 'node:v8'
 import {
@@ -18,18 +21,45 @@ import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { createServer, type FyrqoServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
+import { tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
 import { listening, plan, supervise } from './cluster.ts'
 import { processReading } from './memory.ts'
+
+/** A request from `node:http`, or from `node:http2` (HTTP/2, or HTTP/1.1 on a TLS server that offers both). */
+export type NodeRequest = Readable & {
+  headers: IncomingHttpHeaders
+  rawHeaders: string[]
+  url?: string | undefined
+  method?: string | undefined
+  socket: { remoteAddress?: string | undefined }
+}
+
+/** Its response: the methods both `node:http` and `node:http2` have. */
+export type NodeResponse = Writable & {
+  readonly headersSent: boolean
+  writeHead(status: number, message: string | undefined, headers: OutgoingHttpHeaders): unknown
+}
+
+/** Headers that only HTTP/1.1 has; on an HTTP/2 stream Node refuses them. */
+const HTTP1_ONLY = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'transfer-encoding',
+  'upgrade',
+])
 
 /**
  * The request's URL: the scheme and `Host`, then the path and query of the request target, set
  * one by one so the target can never name another host (`//evil.example/a` is a path). `null`
  * when `Host` is not a host.
  */
-export function requestUrl(req: IncomingMessage): URL | null {
-  const host = req.headers.host ?? 'localhost'
+export function requestUrl(req: NodeRequest): URL | null {
+  // HTTP/2 names the host in `:authority`; HTTP/1.1 in `Host`.
+  const authority = req.headers[':authority']
+  const host = req.headers.host ?? (typeof authority === 'string' ? authority : 'localhost')
   if (!validHost(host)) return null
   const secure = (req.socket as { encrypted?: boolean }).encrypted === true
   const url = new URL(`${secure ? 'https' : 'http'}://${host}/`)
@@ -45,13 +75,11 @@ export function requestUrl(req: IncomingMessage): URL | null {
 
 const pathOf = (u: URL): string => u.pathname + u.search
 
-/** `IncomingMessage` → WinterTC `Request`, aborted when the client goes away. `null`: a bad `Host`. */
-export function toRequest(req: IncomingMessage, res: ServerResponse): Request | null {
+/** A Node request → WinterTC `Request`, aborted when the client goes away. `null`: a bad `Host`. */
+export function toRequest(req: NodeRequest, res: NodeResponse): Request | null {
   const url = requestUrl(req)
   if (!url) return null
-  const headers = new Headers()
-  for (let i = 0; i < req.rawHeaders.length; i += 2)
-    headers.append(req.rawHeaders[i] as string, req.rawHeaders[i + 1] as string)
+  const headers = headersOf(req)
   const controller = new AbortController()
   res.once('close', () => {
     if (!res.writableFinished) controller.abort()
@@ -65,15 +93,26 @@ export function toRequest(req: IncomingMessage, res: ServerResponse): Request | 
   } as RequestInit)
 }
 
+/** The request's headers; HTTP/2's pseudo-headers (`:path`, `:authority`…) are in the URL already. */
+function headersOf(req: NodeRequest): Headers {
+  const headers = new Headers()
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    const name = req.rawHeaders[i] as string
+    if (!name.startsWith(':')) headers.append(name, req.rawHeaders[i + 1] as string)
+  }
+  return headers
+}
+
 /** Writes a WinterTC `Response` to Node, streaming with backpressure; stops if the client leaves. */
 export async function writeResponse(
   response: Response,
-  res: ServerResponse,
+  res: NodeResponse,
   head: boolean,
 ): Promise<void> {
+  const http2 = 'stream' in res
   const out: Record<string, string | string[]> = {}
   response.headers.forEach((v, k) => {
-    if (k !== 'set-cookie') out[k] = v
+    if (k !== 'set-cookie' && !(http2 && HTTP1_ONLY.has(k))) out[k] = v
   })
   const cookies = response.headers.getSetCookie()
   if (cookies.length) out['set-cookie'] = cookies
@@ -84,7 +123,7 @@ export async function writeResponse(
     return
   }
   // Each chunk goes out as soon as it exists (streamed pages, SSE).
-  res.flushHeaders()
+  if ('flushHeaders' in res && typeof res.flushHeaders === 'function') res.flushHeaders()
   const reader = response.body.getReader()
   // A client that leaves while the loop waits for the next chunk cancels the body there and then, so the render
   // and its compressor (native memory, outside the heap) end now, not when a chunk that has nowhere to go arrives.
@@ -111,15 +150,13 @@ export async function writeResponse(
   }
 }
 
-export function nodeListener(
-  server: FyrqoServer,
-): (req: IncomingMessage, res: ServerResponse) => void {
+export function nodeListener(server: FyrqoServer): (req: NodeRequest, res: NodeResponse) => void {
   return (req, res) => {
     void (async () => {
       try {
         const request = toRequest(req, res)
         if (!request) {
-          res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' })
+          res.writeHead(400, undefined, { 'content-type': 'text/plain; charset=utf-8' })
           res.end('Bad Request: invalid Host header')
           return
         }
@@ -129,7 +166,8 @@ export function nodeListener(
         await writeResponse(response, res, req.method === 'HEAD')
       } catch (e) {
         console.error('[fyrqo]', e)
-        if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
+        if (!res.headersSent)
+          res.writeHead(500, undefined, { 'content-type': 'text/plain; charset=utf-8' })
         res.end('Internal Server Error')
       }
     })()
@@ -140,7 +178,7 @@ export function nodeListener(
 export function nodeUpgradeListener(
   server: FyrqoServer,
   maxBytes: number,
-): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
+): (req: NodeRequest, socket: Duplex, head: Buffer) => void {
   return (req, socket, head) => {
     void (async () => {
       const url = requestUrl(req)
@@ -148,9 +186,7 @@ export function nodeUpgradeListener(
         socket.end('HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
         return
       }
-      const headers = new Headers()
-      for (let i = 0; i < req.rawHeaders.length; i += 2)
-        headers.append(req.rawHeaders[i] as string, req.rawHeaders[i + 1] as string)
+      const headers = headersOf(req)
       const request = new Request(url, { method: req.method ?? 'GET', headers })
       let upgraded = false
       const response = await server.fetch(request, {
@@ -214,6 +250,7 @@ export async function serveNode(
       ? `Bun on ${process.platform} gives every connection to one of the processes sharing a port`
       : null,
   )
+  if (opts.tls && role.role !== 'worker') tlsNotes(opts.tls, 'Node', { http2: true, reload: true })
   if (role.role === 'primary') {
     const { running, ready } = supervise(role.count, opts)
     await ready
@@ -225,14 +262,46 @@ export async function serveNode(
     cpu: role.cpu,
     cores: role.cores,
   })
-  const http = createHttpServer(nodeListener(server))
+  const listener = nodeListener(server)
+  const tls = opts.tls
+  // HTTPS: HTTP/2, or HTTP/1.1 for a client that asks for it (and for WebSocket upgrades), on one port.
+  const pem = (path: string): Buffer => readFileSync(path)
+  const secure = tls
+    ? createSecureServer({ allowHTTP1: true, cert: pem(tls.cert), key: pem(tls.key) }, listener)
+    : undefined
+  const http = secure ?? createHttpServer(listener)
+  // Without TLS, the plain server: its own way to close idle and open connections.
+  const plain = http instanceof HttpServer ? http : undefined
   http.on(
     'upgrade',
     nodeUpgradeListener(server, opts.limits?.bodyBytes ?? REALTIME_MAX_MESSAGE_BYTES),
   )
-  http.headersTimeout = opts.limits?.headersTimeout ?? HEADERS_TIMEOUT
-  http.requestTimeout = opts.limits?.requestTimeout ?? REQUEST_TIMEOUT
-  http.keepAliveTimeout = (opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) * 1000
+  // The HTTP/1.1 limits; the TLS server's HTTP/1.1 side reads the same fields.
+  Object.assign(http, {
+    headersTimeout: opts.limits?.headersTimeout ?? HEADERS_TIMEOUT,
+    requestTimeout: opts.limits?.requestTimeout ?? REQUEST_TIMEOUT,
+    keepAliveTimeout: (opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) * 1000,
+  })
+  // What a stop closes on the TLS server, which has no `closeIdleConnections`: HTTP/2 sessions get a GOAWAY, and a
+  // forced stop ends every socket.
+  const sessions = new Set<Http2Session>()
+  const sockets = new Set<Socket>()
+  let unwatch = (): void => {}
+  if (secure && tls) {
+    secure.on('session', (session: Http2Session) => {
+      sessions.add(session)
+      session.once('close', () => sessions.delete(session))
+    })
+    secure.on('secureConnection', (socket: Socket) => {
+      sockets.add(socket)
+      socket.once('close', () => sockets.delete(socket))
+    })
+    unwatch = watchCertificate(
+      tls,
+      (path) => statSync(path, { throwIfNoEntry: false })?.mtimeMs,
+      () => secure.setSecureContext({ cert: pem(tls.cert), key: pem(tls.key) }),
+    )
+  }
   await new Promise<void>((resolve, reject) => {
     http.once('error', reject)
     http.listen(opts.port, opts.host, () => {
@@ -244,7 +313,9 @@ export async function serveNode(
   const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host
   let removeSignals = (): void => {}
   const running: Running = {
-    url: new URL(`http://${shown.includes(':') ? `[${shown}]` : shown}:${port}/`),
+    url: new URL(
+      `${tls ? 'https' : 'http'}://${shown.includes(':') ? `[${shown}]` : shown}:${port}/`,
+    ),
     port,
     stop: () =>
       drainAndClose(
@@ -253,12 +324,15 @@ export async function serveNode(
         () =>
           new Promise<void>((resolve) => {
             removeSignals()
+            unwatch()
             // Resolves once every connection has ended.
             http.close(() => resolve())
-            http.closeIdleConnections()
+            for (const session of sessions) session.close()
+            plain?.closeIdleConnections()
           }),
         () => {
-          http.closeAllConnections()
+          for (const socket of sockets) socket.destroy()
+          plain?.closeAllConnections()
         },
       ),
   }

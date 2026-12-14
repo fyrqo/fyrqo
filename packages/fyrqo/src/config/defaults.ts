@@ -102,6 +102,9 @@ export const ENV_RUNTIME = 'FYRQO_RUNTIME'
 export const ENV_STAGE = 'FYRQO_ENV'
 export const ENV_PORT = 'PORT'
 export const ENV_HOST = 'HOST'
+/** Deploy-time TLS: the certificate chain and its key, PEM file paths (`server.tls`). */
+export const ENV_TLS_CERT = 'FYRQO_TLS_CERT'
+export const ENV_TLS_KEY = 'FYRQO_TLS_KEY'
 
 // Servers
 /** Dev server port: "FYRQ" on a phone keypad. Preview uses the next one. */
@@ -137,6 +140,12 @@ export const CAPACITY_RETRY_AFTER = 1
 export const WORKER_RESTART_DELAY = 1000
 /** Milliseconds in-flight requests get to finish on shutdown before connections are closed. */
 export const SHUTDOWN_TIMEOUT = 10_000
+/** `server.tls.http3`: HTTP/3 next to HTTP/1.1 and HTTP/2 where the server has it. */
+export const TLS_HTTP3 = true
+/** `server.tls.reload`: seconds between checks for a renewed certificate (`0`: never). */
+export const TLS_RELOAD = 60
+/** How long `Alt-Svc` tells browsers HTTP/3 stays available, in seconds. */
+export const ALT_SVC_MAX_AGE = 86_400
 export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
 /** Health check path, when `health` is enabled. */
 export const HEALTH_PATH = '/_fyrqo/health'

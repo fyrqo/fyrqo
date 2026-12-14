@@ -26,6 +26,7 @@ const OPTIONS = [
   'RealtimeOptions',
   'SessionOptions',
   'ShutdownOptions',
+  'TlsOptions',
   'StaticOptions',
   'PreferencesOptions',
   'ImageOptions',

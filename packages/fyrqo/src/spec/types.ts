@@ -532,6 +532,8 @@ export interface ServeOptions {
       }
   /** Graceful shutdown on signals: stop accepting, finish in-flight requests, exit. */
   shutdown?: ShutdownOptions
+  /** HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. */
+  tls?: TlsOptions
   /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`. */
   env?: Record<string, string>
   /** Environment variables the app cannot run without (`env.server` in `fyrqo.config.ts`, those marked `required`). The server refuses to start while one is unset or empty, and names every one that is. */
@@ -611,6 +613,18 @@ export interface StaticOptions {
   types?: Record<string, string>
   /** Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers. */
   headers?: HeaderRule[]
+}
+
+/** HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. */
+export interface TlsOptions {
+  /** The certificate chain, a PEM file (path). */
+  cert: string
+  /** Its private key, a PEM file (path). */
+  key: string
+  /** HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Default on where the server has it (the Rust server); hosts without it say so at start. */
+  http3?: boolean
+  /** Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never. */
+  reload?: number
 }
 
 export type Transport = 'websocket' | 'sse'

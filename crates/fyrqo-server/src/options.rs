@@ -63,3 +63,15 @@ pub fn feature(value: Option<&serde_json::Value>) -> Option<serde_json::Map<Stri
         _ => None,
     }
 }
+
+/// The TLS options in force: `server.tls`, with `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) taking its place.
+pub fn tls_of(options: &ServeOptions) -> Option<crate::spec::TlsOptions> {
+    let env =
+        |name: &str| options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty());
+    match (env(fyrqo::defaults::ENV_TLS_CERT), env(fyrqo::defaults::ENV_TLS_KEY)) {
+        (Some(cert), Some(key)) => {
+            Some(crate::spec::TlsOptions { cert, key, ..options.tls.clone().unwrap_or_default() })
+        }
+        _ => options.tls.clone(),
+    }
+}

@@ -126,6 +126,9 @@ pub struct ServeOptions {
     /// Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.
     #[serde(default)]
     pub shutdown: ShutdownOptions,
+    /// HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<TlsOptions>,
     /// Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`.
     #[serde(default)]
     pub env: HashMap<String, String>,
@@ -183,4 +186,21 @@ pub struct StaticOptions {
     /// Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<Vec<fyrqo::spec::HeaderRule>>,
+}
+
+/// HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct TlsOptions {
+    /// The certificate chain, a PEM file (path).
+    #[serde(default)]
+    pub cert: String,
+    /// Its private key, a PEM file (path).
+    #[serde(default)]
+    pub key: String,
+    /// HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Default on where the server has it (the Rust server); hosts without it say so at start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http3: Option<bool>,
+    /// Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reload: Option<u64>,
 }

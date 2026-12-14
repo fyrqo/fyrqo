@@ -1,0 +1,119 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { connect } from 'node:http2'
+import { request as httpsRequest } from 'node:https'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { tlsOf } from '../../src/serve/args.ts'
+import { serveBun } from '../../src/serve/hosts/bun.ts'
+import { serveNode } from '../../src/serve/hosts/node.ts'
+
+// A throwaway certificate for `localhost`, made by `openssl` (on every CI image); without it these tests skip.
+const dir = mkdtempSync(join(tmpdir(), 'fyrqo-tls-'))
+const cert = join(dir, 'cert.pem')
+const key = join(dir, 'key.pem')
+const made = Bun.spawnSync(
+  ['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes']
+    .concat(['-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost'])
+    .concat(['-addext', 'subjectAltName=DNS:localhost']),
+  { stderr: 'ignore' },
+)
+const withOpenssl = made.exitCode === 0 ? test : test.skip
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+/** The app answers with the URL it was given. */
+const echo = async (request: Request): Promise<Response> => new Response(request.url)
+const quiet = { http3: false, reload: 0 }
+
+/** One HTTPS request over HTTP/1.1: (status, body). */
+function overHttp1(port: number): Promise<[number, string]> {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      `https://localhost:${port}/a?x=1`,
+      { ca: readFileSync(cert) },
+      (res) => {
+        let body = ''
+        res.on('data', (c) => {
+          body += c
+        })
+        res.on('end', () => resolve([res.statusCode ?? 0, body]))
+      },
+    )
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+/** One request over HTTP/2: (status, body). */
+function overHttp2(port: number): Promise<[number, string]> {
+  return new Promise((resolve, reject) => {
+    const session = connect(`https://localhost:${port}`, { ca: readFileSync(cert) })
+    session.on('error', reject)
+    const stream = session.request({ ':path': '/a?x=1' })
+    let status = 0
+    let body = ''
+    stream.on('response', (headers) => {
+      status = Number(headers[':status'])
+    })
+    stream.on('data', (c) => {
+      body += c
+    })
+    stream.on('end', () => {
+      session.close()
+      resolve([status, body])
+    })
+    stream.end()
+  })
+}
+
+describe('server.tls', () => {
+  test('FYRQO_TLS_CERT and FYRQO_TLS_KEY take the place of the files, both or neither', () => {
+    const tls = { cert: 'a.pem', key: 'a.key', http3: false }
+    expect(tlsOf({ tls })).toEqual(tls)
+    expect(tlsOf({ tls, env: { FYRQO_TLS_CERT: 'b.pem', FYRQO_TLS_KEY: 'b.key' } })).toEqual({
+      cert: 'b.pem',
+      key: 'b.key',
+      http3: false,
+    })
+    expect(tlsOf({ tls, env: { FYRQO_TLS_CERT: 'b.pem' } })).toEqual(tls)
+    expect(tlsOf({ env: { FYRQO_TLS_CERT: 'b.pem', FYRQO_TLS_KEY: 'b.key' } })).toEqual({
+      cert: 'b.pem',
+      key: 'b.key',
+    })
+  })
+
+  withOpenssl('Node: HTTP/2 and HTTP/1.1 on one port, and the app sees https', async () => {
+    const running = await serveNode(echo, {
+      port: 0,
+      host: '127.0.0.1',
+      shutdown: { signals: false },
+      tls: { cert, key, ...quiet },
+    })
+    try {
+      expect(running.url.protocol).toBe('https:')
+      const url = `https://localhost:${running.port}/a?x=1`
+      expect(await overHttp2(running.port)).toEqual([200, url])
+      expect(await overHttp1(running.port)).toEqual([200, url])
+    } finally {
+      await running.stop()
+    }
+  })
+
+  withOpenssl('Bun.serve: HTTPS, and the app sees https', async () => {
+    const running = serveBun(echo, {
+      port: 0,
+      host: '127.0.0.1',
+      shutdown: { signals: false },
+      tls: { cert, key, ...quiet },
+    })
+    try {
+      expect(running.url.protocol).toBe('https:')
+      expect(await overHttp1(running.port)).toEqual([
+        200,
+        `https://localhost:${running.port}/a?x=1`,
+      ])
+    } finally {
+      await running.stop()
+    }
+  })
+})

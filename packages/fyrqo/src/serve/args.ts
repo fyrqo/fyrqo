@@ -4,6 +4,8 @@ import {
   ENV_PORT,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
+  ENV_TLS_CERT,
+  ENV_TLS_KEY,
   ENV_WORKERS,
   SERVER_HOST,
   SERVER_PORT,
@@ -87,5 +89,20 @@ export function withDeployArgs(
   }
   const env = Object.keys(lists).length ? { ...options.env, ...lists } : options.env
   const workers = workersOf(args.workers, options.workers)
-  return { ...options, port, host, workers, ...(env ? { env } : {}) }
+  const tls = tlsOf(options)
+  return { ...options, port, host, workers, ...(env ? { env } : {}), ...(tls ? { tls } : {}) }
+}
+
+/**
+ * The TLS options in force: `server.tls`, with `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both, from the bindings or the
+ * process) in place of its files. The Rust server reads them the same way.
+ */
+export function tlsOf(options: ServeOptions): ServeOptions['tls'] {
+  const read = (name: string): string | undefined => {
+    const bound = options.env?.[name]
+    return (typeof bound === 'string' && bound) || readEnv(name) || undefined
+  }
+  const cert = read(ENV_TLS_CERT)
+  const key = read(ENV_TLS_KEY)
+  return cert && key ? { ...options.tls, cert, key } : options.tls
 }

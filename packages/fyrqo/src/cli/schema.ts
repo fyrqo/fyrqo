@@ -487,6 +487,22 @@ export const serverSpec: Spec = {
         timeout: num('Milliseconds in-flight requests get to finish.', d.SHUTDOWN_TIMEOUT),
       },
     },
+    tls: {
+      type: 'object',
+      doc: 'HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. Off unless set (a proxy or the platform usually ends TLS).',
+      keys: {
+        cert: str('The certificate chain: a PEM file.'),
+        key: str('Its private key: a PEM file.'),
+        http3: bool(
+          'HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start.',
+          d.TLS_HTTP3,
+        ),
+        reload: num(
+          'Seconds between checks for a renewed certificate, used without a restart. `0`: never.',
+          d.TLS_RELOAD,
+        ),
+      },
+    },
   },
 }
 

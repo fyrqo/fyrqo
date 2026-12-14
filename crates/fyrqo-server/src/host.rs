@@ -25,7 +25,8 @@ pub struct Running {
 impl Running {
     pub fn url(&self) -> String {
         let host = if self.addr.ip().is_unspecified() { "localhost".to_string() } else { self.addr.ip().to_string() };
-        format!("http://{host}:{}/", self.addr.port())
+        let scheme = if crate::options::tls_of(&self.server.options).is_some() { "https" } else { "http" };
+        format!("{scheme}://{host}:{}/", self.addr.port())
     }
     /// Graceful stop: no new connections; in-flight requests and background tasks finish
     /// (up to the shutdown timeout), then the rest are dropped.
@@ -97,58 +98,186 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     tokio::spawn(async move { starting.start().await });
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     let addr = listener.local_addr()?;
-    let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
-    let srv = server.clone();
-    let done = tokio::spawn(async move {
-        let graceful = hyper_util::server::graceful::GracefulShutdown::new();
-        let mut builder = Builder::new(TokioExecutor::new());
-        builder
-            .http1()
-            .timer(TokioTimer::new())
-            .header_read_timeout(headers_timeout.min(keep_alive.max(headers_timeout)))
-            .keep_alive(true);
-        builder.http2().timer(TokioTimer::new()).keep_alive_interval(Some(keep_alive));
-        let signal = wait_signal(signals);
-        tokio::pin!(signal);
-        loop {
-            tokio::select! {
-                accepted = listener.accept() => {
-                    let Ok((stream, peer)) = accepted else { continue };
-                    let _ = stream.set_nodelay(true);
-                    let srv = srv.clone();
-                    let service = hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
-                        let srv = srv.clone();
-                        async move {
-                            let on_upgrade = hyper::upgrade::on(&mut req);
-                            let key = req.headers().get("sec-websocket-key").cloned();
-                            let (parts, body) = req.into_parts();
-                            let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
-                            let response = srv.fetch(request, Some(peer.ip().to_string())).await;
-                            Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade))
-                        }
-                    });
-                    let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
-                    let conn = graceful.watch(conn.into_owned());
-                    tokio::spawn(async move {
-                        let _ = conn.await;
-                    });
-                }
-                _ = stop_rx.changed() => break,
-                () = &mut signal => break,
-            }
-        }
-        drop(listener);
-        srv.drain();
-        let finished = tokio::time::timeout(shutdown_timeout, async {
-            graceful.shutdown().await;
-            srv.idle().await;
-        })
-        .await;
-        if finished.is_err() {
-            eprintln!("[fyrqo] shutdown timeout: dropping open connections");
-        }
-    });
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    // HTTPS: the TCP side gets HTTP/2 or HTTP/1.1 by ALPN; HTTP/3 listens on the same port over UDP.
+    let tls = match crate::options::tls_of(&server.options) {
+        Some(t) => Some(secure(&t, addr, &server, request_timeout, stop_rx.clone())?),
+        None => None,
+    };
+    let limits = Limits { headers_timeout, request_timeout, keep_alive, shutdown_timeout };
+    let done = tokio::spawn(accept_loop(listener, server.clone(), tls, limits, signals, stop_rx));
     Ok(Running { addr, server, stop: stop_tx, done })
+}
+
+/// Timeouts the TCP side applies.
+#[derive(Clone, Copy)]
+struct Limits {
+    headers_timeout: Duration,
+    request_timeout: Duration,
+    keep_alive: Duration,
+    shutdown_timeout: Duration,
+}
+
+/// What HTTPS adds to the TCP side: the handshake, and `Alt-Svc` when HTTP/3 runs.
+#[cfg(feature = "tls")]
+struct Secure {
+    acceptor: tokio_rustls::TlsAcceptor,
+    alt_svc: Option<http::HeaderValue>,
+}
+
+/// A server built without the `tls` feature never has one.
+#[cfg(not(feature = "tls"))]
+enum Secure {}
+
+impl Secure {
+    fn alt_svc(&self) -> Option<http::HeaderValue> {
+        #[cfg(feature = "tls")]
+        return self.alt_svc.clone();
+        #[cfg(not(feature = "tls"))]
+        match *self {}
+    }
+}
+
+/// Loads the certificate, watches it for renewal, and starts HTTP/3 next to TCP unless turned off.
+#[cfg(feature = "tls")]
+fn secure(
+    tls: &crate::spec::TlsOptions,
+    addr: SocketAddr,
+    server: &Arc<Server>,
+    request_timeout: Duration,
+    stop: tokio::sync::watch::Receiver<bool>,
+) -> std::io::Result<Secure> {
+    let certs = crate::tls::Certs::new(tls.clone()).map_err(std::io::Error::other)?;
+    certs.watch();
+    let config = crate::tls::server_config(certs, &[b"h2", b"http/1.1"]).map_err(std::io::Error::other)?;
+    let mut alt_svc = None;
+    if crate::tls::http3(tls) {
+        let endpoint = crate::h3::endpoint(addr, config.clone()).map_err(std::io::Error::other)?;
+        tokio::spawn(crate::h3::serve(endpoint, server.clone(), request_timeout, stop));
+        alt_svc = Some(crate::tls::alt_svc(addr.port()));
+    }
+    Ok(Secure { acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)), alt_svc })
+}
+
+/// Without the `tls` feature, TLS options stop the start: serving plain HTTP where HTTPS was asked for is worse.
+#[cfg(not(feature = "tls"))]
+fn secure(
+    _tls: &crate::spec::TlsOptions,
+    _addr: SocketAddr,
+    _server: &Arc<Server>,
+    _request_timeout: Duration,
+    _stop: tokio::sync::watch::Receiver<bool>,
+) -> std::io::Result<Secure> {
+    Err(std::io::Error::other(
+        "[fyrqo] server.tls (or FYRQO_TLS_CERT / FYRQO_TLS_KEY) is set, and this server was built without TLS: set `server.tls` in fyrqo.config.ts and build again (it adds fyrqo-server's `tls` feature)",
+    ))
+}
+
+/// Serves TCP connections until a stop or a signal, then drains: in-flight requests and background tasks finish
+/// (up to the shutdown timeout).
+async fn accept_loop(
+    listener: tokio::net::TcpListener,
+    srv: Arc<Server>,
+    tls: Option<Secure>,
+    limits: Limits,
+    signals: Vec<String>,
+    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+    let mut builder = Builder::new(TokioExecutor::new());
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(limits.headers_timeout.min(limits.keep_alive.max(limits.headers_timeout)))
+        .keep_alive(true);
+    builder.http2().timer(TokioTimer::new()).keep_alive_interval(Some(limits.keep_alive));
+    let builder = Arc::new(builder);
+    let tls = tls.map(Arc::new);
+    let signal = wait_signal(signals);
+    tokio::pin!(signal);
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((stream, peer)) = accepted else { continue };
+                let _ = stream.set_nodelay(true);
+                let service = service(srv.clone(), peer, limits.request_timeout, tls.as_ref().map(|t| t.alt_svc()));
+                let (builder, tls, watcher) = (builder.clone(), tls.clone(), graceful.watcher());
+                tokio::spawn(async move {
+                    match tls {
+                        // The handshake runs in the connection's own task, bounded by the headers timeout.
+                        #[cfg(feature = "tls")]
+                        Some(t) => {
+                            let Ok(Ok(stream)) = tokio::time::timeout(limits.headers_timeout, t.acceptor.accept(stream)).await
+                            else {
+                                return;
+                            };
+                            let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
+                            let _ = watcher.watch(conn.into_owned()).await;
+                        }
+                        #[cfg(not(feature = "tls"))]
+                        Some(t) => match *t {},
+                        None => {
+                            let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
+                            let _ = watcher.watch(conn.into_owned()).await;
+                        }
+                    }
+                });
+            }
+            _ = stop_rx.changed() => break,
+            () = &mut signal => break,
+        }
+    }
+    drop(listener);
+    srv.drain();
+    let finished = tokio::time::timeout(limits.shutdown_timeout, async {
+        graceful.shutdown().await;
+        srv.idle().await;
+    })
+    .await;
+    if finished.is_err() {
+        eprintln!("[fyrqo] shutdown timeout: dropping open connections");
+    }
+}
+
+/// One connection's service. Over TLS, an HTTP/1.1 request's URL is `https` (its request line has no scheme), and
+/// with HTTP/3 on, each answer says where to find it (`Alt-Svc`).
+fn service(
+    srv: Arc<Server>,
+    peer: SocketAddr,
+    request_timeout: Duration,
+    secure: Option<Option<http::HeaderValue>>,
+) -> impl hyper::service::Service<
+    hyper::Request<Incoming>,
+    Response = http::Response<Body>,
+    Error = Infallible,
+    Future = impl std::future::Future<Output = Result<http::Response<Body>, Infallible>> + Send,
+> + Clone {
+    hyper::service::service_fn(move |mut req: hyper::Request<Incoming>| {
+        let srv = srv.clone();
+        let secure = secure.clone();
+        async move {
+            let on_upgrade = hyper::upgrade::on(&mut req);
+            let key = req.headers().get("sec-websocket-key").cloned();
+            let (mut parts, body) = req.into_parts();
+            if secure.is_some() && parts.uri.scheme().is_none() {
+                parts.uri = https_uri(&parts);
+            }
+            let request = http::Request::from_parts(parts, incoming_body(body, request_timeout));
+            let mut response = srv.fetch(request, Some(peer.ip().to_string())).await;
+            if let Some(Some(alt)) = &secure {
+                response.headers_mut().insert(http::header::ALT_SVC, alt.clone());
+            }
+            Ok::<_, Infallible>(crate::ws::finish_upgrade(response, key, on_upgrade))
+        }
+    })
+}
+
+/// An origin-form URI (`/path`) as `https://<Host>/path`; the URI as it was when `Host` is missing or not valid.
+fn https_uri(parts: &http::request::Parts) -> http::Uri {
+    let host = parts.headers.get(http::header::HOST).and_then(|h| h.to_str().ok());
+    let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+    host.and_then(|h| http::Uri::builder().scheme("https").authority(h).path_and_query(path).build().ok())
+        .unwrap_or_else(|| parts.uri.clone())
 }
 
 async fn wait_signal(signals: Vec<String>) {
