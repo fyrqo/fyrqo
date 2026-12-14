@@ -14,24 +14,24 @@ use std::time::{Duration, SystemTime};
 fn load(tls: &TlsOptions) -> Result<CertifiedKey, String> {
     let certs = CertificateDer::pem_file_iter(&tls.cert)
         .and_then(|it| it.collect::<Result<Vec<_>, _>>())
-        .map_err(|e| format!("[fyrqo] server.tls.cert {}: {e}", tls.cert))?;
+        .map_err(|e| format!("[fyrqo] server.tls.cert: {}", pem_error(&e, "certificate")))?;
     if certs.is_empty() {
-        return Err(format!("[fyrqo] server.tls.cert {}: no certificate in it", tls.cert));
+        return Err("[fyrqo] server.tls.cert: no certificate in the file".into());
     }
-    // Errors about the key say what went wrong, never what the file holds: a parse error can quote a line of it.
-    let key =
-        PrivateKeyDer::from_pem_file(&tls.key).map_err(|e| format!("[fyrqo] server.tls.key: {}", key_error(&e)))?;
+    let key = PrivateKeyDer::from_pem_file(&tls.key)
+        .map_err(|e| format!("[fyrqo] server.tls.key: {}", pem_error(&e, "private key")))?;
     let signer = rustls::crypto::aws_lc_rs::sign::any_supported_type(&key)
         .map_err(|_| "[fyrqo] server.tls.key: not a key type TLS can sign with (RSA, ECDSA or Ed25519)".to_string())?;
     Ok(CertifiedKey::new(certs, signer))
 }
 
-/// What is wrong with the key file, in words that quote none of it.
-fn key_error(e: &rustls_pki_types::pem::Error) -> String {
+/// What is wrong with a PEM file, in words that quote none of it: a parse error can quote a line, and a
+/// `cert` pointed at the key file by mistake would put the key in the logs.
+fn pem_error(e: &rustls_pki_types::pem::Error, what: &str) -> String {
     match e {
         rustls_pki_types::pem::Error::Io(io) => format!("can't read the file ({})", io.kind()),
-        rustls_pki_types::pem::Error::NoItemsFound => "no private key in the file".into(),
-        _ => "not a PEM private key (PKCS#8, PKCS#1 or SEC1)".into(),
+        rustls_pki_types::pem::Error::NoItemsFound => format!("no {what} in the file"),
+        _ => format!("not a PEM {what}"),
     }
 }
 
