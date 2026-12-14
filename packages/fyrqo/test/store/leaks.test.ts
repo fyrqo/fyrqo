@@ -23,13 +23,13 @@ describe('leaks (RFC 0017)', () => {
       persist: { storage: nowhere, sync: false },
     })
     let i = 0
-    const bytes = await growth(() => {
+    const objects = await growth(() => {
       const store = useStore(def, { key: String(i++) })
       store.$subscribe(() => {})
       store.n.value = 1
       store.$dispose()
     })
-    expect(bytes).toBeLessThan(MAX_GROWTH)
+    expect(objects).toBeLessThan(MAX_GROWTH)
   })
 
   test('a disposed keyed instance is collected', async () => {
@@ -46,7 +46,7 @@ describe('leaks (RFC 0017)', () => {
   test('resources with a request in flight, disposed with their scope, abort it and leave nothing', async () => {
     let aborted = 0
     let i = 0
-    const bytes = await growth(() =>
+    const objects = await growth(() =>
       createRoot((dispose) => {
         resource(
           () => i++,
@@ -58,19 +58,19 @@ describe('leaks (RFC 0017)', () => {
         dispose()
       }),
     )
-    expect(bytes).toBeLessThan(MAX_GROWTH)
+    expect(objects).toBeLessThan(MAX_GROWTH)
     expect(aborted).toBe(i)
   })
 
   test('shared resources, one key each, stay within the cache bound however many keys there were', async () => {
     let i = 0
-    const bytes = await growth(() =>
+    const objects = await growth(() =>
       createRoot((dispose) => {
         const n = i++
         resource(() => n, pending, { key: (k) => ['leak', k] })
         dispose()
       }),
     )
-    expect(bytes).toBeLessThan(MAX_GROWTH)
+    expect(objects).toBeLessThan(MAX_GROWTH)
   })
 })

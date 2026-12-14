@@ -66,11 +66,11 @@ async function subscribe(hub: Hub, seen?: (session: object) => void): Promise<vo
 describe('leaks (RFC 0017)', () => {
   test('subscriptions opened, joined to rooms and closed leave the hub empty and the heap flat', async () => {
     const hub = new Hub()
-    const bytes = await growth(() => subscribe(hub))
+    const objects = await growth(() => subscribe(hub))
     expect(hub.sessions.size).toBe(0)
     // Every room a connection was the last one in is gone with it.
     expect(hub.presence('lobby')).toEqual([])
-    expect(bytes).toBeLessThan(MAX_GROWTH)
+    expect(objects).toBeLessThan(MAX_GROWTH)
   })
 
   test('a closed session is collected', async () => {

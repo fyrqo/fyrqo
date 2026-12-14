@@ -15,7 +15,7 @@ describe('leaks (RFC 0017)', () => {
   test('effects and computeds read from a signal that lives on, disposed with their scope, leave nothing', async () => {
     const source = signal(0)
     let runs = 0
-    const bytes = await growth(() =>
+    const objects = await growth(() =>
       createRoot((dispose) => {
         const double = computed(() => source.value * 2)
         effect(() => {
@@ -25,7 +25,7 @@ describe('leaks (RFC 0017)', () => {
         dispose()
       }),
     )
-    expect(bytes).toBeLessThan(MAX_GROWTH)
+    expect(objects).toBeLessThan(MAX_GROWTH)
     // And the disposed ones no longer run.
     const before = runs
     source.value = 1
