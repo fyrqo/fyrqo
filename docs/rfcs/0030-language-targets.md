@@ -121,16 +121,35 @@ has: hooks, endpoints and the typed client, which is typed from the whole projec
   - `fyrqo dev` runs TS, as today, and checks the server code against **every supported language**, so a project
     finds out what isn't portable while writing it, not at deploy time. `portable: false` means "TS only": the
     checks are off, and a build for another language lists what it can't compile.
-  - The config has no option for the language. `backend.runtime`, today a default the flag overrides, is
-    deprecated: still read, with a warning naming `--runtime` and `FYRQO_RUNTIME`, and removed in 1.0. Settings that
-    belong to one language (`backend.crate` for Rust) stay in the config, used when that language is built.
+  - Settings that belong to one language (`backend.crate` for Rust) stay in the config, used when that language is
+    built.
 
-For example, one project, two builds:
+Both ways are supported, and they combine:
 
-```sh
-fyrqo build --adapter cloudflare --runtime ts   --include /api/edge --include /ws
-fyrqo build --adapter rust       --runtime rust --include /api/account
-```
+- **By name, from the config.** A project that deploys several builds can name them once, so a deploy can't get
+  their routes, runtime or host wrong:
+
+  ```ts
+  // fyrqo.config.ts
+  export default defineConfig({
+    builds: {
+      edge: { adapter: cloudflareAdapter(), runtime: 'ts', routes: { include: ['/api/edge', '/ws'] } },
+      account: { adapter: rustAdapter(), runtime: 'rust', routes: { include: ['/api/account'] } },
+    },
+  })
+  ```
+
+  `fyrqo build edge` (or `FYRQO_BUILD=edge`) builds that one; `fyrqo build --all` builds each into
+  `dist/<name>/`.
+- **By arguments.** `fyrqo build --adapter cloudflare --runtime ts --include /api/edge --include /ws` needs no
+  config at all.
+- **Both.** Arguments given with a name override that build's settings for that run (`fyrqo build account
+  --runtime go`).
+- **Neither.** The config's top-level `adapter`, `backend.runtime` and `backend.routes` are the build made when no
+  name and no argument is given, as today: nothing existing changes or is deprecated.
+
+`fyrqo routes` shows, for each route, the named builds that serve it, so a route no build serves, or one two builds
+serve, is visible at a glance. It reports; it doesn't stop a build.
 
 ### Dependencies across languages
 
@@ -176,9 +195,8 @@ Wasm on edge hosts, linked natively in the Rust build). For more targets:
 
 ## Adoption
 
-Not breaking. `--runtime` and `FYRQO_RUNTIME` gain values as languages arrive. A config that sets `backend.runtime`
-keeps working with a deprecation warning until 1.0; the fix is to pass the same value as `--runtime` in the build or
-deploy command. The IR is internal until an emitter outside this repository needs it, which would take its own RFC.
+Not breaking. `--runtime` and `FYRQO_RUNTIME` gain values as languages arrive; `--adapter`, `FYRQO_ADAPTER`,
+`builds` and `FYRQO_BUILD` are new and optional; a config without them builds exactly as today. The IR is internal until an emitter outside this repository needs it, which would take its own RFC.
 
 ## Unresolved questions
 
@@ -186,7 +204,8 @@ deploy command. The IR is internal until an emitter outside this repository need
 
 Decided (2026-12-14):
 
-- The language is a build and deploy argument (`--runtime`, `FYRQO_RUNTIME`), not a config option; the flag keeps
-  its name, since "which runtime serves this build" is what it says (see "A build is three choices").
+- A build is its routes, runtime and adapter, chosen by arguments (`--include`/`--exclude`, `--runtime`,
+  `--adapter`), by a named build in the config (`builds`), or both, with arguments overriding; the option keeps the
+  name `runtime` (see "A build is three choices").
 - The IR stays internal until two languages (Rust and Go) are built on it; then its JSON form is published, so
   others can write emitters in their own repositories.

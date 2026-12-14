@@ -228,7 +228,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 #### RFC 0030: Language targets
 
-- a build is chosen by its arguments: `--adapter` / `FYRQO_ADAPTER` (new) beside `--runtime` and the route lists; `backend.runtime` deprecated with a warning, removed in 1.0; dev checks portability against every supported language
+- a build is its routes, runtime and adapter, chosen by arguments (`--adapter` / `FYRQO_ADAPTER` new, beside `--runtime` and the route lists), by a named build in the config (`builds`, `fyrqo build <name>`, `--all`), or both; `fyrqo routes` shows which named builds serve each route; dev checks portability against every supported language
 - the Rust emitter rebuilt on a language-neutral IR, with no output change
 - the parity fixtures and conformance checks as one language-neutral suite run over HTTP
 - route tables, header rules, cache policy, validators and error pages generated per runtime
