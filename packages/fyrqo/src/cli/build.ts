@@ -85,6 +85,7 @@ import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
 import { checkOutDir } from './out-dir.ts'
 import { resolveFrom } from './packages.ts'
+import { writeSeed } from './prerender.ts'
 import { mergeHead, writePwa } from './pwa.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
@@ -289,8 +290,8 @@ export function renderLoading() {
   }))
 }
 
-export function createApp(manifest, options) {
-  return createHandler({ routes, fallbacks, manifest, options${hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${i18n ? ', i18n' : ''} })
+export function createApp(manifest, options, seed) {
+  return createHandler({ routes, fallbacks, manifest, options, seed${hooks ? ', hooks' : ''}${channels.length ? ', channels' : ''}${search ? ', parseSearch' : ''}${i18n ? ', i18n' : ''} })
 }
 `
   const file = join(genDir, 'server-entry.js')
@@ -968,6 +969,8 @@ export async function build(
   // The same values as JSON, for the Rust runtime (and any other host).
   writeFileSync(join(serverDir, 'manifest.json'), JSON.stringify(manifest))
   writeFileSync(join(serverDir, 'options.json'), JSON.stringify(appOptions))
+  // Empty until the prerender step renders the copies of routes with `prerender` and `revalidate`.
+  writeSeed(serverDir, {})
   writeFileSync(
     join(serverDir, 'serve.json'),
     JSON.stringify(serveOptions, (_k, v) => (v instanceof RegExp ? v.source : v)),
@@ -981,11 +984,13 @@ export async function build(
     `import * as app from './app.js'
 import { createApp, routes } from './app.js'
 import { manifest } from './manifest.js'
+import { seed } from './seed.js'
 export { routes, manifest }
 /** \`src/channels/*\` modules (Cloudflare's channels Durable Object serves them). */
 export const channels = app.channels
 export const options = ${JSON.stringify(appOptions)}
-export const handler = createApp(manifest, options)
+/** Prerendered copies of routes with \`revalidate\`: the cache starts with them (\`prerender\` fills seed.js). */
+export const handler = createApp(manifest, options, seed)
 /** \`server\` from fyrqo.config: what @fyrqo/serve (or fyrqo-server) runs this app with. */
 export const serveOptions = ${JSON.stringify(serveOptions, (_k, v) => (v instanceof RegExp ? v.source : v))}
 /** WinterTC fetch handler: Cloudflare, Deno, Bun and @fyrqo/serve call this. */

@@ -1,7 +1,9 @@
-//! The app: routes, layouts, loaders, actions, endpoints, hooks, error pages, ISR. A port of
+//! The app: routes, layouts, loaders, actions, endpoints, hooks, error pages, the response cache. A port of
 //! `@fyrqo/server` `createHandler`, answering the same requests with the same responses.
 
-use crate::cache::{CacheEntry, CacheStore, MemoryCache, cache_key};
+mod cached;
+
+use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::cors::{is_preflight, preflight, with_cors};
 use crate::defaults as d;
 use crate::html::{SWAP_SCRIPT, escape, etag, tag, with_nonce};
@@ -87,7 +89,9 @@ pub struct PageModule {
     pub head: Option<HeadFn>,
     /// `export const ssr = false`: a client-only page.
     pub ssr: bool,
-    pub revalidate: Option<f64>,
+    /// `export const revalidate`: kept in the response cache, and refreshed.
+    pub revalidate: Option<Revalidate>,
+    /// `export const cache`: its `Cache-Control` (an object or `false` is turned into the value at build).
     pub cache: Option<String>,
     pub prerender: bool,
     /// Island id/name for a client-only page.
@@ -153,6 +157,10 @@ pub struct EndpointModule {
     pub rate_limit: Option<crate::spec::RateLimitRule>,
     /// `export const idempotent = { ttl }`: unsafe methods run once per `Idempotency-Key`.
     pub idempotent: Option<u64>,
+    /// `export const revalidate`: the GET answer is kept in the response cache, and refreshed.
+    pub revalidate: Option<Revalidate>,
+    /// `export const cache`: the GET answer's `Cache-Control` when the handler sets none.
+    pub cache: Option<String>,
 }
 
 /// One route.
@@ -265,6 +273,13 @@ struct Inner {
     /// meanwhile. The next write of that page waits for it: an earlier render's late answer then cannot delete the
     /// newer copy, or land after it, whatever the store does first (make a write visible or acknowledge it).
     writing: Mutex<HashMap<String, Shared<BoxFuture<'static, ()>>>>,
+    /// The tags of cached keys and the build's copies (`seed.json`), shared with the requests.
+    index: crate::cache::Index,
+    /// The `revalidate.every` timers armed, by cache key: each with its number, and how to cancel it. One dropped
+    /// past the bound is cancelled, so the sleeping tasks are as bounded as the map.
+    timers: Mutex<IndexMap<String, (u64, Option<crate::platform::Cancel>)>>,
+    /// `cache.maxEntries`: bounds the store, the tags and the timers.
+    max_entries: usize,
     /// `images` as a JS value, for `<Image>` (`fyrqo::image`).
     image_options: Arc<Value>,
     /// `i18n`: catalogs and locale rules, read once.
@@ -292,6 +307,7 @@ pub struct AppBuilder {
     manifest: ClientManifest,
     options: AppOptions,
     store: Option<Arc<dyn CacheStore>>,
+    seed: HashMap<String, CacheEntry>,
     kv: Option<Arc<dyn crate::data::KvStore>>,
     db: Option<Arc<dyn crate::data::Database>>,
     files: Option<Arc<dyn crate::data::FileStore>>,
@@ -626,9 +642,16 @@ impl AppBuilder {
         self.options = o;
         self
     }
-    /// Where ISR pages are cached. Default: in memory.
+    /// Where the response cache keeps copies. Default: in memory.
     pub fn cache(mut self, store: Arc<dyn CacheStore>) -> Self {
         self.store = Some(store);
+        self
+    }
+
+    /// The copies the build rendered of routes with `prerender` and `revalidate` (`seed.json`), by path: the cache
+    /// starts with them.
+    pub fn seed(mut self, seed: HashMap<String, CacheEntry>) -> Self {
+        self.seed = seed;
         self
     }
 
@@ -678,10 +701,10 @@ impl AppBuilder {
         }
         let max = self
             .options
-            .isr
+            .cache
             .as_ref()
-            .and_then(|i| i.max_entries)
-            .map_or(usize::try_from(d::ISR_MAX_ENTRIES).unwrap_or(500), |n| usize::try_from(n).unwrap_or(usize::MAX));
+            .and_then(|c| c.max_entries)
+            .map_or(usize::try_from(d::CACHE_MAX_ENTRIES).unwrap_or(500), |n| usize::try_from(n).unwrap_or(usize::MAX));
         // Deepest folder first, like the TS build's fallbacks.
         let mut fallbacks = self.fallbacks;
         fallbacks.sort_by_key(|f| std::cmp::Reverse(f.pattern.split('/').filter(|s| !s.is_empty()).count()));
@@ -726,6 +749,9 @@ impl AppBuilder {
                 regenerating: Arc::new(Mutex::new(HashMap::new())),
                 renders: std::sync::atomic::AtomicU64::new(0),
                 writing: Mutex::new(HashMap::new()),
+                index: Arc::new(Mutex::new(crate::cache::Indexes { tagged: IndexMap::new(), seed: self.seed })),
+                timers: Mutex::new(IndexMap::new()),
+                max_entries: max,
             }),
         })
     }
@@ -1070,6 +1096,7 @@ impl App {
         }
         ctx.store = Some(inner.store.clone());
         ctx.regenerating = Some(inner.regenerating.clone());
+        ctx.cache_index = Some(inner.index.clone());
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
         ctx.files = inner.files.clone();
@@ -1427,20 +1454,17 @@ impl Inner {
                 return Ok(text("Cross-site form submission", 403));
             }
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
-            if let Some(f) = endpoint.handlers.get(&method) {
-                if let Some(op) = self.operations.get(&format!("{method} {}", route.pattern)) {
-                    let (input, issues) = crate::schema::read_input(op, ctx).await;
-                    if !issues.is_empty() {
-                        return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
-                    }
-                    let _ = ctx.input.set(input);
+            if endpoint.handlers.contains_key(&method) {
+                if let Some(rule) = self.cached_rule(route, true).filter(|_| self.may_cache(get, ctx)) {
+                    return self.from_cache(route, ctx, true, rule).await.map(answer);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
                 let r = match (idempotent, &ctx.kv) {
                     (Some(ttl), Some(kv)) => {
-                        crate::idempotency::once(ctx, kv.as_ref(), &scope(), ttl, || f(ctx.clone())).await?
+                        let run = || self.call_endpoint(route, ctx, &method);
+                        crate::idempotency::once(ctx, kv.as_ref(), &scope(), ttl, run).await?
                     }
-                    _ => f(ctx.clone()).await?,
+                    _ => self.call_endpoint(route, ctx, &method).await?,
                 };
                 return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
             }
@@ -1450,17 +1474,9 @@ impl Inner {
             set_header(r.headers_mut(), "allow", &allow.join(", "));
             return Ok(with_headers(r, &Self::out_headers(ctx)));
         }
-        if let Some(page) = &route.page {
-            if let Some(seconds) = page.revalidate.filter(|_| {
-                !self.dev()
-                    && get
-                    && ctx.header(crate::defaults::PRERENDER_HEADER) != Some("1")
-                    && !crate::cache::not_shared(page.cache.as_deref())
-                    // Decided before the lookup: hooks that marked this request's answer personal (a cookie,
-                    // `private`, `no-store`) get a render of its own, whatever copy the cache holds.
-                    && !Self::personal(&Self::out_headers(ctx))
-            }) {
-                return self.from_cache(route, ctx, seconds).await.map(answer);
+        if route.page.is_some() {
+            if let Some(rule) = self.cached_rule(route, false).filter(|_| self.may_cache(get, ctx)) {
+                return self.from_cache(route, ctx, false, rule).await.map(answer);
             }
             if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {
                 let run = || self.render_page(route, ctx, HeaderMap::new());
@@ -1469,6 +1485,37 @@ impl Inner {
             return self.render_page(route, ctx, HeaderMap::new()).await.map(answer);
         }
         Ok(text("Method Not Allowed", 405))
+    }
+
+    /// Whether this request may be answered from the shared cache: not in dev, a GET or HEAD, not a build render,
+    /// and not marked personal by the hooks (a cookie, `private`, `no-store`; decided before the lookup, so such a
+    /// request gets a render of its own whatever copy the cache holds). The route's own `cache` is checked with it.
+    fn may_cache(&self, get: bool, ctx: &Ctx) -> bool {
+        !self.dev()
+            && get
+            && ctx.header(crate::defaults::PRERENDER_HEADER) != Some("1")
+            && !Self::personal(&Self::out_headers(ctx))
+    }
+
+    /// An endpoint's handler for `method`, after its `route()` input is validated; with its `cache` when the
+    /// handler set no `Cache-Control`.
+    async fn call_endpoint(self: &Arc<Self>, route: &Route, ctx: &Arc<Ctx>, method: &str) -> Result<Response> {
+        let endpoint = route.endpoint.as_ref().ok_or_else(crate::not_found)?;
+        let f = endpoint.handlers.get(method).ok_or_else(crate::not_found)?;
+        if let Some(op) = self.operations.get(&format!("{method} {}", route.pattern)) {
+            let (input, issues) = crate::schema::read_input(op, ctx).await;
+            if !issues.is_empty() {
+                return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
+            }
+            let _ = ctx.input.set(input);
+        }
+        let mut r = f(ctx.clone()).await?;
+        if let Some(cache) = &endpoint.cache
+            && !r.headers().contains_key(header::CACHE_CONTROL)
+        {
+            set_header(r.headers_mut(), "cache-control", cache);
+        }
+        Ok(r)
     }
 
     fn out_headers(ctx: &Ctx) -> HeaderMap {
@@ -1931,142 +1978,6 @@ impl Inner {
             let _ = known;
             self.render_error(status, &message, ctx, route, None).await
         })
-    }
-
-    /// Serves a `revalidate` page from the cache: HIT while fresh; past `revalidate`, STALE (served at once,
-    /// refreshed behind) within `stale_while_revalidate` when `serve_stale`, else MISS (rendered fresh for this
-    /// request, once however many requests wait). The copy's age decides, whatever the store keeps.
-    async fn from_cache(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, seconds: f64) -> Result<Response> {
-        // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
-        let key =
-            if self.i18n.is_some() { format!("{}#{}", cache_key(&ctx.url), ctx.locale) } else { cache_key(&ctx.url) };
-        let page = route.page.clone().ok_or_else(crate::not_found)?;
-        let swr =
-            self.options.isr.as_ref().and_then(|i| i.stale_while_revalidate).unwrap_or(d::ISR_STALE_WHILE_REVALIDATE);
-        let serve_stale = self.options.isr.as_ref().and_then(|i| i.serve_stale).unwrap_or(d::ISR_SERVE_STALE);
-        // Seconds past `revalidate` a copy may still be served: none when stale copies aren't served.
-        #[allow(clippy::cast_precision_loss)]
-        let stale_for = if serve_stale { swr as f64 } else { 0.0 };
-        let now = ctx.platform.now_ms();
-        let send = |entry: &CacheEntry, state: &str| -> Response {
-            let mut r = html(entry.body.clone(), entry.status);
-            let headers = r.headers_mut();
-            headers.clear();
-            for (k, v) in &entry.headers {
-                if let (Ok(k), Ok(v)) = (HeaderName::try_from(k.as_str()), HeaderValue::from_str(v)) {
-                    headers.append(k, v);
-                }
-            }
-            set_header(headers, crate::defaults::CACHE_STATE_HEADER, state);
-            #[allow(clippy::cast_possible_truncation)]
-            // A copy rendered for this request is newer than `now`: its age is 0, never negative.
-            set_header(headers, "age", &(((now - entry.time) / 1000.0).floor().max(0.0) as i64).to_string());
-            let cc = page.cache.clone().unwrap_or_else(|| {
-                let s_maxage = crate::js::number_to_string(seconds);
-                if serve_stale {
-                    format!("public, max-age=0, s-maxage={s_maxage}, stale-while-revalidate={swr}")
-                } else {
-                    format!("public, max-age=0, s-maxage={s_maxage}")
-                }
-            });
-            set_header(headers, "cache-control", &cc);
-            r
-        };
-        if let Some(entry) = self.store.get(&key).await {
-            let age = now - entry.time;
-            if age < seconds * 1000.0 {
-                return Ok(send(&entry, "HIT"));
-            }
-            if age < (seconds + stale_for) * 1000.0 {
-                let task = self.regenerate(key.clone(), route.clone(), ctx.clone());
-                ctx.platform.wait_until(Box::pin(async move {
-                    let _ = task.await;
-                }));
-                return Ok(send(&entry, "STALE"));
-            }
-        }
-        if let Some(fresh) = self.regenerate(key, route.clone(), ctx.clone()).await {
-            return Ok(send(&fresh, "MISS"));
-        }
-        self.render_page(route, ctx, HeaderMap::new()).await
-    }
-
-    /// Renders a page into the cache, once however many requests ask at the same time.
-    fn regenerate(
-        self: &Arc<Self>,
-        key: String,
-        route: Arc<Route>,
-        ctx: Arc<Ctx>,
-    ) -> Shared<BoxFuture<'static, Option<CacheEntry>>> {
-        let mut map = self.regenerating.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, r)) = map.get(&key) {
-            return r.clone();
-        }
-        let id = self.renders.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let this = self.clone();
-        let k = key.clone();
-        let fut: BoxFuture<'static, Option<CacheEntry>> = Box::pin(async move {
-            let mut parts = http::Request::new(()).into_parts().0;
-            parts.headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
-            parts.headers.insert(crate::defaults::PRERENDER_HEADER, HeaderValue::from_static("1"));
-            // The copy is for everyone, so nothing of the visitor who caused it gets in: a new context has no
-            // cookie or other header of theirs, and no `locals` (the hooks filled those for that visitor).
-            let mut fresh = Ctx::new(parts, ctx.url.clone(), Body::Empty, ctx.platform.clone());
-            fresh.store = ctx.store.clone();
-            fresh.regenerating.clone_from(&ctx.regenerating);
-            fresh.kv = ctx.kv.clone();
-            fresh.db = ctx.db.clone();
-            fresh.files = ctx.files.clone();
-            // The request's public routing inputs, as TS keeps them: its locale and typed query.
-            fresh.locale.clone_from(&ctx.locale);
-            fresh.resolution.clone_from(&ctx.resolution);
-            fresh.search = ctx.search.clone();
-            let fresh = Arc::new(fresh).with_params(ctx.params.clone());
-            let res = this.render_page(&route, &fresh, HeaderMap::new()).await;
-            let out = match res {
-                // Only successful, non-personal pages are shared between visitors: no cookie, and no
-                // `private` or `no-store` from the page or its loaders.
-                Ok(r)
-                    if r.status() == StatusCode::OK
-                        && !r.headers().contains_key(header::SET_COOKIE)
-                        && !crate::cache::not_shared(
-                            r.headers().get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()),
-                        ) =>
-                {
-                    let headers: Vec<(String, String)> = r
-                        .headers()
-                        .iter()
-                        .filter(|(k, _)| *k != header::CACHE_CONTROL)
-                        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
-                        .collect();
-                    let status = r.status().as_u16();
-                    let body = r.into_body().bytes(None).await.ok().map(|b| String::from_utf8_lossy(&b).into_owned());
-                    match body {
-                        Some(body) => {
-                            let entry = CacheEntry { body, status, headers, time: fresh.platform.now_ms() };
-                            // Invalidated while it rendered: its visitors asked before the change and get
-                            // this copy, the cache does not.
-                            if this.renders_still(&k, id) {
-                                this.write(&k, id, entry.clone()).await;
-                            }
-                            Some(entry)
-                        }
-                        None => None,
-                    }
-                }
-                _ => None,
-            };
-            // Not the render a later request started for the same page after an invalidation.
-            if let Ok(mut m) = this.regenerating.lock()
-                && m.get(&k).is_some_and(|(n, _)| *n == id)
-            {
-                m.remove(&k);
-            }
-            out
-        });
-        let shared = fut.shared();
-        map.insert(key, (id, shared.clone()));
-        shared
     }
 
     /// Stores render `id`'s copy of `key`, after the write of an earlier render of it that is still on its way.

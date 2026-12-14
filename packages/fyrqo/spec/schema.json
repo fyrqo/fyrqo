@@ -70,9 +70,13 @@
           "default": [],
           "description": "Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403."
         },
-        "isr": {
-          "$ref": "#/$defs/IsrOptions",
-          "description": "Incremental static regeneration settings."
+        "revalidate": {
+          "$ref": "#/$defs/RevalidateDefaults",
+          "description": "Defaults for the routes' `export const revalidate`."
+        },
+        "cache": {
+          "$ref": "#/$defs/CacheOptions",
+          "description": "The response cache of routes with `revalidate`."
         },
         "islands": {
           "$ref": "#/$defs/IslandOptions",
@@ -173,6 +177,48 @@
       },
       "required": ["path", "type", "body"],
       "description": "A fixed document served at a path (the OpenAPI document, the API reference page)."
+    },
+    "CacheOptions": {
+      "type": "object",
+      "properties": {
+        "store": {
+          "$ref": "#/$defs/CacheStoreOptions",
+          "description": "Where cached responses live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers)."
+        },
+        "maxEntries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Responses kept by the default in-memory cache. Default 500."
+        },
+        "maxHosts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256."
+        }
+      },
+      "additionalProperties": false,
+      "description": "The response cache of routes with `revalidate`."
+    },
+    "CacheStoreOptions": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/Driver",
+          "description": "`memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only)."
+        },
+        "binding": {
+          "type": "string",
+          "description": "Workers KV binding name (`cloudflare-kv`)."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Key prefix of the cached responses in a shared store (`cloudflare-kv`). Default `cache:`. Two apps that share one namespace need a prefix each."
+        }
+      },
+      "required": ["driver"],
+      "description": "Where the responses of routes with `revalidate` are cached."
     },
     "ClientFrame": {
       "anyOf": [
@@ -475,7 +521,7 @@
     "Driver": {
       "type": "string",
       "enum": ["memory", "sqlite", "cloudflare-kv", "d1", "r2", "fs"],
-      "description": "`memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the ISR cache) / `d1` (database only) / `r2` (files only)."
+      "description": "`memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only)."
     },
     "DriverOptions": {
       "type": "object",
@@ -835,56 +881,6 @@
       },
       "description": "Islands: the size of props that gets a warning in dev."
     },
-    "IsrOptions": {
-      "type": "object",
-      "properties": {
-        "maxEntries": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991,
-          "description": "Pages kept by the default in-memory cache. Default 500."
-        },
-        "serveStale": {
-          "type": "boolean",
-          "description": "Past `revalidate`, serve the cached page at once and render a fresh one for the next request (`true`), or make the request wait for a fresh render (`false`). Default true."
-        },
-        "staleWhileRevalidate": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991,
-          "description": "Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400."
-        },
-        "store": {
-          "$ref": "#/$defs/IsrStore",
-          "description": "Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers)."
-        },
-        "maxHosts": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991,
-          "description": "Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256."
-        }
-      },
-      "description": "Incremental static regeneration settings."
-    },
-    "IsrStore": {
-      "type": "object",
-      "properties": {
-        "driver": {
-          "$ref": "#/$defs/Driver"
-        },
-        "binding": {
-          "type": "string",
-          "description": "Workers KV binding name (`cloudflare-kv`)."
-        },
-        "prefix": {
-          "type": "string",
-          "description": "Key prefix of the cached pages in a shared store (`cloudflare-kv`). Default `isr:`. Two apps that share one namespace need a prefix each."
-        }
-      },
-      "required": ["driver"],
-      "description": "Where ISR pages are cached."
-    },
     "Issue": {
       "type": "object",
       "properties": {
@@ -1128,6 +1124,26 @@
       },
       "description": "Realtime channels: heartbeat, message size limit, transports."
     },
+    "RevalidateDefaults": {
+      "type": "object",
+      "properties": {
+        "stale": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Seconds past `after` a stale copy may still be served while a fresh one renders, for routes that don't set `stale`; `false`: never serve a stale copy. Default 86 400."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Defaults for the routes' `export const revalidate`."
+    },
     "RouteLists": {
       "type": "object",
       "properties": {
@@ -1191,7 +1207,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Written by the build: what the app keeps in one process's memory (`isr`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker."
+          "description": "Written by the build: what the app keeps in one process's memory (`cache`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker."
         },
         "static": {
           "$ref": "#/$defs/StaticOptions",

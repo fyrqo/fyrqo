@@ -74,9 +74,12 @@ pub struct AppOptions {
     /// Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403.
     #[serde(rename = "trustedOrigins", default)]
     pub trusted_origins: Vec<String>,
-    /// Incremental static regeneration settings.
+    /// Defaults for the routes' `export const revalidate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub isr: Option<IsrOptions>,
+    pub revalidate: Option<RevalidateDefaults>,
+    /// The response cache of routes with `revalidate`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<CacheOptions>,
     /// Islands: the size of props that gets a warning in dev.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub islands: Option<IslandOptions>,
@@ -151,6 +154,34 @@ pub struct Builtin {
     pub r#type: String,
     #[serde(default)]
     pub body: String,
+}
+
+/// The response cache of routes with `revalidate`.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheOptions {
+    /// Where cached responses live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<CacheStoreOptions>,
+    /// Responses kept by the default in-memory cache. Default 500.
+    #[serde(rename = "maxEntries", default, skip_serializing_if = "Option::is_none")]
+    pub max_entries: Option<u64>,
+    /// Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256.
+    #[serde(rename = "maxHosts", default, skip_serializing_if = "Option::is_none")]
+    pub max_hosts: Option<u64>,
+}
+
+/// Where the responses of routes with `revalidate` are cached.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct CacheStoreOptions {
+    /// `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only).
+    pub driver: Driver,
+    /// Workers KV binding name (`cloudflare-kv`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+    /// Key prefix of the cached responses in a shared store (`cloudflare-kv`). Default `cache:`. Two apps that share one namespace need a prefix each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
 }
 
 /// `manifest.json`: what the client build produced.
@@ -248,7 +279,7 @@ pub struct DataOptions {
     pub files: Option<DriverOptions>,
 }
 
-/// `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the ISR cache) / `d1` (database only) / `r2` (files only).
+/// `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 pub enum Driver {
     #[serde(rename = "memory")]
@@ -547,38 +578,6 @@ pub struct IslandOptions {
     pub preload: Option<bool>,
 }
 
-/// Incremental static regeneration settings.
-#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
-pub struct IsrOptions {
-    /// Pages kept by the default in-memory cache. Default 500.
-    #[serde(rename = "maxEntries", default, skip_serializing_if = "Option::is_none")]
-    pub max_entries: Option<u64>,
-    /// Past `revalidate`, serve the cached page at once and render a fresh one for the next request (`true`), or make the request wait for a fresh render (`false`). Default true.
-    #[serde(rename = "serveStale", default, skip_serializing_if = "Option::is_none")]
-    pub serve_stale: Option<bool>,
-    /// Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400.
-    #[serde(rename = "staleWhileRevalidate", default, skip_serializing_if = "Option::is_none")]
-    pub stale_while_revalidate: Option<u64>,
-    /// Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub store: Option<IsrStore>,
-    /// Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256.
-    #[serde(rename = "maxHosts", default, skip_serializing_if = "Option::is_none")]
-    pub max_hosts: Option<u64>,
-}
-
-/// Where ISR pages are cached.
-#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct IsrStore {
-    pub driver: Driver,
-    /// Workers KV binding name (`cloudflare-kv`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binding: Option<String>,
-    /// Key prefix of the cached pages in a shared store (`cloudflare-kv`). Default `isr:`. Two apps that share one namespace need a prefix each.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefix: Option<String>,
-}
-
 /// The input schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct Operation {
@@ -705,6 +704,15 @@ pub struct RealtimeOptions {
     /// Transports offered: `websocket`, `sse`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transports: Option<Vec<Transport>>,
+}
+
+/// Defaults for the routes' `export const revalidate`.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevalidateDefaults {
+    /// Seconds past `after` a stale copy may still be served while a fresh one renders, for routes that don't set `stale`; `false`: never serve a stale copy. Default 86 400.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale: Option<Toggle<u64>>,
 }
 
 /// Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time.

@@ -56,7 +56,7 @@ const Driver = s
   .enum(['memory', 'sqlite', 'cloudflare-kv', 'd1', 'r2', 'fs'])
   .named('Driver')
   .describe(
-    '`memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the ISR cache) / `d1` (database only) / `r2` (files only).',
+    '`memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only).',
   )
 
 const DriverOptions = s
@@ -173,7 +173,7 @@ const IslandOptions = s
   .named('IslandOptions')
   .describe('Islands: the size of props that gets a warning in dev.')
 
-const IsrStore = s
+const CacheStoreOptions = s
   .object({
     driver: Driver,
     binding: s.string().optional().describe('Workers KV binding name (`cloudflare-kv`).'),
@@ -181,39 +181,42 @@ const IsrStore = s
       .string()
       .optional()
       .describe(
-        'Key prefix of the cached pages in a shared store (`cloudflare-kv`). Default `isr:`. Two apps that share one namespace need a prefix each.',
+        'Key prefix of the cached responses in a shared store (`cloudflare-kv`). Default `cache:`. Two apps that share one namespace need a prefix each.',
       ),
   })
-  .named('IsrStore')
-  .describe('Where ISR pages are cached.')
+  .named('CacheStoreOptions')
+  .describe('Where the responses of routes with `revalidate` are cached.')
 
-const IsrOptions = s
+const CacheOptions = s
   .object({
+    store: CacheStoreOptions.optional().describe(
+      'Where cached responses live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers).',
+    ),
     maxEntries: u64()
       .optional()
-      .describe('Pages kept by the default in-memory cache. Default 500.'),
-    serveStale: s
-      .boolean()
-      .optional()
-      .describe(
-        'Past `revalidate`, serve the cached page at once and render a fresh one for the next request (`true`), or make the request wait for a fresh render (`false`). Default true.',
-      ),
-    staleWhileRevalidate: u64()
-      .optional()
-      .describe(
-        'Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400.',
-      ),
-    store: IsrStore.optional().describe(
-      'Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers).',
-    ),
+      .describe('Responses kept by the default in-memory cache. Default 500.'),
     maxHosts: u64()
       .optional()
       .describe(
         'Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256.',
       ),
   })
-  .named('IsrOptions')
-  .describe('Incremental static regeneration settings.')
+  .strict()
+  .named('CacheOptions')
+  .describe('The response cache of routes with `revalidate`.')
+
+const RevalidateDefaults = s
+  .object({
+    stale: s
+      .union([u64(), s.literal(false)])
+      .optional()
+      .describe(
+        "Seconds past `after` a stale copy may still be served while a fresh one renders, for routes that don't set `stale`; `false`: never serve a stale copy. Default 86 400.",
+      ),
+  })
+  .strict()
+  .named('RevalidateDefaults')
+  .describe("Defaults for the routes' `export const revalidate`.")
 
 const Builtin = s
   .object({
@@ -517,7 +520,8 @@ const AppOptions = s
       .describe(
         "Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403.",
       ),
-    isr: IsrOptions.optional(),
+    revalidate: RevalidateDefaults.optional(),
+    cache: CacheOptions.optional(),
     islands: IslandOptions.optional(),
     routes: RouteLists.optional(),
     cors: s
@@ -801,7 +805,7 @@ const ServeOptions = s
       .array(s.string())
       .optional()
       .describe(
-        "Written by the build: what the app keeps in one process's memory (`isr`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker.",
+        "Written by the build: what the app keeps in one process's memory (`cache`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker.",
       ),
     static: StaticOptions.optional().describe('Static files, served before the app.'),
     compression: s
@@ -991,6 +995,9 @@ export const NAMED = [
   ClientManifest,
   ClientNavigation,
   CompressionOptions,
+  CacheOptions,
+  CacheStoreOptions,
+  RevalidateDefaults,
   ContractSchemas,
   CorsOptions,
   Css,
@@ -1012,8 +1019,6 @@ export const NAMED = [
   SessionOptions,
   RateLimitRule,
   RateLimitKey,
-  IsrOptions,
-  IsrStore,
   JsonSchema,
   Levels,
   LimitOptions,

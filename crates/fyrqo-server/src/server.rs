@@ -93,6 +93,14 @@ impl Platform for ServerPlatform {
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
         Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))
     }
+    fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
+        // Detached, not in `tasks`: a shutdown doesn't wait for the next refresh, it ends with the runtime.
+        let handle = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            task.await;
+        });
+        Some(Box::new(move || handle.abort()))
+    }
     fn client_address(&self) -> Option<String> {
         self.client.clone()
     }

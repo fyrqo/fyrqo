@@ -199,6 +199,19 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       `${v}.rate_limit = Some(fyrqo::spec::RateLimitRule { limit: ${Math.floor(r.limit)}, window: ${Math.floor(r.window)}, key: ${key} });`,
     ]
   }
+  /** `revalidate` and `cache` of a page (`p`) or an endpoint (`e`). */
+  const renderOptionLines = (m: ModuleScan, v: string): string[] => {
+    const out: string[] = []
+    const r = m.options.revalidate
+    const num = (n: number | undefined): string => (n === undefined ? 'None' : `Some(${n}f64)`)
+    if (r)
+      out.push(
+        `${v}.revalidate = Some(fyrqo::Revalidate { after: ${num(r.after)}, every: ${num(r.every)}, stale: ${num(r.stale === false ? 0 : r.stale)}, tags: vec![${(r.tags ?? []).map((t) => `${rustStr(t)}.to_string()`).join(', ')}] });`,
+      )
+    if (m.options.cache !== undefined)
+      out.push(`${v}.cache = Some(${rustStr(m.options.cache)}.to_string());`)
+    return out
+  }
   const page = (file: string): string => {
     const m = mod(file)
     const lines = [
@@ -214,10 +227,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     )
     if (m.options.prerender) lines.push('p.prerender = true;')
     if (m.options.search) lines.push('p.search = true;')
-    if (m.options.revalidate !== undefined)
-      lines.push(`p.revalidate = Some(${m.options.revalidate}f64);`)
-    if (m.options.cache !== undefined)
-      lines.push(`p.cache = Some(${rustStr(m.options.cache)}.to_string());`)
+    lines.push(...renderOptionLines(m, 'p'))
     if (m.clientOnly) {
       const name = m.exports.get('default') ?? 'default'
       lines.push(
@@ -240,6 +250,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       `e.guard = ${loadOf(m, 'guard')};`,
       ...hookLines(m, 'e'),
       ...rateLimitOf(m, 'e'),
+      ...renderOptionLines(m, 'e'),
     ]
     for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
       const f = exportFn(m, method)
@@ -277,7 +288,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     if (m.exports.has('action'))
       skipped.push(`${r.pattern} has an \`action\` (form posts need the server)`)
     else if (m.options.revalidate !== undefined)
-      skipped.push(`${r.pattern} has \`revalidate\` (regenerated at runtime)`)
+      skipped.push(`${r.pattern} has \`revalidate\` (its built copy starts the cache)`)
     // A dynamic page's `entries()` run at build time: `fyrqo build` renders them with the binary.
     else if (!r.pattern.includes('[')) prerender.push(r.pattern)
   }

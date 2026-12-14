@@ -1,7 +1,7 @@
 export type { After, Before, BeforeResult } from '#router'
 export { background, sequence } from '#router'
 export type { CacheEntry, CacheStore } from './cache.ts'
-export { memoryCache, revalidatePath } from './cache.ts'
+export { memoryCache, revalidatePath, revalidateTag } from './cache.ts'
 export type { CorsOptions } from './cors.ts'
 export type {
   App,

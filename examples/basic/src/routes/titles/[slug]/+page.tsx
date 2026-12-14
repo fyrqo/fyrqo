@@ -1,11 +1,7 @@
 import type { PageProps, RequestContext } from 'fyrqo'
 
-/** A dynamic page prerendered once per `entries()` item; other slugs render on demand. */
-export const prerender = true
-
-export function entries() {
-  return [{ slug: 'a' }, { slug: 'b' }]
-}
+/** A dynamic page prerendered once per `entries` item; other slugs render on demand. */
+export const prerender = { entries: () => [{ slug: 'a' }, { slug: 'b' }] }
 
 export function loader(ctx: RequestContext<'/titles/[slug]'>) {
   return { title: `Title ${ctx.params.slug.toUpperCase()}` }

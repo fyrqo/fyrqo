@@ -116,7 +116,6 @@ export const appSpec: Spec = {
       of: { type: 'string' },
       doc: 'Other origins allowed to submit forms here.',
     },
-    cache: { type: 'any', doc: 'Where ISR pages are cached (`CacheStore`). Default: in memory.' },
     islands: {
       type: 'object',
       doc: 'Islands.',
@@ -188,39 +187,61 @@ export const appSpec: Spec = {
       },
       doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes.",
     },
-    isr: {
+    revalidate: {
       type: 'object',
-      doc: 'Incremental static regeneration.',
+      doc: "Defaults for the routes' `export const revalidate`.",
       keys: {
-        maxEntries: num('Pages kept by the default in-memory cache.', d.ISR_MAX_ENTRIES),
-        serveStale: bool(
-          'Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render.',
-          d.ISR_SERVE_STALE,
-        ),
-        staleWhileRevalidate: num(
-          'Seconds a stale page may be served while it regenerates (with `serveStale`). Older pages render fresh.',
-          d.ISR_STALE_WHILE_REVALIDATE,
-        ),
-        store: {
-          type: 'object',
-          doc: 'Where cached pages live. Default: in memory, per instance.',
-          keys: {
-            driver: {
-              type: 'enum',
-              values: ['memory', 'cloudflare-kv'],
-              doc: '`cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent).',
-              default: d.ISR_STORE_DRIVER,
-            },
-            binding: str('Workers KV binding name (`cloudflare-kv`).'),
-            prefix: str(
-              'Key prefix of the cached pages in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each.',
-              d.ISR_KV_PREFIX,
-            ),
-          },
+        stale: {
+          type: 'union',
+          of: [{ type: 'number' }, { type: 'boolean' }],
+          doc: "Seconds past `after` a stale copy may be served while a fresh one renders, for routes that don't set `stale`. `false`: never serve a stale copy; the request waits for the fresh one.",
+          default: d.REVALIDATE_STALE,
         },
+      },
+    },
+    cache: {
+      type: 'object',
+      doc: 'The response cache of routes with `revalidate`.',
+      keys: {
+        store: {
+          type: 'union',
+          doc: 'Where cached responses live. Default: in memory, per instance.',
+          of: [
+            {
+              type: 'object',
+              keys: {
+                driver: {
+                  type: 'enum',
+                  values: ['memory', 'cloudflare-kv'],
+                  doc: '`cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent).',
+                  default: d.CACHE_STORE_DRIVER,
+                },
+                binding: str('Workers KV binding name (`cloudflare-kv`).'),
+                prefix: str(
+                  'Key prefix of the cached responses in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each.',
+                  d.CACHE_KV_PREFIX,
+                ),
+              },
+            },
+            {
+              type: 'object',
+              open: true,
+              doc: 'A `CacheStore` of your own (`get`, `set`, `delete`, `keys`), for a handler made in code. TS runtime.',
+              keys: {
+                get: { type: 'function' },
+                set: { type: 'function' },
+                delete: { type: 'function' },
+              },
+            },
+          ],
+        },
+        maxEntries: num(
+          'Responses kept by the default in-memory cache; also bounds the tags and `every` timers kept.',
+          d.CACHE_MAX_ENTRIES,
+        ),
         maxHosts: num(
-          'Hosts `revalidatePath` remembers for a custom `cache` store that has no `keys()`; the oldest is forgotten first, and its pages wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime.',
-          d.ISR_MAX_HOSTS,
+          'Hosts `revalidatePath` remembers for a custom store that has no `keys()`; the oldest is forgotten first, and its copies wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime.',
+          d.CACHE_MAX_HOSTS,
         ),
       },
     },

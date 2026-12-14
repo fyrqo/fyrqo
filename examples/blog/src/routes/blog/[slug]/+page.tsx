@@ -5,7 +5,7 @@ import { Image } from 'fyrqo/image'
 import { error } from 'fyrqo/server'
 import { findPost, type Post, posts } from '../../../lib/posts.ts'
 
-export const entries = () => posts.map((p) => ({ slug: p.slug }))
+export const prerender = { entries: () => posts.map((p) => ({ slug: p.slug })) }
 
 export const loader = ({ params }: RequestContext) => {
   const post = findPost(params.slug ?? '')

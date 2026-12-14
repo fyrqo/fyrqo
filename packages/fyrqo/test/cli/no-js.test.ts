@@ -48,7 +48,7 @@ function scripts(html: string): string[] {
 }
 
 const CONFIG = `export default {
-  app: { isr: { serveStale: true } },
+  app: { revalidate: { stale: 60 } },
   i18n: { source: 'en', locales: ['en', 'es'], site: 'https://acme.test' },
   security: { csp: true },
   og: true,

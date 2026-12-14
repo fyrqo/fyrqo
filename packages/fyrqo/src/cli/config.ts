@@ -5,6 +5,7 @@ import type { ApiDocsOptions } from '#api-docs'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
 import * as d from '#config/defaults'
 import { SQLITE_PATH } from '#config/defaults'
+import { hasMethods } from '#config/guards'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions } from '#data'
@@ -794,6 +795,23 @@ async function packageName(root: string): Promise<{ name?: string }> {
   return typeof pkg.name === 'string' ? { name: pkg.name } : {}
 }
 
+/**
+ * `app.isr` is gone: its keys moved to `app.revalidate` and `app.cache`. And `app.cache` is the options object now,
+ * so a `CacheStore` given as `app.cache` itself is refused with where it goes. No alias: one way to write each.
+ */
+function movedCacheOptions(app: unknown, file: string): void {
+  if (typeof app !== 'object' || app === null) return
+  if ('isr' in app)
+    throw new Error(
+      `[fyrqo] ${file}: \`app.isr\` is gone. \`isr.staleWhileRevalidate\` is \`app.revalidate: { stale }\` (\`isr.serveStale: false\` is \`stale: false\`); \`isr.store\`, \`isr.maxEntries\` and \`isr.maxHosts\` are \`app.cache: { store, maxEntries, maxHosts }\`.`,
+    )
+  const cache: unknown = 'cache' in app ? app.cache : undefined
+  if (hasMethods(cache, 'get', 'set', 'delete'))
+    throw new Error(
+      `[fyrqo] ${file}: \`app.cache\` is \`{ store, maxEntries, maxHosts }\` now: pass your CacheStore as \`app.cache.store\`.`,
+    )
+}
+
 /** Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. */
 export async function loadConfig(
   root: string,
@@ -810,6 +828,7 @@ export async function loadConfig(
         throw new Error(
           `[fyrqo] ${name}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
         )
+      movedCacheOptions(config.app, name)
       assertValid(config, configSpec, name)
       break
     }

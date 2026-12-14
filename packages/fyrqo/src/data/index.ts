@@ -3,7 +3,7 @@
  * behaviour on the TS and Rust runtimes. Drivers: `memory` (KV), `sqlite` (KV and database) and
  * `fs` (files) on Bun, Node (22.5+) and Deno (2.2+), via `bun:sqlite` or `node:sqlite`; on
  * Cloudflare Workers, `cloudflare-kv` (Workers KV), `d1` (D1) and `r2` (R2), through a binding.
- * `kvCache` keeps ISR pages in Workers KV.
+ * `kvCache` keeps the response cache in Workers KV.
  */
 
 import { DATA_FILES_DIR, KV_DRIVER, SQLITE_PATH } from '#config/defaults'
@@ -294,14 +294,14 @@ export function fsFiles(dir: string = DATA_FILES_DIR): FileStore {
   }
 }
 
-/** A cached ISR page, as the server stores it (opaque here). */
+/** A cached response, as the server stores it (opaque here). */
 export interface CachedPage {
   time: number
   [key: string]: unknown
 }
 
 /**
- * ISR pages in Workers KV, shared by every isolate and location (eventually consistent: a page
+ * Cached responses in Workers KV, shared by every isolate and location (eventually consistent: a copy
  * may stay stale elsewhere for up to a minute). Implements the server's `CacheStore`.
  */
 export function kvCache(
@@ -314,7 +314,7 @@ export function kvCache(
   delete(key: string): Promise<void>
   keys(): Promise<string[]>
 } {
-  const kv = (): WorkersKvBinding => binding(bindings, name, 'isr.store')
+  const kv = (): WorkersKvBinding => binding(bindings, name, 'cache.store')
   const { prefix } = options
   return {
     async get(key) {

@@ -1,7 +1,7 @@
 //! Serves a [Fyrqo](https://www.fyrqo.com) app inside a Tauri 2 app, in-process and offline:
 //!
 //! - [`Handler`]: answers a custom URI scheme (`fyrqo://localhost/...`) with the same stack as
-//!   `fyrqo-server`: static files from the bundled `client/` dir, pages, API routes, ISR.
+//!   `fyrqo-server`: static files from the bundled `client/` dir, pages, API routes, the response cache.
 //! - [`Bridge`]: realtime channels over Tauri IPC (commands in, a Tauri `Channel` out), since a
 //!   custom protocol cannot stream.
 //!

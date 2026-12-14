@@ -53,8 +53,10 @@ for (const job of JSON.parse(await Bun.stdin.text())) {
 
 const routes = `[
   { id: '/', pattern: '/', layouts: [], page: { prerender: true } },
-  { id: '/titles/[slug]', pattern: '/titles/[slug]', layouts: [], page: { prerender: true, entries: () => [{ slug: 'a' }, { slug: 'b' }] } },
+  { id: '/titles/[slug]', pattern: '/titles/[slug]', layouts: [], page: { prerender: { entries: () => [{ slug: 'a' }, { slug: 'b' }] } } },
   { id: '/live', pattern: '/live', layouts: [], page: {} },
+  { id: '/news', pattern: '/news', layouts: [], page: { prerender: true, revalidate: 60 } },
+  { id: '/feed.json', pattern: '/feed.json', layouts: [], endpoint: { GET: () => {}, prerender: true } },
 ]`
 
 test('the Rust build prerenders the same pages, dynamic entries included', async () => {
@@ -65,6 +67,13 @@ test('the Rust build prerenders the same pages, dynamic entries included', async
     const native = runtime === 'rust' ? { binary: fakeBinary(dir), outDir: dir } : undefined
     const written = await prerenderPages(entry(dir, routes), client, () => {}, native)
     expect(written).toEqual(['/', '/titles/a', '/titles/b'])
+    // A GET endpoint is written as it is; a page with `revalidate` is not a file: its copy starts the cache.
+    expect(existsSync(join(client, 'feed.json'))).toBe(true)
+    expect(existsSync(join(client, 'news.html'))).toBe(false)
+    const seed = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'))
+    expect(Object.keys(seed)).toEqual(['/news'])
+    expect(seed['/news'].body).toBe(runtime === 'rust' ? 'rust:/news' : 'ts:localhost/news')
+    expect(readFileSync(join(dir, 'seed.js'), 'utf8')).toStartWith('export const seed = {')
     for (const [path, file] of [
       ['/', 'index.html'],
       ['/titles/a', 'titles/a.html'],

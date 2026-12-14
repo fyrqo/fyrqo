@@ -1,11 +1,12 @@
-//! Incremental regeneration (ISR), like `@fyrqo/server` `cache.ts`.
+//! The response cache of pages and GET endpoints with `revalidate`, like `@fyrqo/server` `cache.ts`.
 
 use crate::BoxFuture;
 use indexmap::IndexMap;
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-/// A cached page.
-#[derive(Clone, Debug, PartialEq)]
+/// A cached response.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct CacheEntry {
     pub body: String,
     pub status: u16,
@@ -14,7 +15,80 @@ pub struct CacheEntry {
     pub time: f64,
 }
 
-/// Where cached pages live: in memory by default; implement it over Redis, KV, a database...
+/// `export const revalidate` of a page or GET endpoint: `60` is `Revalidate::after(60.0)`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Revalidate {
+    /// Seconds a copy is fresh; the first request after it refreshes it.
+    pub after: Option<f64>,
+    /// Seconds between refreshes on a timer, on hosts that keep time (`Platform::timer`).
+    pub every: Option<f64>,
+    /// Seconds past `after` a stale copy may be served while a fresh one renders; `Some(0.0)` is `stale: false`.
+    /// `None`: the app's `revalidate.stale`.
+    pub stale: Option<f64>,
+    /// Names `revalidateTag()` drops this route's copies by.
+    pub tags: Vec<String>,
+}
+
+impl Revalidate {
+    /// `revalidate = seconds`.
+    pub fn after(seconds: f64) -> Revalidate {
+        Revalidate { after: Some(seconds), ..Revalidate::default() }
+    }
+    /// Resolved with the app's default `stale` (seconds, 0 for `false`).
+    pub fn rule(&self, default_stale: f64) -> Rule {
+        Rule {
+            fresh: self.after.or(self.every).unwrap_or(f64::INFINITY),
+            stale: self.stale.unwrap_or(default_stale),
+            every: self.every,
+            tags: self.tags.clone(),
+        }
+    }
+}
+
+/// A route's `revalidate`, resolved: how long a copy is fresh, how long stale, its timer and its tags.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rule {
+    /// Seconds a copy is fresh (`after`, else `every`); infinite when neither is set (until invalidated).
+    pub fresh: f64,
+    pub stale: f64,
+    pub every: Option<f64>,
+    pub tags: Vec<String>,
+}
+
+impl Rule {
+    /// The `Cache-Control` a cached route sends when it sets no `cache`, so CDNs keep it by the same rules.
+    pub fn cache_control(&self) -> String {
+        if self.fresh.is_infinite() {
+            return "public, max-age=0".to_string();
+        }
+        let base = format!("public, max-age=0, s-maxage={}", crate::js::number_to_string(self.fresh));
+        if self.stale > 0.0 {
+            format!("{base}, stale-while-revalidate={}", crate::js::number_to_string(self.stale))
+        } else {
+            base
+        }
+    }
+}
+
+/// Textual bodies only: a copy is kept as text, which would garble an image or a download.
+pub fn textual(content_type: Option<&str>) -> bool {
+    let Some(t) = content_type.map(str::to_ascii_lowercase) else { return true };
+    t.starts_with("text/") || ["json", "xml", "javascript", "ecmascript"].iter().any(|k| t.contains(k))
+}
+
+/// What `revalidate_path` and `revalidate_tag` reach of an app's cache besides its store.
+#[derive(Default)]
+pub struct Indexes {
+    /// The tags of each cached key (`revalidate.tags`), this instance's; bounded like the store.
+    pub tagged: IndexMap<String, Vec<String>>,
+    /// Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated.
+    pub seed: HashMap<String, CacheEntry>,
+}
+
+/// An app's [`Indexes`], shared with its requests.
+pub type Index = Arc<Mutex<Indexes>>;
+
+/// Where cached responses live: in memory by default; implement it over Redis, KV, a database...
 pub trait CacheStore: crate::MaybeSend + crate::MaybeSync {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Option<CacheEntry>>;
     fn set<'a>(&'a self, key: &'a str, entry: CacheEntry) -> BoxFuture<'a, ()>;
@@ -78,7 +152,8 @@ pub fn not_shared(cache_control: Option<&str>) -> bool {
     })
 }
 
-/// The cache key of a URL: host, path and query, so one host can't poison another's pages.
+/// The cache key of a URL: host, path and query, so one host can't poison another's pages. An endpoint's answer
+/// is keyed `GET <key>`, apart from a page at the same URL.
 pub fn cache_key(url: &crate::Url) -> String {
     format!("{}{}{}", url.host, url.pathname, url.search)
 }

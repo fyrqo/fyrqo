@@ -373,6 +373,15 @@ export const POST = route({ body: Order, rules: { rateLimit: { limit: 10, window
   - **Tags:** `tags` label cached responses. `invalidateTag('blog')` clears them in the server cache, and in the
     CDN through the host's purge API where there is one (Cloudflare cache tags, Vercel, Netlify, Fastly
     surrogate keys).
+- **Built so far (the render options):** a page or `GET` endpoint takes three exports, each a plain value or an
+  object. `prerender` is `true` or `{ entries }`. `revalidate` is seconds or `{ after, every, stale, tags }`: the
+  server response cache, for pages and endpoints, with `every` on a timer where the host keeps one (`fyrqo/serve`,
+  `fyrqo-server`; a build warning elsewhere), tags and `revalidateTag()` (this RFC's `invalidateTag`), and the
+  build's copy of a `prerender` + `revalidate` route as the cache's first entry. `cache` is a string, `false` or the
+  typed directives above (without `staleIfError`, `vary` and `cdn` yet), and wins over the header `revalidate`
+  derives. `app.revalidate.stale` is the default `stale`; `app.cache: { store, maxEntries, maxHosts }` replaces
+  `app.isr`. Both runtimes. The `rules` model, precedence across levels, CDN purges by tag and `fyrqo routes` are
+  still to come.
 - **Rate limits:** the RFC 0018 design, under this model.
   - `key`: `'ip'`, `'user'`, `'session'`, a header, or a function.
   - `store`: memory, `ctx.kv`, Durable Objects, Cloudflare's rate-limiting binding, Redis/Valkey, or the app's
@@ -418,7 +427,8 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
    `implement` and `api.call`.
 3. Before and after hooks (global, layout, route, method), typed `locals`, `background` and `ctx.defer`.
 4. Route rules: the model and precedence, typed `cache`, the server response cache with stores, tags and
-   `invalidateTag`, rate limits, `fyrqo routes`.
+   `invalidateTag`, rate limits, `fyrqo routes`. Done: typed `cache`, the response cache for pages and endpoints
+   with stores, tags and `revalidateTag` (the render options in §7), and rate limits (RFC 0018).
 5. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
 6. `clients` from OpenAPI documents, and `fyrqo api diff`.
 7. `services`: config, build, dev, the isolation check and generated service types.

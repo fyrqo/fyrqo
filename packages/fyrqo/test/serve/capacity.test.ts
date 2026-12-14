@@ -122,9 +122,9 @@ describe('workers', () => {
   test('state kept per process is said once, with how to share it', () => {
     expect(perProcessWarning(1, ['kv'])).toBeUndefined()
     expect(perProcessWarning(4, [])).toBeUndefined()
-    const w = perProcessWarning(4, ['isr', 'kv', 'rateLimit', 'channels'])
+    const w = perProcessWarning(4, ['cache', 'kv', 'rateLimit', 'channels'])
     expect(w).toContain('4 workers')
-    expect(w).toContain('ISR page cache')
+    expect(w).toContain('the response cache')
     expect(w).toContain("driver: 'sqlite'")
     expect(w).toContain('server.workers: 1')
   })

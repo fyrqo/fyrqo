@@ -1,6 +1,8 @@
 /** Shapes of route modules under `src/routes`. */
+
 import type { JSX } from '#core'
 import type { Database, FileStore, KvStore } from '#data'
+import type { CacheHeader, Prerender, Revalidate } from './render-options.ts'
 
 export type Params = Record<string, string>
 
@@ -400,25 +402,23 @@ export interface PageModule {
   after?: readonly After[]
   head?: HeadData | ((ctx: RequestContext & { data: unknown }) => HeadData)
   /**
-   * Render this page once, at build time, and serve the file (adapter-static prerenders every
-   * page). Use for pages that are the same for everyone until the next deploy.
+   * Render this page once, at build time, and serve the file (adapter-static prerenders every page): `true`, or
+   * `{ entries }` with a dynamic route's params. With `revalidate`, the built copy is then refreshed on its schedule.
    */
-  prerender?: boolean
-  /** Params to prerender for a dynamic route. */
-  entries?: () => Params[] | Promise<Params[]>
+  prerender?: Prerender
   /**
-   * Incremental regeneration: serve a cached copy, and render a fresh one in the background
-   * once it's older than this many seconds. `revalidatePath()` refreshes it on demand.
+   * Keep a rendered copy and refresh it: seconds (`{ after }`), or `{ after, every, stale, tags }`.
+   * `revalidatePath()` and `revalidateTag()` refresh it on demand.
    */
-  revalidate?: number
+  revalidate?: Revalidate
   /**
    * `false`: render this page in the browser only (for code that needs `window`, canvas, maps,
    * browser-only libraries). The server still runs loaders and layouts, and sends `+loading`
    * (if any) in the page's place.
    */
   ssr?: boolean
-  /** `Cache-Control` for the HTML response. */
-  cache?: string
+  /** `Cache-Control` for the HTML response: a string, the directives as an object, or `false` (`no-store`). */
+  cache?: CacheHeader
   /** The query string's schema (`s.object({…})`): parsed into `ctx.search` and `props.search`. */
   search?: unknown
 }
@@ -493,6 +493,12 @@ export interface EndpointModule {
   idempotent?: Idempotent
   /** The query string's schema, parsed into `ctx.search`. */
   search?: unknown
+  /** Write the `GET` answer to a file at build: `true`, or `{ entries }` with a dynamic route's params. */
+  prerender?: Prerender
+  /** Keep the `GET` answer and refresh it: seconds (`{ after }`), or `{ after, every, stale, tags }`. */
+  revalidate?: Revalidate
+  /** `Cache-Control` of the `GET` answer when its handler sets none: a string, an object, or `false`. */
+  cache?: CacheHeader
 }
 
 /** A route as compiled into the server bundle. */

@@ -38,11 +38,13 @@ import { staticAdapter } from 'fyrqo/adapters/static'
 export default defineConfig({ adapter: staticAdapter() })
 ```
 
-Every page and static `GET` endpoint is prerendered. Dynamic routes need `entries()`:
+Every page and static `GET` endpoint is prerendered. Dynamic routes name their params:
 
 ```ts title="src/routes/blog/[slug]/+page.tsx"
-export const entries = () => posts.map((p) => ({ slug: p.slug }))
+export const prerender = { entries: () => posts.map((p) => ({ slug: p.slug })) }
 ```
+
+A static host has no server, so `revalidate` can't refresh anything there: the build warns, naming the route, and the file stays as built until the next build.
 
 `/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
@@ -62,7 +64,7 @@ fyrqo add cloudflare            # the same install, plus a wrangler.jsonc and th
 fyrqo build && wrangler deploy
 ```
 
-Workers with static assets is the default target, on either runtime. You keep your own `wrangler.jsonc` with your bindings; Fyrqo writes the deploy config from it, types `ctx.platform.env`, runs the bindings locally in `fyrqo dev`, and puts channels on Durable Objects, `ctx.files` on R2 and the ISR cache in KV. Queues, crons and Durable Objects go in `src/worker.ts` (or the Rust crate). Everything is on [Cloudflare](/docs/cloudflare), including Pages and migrating from older builds.
+Workers with static assets is the default target, on either runtime. You keep your own `wrangler.jsonc` with your bindings; Fyrqo writes the deploy config from it, types `ctx.platform.env`, runs the bindings locally in `fyrqo dev`, and puts channels on Durable Objects, `ctx.files` on R2 and the response cache in KV. Queues, crons and Durable Objects go in `src/worker.ts` (or the Rust crate). Everything is on [Cloudflare](/docs/cloudflare), including Pages and migrating from older builds.
 
 ## Vercel
 
@@ -109,9 +111,9 @@ waits: the check is one comparison.
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
 something else: the app's `init` failed.
 
-**What each TypeScript worker keeps alone.** The in-memory ISR cache, `ctx.kv`'s memory driver, rate limit counts
+**What each TypeScript worker keeps alone.** The in-memory response cache (`revalidate`), `ctx.kv`'s memory driver, rate limit counts
 and realtime channels live in one process each. With more than one worker the server says which of them the app uses
-when it starts, and starts: share them with a shared driver (`data.kv: { driver: 'sqlite' }`, a `cache` store), or
+when it starts, and starts: share them with a shared driver (`data.kv: { driver: 'sqlite' }`, an `app.cache.store`), or
 set `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 

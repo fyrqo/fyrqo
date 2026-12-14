@@ -80,7 +80,6 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
 | `app.trustedOrigins` | `string[]` | — | Other origins allowed to submit forms here. |
-| `app.cache` | `any` | — | Where ISR pages are cached (`CacheStore`). Default: in memory. |
 | `app.islands` | `object` | — | Islands. |
 | `app.islands.propsWarn` | `number` | `16384` | Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never. |
 | `app.islands.visibleMargin` | `string` | `"200px"` | How far outside the viewport a `client:visible` island starts loading: an IntersectionObserver `rootMargin` (`200px`, `50%`, `0px` for only once it shows). |
@@ -94,15 +93,15 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.session.secretEnv` | `string` | `"SESSION_SECRET"` | The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate without signing anyone out. 32+ characters each. |
 | `app.session.store` | `"cookie" \| "kv"` | `"cookie"` | Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can. |
 | `app.rateLimit` | `object of object` | — | Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. |
-| `app.isr` | `object` | — | Incremental static regeneration. |
-| `app.isr.maxEntries` | `number` | `500` | Pages kept by the default in-memory cache. |
-| `app.isr.serveStale` | `boolean` | `true` | Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render. |
-| `app.isr.staleWhileRevalidate` | `number` | `86400` | Seconds a stale page may be served while it regenerates (with `serveStale`). Older pages render fresh. |
-| `app.isr.store` | `object` | — | Where cached pages live. Default: in memory, per instance. |
-| `app.isr.store.driver` | `"memory" \| "cloudflare-kv"` | `"memory"` | `cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent). |
-| `app.isr.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
-| `app.isr.store.prefix` | `string` | `"isr:"` | Key prefix of the cached pages in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each. |
-| `app.isr.maxHosts` | `number` | `256` | Hosts `revalidatePath` remembers for a custom `cache` store that has no `keys()`; the oldest is forgotten first, and its pages wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime. |
+| `app.revalidate` | `object` | — | Defaults for the routes' `export const revalidate`. |
+| `app.revalidate.stale` | `number \| boolean` | `86400` | Seconds past `after` a stale copy may be served while a fresh one renders, for routes that don't set `stale`. `false`: never serve a stale copy; the request waits for the fresh one. |
+| `app.cache` | `object` | — | The response cache of routes with `revalidate`. |
+| `app.cache.store` | `object \| object` | — | Where cached responses live. Default: in memory, per instance. |
+| `app.cache.store.driver` | `"memory" \| "cloudflare-kv"` | `"memory"` | `cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent). |
+| `app.cache.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
+| `app.cache.store.prefix` | `string` | `"cache:"` | Key prefix of the cached responses in a shared store (`cloudflare-kv`). Two apps that share one KV namespace need a prefix each. |
+| `app.cache.maxEntries` | `number` | `500` | Responses kept by the default in-memory cache; also bounds the tags and `every` timers kept. |
+| `app.cache.maxHosts` | `number` | `256` | Hosts `revalidatePath` remembers for a custom store that has no `keys()`; the oldest is forgotten first, and its copies wait for `revalidate`. Raise it when one server answers for more hosts. TS runtime. |
 | `server` | `object` | — | The production server. Flags (`--port`, `--host`, `--mode`, `--workers`) and `PORT` / `HOST` / `FYRQO_WORKERS` override it. |
 | `server.port` | `number` | `3000` | Port. |
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |

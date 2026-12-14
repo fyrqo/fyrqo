@@ -20,8 +20,10 @@ export interface AppOptions {
   renderTimeout?: number
   /** Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403. */
   trustedOrigins?: string[]
-  /** Incremental static regeneration settings. */
-  isr?: IsrOptions
+  /** Defaults for the routes' `export const revalidate`. */
+  revalidate?: RevalidateDefaults
+  /** The response cache of routes with `revalidate`. */
+  cache?: CacheOptions
   /** Islands: the size of props that gets a warning in dev. */
   islands?: IslandOptions
   /** Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time. */
@@ -59,6 +61,26 @@ export interface Builtin {
   /** `content-type`. */
   type: string
   body: string
+}
+
+/** The response cache of routes with `revalidate`. */
+export interface CacheOptions {
+  /** Where cached responses live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers). */
+  store?: CacheStoreOptions
+  /** Responses kept by the default in-memory cache. Default 500. */
+  maxEntries?: number
+  /** Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256. */
+  maxHosts?: number
+}
+
+/** Where the responses of routes with `revalidate` are cached. */
+export interface CacheStoreOptions {
+  /** `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only). */
+  driver: Driver
+  /** Workers KV binding name (`cloudflare-kv`). */
+  binding?: string
+  /** Key prefix of the cached responses in a shared store (`cloudflare-kv`). Default `cache:`. Two apps that share one namespace need a prefix each. */
+  prefix?: string
 }
 
 /** Client → server realtime frame (JSON, the same over every transport). */
@@ -174,7 +196,7 @@ export interface DataOptions {
   files?: DriverOptions
 }
 
-/** `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the ISR cache) / `d1` (database only) / `r2` (files only). */
+/** `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only). */
 export type Driver = 'memory' | 'sqlite' | 'cloudflare-kv' | 'd1' | 'r2' | 'fs'
 
 export interface DriverOptions {
@@ -307,29 +329,6 @@ export interface IslandOptions {
   preload?: boolean
 }
 
-/** Incremental static regeneration settings. */
-export interface IsrOptions {
-  /** Pages kept by the default in-memory cache. Default 500. */
-  maxEntries?: number
-  /** Past `revalidate`, serve the cached page at once and render a fresh one for the next request (`true`), or make the request wait for a fresh render (`false`). Default true. */
-  serveStale?: boolean
-  /** Seconds a stale page may be served while it regenerates (`stale-while-revalidate`). Default 86 400. */
-  staleWhileRevalidate?: number
-  /** Where cached pages live: `memory` (default, per instance) or `cloudflare-kv` (shared, on Workers). */
-  store?: IsrStore
-  /** Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime); the oldest is forgotten first. Default 256. */
-  maxHosts?: number
-}
-
-/** Where ISR pages are cached. */
-export interface IsrStore {
-  driver: Driver
-  /** Workers KV binding name (`cloudflare-kv`). */
-  binding?: string
-  /** Key prefix of the cached pages in a shared store (`cloudflare-kv`). Default `isr:`. Two apps that share one namespace need a prefix each. */
-  prefix?: string
-}
-
 export interface Issue {
   /** JSON Pointer to the value, e.g. `/body/tags/0`. */
   path: string
@@ -432,6 +431,12 @@ export interface RealtimeOptions {
   transports?: Transport[]
 }
 
+/** Defaults for the routes' `export const revalidate`. */
+export interface RevalidateDefaults {
+  /** Seconds past `after` a stale copy may still be served while a fresh one renders, for routes that don't set `stale`; `false`: never serve a stale copy. Default 86 400. */
+  stale?: number | false
+}
+
 /** Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time. */
 export interface RouteLists {
   /** Only the routes under these paths are served. None: every route. */
@@ -452,7 +457,7 @@ export interface ServeOptions {
   reserve?: number
   /** Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024. */
   queue?: number
-  /** Written by the build: what the app keeps in one process's memory (`isr`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker. */
+  /** Written by the build: what the app keeps in one process's memory (`cache`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker. */
   perProcess?: string[]
   /** Static files, served before the app. */
   static?: StaticOptions

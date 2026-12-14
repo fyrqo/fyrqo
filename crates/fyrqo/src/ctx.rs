@@ -26,6 +26,8 @@ pub struct Ctx {
     pub store: Option<Arc<dyn crate::cache::CacheStore>>,
     /// The app's renders on their way into `store`: `revalidate_path` takes the page's out.
     pub(crate) regenerating: Option<crate::app::Regenerating>,
+    /// The app's tags of cached keys and its build's copies: what `revalidate_path` and `revalidate_tag` drop.
+    pub(crate) cache_index: Option<crate::cache::Index>,
     /// `ctx.kv`.
     pub kv: Option<Arc<dyn crate::data::KvStore>>,
     /// `ctx.db`.
@@ -71,6 +73,7 @@ impl Ctx {
             out_headers: Mutex::new(HeaderMap::new()),
             store: None,
             regenerating: None,
+            cache_index: None,
             kv: None,
             db: None,
             files: None,
@@ -102,6 +105,7 @@ impl Ctx {
             out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
             store: self.store.clone(),
             regenerating: self.regenerating.clone(),
+            cache_index: self.cache_index.clone(),
             kv: self.kv.clone(),
             db: self.db.clone(),
             files: self.files.clone(),
@@ -340,8 +344,46 @@ impl Ctx {
         {
             renders.retain(|key, _| !crate::cache::cached_path(key, path));
         }
+        if let Some(index) = &self.cache_index
+            && let Ok(mut index) = index.lock()
+        {
+            index.seed.clear();
+            index.tagged.retain(|key, _| !crate::cache::cached_path(key, path));
+        }
         if let Some(store) = &self.store {
             crate::cache::revalidate_path(store.as_ref(), path).await;
+        }
+    }
+    /// Drops every cached copy whose route lists `tag` in `revalidate.tags`: `revalidateTag('news')`. A render of
+    /// such a copy on its way is not cached. The tags are this instance's.
+    pub async fn revalidate_tag(&self, tag: &str) {
+        let keys: Vec<String> = self
+            .cache_index
+            .as_ref()
+            .and_then(|i| i.lock().ok())
+            .map(|mut index| {
+                index.seed.clear();
+                let keys: Vec<String> = index
+                    .tagged
+                    .iter()
+                    .filter(|(_, tags)| tags.iter().any(|t| t == tag))
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for k in &keys {
+                    index.tagged.shift_remove(k);
+                }
+                keys
+            })
+            .unwrap_or_default();
+        if let Some(renders) = &self.regenerating
+            && let Ok(mut renders) = renders.lock()
+        {
+            renders.retain(|key, _| !keys.contains(key));
+        }
+        if let Some(store) = &self.store {
+            for key in &keys {
+                store.delete(key).await;
+            }
         }
     }
     fn kv_store(&self) -> Result<&Arc<dyn crate::data::KvStore>> {

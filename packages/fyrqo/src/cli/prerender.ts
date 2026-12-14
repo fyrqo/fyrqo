@@ -1,9 +1,11 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles, renderNative } from '#adapters/utils'
 import { PRERENDER_HEADER } from '#config/defaults'
 import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
-import { buildPath, fileFor, type RouteDef } from '#router'
+import { buildPath, fileFor, prerenderEntries, type RouteDef } from '#router'
+import type { CacheEntry } from '#server'
 import type { I18nOptions } from '#spec'
 
 interface ServerEntry {
@@ -17,16 +19,20 @@ export function pageFiles(i18n: I18nOptions | undefined, path: string): StaticPa
   return i18n ? staticPages(i18n, path) : [{ url: path, file: fileFor(path) }]
 }
 
-/** A page to prerender: its URL path, and the route it comes from. */
+/** A page or GET endpoint to prerender: its URL path, and the route it comes from. */
 export interface PrerenderPage {
   path: string
   route: string
+  /** A GET endpoint's answer, written as it is (no `.html`). */
+  endpoint?: boolean
+  /** It has `revalidate`: the build's copy starts the server's cache instead of being a file of its own. */
+  seed?: boolean
 }
 
 /**
- * The pages of the routes that `export const prerender = true`: a static pattern as it is, a
- * dynamic one once per `entries()` item. Both runtimes prerender this list. Pages with an
- * `action` or `revalidate` are left to the server.
+ * The pages and GET endpoints of the routes that `export const prerender = true` (or `{ entries }`): a static
+ * pattern as it is, a dynamic one once per `entries()` item. Both runtimes prerender this list. Pages with an
+ * `action` are left to the server; with `revalidate`, the copy built here is where the cache starts.
  */
 export async function prerenderList(
   routes: readonly RouteDef[],
@@ -34,23 +40,32 @@ export async function prerenderList(
 ): Promise<PrerenderPage[]> {
   const pages: PrerenderPage[] = []
   for (const route of routes) {
-    const page = route.page
-    if (!page?.prerender) continue
-    if (page.action) {
-      log(
-        `prerender: ${route.pattern} has an \`action\` (form posts need the server), so it isn't prerendered`,
-      )
-      continue
+    const leaves = [
+      { mod: route.page, endpoint: false },
+      { mod: route.endpoint?.GET ? route.endpoint : undefined, endpoint: true },
+    ]
+    for (const { mod, endpoint } of leaves) {
+      if (!mod?.prerender) continue
+      if (!endpoint && route.page?.action) {
+        log(
+          `prerender: ${route.pattern} has an \`action\` (form posts need the server), so it isn't prerendered`,
+        )
+        continue
+      }
+      const at = (path: string): PrerenderPage => ({
+        path,
+        route: route.pattern,
+        ...(endpoint ? { endpoint } : {}),
+        ...(mod.revalidate === undefined ? {} : { seed: true }),
+      })
+      const entries = prerenderEntries(mod.prerender)
+      if (!route.pattern.includes('[')) pages.push(at(route.pattern))
+      else if (entries) for (const p of await entries()) pages.push(at(buildPath(route.pattern, p)))
+      else
+        log(
+          `prerender: ${route.pattern} is dynamic and names no params (\`prerender = { entries }\`): it renders on its first request`,
+        )
     }
-    if (page.revalidate !== undefined) {
-      log(`prerender: ${route.pattern} has \`revalidate\`, so it's regenerated at runtime instead`)
-      continue
-    }
-    if (!route.pattern.includes('[')) pages.push({ path: route.pattern, route: route.pattern })
-    else if (page.entries)
-      for (const p of await page.entries())
-        pages.push({ path: buildPath(route.pattern, p), route: route.pattern })
-    else log(`prerender: skipped ${route.pattern}: a dynamic page needs \`entries()\``)
   }
   return pages
 }
@@ -62,11 +77,36 @@ export interface NativeRenderer {
   outDir: string
 }
 
+/** A file to prerender: its URL and file, what it comes from, and whether it seeds the cache. */
+type Job = StaticPage & { owner: string; page: boolean; seed: boolean }
+
+/** The jobs of the pages: once per locale for a translated page, an endpoint once. */
+function jobsOf(pages: readonly PrerenderPage[], i18n: I18nOptions | undefined): Job[] {
+  return pages.flatMap((p): Job[] =>
+    p.endpoint
+      ? [{ url: p.path, file: fileFor(p.path, false), owner: p.route, page: false, seed: !!p.seed }]
+      : pageFiles(i18n, p.path).map((f) => ({
+          ...f,
+          owner: f.url === p.route ? p.route : `${p.route} (${f.url})`,
+          page: true,
+          seed: !!p.seed,
+        })),
+  )
+}
+
 /**
- * Renders pages that `export const prerender = true` to HTML files in `clientDir`, next to the
- * other static files: `/about` → `about.html`. Hosts serve them without running the server;
- * the server still renders them if a host doesn't. Pages with `revalidate` are left to ISR.
- * `native`: the Rust build renders the same pages with its binary. Returns the URL paths written.
+ * Where a seeded copy is kept by path: `GET <path>` for an endpoint (as the server keys it), the path for a page.
+ * A page of a locale told apart by a header or a host is not seeded: its path alone doesn't name it.
+ */
+const seedKey = (job: Job): string | undefined =>
+  !job.url.startsWith('/') || job.headers ? undefined : job.page ? job.url : `GET ${job.url}`
+
+/**
+ * Renders pages and GET endpoints that `export const prerender` to files in `clientDir`, next to the other static
+ * files: `/about` → `about.html`. Hosts serve them without running the server; the server still renders them if a
+ * host doesn't. A route with `revalidate` is rendered too, into `seed.js` / `seed.json` next to the server entry:
+ * the server's cache starts with that copy and refreshes it on its schedule. `native`: the Rust build renders the
+ * same pages with its binary. Returns the URL paths of the pages written as files.
  */
 export async function prerenderPages(
   serverEntry: string,
@@ -79,51 +119,74 @@ export async function prerenderPages(
   )) as ServerEntry
   const i18n = options?.i18n
   const pages = await prerenderList(routes, log)
-  const paths = pages.map((p) => p.path)
-  // Translated: once per locale.
-  const files = pages.flatMap((p) =>
-    pageFiles(i18n, p.path).map((f) => ({
-      ...f,
-      owner: f.url === p.route ? p.route : `${p.route} (${f.url})`,
-    })),
-  )
+  const all = jobsOf(pages, i18n)
+  const files = all.filter((j) => !j.seed)
+  const seeds = all.filter((j) => j.seed && seedKey(j) !== undefined)
+  const paths = pages.filter((p) => !p.seed && !p.endpoint).map((p) => p.path)
   const written = files
-    .filter((p) => p.url.startsWith('/') && p.file === fileFor(p.url.split('?')[0] as string))
+    .filter(
+      (p) => p.page && p.url.startsWith('/') && p.file === fileFor(p.url.split('?')[0] as string),
+    )
     .map((p) => p.url)
   // A file of the build's own, planned with the pages: nothing of the app's is replaced by it unseen.
   const root = i18n && prefixRoot(i18n, written)
   // Before writing anything: a file two routes (or a route and `public/`) would both write.
   checkOutputFiles(root ? [...files, root] : files, clientDir)
-  if (native)
-    await renderNative(
-      native.binary,
-      native.outDir,
-      clientDir,
-      files.map((f) => ({
+  const seed: Record<string, CacheEntry> = {}
+  if (native) {
+    const jobs = (list: Job[]) =>
+      list.map((f) => ({
         path: f.url,
         file: f.file,
-        page: true,
+        page: f.page,
         ...(f.headers ? { headers: f.headers } : {}),
-      })),
-    )
-  else
-    for (const page of files) {
-      const url = page.url.startsWith('http') ? page.url : `http://localhost${page.url}`
+      }))
+    await renderNative(native.binary, native.outDir, clientDir, jobs(files))
+    // Pages only: the binary writes a body, and an endpoint's type is its own to say.
+    const pageSeeds = seeds.filter((j) => j.page)
+    if (pageSeeds.length > 0) {
+      const dir = mkdtempSync(join(tmpdir(), 'fyrqo-seed-'))
+      try {
+        await renderNative(native.binary, native.outDir, dir, jobs(pageSeeds))
+        for (const job of pageSeeds)
+          seed[seedKey(job) ?? ''] = seedEntry(
+            'text/html; charset=utf-8',
+            readFileSync(join(dir, job.file), 'utf8'),
+          )
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+  } else
+    for (const job of [...files, ...seeds]) {
+      const url = job.url.startsWith('http') ? job.url : `http://localhost${job.url}`
       const res = await handler(
         new Request(url, {
-          headers: { accept: 'text/html', [PRERENDER_HEADER]: '1', ...page.headers },
+          headers: {
+            accept: job.page ? 'text/html' : '*/*',
+            [PRERENDER_HEADER]: '1',
+            ...job.headers,
+          },
         }),
       )
-      if (res.status !== 200) throw new Error(`Prerendering ${page.url} returned ${res.status}`)
-      const file = join(clientDir, page.file)
+      if (res.status !== 200) throw new Error(`Prerendering ${job.url} returned ${res.status}`)
+      if (job.seed) {
+        seed[seedKey(job) ?? ''] = seedEntry(res.headers.get('content-type'), await res.text())
+        continue
+      }
+      const file = join(clientDir, job.file)
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, await res.text())
+      writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
     }
+  writeSeed(dirname(serverEntry), seed)
   const n = paths.length
   if (n > 0)
     log(
       `prerendered ${n} page${n === 1 ? '' : 's'}${i18n ? ` in ${i18n.locales.length} locales` : ''}${native ? ' (Rust)' : ''}`,
     )
+  const s = Object.keys(seed).length
+  if (s > 0)
+    log(`prerendered ${s} cached cop${s === 1 ? 'y' : 'ies'} (\`revalidate\` refreshes them)`)
   if (i18n) {
     // The sitemap lists route paths: domain pages have absolute URLs and host folders instead.
     if (writeLocaleFiles(clientDir, i18n, root, paths).sitemap)
@@ -132,6 +195,24 @@ export async function prerenderPages(
       log('i18n: no `site`, so prerendered pages have root-relative alternate links and no sitemap')
   }
   return written
+}
+
+/**
+ * A copy the build rendered, as the cache keeps it: its body and type. What else the server adds to an answer
+ * (security headers, `ETag`) it adds to this one when it serves it.
+ */
+function seedEntry(type: string | null, body: string): CacheEntry {
+  return { body, status: 200, headers: type ? [['content-type', type]] : [], time: Date.now() }
+}
+
+/**
+ * The copies the server's cache starts with: `seed.js` for the TS server entry (which imports it, so a bundler
+ * takes it along) and `seed.json` for the Rust server. Always written, empty when there are none.
+ */
+export function writeSeed(serverDir: string, seed: Record<string, CacheEntry>): void {
+  const json = JSON.stringify(seed)
+  writeFileSync(join(serverDir, 'seed.js'), `export const seed = ${json}\n`)
+  writeFileSync(join(serverDir, 'seed.json'), json)
 }
 
 /**

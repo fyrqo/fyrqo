@@ -76,10 +76,9 @@ A page module can export:
 | `loader` | Loads data on the server; runs in parallel with layout loaders |
 | `action` | Handles form `POST`s ([Loaders & actions](/docs/data-loading)) |
 | `head` | `{ title, description, meta, links }` or a function of `{ data, params, url }` |
-| `cache` | `Cache-Control` for the HTML (default `no-cache`) |
-| `prerender` | `true`: render once at build time and serve the file ([Rendering modes](/docs/rendering)) |
-| `revalidate` | Seconds: cache the page and refresh it in the background ([ISR](/docs/rendering#isr-incremental-regeneration)) |
-| `entries` | Params to prerender for a dynamic route |
+| `cache` | `Cache-Control` for the HTML: a string, `{ public, maxAge, … }` or `false` (default `no-cache`; [The header](/docs/rendering#the-header-cache)) |
+| `prerender` | `true`, or `{ entries }` with a dynamic route's params: render once at build time ([Rendering modes](/docs/rendering#prerender)) |
+| `revalidate` | Seconds, or `{ after, every, stale, tags }`: cache the page and refresh it ([Cached and refreshed](/docs/rendering#cached-and-refreshed-revalidate)) |
 | `ssr` | `false`: render the page in the browser only ([Client-only pages](/docs/rendering#client-only-pages)) |
 
 ## Layouts

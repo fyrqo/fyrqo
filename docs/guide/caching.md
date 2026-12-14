@@ -21,13 +21,15 @@ Deploys never invalidate unchanged files.
 
 ## HTML
 
-Pages default to `Cache-Control: no-cache` (always revalidated). Set it per page:
+Pages default to `Cache-Control: no-cache` (always revalidated). A page or `GET` endpoint sets its own with `export const cache`: a string, the directives as an object, or `false` for `no-store`:
 
 ```ts
 export const cache = 'public, max-age=0, s-maxage=300, stale-while-revalidate=86400'
+export const cache = { public: true, maxAge: 0, sMaxAge: 300, staleWhileRevalidate: 86_400 }
+export const cache = false // no-store
 ```
 
-or per request from a loader with `setHeader('cache-control', …)`.
+or per request from a loader with `setHeader('cache-control', …)`, which wins. See [The header](/docs/rendering#the-header-cache).
 
 ### ETag and 304
 
@@ -46,8 +48,8 @@ taken then), and `server.static.etag: false` with `server.static.lastModified: f
 
 The static adapter also writes a `_headers` file (Cloudflare Pages, Netlify) that marks `/_fyrqo/*` as immutable.
 
-## Cached pages (ISR)
+## Cached routes: `revalidate`
 
-`export const revalidate = 60` keeps a rendered copy on the server and refreshes it in the background, with an `x-fyrqo-cache: HIT | STALE | MISS` header. `isr.serveStale: false` renders a fresh copy for the request instead of serving the expired one. See [Rendering modes](/docs/rendering#isr-incremental-regeneration).
+`export const revalidate = 60` on a page or `GET` endpoint keeps a rendered copy on the server and refreshes it, with an `x-fyrqo-cache: HIT | STALE | MISS` header and a `Cache-Control` that tells CDNs the same rules (`cache` replaces it). `{ after, every, stale, tags }` says when it goes stale, refreshes it on a timer, how long a stale copy may still be served (`stale: false`: never), and the names `revalidateTag()` drops it by. With `prerender` too, the build renders the first copy. See [Cached and refreshed](/docs/rendering#cached-and-refreshed-revalidate).
 
-The copy is shared, so it is rendered without the visitor: the stored render sees the URL (host, path, query string), the route's params, the typed query and the locale, and neither cookies, other request headers nor the `ctx.locals` the hooks filled. A response that is not `200`, sets a cookie or is `private` or `no-store` is not stored. Hooks take a single request out of the cache by calling `ctx.setHeader('cache-control', 'private')` (or `no-store`), or by setting a cookie, before `resolve(ctx)`: the decision is made before the cache is read. See [what a cached page is made from](/docs/rendering#isr-incremental-regeneration).
+The copy is shared, so it is rendered without the visitor: the stored render sees the URL (host, path, query string), the route's params, the typed query and the locale, and neither cookies, other request headers nor the `ctx.locals` the hooks filled. A response that is not `200`, sets a cookie or is `private` or `no-store` is never stored. Hooks take a single request out of the cache by calling `ctx.setHeader('cache-control', 'private')` (or `no-store`), or by setting a cookie, before `resolve(ctx)`: the decision is made before the cache is read. See [what a cached copy is made from](/docs/rendering#what-a-cached-copy-is-made-from).

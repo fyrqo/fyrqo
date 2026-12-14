@@ -86,6 +86,16 @@ describe('loadConfig', () => {
       '`backend.mode` is gone. List what this build serves in `backend.routes`',
     )
   })
+  test('`app.isr` is gone, and `app.cache` is the options object: the errors name the new keys', async () => {
+    const isr = project(`export default { app: { isr: { serveStale: false } } }`)
+    await expect(loadConfig(isr)).rejects.toThrow('`isr.serveStale: false` is `stale: false`')
+    const store = project(`export default { app: { cache: { get() {}, set() {}, delete() {} } } }`)
+    await expect(loadConfig(store)).rejects.toThrow('pass your CacheStore as `app.cache.store`')
+    const ok = project(
+      `export default { app: { revalidate: { stale: false }, cache: { maxEntries: 9, store: { driver: 'memory' } } } }`,
+    )
+    expect((await loadConfig(ok)).app.cache?.maxEntries).toBe(9)
+  })
   test('an outDir the build would empty with the project in it is refused', async () => {
     for (const [outDir, why] of [
       ['.', 'is the project folder or contains it'],

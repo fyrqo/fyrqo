@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
 import { CACHE_IMMUTABLE, DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE } from '#config/defaults'
 import { FEATURE_PACKAGES } from '#config/packages'
+import type { RouteDef } from '#router'
 import { add } from './add.ts'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { build, channelFiles, checkBudgets } from './build.ts'
@@ -19,6 +20,7 @@ import { generatePreviews } from './og.ts'
 import { migrateOnePackage } from './one-package.ts'
 import { prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
+import { checkRenderOptions, storeObjectNote } from './render-options.ts'
 import { formatRouteReport, routeReport } from './routes.ts'
 import {
   buildRust,
@@ -30,6 +32,7 @@ import {
   type RustWorkerOptions,
   writeRustTypes,
 } from './rust.ts'
+import { serverlessHost } from './workers.ts'
 
 const PKG: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
 const VERSION: string = field(PKG, 'version') ?? '0.0.0'
@@ -249,11 +252,21 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       (rust
         ? (await import('#adapters/rust')).rustAdapter()
         : (await import('#adapters/bun')).bunAdapter())
+    const isStatic = adapter.name === 'fyrqo/adapters/static'
+    const { routes } = (await import(`${result.serverEntry}?check=${Date.now()}`)) as {
+      routes: RouteDef[]
+    }
+    const serverless = serverlessHost(config)
+    checkRenderOptions(routes, { ...(serverless ? { serverless } : {}), static: isStatic }, (m) =>
+      console.warn(`  ${m}`),
+    )
+    const storeNote = storeObjectNote(config.app.cache)
+    if (storeNote) console.warn(`  ${storeNote}`)
     // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
     const native = rust ? await buildRust(config, log) : undefined
     const prerendered = native
       ? native.prerendered
-      : adapter.name === 'fyrqo/adapters/static'
+      : isStatic
         ? []
         : await prerenderPages(result.serverEntry, result.clientDir, log)
     const og = config.og

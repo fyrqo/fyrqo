@@ -202,8 +202,12 @@ const basicCases: Case[] = [
   },
   { path: '/openapi.json' },
   { path: '/docs/api' },
-  // A dynamic prerendered page: a slug outside its `entries()` renders on demand.
+  // A dynamic prerendered page: a slug outside its `prerender = { entries }` renders on demand.
   { path: '/titles/c', headers: html },
+  // A GET endpoint with `revalidate`: the second request gets the first one's copy (`edition: 1` twice), with the
+  // derived Cache-Control.
+  { path: '/api/edition' },
+  { path: '/api/edition' },
 ]
 /** examples/i18n: every locale, the redirects and 404s of locale routing, preferences. */
 const translated = dir.endsWith(join('examples', 'i18n'))
@@ -473,7 +477,7 @@ async function basicOnly(): Promise<void> {
   )
   console.log(`${file === tsAbout ? '✓' : '✗'} prerendered about.html`)
   if (file !== tsAbout) failed++
-  // A dynamic page's `entries()`: the binary wrote one file per entry, as the TS build does.
+  // A dynamic page's `prerender = { entries }`: the binary wrote one file per entry, as the TS build does.
   for (const slug of ['a', 'b']) {
     const at = join(dist, 'client', 'titles', `${slug}.html`)
     const written = existsSync(at) ? normalize(readFileSync(at, 'utf8')) : '(missing)'
