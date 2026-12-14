@@ -52,7 +52,7 @@
     },
     "0028": {
       "title": "The API framework and its transports",
-      "adds": "Fyrqo's own API framework, inside the one fyrqo package, chosen as app or API only by `bun create fyrqo` and `fyrqo init`, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect"
+      "adds": "Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect"
     },
     "0029": {
       "title": "Profiling and maintainability",
@@ -64,7 +64,9 @@
       "rfc": "dev",
       "id": "dev-live",
       "feature": "fyrqo dev updates pages in place (morph), CSS-only swaps, watches every build input incl. linked packages",
-      "status": "todo"
+      "status": "done",
+      "commit": "6b24b1a",
+      "date": "2026-12-13"
     },
     {
       "rfc": "dev",
@@ -88,13 +90,17 @@
       "rfc": "0014",
       "id": "before-paint",
       "feature": "beforePaint() modules, build checks, both runtimes write the scripts, parity",
-      "status": "todo"
+      "status": "done",
+      "commit": "67b33c6",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0014",
       "id": "persist-reflect",
       "feature": "persist.reflect and bootValue in defineStore, e2e first-frame check",
-      "status": "todo"
+      "status": "done",
+      "commit": "67b33c6",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0015",
@@ -124,13 +130,17 @@
       "rfc": "0016",
       "id": "equals",
       "feature": "signal equals option",
-      "status": "todo"
+      "status": "done",
+      "commit": "4db1b4a",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0016",
       "id": "reconcile",
       "feature": "reconcile and its automatic use (server state, storage, cross-tab, resources)",
-      "status": "todo"
+      "status": "done",
+      "commit": "c92b27a",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0016",
@@ -144,37 +154,49 @@
       "rfc": "0016",
       "id": "resource-complete",
       "feature": "resource: source, abort, key cache, staleTime, keepPrevious, retry, refetchOn, invalidate, status; mutation",
-      "status": "todo"
+      "status": "done",
+      "commit": "e2d5110",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0016",
       "id": "reactive-drafts",
       "feature": "reactive, linked, signal.update drafts, setIn, merge, upsert, remove, move",
-      "status": "todo"
+      "status": "done",
+      "commit": "f6ad7ce",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0016",
       "id": "serializer",
       "feature": "typed serializer, TS and Rust, spec, parity",
-      "status": "todo"
+      "status": "done",
+      "commit": "0541676",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0016",
       "id": "store-lifecycle",
       "feature": "store $revert, $commit, $dirty, $changes, guard, history, $subscribe, select, keyed instances, $dispose, schema, maxAge",
-      "status": "todo"
+      "status": "done",
+      "commit": "91f3743",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0016",
       "id": "store-access",
       "feature": "readonly, writable: false, routes, provideStore",
-      "status": "todo"
+      "status": "done",
+      "commit": "8d86702",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0016",
       "id": "server-scopes",
       "feature": "store scopes request, session, app and browser, handoff, $queue, server persist",
-      "status": "todo"
+      "status": "done",
+      "commit": "01ec6cf",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0016",
@@ -192,121 +214,167 @@
       "rfc": "0017",
       "id": "bounds",
       "feature": "bounds audit of every growable structure, with a test",
-      "status": "todo"
+      "status": "done",
+      "commit": "a20ed81",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0017",
       "id": "unused-costs-nothing",
       "feature": "size tests: unused features add no bytes",
-      "status": "todo"
+      "status": "done",
+      "commit": "a20ed81",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0017",
       "id": "leak-tests",
       "feature": "client and server leak/soak tests",
-      "status": "todo"
+      "status": "done",
+      "commit": "a20ed81",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0017",
       "id": "benchmarks",
-      "feature": "reactivity and interaction benchmarks vs main, bench.ts in CI, benchmarks/README.md by CI",
-      "status": "todo"
+      "feature": "reactivity and interaction benchmarks vs main, bench.ts in CI, benchmarks/README.md says what each measures (numbers stay in the CI jobs, as decided)",
+      "status": "done",
+      "commit": "b372e15",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0018",
       "id": "cookies",
       "feature": "ctx.cookies with secure defaults, both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "sessions",
       "feature": "ctx.session in an encrypted cookie: timeouts, key rotation, regenerate, destroy, authAge, both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
+    },
+    {
+      "rfc": "0018",
+      "id": "session-kv",
+      "feature": "sessions kept in ctx.kv (app.session.store: 'kv'): only the id in the cookie, ended on the server, both runtimes",
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "session-stores",
-      "feature": "session stores: ctx.kv and a custom SessionStore interface",
+      "feature": "a custom SessionStore interface for sessions, beyond ctx.kv",
       "status": "todo"
     },
     {
       "rfc": "0018",
       "id": "guards",
       "feature": "export const guard in pages, layouts and endpoints, typed ctx.locals.user, step-up",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "csp-nonce",
       "feature": "security.cspNonce: a nonce per request on Fyrqo scripts and ctx.nonce, both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "sri",
       "feature": "Subresource Integrity on build scripts and stylesheets, import map integrity for import()",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "trusted-types",
       "feature": "Trusted Types: Fyrqo's HTML sinks through a fyrqo policy",
-      "status": "todo"
+      "status": "done",
+      "commit": "28d5cbb",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "strict-preset",
       "feature": "strict security preset: everything on at once, the starter uses it",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "request-ids",
       "feature": "ctx.requestId, request id on error pages, handleError on every server path, both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "hidden-sourcemaps",
       "feature": "sourcemap: 'hidden', maps out of the served files",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "request-logs",
       "feature": "structured request logs with redaction on both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "rate-limits",
       "feature": "rate limits by path and per route, ctx.kv counts, 429 with IETF RateLimit fields, both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "idempotency",
       "feature": "idempotency keys for actions and endpoints",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "metrics-readiness",
       "feature": "Prometheus metrics (requests, durations, in flight, ISR), readiness check and the init hook, both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "0f26d38",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "otel",
       "feature": "OpenTelemetry: trace context (traceparent) in logs and audit events, OTLP export of spans and metrics",
-      "status": "todo"
+      "status": "done",
+      "commit": "5b47d3d",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
       "id": "audit-events",
       "feature": "audit events",
-      "status": "todo"
+      "status": "done",
+      "commit": "777a480",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0018",
@@ -348,24 +416,50 @@
       "rfc": "0019",
       "id": "api-base",
       "feature": "i18n unlocalized paths from the build, api.base",
-      "status": "todo"
+      "status": "done",
+      "commit": "6211123",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0019",
       "id": "type-helpers",
-      "feature": "Params, Query, Body, ResponseOf, ErrorOf, RequestOf, LoaderData, ActionData; contract, implement, api.call, typed forms",
+      "feature": "Params, Query, Body, ResponseOf, ErrorOf, RequestOf, LoaderData, ActionData by route id; contract, implement, api.call",
+      "status": "done",
+      "commit": "7f242f5",
+      "date": "2026-12-14"
+    },
+    {
+      "rfc": "0019",
+      "id": "typed-forms",
+      "feature": "typed forms: a page action that implements a contract, with typed values and field errors",
       "status": "todo"
     },
     {
       "rfc": "0019",
       "id": "hooks",
-      "feature": "before/after hooks (global, layout, route, method), typed locals, background, ctx.defer",
+      "feature": "before/after hooks (global, layout, route, method), background, ctx.defer, both runtimes",
+      "status": "done",
+      "commit": "fe5da81",
+      "date": "2026-12-14"
+    },
+    {
+      "rfc": "0019",
+      "id": "hooks-typed-locals",
+      "feature": "locals typed from what before hooks return, ctx.route.id, hooks on channel connections, #[fyrqo::before]/#[fyrqo::after] in Rust crates",
       "status": "todo"
     },
     {
       "rfc": "0019",
+      "id": "render-options",
+      "feature": "typed cache, the server response cache for pages and endpoints with stores and tags (prerender, revalidate, cache, revalidateTag), both runtimes; fyrqo routes lists what a build serves",
+      "status": "done",
+      "commit": "ee06bb7",
+      "date": "2026-12-14"
+    },
+    {
+      "rfc": "0019",
       "id": "route-rules",
-      "feature": "route rules, typed cache, server response cache with stores and tags, fyrqo routes",
+      "feature": "the route rules model (rules in config, layouts, routes and methods, with precedence), CDN purge by tag, fyrqo routes showing the effective rules of each route",
       "status": "todo"
     },
     {
@@ -449,7 +543,15 @@
     {
       "rfc": "0021",
       "id": "any-schema",
-      "feature": "s.* caches JSON Schema; any Standard Schema or JSON Schema in route(), search, actions",
+      "feature": "s.* caches JSON Schema; any Standard Schema or JSON Schema in route() and search",
+      "status": "done",
+      "commit": "93e5b9e",
+      "date": "2026-12-14"
+    },
+    {
+      "rfc": "0021",
+      "id": "action-schemas",
+      "feature": "any schema source in page actions and forms",
       "status": "todo"
     },
     {
@@ -466,8 +568,16 @@
     },
     {
       "rfc": "0022",
+      "id": "create-questions",
+      "feature": "bun create fyrqo asks in a terminal for what its flags leave out (name, runtime, host, which routes are served); --yes or no terminal takes the defaults",
+      "status": "done",
+      "commit": "eb39d1c",
+      "date": "2026-12-14"
+    },
+    {
+      "rfc": "0022",
       "id": "template-parts",
-      "feature": "template parts, questions and flags, kinds, layouts, schema choices",
+      "feature": "template parts composed by the answers; layouts (monorepo, services), types and schema-library choices, with their examples",
       "status": "todo"
     },
     {
@@ -480,7 +590,9 @@
       "rfc": "0022",
       "id": "doctor-info",
       "feature": "fyrqo doctor and fyrqo info",
-      "status": "todo"
+      "status": "done",
+      "commit": "0fbb159",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0022",
@@ -522,30 +634,46 @@
       "rfc": "0024",
       "id": "create-context",
       "feature": "fyrqo/test createContext",
-      "status": "todo"
+      "status": "done",
+      "commit": "a327112",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0024",
       "id": "test-client",
       "feature": "fyrqo/test testClient (in-process app)",
-      "status": "todo"
+      "status": "done",
+      "commit": "a327112",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0024",
       "id": "render",
       "feature": "fyrqo/test render, user, html, hydrate",
-      "status": "todo"
+      "status": "done",
+      "commit": "a327112",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0024",
       "id": "test-store",
       "feature": "fyrqo/test testStore",
-      "status": "todo"
+      "status": "done",
+      "commit": "a327112",
+      "date": "2026-12-13"
     },
     {
       "rfc": "0024",
       "id": "clock-mocks",
-      "feature": "fyrqo/test clock, job helpers, mockFetch",
+      "feature": "fyrqo/test clock and mockFetch",
+      "status": "done",
+      "commit": "a327112",
+      "date": "2026-12-13"
+    },
+    {
+      "rfc": "0024",
+      "id": "job-helpers",
+      "feature": "fyrqo/test job helpers (ctx.jobs.sent(), runJobs()), with RFC 0023 jobs",
       "status": "todo"
     },
     {
@@ -570,13 +698,17 @@
       "rfc": "0026",
       "id": "rust-workers",
       "feature": "Rust workers, CPU measurement, admission queue, 503 under overload",
-      "status": "todo"
+      "status": "done",
+      "commit": "565da7d",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0026",
       "id": "ts-workers",
       "feature": "TS supervisor and workers for Bun, Node, Deno",
-      "status": "todo"
+      "status": "done",
+      "commit": "565da7d",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0027",
@@ -587,19 +719,37 @@
     {
       "rfc": "0028",
       "id": "api-only",
-      "feature": "API-only builds without the page side (TS and Rust), the API area rules, and the app-or-API question in create and init",
+      "feature": "API-only builds and the app-or-API question: replaced by route lists (backend.routes include/exclude, --include/--exclude at deploy), which choose what a build serves on both runtimes; routes left out are neither bundled, compiled to Rust nor prerendered",
+      "status": "done",
+      "commit": "712760a",
+      "date": "2026-12-14"
+    },
+    {
+      "rfc": "0028",
+      "id": "api-only-lean",
+      "feature": "a build that serves no page carries none of the page side (no client runtime; the Rust server without the renderer, a cargo feature), with budgets; import rules keeping the API area off the page side",
       "status": "todo"
     },
     {
       "rfc": "0028",
       "id": "tls",
       "feature": "TLS on the Rust server (rustls, ALPN, certificate reload)",
-      "status": "todo"
+      "status": "done",
+      "commit": "e6bc209",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0028",
       "id": "http3",
-      "feature": "HTTP/3 over QUIC",
+      "feature": "HTTP/3 over QUIC on the Rust server (quinn, h3, Alt-Svc on the same port)",
+      "status": "done",
+      "commit": "e6bc209",
+      "date": "2026-12-14"
+    },
+    {
+      "rfc": "0028",
+      "id": "http3-ts",
+      "feature": "HTTP/3 on TypeScript hosts, where the host offers it",
       "status": "todo"
     },
     {
@@ -624,24 +774,38 @@
       "rfc": "0029",
       "id": "preflight-trends",
       "feature": "preflight history: per-unit time and peak memory, regressions and flaky tests reported; --bench",
-      "status": "todo"
+      "status": "done",
+      "commit": "a290c39",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0029",
       "id": "maintainability-ratchets",
       "feature": "ratchets on file length, function length and duplicated code (TS and Rust)",
-      "status": "todo"
+      "status": "done",
+      "commit": "a0af154",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0029",
       "id": "server-timing",
       "feature": "Server-Timing phases on both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "affdf29",
+      "date": "2026-12-14"
+    },
+    {
+      "rfc": "0029",
+      "id": "slow-requests",
+      "feature": "slow-request logs with their phases (server.profile.slow), both runtimes",
+      "status": "done",
+      "commit": "affdf29",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0029",
       "id": "cpu-profile",
-      "feature": "CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) and slow-request logs",
+      "feature": "CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile)",
       "status": "todo"
     },
     {
