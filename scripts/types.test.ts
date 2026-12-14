@@ -43,10 +43,10 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
   // dom 66, adapters 54, openapi 48, api-docs 44, server 40, realtime 36, serve 30, core 29, store 20.
   'packages/fyrqo/src': {
     any: 4,
-    'as unknown as': 35,
-    'as never': 13,
+    'as unknown as': 19,
+    'as never': 12,
     'as any': 0,
-    'cast to a named type': 744,
+    'cast to a named type': 740,
     'non-null assertion': 0,
     'suppressed error': 0,
     // Introduced 2026-12-14, replacing three always-true guards: reconcile's result, a shared resource entry,

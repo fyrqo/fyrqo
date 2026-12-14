@@ -12,7 +12,7 @@
  */
 import { parseSync } from 'oxc-parser'
 import { escapeMessage } from '#config/text'
-import { type AnyNode, isNode, jsxAttrName, jsxName } from './ast.ts'
+import { type AnyNode, asNodes, isNode, jsxAttrName, jsxName } from './ast.ts'
 import { cleanJsxText, decodeEntities } from './html.ts'
 
 type Node = AnyNode
@@ -213,14 +213,14 @@ class Localizer {
 
   constructor(
     readonly src: string,
-    program: Node,
+    body: Node[],
     readonly options: LocalizeOptions,
     comments: { value: string; start: number; end: number }[],
   ) {
     for (let i = 0; i < src.length; i++) if (src.charCodeAt(i) === 10) this.lines.push(i + 1)
     this.comments = comments
     this.attributes = new Set([...ATTRIBUTES, ...(options.attributes ?? [])])
-    for (const stmt of program.body as Node[]) {
+    for (const stmt of body) {
       if (stmt.type !== 'ImportDeclaration') continue
       const from = (stmt.source as Node).value
       if (from !== 'fyrqo/i18n' && from !== '@fyrqo/i18n') continue
@@ -981,12 +981,12 @@ export function localize(
   options: LocalizeOptions = {},
 ): LocalizeResult {
   const parsed = parseSync(filename, source, { lang: filename.endsWith('.jsx') ? 'jsx' : 'tsx' })
-  const program = parsed.program as unknown as Node
+  const body = asNodes(parsed.program.body)
   const comments = (parsed.comments ?? []) as { value: string; start: number; end: number }[]
   if (comments.some((c) => c.value.trim() === '@i18n-ignore-file'))
     return { code: source, messages: [] }
-  const l = new Localizer(source, program, options, comments)
-  for (const stmt of program.body as Node[]) {
+  const l = new Localizer(source, body, options, comments)
+  for (const stmt of body) {
     if (l.leading(stmt.start).ignore) continue
     if (headExport(stmt, l)) continue
     l.walk(stmt, false)

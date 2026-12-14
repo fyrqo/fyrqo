@@ -5,11 +5,10 @@ import type {
   JSXElement,
   JSXElementName,
   JSXFragment,
-  JSXSpreadAttribute,
   Program,
 } from 'oxc-parser'
 import { parseSync } from 'oxc-parser'
-import { type AnyNode, isNode, jsxAttrName, jsxName, unwrapTs } from './ast.ts'
+import { type AnyNode, isNode, jsxAttrName, jsxName, type Spanned, unwrapTs } from './ast.ts'
 import { SourceEdits } from './edits.ts'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import {
@@ -67,12 +66,12 @@ type JSXRoot = JSXElement | JSXFragment
 
 /** Visits child nodes of `node` (not `node` itself). Return `false` from `fn` to skip a subtree. */
 export function walk(
-  node: AnyNode,
-  fn: (child: AnyNode, parent: AnyNode) => boolean | undefined,
+  node: Spanned,
+  fn: (child: AnyNode, parent: Spanned) => boolean | undefined,
 ): void {
   for (const key in node) {
     if (key === 'parent') continue
-    const value = node[key]
+    const value: unknown = Reflect.get(node, key)
     if (Array.isArray(value)) {
       for (const item of value) if (isNode(item) && fn(item, node) !== false) walk(item, fn)
     } else if (isNode(value) && fn(value, node) !== false) {
@@ -81,10 +80,10 @@ export function walk(
   }
 }
 
-const isJsx = (n: AnyNode): boolean => n.type === 'JSXElement' || n.type === 'JSXFragment'
+const isJsx = (n: Spanned): n is JSXRoot => n.type === 'JSXElement' || n.type === 'JSXFragment'
 
 /** True if evaluating `expr` may read reactive state, so it must be wrapped in a function. */
-function isDynamic(node: AnyNode): boolean {
+function isDynamic(node: Spanned): boolean {
   const expr = unwrapTs(node)
   if (expr.type === 'ArrowFunctionExpression' || expr.type === 'FunctionExpression') return false
   if (
@@ -192,9 +191,9 @@ class Transformer {
   }
 
   /** Source text of `node` with any JSX inside it compiled. */
-  code(node: AnyNode): string {
-    if (isJsx(node)) return this.jsx(node as unknown as JSXRoot)
-    const inner: AnyNode[] = []
+  code(node: Spanned): string {
+    if (isJsx(node)) return this.jsx(node)
+    const inner: JSXRoot[] = []
     walk(node, (child) => {
       if (isJsx(child)) {
         inner.push(child)
@@ -206,7 +205,7 @@ class Transformer {
     let out = ''
     let pos = node.start
     for (const j of inner) {
-      out += this.src.slice(pos, j.start) + this.jsx(j as unknown as JSXRoot)
+      out += this.src.slice(pos, j.start) + this.jsx(j)
       pos = j.end
     }
     return out + this.src.slice(pos, node.end)
@@ -230,11 +229,11 @@ class Transformer {
   childValue(part: ChildPart): string {
     if (part.kind === 'text') return JSON.stringify(decodeEntities(part.text ?? ''))
     if (part.kind === 'expr' && part.node.type === 'JSXExpressionContainer') {
-      const expr = part.node.expression as unknown as AnyNode
+      const expr = part.node.expression
       const code = this.code(expr)
       return isDynamic(expr) && !isJsx(unwrapTs(expr)) ? thunk(code) : code
     }
-    return this.code(part.node as unknown as AnyNode)
+    return this.code(part.node)
   }
 
   component(node: JSXElement): string {
@@ -253,7 +252,7 @@ class Transformer {
     for (const attr of attributes) {
       if (attr.type === 'JSXSpreadAttribute') {
         flush()
-        groups.push(this.code(attr.argument as unknown as AnyNode))
+        groups.push(this.code(attr.argument))
         continue
       }
       const name = jsxAttrName(attr)
@@ -375,9 +374,7 @@ class Transformer {
 
   domAttr(attr: JSXAttributeItem, el: () => string, ops: string[]): string {
     if (attr.type === 'JSXSpreadAttribute') {
-      ops.push(
-        `${this.helper('spread')}(${el()}, ${this.code((attr as JSXSpreadAttribute).argument as unknown as AnyNode)})`,
-      )
+      ops.push(`${this.helper('spread')}(${el()}, ${this.code(attr.argument)})`)
       return ''
     }
     let name = jsxAttrName(attr)
@@ -439,7 +436,7 @@ class Transformer {
       let raw: string | undefined
       for (const attr of el.openingElement.attributes) {
         if (attr.type === 'JSXSpreadAttribute') {
-          value(`${this.helper('ssrSpread')}(${this.code(attr.argument as unknown as AnyNode)})`)
+          value(`${this.helper('ssrSpread')}(${this.code(attr.argument)})`)
           continue
         }
         let name = jsxAttrName(attr)
@@ -498,14 +495,14 @@ class Transformer {
 }
 
 /** Compiles the JSX in a TS/TSX module. Non-JSX code is left untouched (types included). */
-function parse(filename: string, source: string): Program & AnyNode {
+function parse(filename: string, source: string): Program {
   const parsed = parseSync(filename, source, { lang: filename.endsWith('.jsx') ? 'jsx' : 'tsx' })
   const fatal = parsed.errors.filter((e) => e.severity === 'Error')
   if (fatal.length > 0) {
     const first = fatal[0]
     throw new CompileError(`${filename}: ${first?.message ?? 'parse error'}`)
   }
-  return parsed.program as Program & AnyNode
+  return parsed.program
 }
 
 /** `+page.tsx`, `+layout.tsx`, `+error.tsx`...: route modules, which may hold server code. */
@@ -573,7 +570,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   const t = new Transformer(source, options.mode)
   const s = new SourceEdits(source)
 
-  const roots: AnyNode[] = []
+  const roots: JSXRoot[] = []
   walk(program, (child) => {
     if (isJsx(child)) {
       roots.push(child)
@@ -585,7 +582,7 @@ export function compile(input: string, filename: string, options: CompileOptions
   const islands = findIslands(program, source, page)
   if (roots.length === 0 && islands.length === 0) return { code: source, islands: [], ...extra }
 
-  for (const root of roots) s.overwrite(root.start, root.end, t.jsx(root as unknown as JSXRoot))
+  for (const root of roots) s.overwrite(root.start, root.end, t.jsx(root))
 
   if (islands.length > 0 && options.mode === 'ssr') {
     const id = JSON.stringify(options.id ?? filename)

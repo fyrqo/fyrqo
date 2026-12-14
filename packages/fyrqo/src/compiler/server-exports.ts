@@ -1,5 +1,5 @@
 import type { Program } from 'oxc-parser'
-import { type AnyNode, isNode } from './ast.ts'
+import { type AnyNode, asNodes, isNode } from './ast.ts'
 import { SourceEdits } from './edits.ts'
 
 type Node = AnyNode
@@ -55,7 +55,7 @@ function bound(decl: Node): string[] {
  * keep working, and no server code (or secret) reaches the browser bundle.
  */
 export function stripServerExports(source: string, program: Program): string {
-  const body = (program as unknown as { body: Node[] }).body
+  const body = asNodes(program.body)
   const s = new SourceEdits(source)
   let changed = false
   const remove = (n: Node): void => {
