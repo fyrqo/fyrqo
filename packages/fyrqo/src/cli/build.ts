@@ -29,7 +29,7 @@ import {
 import { patternsError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
-import { type BoundaryFile, importPath, scanRoutes } from '#router/scan'
+import { type BoundaryFile, endpointPrefixes, importPath, scanRoutes } from '#router/scan'
 import type { Builtin, ClientManifest } from '#server'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches } from './boundary.ts'
@@ -206,7 +206,7 @@ export function exportsSearch(file: string): boolean {
 async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise<string> {
   // Translated: locale resolution and links, which the handler is given (apps without `i18n` bundle none).
   const i18n = config.i18n ? "import * as i18n from '@fyrqo/i18n/resolve'" : ''
-  const scan = await scanRoutes(config.routesDir)
+  const scan = await scanRoutes(config.routesDir, { apiBase: config.api.base })
   const imports: string[] = []
   const names = new Map<string, string>()
   const name = (file: string): string => {
@@ -460,6 +460,7 @@ export async function build(
       config.routesDir,
       channelFiles(config.channelsDir),
       findCrates(config.root, config.backend.crate).length > 0,
+      config.api.base,
     )
   const dev = options.dev ?? false
   const outDir = options.outDir ?? config.outDir
@@ -482,6 +483,15 @@ export async function build(
   // Translation: every message from the code, the catalogs brought in step (the build extracts),
   // then compiled. Each message's id is its place in the extraction, the same in both bundles.
   const i18n = config.i18n
+  // Links never localize the app's API folders, wherever they are (`/api`, `/v1`): found here, not assumed.
+  const unlocalized = i18n
+    ? [
+        ...endpointPrefixes(
+          (await scanRoutes(config.routesDir, { apiBase: config.api.base })).routes,
+        ),
+        ...i18n.unlocalized,
+      ]
+    : []
   let extraction: Extraction | undefined
   let catalogs: Record<string, (Entry | null)[]> = {}
   if (i18n) {
@@ -504,7 +514,7 @@ export async function build(
     writeFileSync(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
-    ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n)) } : {}),
+    ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized)) } : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
     __FYRQO_PREFERENCES__: JSON.stringify([
       config.preferences.cookie,
@@ -874,6 +884,7 @@ export async function build(
             i18n.routing === 'query' || i18n.routing === 'none'
               ? staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
+            unlocalized,
           ),
         }
       : {}),

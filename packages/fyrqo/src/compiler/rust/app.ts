@@ -20,6 +20,8 @@ export interface RustAppOptions {
   hooksFile?: string
   /** The realtime channels' folder. Default: `channels` in `srcDir`. */
   channelsDir?: string
+  /** `api.base`: the prefix every endpoint is served under. */
+  apiBase?: string | undefined
   /** Crates with `#[fyrqo::export]` functions, for `rust:` imports. */
   crates?: { ident: string; exports: { name: string; wrapper: string }[] }[]
   /** Cloudflare bindings by name → kind (`.fyrqo/cloudflare/bindings.json`), for `platform.env.X`. */
@@ -54,7 +56,7 @@ function resolveFile(from: string, spec: string): string | undefined {
 
 export async function compileRustApp(options: RustAppOptions): Promise<RustApp> {
   const routesDir = options.routesDir ?? join(options.srcDir, ROUTES_DIR)
-  const scan = await scanRoutes(routesDir)
+  const scan = await scanRoutes(routesDir, { apiBase: options.apiBase })
   const modules = new Map<string, ModuleScan>()
   const id = (file: string): string => relative(options.root, file).split('\\').join('/')
   const load = (file: string): ModuleScan => {

@@ -929,6 +929,10 @@ export const configSpec: Spec = {
       type: 'object',
       doc: 'OpenAPI document and API reference page (both off unless enabled).',
       keys: {
+        base: {
+          type: 'string',
+          doc: 'Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them.',
+        },
         toJsonSchema: {
           type: 'any',
           doc: "A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own.",
@@ -1052,6 +1056,12 @@ export const configSpec: Spec = {
           doc: '`domain` routing: host → locale (`{ "acme.es": "es" }`).',
         },
         queryParam: str('`query` routing: the parameter naming the locale.', d.I18N_QUERY_PARAM),
+        unlocalized: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and `/_fyrqo`.',
+          default: [],
+        },
         detect: {
           type: 'array',
           of: { type: 'enum', values: ['url', 'cookie', 'header'] },

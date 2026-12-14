@@ -45,12 +45,12 @@ fn has_code(o: &I18nOptions, code: &str) -> bool {
     codes(o).any(|c| c == code)
 }
 
-/// Whether a path keeps its URL in every locale: API routes, build files and files.
-pub fn unlocalized(path: &str) -> bool {
-    for p in d::I18N_UNLOCALIZED {
-        if path == *p || path.strip_prefix(p).is_some_and(|rest| rest.starts_with('/')) {
-            return true;
-        }
+/// Whether a path keeps its URL in every locale: Fyrqo's own, the app's API folders (`prefixes`, found by the
+/// build) and files.
+pub fn unlocalized(path: &str, prefixes: &[String]) -> bool {
+    let under = |p: &str| path == p || path.strip_prefix(p).is_some_and(|rest| rest.starts_with('/'));
+    if d::I18N_UNLOCALIZED.iter().any(|p| under(p)) || prefixes.iter().any(|p| under(p)) {
+        return true;
     }
     path[path.rfind('/').unwrap_or(0)..].contains('.')
 }
@@ -107,7 +107,7 @@ pub fn localize_href(o: &I18nOptions, href: &str, target: &str, current: &str, p
     }
     let cut = href.find(['?', '#']);
     let (path, rest) = href.split_at(cut.unwrap_or(href.len()));
-    if unlocalized(path) {
+    if unlocalized(path, &o.unlocalized) {
         return href.to_string();
     }
     match o.routing {

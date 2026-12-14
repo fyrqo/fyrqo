@@ -375,6 +375,12 @@ const I18nOptions = s
     routing: I18nRouting,
     domains: s.record(s.string()).default({}).describe('`domain` routing: host → locale.'),
     queryParam: s.string().describe('`query` routing: the parameter naming the locale.'),
+    unlocalized: s
+      .array(s.string())
+      .default([])
+      .describe(
+        'Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`.',
+      ),
     detect: s
       .array(s.enum(['url', 'cookie', 'header']))
       .describe('How a request whose URL names no locale is matched, in order.'),

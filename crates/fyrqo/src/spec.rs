@@ -364,6 +364,9 @@ pub struct I18nOptions {
     /// `query` routing: the parameter naming the locale.
     #[serde(rename = "queryParam", default)]
     pub query_param: String,
+    /// Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`.
+    #[serde(default)]
+    pub unlocalized: Vec<String>,
     /// How a request whose URL names no locale is matched, in order.
     #[serde(default)]
     pub detect: Vec<I18nOptionsDetectItem>,

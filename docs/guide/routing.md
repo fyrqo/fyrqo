@@ -32,6 +32,17 @@ src/routes/
 
 When several routes match, static segments win over `[params]`, params over `[[optional]]` ones, and those over `[...rest]`. An optional or rest segment that matches nothing loses to the route without it: with both `catalog/+page.tsx` and `catalog/[...path]/+page.tsx`, `/catalog` is the index page and `/catalog/a/b` the catch-all. A missing optional segment is left out of `params` (`params.lang` is `undefined` at `/about`).
 
+Nothing assumes an API lives under `/api`: endpoints answer wherever their folders are (`/api`, `/v1`, a route
+group). To serve every endpoint under one prefix without moving files, set `api.base`:
+
+```ts
+// fyrqo.config.ts: src/routes/users/+server.ts answers /v1/users
+export default defineConfig({ api: { base: '/v1' } })
+```
+
+A page in the same folder as an endpoint stays at the folder's URL. The OpenAPI document, the typed client and
+both runtimes follow the base.
+
 To run code for every request (auth, headers, redirects), see [Middleware](/docs/middleware).
 
 ## Pages

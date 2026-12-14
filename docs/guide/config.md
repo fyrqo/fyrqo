@@ -258,6 +258,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `typescript.require` | `string[]` | `["strict","exactOptionalPropertyTypes"]` | Compiler options that must be true. |
 | `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
+| `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
 | `api.toJsonSchema` | `any` | — | A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own. |
 | `api.openapi` | `object` | — | The OpenAPI 3.2 document. |
 | `api.openapi.enabled` | `boolean (or per stage)` | `false` | Generate the document. |
@@ -290,6 +291,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.routing` | `"prefix" \| "prefix-except-source" \| "domain" \| "query" \| "none"` | `"prefix-except-source"` | Where the locale lives in the address: `/es/pricing`, `/pricing` for the source and `/es/pricing` for others, a domain per locale, `?lang=es`, or nowhere (cookie and `Accept-Language`). |
 | `i18n.domains` | `object of string` | — | `domain` routing: host → locale (`{ "acme.es": "es" }`). |
 | `i18n.queryParam` | `string` | `"lang"` | `query` routing: the parameter naming the locale. |
+| `i18n.unlocalized` | `string[]` | `[]` | Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and `/_fyrqo`. |
 | `i18n.detect` | `"url" \| "cookie" \| "header"[]` | `["url","cookie","header"]` | How a request whose URL names no locale is matched, in order. A URL that names one always wins. |
 | `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice (set only when they pick one), or `false` for none. |
 | `i18n.cookie.name` | `string` | `"fyrqo-locale"` | Cookie name. |
@@ -489,7 +491,7 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 
 | Default | Value | Planned option |
 | --- | --- | --- |
-| `I18N_UNLOCALIZED` | `["/api","/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
+| `I18N_UNLOCALIZED` | `["/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
 | `NAV_PREFETCH_MAX_ENTRIES` | `32` | `navigation.prefetchMaxEntries` (needs an RFC) |
 | `NAV_PREFETCH_MAX_BYTES` | `8000000` | `navigation.prefetchMaxBytes` (needs an RFC) |
 

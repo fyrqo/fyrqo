@@ -1605,7 +1605,75 @@
       "expect": "/ar/x"
     },
     {
-      "name": "pes: api is left",
+      "name": "pes: an API folder the build found is left",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "unlocalized": ["/api"]
+      },
+      "href": "/api/users",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/api/users"
+    },
+    {
+      "name": "pes: any API folder, /v1 too",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "unlocalized": ["/v1"]
+      },
+      "href": "/v1/users",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/v1/users"
+    },
+    {
+      "name": "pes: /api is not assumed: a page folder named api is localized",
       "options": {
         "source": "en",
         "locales": [
@@ -1635,7 +1703,41 @@
       "target": "es",
       "current": "es",
       "protocol": "https:",
-      "expect": "/api/users"
+      "expect": "/es/api/users"
+    },
+    {
+      "name": "pes: a prefix matches whole segments only",
+      "options": {
+        "source": "en",
+        "locales": [
+          {
+            "code": "en"
+          },
+          {
+            "code": "es"
+          },
+          {
+            "code": "pt-BR"
+          },
+          {
+            "code": "ar"
+          }
+        ],
+        "domains": {},
+        "queryParam": "lang",
+        "detect": ["url", "cookie", "header"],
+        "cookie": {
+          "name": "fyrqo-locale",
+          "maxAge": 31536000
+        },
+        "routing": "prefix-except-source",
+        "unlocalized": ["/api"]
+      },
+      "href": "/apiary",
+      "target": "es",
+      "current": "es",
+      "protocol": "https:",
+      "expect": "/es/apiary"
     },
     {
       "name": "pes: framework assets are left",

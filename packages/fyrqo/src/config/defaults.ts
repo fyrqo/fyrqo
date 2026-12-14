@@ -570,11 +570,11 @@ export const I18N_CRAWLERS = [
   'preview',
 ]
 /**
- * Links to these paths, and to files (a last segment with an extension), keep their URL in every locale. Build
- * files are files, so they need no entry wherever `assetsPrefix` puts them: `/_fyrqo` is here for the paths
- * without an extension, the realtime channels and the health check.
+ * Links to these paths, and to files (a last segment with an extension), keep their URL in every locale: Fyrqo's
+ * own prefix (the realtime channels, the health check). Build files are files, so they need no entry wherever
+ * `assetsPrefix` puts them. The app's API folders are found by the build (`I18nOptions.unlocalized`), never assumed.
  */
-export const I18N_UNLOCALIZED = ['/api', '/_fyrqo']
+export const I18N_UNLOCALIZED = ['/_fyrqo']
 /** Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. */
 export const I18N_REDIRECT_STATUS = 302
 

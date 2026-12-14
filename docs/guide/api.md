@@ -2293,6 +2293,7 @@ What `types` and `devPlatform` receive.
 | --- | --- | --- |
 | `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
 | `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
+| `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
 | `docs?` | `Omit<ApiDocsOptions, 'tryIt'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
 
 #### `BackendOptions`
@@ -2385,6 +2386,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `routing?` | `'prefix' \| 'prefix-except-source' \| 'domain' \| 'query' \| 'none'` |  |
 | `domains?` | `Record<string, string>` | `domain` routing: host → locale. |
 | `queryParam?` | `string` |  |
+| `unlocalized?` | `string[]` | Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and Fyrqo's own `/_fyrqo`: `['/files']`. |
 | `detect?` | `('url' \| 'cookie' \| 'header')[]` |  |
 | `cookie?` | `{ name?: string; maxAge?: number; } \| false` |  |
 | `authored?` | `string[]` | Locales written by people, never machine-translated. |
@@ -2414,6 +2416,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `output` | `string \| null` |  |
 | `docs` | `(ApiDocsOptions & { path: string; staticOut: string \| null; }) \| null` |  |
 | `toJsonSchema` | `JsonSchemaConverter \| null` | `api.toJsonSchema`. |
+| `base` | `string \| undefined` | `api.base`, when set. |
 
 #### `ResolvedConfig`
 
@@ -2469,6 +2472,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `routing` | `NonNullable<I18nConfig['routing']>` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
+| `unlocalized` | `string[]` |  |
 | `detect` | `('url' \| 'cookie' \| 'header')[]` |  |
 | `cookie` | `{ name: string; maxAge: number; } \| false` |  |
 | `authored` | `string[]` |  |
@@ -3555,6 +3559,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `detect` | `('url' \| 'cookie' \| 'header')[]` |  |
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
+| `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |
 
 #### `I18nState`
 

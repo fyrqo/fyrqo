@@ -229,6 +229,8 @@ export interface I18nOptions {
   domains?: Record<string, string>
   /** `query` routing: the parameter naming the locale. */
   queryParam: string
+  /** Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`. */
+  unlocalized?: string[]
   /** How a request whose URL names no locale is matched, in order. */
   detect: ('url' | 'cookie' | 'header')[]
   /** The cookie that keeps the reader's choice, or `false` for none. */

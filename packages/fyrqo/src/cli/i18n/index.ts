@@ -313,6 +313,7 @@ export function appI18nOptions(
   catalogs: Record<string, (Entry | null)[]>,
   head: Record<string, number>,
   script: string | undefined,
+  unlocalized: string[] = [],
 ): I18nOptions {
   return {
     source: i18n.source,
@@ -320,6 +321,7 @@ export function appI18nOptions(
     routing: i18n.routing,
     domains: i18n.domains,
     queryParam: i18n.queryParam,
+    unlocalized,
     detect: i18n.detect,
     cookie: i18n.cookie,
     ...(i18n.site ? { site: i18n.site } : {}),
@@ -332,7 +334,10 @@ export function appI18nOptions(
 }
 
 /** What the `fyrqo/i18n` runtime reads in both bundles (`__FYRQO_I18N__`). */
-export function runtimeConfig(i18n: ResolvedI18n): Record<string, unknown> {
+export function runtimeConfig(
+  i18n: ResolvedI18n,
+  unlocalized: string[] = [],
+): Record<string, unknown> {
   return {
     source: i18n.source,
     locales: i18n.locales.map((code) => {
@@ -345,6 +350,7 @@ export function runtimeConfig(i18n: ResolvedI18n): Record<string, unknown> {
     detect: i18n.detect,
     cookie: i18n.cookie,
     switch: i18n.switch,
+    unlocalized,
   }
 }
 

@@ -609,6 +609,14 @@
           "type": "string",
           "description": "`query` routing: the parameter naming the locale."
         },
+        "unlocalized": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`."
+        },
         "detect": {
           "type": "array",
           "items": {

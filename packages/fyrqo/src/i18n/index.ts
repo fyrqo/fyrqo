@@ -29,6 +29,8 @@ export interface I18nConfig {
   detect: ('url' | 'cookie' | 'header')[]
   cookie: I18nCookie | false
   switch: 'swap' | 'reload'
+  /** Path prefixes links never localize (the app's API folders). */
+  unlocalized: string[]
 }
 
 /** A translation: a message, or a plural's forms. */

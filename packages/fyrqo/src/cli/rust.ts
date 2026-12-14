@@ -181,8 +181,9 @@ export function cloudflareBindings(workDir: string): Record<string, string> | un
 /** Where the app keeps its routes, middleware and channels, for the Rust compiler. */
 const conventions = (
   config: ResolvedConfig,
-): { routesDir: string; hooksFile: string; channelsDir: string } => ({
+): { routesDir: string; hooksFile: string; channelsDir: string; apiBase: string | undefined } => ({
   routesDir: config.routesDir,
+  apiBase: config.api.base,
   hooksFile: `${config.hooksFile}.ts`,
   channelsDir: config.channelsDir,
 })

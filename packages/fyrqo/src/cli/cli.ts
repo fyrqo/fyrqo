@@ -98,6 +98,7 @@ export async function run(args: string[]): Promise<void> {
         config.routesDir,
         channelFiles(config.channelsDir),
         crates.length > 0,
+        config.api.base,
       )
       console.log(
         `  ${shown('types', 'routes.d.ts')}: ${r.routes} route${r.routes === 1 ? '' : 's'}`,

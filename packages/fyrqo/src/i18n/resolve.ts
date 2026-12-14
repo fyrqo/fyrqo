@@ -22,6 +22,8 @@ export interface ResolveOptions {
   routing: I18nRouting
   domains?: Record<string, string>
   queryParam: string
+  /** Path prefixes links never localize (the app's API folders, found by the build). */
+  unlocalized?: readonly string[]
   detect: readonly ('url' | 'cookie' | 'header')[]
   cookie: I18nCookie | false
   /** User agents never redirected by `Accept-Language` (lowercase substrings). Default: `I18N_CRAWLERS`. */
@@ -62,6 +64,7 @@ export function linkOptions(o: ResolveOptions): LinkOptions {
     routing: o.routing,
     domains: o.domains ?? {},
     queryParam: o.queryParam,
+    unlocalized: o.unlocalized ?? [],
   }
 }
 

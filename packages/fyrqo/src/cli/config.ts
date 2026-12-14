@@ -346,6 +346,11 @@ export interface I18nConfig {
   /** `domain` routing: host → locale. */
   domains?: Record<string, string>
   queryParam?: string
+  /**
+   * Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and
+   * Fyrqo's own `/_fyrqo`: `['/files']`.
+   */
+  unlocalized?: string[]
   detect?: ('url' | 'cookie' | 'header')[]
   cookie?: { name?: string; maxAge?: number } | false
   /** Locales written by people, never machine-translated. */
@@ -388,6 +393,7 @@ export interface ResolvedI18n {
   routing: NonNullable<I18nConfig['routing']>
   domains: Record<string, string>
   queryParam: string
+  unlocalized: string[]
   detect: ('url' | 'cookie' | 'header')[]
   cookie: { name: string; maxAge: number } | false
   authored: string[]
@@ -488,6 +494,7 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     routing,
     domains,
     queryParam: i.queryParam ?? d.I18N_QUERY_PARAM,
+    unlocalized: i.unlocalized ?? [],
     detect: i.detect ?? (d.I18N_DETECT as ResolvedI18n['detect']),
     cookie,
     authored: i.authored ?? [],
@@ -631,6 +638,11 @@ export interface ApiConfig {
    * doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`).
    */
   toJsonSchema?: JsonSchemaConverter
+  /**
+   * Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts`
+   * at `/v1/users`. Pages stay where their folders put them. Default: none.
+   */
+  base?: string
   docs?: Omit<ApiDocsOptions, 'tryIt'> & {
     /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */
     enabled?: Env<boolean>
@@ -651,6 +663,8 @@ export interface ResolvedApi {
   docs: (ApiDocsOptions & { path: string; staticOut: string | null }) | null
   /** `api.toJsonSchema`. */
   toJsonSchema: JsonSchemaConverter | null
+  /** `api.base`, when set. */
+  base: string | undefined
 }
 
 async function resolveApi(
@@ -663,8 +677,9 @@ async function resolveApi(
   const openapiOn = resolveEnv(o?.enabled, stage, d.OPENAPI_ENABLED)
   const docsOn = resolveEnv(dc?.enabled, stage, d.API_DOCS_ENABLED)
   const toJsonSchema = api?.toJsonSchema ?? null
+  const base = api?.base
   if (!openapiOn && !docsOn)
-    return { document: null, openapiPath: null, output: null, docs: null, toJsonSchema }
+    return { document: null, openapiPath: null, output: null, docs: null, toJsonSchema, base }
   let info = o?.info
   if (!info) {
     const file = join(root, 'package.json')
@@ -699,6 +714,7 @@ async function resolveApi(
     output: openapiOn && o?.output ? join(root, o.output) : null,
     docs,
     toJsonSchema,
+    base,
   }
 }
 
