@@ -186,7 +186,7 @@ export function channelsObject(
           passThroughOnException() {},
         },
         ...(cf ? { cf } : {}),
-      } as unknown as Platform
+      }
     }
 
     private ns(): ChannelsNamespace | undefined {
