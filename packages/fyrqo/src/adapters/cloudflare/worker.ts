@@ -6,7 +6,7 @@
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { CLOUDFLARE_CHANNELS_CLASS, SRC_DIR, WORKER_ENTRY } from '#config/defaults'
-import { records } from '#config/guards'
+import { isRecord, records } from '#config/guards'
 import { type WranglerConfig, WranglerConfigError } from './config.ts'
 
 /** The Worker handlers `src/worker.ts` may export besides Fyrqo's `fetch`. */
@@ -26,6 +26,9 @@ interface Node {
   [key: string]: unknown
 }
 
+/** Whether `v` is a node of oxc's syntax tree, read field by field. */
+const isNode = (v: unknown): v is Node => isRecord(v) && typeof v.type === 'string'
+
 /** The Worker's own module as messages name it, where the caller did not say (`src/worker.ts`). */
 const DEFAULT_WORKER = `${SRC_DIR}/${WORKER_ENTRY}`
 
@@ -37,7 +40,8 @@ export function scanWorker(source: string, file: string = DEFAULT_WORKER): Worke
   const parsed = parseSync(file, source, { lang: 'ts', sourceType: 'module' })
   const fatal = parsed.errors.filter((e) => e.severity === 'Error')
   if (fatal.length > 0) throw new WranglerConfigError(`${file}: ${fatal[0]?.message}`)
-  const body = (parsed.program as unknown as { body: Node[] }).body
+  const statements: unknown[] = parsed.program.body
+  const body = statements.filter(isNode)
   // What each top-level name is, for `export { x }` lists.
   const kinds = new Map<string, 'class' | 'function' | 'other'>()
   for (const node of body) {
