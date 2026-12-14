@@ -221,9 +221,9 @@ scrape_configs:
 
 ### Memory profiles
 
-`server.profile` reads the server's memory while it runs, from the TS server, the Rust binary and `fyrqo dev`.
-It is off by default and opt-in per stage, like metrics: `profile: true`, or `profile: { dev: true }` for
-`fyrqo dev` only.
+`server.profile` reads the server's memory while it runs, and takes heap and [CPU profiles](#cpu-profiles) on
+request, from the TS server, the Rust binary and `fyrqo dev`. It is off by default and opt-in per stage, like
+metrics: `profile: true`, or `profile: { dev: true }` for `fyrqo dev` only.
 
 ```ts
 // fyrqo.config.ts
@@ -261,6 +261,39 @@ curl -H "Authorization: Bearer $FYRQO_PROFILE_TOKEN" -o app.heapsnapshot 'https:
 ```
 
 Requests to the endpoint are not counted in the metrics.
+
+### CPU profiles
+
+`GET /_fyrqo/profile?cpu=<seconds>` samples where the server spends its CPU for that many seconds, then downloads
+the profile. `?cpu` alone samples 5 seconds; more than 0 and at most 60 are accepted, fractions included (`?cpu=0.5`),
+and anything else answers 400.
+
+- **Bun and Node:** a `.cpuprofile` from the runtime's inspector (`node:inspector`), in Chrome DevTools' format
+  (`nodes`, `startTime`, `endTime`, `samples`, `timeDeltas`). Open it in Chrome DevTools, Performance panel, Load
+  profile, or in any viewer that reads `.cpuprofile`. `fyrqo dev` serves them too.
+- **Deno:** the same, from Deno's `node:inspector` where your Deno version implements its session; where it does
+  not, the endpoint answers 501 with Deno's reason.
+- **Rust:** needs `profile: { cpu: true }`. `fyrqo build` then compiles the binary with
+  [pprof](https://docs.rs/pprof)'s sampling profiler (Linux and macOS), which costs nothing until a profile is asked
+  for. The download
+  is a gzipped pprof profile (`.pb.gz`): `go tool pprof -http=: fyrqo-rust-….pb.gz`, or load it in
+  [Speedscope](https://www.speedscope.app). A build without `cpu: true` answers 501.
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ server: { profile: { cpu: true } } })
+```
+
+A CPU profile shows the app's code paths, so the token rules of heap snapshots apply: outside `fyrqo dev`, only with
+`FYRQO_PROFILE_TOKEN` set and sent (404 otherwise). One profile runs at a time per process; a second request while one
+runs answers 409. The request waits for the profile, so give curl the time:
+
+```sh
+curl -H "Authorization: Bearer $FYRQO_PROFILE_TOKEN" -o app.cpuprofile 'https://app.example/_fyrqo/profile?cpu=10'
+```
+
+With `server.workers` above 1 on Bun, Node or Deno, a request reaches one worker, and the profile is that worker's;
+the Rust binary's covers all its threads.
 
 ### Server-Timing and slow requests
 

@@ -745,6 +745,32 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'memory-profile', '--test', 'ops'],
       roots: ['crate:fyrqo-server'],
     }
+  // The CPU profiler (`server.profile.cpu`): pprof, which no other unit compiles.
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out['cpu-profile'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: [
+        'cargo',
+        'clippy',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'cpu-profile',
+        '--all-targets',
+        '--',
+        '-D',
+        'warnings',
+      ],
+      roots: ['crate:fyrqo-server'],
+    }
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out['cpu-profile-test'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'cpu-profile', '--test', 'ops'],
+      roots: ['crate:fyrqo-server'],
+    }
   // HTTPS and HTTP/3 (`server.tls`): rustls and quinn, which no other unit compiles.
   if (crateList.some((c) => c.name === 'fyrqo-server'))
     out.tls = {

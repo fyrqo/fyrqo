@@ -5,9 +5,15 @@ export { parseArgs, withDeployArgs } from './args.ts'
 export { compressor, negotiate, streamCompress } from './compress.ts'
 export { assertEnv, missingEnv, missingEnvMessage } from './env.ts'
 export { type Files, nodeFiles } from './files.ts'
-export { type Memory, type MemoryReading, profileResponse } from './profile.ts'
+export {
+  type CpuProfiler,
+  type Memory,
+  type MemoryReading,
+  type ProfileHost,
+  profileResponse,
+} from './profile.ts'
 export { clientAddress, type Forwarded, readForwarded } from './proxy.ts'
-export { createServer, type FyrqoServer, profileOf, toHandler } from './server.ts'
+export { type Connection, createServer, type FyrqoServer, profileOf, toHandler } from './server.ts'
 export type { Running } from './shutdown.ts'
 export { fileEtag, noneMatch, parseRange, serveStatic } from './static.ts'
 export type * from './types.ts'

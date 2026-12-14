@@ -98,7 +98,9 @@ export const BUDGETS = {
   // size is the same (33,009 B), but the minifier swaps two names, which compresses 29 B worse: 11,413 → 11,442 B.
   // 11.18 KB until the defaults gained `server.fetch`'s limits (RFC 0025): again no store code changed and the
   // minified size is the same, but the names the minifier picks compress about 30 B worse.
-  'store-full': 11.2 * 1024,
+  // 11.2 KB until the defaults gained the CPU profile's bounds (RFC 0029): no store code changed and the minified size
+  // is the same (33,009 B), but the minifier names things differently, which compresses 68 B worse: 11,407 → 11,475 B.
+  'store-full': 11.21 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

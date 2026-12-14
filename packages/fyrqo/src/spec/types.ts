@@ -598,7 +598,7 @@ export interface ServeOptions {
         path?: string
         buckets?: number[]
       }
-  /** Memory readings of the running server at an endpoint, heap profiles on request (`?heap`), `Server-Timing` for requests with the profile token, and with `slow`, a log line for each request slower than that many milliseconds. Off by default. */
+  /** Memory readings of the running server at an endpoint, heap and CPU profiles on request (`?heap`, `?cpu=<seconds>`), `Server-Timing` for requests with the profile token, and with `slow`, a log line for each request slower than that many milliseconds. Off by default. */
   profile?:
     | boolean
     | {
@@ -609,6 +609,7 @@ export interface ServeOptions {
     | {
         path?: string
         heap?: boolean
+        cpu?: boolean
         slow?: number
       }
   /** OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default. */

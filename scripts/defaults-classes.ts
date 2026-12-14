@@ -125,6 +125,13 @@ export const CLASSES: Record<string, DefaultClass> = {
   CAPACITY_RETRY_AFTER: fixed(
     'A queue that is full now has room within the next measurement, one second later (RFC 0026).',
   ),
+  PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
+  PROFILE_CPU_MAX_SECONDS: fixed(
+    "Bounds how long one request holds the process's profiler (RFC 0017); a longer look is several profiles.",
+  ),
+  PROFILE_CPU_SAMPLE_US: fixed(
+    "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",
+  ),
   WORKER_RESTART_DELAY: fixed(
     'Keeps a worker that dies at once from restarting in a tight loop; long enough for that, short for a crash.',
   ),

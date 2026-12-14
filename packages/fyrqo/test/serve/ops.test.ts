@@ -193,6 +193,7 @@ describe('profile', () => {
       path: '/_fyrqo/profile',
       token: '',
       heap: true,
+      cpu: true,
       timing: true,
     })
     expect(profileOf(true, 'production', undefined)?.heap).toBe(false)
@@ -201,6 +202,7 @@ describe('profile', () => {
       path: '/p',
       token: '',
       heap: false,
+      cpu: false,
       timing: false,
       slow: 250,
     })

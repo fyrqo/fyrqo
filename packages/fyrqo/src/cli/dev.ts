@@ -4,7 +4,7 @@ import { DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
 import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
-import { bunFiles, bunMemory, bunUpgrader, bunWebSocket } from '#serve/bun'
+import { bunFiles, bunMemory, bunProfiler, bunUpgrader, bunWebSocket } from '#serve/bun'
 import type { ClientManifest } from '#server'
 import { build } from './build.ts'
 import {
@@ -251,7 +251,7 @@ export async function dev(
     return (await out.outputs[0]?.text()) ?? ''
   }
 
-  // `server.profile` on in `dev` (`true`, or `{ dev: true }`): the dev process's memory, and heap snapshots.
+  // `server.profile` on in `dev` (`true`, or `{ dev: true }`): the dev process's memory, heap snapshots and CPU profiles.
   const profile = profileOf(config.server.profile, 'dev', process.env[PROFILE_TOKEN_ENV])
   const wanted = port ?? config.port
   const listening = listen(
@@ -267,7 +267,12 @@ export async function dev(
             if (route) return route(request)
           }
           if (profile && url.pathname === profile.path)
-            return profileResponse(request, url, profile, bunMemory, 'bun')
+            return profileResponse(request, url, profile, {
+              runtime: 'bun',
+              memory: bunMemory,
+              cpu: bunProfiler,
+              untimed: () => srv.timeout(request, 0),
+            })
           if (url.pathname === MORPH_PATH) {
             morphModule ??= buildMorph()
             return new Response(await morphModule, {

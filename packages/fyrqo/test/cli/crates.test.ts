@@ -164,11 +164,24 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
   expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
 })
 
-test('the heap profiler, TLS and the HTTP client are in the Rust binary only when the app asks for them', async () => {
+test('the heap and CPU profilers, TLS and the HTTP client are in the Rust binary only when the app asks for them', async () => {
   const { CRATE_VERSION, cargoToml, serverFeatures } = await import('../../src/cli/rust.ts')
-  for (const profile of [undefined, false, true, { dev: true }, { path: '/p' }, { heap: false }])
+  for (const profile of [
+    undefined,
+    false,
+    true,
+    { dev: true },
+    { path: '/p' },
+    { heap: false },
+    { cpu: false },
+  ])
     expect(serverFeatures({ profile })).toEqual([])
   expect(serverFeatures({ profile: { heap: true } })).toEqual(['memory-profile'])
+  expect(serverFeatures({ profile: { cpu: true } })).toEqual(['cpu-profile'])
+  expect(serverFeatures({ profile: { heap: true, cpu: true } })).toEqual([
+    'memory-profile',
+    'cpu-profile',
+  ])
   // HTTPS and HTTP/3 only in a binary whose config serves them.
   expect(serverFeatures({ tls: { cert: 'c.pem', key: 'k.pem' } })).toEqual(['tls'])
   expect(serverFeatures({ profile: { heap: true }, tls: { cert: 'c', key: 'k' } })).toEqual([
