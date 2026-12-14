@@ -52,7 +52,7 @@
     },
     "0028": {
       "title": "The API framework and its transports",
-      "adds": "Fyrqo's own API framework as a package and a crate, used by Fyrqo, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect"
+      "adds": "Fyrqo's own API framework, inside the one fyrqo package, chosen as app or API only by `bun create fyrqo` and `fyrqo init`, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect"
     },
     "0029": {
       "title": "Profiling and maintainability",
@@ -586,8 +586,8 @@
     },
     {
       "rfc": "0028",
-      "id": "api-package",
-      "feature": "the API framework as its own package and crate (@fyrqo/api, fyrqo-api), used by fyrqo",
+      "id": "api-only",
+      "feature": "API-only builds without the page side (TS and Rust), the API area rules, and the app-or-API question in create and init",
       "status": "todo"
     },
     {
