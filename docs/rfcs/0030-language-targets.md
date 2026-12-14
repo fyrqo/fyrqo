@@ -102,51 +102,64 @@ supports. Building an app for a target that lacks something the app uses stops t
 feature, because output that silently behaves differently is not acceptable. The route lists (`backend.routes`,
 RFC 0028) let a project serve the rest from that target and those routes from another.
 
-### A build is three choices: routes, runtime, adapter
+### A build is its routes and its runtime
 
-What a build is gets chosen when it is built or deployed, not written into the app, so the same project can go out
-as one server, or as several builds that each serve part of it (a Cloudflare Worker in TS for some routes, a
-server in Rust or Go for others), without a change to its files. A build serves whatever its routes answer: HTML,
-JSON, a stream, or a response it fetched from elsewhere. Fyrqo puts nothing between builds; how they reach each
-other (an endpoint that forwards with `fetch`, a gateway, DNS) is the project's design, written with what it already
-has: hooks, endpoints and the typed client, which is typed from the whole project and so the same for every build.
+What a build is gets chosen when it is built or deployed, not fixed in the app, so the same project can go out as
+one server, or as several builds that each serve part of it (a Cloudflare Worker in TS for some routes, a server in
+Rust or Go for others), without a change to its files. A build serves whatever its routes answer: HTML, JSON, a
+stream, or a response it fetched from elsewhere. Fyrqo puts nothing between builds; how they reach each other (an
+endpoint that forwards with `fetch`, a gateway, DNS) is the project's design. The typed client is typed from the
+whole project, so it is the same for every build.
 
-- **Routes:** `--include` / `--exclude` (or `FYRQO_ROUTES`, or `backend.routes` in the config), as today.
-- **Adapter (the host):** `--adapter <name>` (or `FYRQO_ADAPTER`) picks the host: `bun`, `node`, `deno`,
-  `cloudflare`, `vercel`, `netlify`, `aws-lambda`, `static`, `rust`. The config's `adapter` stays the default when
-  neither is given, and its options (a Worker's entry, a Vercel region) apply when the flag names the same host; a
-  host the config doesn't set up builds with that adapter's defaults.
-- **Runtime (the language):** `--runtime <name>` (or `FYRQO_RUNTIME`); without either, `ts`. Several at once
-  (`--runtime rust --runtime go`) write each to its own folder under `dist/`.
-  - `fyrqo dev` runs TS, as today, and checks the server code against **every supported language**, so a project
-    finds out what isn't portable while writing it, not at deploy time. `portable: false` means "TS only": the
-    checks are off, and a build for another language lists what it can't compile.
-  - Settings that belong to one language (`backend.crate` for Rust) stay in the config, used when that language is
-    built.
+Two choices make a build:
 
-Both ways are supported, and they combine:
+- **Routes:** `--include` / `--exclude` (or `FYRQO_ROUTES`, or `routes` in the config), as today.
+- **Runtime:** where the server runs, `--runtime <name>` (or `FYRQO_RUNTIME`). One option, one flat list; the
+  language follows from the runtime, so there is no second option and no pair that can't be built:
+
+  | Group | `runtime` | Language |
+  | --- | --- | --- |
+  | Server | `bun`, `node`, `deno` | TS |
+  | Edge | `cloudflare`, `vercel`, `netlify`, `deno-deploy` | TS |
+  | Edge | `cloudflare-rust` | Rust, compiled to Wasm |
+  | Serverless | `aws-lambda`, `aws-lambda-rust`, later `aws-lambda-go` | as named |
+  | Native server | `rust`, later `go`, … | the language it is named after |
+  | Desktop and mobile | `tauri` | Rust |
+  | Files only | `static` | none at run time |
+
+  A platform that runs several languages has one name per language (`cloudflare`, `cloudflare-rust`). Each new
+  language adds its native server and the platform names it supports. Without a runtime given, `bun`.
+
+`fyrqo dev` runs TS, as today, and checks the server code against **every supported language**, so a project finds
+out what isn't portable while writing it, not at deploy time. `portable: false` means "TS only": the checks are off,
+and a build for a runtime in another language lists what it can't compile.
+
+A runtime's own settings (a Worker's entry, a Vercel region, the Rust crate's folder) are passed with it, as a name
+or as that runtime's function: `runtime: 'cloudflare'` or `runtime: cloudflare({ worker: 'cf/entry.ts' })`. The
+functions are today's adapter functions under the new name; the `fyrqo/adapters/<name>` imports keep working.
+
+Both ways of choosing are supported, and they combine:
 
 - **By name, from the config.** A project that deploys several builds can name them once, so a deploy can't get
-  their routes, runtime or host wrong:
+  their routes or runtime wrong:
 
   ```ts
   // fyrqo.config.ts
   export default defineConfig({
     builds: {
-      edge: { adapter: cloudflareAdapter(), runtime: 'ts', routes: { include: ['/api/edge', '/ws'] } },
-      account: { adapter: rustAdapter(), runtime: 'rust', routes: { include: ['/api/account'] } },
+      edge: { runtime: cloudflare(), routes: { include: ['/api/edge', '/ws'] } },
+      account: { runtime: 'rust', routes: { include: ['/api/account'] } },
     },
   })
   ```
 
   `fyrqo build edge` (or `FYRQO_BUILD=edge`) builds that one; `fyrqo build --all` builds each into
   `dist/<name>/`.
-- **By arguments.** `fyrqo build --adapter cloudflare --runtime ts --include /api/edge --include /ws` needs no
-  config at all.
+- **By arguments.** `fyrqo build --runtime cloudflare --include /api/edge --include /ws` needs no config at all.
 - **Both.** Arguments given with a name override that build's settings for that run (`fyrqo build account
   --runtime go`).
-- **Neither.** The config's top-level `adapter`, `backend.runtime` and `backend.routes` are the build made when no
-  name and no argument is given, as today: nothing existing changes or is deprecated.
+- **Neither.** The config's top-level `runtime` and `routes` are the build made when no name and no argument is
+  given.
 
 `fyrqo routes` shows, for each route, the named builds that serve it, so a route no build serves, or one two builds
 serve, is visible at a glance. It reports; it doesn't stop a build.
@@ -195,8 +208,12 @@ Wasm on edge hosts, linked natively in the Rust build). For more targets:
 
 ## Adoption
 
-Not breaking. `--runtime` and `FYRQO_RUNTIME` gain values as languages arrive; `--adapter`, `FYRQO_ADAPTER`,
-`builds` and `FYRQO_BUILD` are new and optional; a config without them builds exactly as today. The IR is internal until an emitter outside this repository needs it, which would take its own RFC.
+`adapter` and `backend.runtime` become one option, `runtime`. Old configs keep working until 1.0, with a warning
+that shows the new line: `adapter: cloudflareAdapter()` with `backend.runtime: 'rust'` is read as
+`runtime: 'cloudflare-rust'`, and `adapter: bunAdapter()` as `runtime: 'bun'`. On the command line, `--runtime ts`
+and `--runtime rust` keep today's meaning (the language, on the configured platform) for a config that still uses
+`adapter`, with the same warning. `backend.routes` is read as `routes`. `builds` and `FYRQO_BUILD` are new and
+optional. The IR is internal until an emitter outside this repository needs it, which would take its own RFC.
 
 ## Unresolved questions
 
@@ -204,8 +221,9 @@ Not breaking. `--runtime` and `FYRQO_RUNTIME` gain values as languages arrive; `
 
 Decided (2026-12-14):
 
-- A build is its routes, runtime and adapter, chosen by arguments (`--include`/`--exclude`, `--runtime`,
-  `--adapter`), by a named build in the config (`builds`), or both, with arguments overriding; the option keeps the
-  name `runtime` (see "A build is three choices").
+- A build is its routes and its runtime. One option, `runtime`, names where the server runs, and the language
+  follows from it; a platform that runs several languages has one name per language. Chosen by arguments, by a
+  named build in the config (`builds`), or both, with arguments overriding (see "A build is its routes and its
+  runtime").
 - The IR stays internal until two languages (Rust and Go) are built on it; then its JSON form is published, so
   others can write emitters in their own repositories.
