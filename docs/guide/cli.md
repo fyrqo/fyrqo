@@ -32,7 +32,8 @@ fyrqo <command> [options]
 | Option | What it does |
 | --- | --- |
 | `--runtime <ts\|rust>` | Build for this runtime (env `FYRQO_RUNTIME`; default `backend.runtime`) |
-| `--mode <app\|api>` | Serve pages and API, or only the API (env `FYRQO_MODE`) |
+| `--include <paths>` | Serve only the routes under these comma-separated paths (env `FYRQO_ROUTES_INCLUDE`) |
+| `--exclude <paths>` | Leave out the routes under these paths (env `FYRQO_ROUTES_EXCLUDE`) |
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
 | `--workers <auto\|n>` | The built server (`bun dist/index.js`, `node dist/node/index.js`, `dist/server/app`): how many run requests in parallel (env `FYRQO_WORKERS`; default `server.workers`). See [Capacity](/docs/deployment#capacity) |
 | `--strict-port` | Fail if the port is taken, instead of moving to the next free one |

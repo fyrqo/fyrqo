@@ -33,7 +33,6 @@ export const INVALID_SEARCH = 'defaults' as const
 
 // Runtime matrix
 export const RUNTIME = 'ts' as const
-export const MODE = 'app' as const
 export const RUST_CRATE = 'server'
 /** Cargo target dir shared by every project, so crates compile once (`~` is the home dir). */
 export const RUST_TARGET_DIR = '~/.cache/fyrqo/cargo-target'
@@ -96,7 +95,9 @@ export const WORKER_ENTRY = 'worker.ts'
 export const ISR_KV_PREFIX = 'isr:'
 
 // Environment variables that override options at deploy time
-export const ENV_MODE = 'FYRQO_MODE'
+/** Deploy-time route lists, comma-separated base paths: they narrow `backend.routes`, never widen it. */
+export const ENV_ROUTES_INCLUDE = 'FYRQO_ROUTES_INCLUDE'
+export const ENV_ROUTES_EXCLUDE = 'FYRQO_ROUTES_EXCLUDE'
 export const ENV_RUNTIME = 'FYRQO_RUNTIME'
 export const ENV_STAGE = 'FYRQO_ENV'
 export const ENV_PORT = 'PORT'

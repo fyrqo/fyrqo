@@ -96,6 +96,9 @@ test('headers file: hashed files cached for good, then the build rules; a later 
       '  ! X-B',
       '/feed.xml',
       '  X-C: 3',
+      // A path is a base on the servers, so the host gets what is under it too.
+      '/feed.xml/*',
+      '  X-C: 3',
       '',
     ].join('\n'),
   )

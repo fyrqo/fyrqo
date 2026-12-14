@@ -256,16 +256,28 @@ fn forms_actions_and_csrf() {
 }
 
 #[test]
-fn api_mode_from_options_or_env() {
-    let api = app(AppOptions { mode: Some(fyrqo::spec::Mode::Api), ..AppOptions::default() });
+fn route_lists_from_options_or_env() {
+    let rule = |path: &str, exact: bool| fyrqo::spec::PathRule { path: path.into(), exact };
+    let lists = |include: Option<Vec<fyrqo::spec::PathRule>>, exclude: Option<Vec<fyrqo::spec::PathRule>>| {
+        Some(fyrqo::spec::RouteLists { include, exclude })
+    };
+    let api = app(AppOptions { routes: lists(Some(vec![rule("/api", false)]), None), ..AppOptions::default() });
+    // No page is served: errors are JSON, even for browsers.
     let (status, _, body) = send(&api, req("GET", "/blog/hi", &[HTML], ""));
     assert_eq!((status, body.as_str()), (404, "{\"status\":404,\"message\":\"Not found\"}"));
     assert_eq!(send(&api, req("GET", "/api/hello", &[], "")).0, 200);
+    let some = app(AppOptions { routes: lists(None, Some(vec![rule("/api", false)])), ..AppOptions::default() });
+    assert_eq!(send(&some, req("GET", "/api/hello", &[], "")).0, 404);
+    assert_eq!(send(&some, req("GET", "/blog/hi", &[HTML], "")).0, 200);
+    // Deploy-time lists narrow the build, never widen it.
     let a = app(AppOptions::default());
-    let (status, _, _) = send_on(&a, req("GET", "/blog/hi", &[HTML], ""), platform(&[("FYRQO_MODE", "api")]));
+    let (status, _, _) =
+        send_on(&a, req("GET", "/blog/hi", &[HTML], ""), platform(&[("FYRQO_ROUTES_INCLUDE", "/api")]));
     assert_eq!(status, 404);
-    let (status, _, _) = send_on(&api, req("GET", "/blog/hi", &[HTML], ""), platform(&[("FYRQO_MODE", "app")]));
-    assert_eq!(status, 200);
+    let (status, _, _) = send_on(&api, req("GET", "/blog/hi", &[HTML], ""), platform(&[("FYRQO_ROUTES_INCLUDE", "/")]));
+    assert_eq!(status, 404);
+    assert!(api.served_with("/api/users", &|_| None));
+    assert!(!api.served_with("/", &|_| None));
 }
 
 #[test]

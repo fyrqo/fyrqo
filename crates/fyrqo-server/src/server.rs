@@ -28,6 +28,10 @@ pub trait Fetch: Send + Sync + 'static {
     fn init(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
         Box::pin(async { Ok(()) })
     }
+    /// Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file.
+    fn served(&self, _path: &str, _env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
+        true
+    }
 }
 
 impl Fetch for fyrqo::App {
@@ -41,6 +45,9 @@ impl Fetch for fyrqo::App {
     fn init(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
         let env = fyrqo::Value::object(env.iter().map(|(k, v)| (k.clone(), fyrqo::Value::String(v.as_str().into()))));
         Box::pin(fyrqo::App::init(self, env))
+    }
+    fn served(&self, path: &str, env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
+        self.served_with(path, env)
     }
 }
 
@@ -666,7 +673,10 @@ impl Server {
         };
         if let Some(s) = &self.options.r#static
             && s.dir.as_deref().is_some_and(|d| !d.is_empty())
-            && let Some(file) = serve_static(&parts.method, &path, &parts.headers, s).await
+            && let Some(file) = serve_static(&parts.method, &path, &parts.headers, s, &|page| {
+                self.app.served(page, &|name| self.env.get(name).cloned().or_else(|| std::env::var(name).ok()))
+            })
+            .await
         {
             return (file, id, ip, log_path);
         }

@@ -2,7 +2,8 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
-import { fileRules, overlap, staticRules } from './rules.ts'
+import { hostPaths, overlap, pathRegex } from '#config/paths'
+import { fileRules, staticRules } from './rules.ts'
 
 export interface AdapterContext extends HeadersContext {
   root: string
@@ -94,9 +95,8 @@ export interface HeadersContext {
 export function headerRoutes(
   ctx: HeadersContext = {},
 ): { src: string; headers: Record<string, string>; continue: true }[] {
-  const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const pattern = (path: string): string =>
-    path.endsWith('*') ? `${literal(path.slice(0, -1))}.*` : literal(path)
+  // A rule's paths as a regex body, without the anchors.
+  const pattern = (rule: HeaderRule): string => pathRegex(rule).slice(1, -1)
   const rules = staticRules(ctx)
   const removes = (rule: HeaderRule, name: string): boolean =>
     (rule.remove ?? []).some((n) => n.toLowerCase() === name.toLowerCase())
@@ -106,14 +106,14 @@ export function headerRoutes(
     for (const [name, value] of Object.entries(rule.set ?? {})) {
       const removed = rules
         .slice(i + 1)
-        .filter((later) => overlap(later.path, rule.path) && removes(later, name))
+        .filter((later) => overlap(later, rule) && removes(later, name))
       // A rule's own removal comes after what it sets: nothing to write.
       if (removes(rule, name)) continue
-      const except = [...new Set(removed.map((later) => pattern(later.path)))].join('|')
+      const except = [...new Set(removed.map((later) => pattern(later)))].join('|')
       groups.set(except, { ...groups.get(except), [name]: value })
     }
     return [...groups].map(([except, headers]) => ({
-      src: `^${except && `(?!(?:${except})$)`}${pattern(rule.path)}$`,
+      src: `^${except && `(?!(?:${except})$)`}${pattern(rule)}$`,
       headers,
       continue: true as const,
     }))
@@ -129,7 +129,7 @@ export function headersFile(ctx: HeadersContext = {}): string {
   const rules = staticRules(ctx)
   const lines: string[] = []
   rules.forEach((rule, i) => {
-    const before = rules.slice(0, i).filter((r) => overlap(r.path, rule.path))
+    const before = rules.slice(0, i).filter((r) => overlap(r, rule))
     const setBefore = (name: string): boolean =>
       before.some((r) =>
         Object.keys(r.set ?? {}).some((n) => n.toLowerCase() === name.toLowerCase()),
@@ -140,7 +140,7 @@ export function headersFile(ctx: HeadersContext = {}): string {
       body.push(`  ${name}: ${value}`)
     }
     for (const name of rule.remove ?? []) body.push(`  ! ${name}`)
-    if (body.length > 0) lines.push(rule.path, ...body)
+    if (body.length > 0) for (const path of hostPaths(rule)) lines.push(path, ...body)
   })
   return `${lines.join('\n')}\n`
 }

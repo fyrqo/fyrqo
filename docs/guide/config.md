@@ -50,9 +50,11 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `adapter` | `any` | — | Deployment adapter. Default: `fyrqo/adapters/bun`. |
-| `backend` | `object` | — | Which runtime serves the app, and what it serves. |
+| `backend` | `object` | — | Which runtime serves the app, and which routes. |
 | `backend.runtime` | `"ts" \| "rust"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
-| `backend.mode` | `"app" \| "api" (or per stage)` | `"app"` | `app`: pages, frontend and API. `api`: API only. `--mode` or `FYRQO_MODE` override it at deploy time. |
+| `backend.routes` | `object` | — | Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
+| `backend.routes.include` | `string \| object[]` | — | Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment. |
+| `backend.routes.exclude` | `string \| object[]` | — | The routes under these paths are left out, after `include`. |
 | `backend.crate` | `string` | `"server"` | Rust runtime: the app's server crate directory. |
 | `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. |
 | `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
@@ -91,7 +93,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.session.idle` | `number` | `1800` | Seconds without a request after which a session ends (idle timeout). |
 | `app.session.secretEnv` | `string` | `"SESSION_SECRET"` | The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate without signing anyone out. 32+ characters each. |
 | `app.session.store` | `"cookie" \| "kv"` | `"cookie"` | Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can. |
-| `app.rateLimit` | `object of object` | — | Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a prefix ends in `*`), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. |
+| `app.rateLimit` | `object of object` | — | Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. |
 | `app.isr` | `object` | — | Incremental static regeneration. |
 | `app.isr.maxEntries` | `number` | `500` | Pages kept by the default in-memory cache. |
 | `app.isr.serveStale` | `boolean` | `true` | Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render. |
@@ -443,7 +445,8 @@ These can't be changed, and this is why.
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
 | `CSP_NONCE_SOURCE` | `"'nonce-{fyrqo}'"` | The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source. |
-| `ENV_MODE` | `"FYRQO_MODE"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
+| `ENV_ROUTES_INCLUDE` | `"FYRQO_ROUTES_INCLUDE"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
+| `ENV_ROUTES_EXCLUDE` | `"FYRQO_ROUTES_EXCLUDE"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_RUNTIME` | `"FYRQO_RUNTIME"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_STAGE` | `"FYRQO_ENV"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |

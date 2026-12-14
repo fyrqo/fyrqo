@@ -80,16 +80,16 @@ pub struct AppOptions {
     /// Islands: the size of props that gets a warning in dev.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub islands: Option<IslandOptions>,
-    /// `app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time.
+    /// Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<Mode>,
+    pub routes: Option<RouteLists>,
     /// Cross-origin access for browsers on other origins. Off unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cors: Option<Toggle<CorsOptions>>,
     /// `ctx.kv`, `ctx.db` and `ctx.files` drivers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<DataOptions>,
-    /// Fixed documents served at a path in both modes, after hooks (so hooks can guard them).
+    /// Fixed documents served at a path, after hooks (so hooks can guard them).
     #[serde(default)]
     pub builtins: Vec<Builtin>,
     /// Realtime channels: heartbeat, message size limit, transports.
@@ -293,7 +293,7 @@ pub struct DriverOptions {
 /// Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct HeaderRule {
-    /// An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path).
+    /// A base path: `/docs` is `/docs` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment.
     #[serde(default)]
     pub path: String,
     /// Headers to set, by name.
@@ -579,24 +579,6 @@ pub struct IsrStore {
     pub prefix: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
-pub enum Mode {
-    #[serde(rename = "app")]
-    App,
-    #[serde(rename = "api")]
-    Api,
-}
-
-impl Mode {
-    /// The value as written in JSON.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Mode::App => "app",
-            Mode::Api => "api",
-        }
-    }
-}
-
 /// The input schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct Operation {
@@ -609,6 +591,16 @@ pub struct Operation {
     /// The body may be missing.
     #[serde(rename = "bodyOptional", default)]
     pub body_optional: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct PathRule {
+    /// A base path: `/api` is `/api` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment.
+    #[serde(default)]
+    pub path: String,
+    /// `true`: `path` alone, not the paths under it.
+    #[serde(default)]
+    pub exact: bool,
 }
 
 /// A reader preference declared with `preference()` from `fyrqo/store`.
@@ -713,6 +705,17 @@ pub struct RealtimeOptions {
     /// Transports offered: `websocket`, `sse`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transports: Option<Vec<Transport>>,
+}
+
+/// Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct RouteLists {
+    /// Only the routes under these paths are served. None: every route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include: Option<Vec<PathRule>>,
+    /// The routes under these paths are not served, after `include`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exclude: Option<Vec<PathRule>>,
 }
 
 /// `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).

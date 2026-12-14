@@ -25,6 +25,9 @@ const emptied = (why: string): Bound => ({ emptied: why })
  */
 export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
+  'config/paths.ts:compiled': keys(
+    'One regex per path pattern the config and the app write (headers, rateLimit, route lists, a store’s routes); never a request’s path.',
+  ),
   'core/reactive.ts:queue': emptied('The effects a batch scheduled, run and dropped when it ends.'),
   'dom/morph.ts:tied': emptied('The moved elements of one morph, dropped when it ends.'),
   'adapters/cloudflare/dev.ts:running': keys(

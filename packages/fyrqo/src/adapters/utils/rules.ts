@@ -4,15 +4,6 @@ import { ASSETS_PREFIX, CACHE_IMMUTABLE } from '#config/defaults'
 import { type HeaderRule, pathMatches, resolveHeaders, securityRule } from '#config/headers'
 import type { HeadersContext } from './index.ts'
 
-/** Could one path match both rules? */
-export function overlap(a: string, b: string): boolean {
-  if (!a.endsWith('*')) return pathMatches(b, a)
-  if (!b.endsWith('*')) return pathMatches(a, b)
-  const x = a.slice(0, -1)
-  const y = b.slice(0, -1)
-  return x.startsWith(y) || y.startsWith(x)
-}
-
 /** The rules for files a host serves itself: long-lived caching for hashed build files, then the build's. */
 export function staticRules(ctx: HeadersContext): HeaderRule[] {
   return [

@@ -10,7 +10,7 @@ You don't use this crate directly. With `adapter-cloudflare` and `backend: { run
 
 - `ctx.kv` → Workers KV: `data: { kv: { driver: 'cloudflare-kv', binding: 'KV' } }`
 - `ctx.db` → D1: `data: { db: { driver: 'd1', binding: 'DB' } }`
-- `FYRQO_MODE` (a var) switches app and api mode at deploy time.
+- `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (vars, comma-separated paths) narrow the routes the build serves.
 - Realtime channels work over SSE + POST within one isolate; WebSockets on Workers need
   Durable Objects, which this crate does not provide yet.
 

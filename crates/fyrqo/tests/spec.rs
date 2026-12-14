@@ -1,7 +1,7 @@
 //! The shared fixtures in `packages/fyrqo/test/spec/fixtures` (also validated against the JSON Schema
 //! by the TS tests) deserialize into the generated types and survive a round trip.
 
-use fyrqo::spec::{AppOptions, ClientManifest, ContractSchemas, Css, Driver, Mode, Operation, Prerender, Toggle};
+use fyrqo::spec::{AppOptions, ClientManifest, ContractSchemas, Css, Driver, Operation, Prerender, Toggle};
 use indexmap::IndexMap;
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -22,7 +22,9 @@ fn round_trip<T: DeserializeOwned + Serialize + PartialEq + std::fmt::Debug>(jso
 #[test]
 fn app_options() {
     let o: AppOptions = round_trip(fixture!("options.json"));
-    assert_eq!(o.mode, Some(Mode::Api));
+    let routes = o.routes.as_ref().expect("routes");
+    assert_eq!(routes.include.as_ref().map(|i| i[0].path.as_str()), Some("/api"));
+    assert!(routes.exclude.as_ref().is_some_and(|e| e[0].exact));
     assert_eq!(o.prerender, Some(Toggle::Off));
     assert_eq!(o.cors_options().map(|c| c.max_age), Some(Some(600)));
     assert_eq!(o.data.as_ref().and_then(|d| d.kv.as_ref()).map(|k| k.driver), Some(Driver::CloudflareKv));
@@ -49,7 +51,7 @@ fn operations_and_channels() {
 
 #[test]
 fn unknown_values_are_refused() {
-    assert!(serde_json::from_str::<AppOptions>(r#"{"mode":"nope"}"#).is_err());
+    assert!(serde_json::from_str::<AppOptions>(r#"{"routes":{"include":["/api"]}}"#).is_err());
     assert!(serde_json::from_str::<AppOptions>(r#"{"cors":{"origins":["*"],"typo":1}}"#).is_err());
     assert!(serde_json::from_str::<AppOptions>(r#"{"data":{"kv":{"driver":"redis"}}}"#).is_err());
 }

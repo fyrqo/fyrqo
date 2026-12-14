@@ -56,7 +56,7 @@ async fn app(request: Request, platform: Arc<dyn Platform>) -> Response {
             r.headers_mut().insert("content-type", "text/plain; charset=utf-8".parse().unwrap());
             r
         }
-        "/env" => fyrqo::json(&serde_json::json!({ "mode": platform.env("FYRQO_MODE") })),
+        "/env" => fyrqo::json(&serde_json::json!({ "include": platform.env("FYRQO_ROUTES_INCLUDE") })),
         "/whoami" => {
             fyrqo::json(&serde_json::json!({ "url": request.uri().to_string(), "ip": platform.client_address() }))
         }

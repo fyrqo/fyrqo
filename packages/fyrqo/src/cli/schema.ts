@@ -5,9 +5,23 @@ const str = (doc: string, def?: unknown): Spec => ({ type: 'string', doc, defaul
 const num = (doc: string, def?: unknown): Spec => ({ type: 'number', doc, default: def })
 const bool = (doc: string, def?: unknown): Spec => ({ type: 'boolean', doc, default: def })
 
+/** A path in a rule: a base path, or `{ path, exact: true }` for that path alone. */
+const pathRule: Spec = {
+  type: 'union',
+  of: [
+    { type: 'string', doc: 'A base path: it and every path under it.' },
+    {
+      type: 'object',
+      doc: 'A path, alone with `exact: true`.',
+      keys: { path: str('The path.'), exact: bool('`true`: this path alone.', false) },
+    },
+  ],
+  doc: 'A base path (`/api`), or `{ path, exact: true }`.',
+}
+
 const cors: Spec = {
   type: 'object',
-  doc: 'Cross-origin access for browsers on other origins (api mode with a separate frontend). Off unless set.',
+  doc: 'Cross-origin access for browsers on other origins (a frontend served elsewhere). Off unless set.',
   keys: {
     origins: {
       type: 'array',
@@ -172,7 +186,7 @@ export const appSpec: Spec = {
           },
         },
       },
-      doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a prefix ends in `*`), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes.",
+      doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes.",
     },
     isr: {
       type: 'object',
@@ -482,7 +496,7 @@ export const configSpec: Spec = {
     adapter: { type: 'any', doc: 'Deployment adapter. Default: `fyrqo/adapters/bun`.' },
     backend: {
       type: 'object',
-      doc: 'Which runtime serves the app, and what it serves.',
+      doc: 'Which runtime serves the app, and which routes.',
       keys: {
         runtime: {
           type: 'enum',
@@ -490,11 +504,21 @@ export const configSpec: Spec = {
           doc: 'Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it.',
           default: d.RUNTIME,
         },
-        mode: {
-          type: 'env',
-          of: { type: 'enum', values: ['app', 'api'] },
-          doc: '`app`: pages, frontend and API. `api`: API only. `--mode` or `FYRQO_MODE` override it at deploy time.',
-          default: d.MODE,
+        routes: {
+          type: 'object',
+          doc: 'Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time.',
+          keys: {
+            include: {
+              type: 'array',
+              of: pathRule,
+              doc: 'Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment.',
+            },
+            exclude: {
+              type: 'array',
+              of: pathRule,
+              doc: 'The routes under these paths are left out, after `include`.',
+            },
+          },
         },
         crate: str("Rust runtime: the app's server crate directory.", d.RUST_CRATE),
         cors: {

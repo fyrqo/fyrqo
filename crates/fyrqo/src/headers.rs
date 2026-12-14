@@ -9,12 +9,9 @@ use http::{HeaderMap, HeaderName, HeaderValue};
 #[derive(Clone, Debug, Default)]
 pub struct Defaulted(pub Vec<&'static str>);
 
-/// True if `path` matches a rule's path: exact, or a prefix when the rule's path ends in `*`.
+/// True if a rule's path covers `path`: the path and what is under it (`crate::paths`).
 pub fn path_matches(pattern: &str, path: &str) -> bool {
-    match pattern.strip_suffix('*') {
-        Some(prefix) => path.starts_with(prefix),
-        None => path == pattern,
-    }
+    crate::paths::path_matches(pattern, path, false)
 }
 
 /// Which path-specific rules (not `/*`) setting or removing a document policy (`Content-Security-Policy`,
@@ -30,6 +27,7 @@ pub fn policy_key(rules: &[HeaderRule], path: &str) -> String {
         .enumerate()
         .filter(|(_, r)| {
             r.path != "/*"
+                && r.path != "/"
                 && path_matches(&r.path, path)
                 && (r.set.keys().any(|k| policy(k)) || r.remove.iter().any(|k| policy(k)))
         })
@@ -116,7 +114,7 @@ mod tests {
         assert!(path_matches("/docs/*", "/docs/a/b"));
         assert!(!path_matches("/docs/*", "/docs"));
         assert!(path_matches("/feed.xml", "/feed.xml"));
-        assert!(!path_matches("/feed.xml", "/feed.xml/x"));
+        assert!(path_matches("/feed.xml", "/feed.xml/x"));
     }
 
     #[test]

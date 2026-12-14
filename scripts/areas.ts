@@ -18,6 +18,7 @@ export const AREAS = {
     headers: 'headers.ts',
     http: 'http.ts',
     packages: 'packages.ts',
+    paths: 'paths.ts',
     raster: 'raster.ts',
     serial: 'serial.ts',
     keys: 'keys.ts',

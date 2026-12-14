@@ -64,7 +64,9 @@ export const BUDGETS = {
   // 4.9 KB until the browser's state before the paint (RFC 0014): `persist.reflect` (keeps `<html>` in step),
   // `persist.source` (the server's snapshot or the saved copy), `bootValue`, and the saved copy's reader shared
   // with before-paint scripts: +243 B, 5,012 → 5,255 B.
-  store: 5.14 * 1024,
+  // 5.14 KB until one path rule for every option (RFC 0028 §7): a store's `routes` match a base path and what is
+  // under it, `*` segments and globs, as headers and route lists do on both runtimes: +134 B, 5,263 → 5,397 B.
+  store: 5.28 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -89,7 +91,8 @@ export const BUDGETS = {
   // 10.19 KB until who may change a store (see `store`): +298 B, 10,432 → 10,730 B.
   // 10.48 KB until stores on the server (see `store`): +292 B, 10,732 → 11,024 B.
   // 10.77 KB until the browser's state before the paint (see `store`): +325 B, 11,024 → 11,349 B.
-  'store-full': 11.09 * 1024,
+  // 11.09 KB until one path rule for every option (see `store`): +81 B, 11,356 → 11,437 B.
+  'store-full': 11.17 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -129,7 +132,8 @@ export const BUDGETS = {
   // 6.26 KB until client navigation ran an inline module script only once per text (RFC 0017): Chromium keeps
   // every inline module it runs until the page closes, and running the island loader again on each visit to a page
   // with islands kept about 1 KB per navigation (found by e2e/leaks.test.ts), +56 B (6,409 → 6,465 B).
-  router: 6.32 * 1024,
+  // 6.32 KB until one path rule for every option (see `store`), which the document-policy check uses: +4 B.
+  router: 6.33 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

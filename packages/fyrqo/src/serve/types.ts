@@ -13,6 +13,8 @@ export interface FetchApp {
 /** What an app may run once before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it. */
 export interface Starts {
   init?(env: Record<string, unknown>): unknown
+  /** Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file. */
+  served?(path: string, platform: unknown): boolean
 }
 
 /** A plain handler is accepted too: `(request, platform) => Response`. */
@@ -82,6 +84,6 @@ export interface ServeOptions extends Omit<Spec.ServeOptions, 'compression' | 'l
         redact?: string[]
         write?: (entry: LogEntry) => void
       }
-  /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`. */
+  /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_ROUTES_INCLUDE: '/api' }`. */
   env?: Record<string, unknown>
 }

@@ -74,7 +74,7 @@ test('files served from the CDN get the header rules the function applies', asyn
     { handle: 'hit' },
     { src: '^/.*$', headers: { 'X-Robots-Tag': 'noindex' }, continue: true },
     {
-      src: '^/pricing$',
+      src: '^/pricing(?:/.*)?$',
       headers: { 'Content-Security-Policy': "default-src 'self'" },
       continue: true,
     },

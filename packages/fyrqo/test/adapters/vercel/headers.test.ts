@@ -92,11 +92,15 @@ describe('a header one rule sets and a later one removes', () => {
     const hit = routes.findIndex((r) => r.handle === 'hit')
     expect(routes.slice(hit + 1)).toEqual([
       {
-        src: '^(?!(?:/embed/.*|/open)$)/.*$',
+        src: '^(?!(?:/embed/.*|/open(?:/.*)?)$)/.*$',
         headers: { 'X-Frame-Options': 'DENY' },
         continue: true,
       },
-      { src: '^(?!(?:/open)$)/.*$', headers: { 'X-Robots-Tag': 'noindex' }, continue: true },
+      {
+        src: '^(?!(?:/open(?:/.*)?)$)/.*$',
+        headers: { 'X-Robots-Tag': 'noindex' },
+        continue: true,
+      },
       {
         src: '^/embed/partners/.*$',
         headers: { 'X-Frame-Options': 'SAMEORIGIN' },

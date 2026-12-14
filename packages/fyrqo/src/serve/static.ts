@@ -105,6 +105,7 @@ export async function serveStatic(
   request: Request,
   options: StaticOptions,
   files: Files,
+  served: (path: string) => boolean = () => true,
 ): Promise<Response | null> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null
   let pathname: string
@@ -132,11 +133,19 @@ export async function serveStatic(
   for (const candidate of candidates) {
     const path = normalize(join(root, candidate))
     if (path !== root && !path.startsWith(root.endsWith(sep) ? root : root + sep)) return null
+    // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404).
+    if (candidate.endsWith('.html') && !served(pagePath(candidate, index))) return null
     const info = await files.stat(path)
     if (!info) continue
     return respond(request, path, info, pathname, options, files)
   }
   return null
+}
+
+/** The route path of a prerendered page's file: `/about.html` → `/about`, `/blog/index.html` → `/blog`. */
+function pagePath(file: string, index: string | false): string {
+  const path = index && file.endsWith(`/${index}`) ? file.slice(0, -index.length) : file
+  return path.replace(/\.html$/, '').replace(/(.)\/$/, '$1') || '/'
 }
 
 const CACHE_DEFAULT: ReadonlySet<string> = new Set(['cache-control'])

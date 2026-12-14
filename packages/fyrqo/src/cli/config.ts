@@ -6,10 +6,12 @@ import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
 import * as d from '#config/defaults'
 import { SQLITE_PATH } from '#config/defaults'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
+import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions } from '#data'
 import type { JsonSchemaConverter, OpenApiOptions } from '#openapi'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
+import type { PathRule, RouteLists as SpecRouteLists } from '#spec'
 import type { DepEquivalent } from './add.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
@@ -21,7 +23,6 @@ import { configSpec } from './schema.ts'
 import type { TypeScriptOptions } from './sources.ts'
 
 export type Runtime = 'ts' | 'rust'
-export type Mode = 'app' | 'api'
 
 /** What a deployment adapter receives after `fyrqo build`. */
 export interface AdapterContext {
@@ -53,8 +54,8 @@ export interface AdapterContext {
    * their tags. An adapter that prerenders pages itself calls it on its output.
    */
   previews?: (dir: string, paths: string[]) => Promise<void>
-  /** The resolved backend: which runtime and default mode this build targets. */
-  backend?: { runtime: Runtime; mode: Mode }
+  /** The resolved backend: which runtime this build targets. */
+  backend?: { runtime: Runtime }
   /**
    * `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same
    * app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`).
@@ -169,10 +170,12 @@ export interface BackendOptions {
   /** `ts` (default) or `rust`. Chosen at build time; `--runtime` / `FYRQO_RUNTIME` override it. */
   runtime?: Runtime
   /**
-   * `app` (default): pages, frontend serving and API. `api`: API only (endpoints and hooks).
-   * Per stage if you like (`{ dev: 'app', production: 'api' }`); `--mode` / `FYRQO_MODE` override it.
+   * Which routes this build serves: `include` first (none: every route), then `exclude`. A path is a base (`/api` is
+   * `/api` and everything under it), `*` one segment, `{ path, exact: true }` that path alone. A route left out is not
+   * built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at
+   * deploy time.
    */
-  mode?: Env<Mode>
+  routes?: RouteLists
   /** Rust runtime: the app's server crate directory. Default `server`. */
   crate?: string
   /** Cross-origin access for browsers on other origins. Off unless set. */
@@ -181,7 +184,7 @@ export interface BackendOptions {
 
 /**
  * The production server (`@fyrqo/serve` on Bun, Node and Deno; `fyrqo-server` in Rust). Plain
- * data, because it is written into the build. `--port`, `--host` and `--mode` and the `PORT` /
+ * data, because it is written into the build. `--port`, `--host`, `--include` and `--exclude`, and the `PORT` /
  * `HOST` environment variables override it at deploy time.
  */
 export type ServerOptions = Omit<
@@ -226,7 +229,7 @@ export interface FyrqoConfig {
     transports?: ('websocket' | 'sse')[]
   }
   /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. */
-  app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data' | 'headers'> & {
+  app?: Omit<AppOptions, 'dev' | 'routes' | 'cors' | 'data' | 'headers'> & {
     /**
      * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package
      * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`.
@@ -523,7 +526,12 @@ export interface ResolvedConfig {
   root: string
   stage: Stage
   adapter: Adapter | undefined
-  backend: { runtime: Runtime; mode: Mode; crate: string; cors: CorsOptions | false }
+  backend: {
+    runtime: Runtime
+    routes: SpecRouteLists | undefined
+    crate: string
+    cors: CorsOptions | false
+  }
   server: ServerOptions
   typescript: TypeScriptOptions
   portable: boolean
@@ -570,7 +578,6 @@ export interface ResolvedConfig {
 /** Overrides from the command line; they win over the environment and the config file. */
 export interface ConfigOverrides {
   runtime?: string | undefined
-  mode?: string | undefined
 }
 
 /** Identity helper that types `fyrqo.config.ts`. */
@@ -588,22 +595,27 @@ function pick<T extends string>(
   throw new Error(`[fyrqo] Invalid ${what} "${value}": expected ${allowed.join(' or ')}.`)
 }
 
-/** Runtime and mode: CLI flag, then environment variable, then config, then default. */
+/** Runtime: CLI flag, then environment variable, then config, then default. */
 export function resolveBackend(
   backend: BackendOptions | undefined,
-  stage: Stage,
   overrides: ConfigOverrides = {},
-): { runtime: Runtime; mode: Mode } {
+): { runtime: Runtime } {
   const runtime =
     pick<Runtime>('--runtime', overrides.runtime, ['ts', 'rust']) ??
     pick<Runtime>(d.ENV_RUNTIME, readEnv(d.ENV_RUNTIME), ['ts', 'rust']) ??
     backend?.runtime ??
     d.RUNTIME
-  const mode =
-    pick<Mode>('--mode', overrides.mode, ['app', 'api']) ??
-    pick<Mode>(d.ENV_MODE, readEnv(d.ENV_MODE), ['app', 'api']) ??
-    resolveEnv(backend?.mode, stage, d.MODE)
-  return { runtime, mode }
+  return { runtime }
+}
+
+/** `backend.routes` as the runtimes read it: each path an object, `exact` spelled out. */
+export function routeLists(lists: RouteLists | undefined): SpecRouteLists | undefined {
+  if (!lists) return undefined
+  const rules = (ps: readonly PathPattern[]): PathRule[] => ps.map(patternOf)
+  return {
+    ...(lists.include ? { include: rules(lists.include) } : {}),
+    ...(lists.exclude ? { exclude: rules(lists.exclude) } : {}),
+  }
 }
 
 /** Fails clearly when the adapter cannot deploy the chosen runtime. */
@@ -794,11 +806,16 @@ export async function loadConfig(
     if (existsSync(file)) {
       const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
       config = mod.default ?? {}
+      if (config.backend && 'mode' in config.backend)
+        throw new Error(
+          `[fyrqo] ${name}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
+        )
       assertValid(config, configSpec, name)
       break
     }
   }
-  const { runtime, mode } = resolveBackend(config.backend, stage, overrides)
+  const { runtime } = resolveBackend(config.backend, overrides)
+  const routes = routeLists(config.backend?.routes)
   checkAdapter(config.adapter, runtime)
   if (runtime === 'rust' && config.portable === false)
     throw new Error(
@@ -826,7 +843,7 @@ export async function loadConfig(
     root,
     stage,
     adapter: config.adapter,
-    backend: { runtime, mode, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
+    backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
     server: config.server ?? {},
     typescript: config.typescript ?? {},
     portable: config.portable ?? d.PORTABLE,
@@ -842,7 +859,7 @@ export async function loadConfig(
     },
     app: {
       ...app,
-      mode,
+      ...(routes ? { routes } : {}),
       cors,
       ...(config.data ? { data: resolveDataPaths(root, config.data) } : {}),
       ...(config.realtime ? { realtime: config.realtime } : {}),

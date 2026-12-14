@@ -31,8 +31,9 @@ export default defineConfig({
 })
 ```
 
-- A path is exact (`/feed.xml`) or a prefix ending in `*`: `/docs/*` matches everything under `/docs/`, and `/*`
-  matches every path.
+- A path is a base: `/docs` matches `/docs` and everything under it, by whole segments (never `/docsx`). `/docs/*`
+  matches what is under `/docs` but not `/docs` itself, `/` and `/*` every path, and `*` elsewhere one segment. The
+  same rule as [route lists](/docs/api-mode) and `rateLimit`.
 - Rules apply in the order written, after `security`. For one header, the last matching rule wins.
 - A rule fills in a header the response does not have, and replaces Fyrqo's defaults (the `Cache-Control` of a page,
   of a file). It does not replace a header your code set (`setHeader` in a loader, a `+server.ts` response, hooks):

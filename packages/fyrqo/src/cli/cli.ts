@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
-import { CACHE_IMMUTABLE, DEV_PORT } from '#config/defaults'
+import { CACHE_IMMUTABLE, DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE } from '#config/defaults'
 import { FEATURE_PACKAGES } from '#config/packages'
 import { add } from './add.ts'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
@@ -57,7 +57,12 @@ export async function run(args: string[]): Promise<void> {
   const portArg = flag(args, '--port')
   const port = portArg ? Number(portArg) : undefined
   const strict = args.includes('--strict-port')
-  const overrides = { runtime: flag(args, '--runtime'), mode: flag(args, '--mode') }
+  const overrides = { runtime: flag(args, '--runtime') }
+  // Deploy-time route lists, as a built server takes them: they narrow what `backend.routes` serves.
+  const include = flag(args, '--include')
+  const exclude = flag(args, '--exclude')
+  if (include) process.env[ENV_ROUTES_INCLUDE] = include
+  if (exclude) process.env[ENV_ROUTES_EXCLUDE] = exclude
   // Read by the Cloudflare adapter, under the name Cloudflare's own tools use.
   const cfEnv = flag(args, '--cf-env')
   if (cfEnv) process.env.CLOUDFLARE_ENV = cfEnv
@@ -171,7 +176,9 @@ export async function run(args: string[]): Promise<void> {
       .filter(
         (a, i, all) =>
           !a.startsWith('-') &&
-          !['--root', '--port', '--runtime', '--mode', '--cf-env'].includes(all[i - 1] ?? ''),
+          !['--root', '--port', '--runtime', '--include', '--exclude', '--cf-env'].includes(
+            all[i - 1] ?? '',
+          ),
       )
     await add(config, names, {
       dev: args.includes('-d') || args.includes('--dev'),
@@ -281,7 +288,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       },
       ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
       ...(previews ? { previews } : {}),
-      backend: { runtime: config.backend.runtime, mode: config.backend.mode },
+      backend: { runtime: config.backend.runtime },
       images: {
         loader: config.images.loader,
         widths: config.images.widths,

@@ -332,10 +332,10 @@ const checks: Check[] = [
     },
   ],
   [
-    '--mode reaches the app as an env binding',
+    '--include reaches the app as an env binding',
     async (b) => {
       const j = await (await fetch(`${b}/env`)).json()
-      return ok(j.mode === 'api', JSON.stringify(j))
+      return ok(j.include === '/', JSON.stringify(j))
     },
   ],
   [
@@ -363,7 +363,7 @@ async function run(name: string): Promise<boolean> {
   console.log(`\n== ${name}`)
   const cmd = await servers[name]?.()
   if (!cmd) throw new Error(`unknown server ${name}`)
-  const proc = Bun.spawn([...cmd, '--port', '0', '--mode', 'api'], {
+  const proc = Bun.spawn([...cmd, '--port', '0', '--include', '/'], {
     env: { ...process.env, CONFORMANCE_STATIC: site },
     stdout: 'pipe',
     stderr: 'ignore',

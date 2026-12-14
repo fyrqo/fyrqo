@@ -31,39 +31,72 @@ const routes: RouteDef[] = [
 const html = { accept: 'text/html' }
 
 afterEach(() => {
-  delete process.env.FYRQO_MODE
+  delete process.env.FYRQO_ROUTES_INCLUDE
+  delete process.env.FYRQO_ROUTES_EXCLUDE
 })
 
-describe('api mode', () => {
-  const api = createHandler({ routes, manifest, options: { mode: 'api' } })
+describe('route lists (backend.routes)', () => {
+  const api = createHandler({
+    routes,
+    manifest,
+    options: { routes: { include: [{ path: '/api', exact: false }] } },
+  })
 
-  test('endpoints answer; pages do not exist', async () => {
+  test('include: the routes under its paths answer; the rest are 404', async () => {
     expect(await (await api(new Request('http://x/api/users'))).json()).toEqual([{ id: 1 }])
     const page = await api(new Request('http://x/', { headers: html }))
     expect(page.status).toBe(404)
+    // No page is served: errors are JSON, even for browsers.
     expect(page.headers.get('content-type')).toContain('application/json')
     expect(await page.json()).toEqual({ status: 404, message: 'Not found' })
-    const both = await api(new Request('http://x/both', { headers: html }))
-    expect(await both.json()).toEqual({ api: true })
+    const unknown = await api(new Request('http://x/nope', { headers: html }))
+    expect(unknown.headers.get('content-type')).toContain('application/json')
   })
-  test('unknown URLs are JSON 404s, even for browsers', async () => {
-    const res = await api(new Request('http://x/nope', { headers: html }))
-    expect(res.status).toBe(404)
-    expect(res.headers.get('content-type')).toContain('application/json')
-  })
-  test('FYRQO_MODE overrides the build at deploy time (env, or a platform binding)', async () => {
-    const app = createHandler({ routes, manifest, options: { mode: 'app' } })
-    expect((await app(new Request('http://x/', { headers: html }))).status).toBe(200)
-    const asApi = await app(new Request('http://x/', { headers: html }), {
-      env: { FYRQO_MODE: 'api' },
+  test('a served route with a page and an endpoint serves both', async () => {
+    const both = createHandler({
+      routes,
+      manifest,
+      options: { routes: { include: [{ path: '/both', exact: false }] } },
     })
-    expect(asApi.status).toBe(404)
-    process.env.FYRQO_MODE = 'api'
+    expect(
+      (await both(new Request('http://x/both', { headers: html }))).headers.get('content-type'),
+    ).toContain('text/html')
+    expect(await (await both(new Request('http://x/both'))).json()).toEqual({ api: true })
+  })
+  test('exclude, after include; exact: that path alone', async () => {
+    const app = createHandler({
+      routes,
+      manifest,
+      options: {
+        routes: {
+          exclude: [
+            { path: '/', exact: true },
+            { path: '/api', exact: false },
+          ],
+        },
+      },
+    })
+    expect((await app(new Request('http://x/', { headers: html }))).status).toBe(404)
+    expect((await app(new Request('http://x/api/users'))).status).toBe(404)
+    expect((await app(new Request('http://x/both', { headers: html }))).status).toBe(200)
+  })
+  test('deploy-time lists narrow the build, never widen it (env, or a platform binding)', async () => {
+    const app = createHandler({ routes, manifest })
+    expect((await app(new Request('http://x/', { headers: html }))).status).toBe(200)
+    const bound = await app(new Request('http://x/', { headers: html }), {
+      env: { FYRQO_ROUTES_INCLUDE: '/api' },
+    })
+    expect(bound.status).toBe(404)
+    process.env.FYRQO_ROUTES_EXCLUDE = '/api, /both'
     const fromEnv = createHandler({ routes, manifest })
-    expect((await fromEnv(new Request('http://x/', { headers: html }))).status).toBe(404)
-    process.env.FYRQO_MODE = 'nonsense'
-    const ignored = createHandler({ routes, manifest })
-    expect((await ignored(new Request('http://x/', { headers: html }))).status).toBe(200)
+    expect((await fromEnv(new Request('http://x/api/users'))).status).toBe(404)
+    expect((await fromEnv(new Request('http://x/', { headers: html }))).status).toBe(200)
+    // The build serves /api alone: a deployment can't bring the pages back.
+    delete process.env.FYRQO_ROUTES_EXCLUDE
+    process.env.FYRQO_ROUTES_INCLUDE = '/'
+    expect((await api(new Request('http://x/', { headers: html }))).status).toBe(404)
+    expect(api.served('/api/users')).toBe(true)
+    expect(api.served('/')).toBe(false)
   })
 })
 

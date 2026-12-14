@@ -43,24 +43,30 @@ describe('deploy args', () => {
     delete process.env.PORT
     delete process.env.HOST
   })
-  test('--port, --host, --mode (also with =)', () => {
-    expect(parseArgs(['--port', '8080', '--host=127.0.0.1', '--mode', 'api', 'other'])).toEqual({
-      port: 8080,
-      host: '127.0.0.1',
-      mode: 'api',
-    })
+  test('--port, --host, --include, --exclude (also with =)', () => {
+    expect(
+      parseArgs([
+        '--port',
+        '8080',
+        '--host=127.0.0.1',
+        '--include',
+        '/api',
+        '--exclude=/api/x',
+        'other',
+      ]),
+    ).toEqual({ port: 8080, host: '127.0.0.1', include: '/api', exclude: '/api/x' })
     expect(() => parseArgs(['--port', 'x'])).toThrow('invalid --port')
-    expect(() => parseArgs(['--mode', 'web'])).toThrow('--mode must be app or api')
+    expect(() => parseArgs(['--mode', 'api'])).toThrow('--mode is gone: --include <paths>')
     expect(() => parseArgs(['--host'])).toThrow('--host needs a value')
   })
-  test('flags beat env, env beats options, options beat defaults; --mode becomes an env binding', () => {
+  test('flags beat env, env beats options, options beat defaults; --include becomes an env binding', () => {
     expect(withDeployArgs({})).toMatchObject({ port: 3000, host: '0.0.0.0' })
     expect(withDeployArgs({ port: 4000, host: 'h' })).toMatchObject({ port: 4000, host: 'h' })
     process.env.PORT = '5000'
     process.env.HOST = 'e'
     expect(withDeployArgs({ port: 4000, host: 'h' })).toMatchObject({ port: 5000, host: 'e' })
-    const o = withDeployArgs({ port: 4000, env: { A: 1 } }, ['--port', '6000', '--mode', 'api'])
+    const o = withDeployArgs({ port: 4000, env: { A: 1 } }, ['--port', '6000', '--include', '/api'])
     expect(o.port).toBe(6000)
-    expect(o.env).toEqual({ A: 1, FYRQO_MODE: 'api' })
+    expect(o.env).toEqual({ A: 1, FYRQO_ROUTES_INCLUDE: '/api' })
   })
 })

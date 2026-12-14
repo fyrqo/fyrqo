@@ -1,7 +1,7 @@
 //! App options and the client manifest: the same JSON the TypeScript build writes.
 
 // The shapes come from `@fyrqo/spec` (generated into `spec.rs`); this file adds behaviour.
-pub use crate::spec::{AppOptions, Builtin, ClientManifest, Css, IsrOptions, Mode, Prerender};
+pub use crate::spec::{AppOptions, Builtin, ClientManifest, Css, IsrOptions, PathRule, Prerender, RouteLists};
 
 impl AppOptions {
     pub fn from_json(json: &str) -> Result<AppOptions, serde_json::Error> {

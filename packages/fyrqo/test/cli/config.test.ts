@@ -5,33 +5,23 @@ import { join } from 'node:path'
 import { checkAdapter, defineConfig, loadConfig, resolveBackend } from '../../src/cli/config.ts'
 
 afterEach(() => {
-  delete process.env.FYRQO_MODE
   delete process.env.FYRQO_RUNTIME
 })
 
-describe('runtime and mode', () => {
-  test('defaults: js, app', () => {
-    expect(resolveBackend(undefined, 'production')).toEqual({ runtime: 'ts', mode: 'app' })
+describe('runtime', () => {
+  test('default: ts', () => {
+    expect(resolveBackend(undefined)).toEqual({ runtime: 'ts' })
   })
   test('config, then env, then flags win', () => {
-    const backend = {
-      runtime: 'rust' as const,
-      mode: { dev: 'app' as const, production: 'api' as const },
-    }
-    expect(resolveBackend(backend, 'production')).toEqual({ runtime: 'rust', mode: 'api' })
-    expect(resolveBackend(backend, 'dev')).toEqual({ runtime: 'rust', mode: 'app' })
-    process.env.FYRQO_MODE = 'app'
+    const backend = { runtime: 'rust' as const }
+    expect(resolveBackend(backend)).toEqual({ runtime: 'rust' })
     process.env.FYRQO_RUNTIME = 'ts'
-    expect(resolveBackend(backend, 'production')).toEqual({ runtime: 'ts', mode: 'app' })
-    expect(resolveBackend(backend, 'production', { mode: 'api', runtime: 'rust' })).toEqual({
-      runtime: 'rust',
-      mode: 'api',
-    })
+    expect(resolveBackend(backend)).toEqual({ runtime: 'ts' })
+    expect(resolveBackend(backend, { runtime: 'rust' })).toEqual({ runtime: 'rust' })
   })
   test('bad values fail with the source named', () => {
-    expect(() => resolveBackend(undefined, 'dev', { mode: 'web' })).toThrow('Invalid --mode "web"')
     process.env.FYRQO_RUNTIME = 'go'
-    expect(() => resolveBackend(undefined, 'dev')).toThrow('Invalid FYRQO_RUNTIME "go"')
+    expect(() => resolveBackend(undefined)).toThrow('Invalid FYRQO_RUNTIME "go"')
   })
   test('adapters declare the runtimes they deploy', () => {
     const tsOnly = { name: 'fyrqo/adapters/node', build: async () => {} }
@@ -49,7 +39,7 @@ describe('runtime and mode', () => {
 })
 
 test('defineConfig returns the config as given (it only adds types)', () => {
-  const config = { backend: { mode: 'api' as const } }
+  const config = { backend: { routes: { include: ['/api'] } } }
   expect(defineConfig(config)).toBe(config)
 })
 
@@ -65,26 +55,36 @@ describe('loadConfig', () => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
   })
 
-  test('fills every default and passes mode and cors to the app', async () => {
+  test('fills every default and passes the route lists and cors to the app', async () => {
     const root = project(
-      `export default { backend: { mode: { production: 'api' }, cors: { origins: ['https://a.dev'] } } }`,
+      `export default { backend: { routes: { include: ['/api', { path: '/', exact: true }] }, cors: { origins: ['https://a.dev'] } } }`,
     )
     const c = await loadConfig(root, 'production')
+    const routes = {
+      include: [
+        { path: '/api', exact: false },
+        { path: '/', exact: true },
+      ],
+    }
     expect(c.backend).toEqual({
       runtime: 'ts',
-      mode: 'api',
+      routes,
       crate: 'server',
       cors: { origins: ['https://a.dev'] },
     })
-    expect(c.app.mode).toBe('api')
+    expect(c.app.routes).toEqual(routes)
     expect(c.app.cors).toEqual({ origins: ['https://a.dev'] })
     expect(c.port).toBe(3977)
     expect(c.portAttempts).toBe(20)
     expect(c.inlineCssLimit).toBe(14_000)
     expect(c.budgets).toEqual({ clientJs: 30, css: 20 })
     expect(c.outDir).toBe(join(root, 'dist'))
-    const dev = await loadConfig(root, 'dev')
-    expect(dev.backend.mode).toBe('app')
+  })
+  test('`backend.mode` is gone: the error names what replaces it', async () => {
+    const root = project(`export default { backend: { mode: 'api' } }`)
+    await expect(loadConfig(root)).rejects.toThrow(
+      '`backend.mode` is gone. List what this build serves in `backend.routes`',
+    )
   })
   test('an outDir the build would empty with the project in it is refused', async () => {
     for (const [outDir, why] of [
@@ -127,7 +127,7 @@ describe('loadConfig', () => {
     const dir = mkdtempSync(join(tmpdir(), 'fyrqo-config-'))
     dirs.push(dir)
     const c = await loadConfig(dir)
-    expect(c.backend.mode).toBe('app')
+    expect(c.backend.routes).toBeUndefined()
     expect(c.backend.cors).toBe(false)
   })
 })

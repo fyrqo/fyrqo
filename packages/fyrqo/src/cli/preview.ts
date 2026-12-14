@@ -23,7 +23,6 @@ export async function preview(
     // The Rust preview runs `server.workers` threads, as production does.
     workers: 1,
     shutdown: { ...config.server.shutdown, signals: false },
-    env: { FYRQO_MODE: config.backend.mode },
     // As in production: the server does not start without its required variables.
     requiredEnv: requiredServerEnv(config.env),
   }
@@ -76,7 +75,7 @@ export async function preview(
     if (!existsSync(binary))
       throw new Error('No Rust build found. Run `fyrqo build --runtime rust` first.')
     const proc = Bun.spawn([binary, '--port', String(wanted), '--host', 'localhost'], {
-      env: { ...process.env, FYRQO_DIST: config.outDir, FYRQO_MODE: config.backend.mode },
+      env: { ...process.env, FYRQO_DIST: config.outDir },
       stdout: 'inherit',
       stderr: 'inherit',
     })

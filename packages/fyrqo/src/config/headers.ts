@@ -4,10 +4,11 @@
  */
 import * as d from './defaults.ts'
 import { type Env, isPerStage, resolveEnv, type Stage } from './env.ts'
+import { pathMatches } from './paths.ts'
 
 /** Headers for the responses whose path matches (`HeaderRule` in @fyrqo/spec). */
 export interface HeaderRule {
-  /** An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path). */
+  /** A base path: `/docs` and every path under it (see `./paths.ts`). `/` and `/*` are every path. */
   path: string
   set?: Record<string, string>
   remove?: string[]
@@ -50,10 +51,10 @@ export interface SecurityConfig {
   referrerPolicy?: string | false
 }
 
-/** True if `path` matches a rule's path: exact, or a prefix when the rule's path ends in `*`. */
-export function pathMatches(pattern: string, path: string): boolean {
-  return pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern
-}
+export { pathMatches } from './paths.ts'
+
+/** True if a rule applies to `path`: its path is a base covering `path` (see `./paths.ts`). */
+const ruleMatches = (rule: HeaderRule, path: string): boolean => pathMatches(rule.path, path)
 
 /**
  * Which path-specific rules (not `/*`) setting or removing a document policy (`Content-Security-Policy`,
@@ -65,7 +66,8 @@ export function policyKey(rules: readonly HeaderRule[], path: string): string {
   return rules
     .flatMap((r, i) =>
       r.path !== '/*' &&
-      pathMatches(r.path, path) &&
+      r.path !== '/' &&
+      ruleMatches(r, path) &&
       [...Object.keys(r.set ?? {}), ...(r.remove ?? [])].some(policy)
         ? [i]
         : [],
@@ -83,7 +85,7 @@ export function resolveHeaders(
 ): Map<string, string | null> {
   const out = new Map<string, string | null>()
   for (const rule of rules) {
-    if (!pathMatches(rule.path, path)) continue
+    if (!ruleMatches(rule, path)) continue
     for (const [name, value] of Object.entries(rule.set ?? {})) out.set(name.toLowerCase(), value)
     for (const name of rule.remove ?? []) out.set(name.toLowerCase(), null)
   }

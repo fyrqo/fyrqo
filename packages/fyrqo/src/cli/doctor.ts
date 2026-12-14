@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { arch, platform, release } from 'node:os'
 import { join, relative } from 'node:path'
 import { resolveSecurity } from '#config/headers'
+import { describeLists } from '#config/paths'
 import { loadConfig, type ResolvedConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 
@@ -182,7 +183,7 @@ export async function info(root: string, version: string): Promise<string[]> {
     const crates = findCrates(root, config.backend.crate)
     lines.push(
       `adapter      ${config.adapter?.name ?? 'none'}`,
-      `backend      ${config.backend.runtime} (${config.backend.mode})${crates.length ? `, ${crates.length} crate${crates.length === 1 ? '' : 's'}` : ''}`,
+      `backend      ${config.backend.runtime}${config.backend.routes ? ` (routes: ${describeLists(config.backend.routes)})` : ''}${crates.length ? `, ${crates.length} crate${crates.length === 1 ? '' : 's'}` : ''}`,
       `features     ${features.join(', ') || 'none'}`,
     )
   } catch (e) {
