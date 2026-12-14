@@ -243,6 +243,10 @@ export const BUDGET_CLIENT_JS = 30
 export const SOURCEMAP = false
 /** `sourcemap: 'hidden'`: where the maps go, in `dist`, out of what is served. */
 export const SOURCEMAP_DIR = 'sourcemaps'
+/** Production builds write no SBOM unless `sbom` (or `fyrqo build --sbom`) asks. */
+export const SBOM = false
+/** Where the app's SBOM goes, in `dist`, out of what is served. */
+export const SBOM_FILE = 'sbom.cdx.json'
 /** Brotli KB budget for CSS. */
 export const BUDGET_CSS = 20
 

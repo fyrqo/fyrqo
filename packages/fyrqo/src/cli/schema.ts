@@ -1434,6 +1434,10 @@ export const configSpec: Spec = {
       doc: "Source maps of a production build: `'hidden'` writes them to `dist/sourcemaps/`, never served or linked, for an error reporter; `true` puts them next to the files, linked. The dev server always has them.",
       default: d.SOURCEMAP,
     },
+    sbom: bool(
+      "Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json`: its npm packages as installed, the ones bundled into the browser build (marked `fyrqo:bundle: client`), and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build.",
+      d.SBOM,
+    ),
     navigation: { ...navigation, doc: 'Same as `app.navigation`.' },
     port: num('Dev server port; preview uses the next one.', d.DEV_PORT),
     portAttempts: num('Ports dev/preview try when the port is taken.', d.PORT_ATTEMPTS),

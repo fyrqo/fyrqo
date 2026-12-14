@@ -380,7 +380,9 @@
       "rfc": "0018",
       "id": "supply-chain",
       "feature": "SBOM, build attestations, reproducible-build check",
-      "status": "todo"
+      "status": "done",
+      "commit": "a65f5c4",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0018",

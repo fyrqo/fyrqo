@@ -189,6 +189,8 @@ export interface BuildResult {
   head: string
   /** Every source file the bundler read (absolute paths): what `fyrqo dev` watches. */
   inputs: string[]
+  /** The files the browser build bundled or inlined (absolute paths): what the SBOM marks as client code. */
+  clientInputs: string[]
 }
 
 const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
@@ -628,6 +630,7 @@ export async function build(
   let routerMoved: [string, string] | undefined
   /** Text files of the browser build: searched for the values of server variables. */
   const browserFiles: { file: string; text: string }[] = []
+  const clientInputs = new Set<string>()
   if (islands.size > 0 || routerEntry) {
     /** Variables only the server has, read by modules of the browser build. */
     const serverEnv = new Map<string, string[]>()
@@ -686,6 +689,8 @@ export async function build(
     })
     if (!client.success) fail('Client build', client.logs)
     read(client.metafile, config.root)
+    for (const key of Object.keys(client.metafile?.inputs ?? {}))
+      if (!key.includes(':')) clientInputs.add(resolve(config.root, key))
     if (!client.metafile)
       refuse(
         clientDir,
@@ -787,6 +792,8 @@ export async function build(
   })
   for (const { where, code } of painted) browserFiles.push({ file: where, text: code })
   const beforePaint = painted.map((p) => p.code)
+  // The loader and the before-paint scripts are Fyrqo's code, inlined into pages.
+  if (islands.size > 0 || painted.length > 0) clientInputs.add(Bun.resolveSync('#dom/loader', here))
 
   // 4. CSS: src/app.css plus every CSS file imported by components, in import order.
   let css: ClientManifest['css']
@@ -1031,6 +1038,7 @@ export default {
     headers,
     head,
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
+    clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),
   }
 }
 

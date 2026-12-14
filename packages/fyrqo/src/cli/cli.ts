@@ -1,6 +1,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve, sep } from 'node:path'
-import { CACHE_IMMUTABLE, DEV_PORT, ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE } from '#config/defaults'
+import {
+  CACHE_IMMUTABLE,
+  DEV_PORT,
+  ENV_ROUTES_EXCLUDE,
+  ENV_ROUTES_INCLUDE,
+  SBOM_FILE,
+} from '#config/defaults'
 import { FEATURE_PACKAGES } from '#config/packages'
 import type { RouteDef } from '#router'
 import { add } from './add.ts'
@@ -34,6 +40,7 @@ import {
   type RustWorkerOptions,
   writeRustTypes,
 } from './rust.ts'
+import { readCargo, writeAppSbom } from './sbom.ts'
 import { serverlessHost } from './workers.ts'
 
 const PKG: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
@@ -326,6 +333,19 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       },
       log,
     })
+    if (config.sbom || args.includes('--sbom')) {
+      const file = join(config.outDir, SBOM_FILE)
+      const client = writeAppSbom({
+        root,
+        file,
+        clientInputs: result.clientInputs,
+        ...(native
+          ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
+          : {}),
+        fyrqoVersion: VERSION,
+      })
+      log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
+    }
     console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
     return
   }

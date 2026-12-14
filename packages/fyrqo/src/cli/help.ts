@@ -27,6 +27,7 @@ Options:
   --strict-port        Fail instead of moving to the next free port
   --root <dir>         Project root (default: current directory)
   --cf-env <name>      Cloudflare: the wrangler environment to build, sync or dev for (env CLOUDFLARE_ENV)
+  --sbom               build: also write the app's SBOM (CycloneDX) to dist/sbom.cdx.json (config \`sbom\`)
   -v, --version
   -h, --help
 `
