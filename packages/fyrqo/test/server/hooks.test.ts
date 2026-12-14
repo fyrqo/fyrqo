@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { BACKGROUND_MAX_TASKS } from '../../src/config/defaults.ts'
 import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 import type { After, Before, LayoutModule, RouteDef } from '../../src/router/index.ts'
@@ -165,5 +166,37 @@ describe('before and after hooks (RFC 0019 §6)', () => {
     await Promise.all(tasks)
     expect(order.sort()).toEqual(['audit', 'email'])
     expect(errors).toEqual([['background', 'Error: lost']])
+  })
+
+  test('past BACKGROUND_MAX_TASKS, a response waits for its own deferred work, with no session too', async () => {
+    let open = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let done = 0
+    const h = app({
+      endpoint: {
+        GET: (ctx) => {
+          for (let i = 0; i <= BACKGROUND_MAX_TASKS; i++)
+            ctx.defer(async () => {
+              await gate
+              done++
+            })
+          return new Response('ok')
+        },
+      },
+    })
+    let answered = false
+    const response = get(h).then((r) => {
+      answered = true
+      return r
+    })
+    await Bun.sleep(20)
+    // Over the bound: this response holds until its own extra task has run.
+    expect(answered).toBe(false)
+    open()
+    expect(await (await response).text()).toBe('ok')
+    await Promise.all(tasks)
+    expect(done).toBe(BACKGROUND_MAX_TASKS + 1)
   })
 })

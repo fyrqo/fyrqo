@@ -110,7 +110,7 @@ import {
   SSRNode,
   SWAP_SCRIPT,
 } from './runtime.ts'
-import { noSession, requestSession, sessionConfig } from './session.ts'
+import { type LoadedSession, noSession, requestSession, sessionConfig } from './session.ts'
 import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
@@ -1369,19 +1369,32 @@ export function createHandler(app: App): Handler {
           }
         }
       : (): Promise<Response> => run(base)
-    // The request's scope: one instance of each store for its hooks, guards, loaders, actions, endpoints and renders
-    // (made here, so a render's copy of the scope shares it). The session's part only when there is one.
+    return inRequest(url, loaded, waitFor, answer)
+  }
+
+  /**
+   * Runs a request's answer in its scope: one instance of each store for its hooks, guards, loaders, actions,
+   * endpoints and renders (made here, so a render's copy of the scope shares it), the session's part only when there
+   * is one. Waits for the deferred work past `BACKGROUND_MAX_TASKS`, then writes the session.
+   */
+  async function inRequest(
+    url: URL,
+    loaded: LoadedSession | undefined,
+    waitFor: readonly Promise<unknown>[],
+    answer: () => Promise<Response>,
+  ): Promise<Response> {
     const data = new Map<unknown, unknown>()
     data.set(URL_KEY, url)
     data.set(STORES_KEY, new Map())
-    const scope = { data }
-    if (!loaded) return runInRequest(scope, answer)
-    const ends = new Set<() => void>()
-    // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
-    data.set(SESSION_KEY, loaded)
-    data.set(END_KEY, ends)
-    const response = await runInRequest(scope, answer)
+    const ends = loaded ? new Set<() => void>() : undefined
+    if (loaded) {
+      // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
+      data.set(SESSION_KEY, loaded)
+      data.set(END_KEY, ends)
+    }
+    const response = await runInRequest({ data }, answer)
     if (waitFor.length > 0) await Promise.allSettled(waitFor)
+    if (!loaded || !ends) return response
     // Before the session is written: `session`-scoped stores save into it.
     for (const end of ends) end()
     const committing = loaded.commit()
