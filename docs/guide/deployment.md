@@ -147,7 +147,11 @@ What each host serves:
 | Bun (`Bun.serve`) | yes | no | no | no |
 
 A host without something the options ask for says so when it starts (`server.tls.http3: false` quiets the HTTP/3
-note). The Rust server uses rustls with post-quantum hybrid key exchange first, TLS 1.2 and 1.3.
+note). The Rust server uses rustls with post-quantum hybrid key exchange first, TLS 1.2 and 1.3. It is built in
+when the config sets `server.tls` (the binary is larger, and its build longer), so a Rust server behind a proxy
+carries none of it; one built without it that is given `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` refuses to start and
+says why. To set the files only at deploy time, set `server.tls` to the paths the deploy uses, and the variables
+replace them.
 
 ### Access logs
 

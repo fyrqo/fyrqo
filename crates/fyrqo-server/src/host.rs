@@ -25,7 +25,7 @@ pub struct Running {
 impl Running {
     pub fn url(&self) -> String {
         let host = if self.addr.ip().is_unspecified() { "localhost".to_string() } else { self.addr.ip().to_string() };
-        let scheme = if crate::tls::tls_of(&self.server.options).is_some() { "https" } else { "http" };
+        let scheme = if crate::options::tls_of(&self.server.options).is_some() { "https" } else { "http" };
         format!("{scheme}://{host}:{}/", self.addr.port())
     }
     /// Graceful stop: no new connections; in-flight requests and background tasks finish
@@ -100,7 +100,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     let addr = listener.local_addr()?;
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     // HTTPS: the TCP side gets HTTP/2 or HTTP/1.1 by ALPN; HTTP/3 listens on the same port over UDP.
-    let tls = match crate::tls::tls_of(&server.options) {
+    let tls = match crate::options::tls_of(&server.options) {
         Some(t) => Some(secure(&t, addr, &server, request_timeout, stop_rx.clone())?),
         None => None,
     };
@@ -119,12 +119,27 @@ struct Limits {
 }
 
 /// What HTTPS adds to the TCP side: the handshake, and `Alt-Svc` when HTTP/3 runs.
+#[cfg(feature = "tls")]
 struct Secure {
     acceptor: tokio_rustls::TlsAcceptor,
     alt_svc: Option<http::HeaderValue>,
 }
 
+/// A server built without the `tls` feature never has one.
+#[cfg(not(feature = "tls"))]
+enum Secure {}
+
+impl Secure {
+    fn alt_svc(&self) -> Option<http::HeaderValue> {
+        #[cfg(feature = "tls")]
+        return self.alt_svc.clone();
+        #[cfg(not(feature = "tls"))]
+        match *self {}
+    }
+}
+
 /// Loads the certificate, watches it for renewal, and starts HTTP/3 next to TCP unless turned off.
+#[cfg(feature = "tls")]
 fn secure(
     tls: &crate::spec::TlsOptions,
     addr: SocketAddr,
@@ -142,6 +157,20 @@ fn secure(
         alt_svc = Some(crate::tls::alt_svc(addr.port()));
     }
     Ok(Secure { acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)), alt_svc })
+}
+
+/// Without the `tls` feature, TLS options stop the start: serving plain HTTP where HTTPS was asked for is worse.
+#[cfg(not(feature = "tls"))]
+fn secure(
+    _tls: &crate::spec::TlsOptions,
+    _addr: SocketAddr,
+    _server: &Arc<Server>,
+    _request_timeout: Duration,
+    _stop: tokio::sync::watch::Receiver<bool>,
+) -> std::io::Result<Secure> {
+    Err(std::io::Error::other(
+        "[fyrqo] server.tls (or FYRQO_TLS_CERT / FYRQO_TLS_KEY) is set, and this server was built without TLS: set `server.tls` in fyrqo.config.ts and build again (it adds fyrqo-server's `tls` feature)",
+    ))
 }
 
 /// Serves TCP connections until a stop or a signal, then drains: in-flight requests and background tasks finish
@@ -171,11 +200,12 @@ async fn accept_loop(
             accepted = listener.accept() => {
                 let Ok((stream, peer)) = accepted else { continue };
                 let _ = stream.set_nodelay(true);
-                let service = service(srv.clone(), peer, limits.request_timeout, tls.as_ref().map(|t| t.alt_svc.clone()));
+                let service = service(srv.clone(), peer, limits.request_timeout, tls.as_ref().map(|t| t.alt_svc()));
                 let (builder, tls, watcher) = (builder.clone(), tls.clone(), graceful.watcher());
                 tokio::spawn(async move {
                     match tls {
                         // The handshake runs in the connection's own task, bounded by the headers timeout.
+                        #[cfg(feature = "tls")]
                         Some(t) => {
                             let Ok(Ok(stream)) = tokio::time::timeout(limits.headers_timeout, t.acceptor.accept(stream)).await
                             else {
@@ -184,6 +214,8 @@ async fn accept_loop(
                             let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
                             let _ = watcher.watch(conn.into_owned()).await;
                         }
+                        #[cfg(not(feature = "tls"))]
+                        Some(t) => match *t {},
                         None => {
                             let conn = builder.serve_connection_with_upgrades(TokioIo::new(stream), service);
                             let _ = watcher.watch(conn.into_owned()).await;

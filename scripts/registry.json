@@ -394,6 +394,8 @@
     "cargo-test:fyrqo": {"kind":"step","job":"rust","cmd":["cargo","test","-p","fyrqo"],"roots":["crate:fyrqo"]},
     "memory-profile": {"kind":"step","job":"rust","cmd":["cargo","clippy","-p","fyrqo-server","--features","memory-profile","--all-targets","--","-D","warnings"],"roots":["crate:fyrqo-server"]},
     "memory-profile-test": {"kind":"step","job":"rust","cmd":["cargo","test","-p","fyrqo-server","--features","memory-profile","--test","ops"],"roots":["crate:fyrqo-server"]},
+    "tls": {"kind":"step","job":"rust","cmd":["cargo","clippy","-p","fyrqo-server","--features","tls","--all-targets","--","-D","warnings"],"roots":["crate:fyrqo-server"]},
+    "tls-test": {"kind":"step","job":"rust","cmd":["cargo","test","-p","fyrqo-server","--features","tls","--test","tls"],"roots":["crate:fyrqo-server"]},
     "wasm32": {"kind":"step","job":"rust","cmd":["cargo","build","-p","fyrqo","--target","wasm32-unknown-unknown"],"roots":["crate:fyrqo"]},
     "clippy-worker": {"kind":"step","job":"rust","cmd":["cargo","clippy","-p","fyrqo-worker","--target","wasm32-unknown-unknown","--","-D","warnings"],"roots":["crate:fyrqo-worker"]},
     "parity:basic": {"kind":"step","job":"rust","cmd":["bun","scripts/rust-parity.ts","examples/basic"],"roots":["scripts/rust-parity.ts","app:examples/basic","package.json","bunfig.toml","tsconfig.json","tsconfig.base.json"]},

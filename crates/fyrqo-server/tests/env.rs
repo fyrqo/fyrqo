@@ -50,3 +50,13 @@ async fn the_server_starts_when_they_are_set() {
     assert!(running.addr.port() > 0);
     running.stop().await;
 }
+
+/// Built without the `tls` feature, a server given TLS settings does not start: plain HTTP where HTTPS was asked
+/// for would be worse.
+#[cfg(not(feature = "tls"))]
+#[tokio::test]
+async fn tls_settings_without_the_tls_feature_stop_the_start() {
+    let o = ServeOptions::from_json(r#"{ "tls": { "cert": "c.pem", "key": "k.pem" } }"#).unwrap();
+    let Err(e) = fyrqo_server::serve(app(), o, local()).await else { panic!("the server started") };
+    assert!(e.to_string().contains("built without TLS"), "{e}");
+}

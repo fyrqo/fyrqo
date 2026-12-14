@@ -1,7 +1,6 @@
 //! HTTPS (`server.tls`): rustls on aws-lc-rs (post-quantum hybrid key exchange first), HTTP/2 or HTTP/1.1 chosen per connection (ALPN), and the same
 //! certificate for HTTP/3. A renewed certificate is read from disk and used without a restart.
 
-use crate::options::ServeOptions;
 use crate::spec::TlsOptions;
 use fyrqo::defaults as d;
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -11,16 +10,6 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
 
-/// The TLS options in force: `server.tls`, with `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) taking its place.
-pub fn tls_of(options: &ServeOptions) -> Option<TlsOptions> {
-    let env =
-        |name: &str| options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty());
-    match (env(d::ENV_TLS_CERT), env(d::ENV_TLS_KEY)) {
-        (Some(cert), Some(key)) => Some(TlsOptions { cert, key, ..options.tls.clone().unwrap_or_default() }),
-        _ => options.tls.clone(),
-    }
-}
-
 /// The certificate and key from their PEM files.
 fn load(tls: &TlsOptions) -> Result<CertifiedKey, String> {
     let certs = CertificateDer::pem_file_iter(&tls.cert)
@@ -29,10 +18,21 @@ fn load(tls: &TlsOptions) -> Result<CertifiedKey, String> {
     if certs.is_empty() {
         return Err(format!("[fyrqo] server.tls.cert {}: no certificate in it", tls.cert));
     }
-    let key = PrivateKeyDer::from_pem_file(&tls.key).map_err(|e| format!("[fyrqo] server.tls.key {}: {e}", tls.key))?;
+    // Errors about the key say what went wrong, never what the file holds: a parse error can quote a line of it.
+    let key =
+        PrivateKeyDer::from_pem_file(&tls.key).map_err(|e| format!("[fyrqo] server.tls.key: {}", key_error(&e)))?;
     let signer = rustls::crypto::aws_lc_rs::sign::any_supported_type(&key)
-        .map_err(|e| format!("[fyrqo] server.tls.key {}: {e}", tls.key))?;
+        .map_err(|_| "[fyrqo] server.tls.key: not a key type TLS can sign with (RSA, ECDSA or Ed25519)".to_string())?;
     Ok(CertifiedKey::new(certs, signer))
+}
+
+/// What is wrong with the key file, in words that quote none of it.
+fn key_error(e: &rustls_pki_types::pem::Error) -> String {
+    match e {
+        rustls_pki_types::pem::Error::Io(io) => format!("can't read the file ({})", io.kind()),
+        rustls_pki_types::pem::Error::NoItemsFound => "no private key in the file".into(),
+        _ => "not a PEM private key (PKCS#8, PKCS#1 or SEC1)".into(),
+    }
 }
 
 /// The certificate every handshake gets, swapped when the files change.

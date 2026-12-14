@@ -73,14 +73,15 @@ export function fyrqoDep(name: string, crates: string | undefined): string {
 }
 
 /**
- * `fyrqo-server`'s cargo features for this app: `memory-profile` (dhat as the allocator) only when the app asks for
- * heap profiles (`server.profile: { heap: true }`); every other build is without it.
+ * `fyrqo-server`'s cargo features for this app, each only when the app asks for it: `memory-profile` (dhat as the
+ * allocator) for heap profiles (`server.profile: { heap: true }`), and `tls` (rustls, QUIC: a larger binary and a
+ * longer build) for `server.tls`.
  */
-export function serverFeatures(server: { profile?: unknown }): string[] {
+export function serverFeatures(server: { profile?: unknown; tls?: unknown }): string[] {
   const p = server.profile
-  return typeof p === 'object' && p !== null && Reflect.get(p, 'heap') === true
-    ? ['memory-profile']
-    : []
+  const heap = typeof p === 'object' && p !== null && Reflect.get(p, 'heap') === true
+  const tls = typeof server.tls === 'object' && server.tls !== null
+  return [...(heap ? ['memory-profile'] : []), ...(tls ? ['tls'] : [])]
 }
 
 /** A dependency line with cargo features added: `{ path = … }` or a version requirement, as `fyrqoDep` wrote it. */

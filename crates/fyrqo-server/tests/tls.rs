@@ -1,5 +1,6 @@
 //! `server.tls`: HTTPS with HTTP/2 or HTTP/1.1 by ALPN, HTTP/3 on the same port over UDP, `Alt-Svc`, the `https` URL
-//! the app sees, and a renewed certificate used without a restart.
+//! the app sees, and a renewed certificate used without a restart. Built with the `tls` feature.
+#![cfg(feature = "tls")]
 
 use bytes::{Buf, Bytes};
 use fyrqo::{Platform, Request};
