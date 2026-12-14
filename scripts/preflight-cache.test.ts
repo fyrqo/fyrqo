@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { command, plan } from './preflight.ts'
+import { behindMain, command, plan, withoutGit } from './preflight.ts'
 import {
   cached,
   envKeys,
@@ -269,4 +269,73 @@ describe('results', () => {
     expect(out).toMatch(/AFFECTED: \d+ to run, 0 cached/)
     expect(out).toContain('test:core: --no-cache')
   }, 60_000)
+})
+
+test('a branch that lacks commits of origin/main is told to rebase; one that has them all is not', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-behind-'))
+  try {
+    // Without `GIT_*`: under a git hook, `GIT_DIR` would point these commands at the real repository.
+    const git = (...args: string[]) =>
+      Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+        cwd: dir,
+        env: withoutGit(),
+      })
+    git('init', '-q', '-b', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'one')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git('switch', '-q', '-c', 'feature')
+    git('commit', '-q', '--allow-empty', '-m', 'mine')
+    expect(behindMain(dir)).toBeUndefined()
+    // main moves on: another pull request merged.
+    git('switch', '-q', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'two')
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    expect(behindMain(dir)).toBeUndefined()
+    git('switch', '-q', 'feature')
+    expect(behindMain(dir)).toStartWith('behind origin/main by 1 commit:')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("under a git hook (GIT_DIR set), the scratch repository test leaves the hook's repository alone", () => {
+  const decoy = mkdtempSync(join(tmpdir(), 'fyrqo-decoy-'))
+  const inDecoy = (...args: string[]) =>
+    Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: decoy,
+      env: withoutGit(),
+    })
+      .stdout.toString()
+      .trim()
+  try {
+    inDecoy('init', '-q', '-b', 'trunk')
+    inDecoy('commit', '-q', '--allow-empty', '-m', 'x')
+    const head = inDecoy('rev-parse', 'HEAD')
+    // A child started as the pre-push hook starts the preflight: with GIT_DIR naming the decoy.
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        'test',
+        join(import.meta.dir, 'preflight-cache.test.ts'),
+        '-t',
+        'is told to rebase',
+      ],
+      { cwd: join(import.meta.dir, '..'), env: { ...withoutGit(), GIT_DIR: join(decoy, '.git') } },
+    )
+    expect(child.exitCode, child.stderr.toString()).toBe(0)
+    expect(inDecoy('config', '--get', 'core.bare')).toBe('false')
+    expect(inDecoy('rev-parse', 'HEAD')).toBe(head)
+    expect(inDecoy('branch', '--format=%(refname:short)')).toBe('trunk')
+  } finally {
+    rmSync(decoy, { recursive: true, force: true })
+  }
+})
+
+test('withoutGit drops the GIT_* variables a git hook exports, and keeps the rest', () => {
+  expect(
+    withoutGit({ GIT_DIR: '/repo/.git', GIT_INDEX_FILE: 'i', PATH: '/bin', HOME: '/h' }),
+  ).toEqual({
+    PATH: '/bin',
+    HOME: '/h',
+  })
 })

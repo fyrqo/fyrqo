@@ -84,6 +84,33 @@ function base(): string | undefined {
   return found.exitCode === 0 && sha ? sha : undefined
 }
 
+/**
+ * The environment without git's `GIT_*` variables. A git hook exports `GIT_DIR` (the pre-push hook runs this
+ * preflight), and a git command under it acts on that repository whatever its directory: a test's `git init` or
+ * `git commit` in a scratch directory then re-initialises the real one as bare and commits onto its branches. Passed
+ * as `env` explicitly: Bun's spawn copies the environment the process started with, not `process.env` as changed.
+ */
+export function withoutGit(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) if (!k.startsWith('GIT_') && v !== undefined) out[k] = v
+  return out
+}
+
+/**
+ * A warning when `origin/main` (as last fetched) has commits this branch lacks: CI tests a pull request merged with
+ * main, this run the branch alone, so a generated file both change (`scripts/registry.json`) passes here and fails
+ * there. `undefined` when the branch has all of main, on main itself, or without an `origin/main`.
+ */
+export function behindMain(root: string): string | undefined {
+  const git = (...args: string[]) =>
+    Bun.spawnSync(['git', ...args], { cwd: root, env: withoutGit() })
+  if (git('rev-parse', '--abbrev-ref', 'HEAD').stdout.toString().trim() === 'main') return undefined
+  const count = git('rev-list', '--count', 'HEAD..origin/main')
+  const n = Number(count.stdout.toString().trim())
+  if (count.exitCode !== 0 || !(n > 0)) return undefined
+  return `behind origin/main by ${n} commit${n === 1 ? '' : 's'}: CI tests the merge with main. Rebase (git rebase origin/main), run \`bun run gen\` and commit what it changes, then run this again.`
+}
+
 /** The units of a run, in the registry's order: the main job's, and those of the jobs the flags add. */
 export function plan(reg: Registry, jobs: Set<Job>, from: string | undefined): string[] {
   return Object.entries(reg.units)
@@ -232,7 +259,13 @@ if (import.meta.main) {
   /** Runs one command, its output to the unit's log; its peak memory (the whole process tree) is noted. */
   const execute = (cmd: string[], log: string, id?: string): { code: number; seconds: number } => {
     const started = performance.now()
-    const r = Bun.spawnSync([...wrap, ...cmd], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' })
+    // Without `GIT_*` (see `withoutGit`): the pre-push hook's `GIT_DIR` would reach every test's git commands.
+    const r = Bun.spawnSync([...wrap, ...cmd], {
+      cwd: ROOT,
+      env: withoutGit(),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
     writeFileSync(log, `$ ${cmd.join(' ')}\n${r.stdout.toString()}${r.stderr.toString()}`)
     const seconds = Math.round((performance.now() - started) / 100) / 10
     if (id)
@@ -366,6 +399,8 @@ if (import.meta.main) {
   for (const line of regressions(past, runs)) console.log(`slower ${line}`)
   for (const line of flaky([...past, ...runs])) console.log(`flaky  ${line}`)
   const counts = `(${ran} run, ${kept} cached)`
+  const behind = behindMain(ROOT)
+  if (behind) console.log(`warning: ${behind}`)
   if (failed.length) {
     console.log(`PREFLIGHT FAILED: ${failed.join(' ')} ${counts}`)
     process.exit(1)
