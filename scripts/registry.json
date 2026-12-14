@@ -61,7 +61,7 @@
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":28,"files":61},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":70},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":88},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":39},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":40},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":12},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
@@ -464,6 +464,7 @@
     ".changeset/server-workers.md": {"module":".changeset"},
     ".changeset/session-keys-once.md": {"module":".changeset"},
     ".changeset/starter-strict.md": {"module":".changeset"},
+    ".changeset/static-report.md": {"module":".changeset"},
     ".changeset/store-access.md": {"module":".changeset"},
     ".changeset/store-lifecycle.md": {"module":".changeset"},
     ".changeset/store-scopes.md": {"module":".changeset"},

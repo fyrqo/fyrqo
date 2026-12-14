@@ -143,3 +143,54 @@ describe('prefix locales: the page at / that opens the source locale', () => {
     expect(existsSync(join(out, 'en', 'about.html'))).toBe(true)
   })
 })
+
+test('the build says which routes a static host leaves out, and why', async () => {
+  const { notWritten } = await import('../../../src/adapters/static/index.ts')
+  const handler = () => new Response('')
+  const view = () => ''
+  const left = notWritten([
+    { id: '/', pattern: '/', layouts: [], page: { default: view } },
+    { id: '/blog/[slug]', pattern: '/blog/[slug]', layouts: [], page: { default: view } },
+    {
+      id: '/docs/[slug]',
+      pattern: '/docs/[slug]',
+      layouts: [],
+      page: { default: view, prerender: { entries: () => [] } },
+    },
+    {
+      id: '/contact',
+      pattern: '/contact',
+      layouts: [],
+      page: { default: view, action: () => ({}) },
+    },
+    { id: '/api/login', pattern: '/api/login', layouts: [], endpoint: { POST: handler } },
+    {
+      id: '/api/items',
+      pattern: '/api/items',
+      layouts: [],
+      endpoint: { GET: handler, DELETE: handler },
+    },
+    { id: '/api/users/[id]', pattern: '/api/users/[id]', layouts: [], endpoint: { GET: handler } },
+    { id: '/feed.xml', pattern: '/feed.xml', layouts: [], endpoint: { GET: handler } },
+  ])
+  expect(left).toEqual([
+    { route: '/blog/[slug]', why: 'a dynamic page without `prerender = { entries }`' },
+    { route: '/contact', why: "the page's `action` (form POST)" },
+    { route: '/api/login', why: 'POST' },
+    { route: '/api/items', why: 'DELETE' },
+    {
+      route: '/api/users/[id]',
+      why: 'GET of a dynamic endpoint without `prerender = { entries }`',
+    },
+  ])
+  // In the build's output, once, after what it wrote.
+  const ctx = app(`[
+    { id: '/', pattern: '/', layouts: [], page: {} },
+    { id: '/api/login', pattern: '/api/login', layouts: [], endpoint: { POST: () => new Response('') } },
+  ]`)
+  const logs: string[] = []
+  await staticAdapter().build({ ...ctx, log: (m) => logs.push(m) })
+  expect(logs.at(-1)).toBe(
+    'static: not served by a static host (a server adapter serves them):\n  /api/login  POST',
+  )
+})

@@ -47,6 +47,37 @@ interface ServerEntry {
 /** File a URL path is written to (re-exported from `@fyrqo/router`). */
 export { fileFor }
 
+/** Methods a static host never runs: only `GET` is written to a file. */
+const UNSERVED_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
+
+/**
+ * What a static build leaves out, by route, and why: a static host serves files, so a dynamic route without
+ * `prerender = { entries }`, an endpoint's other methods and a page's `action` answer 404 there.
+ */
+export function notWritten(routes: readonly RouteDef[]): { route: string; why: string }[] {
+  const out: { route: string; why: string }[] = []
+  for (const route of routes) {
+    const dynamic = route.pattern.includes('[')
+    const page = route.page
+    const endpoint = route.endpoint
+    const pageWritten =
+      page !== undefined && (!dynamic || prerenderEntries(page.prerender) !== undefined)
+    if (page && !pageWritten)
+      out.push({ route: route.pattern, why: 'a dynamic page without `prerender = { entries }`' })
+    if (page?.action !== undefined)
+      out.push({ route: route.pattern, why: "the page's `action` (form POST)" })
+    if (!endpoint) continue
+    if (endpoint.GET && !page && dynamic && prerenderEntries(endpoint.prerender) === undefined)
+      out.push({
+        route: route.pattern,
+        why: 'GET of a dynamic endpoint without `prerender = { entries }`',
+      })
+    const methods = UNSERVED_METHODS.filter((m) => endpoint[m] !== undefined)
+    if (methods.length > 0) out.push({ route: route.pattern, why: methods.join(', ') })
+  }
+  return out
+}
+
 /** Prerenders every page (and static GET endpoints) to files that any static host can serve. */
 export function staticAdapter(options: StaticAdapterOptions = {}): {
   name: string
@@ -81,8 +112,6 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
             const path = buildPath(route.pattern, params)
             jobs.push({ path, isPage, owner: `${owner} (${path})` })
           }
-        else if (isPage)
-          ctx.log(`skipped ${route.pattern}: dynamic page without \`prerender = { entries }\``)
       }
       for (const path of options.paths ?? [])
         jobs.push({ path, isPage: true, owner: `paths: ${path}` })
@@ -147,6 +176,14 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
       writeHeaders(out, ctx)
       ctx.log(`static: prerendered ${count} files to ${out}${ctx.rust ? ' (Rust)' : ''}`)
+      // Said once, together: a static host answers 404 for each of these; a server adapter serves them.
+      const left = notWritten(routes)
+      if (left.length > 0) {
+        const width = Math.max(...left.map((l) => l.route.length))
+        ctx.log(
+          `static: not served by a static host (a server adapter serves them):\n${left.map((l) => `  ${l.route.padEnd(width)}  ${l.why}`).join('\n')}`,
+        )
+      }
     },
   }
 }

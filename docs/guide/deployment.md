@@ -46,6 +46,10 @@ export const prerender = { entries: () => posts.map((p) => ({ slug: p.slug })) }
 
 A static host has no server, so `revalidate` can't refresh anything there: the build warns, naming the route, and the file stays as built until the next build.
 
+What a static host can't serve, the build lists at the end, with why: a dynamic route without
+`prerender = { entries }`, an endpoint's `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, and a page's `action`.
+They answer 404 there; a server adapter serves them.
+
 `/about` is written to `about.html`, which hosts serve at `/about`, along with a `404.html` and a `_headers` file. **This site is deployed this way.**
 
 Each URL needs a file of its own: when two inputs would write the same one (`/` and `/index` both write `index.html`, a `/404` route clashes with the generated `404.html`, a route with a file in `public/`), the build stops and lists every clash with both owners.
