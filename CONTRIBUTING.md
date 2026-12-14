@@ -70,6 +70,12 @@ are within half a point of the bar. `e2e/package.test.ts` is never cached: it in
 | `--affected` | runs nothing: lists each unit that would run and why, as the path from what changed to it (`cargo-test:fyrqo-server: packages/fyrqo/spec/defs/index.ts → packages/fyrqo/spec/defs/ → generated:spec → crates/fyrqo/src/spec.rs → crates/fyrqo/ → crate:fyrqo → crate:fyrqo-server`) |
 | `--no-cache` | runs everything and writes every result again |
 | `--status` | prints the results (`.preflight/status.json`, git-ignored), the tree each was taken at, and whether they hold for the tree as it is now |
+| `--bench` | also runs both benchmark suites against the base, with CI's thresholds (measured, never cached) |
+
+Every unit the preflight runs is added to `.preflight/history.jsonl` (git-ignored) with its duration and the peak
+memory of its whole process tree. After a run it prints `slower <unit>: 41s, usually 12s` for a unit over 1.5 times
+the median of its last passes on this machine, and `flaky <unit>: 1 of 3 runs failed on the same inputs` for one whose
+result changed while its inputs did not. Both are warnings: look into them before they become a failure in CI.
 
 CI keeps nothing between runs: it runs every check on every pull request and on main.
 
@@ -91,6 +97,7 @@ the exports none uses, and the Prismora elements and stylesheets they use.
 - **Package boundaries** are documented in [ARCHITECTURE.md](docs/ARCHITECTURE.md). Server code must stay web-standard (no Node or Bun APIs).
 - **Size is a feature.** Client code changes must show `bun run size` before/after in the PR description.
 - **Speed and memory are too** ([RFC 0017](docs/rfcs/0017-performance-contract.md)). `bun run bench:compare` runs the reactivity benchmark (`benchmarks/reactivity.ts`) against `main`'s runtime and yours in turn, and fails a case more than 15% slower; `--suite server` does the same for examples/basic's TS and Rust servers (10% on throughput and peak memory). CI runs both on every PR against its base and puts the tables in the job summaries. A growing module-level collection needs an entry in `scripts/bounds.ts`, and a feature that makes and disposes things gets a leak test (`packages/fyrqo/test/*/leaks.test.ts`, at most 16 bytes kept per run).
+- **Small files and functions, nothing duplicated** ([RFC 0029](docs/rfcs/0029-profiling-and-maintainability.md)). `scripts/maintainability.test.ts` counts files over 800 lines, functions over 120 lines and blocks of 12 or more lines that appear twice, in the TS sources, the scripts and the crates. Like the type escapes (`scripts/types.test.ts`), a count that rises fails and one that falls must be lowered there. `bun scripts/maintainability.ts` lists each, largest first: split one when you change it.
 - Comments explain *why*, not *what*. Public functions get a one-line JSDoc.
 - Formatting is Biome's job. Don't fight it.
 
