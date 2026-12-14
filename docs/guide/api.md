@@ -2124,9 +2124,10 @@ A `Response` that remembers the type of its JSON body, for the typed API client
 | `defineConfig` | Identity helper that types `fyrqo.config.ts`. |
 | `loadConfig` | Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. |
 | `resolveAssetsPrefix` | `assetsPrefix`, checked. |
-| `resolveBackend` | Runtime and mode. |
+| `resolveBackend` | Runtime. |
 | `resolveI18n` | `i18n`. |
 | `resolveImages` | `images`. |
+| `routeLists` | `backend.routes` as the runtimes read it. |
 | `underAssets` | A default URL inside the default assets folder (`/_fyrqo/img/`), inside the app's instead (`/assets/img/`). |
 
 #### `checkAdapter`
@@ -2165,12 +2166,11 @@ function resolveAssetsPrefix(value?: string): string
 
 #### `resolveBackend`
 
-Runtime and mode: CLI flag, then environment variable, then config, then default.
+Runtime: CLI flag, then environment variable, then config, then default.
 
 ```ts
-function resolveBackend(backend: BackendOptions | undefined, stage: Stage, overrides?: ConfigOverrides): {
+function resolveBackend(backend: BackendOptions | undefined, overrides?: ConfigOverrides): {
     runtime: Runtime;
-    mode: Mode;
 }
 ```
 
@@ -2188,6 +2188,14 @@ function resolveI18n(root: string, i: I18nConfig): ResolvedI18n
 
 ```ts
 function resolveImages(root: string, i?: ImagesConfig, workDir?: string, assetsPrefix?: string): ResolvedImages
+```
+
+#### `routeLists`
+
+`backend.routes` as the runtimes read it: each path an object, `exact` spelled out.
+
+```ts
+function routeLists(lists: RouteLists | undefined): SpecRouteLists | undefined
 ```
 
 #### `underAssets`
@@ -2214,7 +2222,6 @@ function underAssets(assetsPrefix: string, url: string): string
 | `DevPlatform` | A running dev platform (see `Adapter.devPlatform`). |
 | `FyrqoConfig` |  |
 | `I18nConfig` | `i18n` in `fyrqo.config.ts` (RFC 0007 §10). |
-| `Mode` |  |
 | `ResolvedApi` |  |
 | `ResolvedConfig` |  |
 | `ResolvedI18n` | `i18n` with every option resolved. |
@@ -2255,7 +2262,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `icons?` | `{ tauri: (tauriDir: string) => Promise<string[]>; }` | With `icon` in the config: writes Tauri's icons into a Tauri project; returns the files. |
 | `images?` | `AdapterImages` | `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). |
 | `previews?` | `(dir: string, paths: string[]) => Promise<void>` | With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds their tags. An adapter that prerenders pages itself calls it on its output. |
-| `backend?` | `{ runtime: Runtime; mode: Mode; }` | The resolved backend: which runtime and default mode this build targets. |
+| `backend?` | `{ runtime: Runtime; }` | The resolved backend: which runtime this build targets. |
 | `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
 | `log` | `(message: string) => void` |  |
 
@@ -2297,7 +2304,7 @@ What `types` and `devPlatform` receive.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `runtime?` | `Runtime` | `ts` (default) or `rust`. Chosen at build time; `--runtime` / `FYRQO_RUNTIME` override it. |
-| `mode?` | `Env<Mode>` | `app` (default): pages, frontend serving and API. `api`: API only (endpoints and hooks). Per stage if you like (`{ dev: 'app', production: 'api' }`); `--mode` / `FYRQO_MODE` override it. |
+| `routes?` | `RouteLists` | Which routes this build serves: `include` first (none: every route), then `exclude`. A path is a base (`/api` is `/api` and everything under it), `*` one segment, `{ path, exact: true }` that path alone. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |
 | `crate?` | `string` | Rust runtime: the app's server crate directory. Default `server`. |
 | `cors?` | `CorsOptions \| false` | Cross-origin access for browsers on other origins. Off unless set. |
 
@@ -2315,7 +2322,6 @@ Overrides from the command line; they win over the environment and the config fi
 | Member | Type | What it is |
 | --- | --- | --- |
 | `runtime?` | `string \| undefined` |  |
-| `mode?` | `string \| undefined` |  |
 
 #### `DevPlatform`
 
@@ -2342,7 +2348,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
 | `data?` | `DataOptions` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
-| `app?` | `Omit<AppOptions, 'dev' \| 'mode' \| 'cors' \| 'data' \| 'headers'> & { /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
+| `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers'> & { /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
 | `headers?` | `HeadersConfig` | Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`. An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`. |
 | `icon?` | `string \| IconConfig` | The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page. |
 | `og?` | `boolean \| OgOptions` | Link preview images for every prerendered page, and their `og:` / `twitter:` tags. `true` for the built-in card. |
@@ -2421,7 +2427,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `root` | `string` |  |
 | `stage` | `Stage` |  |
 | `adapter` | `Adapter \| undefined` |  |
-| `backend` | `{ runtime: Runtime; mode: Mode; crate: string; cors: CorsOptions \| false; }` |  |
+| `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
 | `portable` | `boolean` |  |
@@ -2518,7 +2524,7 @@ Building the Rust runtime.
 #### `ServerOptions`
 
 The production server (`@fyrqo/serve` on Bun, Node and Deno; `fyrqo-server` in Rust). Plain
-data, because it is written into the build. `--port`, `--host` and `--mode` and the `PORT` /
+data, because it is written into the build. `--port`, `--host`, `--include` and `--exclude`, and the `PORT` /
 `HOST` environment variables override it at deploy time.
 
 ```ts
@@ -2538,7 +2544,7 @@ type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs' | 'requiredEnv
 
 ## `fyrqo/client`
 
-The typed client for the app's own endpoints. See [API mode](/docs/api-mode).
+The typed client for the app's own endpoints. See [Serving some routes](/docs/api-mode).
 
 <!-- api:start fyrqo/client (generated by scripts/gen-api-docs.ts) -->
 
@@ -5604,7 +5610,7 @@ function dockerfile(binary: string, image: string, port: number): string
 
 Deploys the Rust runtime: \`fyrqo build --runtime rust\` compiles the app into one native
 binary (\`dist/server/app\`); this adapter checks it and writes a Dockerfile. Run it with
-\`./dist/server/app --port 8080\` (\`--mode api\` for API only).
+\`./dist/server/app --port 8080\` (\`--include /api\` serves what is under /api alone).
 
 ```ts
 function rustAdapter(options?: RustAdapterOptions): {
@@ -5628,7 +5634,7 @@ Matches `AdapterContext` from `fyrqo/config`, kept structural.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `outDir` | `string` |  |
-| `backend?` | `{ runtime: string; mode: string; }` |  |
+| `backend?` | `{ runtime: string; }` |  |
 | `rust?` | `{ binary: string; }` |  |
 | `log` | `(message: string) => void` |  |
 

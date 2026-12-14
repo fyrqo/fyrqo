@@ -10,7 +10,7 @@ export interface RustAdapterOptions {
 /** Matches `AdapterContext` from `fyrqo/config`, kept structural. */
 export interface AdapterContextLike {
   outDir: string
-  backend?: { runtime: string; mode: string }
+  backend?: { runtime: string }
   rust?: { binary: string }
   log: (message: string) => void
 }
@@ -31,7 +31,7 @@ ENTRYPOINT ["/app/server/${binary}"]
 /**
  * Deploys the Rust runtime: \`fyrqo build --runtime rust\` compiles the app into one native
  * binary (\`dist/server/app\`); this adapter checks it and writes a Dockerfile. Run it with
- * \`./dist/server/app --port 8080\` (\`--mode api\` for API only).
+ * \`./dist/server/app --port 8080\` (\`--include /api\` serves what is under /api alone).
  */
 export function rustAdapter(options: RustAdapterOptions = {}): {
   name: string
@@ -52,7 +52,9 @@ export function rustAdapter(options: RustAdapterOptions = {}): {
         const port = options.docker?.port ?? SERVER_PORT
         writeFileSync(join(ctx.outDir, 'Dockerfile'), dockerfile(basename(binary), image, port))
       }
-      ctx.log(`rust: ${relative(process.cwd(), binary)} (run it; --port, --host, --mode apply)`)
+      ctx.log(
+        `rust: ${relative(process.cwd(), binary)} (run it; --port, --host, --include, --exclude apply)`,
+      )
     },
   }
 }

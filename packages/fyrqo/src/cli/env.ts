@@ -45,7 +45,8 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 /** Fyrqo's own switches and the one variable every bundle has (`process.env.NODE_ENV`): never secrets. */
 const NOT_SECRET = new Set([
   'NODE_ENV',
-  d.ENV_MODE,
+  d.ENV_ROUTES_INCLUDE,
+  d.ENV_ROUTES_EXCLUDE,
   d.ENV_RUNTIME,
   d.ENV_STAGE,
   d.ENV_PORT,

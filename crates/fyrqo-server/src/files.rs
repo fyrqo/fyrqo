@@ -171,12 +171,24 @@ pub fn http_date(secs: u64) -> String {
     format!("{weekday}, {d:02} {month} {y} {:02}:{:02}:{:02} GMT", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// The route path of a prerendered page's file: `/about.html` → `/about`, `/blog/index.html` → `/blog`.
+fn page_path(file: &str, index: Option<&str>) -> String {
+    let path = match index {
+        Some(i) if file.ends_with(&format!("/{i}")) => &file[..file.len() - i.len()],
+        _ => file,
+    };
+    let path = path.strip_suffix(".html").unwrap_or(path);
+    let path = if path.len() > 1 { path.strip_suffix('/').unwrap_or(path) } else { path };
+    if path.is_empty() { "/".to_string() } else { path.to_string() }
+}
+
 /// Serves a file for this request, or `None` for the app to handle.
 pub async fn serve_static(
     method: &Method,
     path: &str,
     headers: &HeaderMap,
     options: &StaticOptions,
+    served: &(dyn Fn(&str) -> bool + Sync),
 ) -> Option<Response> {
     if method != Method::GET && method != Method::HEAD {
         return None;
@@ -194,7 +206,7 @@ pub async fn serve_static(
         None => Some(d::INDEX_FILE.to_string()),
     };
     let candidates: Vec<String> = if pathname == "/" {
-        index.map(|i| vec![format!("/{i}")]).unwrap_or_default()
+        index.as_ref().map(|i| vec![format!("/{i}")]).unwrap_or_default()
     } else if !extension(&pathname).is_empty() || !options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION) {
         vec![pathname.clone()]
     } else {
@@ -204,6 +216,10 @@ pub async fn serve_static(
     for candidate in candidates {
         let rel = Path::new(candidate.trim_start_matches('/'));
         if rel.components().any(|c| !matches!(c, Component::Normal(_))) {
+            return None;
+        }
+        // A prerendered page is a route: one the deployment's lists leave out is not served (the app answers 404).
+        if candidate.ends_with(".html") && !served(&page_path(&candidate, index.as_deref())) {
             return None;
         }
         let full = root.join(rel);

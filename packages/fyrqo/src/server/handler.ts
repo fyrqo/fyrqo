@@ -6,7 +6,8 @@ import {
   CACHE_STATE_HEADER,
   CHANNEL_PREFIX,
   CLOUDFLARE_CHANNELS_BINDING,
-  ENV_MODE,
+  ENV_ROUTES_EXCLUDE,
+  ENV_ROUTES_INCLUDE,
   ETAG,
   INVALID_SEARCH,
   ISLAND_PRELOAD,
@@ -15,7 +16,6 @@ import {
   ISR_STALE_WHILE_REVALIDATE,
   type ISR_STATES,
   LANG,
-  MODE,
   PRERENDER_HEADER,
   REALTIME_HEARTBEAT,
   REALTIME_MAX_MESSAGE_BYTES,
@@ -46,6 +46,7 @@ import {
   STORES_KEY,
   URL_KEY,
 } from '#config/keys'
+import { deployLists, type RouteLists, servedByAll } from '#config/paths'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { currentScope, type JSX, Suspense } from '#core'
@@ -210,6 +211,8 @@ export interface App {
 export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
   /** Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. */
   init?(env?: Record<string, unknown>): Promise<void>
+  /** Whether this deployment serves `path` (its route lists); servers ask it before a prerendered page. */
+  served(path: string, platform?: unknown): boolean
 }
 
 type Resolution = ReturnType<I18nRuntime['resolveLocale']>
@@ -819,14 +822,31 @@ export function createHandler(app: App): Handler {
   ]
   const i18n = app.options?.i18n && app.i18n ? { o: app.options.i18n, rt: app.i18n } : null
   const prefs = app.options?.preferences?.declared?.length ? app.options.preferences : null
-  const envMode = readEnv(ENV_MODE)
-  /** `FYRQO_MODE` (process env or platform binding) wins over the build's `mode`. */
-  const modeFor = (platform: unknown): 'app' | 'api' => {
-    const bound = platformEnv(platform)?.[ENV_MODE]
-    const value = typeof bound === 'string' ? bound : envMode
-    if (value === 'app' || value === 'api') return value
-    if (value) console.warn(`[fyrqo] ignoring ${ENV_MODE}="${value}" (expected app or api)`)
-    return app.options?.mode ?? MODE
+  // What this deployment serves: the build's lists (`backend.routes`), narrowed by `FYRQO_ROUTES_INCLUDE` /
+  // `FYRQO_ROUTES_EXCLUDE` (a platform binding, else the process env). Read once; a binding per platform.
+  const built = app.options?.routes
+  const fromProcess = deployLists(readEnv(ENV_ROUTES_INCLUDE), readEnv(ENV_ROUTES_EXCLUDE))
+  const listsFor = (platform: unknown): RouteLists | undefined => {
+    const env = platformEnv(platform)
+    const include = env?.[ENV_ROUTES_INCLUDE]
+    const exclude = env?.[ENV_ROUTES_EXCLUDE]
+    if (typeof include !== 'string' && typeof exclude !== 'string') return fromProcess
+    return deployLists(
+      typeof include === 'string' ? include : undefined,
+      typeof exclude === 'string' ? exclude : undefined,
+    )
+  }
+  const anyLists = built !== undefined || fromProcess !== undefined
+  /** True if this deployment serves `path`. */
+  const isServed = (path: string, platform: unknown): boolean => {
+    const deployed = listsFor(platform)
+    return (!anyLists && deployed === undefined) || servedByAll([built, deployed], path)
+  }
+  /** Whether a page is served at all: when the lists leave none, every error is JSON. */
+  const pagesServed = (platform: unknown): boolean => {
+    const deployed = listsFor(platform)
+    if (!anyLists && deployed === undefined) return true
+    return app.routes.some((r) => r.page !== undefined && servedByAll([built, deployed], r.pattern))
   }
 
   const fallbacks = (app.fallbacks ?? []).map((f) => ({
@@ -1254,7 +1274,7 @@ export function createHandler(app: App): Handler {
       : dev && e instanceof Error
         ? e.message
         : 'Something went wrong'
-    if (!wantsHtml(ctx.request) || modeFor(ctx.platform) === 'api')
+    if (!wantsHtml(ctx.request) || !pagesServed(ctx.platform))
       return withHeaders(json({ status, message }, { status }), headers)
     const stack = !known && dev && e instanceof Error ? e.stack : undefined
     return renderError(status, message, ctx, headers, route, stack)
@@ -1471,7 +1491,6 @@ export function createHandler(app: App): Handler {
       headers.set('cache-control', CACHE_BUILTIN)
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
-    const api = modeFor(base.platform) === 'api'
     let found: ReturnType<typeof match>
     try {
       found = match(loc ? loc.path : url.pathname)
@@ -1488,7 +1507,7 @@ export function createHandler(app: App): Handler {
     // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
     const unknownLocale =
       loc?.notFound && found?.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
-    if (!found || unknownLocale || (api && !found.route.endpoint)) {
+    if (!found || unknownLocale || !isServed(loc ? loc.path : url.pathname, base.platform)) {
       const ctx: RequestContext = { ...base, params: {}, search: {} }
       return fromThrown(notFound(), ctx, headers, null)
     }
@@ -1510,9 +1529,9 @@ export function createHandler(app: App): Handler {
           ctx.search = parsed.value
         }
         const read = request.method === 'GET' || request.method === 'HEAD'
-        const wantsPage = !api && route.page && read && wantsHtml(request)
+        const wantsPage = route.page && read && wantsHtml(request)
         // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
-        const negotiated = !api && read && route.page !== undefined && route.endpoint !== undefined
+        const negotiated = read && route.page !== undefined && route.endpoint !== undefined
         const answer = (response: Response): Response =>
           negotiated ? varyOn(response, 'Accept') : response
         // A page at a URL without its locale: to the reader's locale's URL.
@@ -1638,6 +1657,7 @@ export function createHandler(app: App): Handler {
       return headerRules.length > 0 ? withHeaderRules(request, failed, headerRules) : failed
     }
   }
+  respond.served = isServed
   if (app.hooks?.init) respond.init = init
   return respond
 }

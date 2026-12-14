@@ -1,8 +1,9 @@
 import { readEnv } from '#config'
 import {
   ENV_HOST,
-  ENV_MODE,
   ENV_PORT,
+  ENV_ROUTES_EXCLUDE,
+  ENV_ROUTES_INCLUDE,
   ENV_WORKERS,
   SERVER_HOST,
   SERVER_PORT,
@@ -11,14 +12,24 @@ import {
 import type { ServeOptions } from './types.ts'
 import { parseWorkers, type Workers } from './workers.ts'
 
-/** Command line flags a built server understands: `--port`, `--host`, `--mode`, `--workers`. */
+/**
+ * Command line flags a built server understands: `--port`, `--host`, `--workers`, and `--include` / `--exclude`
+ * (comma-separated paths: they narrow the build's route lists).
+ */
 export function parseArgs(argv: readonly string[]): {
   port?: number
   host?: string
-  mode?: 'app' | 'api'
+  include?: string
+  exclude?: string
   workers?: Workers
 } {
-  const out: { port?: number; host?: string; mode?: 'app' | 'api'; workers?: Workers } = {}
+  const out: {
+    port?: number
+    host?: string
+    include?: string
+    exclude?: string
+    workers?: Workers
+  } = {}
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string
     const [name, inline] =
@@ -34,12 +45,13 @@ export function parseArgs(argv: readonly string[]): {
         throw new Error(`[fyrqo] invalid --port`)
       out.port = port
     } else if (name === '--host') out.host = value()
-    else if (name === '--mode') {
-      const mode = value()
-      if (mode !== 'app' && mode !== 'api')
-        throw new Error(`[fyrqo] --mode must be app or api, got "${mode}"`)
-      out.mode = mode
-    } else if (name === '--workers') {
+    else if (name === '--include') out.include = value()
+    else if (name === '--exclude') out.exclude = value()
+    else if (name === '--mode')
+      throw new Error(
+        '[fyrqo] --mode is gone: --include <paths> or --exclude <paths> narrow the routes this server serves',
+      )
+    else if (name === '--workers') {
       const workers = parseWorkers(value())
       if (workers === undefined)
         throw new Error('[fyrqo] --workers must be auto or a whole number from 1')
@@ -68,7 +80,12 @@ export function withDeployArgs(
   const envPort = readEnv(ENV_PORT)
   const port = args.port ?? (envPort ? Number(envPort) : undefined) ?? options.port ?? SERVER_PORT
   const host = args.host ?? readEnv(ENV_HOST) ?? options.host ?? SERVER_HOST
-  const env = args.mode ? { ...options.env, [ENV_MODE]: args.mode } : options.env
+  // The flags become the bindings the app reads, as the variables would be.
+  const lists = {
+    ...(args.include ? { [ENV_ROUTES_INCLUDE]: args.include } : {}),
+    ...(args.exclude ? { [ENV_ROUTES_EXCLUDE]: args.exclude } : {}),
+  }
+  const env = Object.keys(lists).length ? { ...options.env, ...lists } : options.env
   const workers = workersOf(args.workers, options.workers)
   return { ...options, port, host, workers, ...(env ? { env } : {}) }
 }

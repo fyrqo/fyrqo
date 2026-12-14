@@ -18,7 +18,7 @@
 //! ```
 //!
 //! `ctx.kv` and `ctx.db` use Workers KV and D1 bindings (`data: { kv: { driver: 'cloudflare-kv',
-//! binding: 'KV' }, db: { driver: 'd1', binding: 'DB' } }`). `FYRQO_MODE` can be a var.
+//! binding: 'KV' }, db: { driver: 'd1', binding: 'DB' } }`). `FYRQO_ROUTES_INCLUDE` can be a var.
 //!
 //! Raw access from Rust code: `ctx.platform.cloudflare()` ([`CloudflarePlatform`]) gives the
 //! `worker::Env`, and `fyrqo_worker::bindings!();` includes typed accessors generated from the

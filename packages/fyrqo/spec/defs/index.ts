@@ -250,14 +250,39 @@ const ClientNavigation = s
   })
   .named('ClientNavigation')
 
-const Mode = s.enum(['app', 'api']).named('Mode')
+const PathRule = s
+  .object({
+    path: s
+      .string()
+      .describe(
+        'A base path: `/api` is `/api` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment.',
+      ),
+    exact: s.boolean().default(false).describe('`true`: `path` alone, not the paths under it.'),
+  })
+  .named('PathRule')
+
+const RouteLists = s
+  .object({
+    include: s
+      .array(PathRule)
+      .optional()
+      .describe('Only the routes under these paths are served. None: every route.'),
+    exclude: s
+      .array(PathRule)
+      .optional()
+      .describe('The routes under these paths are not served, after `include`.'),
+  })
+  .named('RouteLists')
+  .describe(
+    'Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time.',
+  )
 
 const HeaderRule = s
   .object({
     path: s
       .string()
       .describe(
-        'An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path).',
+        'A base path: `/docs` is `/docs` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment.',
       ),
     set: s.record(s.string()).default({}).describe('Headers to set, by name.'),
     remove: s.array(s.string()).default([]).describe('Headers to remove, by name.'),
@@ -494,9 +519,7 @@ const AppOptions = s
       ),
     isr: IsrOptions.optional(),
     islands: IslandOptions.optional(),
-    mode: Mode.optional().describe(
-      '`app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time.',
-    ),
+    routes: RouteLists.optional(),
     cors: s
       .union([CorsOptions, s.literal(false)])
       .optional()
@@ -505,9 +528,7 @@ const AppOptions = s
     builtins: s
       .array(Builtin)
       .default([])
-      .describe(
-        'Fixed documents served at a path in both modes, after hooks (so hooks can guard them).',
-      ),
+      .describe('Fixed documents served at a path, after hooks (so hooks can guard them).'),
     realtime: RealtimeOptions.optional(),
     invalidSearch: s
       .enum(['defaults', '400'])
@@ -974,7 +995,8 @@ export const NAMED = [
   JsonSchema,
   Levels,
   LimitOptions,
-  Mode,
+  PathRule,
+  RouteLists,
   Operation,
   Preference,
   PreferencesOptions,

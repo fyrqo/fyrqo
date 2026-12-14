@@ -78,9 +78,9 @@
           "$ref": "#/$defs/IslandOptions",
           "description": "Islands: the size of props that gets a warning in dev."
         },
-        "mode": {
-          "$ref": "#/$defs/Mode",
-          "description": "`app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time."
+        "routes": {
+          "$ref": "#/$defs/RouteLists",
+          "description": "Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time."
         },
         "cors": {
           "anyOf": [
@@ -105,7 +105,7 @@
             "description": "A fixed document served at a path (the OpenAPI document, the API reference page)."
           },
           "default": [],
-          "description": "Fixed documents served at a path in both modes, after hooks (so hooks can guard them)."
+          "description": "Fixed documents served at a path, after hooks (so hooks can guard them)."
         },
         "realtime": {
           "$ref": "#/$defs/RealtimeOptions",
@@ -503,7 +503,7 @@
       "properties": {
         "path": {
           "type": "string",
-          "description": "An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path)."
+          "description": "A base path: `/docs` is `/docs` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment."
         },
         "set": {
           "type": "object",
@@ -949,10 +949,6 @@
         }
       }
     },
-    "Mode": {
-      "type": "string",
-      "enum": ["app", "api"]
-    },
     "Operation": {
       "type": "object",
       "properties": {
@@ -972,6 +968,21 @@
         }
       },
       "description": "The input schemas of one `route()`: an entry of `operations.json` (`\"GET /api/users/[id]\"` → operation)."
+    },
+    "PathRule": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "A base path: `/api` is `/api` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment."
+        },
+        "exact": {
+          "type": "boolean",
+          "default": false,
+          "description": "`true`: `path` alone, not the paths under it."
+        }
+      },
+      "required": ["path"]
     },
     "Preference": {
       "type": "object",
@@ -1116,6 +1127,26 @@
         }
       },
       "description": "Realtime channels: heartbeat, message size limit, transports."
+    },
+    "RouteLists": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PathRule"
+          },
+          "description": "Only the routes under these paths are served. None: every route."
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PathRule"
+          },
+          "description": "The routes under these paths are not served, after `include`."
+        }
+      },
+      "description": "Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time."
     },
     "ServeOptions": {
       "type": "object",

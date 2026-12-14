@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 /// The host a request runs on: `fyrqo-server` (tokio), a Cloudflare Worker, Tauri, a test.
 pub trait Platform: MaybeSend + MaybeSync {
-    /// An environment variable or platform binding (`FYRQO_MODE`, a Cloudflare var...).
+    /// An environment variable or platform binding (`FYRQO_ROUTES_INCLUDE`, a Cloudflare var...).
     fn env(&self, name: &str) -> Option<String>;
     /// Keeps `task` running after the response is sent (ISR regeneration).
     fn wait_until(&self, task: BoxFuture<'static, ()>);

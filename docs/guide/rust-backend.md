@@ -11,7 +11,7 @@ order: 3
 
 ```bash
 fyrqo build --runtime rust
-./dist/server/app --port 8080          # --mode api for API only
+./dist/server/app --port 8080          # --include /api serves the API alone
 ```
 
 Pages marked `prerender` are rendered by the binary at build time, the `entries()` of dynamic ones included (the build reads them the same way for both runtimes). The binary serves static files, compression, health checks, graceful shutdown and the rest of the [server options](/docs/config), like the TS server.

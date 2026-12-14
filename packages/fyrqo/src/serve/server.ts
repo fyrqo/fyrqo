@@ -360,7 +360,9 @@ export function createServer(
     }
 
     if (options.static) {
-      const file = await serveStatic(request, options.static, files)
+      const file = await serveStatic(request, options.static, files, (path) =>
+        app.served ? app.served(path, { env }) : true,
+      )
       if (file) return file
     }
     if (state !== 'ready') {

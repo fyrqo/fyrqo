@@ -24,13 +24,13 @@ export interface AppOptions {
   isr?: IsrOptions
   /** Islands: the size of props that gets a warning in dev. */
   islands?: IslandOptions
-  /** `app` (default): pages, endpoints and hooks. `api`: endpoints and hooks only; everything else is a JSON 404. `FYRQO_MODE` (env or platform binding) overrides it at deploy time. */
-  mode?: Mode
+  /** Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time. */
+  routes?: RouteLists
   /** Cross-origin access for browsers on other origins. Off unless set. */
   cors?: CorsOptions | false
   /** `ctx.kv`, `ctx.db` and `ctx.files` drivers. */
   data?: DataOptions
-  /** Fixed documents served at a path in both modes, after hooks (so hooks can guard them). */
+  /** Fixed documents served at a path, after hooks (so hooks can guard them). */
   builtins?: Builtin[]
   /** Realtime channels: heartbeat, message size limit, transports. */
   realtime?: RealtimeOptions
@@ -189,7 +189,7 @@ export type Encoding = 'br' | 'gzip'
 
 /** Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself. */
 export interface HeaderRule {
-  /** An exact path (`/feed.xml`), or a prefix ending in `*` (`/docs/*`; `/*` is every path). */
+  /** A base path: `/docs` is `/docs` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment. */
   path: string
   /** Headers to set, by name. */
   set?: Record<string, string>
@@ -357,8 +357,6 @@ export interface LimitOptions {
   keepAliveTimeout?: number
 }
 
-export type Mode = 'app' | 'api'
-
 /** The input schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation). */
 export interface Operation {
   params?: JsonSchema
@@ -366,6 +364,13 @@ export interface Operation {
   body?: JsonSchema
   /** The body may be missing. */
   bodyOptional?: boolean
+}
+
+export interface PathRule {
+  /** A base path: `/api` is `/api` and every path under it (whole segments). `/` and `/*` are every path; elsewhere `*` is one segment. */
+  path: string
+  /** `true`: `path` alone, not the paths under it. */
+  exact?: boolean
 }
 
 /** A reader preference declared with `preference()` from `fyrqo/store`. */
@@ -425,6 +430,14 @@ export interface RealtimeOptions {
   maxQueuedBytes?: number
   /** Transports offered: `websocket`, `sse`. */
   transports?: Transport[]
+}
+
+/** Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time. */
+export interface RouteLists {
+  /** Only the routes under these paths are served. None: every route. */
+  include?: PathRule[]
+  /** The routes under these paths are not served, after `include`. */
+  exclude?: PathRule[]
 }
 
 /** `serve.json`: the `server` options, the same keys for `@fyrqo/serve` and `fyrqo-server`. */

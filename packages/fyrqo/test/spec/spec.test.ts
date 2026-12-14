@@ -26,7 +26,7 @@ test('the build files and frames in the fixtures match the schema', () => {
 })
 
 test('the schema rejects what the runtimes would reject', () => {
-  expect(issues('AppOptions', { mode: 'nope' })).not.toEqual([])
+  expect(issues('AppOptions', { routes: { include: ['/api'] } })).not.toEqual([])
   expect(issues('AppOptions', { cors: { origins: ['*'], typo: 1 } })).not.toEqual([])
   expect(issues('ServeOptions', { port: 70000 })).not.toEqual([])
   expect(issues('DriverOptions', { path: 'x.db' })).not.toEqual([])

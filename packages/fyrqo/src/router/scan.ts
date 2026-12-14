@@ -1,4 +1,5 @@
 import { join, relative } from 'node:path'
+import { type RouteLists, routeKept } from '#config/paths'
 
 /** An error or not-found page file, with the layouts that wrap it. */
 export interface BoundaryFile {
@@ -39,6 +40,8 @@ export interface ScanResult {
   notFound?: string
   /** `+loading` files by the URL pattern of their folder, deepest first. */
   loading: { pattern: string; file: string }[]
+  /** The routes `backend.routes` left out. */
+  left?: RouteFile[]
 }
 
 const FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts|jsx|js)$/
@@ -53,6 +56,8 @@ export interface ScanOptions {
    * of `src/routes/users` answers `/v1/users`). A page in the same folder stays at the folder's URL.
    */
   apiBase?: string | undefined
+  /** `backend.routes`: the routes they leave out are not scanned (so neither bundled nor prerendered). */
+  routes?: RouteLists | undefined
 }
 
 /** `api.base` as a path prefix: `v1/` → `/v1`; empty or `/` → none. */
@@ -153,7 +158,9 @@ export async function scanRoutes(dir: string, options: ScanOptions = {}): Promis
   const loadingFiles = [...loading]
     .map(([dir, file]) => ({ pattern: urlPattern(dir), file }))
     .sort((a, b) => depth(b.pattern) - depth(a.pattern) || a.pattern.localeCompare(b.pattern))
-  const result: ScanResult = { routes, fallbacks, loading: loadingFiles }
+  const kept = options.routes ? routes.filter((r) => routeKept(options.routes, r.pattern)) : routes
+  const result: ScanResult = { routes: kept, fallbacks, loading: loadingFiles }
+  if (kept.length !== routes.length) result.left = routes.filter((r) => !kept.includes(r))
   if (notFound) result.notFound = notFound
   return result
 }

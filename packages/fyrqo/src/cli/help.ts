@@ -18,7 +18,8 @@ Commands:
 
 Options:
   --runtime <ts|rust>  Backend runtime (default: config \`backend.runtime\`, env FYRQO_RUNTIME, else ts)
-  --mode <app|api>     app: pages, frontend and API; api: API only (env FYRQO_MODE)
+  --include <paths>    Serve only the routes under these comma-separated paths (env FYRQO_ROUTES_INCLUDE)
+  --exclude <paths>    Leave out the routes under these paths (env FYRQO_ROUTES_EXCLUDE)
   --port <n>           Port (default: config \`port\`; preview uses the next one; the next free port if taken)
   --strict-port        Fail instead of moving to the next free port
   --root <dir>         Project root (default: current directory)

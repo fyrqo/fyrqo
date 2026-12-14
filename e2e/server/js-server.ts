@@ -53,7 +53,7 @@ const app = async (
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       })
     case '/env':
-      return Response.json({ mode: platform.env.FYRQO_MODE ?? null })
+      return Response.json({ include: platform.env.FYRQO_ROUTES_INCLUDE ?? null })
     case '/whoami':
       return Response.json({ url: request.url, ip: platform.clientAddress ?? null })
     case '/panic':

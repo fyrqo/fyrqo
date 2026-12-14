@@ -86,7 +86,7 @@ async function buildRustWith(name: string): Promise<string> {
     clientDir: result.clientDir,
     serverEntry: result.serverEntry,
     prerendered: native.prerendered,
-    backend: { runtime: 'rust', mode: config.backend.mode },
+    backend: { runtime: 'rust' },
     rust: {
       binary: native.binary,
       worker: (out: string, options?: RustWorkerOptions) => buildWorker(config, out, log, options),
@@ -169,7 +169,7 @@ async function buildFixture(runtime: 'ts' | 'rust'): Promise<string> {
   await config.adapter?.build({
     ...base,
     prerendered: native.prerendered,
-    backend: { runtime: 'rust', mode: config.backend.mode },
+    backend: { runtime: 'rust' },
     rust: {
       binary: native.binary,
       worker: (out: string, options?: RustWorkerOptions) => buildWorker(config, out, log, options),

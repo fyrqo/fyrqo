@@ -1,26 +1,40 @@
 ---
-title: API mode
-description: Serve only the API from the same build, for separate frontends and mobile apps, with CORS.
+title: Serving some routes
+description: Choose which routes a deployment serves (an API alone, pages alone, or any mix) with include and exclude lists, and CORS for frontends elsewhere.
 section: Deploy
 order: 5
 ---
 
-# API mode
+# Serving some routes
 
-`mode: 'api'` serves endpoints (`+server.ts`), `hooks.ts`, channels and the [OpenAPI document](/docs/openapi), and answers everything else with a JSON 404. It works on both runtimes, and is chosen when the server starts, so one build can run either way:
-
-```bash
-./dist/server/app --mode api        # Rust
-FYRQO_MODE=api bun dist/index.js    # TS (or a platform var on Cloudflare)
-```
+A Fyrqo server serves every route by default: pages, endpoints (`+server.ts`), or both at one URL. `backend.routes` chooses which of them a build serves, so one project can deploy its API on its own, its pages on their own, or both:
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
   backend: {
-    mode: { dev: 'app', production: 'api' },
+    routes: {
+      include: ['/api', { path: '/', exact: true }], // only these (none: every route)
+      exclude: ['/api/internal'], // then not these
+    },
     cors: { origins: ['https://app.example.com'], credentials: true },
   },
 })
 ```
 
+- **A path is a base.** `/api` is `/api` and every route under it (`/api/users`, `/api/users/1`), by whole segments, so never `/apiary`. `*` is one segment (`/users/*/posts`), and inside a segment any run of characters (`/feeds/*.xml`). `{ path, exact: true }` is that path alone. Every option that takes paths (`headers`, `rateLimit`) reads them the same way, on both runtimes.
+- **`include` first, then `exclude`.** Use either or both; with neither, every route is served.
+- **A route left out is not built.** It isn't bundled or prerendered, and its URL answers 404 like any unknown URL. The build lists how many routes it left out, and warns about a pattern that matches no route (most likely a typo).
+- **No page served, JSON errors.** When the lists leave no page, every error is JSON, browsers included.
+
+At deploy time, `--include` and `--exclude` (or `FYRQO_ROUTES_INCLUDE` and `FYRQO_ROUTES_EXCLUDE`, comma-separated, a platform variable on Cloudflare) narrow what the build serves. They never widen it, since a route the build left out isn't in it:
+
+```bash
+./dist/server/app --include /api                    # Rust
+FYRQO_ROUTES_INCLUDE=/api bun dist/index.js         # TS
+```
+
+The static file server follows the lists too: a prerendered page they leave out is not served.
+
 CORS is off unless set. Origins listed there may also post forms (the cross-site form check allows them). For a typed client in the separate frontend, see [OpenAPI](/docs/openapi#typed-client).
+
+`backend.mode` (`app` / `api`) is gone: `include: ['/api']` is what `mode: 'api'` was, for an API under `/api`.

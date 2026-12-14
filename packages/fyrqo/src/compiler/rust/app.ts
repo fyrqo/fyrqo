@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { CHANNELS_DIR, HOOKS_FILE, ROUTES_DIR } from '#config/defaults'
+import type { RouteLists } from '#config/paths'
 import { type BoundaryFile, scanRoutes } from '#router/scan'
 import { rustStr } from './emit.ts'
 import { declRust, emitModule, type ModuleScan, moduleKind, scanModule } from './module.ts'
@@ -22,6 +23,8 @@ export interface RustAppOptions {
   channelsDir?: string
   /** `api.base`: the prefix every endpoint is served under. */
   apiBase?: string | undefined
+  /** `backend.routes`: the routes they leave out are not compiled. */
+  routes?: RouteLists | undefined
   /** Crates with `#[fyrqo::export]` functions, for `rust:` imports. */
   crates?: { ident: string; exports: { name: string; wrapper: string }[] }[]
   /** Cloudflare bindings by name → kind (`.fyrqo/cloudflare/bindings.json`), for `platform.env.X`. */
@@ -56,7 +59,7 @@ function resolveFile(from: string, spec: string): string | undefined {
 
 export async function compileRustApp(options: RustAppOptions): Promise<RustApp> {
   const routesDir = options.routesDir ?? join(options.srcDir, ROUTES_DIR)
-  const scan = await scanRoutes(routesDir, { apiBase: options.apiBase })
+  const scan = await scanRoutes(routesDir, { apiBase: options.apiBase, routes: options.routes })
   const modules = new Map<string, ModuleScan>()
   const id = (file: string): string => relative(options.root, file).split('\\').join('/')
   const load = (file: string): ModuleScan => {

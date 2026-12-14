@@ -995,6 +995,12 @@ impl App {
     }
 
     /// Handles one request (the WinterTC `fetch`).
+    /// Whether this deployment serves `path`: the build's route lists, narrowed by `FYRQO_ROUTES_INCLUDE` /
+    /// `FYRQO_ROUTES_EXCLUDE` as `env` has them. Servers ask it before a prerendered page.
+    pub fn served_with(&self, path: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
+        self.inner.served_with(path, env)
+    }
+
     /// Whether the app has an `init` hook (servers report "starting" until it has run).
     pub fn has_init(&self) -> bool {
         self.inner.init.is_some()
@@ -1189,17 +1195,34 @@ impl Inner {
     fn report(&self, message: &str, ctx: &Ctx, place: &'static str, status: u16, label: &str) {
         report_error(self.on_error.as_ref(), message, ctx, place, status, label);
     }
-    fn mode(&self, platform: &dyn Platform) -> &'static str {
-        match platform.env(d::ENV_MODE).as_deref() {
-            Some("app") => return "app",
-            Some("api") => return "api",
-            Some(other) => eprintln!("[fyrqo] ignoring {}=\"{other}\" (expected app or api)", d::ENV_MODE),
-            None => {}
+    /// The deployment's lists: `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (a binding, else the process env).
+    fn deployed(env: &dyn Fn(&str) -> Option<String>) -> Option<crate::spec::RouteLists> {
+        let list = |name: &str| env(name).map(|v| crate::paths::rules_of(&v)).filter(|v| !v.is_empty());
+        let (include, exclude) = (list(d::ENV_ROUTES_INCLUDE), list(d::ENV_ROUTES_EXCLUDE));
+        (include.is_some() || exclude.is_some()).then_some(crate::spec::RouteLists { include, exclude })
+    }
+
+    /// Whether this deployment serves `path`: the build's lists (`backend.routes`), narrowed by the deployment's.
+    fn served_with(&self, path: &str, env: &dyn Fn(&str) -> Option<String>) -> bool {
+        let deployed = Self::deployed(env);
+        crate::paths::served(self.options.routes.as_ref(), path) && crate::paths::served(deployed.as_ref(), path)
+    }
+
+    fn served(&self, path: &str, platform: &dyn Platform) -> bool {
+        self.served_with(path, &|name| platform.env(name))
+    }
+
+    /// Whether a page is served at all: when the lists leave none, every error is JSON.
+    fn pages_served(&self, platform: &dyn Platform) -> bool {
+        let deployed = Self::deployed(&|name| platform.env(name));
+        if self.options.routes.is_none() && deployed.is_none() {
+            return true;
         }
-        match self.options.mode {
-            Some(m) => m.as_str(),
-            None => "app",
-        }
+        self.matcher.values().any(|r| {
+            r.page.is_some()
+                && crate::paths::served(self.options.routes.as_ref(), &r.pattern)
+                && crate::paths::served(deployed.as_ref(), &r.pattern)
+        })
     }
 
     /// ETag + 304 for buffered GET/HEAD responses, and no body for HEAD.
@@ -1287,7 +1310,6 @@ impl Inner {
             set_header(r.headers_mut(), "cache-control", crate::defaults::CACHE_BUILTIN);
             return with_headers(r, &Self::out_headers(&base));
         }
-        let api = self.mode(&*base.platform) == "api";
         let loc = base.resolution.clone();
         let found = match self.matcher.find(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str())) {
             Ok(f) => f,
@@ -1297,17 +1319,20 @@ impl Inner {
         let first = |p: &str| p.split('/').nth(1).map(str::to_string);
         let unknown_locale = loc.as_ref().is_some_and(|l| l.not_found)
             && found.as_ref().is_some_and(|(r, _)| first(&r.pattern) != first(&base.url.pathname));
-        let Some((route, params)) = found.filter(|(r, _)| !unknown_locale && (!api || r.endpoint.is_some())) else {
+        let Some((route, params)) = found.filter(|_| {
+            !unknown_locale
+                && self.served(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str()), &*base.platform)
+        }) else {
             return self.from_thrown(crate::not_found(), &base, None).await;
         };
         let route = route.clone();
         let ctx = base.with_params(params);
-        let response = match self.serve_route(&route, &ctx, api).await {
+        let response = match self.serve_route(&route, &ctx).await {
             Ok(r) => r,
             Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
         };
         // `after` hooks, on any answer (error pages too): the route's, the layouts' innermost first, the global ones.
-        let own = Leaf::of(&route, wants_page(&route, &ctx, api)).after;
+        let own = Leaf::of(&route, wants_page(&route, &ctx)).after;
         let after: Vec<&AfterFn> =
             self.after.iter().chain(route.layouts.iter().flat_map(|l| l.after.iter())).chain(own).collect();
         let mut r = response;
@@ -1328,7 +1353,7 @@ impl Inner {
         run_befores(&hooks, ctx).await
     }
 
-    async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, api: bool) -> Result<Response> {
+    async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>) -> Result<Response> {
         // The route's `search` schema (the page's, else the endpoint's), from operations.json.
         if let Some(op) = self.operations.get(&format!("SEARCH {}", route.pattern)) {
             let strict = matches!(self.options.invalid_search, Some(crate::spec::AppOptionsInvalidSearch::Status400));
@@ -1340,9 +1365,9 @@ impl Inner {
             }
         }
         let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
-        let wants_page = wants_page(route, ctx, api);
+        let wants_page = wants_page(route, ctx);
         // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
-        let negotiated = !api && get && route.page.is_some() && route.endpoint.is_some();
+        let negotiated = get && route.page.is_some() && route.endpoint.is_some();
         let answer = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
         // A page at a URL without its locale: to the reader's locale's URL.
         if wants_page
@@ -1899,7 +1924,7 @@ impl Inner {
                     (500, if self.dev() { m } else { "Something went wrong".into() }, false)
                 }
             };
-            if !wants_html(&ctx.headers) || self.mode(&*ctx.platform) == "api" {
+            if !wants_html(&ctx.headers) || !self.pages_served(&*ctx.platform) {
                 let body = Value::object([("status", Value::from(status)), ("message", Value::str(message))]);
                 return with_headers(json_status(&body.to_json_value(), status), &Self::out_headers(ctx));
             }
@@ -2171,9 +2196,9 @@ pub(crate) fn report_error(
 }
 
 /// Whether a request gets the route's page rather than its endpoint: a GET or HEAD that asks for HTML.
-fn wants_page(route: &Route, ctx: &Ctx, api: bool) -> bool {
+fn wants_page(route: &Route, ctx: &Ctx) -> bool {
     let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
-    !api && route.page.is_some() && get && wants_html(&ctx.headers)
+    route.page.is_some() && get && wants_html(&ctx.headers)
 }
 
 /// What the module that answers (the page, or the endpoint) adds around its handler.

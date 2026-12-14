@@ -19,6 +19,7 @@ import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
 import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
+import { describeLists, type RouteLists, unmatched } from '#config/paths'
 import {
   apiDts,
   contractMismatches,
@@ -30,7 +31,13 @@ import {
 import { patternsError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
-import { type BoundaryFile, endpointPrefixes, importPath, scanRoutes } from '#router/scan'
+import {
+  type BoundaryFile,
+  endpointPrefixes,
+  importPath,
+  type ScanResult,
+  scanRoutes,
+} from '#router/scan'
 import type { Builtin, ClientManifest } from '#server'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches } from './boundary.ts'
@@ -208,7 +215,11 @@ export function exportsSearch(file: string): boolean {
 async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise<string> {
   // Translated: locale resolution and links, which the handler is given (apps without `i18n` bundle none).
   const i18n = config.i18n ? "import * as i18n from '@fyrqo/i18n/resolve'" : ''
-  const scan = await scanRoutes(config.routesDir, { apiBase: config.api.base })
+  const scan = await scanRoutes(config.routesDir, {
+    apiBase: config.api.base,
+    routes: config.backend.routes,
+  })
+  reportLists(config.backend.routes, scan)
   const imports: string[] = []
   const names = new Map<string, string>()
   const name = (file: string): string => {
@@ -504,7 +515,12 @@ export async function build(
   const unlocalized = i18n
     ? [
         ...endpointPrefixes(
-          (await scanRoutes(config.routesDir, { apiBase: config.api.base })).routes,
+          (
+            await scanRoutes(config.routesDir, {
+              apiBase: config.api.base,
+              routes: config.backend.routes,
+            })
+          ).routes,
         ),
         ...i18n.unlocalized,
       ]
@@ -1057,4 +1073,16 @@ function integrityOf(
     Object.entries(integrity).filter(([url]) => url.endsWith('.js')),
   )
   return { integrity, importMap: JSON.stringify({ integrity: modules }) }
+}
+
+/** What the route lists left out, and the patterns that reach no route (a typo serves everything or nothing). */
+function reportLists(lists: RouteLists | undefined, scan: ScanResult): void {
+  if (!lists) return
+  const all = [...scan.routes, ...(scan.left ?? [])].map((r) => r.pattern)
+  for (const path of unmatched(lists, all))
+    console.warn(`[fyrqo] backend.routes: "${path}" matches no route`)
+  if (scan.left?.length)
+    console.log(
+      `  routes: ${scan.routes.length} served, ${scan.left.length} left out (${describeLists(lists)})`,
+    )
 }

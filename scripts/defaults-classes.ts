@@ -93,7 +93,8 @@ export const CLASSES: Record<string, DefaultClass> = {
   CSP_NONCE_SOURCE: fixed(
     "The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source.",
   ),
-  ENV_MODE: fixed(ENV_NAME),
+  ENV_ROUTES_INCLUDE: fixed(ENV_NAME),
+  ENV_ROUTES_EXCLUDE: fixed(ENV_NAME),
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),
   ENV_WORKERS: fixed(ENV_NAME),

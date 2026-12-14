@@ -13,12 +13,17 @@ import {
 } from '../../src/config/headers.ts'
 
 describe('header rules', () => {
-  test('a path matches exactly, or by prefix with *', () => {
+  test('a path matches itself and what is under it, or by prefix with *', () => {
     expect(pathMatches('/*', '/')).toBe(true)
     expect(pathMatches('/docs/*', '/docs/a/b')).toBe(true)
     expect(pathMatches('/docs/*', '/docs')).toBe(false)
     expect(pathMatches('/feed.xml', '/feed.xml')).toBe(true)
-    expect(pathMatches('/feed.xml', '/feed.xml/x')).toBe(false)
+    // A path is a base: it covers what is under it, by whole segments.
+    expect(pathMatches('/feed.xml', '/feed.xml/x')).toBe(true)
+    expect(pathMatches('/docs', '/docs/a/b')).toBe(true)
+    expect(pathMatches('/doc', '/docs')).toBe(false)
+    expect(pathMatches('/docs', '/docs', true)).toBe(true)
+    expect(pathMatches('/docs', '/docs/a', true)).toBe(false)
   })
 
   test('rules apply in order; the last wins; null removes; the app keeps what it set', () => {

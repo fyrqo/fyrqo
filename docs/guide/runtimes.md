@@ -7,22 +7,22 @@ order: 2
 
 # Runtimes
 
-Fyrqo has two backends that never mix in one request path:
+Fyrqo has two backends that never mix in one request path. Each serves pages and endpoints alike, every render mode, and whichever routes [`backend.routes`](/docs/api-mode) lists:
 
-| | `mode: 'app'` (pages, frontend, API) | `mode: 'api'` (API only) |
-| --- | --- | --- |
-| **`runtime: 'ts'`**: Bun, Node, Deno, Cloudflare, Vercel, Netlify, Lambda | every render mode | endpoints only |
-| **`runtime: 'rust'`**: native binary, Cloudflare Rust Worker, inside a Tauri app | every render mode | endpoints only |
+| | Where it runs |
+| --- | --- |
+| **`runtime: 'ts'`** | Bun, Node, Deno, Cloudflare, Vercel, Netlify, Lambda |
+| **`runtime: 'rust'`** | native binary, Cloudflare Rust Worker, inside a Tauri app |
 
 Both runtimes serve the same HTML byte for byte (checked in CI), with the same options and defaults.
 
 - **You write TypeScript either way.** `fyrqo dev` always runs your TS on Bun, with instant reloads.
 - **The build picks the runtime.** `fyrqo build --runtime rust` compiles pages, layouts, loaders, actions, endpoints, hooks and channels into one Rust crate. Nothing runs in a JS engine on the server; islands stay JavaScript in the browser.
-- **The deploy picks the mode.** `--mode api` or `FYRQO_MODE=api` serves only the API from the same build.
+- **The deploy can narrow the routes.** `--include /api` or `FYRQO_ROUTES_INCLUDE=/api` serves only the API from the same build ([Serving some routes](/docs/api-mode)).
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
-  backend: { runtime: 'rust', mode: 'app' },
+  backend: { runtime: 'rust' },
 })
 ```
 

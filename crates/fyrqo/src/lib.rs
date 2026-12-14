@@ -28,6 +28,7 @@ pub mod image;
 pub mod js;
 pub mod multipart;
 pub mod options;
+pub mod paths;
 pub mod platform;
 pub mod random;
 pub mod rate_limit;

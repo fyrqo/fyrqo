@@ -219,8 +219,8 @@ test('node:http: a `//host/` target can neither pass the cross-site check nor re
 
 test('serve() picks the host it runs on', async () => {
   const s = await serve(app, { port: 0, host: '127.0.0.1', shutdown: { signals: false } }, [
-    '--mode',
-    'api',
+    '--include',
+    '/',
   ])
   try {
     expect(s.url.port).toBe(String(s.port))

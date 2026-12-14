@@ -208,6 +208,11 @@ pub struct Matcher<T> {
 }
 
 impl<T> Matcher<T> {
+    /// Every value, in match order.
+    pub fn values(&self) -> impl Iterator<Item = &T> {
+        self.routes.iter().map(|(_, t)| t)
+    }
+
     pub fn new(routes: impl IntoIterator<Item = (String, T)>) -> Self {
         let mut routes: Vec<(Compiled, T)> = routes.into_iter().map(|(p, t)| (compile(&p), t)).collect();
         // Stable, like Array.prototype.sort.
