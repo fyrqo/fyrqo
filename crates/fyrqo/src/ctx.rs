@@ -34,6 +34,10 @@ pub struct Ctx {
     pub db: Option<Arc<dyn crate::data::Database>>,
     /// `ctx.files`.
     pub files: Option<Arc<dyn crate::data::FileStore>>,
+    /// `ctx.jobs` (`src/jobs`).
+    pub jobs: Option<Arc<crate::jobs::Jobs>>,
+    /// `ctx.job`: in a job's run, which job and which attempt.
+    pub job: Option<crate::jobs::JobInfo>,
     /// Validated `route()` input: `{ params, query, body }`.
     pub input: std::sync::OnceLock<Value>,
     /// The query string parsed with the route's `search` schema (`ctx.search`).
@@ -80,6 +84,8 @@ impl Ctx {
             kv: None,
             db: None,
             files: None,
+            jobs: None,
+            job: None,
             input: std::sync::OnceLock::new(),
             search: std::sync::OnceLock::new(),
             locale: crate::defaults::LANG.to_string(),
@@ -122,6 +128,8 @@ impl Ctx {
             kv: self.kv.clone(),
             db: self.db.clone(),
             files: self.files.clone(),
+            jobs: self.jobs.clone(),
+            job: self.job.clone(),
             input: self.input.clone(),
             search: self.search.clone(),
             locale: self.locale.clone(),
@@ -428,6 +436,30 @@ impl Ctx {
     pub async fn db_run(&self, sql: &Value, params: &Value) -> Result<Value> {
         self.database()?.run(&sql.to_js_string(), params.items()).await
     }
+    fn jobs_of(&self) -> Result<&Arc<crate::jobs::Jobs>> {
+        self.jobs.as_ref().ok_or_else(|| crate::other("[fyrqo] ctx.jobs: this app has no jobs (a module in src/jobs/)"))
+    }
+    /// `await ctx.jobs.send(name, payload, { delay, key })`: the job's id.
+    pub async fn jobs_send(&self, name: &Value, payload: &Value, options: &Value) -> Result<Value> {
+        let id = self
+            .jobs_of()?
+            .send(&self.platform, Some(self.request_id()), &name.to_js_string(), payload, options)
+            .await?;
+        Ok(Value::str(id))
+    }
+    /// `await ctx.jobs.failed(limit)`: the dead letters, newest first.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub async fn jobs_failed(&self, limit: &Value) -> Result<Value> {
+        let limit = match limit {
+            Value::Number(n) if *n >= 0.0 => *n as usize,
+            _ => usize::try_from(crate::defaults::JOBS_FAILED_LIST).unwrap_or(100),
+        };
+        self.jobs_of()?.failed(limit).await
+    }
+    /// `await ctx.jobs.retry(id)`: whether a dead letter with that id was queued again.
+    pub async fn jobs_retry(&self, id: &Value) -> Result<Value> {
+        Ok(Value::Bool(self.jobs_of()?.retry(&self.platform, &id.to_js_string()).await?))
+    }
     fn file_store(&self) -> Result<&Arc<dyn crate::data::FileStore>> {
         self.files
             .as_ref()
@@ -570,6 +602,7 @@ impl Ctx {
             ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
             ("search", self.search()),
             ("locale", Value::str(self.locale.as_str())),
+            ("job", self.job.as_ref().map_or(Value::Undefined, crate::jobs::JobInfo::to_value)),
         ])
     }
 }

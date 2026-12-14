@@ -1,0 +1,267 @@
+//! Jobs on the Rust runtime: the parity fixture the TS tests read too (`packages/fyrqo/test/jobs/cron.test.ts`):
+//! next runs in time zones, backoff, the database driver's SQL; then the memory queue's contract and a run's
+//! retries, dead letter and `handleError` report.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use futures_executor::block_on;
+use fyrqo::jobs::{self, JobQueue, Jobs, MemoryQueue, Outcome, cron};
+use fyrqo::spec::{Backoff, JobRecord, JobSpec, JobsManifest};
+use fyrqo::{Platform, TestPlatform, Value};
+
+fn fixture() -> serde_json::Value {
+    serde_json::from_str(include_str!("fixtures/jobs.json")).unwrap()
+}
+
+fn ms(iso: &str) -> i64 {
+    // `2026-03-01T10:00:30Z` or with `.000Z`.
+    let (date, time) = iso.trim_end_matches('Z').split_once('T').unwrap();
+    let d: Vec<i64> = date.split('-').map(|x| x.parse().unwrap()).collect();
+    let t: Vec<f64> = time.split(':').map(|x| x.parse().unwrap()).collect();
+    let secs = t[2].floor() as i64;
+    fyrqo::js::utc(d[0], d[1], d[2], t[0] as i64, t[1] as i64, secs, 0) as i64
+}
+
+#[test]
+fn next_runs_match_the_fixture() {
+    let f = fixture();
+    for case in f["cron"].as_array().unwrap() {
+        let expression = case["expression"].as_str().unwrap();
+        let parsed = cron::parse(expression).unwrap();
+        let after = ms(case["after"].as_str().unwrap());
+        let next = match case["zone"].as_str() {
+            Some(zone) => {
+                let table: Vec<Vec<f64>> = serde_json::from_value(f["zones"][zone].clone()).unwrap();
+                cron::next_run(&parsed, after, &cron::offset_in(&table))
+            }
+            None => cron::next_run(&parsed, after, &cron::utc),
+        };
+        let want = case["next"].as_str().map(ms);
+        assert_eq!(next, want, "{expression} after {}", case["after"]);
+    }
+    for bad in f["invalid"].as_array().unwrap() {
+        assert!(cron::parse(bad.as_str().unwrap()).is_err(), "{bad} is refused");
+    }
+}
+
+fn spec(backoff: Backoff, min: u64, max: u64) -> JobSpec {
+    JobSpec {
+        payload: None,
+        attempts: 2,
+        backoff,
+        min_delay: min,
+        max_delay: max,
+        timeout: 60_000,
+        concurrency: 1,
+        schedule: None,
+        timezone: None,
+    }
+}
+
+#[test]
+fn backoff_and_sql_match_the_fixture() {
+    let f = fixture();
+    for case in f["backoff"].as_array().unwrap() {
+        let backoff: Backoff = serde_json::from_value(case["backoff"].clone()).unwrap();
+        let s = spec(backoff, case["minDelay"].as_u64().unwrap(), case["maxDelay"].as_u64().unwrap());
+        assert_eq!(
+            jobs::backoff_delay(&s, case["failures"].as_u64().unwrap()),
+            case["delay"].as_u64().unwrap(),
+            "{case}"
+        );
+    }
+    let sql = f["sql"].as_object().unwrap();
+    assert_eq!(sql.len(), jobs::database::SQL.len());
+    for (name, text) in jobs::database::SQL {
+        assert_eq!(sql[*name].as_str(), Some(*text), "statement {name}");
+    }
+}
+
+fn record(name: &str, key: Option<&str>) -> JobRecord {
+    JobRecord {
+        id: format!("{name}-{}", key.unwrap_or("x")),
+        name: name.into(),
+        run_at: 1000.0,
+        created_at: 1000.0,
+        key: key.map(str::to_string),
+        ..JobRecord::default()
+    }
+}
+
+#[test]
+fn memory_queue_contract() {
+    block_on(async {
+        let q = MemoryQueue::new(10, 10);
+        let a = record("mail", Some("k"));
+        assert_eq!(q.push(a.clone()).await.unwrap(), a.id);
+        let mut b = record("mail", Some("k"));
+        b.id = "other".into();
+        assert_eq!(q.push(b).await.unwrap(), a.id, "a key holds one job");
+        let claimed = q.claim("mail", 5, 2000.0, 9000.0).await.unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].attempts, 1);
+        assert!(q.claim("mail", 5, 3000.0, 9000.0).await.unwrap().is_empty(), "held until its lease ends");
+        q.fail(&claimed[0], "boom", None, 4000.0).await.unwrap();
+        let dead = q.failed(10).await.unwrap();
+        assert_eq!(dead[0].error.as_deref(), Some("boom"));
+        assert_eq!(dead[0].failed_at, Some(4000.0));
+        assert!(q.retry(&a.id, 5000.0).await.unwrap());
+        assert!(!q.retry(&a.id, 5000.0).await.unwrap());
+        assert_eq!(q.claim("mail", 5, 5000.0, 9000.0).await.unwrap()[0].attempts, 1);
+        assert!(q.lock("daily@1", 1000.0, 5000.0).await.unwrap());
+        assert!(!q.lock("daily@1", 2000.0, 6000.0).await.unwrap());
+        assert!(q.lock("daily@1", 5001.0, 9000.0).await.unwrap());
+    });
+}
+
+fn manifest(jobs: &[(&str, JobSpec)]) -> JobsManifest {
+    JobsManifest { jobs: jobs.iter().map(|(n, s)| (n.to_string(), s.clone())).collect(), zones: Default::default() }
+}
+
+#[test]
+fn a_failing_job_is_retried_then_becomes_a_reported_dead_letter() {
+    block_on(async {
+        let runs = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = runs.clone();
+        let mut handlers = HashMap::new();
+        handlers.insert(
+            "flaky".to_string(),
+            jobs::job_fn(move |ctx, payload| {
+                let seen = seen.clone();
+                async move {
+                    seen.lock().unwrap().push(payload);
+                    assert_eq!(ctx.job.as_ref().unwrap().name, "flaky");
+                    Err(fyrqo::other("down"))
+                }
+            }),
+        );
+        let reports = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let told = reports.clone();
+        let on_error = fyrqo::app::error_fn(move |input| {
+            told.lock().unwrap().push(input);
+            async { Ok(Value::Undefined) }
+        });
+        let mut s = spec(Backoff::Fixed, 0, 0);
+        s.payload = Some(
+            serde_json::json!({ "type": "object", "required": ["to"], "properties": { "to": { "type": "string" } } }),
+        );
+        let jobs = Arc::new(
+            Jobs::new(manifest(&[("flaky", s)]), handlers, None, jobs::Stores::default(), None)
+                .with_reporting(Some(on_error), false),
+        );
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        let payload = Value::object([("to", Value::str("a@b.c"))]);
+        let none = Value::Undefined;
+        assert!(
+            jobs.send(&platform, Some("req-1"), "flaky", &Value::object([("to", Value::Number(1.0))]), &none)
+                .await
+                .is_err()
+        );
+        assert!(jobs.send(&platform, None, "nope", &payload, &none).await.is_err());
+        let id = jobs.send(&platform, Some("req-1"), "flaky", &payload, &none).await.unwrap();
+        assert_eq!(jobs.drain(&platform).await, 2);
+        assert_eq!(runs.lock().unwrap().len(), 2);
+        assert_eq!(runs.lock().unwrap()[0].get("to").to_js_string(), "a@b.c");
+        let failed = jobs.failed(10).await.unwrap();
+        assert_eq!(failed.items()[0].get("id").to_js_string(), id);
+        assert_eq!(failed.items()[0].get("requestId").to_js_string(), "req-1");
+        let reports = reports.lock().unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].get("where").to_js_string(), "job");
+        assert_eq!(reports[0].get("job").get("attempt").to_number(), 2.0);
+        assert_eq!(reports[0].get("ctx").get("requestId").to_js_string(), "req-1");
+    });
+}
+
+#[test]
+fn a_schedule_ticks_once_across_instances() {
+    block_on(async {
+        let queue: Arc<dyn JobQueue> = Arc::new(MemoryQueue::new(10, 10));
+        let mut s = spec(Backoff::Exponential, 10, 100);
+        s.schedule = Some("0 2 * * *".into());
+        let make = || {
+            let mut handlers = HashMap::new();
+            handlers.insert("daily".to_string(), jobs::job_fn(|_, _| async { Ok(Value::Undefined) }));
+            Jobs::new(manifest(&[("daily", s.clone())]), handlers, None, jobs::Stores::default(), Some(queue.clone()))
+        };
+        let (a, b) = (make(), make());
+        let at = ms("2026-03-01T02:00:20Z") as f64;
+        assert_eq!(a.tick(at).await.unwrap(), 1);
+        assert_eq!(b.tick(at).await.unwrap(), 0);
+        assert_eq!(a.tick(ms("2026-03-01T02:01:00Z") as f64).await.unwrap(), 0);
+        let due = queue.claim("daily", 5, at, at + 1000.0).await.unwrap();
+        assert_eq!(due.len(), 1);
+        let jobs = Arc::new(a);
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        assert_eq!(jobs.run(due[0].clone(), &platform).await, Outcome::Done);
+    });
+}
+
+fn app_with_jobs(runs: Arc<Mutex<Vec<Value>>>) -> fyrqo::App {
+    let mut every = spec(Backoff::Fixed, 0, 0);
+    every.schedule = Some("* * * * *".into());
+    fyrqo::App::builder()
+        .api(fyrqo::Method::POST, "/api/send", |ctx| async move {
+            let id = ctx
+                .jobs_send(&Value::str("email"), &Value::object([("to", Value::str("a@b.c"))]), &Value::Undefined)
+                .await?;
+            Ok(fyrqo::json(&serde_json::json!({ "id": id.to_js_string() })))
+        })
+        .job(
+            "email",
+            jobs::job_fn(move |ctx, payload| {
+                let runs = runs.clone();
+                async move {
+                    runs.lock()
+                        .unwrap()
+                        .push(Value::object([("to", payload.get("to")), ("requestId", Value::str(ctx.request_id()))]));
+                    Ok(Value::Undefined)
+                }
+            }),
+        )
+        .job("every", jobs::job_fn(|_ctx, _payload| async { Ok(Value::Undefined) }))
+        .jobs_manifest(manifest(&[("email", spec(Backoff::Fixed, 0, 0)), ("every", every)]))
+        .build()
+        .unwrap()
+}
+
+fn request(method: &str, path: &str, auth: Option<&str>) -> fyrqo::Request {
+    let mut b = fyrqo::http::Request::builder().method(method).uri(format!("http://site.test{path}"));
+    if let Some(a) = auth {
+        b = b.header("authorization", a);
+    }
+    b.body(fyrqo::Body::Empty).unwrap()
+}
+
+#[test]
+fn ctx_jobs_send_queues_a_run_with_the_request_id() {
+    block_on(async {
+        let runs = Arc::new(Mutex::new(Vec::new()));
+        let app = app_with_jobs(runs.clone());
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        let res = app.fetch(request("POST", "/api/send", Some("x")), platform.clone()).await;
+        assert_eq!(res.status(), 200);
+        assert_eq!(app.jobs().unwrap().drain(&platform).await, 1);
+        let runs = runs.lock().unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].get("to").to_js_string(), "a@b.c");
+        assert!(!runs[0].get("requestId").to_js_string().is_empty());
+    });
+}
+
+#[test]
+fn the_cron_path_answers_only_with_the_secret() {
+    block_on(async {
+        let app = app_with_jobs(Arc::new(Mutex::new(Vec::new())));
+        let without: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        assert_eq!(app.fetch(request("GET", "/_fyrqo/jobs/cron", None), without).await.status(), 404);
+        let env = HashMap::from([("CRON_SECRET".to_string(), "s3cret".to_string())]);
+        let with: Arc<dyn Platform> = Arc::new(TestPlatform { env });
+        let denied = app.fetch(request("GET", "/_fyrqo/jobs/cron", Some("Bearer nope")), with.clone()).await;
+        assert_eq!(denied.status(), 401);
+        let ok = app.fetch(request("GET", "/_fyrqo/jobs/cron", Some("Bearer s3cret")), with).await;
+        assert_eq!(ok.status(), 204);
+        assert_eq!(ok.headers().get("cache-control").unwrap(), "no-store");
+    });
+}

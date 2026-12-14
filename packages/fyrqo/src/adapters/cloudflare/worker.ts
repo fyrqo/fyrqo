@@ -119,6 +119,7 @@ export function workerEntry(
   userWorker: string | undefined,
   exports: WorkerExports,
   extra = '',
+  jobs?: { crons: string[]; queue?: string },
 ): string {
   const lines = [
     'import { handler, options } from __SERVER_ENTRY__',
@@ -139,11 +140,46 @@ export function workerEntry(
     '  fetch(request, env, ctx) {',
     '    return handler(request, { env, ctx, cf: request.cf })',
     '  },',
-    ...exports.handlers.map((h) => `  ${h}: user.${h},`),
+    ...(jobs ? jobHandlers(exports.handlers, jobs) : []),
+    ...exports.handlers
+      .filter((h) => !jobs || (h !== 'scheduled' && h !== 'queue'))
+      .map((h) => `  ${h}: user.${h},`),
     '}',
     '',
   )
   return lines.join('\n')
+}
+
+/**
+ * The Worker's `scheduled` and `queue` handlers when the app has jobs: a cron tick queues the schedules that are
+ * due (any cron may be one: the tick knows), then goes to the app's own `scheduled` unless Fyrqo added that cron; a
+ * batch of the jobs queue runs its jobs, any other goes to the app's own `queue`.
+ */
+function jobHandlers(handlers: string[], jobs: { crons: string[]; queue?: string }): string[] {
+  const own = (h: string): boolean => handlers.includes(h)
+  const out = [
+    '  scheduled(controller, env, ctx) {',
+    '    const platform = { env, ctx }',
+    '    ctx.waitUntil(handler.jobs.scheduled(controller.scheduledTime, platform))',
+  ]
+  if (own('scheduled'))
+    out.push(
+      `    if (!${JSON.stringify(jobs.crons)}.includes(controller.cron)) return user.scheduled(controller, env, ctx)`,
+    )
+  out.push('  },')
+  if (jobs.queue === undefined) {
+    if (own('queue')) out.push('  queue: user.queue,')
+    return out
+  }
+  out.push(
+    '  queue(batch, env, ctx) {',
+    `    if (batch.queue === ${JSON.stringify(jobs.queue)}) return handler.jobs.consume(batch, { env, ctx })`,
+    own('queue')
+      ? '    return user.queue(batch, env, ctx)'
+      : '    throw new Error("[fyrqo] a batch of " + batch.queue + ", which this Worker does not consume")',
+    '  },',
+  )
+  return out
 }
 
 /**

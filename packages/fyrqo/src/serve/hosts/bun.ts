@@ -1,6 +1,7 @@
 import { KEEP_ALIVE_TIMEOUT } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
 import type { Files } from '../files.ts'
+import { serveJobsOnly } from '../jobs.ts'
 import type { Memory } from '../profile.ts'
 import { createServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
@@ -88,6 +89,7 @@ export function serveBun(
   argv: readonly string[] = [],
 ): Running {
   const opts = withDeployArgs(options, argv)
+  if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'bun', memory: bunMemory })
   const role = plan(opts, noSharedPort)
   // Said once, by the process that starts: `Bun.serve` speaks HTTP/1.1 over TLS and reads the files at start.
   if (opts.tls && role.role !== 'worker') tlsNotes(opts.tls, 'Bun', { http2: false, reload: false })

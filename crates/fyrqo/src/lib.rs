@@ -25,6 +25,7 @@ pub mod http_rules;
 pub mod i18n;
 pub mod idempotency;
 pub mod image;
+pub mod jobs;
 pub mod js;
 pub mod multipart;
 pub mod options;

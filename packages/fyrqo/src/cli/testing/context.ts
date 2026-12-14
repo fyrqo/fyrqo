@@ -1,6 +1,7 @@
 import { SQLITE_PATH } from '#config/defaults'
 import type { Database, FileStore, KvStore, StoredFile } from '#data'
 import { memoryKv, sqlite } from '#data'
+import type { Jobs, SendOptions } from '#jobs'
 import type { Locale, Params, Platform, RequestContext, Session, SessionValues } from '#router'
 import { createCookies } from '#server/cookies'
 
@@ -62,6 +63,8 @@ export interface ContextOptions<P extends Params = Params> {
   db?: Database
   /** Default: in memory, fresh for each context. */
   files?: FileStore
+  /** `ctx.jobs`. Default: one that records each `send` in `sent`, and runs nothing. */
+  jobs?: Jobs
   locale?: string
   /** What `ctx.session` holds. A session is always there in tests, configured or not. */
   session?: Partial<SessionValues>
@@ -99,6 +102,19 @@ export function memorySession(values: Partial<SessionValues> = {}): Session {
   }
 }
 
+/** `ctx.jobs` of a test: each `send` is recorded in `sent`; nothing runs. */
+function recordingJobs(sent: TestContext['sent']): Jobs {
+  return {
+    async send(name: string, payload?: unknown, options: SendOptions = {}) {
+      const id = crypto.randomUUID()
+      sent.push({ id, name, payload, options })
+      return id
+    },
+    failed: async () => [],
+    retry: async () => false,
+  }
+}
+
 /** A request context for a test, with what the code under test set on the response. */
 export type TestContext<P extends Params = Params> = RequestContext<P> & {
   /** The headers `setHeader` added. */
@@ -107,6 +123,8 @@ export type TestContext<P extends Params = Params> = RequestContext<P> & {
   audits: { event: string; details: Record<string, unknown> }[]
   /** What the code under test handed to `ctx.defer`: `await Promise.all(ctx.deferred)` to let it finish. */
   deferred: Promise<unknown>[]
+  /** What the code under test sent with `ctx.jobs.send`, in order (with the default `jobs`). */
+  sent: { id: string; name: string; payload: unknown; options: SendOptions }[]
 }
 
 const isBody = (b: unknown): b is BodyInit =>
@@ -154,6 +172,7 @@ export function createContext(options: ContextOptions = {}): TestContext {
   const responseHeaders = new Headers()
   const audits: TestContext['audits'] = []
   const deferred: Promise<unknown>[] = []
+  const sent: TestContext['sent'] = []
   const ctx: TestContext = {
     request,
     url,
@@ -169,6 +188,8 @@ export function createContext(options: ContextOptions = {}): TestContext {
     kv: options.kv ?? memoryKv(),
     db: options.db ?? sqlite(SQLITE_PATH),
     files: options.files ?? memoryFiles(),
+    jobs: options.jobs ?? recordingJobs(sent),
+    sent,
     locale: options.locale ?? 'en',
     cookies: createCookies(request, responseHeaders),
     requestId: crypto.randomUUID(),

@@ -53,6 +53,10 @@ const STATE: Record<string, { what: string; share?: string }> = {
     what: 'rate limit counts (each worker counts its own)',
     share: "`data.kv: { driver: 'sqlite' }`",
   },
+  jobs: {
+    what: 'the memory job queue (each runs its own jobs, and its own schedules: they run once per worker)',
+    share: "`jobs: { driver: 'database' }`",
+  },
   // Nothing shares them yet but one process.
   channels: { what: 'realtime channels (a message reaches the clients of its own worker only)' },
 }

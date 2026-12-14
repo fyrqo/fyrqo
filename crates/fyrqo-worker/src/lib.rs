@@ -9,6 +9,7 @@
 //!     options: include_str!("options.json"),
 //!     operations: None,
 //!     channels: None,
+//!     jobs: None,
 //! };
 //!
 //! #[worker::event(fetch)]
@@ -40,8 +41,10 @@ pub use worker;
 
 mod channels;
 pub use channels::{ChannelsObject, room_object_name};
+mod jobs;
 /// Includes `.fyrqo/rust/bindings.rs`, the typed bindings `fyrqo sync` writes from `wrangler.jsonc`.
 pub use fyrqo::__bindings as bindings;
+pub use jobs::{CloudflareQueue, queue as jobs_queue, scheduled};
 
 /// The build's JSON files, embedded with `include_str!` (Workers have no file system).
 pub struct Build {
@@ -49,15 +52,30 @@ pub struct Build {
     pub options: &'static str,
     pub operations: Option<&'static str>,
     pub channels: Option<&'static str>,
+    /// `jobs.json`: the jobs' options and the schedules' zones.
+    pub jobs: Option<&'static str>,
 }
 
 /// The Workers platform: vars and secrets, `waitUntil`, `Date.now`, timers, and the raw
 /// `Env`, `Context` and `cf` for [`CloudflarePlatform`].
 pub struct WorkerPlatform {
     env: worker::Env,
-    ctx: Rc<worker::Context>,
+    waiter: Waiter,
     cf: Option<worker::Cf>,
     client: Option<String>,
+}
+
+/// What keeps work alive past the handler: a request's or a fetch-less event's context (a cron, a queue batch).
+pub(crate) enum Waiter {
+    Request(Rc<worker::Context>),
+    Schedule(Rc<worker::ScheduleContext>),
+}
+
+impl WorkerPlatform {
+    /// The platform of an event that is no request: a cron or a queue batch.
+    pub(crate) fn new(env: worker::Env, waiter: Waiter) -> Self {
+        WorkerPlatform { env, waiter, cf: None, client: None }
+    }
 }
 
 /// Cloudflare's own objects behind `ctx.platform`, on Workers (`None` on every other host):
@@ -77,7 +95,10 @@ impl CloudflarePlatform for dyn Platform + '_ {
         self.as_any()?.downcast_ref::<WorkerPlatform>().map(|p| &p.env)
     }
     fn cloudflare_ctx(&self) -> Option<&worker::Context> {
-        self.as_any()?.downcast_ref::<WorkerPlatform>().map(|p| p.ctx.as_ref())
+        match &self.as_any()?.downcast_ref::<WorkerPlatform>()?.waiter {
+            Waiter::Request(ctx) => Some(ctx.as_ref()),
+            Waiter::Schedule(_) => None,
+        }
     }
     fn cloudflare_cf(&self) -> Option<&worker::Cf> {
         self.as_any()?.downcast_ref::<WorkerPlatform>().and_then(|p| p.cf.as_ref())
@@ -89,7 +110,10 @@ impl Platform for WorkerPlatform {
         self.env.var(name).map(|v| v.to_string()).or_else(|_| self.env.secret(name).map(|v| v.to_string())).ok()
     }
     fn wait_until(&self, task: BoxFuture<'static, ()>) {
-        self.ctx.wait_until(task);
+        match &self.waiter {
+            Waiter::Request(ctx) => ctx.wait_until(task),
+            Waiter::Schedule(ctx) => ctx.wait_until(task),
+        }
     }
     fn now_ms(&self) -> f64 {
         worker::js_sys::Date::now()
@@ -178,6 +202,7 @@ pub fn build(builder: AppBuilder, build: &Build, env: &worker::Env) -> Result<Ap
     if let Some(ops) = build.operations {
         builder = builder.operations(serde_json::from_str(ops).map_err(|e| format!("operations.json: {e}"))?);
     }
+    builder = jobs::with_jobs(builder, build, &options, env)?;
     builder.manifest(manifest).options(options).build().map_err(|e| format!("app: {e}"))
 }
 
@@ -261,7 +286,7 @@ pub async fn fetch(
     let cf = request.extensions().get::<worker::Cf>().cloned();
     let (parts, body) = request.into_parts();
     let body = fyrqo::Body::stream(body.map(|r| r.map_err(|e| -> fyrqo::body::BoxError { e.to_string().into() })));
-    let platform = Arc::new(WorkerPlatform { env, ctx: Rc::new(ctx), cf, client });
+    let platform = Arc::new(WorkerPlatform { env, waiter: Waiter::Request(Rc::new(ctx)), cf, client });
     let mut response = app.fetch(http::Request::from_parts(parts, body), platform).await;
     // Workers throw converting a 101, 204, 205 or 304 with a body (a stream counts, even empty).
     if fyrqo::response::null_body_status(response.status()) {

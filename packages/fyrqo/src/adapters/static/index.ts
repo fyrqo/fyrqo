@@ -10,6 +10,7 @@ import {
 import { outputFolder } from '#adapters/utils/paths'
 import { PRERENDER_HEADER } from '#config/defaults'
 import { prefixRoot, sitemap, staticPages } from '#i18n/static'
+import { builtJobs } from '#jobs'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
 
@@ -176,6 +177,11 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       // Cloudflare Pages and Netlify: caching for hashed assets, then `security` and `headers` from the config.
       writeHeaders(out, ctx)
       ctx.log(`static: prerendered ${count} files to ${out}${ctx.rust ? ' (Rust)' : ''}`)
+      const jobNames = Object.keys(await builtJobs(ctx.serverEntry))
+      if (jobNames.length > 0)
+        ctx.log(
+          `static: src/jobs (${jobNames.join(', ')}) run on a server adapter only: a static host runs no code`,
+        )
       // Said once, together: a static host answers 404 for each of these; a server adapter serves them.
       const left = notWritten(routes)
       if (left.length > 0) {

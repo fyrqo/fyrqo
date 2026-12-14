@@ -18,6 +18,7 @@ import {
   unwrapTs,
 } from './emit.ts'
 import { PortableError } from './errors.ts'
+import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from './kind.ts'
 import {
   describesApi,
   type HookRef,
@@ -32,18 +33,7 @@ import {
   routeHooks,
 } from './options.ts'
 
-/** What a source module is, from its file name. */
-export type ModuleKind =
-  | 'page'
-  | 'layout'
-  | 'error'
-  | 'notFound'
-  | 'loading'
-  | 'endpoint'
-  | 'hooks'
-  | 'channel'
-  | 'module'
-
+export { type ModuleKind, moduleKind, rustModName } from './kind.ts'
 export type { HookRef } from './options.ts'
 
 export interface ModuleScan {
@@ -98,62 +88,6 @@ export interface Decl {
   async?: boolean
   params?: number
 }
-
-const ROUTE_FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts)$/
-
-/** `runtime({ ts: …, rust: 'crate::path' })` → the Rust path. */
-function runtimePair(init: Node | null): string | undefined {
-  if (init?.type !== 'CallExpression') return undefined
-  const callee = unwrapTs(init.callee)
-  if (callee.type !== 'Identifier' || callee.name !== 'runtime') return undefined
-  const arg = init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
-  if (arg?.type !== 'ObjectExpression') return undefined
-  for (const p of arg.properties) {
-    const key = p.key?.name ?? p.key?.value
-    const value = p.value ? unwrapTs(p.value) : undefined
-    if (key === 'rust' && value?.type === 'Literal' && typeof value.value === 'string')
-      return value.value.replace(/-/g, '_')
-  }
-  return undefined
-}
-
-/**
- * What a file is to the app. Route files are known by their name. The middleware module and the channels are known
- * by where the app keeps them (`at`); without it, by the default names (`hooks.ts`, `src/channels/`).
- */
-export function moduleKind(file: string, at?: { hooks: string; channels: string }): ModuleKind {
-  // Windows paths use backslashes: every check below sees / only.
-  const posix = (p: string): string => p.split('\\').join('/')
-  const path = posix(file)
-  const m = ROUTE_FILE.exec(path)
-  if (!m) {
-    if (at) {
-      if (path === posix(at.hooks)) return 'hooks'
-      return path.slice(0, path.lastIndexOf('/')) === posix(at.channels) ? 'channel' : 'module'
-    }
-    if (/(^|\/)hooks\.ts$/.test(path)) return 'hooks'
-    if (/(^|\/)src\/channels\/[^/]+\.ts$/.test(path)) return 'channel'
-    return 'module'
-  }
-  return (
-    {
-      page: 'page',
-      layout: 'layout',
-      server: 'endpoint',
-      '404': 'notFound',
-      error: 'error',
-      loading: 'loading',
-    } as const
-  )[m[2] as 'page']
-}
-
-export const rustModName = (id: string): string =>
-  `m_${id
-    .replace(/\.[jt]sx?$/, '')
-    .replace(/\+/g, '_')
-    .replace(/[^A-Za-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .toLowerCase()}`
 
 export function scanModule(
   file: string,
@@ -250,7 +184,12 @@ export function scanModule(
             // The schema itself reaches the Rust runtime through operations.json.
             if (name === 'search') scan.options.search = true
             if (name === 'rateLimit') scan.options.rateLimit = rateLimitOf(init, file, source)
-            if ((name === 'before' || name === 'after') && kind !== 'channel' && kind !== 'module')
+            if (
+              (name === 'before' || name === 'after') &&
+              kind !== 'channel' &&
+              kind !== 'job' &&
+              kind !== 'module'
+            )
               scan.options[name] = hookRefs(init, name, file, source)
             if (name === 'idempotent') scan.options.idempotent = idempotentOf(init, file, source)
           }
@@ -290,7 +229,20 @@ export function scanModule(
         break
       case 'ExportDefaultDeclaration': {
         const d = stmt.declaration
-        if (d.type === 'FunctionDeclaration') declare(d, true, true)
+        const run = kind === 'job' ? jobRun(unwrapTs(d), file, source) : undefined
+        if (run) {
+          // `export default job({ …, run(ctx, payload) {…} })`: the run is translated; the options reach the Rust
+          // runtime through jobs.json.
+          scan.locals.set('default', {
+            name: 'default',
+            kind: 'fn',
+            node: d,
+            fn: run,
+            async: !!run.async,
+            params: run.params.length,
+          })
+          scan.exports.set('default', 'default')
+        } else if (d.type === 'FunctionDeclaration') declare(d, true, true)
         else if (d.type === 'Identifier') scan.exports.set('default', d.name)
         else if (isFnNode(unwrapTs(d))) {
           const fn = unwrapTs(d)
@@ -629,6 +581,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       exported && scan.kind === 'endpoint' && /^(GET|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(exported)
     const hook = exported === 'handle' && scan.kind === 'hooks'
     const channelFn = exported && scan.kind === 'channel'
+    const jobFn = exported === 'default' && scan.kind === 'job'
     const role = hookRole(scan.options, d.name)
     if (role === 'before') {
       out.push(
@@ -655,6 +608,10 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       const binds = data ? em.bindPattern(data, 'data', inner) : ''
       out.push(
         `pub async fn ${rustName}(conn: fyrqo::realtime::Conn, data: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${binds} ${fnBody(em, fn, inner)} }`,
+      )
+    } else if (jobFn) {
+      out.push(
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, payload: fyrqo::Value) -> fyrqo::Result<fyrqo::Value> { ${handler(ctx, fn, scope, 'job')} }`,
       )
     } else if (routeFn) {
       out.push(
@@ -702,11 +659,15 @@ function handler(
   ctx: EmitContext,
   fn: Node,
   scope: Scope,
-  kind: 'data' | 'response' | 'hook' | 'before' | 'after',
+  kind: 'data' | 'response' | 'hook' | 'before' | 'after' | 'job',
 ): string {
   const em = new Emitter(ctx, {
     async: true,
-    ret: [{ kind: kind === 'data' ? 'fn' : kind === 'before' ? 'before' : 'endpoint' }],
+    ret: [
+      {
+        kind: kind === 'data' || kind === 'job' ? 'fn' : kind === 'before' ? 'before' : 'endpoint',
+      },
+    ],
     island: false,
   })
   const inner = scope.child()
@@ -767,8 +728,15 @@ function handler(
     } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', rust: 'ctx' })
     else binds = em.bindPattern(pat, 'ctx.to_value()', inner)
   }
-  // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` gets it too).
+  // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` gets it too);
+  // a job's payload.
   const input = fn.params[1] as Node | undefined
+  if (input && kind === 'job')
+    binds += em.bindPattern(
+      input.type === 'TSParameterProperty' ? input.parameter : input,
+      'payload',
+      inner,
+    )
   if (input && (kind === 'response' || kind === 'before'))
     binds += em.bindPattern(
       input.type === 'TSParameterProperty' ? input.parameter : input,
@@ -776,7 +744,7 @@ function handler(
       inner,
     )
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
-    if (kind === 'data') return `${binds} Ok(${em.expr(fn.body, inner)})`
+    if (kind === 'data' || kind === 'job') return `${binds} Ok(${em.expr(fn.body, inner)})`
     if (kind === 'before')
       return em.isResponse(fn.body, inner)
         ? `${binds} Ok(fyrqo::app::Before::Answer(${em.response(fn.body, inner)}))`
@@ -786,7 +754,7 @@ function handler(
     return `${binds} Ok(${em.response(fn.body, inner)})`
   }
   const tail =
-    kind === 'data'
+    kind === 'data' || kind === 'job'
       ? 'Ok(fyrqo::Value::Undefined)'
       : kind === 'before'
         ? 'Ok(fyrqo::app::Before::Next(fyrqo::Value::Undefined))'

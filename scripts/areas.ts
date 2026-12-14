@@ -13,6 +13,7 @@ export const AREAS = {
   config: {
     defaults: 'defaults.ts',
     'deps-map.json': 'deps-map.json',
+    duration: 'duration.ts',
     fs: 'fs.ts',
     guards: 'guards.ts',
     headers: 'headers.ts',
@@ -42,6 +43,7 @@ export const AREAS = {
   fmt: {},
   i18n: { resolve: 'resolve.ts', message: 'message.ts', static: 'static.ts', swap: 'swap.ts' },
   image: {},
+  jobs: {},
   openapi: { client: 'client.ts', portable: 'portable.ts' },
   realtime: { client: 'client.ts', server: 'server.ts', cloudflare: 'cloudflare.ts' },
   router: { scan: 'scan.ts' },

@@ -116,6 +116,9 @@ pub struct AppOptions {
     /// `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionOptions>,
+    /// Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<JobsOptions>,
     /// Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own.
     #[serde(rename = "rateLimit", default, skip_serializing_if = "Option::is_none")]
     pub rate_limit: Option<IndexMap<String, RateLimitRule>>,
@@ -139,6 +142,27 @@ impl AppOptionsInvalidSearch {
         match self {
             AppOptionsInvalidSearch::Defaults => "defaults",
             AppOptionsInvalidSearch::Status400 => "400",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum Backoff {
+    #[serde(rename = "exponential")]
+    Exponential,
+    #[serde(rename = "linear")]
+    Linear,
+    #[serde(rename = "fixed")]
+    Fixed,
+}
+
+impl Backoff {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Backoff::Exponential => "exponential",
+            Backoff::Linear => "linear",
+            Backoff::Fixed => "fixed",
         }
     }
 }
@@ -576,6 +600,124 @@ pub struct IslandOptions {
     /// A `modulepreload` in `<head>` for each `client:load` island. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preload: Option<bool>,
+}
+
+/// `memory` (default: per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), or `cloudflare-queues` (the Worker's queue binding).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum JobDriver {
+    #[serde(rename = "memory")]
+    Memory,
+    #[serde(rename = "database")]
+    Database,
+    #[serde(rename = "cloudflare-queues")]
+    CloudflareQueues,
+}
+
+impl JobDriver {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JobDriver::Memory => "memory",
+            JobDriver::Database => "database",
+            JobDriver::CloudflareQueues => "cloudflare-queues",
+        }
+    }
+}
+
+/// A queued job, as every driver keeps it and as a Cloudflare Queues message carries it: the same on both runtimes.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct JobRecord {
+    #[serde(default)]
+    pub id: String,
+    /// The job's name.
+    #[serde(default)]
+    pub name: String,
+    /// What `ctx.jobs.send()` was given (JSON); none for a scheduled run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<serde_json::Value>,
+    /// Runs started so far.
+    pub attempts: u64,
+    /// When it may run next (ms since the epoch).
+    #[serde(rename = "runAt")]
+    pub run_at: f64,
+    #[serde(rename = "createdAt")]
+    pub created_at: f64,
+    /// `send(…, { key })`: one waiting or running job per key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The request that sent it.
+    #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// The last run's error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// When it became a dead letter.
+    #[serde(rename = "failedAt", default, skip_serializing_if = "Option::is_none")]
+    pub failed_at: Option<f64>,
+}
+
+/// `jobs.json`: the jobs the Rust runtime runs, as the TS build read them.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct JobsManifest {
+    /// The jobs, by name (the file name).
+    #[serde(default)]
+    pub jobs: IndexMap<String, JobSpec>,
+    /// The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database.
+    #[serde(default)]
+    pub zones: IndexMap<String, Vec<Vec<f64>>>,
+}
+
+/// Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct JobsOptions {
+    /// Where queued jobs wait. Default `memory`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub driver: Option<JobDriver>,
+    /// `cloudflare-queues`: the Workers binding of the queue producer. Default `FYRQO_JOBS_QUEUE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+    /// `cloudflare-queues`: the queue's name, for the generated producer and consumer. Default `<worker name>-jobs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
+    /// Milliseconds between two looks at the `database` queue for due jobs. Default 1000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poll: Option<u64>,
+    /// Jobs the `memory` driver holds; past it, `ctx.jobs.send()` throws. Default 10 000.
+    #[serde(rename = "maxQueued", default, skip_serializing_if = "Option::is_none")]
+    pub max_queued: Option<u64>,
+    /// Dead letters the `memory` driver keeps, newest first. Default 1000.
+    #[serde(rename = "maxFailed", default, skip_serializing_if = "Option::is_none")]
+    pub max_failed: Option<u64>,
+    /// The largest payload, as JSON, in bytes. Default 65 536.
+    #[serde(rename = "maxPayloadBytes", default, skip_serializing_if = "Option::is_none")]
+    pub max_payload_bytes: Option<u64>,
+}
+
+/// One job of `src/jobs`, its options resolved.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct JobSpec {
+    /// The payload's JSON Schema, when the job declares one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<serde_json::Value>,
+    /// Runs at most, the first included.
+    pub attempts: u32,
+    pub backoff: Backoff,
+    /// Milliseconds before the first retry.
+    #[serde(rename = "minDelay")]
+    pub min_delay: u64,
+    /// The longest wait between two runs, in milliseconds.
+    #[serde(rename = "maxDelay")]
+    pub max_delay: u64,
+    /// Milliseconds one run may take.
+    pub timeout: u64,
+    /// Runs at once, per process.
+    pub concurrency: u32,
+    /// A cron expression (five fields, or `@daily`…).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<String>,
+    /// The schedule's IANA time zone. Default UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 /// The input schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).

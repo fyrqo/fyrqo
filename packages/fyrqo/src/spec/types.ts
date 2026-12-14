@@ -48,11 +48,15 @@ export interface AppOptions {
   preferences?: PreferencesOptions
   /** `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM). */
   session?: SessionOptions
+  /** Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds. */
+  jobs?: JobsOptions
   /** Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own. */
   rateLimit?: Record<string, RateLimitRule>
   /** Set by `fyrqo dev`. */
   dev?: boolean
 }
+
+export type Backoff = 'exponential' | 'linear' | 'fixed'
 
 /** A fixed document served at a path (the OpenAPI document, the API reference page). */
 export interface Builtin {
@@ -335,6 +339,80 @@ export interface Issue {
   message: string
 }
 
+/** `memory` (default: per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), or `cloudflare-queues` (the Worker's queue binding). */
+export type JobDriver = 'memory' | 'database' | 'cloudflare-queues'
+
+/** A queued job, as every driver keeps it and as a Cloudflare Queues message carries it: the same on both runtimes. */
+export interface JobRecord {
+  id: string
+  /** The job's name. */
+  name: string
+  /** What `ctx.jobs.send()` was given (JSON); none for a scheduled run. */
+  payload?: unknown
+  /** Runs started so far. */
+  attempts: number
+  /** When it may run next (ms since the epoch). */
+  runAt: number
+  createdAt: number
+  /** `send(…, { key })`: one waiting or running job per key. */
+  key?: string
+  /** The request that sent it. */
+  requestId?: string
+  /** The last run's error. */
+  error?: string
+  /** When it became a dead letter. */
+  failedAt?: number
+}
+
+/** `jobs.json`: the jobs the Rust runtime runs, as the TS build read them. */
+export interface JobsManifest {
+  /** The jobs, by name (the file name). */
+  jobs?: Record<string, JobSpec>
+  /** The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database. */
+  zones?: Record<string, number[][]>
+}
+
+export type JobsMode = 'on' | 'off' | 'only'
+
+/** Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds. */
+export interface JobsOptions {
+  /** Where queued jobs wait. Default `memory`. */
+  driver?: JobDriver
+  /** `cloudflare-queues`: the Workers binding of the queue producer. Default `FYRQO_JOBS_QUEUE`. */
+  binding?: string
+  /** `cloudflare-queues`: the queue's name, for the generated producer and consumer. Default `<worker name>-jobs`. */
+  queue?: string
+  /** Milliseconds between two looks at the `database` queue for due jobs. Default 1000. */
+  poll?: number
+  /** Jobs the `memory` driver holds; past it, `ctx.jobs.send()` throws. Default 10 000. */
+  maxQueued?: number
+  /** Dead letters the `memory` driver keeps, newest first. Default 1000. */
+  maxFailed?: number
+  /** The largest payload, as JSON, in bytes. Default 65 536. */
+  maxPayloadBytes?: number
+}
+
+/** One job of `src/jobs`, its options resolved. */
+export interface JobSpec {
+  /** The payload's JSON Schema, when the job declares one. */
+  payload?: JsonSchema
+  /** Runs at most, the first included. */
+  attempts: number
+  backoff: Backoff
+  /** Milliseconds before the first retry. */
+  minDelay: number
+  /** The longest wait between two runs, in milliseconds. */
+  maxDelay: number
+  /** Milliseconds one run may take. */
+  timeout: number
+  /** Runs at once, per process. */
+  concurrency: number
+  /** A cron expression (five fields, or `@daily`…). */
+  schedule?: string
+  /** The schedule's IANA time zone. Default UTC. */
+  timezone?: string
+}
+
 /** A JSON Schema 2020-12 document. */
 export type JsonSchema = Record<string, unknown>
 
@@ -542,6 +620,8 @@ export interface ServeOptions {
   tls?: TlsOptions
   /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`. */
   env?: Record<string, string>
+  /** Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it. */
+  jobs?: JobsMode
   /** Environment variables the app cannot run without (`env.server` in `fyrqo.config.ts`, those marked `required`). The server refuses to start while one is unset or empty, and names every one that is. */
   requiredEnv?: string[]
 }

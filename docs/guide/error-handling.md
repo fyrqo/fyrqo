@@ -44,7 +44,8 @@ export default function ErrorPage({ status, message, stack, requestId }: ErrorPr
 ## Reporting errors
 
 `handleError` in `src/hooks.ts` hears of every unexpected error on the server: loaders, actions, endpoints,
-rendering, streamed regions, background regeneration and error pages that fail themselves. Send them to Sentry or
+rendering, streamed regions, background regeneration, error pages that fail themselves, and [jobs](/docs/jobs#retries-and-dead-letters)
+that fail their last attempt (`where: 'job'`). Send them to Sentry or
 your own system:
 
 ```ts
@@ -54,7 +55,14 @@ import type { HandleError } from 'fyrqo/server'
 export const handleError: HandleError = async ({ error, ctx, status, where }) => {
   await fetch('https://errors.example.com/report', {
     method: 'POST',
-    body: JSON.stringify({ requestId: ctx.requestId, path: ctx.url.pathname, status, where, message: String(error) }),
+    body: JSON.stringify({
+      requestId: ctx.requestId,
+      // A job's context has no URL (`where: 'job'`): its `job` says which one failed.
+      path: where === 'job' ? undefined : ctx.url.pathname,
+      status,
+      where,
+      message: String(error),
+    }),
   })
 }
 ```

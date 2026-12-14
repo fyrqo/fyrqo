@@ -15,6 +15,8 @@ import { HELP } from './help.ts'
 import { i18nCommand } from './i18n/command.ts'
 import { localeTypes } from './i18n/index.ts'
 import { tauriIcons } from './icons.ts'
+import { jobFiles } from './jobs-build.ts'
+import { jobsCommand } from './jobs-command.ts'
 import { migrateTypedRoutes } from './migrate.ts'
 import { generatePreviews } from './og.ts'
 import { migrateOnePackage } from './one-package.ts'
@@ -108,6 +110,7 @@ export async function run(args: string[]): Promise<void> {
         channelFiles(config.channelsDir),
         crates.length > 0,
         config.api.base,
+        jobFiles(config),
       )
       console.log(
         `  ${shown('types', 'routes.d.ts')}: ${r.routes} route${r.routes === 1 ? '' : 's'}`,
@@ -234,6 +237,10 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       formatRouteReport(await routeReport(config.routesDir, lists, config.api.base), lists),
     )
     return
+  }
+  if (command === 'jobs') {
+    const config = await loadConfig(root, 'production', overrides)
+    return jobsCommand(config, args.slice(1))
   }
   if (command === 'preview') return preview(root, port, strict, overrides)
   if (command === 'build') {

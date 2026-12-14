@@ -104,6 +104,10 @@
       "types": "./dist/cli/realtime.d.ts",
       "default": "./src/cli/realtime.ts"
     },
+    "./jobs": {
+      "types": "./dist/cli/jobs.d.ts",
+      "default": "./src/cli/jobs.ts"
+    },
     "./cloudflare": {
       "types": "./dist/cli/cloudflare.d.ts",
       "default": "./src/cli/cloudflare.ts"
@@ -330,6 +334,14 @@
     "#image/*": {
       "types": "./dist/image/*.d.ts",
       "default": "./src/image/*.ts"
+    },
+    "#jobs": {
+      "types": "./dist/jobs/index.d.ts",
+      "default": "./src/jobs/index.ts"
+    },
+    "#jobs/*": {
+      "types": "./dist/jobs/*.d.ts",
+      "default": "./src/jobs/*.ts"
     },
     "#openapi": {
       "types": "./dist/openapi/index.d.ts",

@@ -28,6 +28,14 @@ impl Running {
         let scheme = if crate::options::tls_of(&self.server.options).is_some() { "https" } else { "http" };
         format!("{scheme}://{host}:{}/", self.addr.port())
     }
+    /// The line a started server prints: where it listens, or that it runs jobs alone (`--jobs only`).
+    pub fn banner(&self) -> String {
+        if self.addr.port() == 0 {
+            "fyrqo: running jobs, no HTTP (--jobs only)".to_string()
+        } else {
+            format!("fyrqo listening on {}", self.url())
+        }
+    }
     /// Graceful stop: no new connections; in-flight requests and background tasks finish
     /// (up to the shutdown timeout), then the rest are dropped.
     pub async fn stop(self) {
@@ -78,6 +86,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     };
     // A collector the server can't send to stops the start, like a missing variable.
     crate::server::telemetry_of(&options).map_err(std::io::Error::other)?;
+    let jobs_mode = crate::jobs::mode(&args, &options);
     let server = Arc::new(Server::new(app, options));
     if let Some(every) = server.telemetry_interval() {
         let srv = server.clone();
@@ -93,9 +102,18 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     if let Some(c) = server.capacity() {
         crate::capacity::watch(c);
     }
-    // `init` starts now, while the port opens: readiness is 503 until it has run.
+    // `init` starts now, while the port opens: readiness is 503 until it has run. The jobs start after it.
     let starting = server.clone();
-    tokio::spawn(async move { starting.start().await });
+    let jobs = Arc::new(crate::jobs::Jobs::default());
+    let runner = jobs.clone();
+    tokio::spawn(async move {
+        if starting.start().await {
+            runner.start(&starting, jobs_mode);
+        }
+    });
+    if jobs_mode == crate::spec::JobsMode::Only {
+        return Ok(jobs_only(server, jobs, signals, shutdown_timeout));
+    }
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     let addr = listener.local_addr()?;
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -105,8 +123,29 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         None => None,
     };
     let limits = Limits { headers_timeout, request_timeout, keep_alive, shutdown_timeout };
-    let done = tokio::spawn(accept_loop(listener, server.clone(), tls, limits, signals, stop_rx));
+    let done = tokio::spawn(accept_loop(listener, server.clone(), tls, limits, signals, stop_rx, jobs));
     Ok(Running { addr, server, stop: stop_tx, done })
+}
+
+/// `--jobs only`: no listener; `init`, then the jobs and schedules, until a stop or a signal.
+fn jobs_only(
+    server: Arc<Server>,
+    jobs: Arc<crate::jobs::Jobs>,
+    signals: Vec<String>,
+    shutdown_timeout: Duration,
+) -> Running {
+    let (stop, mut stop_rx) = tokio::sync::watch::channel(false);
+    let srv = server.clone();
+    let done = tokio::spawn(async move {
+        tokio::select! {
+            _ = stop_rx.changed() => {}
+            () = wait_signal(signals) => {}
+        }
+        srv.drain();
+        jobs.stop(shutdown_timeout).await;
+        let _ = tokio::time::timeout(shutdown_timeout, srv.idle()).await;
+    });
+    Running { addr: SocketAddr::from(([0, 0, 0, 0], 0)), server, stop, done }
 }
 
 /// Timeouts the TCP side applies.
@@ -182,6 +221,7 @@ async fn accept_loop(
     limits: Limits,
     signals: Vec<String>,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
+    jobs: Arc<crate::jobs::Jobs>,
 ) {
     let graceful = hyper_util::server::graceful::GracefulShutdown::new();
     let mut builder = Builder::new(TokioExecutor::new());
@@ -230,7 +270,7 @@ async fn accept_loop(
     drop(listener);
     srv.drain();
     let finished = tokio::time::timeout(limits.shutdown_timeout, async {
-        graceful.shutdown().await;
+        tokio::join!(graceful.shutdown(), jobs.stop(limits.shutdown_timeout));
         srv.idle().await;
     })
     .await;

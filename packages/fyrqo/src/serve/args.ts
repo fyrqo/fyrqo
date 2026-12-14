@@ -1,12 +1,14 @@
 import { readEnv } from '#config'
 import {
   ENV_HOST,
+  ENV_JOBS,
   ENV_PORT,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
   ENV_TLS_CERT,
   ENV_TLS_KEY,
   ENV_WORKERS,
+  JOBS_MODE,
   SERVER_HOST,
   SERVER_PORT,
   SERVER_WORKERS,
@@ -14,24 +16,28 @@ import {
 import type { ServeOptions } from './types.ts'
 import { parseWorkers, type Workers } from './workers.ts'
 
-/**
- * Command line flags a built server understands: `--port`, `--host`, `--workers`, and `--include` / `--exclude`
- * (comma-separated paths: they narrow the build's route lists).
- */
-export function parseArgs(argv: readonly string[]): {
+/** Where jobs run in a server: next to HTTP, not at all, or alone. */
+export type JobsMode = 'on' | 'off' | 'only'
+
+const JOBS_MODES: readonly string[] = ['on', 'off', 'only']
+const isJobsMode = (v: string): v is JobsMode => JOBS_MODES.includes(v)
+
+/** The flags a built server was started with. */
+export interface Args {
   port?: number
   host?: string
   include?: string
   exclude?: string
   workers?: Workers
-} {
-  const out: {
-    port?: number
-    host?: string
-    include?: string
-    exclude?: string
-    workers?: Workers
-  } = {}
+  jobs?: JobsMode
+}
+
+/**
+ * Command line flags a built server understands: `--port`, `--host`, `--workers`, `--jobs on|off|only`, and
+ * `--include` / `--exclude` (comma-separated paths: they narrow the build's route lists).
+ */
+export function parseArgs(argv: readonly string[]): Args {
+  const out: Args = {}
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string
     const [name, inline] =
@@ -58,9 +64,22 @@ export function parseArgs(argv: readonly string[]): {
       if (workers === undefined)
         throw new Error('[fyrqo] --workers must be auto or a whole number from 1')
       out.workers = workers
+    } else if (name === '--jobs') {
+      const mode = value()
+      if (!isJobsMode(mode)) throw new Error('[fyrqo] --jobs must be on, off or only')
+      out.jobs = mode
     }
   }
   return out
+}
+
+/** `--jobs`, then `FYRQO_JOBS`, then `server.jobs`, then `on`. A variable that is not a mode is said, and skipped. */
+function jobsOf(flag: JobsMode | undefined, option: JobsMode | undefined): JobsMode {
+  if (flag !== undefined) return flag
+  const raw = readEnv(ENV_JOBS)
+  if (raw && isJobsMode(raw)) return raw
+  if (raw) console.warn(`[fyrqo] ${ENV_JOBS}="${raw}" is not on, off or only: ignored`)
+  return option ?? JOBS_MODE
 }
 
 /** `--workers`, then `FYRQO_WORKERS`, then `server.workers`, then `'auto'`. A variable that is not a count is said, and skipped. */
@@ -77,7 +96,7 @@ function workersOf(flag: Workers | undefined, option: Workers | undefined): Work
 export function withDeployArgs(
   options: ServeOptions,
   argv: readonly string[] = [],
-): ServeOptions & { port: number; host: string; workers: Workers } {
+): ServeOptions & { port: number; host: string; workers: Workers; jobs: JobsMode } {
   const args = parseArgs(argv)
   const envPort = readEnv(ENV_PORT)
   const port = args.port ?? (envPort ? Number(envPort) : undefined) ?? options.port ?? SERVER_PORT
@@ -89,8 +108,17 @@ export function withDeployArgs(
   }
   const env = Object.keys(lists).length ? { ...options.env, ...lists } : options.env
   const workers = workersOf(args.workers, options.workers)
+  const jobs = jobsOf(args.jobs, options.jobs)
   const tls = tlsOf(options)
-  return { ...options, port, host, workers, ...(env ? { env } : {}), ...(tls ? { tls } : {}) }
+  return {
+    ...options,
+    port,
+    host,
+    workers,
+    jobs,
+    ...(env ? { env } : {}),
+    ...(tls ? { tls } : {}),
+  }
 }
 
 /**

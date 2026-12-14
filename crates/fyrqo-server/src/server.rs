@@ -32,6 +32,10 @@ pub trait Fetch: Send + Sync + 'static {
     fn served(&self, _path: &str, _env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
         true
     }
+    /// The app's jobs (`src/jobs`): the server runs them.
+    fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
+        None
+    }
 }
 
 impl Fetch for fyrqo::App {
@@ -48,6 +52,9 @@ impl Fetch for fyrqo::App {
     }
     fn served(&self, path: &str, env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
         self.served_with(path, env)
+    }
+    fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
+        fyrqo::App::jobs(self).cloned()
     }
 }
 
@@ -172,9 +179,9 @@ pub fn redact_query(target: &str, names: &[String]) -> String {
 }
 
 pub struct Server {
-    app: Arc<dyn Fetch>,
+    pub(crate) app: Arc<dyn Fetch>,
     pub(crate) options: ServeOptions,
-    env: Arc<HashMap<String, String>>,
+    pub(crate) env: Arc<HashMap<String, String>>,
     limit: u64,
     trust: Trust,
     compressor: Option<Compressor>,

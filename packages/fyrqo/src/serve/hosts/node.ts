@@ -17,6 +17,7 @@ import {
   REQUEST_TIMEOUT,
 } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
+import { serveJobsOnly } from '../jobs.ts'
 import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { createServer, type FyrqoServer } from '../server.ts'
@@ -243,6 +244,7 @@ export async function serveNode(
   argv: readonly string[] = [],
 ): Promise<Running> {
   const opts = withDeployArgs(options, argv)
+  if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'node' })
   // Bun's `node:http` shares a port the way `Bun.serve` does: spread over processes on Linux only.
   const role = plan(
     opts,

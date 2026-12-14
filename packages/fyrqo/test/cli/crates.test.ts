@@ -113,7 +113,8 @@ test('the generated declarations and dispatch', () => {
 })
 
 test('the Cloudflare Worker crate embeds the build data and links the app crates', async () => {
-  const { lockedVersion, workerCrate } = await import('../../src/cli/rust.ts')
+  const { lockedVersion } = await import('../../src/cli/rust.ts')
+  const { workerCrate } = await import('../../src/cli/rust-worker.ts')
   const files = workerCrate(
     '/repo/crates',
     [

@@ -12,7 +12,7 @@ import type { DataOptions } from '#data'
 import type { JsonSchemaConverter, OpenApiOptions } from '#openapi'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
-import type { PathRule, RouteLists as SpecRouteLists } from '#spec'
+import type { JobsOptions, PathRule, RouteLists as SpecRouteLists } from '#spec'
 import type { DepEquivalent } from './add.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
@@ -74,6 +74,8 @@ export interface AdapterContext {
       options?: {
         user?: { file: string; module: string; classes: string[]; handlers: string[] }
         channels?: boolean
+        /** The jobs' crons Fyrqo added, and the jobs queue the Worker consumes (`src/jobs`). */
+        jobs?: { crons: string[]; queue?: string }
         /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */
         maxGzip?: number
       },
@@ -221,6 +223,11 @@ export interface FyrqoConfig {
   rust?: RustOptions
   /** `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). */
   data?: DataOptions
+  /**
+   * Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue
+   * driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds.
+   */
+  jobs?: JobsOptions & { dir?: string }
   /** Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. */
   realtime?: {
     heartbeat?: number
@@ -230,7 +237,7 @@ export interface FyrqoConfig {
     transports?: ('websocket' | 'sse')[]
   }
   /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. */
-  app?: Omit<AppOptions, 'dev' | 'routes' | 'cors' | 'data' | 'headers'> & {
+  app?: Omit<AppOptions, 'dev' | 'routes' | 'cors' | 'data' | 'headers' | 'jobs'> & {
     /**
      * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package
      * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`.
@@ -559,6 +566,8 @@ export interface ResolvedConfig {
   routesDir: string
   /** The realtime channels' folder (absolute). */
   channelsDir: string
+  /** The jobs' folder (absolute). */
+  jobsDir: string
   /** The middleware module, without its extension (absolute). */
   hooksFile: string
   outDir: string
@@ -735,6 +744,12 @@ async function resolveApi(
 }
 
 /** SQLite paths are relative to the project root (`:memory:` stays). */
+/** `jobs` as the app options carry it: all but its folder, which is the build's. */
+function jobOptions(jobs: JobsOptions & { dir?: string }): JobsOptions {
+  const { dir: _dir, ...options } = jobs
+  return options
+}
+
 function resolveDataPaths(root: string, data: DataOptions): DataOptions {
   const fix = <T extends { path?: string }>(d: T | undefined): T | undefined =>
     d?.path && d.path !== SQLITE_PATH && !isAbsolute(d.path)
@@ -882,6 +897,7 @@ export async function loadConfig(
       cors,
       ...(config.data ? { data: resolveDataPaths(root, config.data) } : {}),
       ...(config.realtime ? { realtime: config.realtime } : {}),
+      ...(config.jobs ? { jobs: jobOptions(config.jobs) } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),
     },
     beforePaint: { modules: beforePaint, maxBytes: beforePaintMaxBytes },
@@ -911,6 +927,7 @@ export async function loadConfig(
     srcDir,
     routesDir: inSrc(srcDir, 'routesDir', config.routesDir ?? d.ROUTES_DIR),
     channelsDir: inSrc(srcDir, 'channelsDir', config.channelsDir ?? d.CHANNELS_DIR),
+    jobsDir: inSrc(srcDir, 'jobs.dir', config.jobs?.dir ?? d.JOBS_DIR),
     hooksFile: inSrc(srcDir, 'hooksFile', config.hooksFile ?? d.HOOKS_FILE),
     outDir: join(root, config.outDir ?? d.OUT_DIR),
     publicDir: join(root, config.publicDir ?? d.PUBLIC_DIR),

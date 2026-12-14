@@ -1,12 +1,8 @@
-const UNITS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
+import { duration as parse } from '#config/duration'
 
 /** Milliseconds in `'90s'`, `'15m'`, `'1h'`, `'2d'`, `'250ms'` or a number of milliseconds. */
 export function duration(value: number | string): number {
-  if (typeof value === 'number') return value
-  const m = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)$/.exec(value.trim())
-  const unit = m?.[2] ? UNITS[m[2]] : undefined
-  if (!m || unit === undefined) throw new Error(`[fyrqo/test] not a duration: ${value}`)
-  return Number(m[1]) * unit
+  return parse(value, '[fyrqo/test]')
 }
 
 const RealDate = Date

@@ -2,7 +2,8 @@ import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AdapterContext, bundle, headerRoutes, remotePattern } from '#adapters/utils'
 import { unremovable } from '#adapters/utils/rules'
-import { VERCEL_STATIC_HEADERS } from '#config/defaults'
+import { JOBS_CRON_PATH, VERCEL_STATIC_HEADERS } from '#config/defaults'
+import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 import { fileFor } from '#router'
 
 export interface VercelAdapterOptions {
@@ -76,11 +77,16 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
           ...(options.regions ? { regions: options.regions } : {}),
         }),
       )
+      // Schedules (`src/jobs`): Vercel's crons call the cron path, which ticks them (with CRON_SECRET set).
+      const crons = hostCrons(jobsManifest(await builtJobs(ctx.serverEntry), Date.now(), () => {}))
       writeFileSync(
         join(output, 'config.json'),
         JSON.stringify(
           {
             version: 3,
+            ...(crons.length > 0
+              ? { crons: crons.map((schedule) => ({ path: JOBS_CRON_PATH, schedule })) }
+              : {}),
             // `<Image>` with `images.loader: 'vercel'`: the widths and quality it asks for.
             ...(ctx.images?.loader === 'vercel'
               ? {

@@ -5,6 +5,7 @@ import {
   CACHE_STATE_HEADER,
   ENV_STAGE,
   HEALTH_PATH,
+  JOBS_MODE,
   METRICS_PATH,
   METRICS_TOKEN_ENV,
   OTEL_ENDPOINT_ENV,
@@ -18,6 +19,7 @@ import {
   REQUEST_ID_HEADER,
   SERVER_QUEUE,
   SERVER_RESERVE,
+  SHUTDOWN_TIMEOUT,
   TELEMETRY_SAMPLE,
   TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
@@ -249,13 +251,35 @@ export function createServer(
         .then(
           () => {
             state = 'ready'
+            startJobs()
           },
           (e) => {
             state = 'failed'
             console.error('[fyrqo] init failed:', e)
           },
         )
-    : Promise.resolve()
+    : Promise.resolve().then(() => startJobs())
+  // Background jobs (`src/jobs`): their runner starts once `init` has run, unless this server is HTTP only
+  // (`--jobs off`), and stops when the server drains: running jobs get the shutdown timeout, then go back to the queue.
+  let jobs: { stop(grace: number): Promise<void> } | undefined
+  let jobsStopped: Promise<void> | undefined
+  const startJobs = (): void => {
+    if (!app.jobs || draining) return
+    if ((options.jobs ?? JOBS_MODE) === 'off') {
+      app.jobs.queueOnly()
+      if (app.jobs.driver === 'memory')
+        console.warn(
+          "[fyrqo] --jobs off with jobs.driver 'memory': what this server queues stays in its memory and never runs (jobs.driver 'database' lets another process run it)",
+        )
+      return
+    }
+    jobs = app.jobs.start({
+      env,
+      host,
+      waitUntil: (p: Promise<unknown>) => ctxFor().waitUntil(p),
+      timer,
+    })
+  }
   const tasks = new Set<Promise<unknown>>()
   let waiters: (() => void)[] = []
   const settle = (): void => {
@@ -448,13 +472,15 @@ export function createServer(
       draining = true
       for (const t of timers) clearTimeout(t)
       timers.clear()
+      jobsStopped ??= jobs?.stop(options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT)
     },
     idle() {
       return new Promise<void>((resolve) => {
         waiters.push(resolve)
         settle()
         // What is left goes to the collector before the process ends.
-      }).then(() => {
+      }).then(async () => {
+        await jobsStopped
         unwatch?.()
         return exporter?.flush()
       })

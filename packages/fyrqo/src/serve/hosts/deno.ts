@@ -1,6 +1,7 @@
 import { SERVER_RESERVE, WORKER_RESTART_DELAY } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
+import { serveJobsOnly } from '../jobs.ts'
 import { createServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import { tlsNotes } from '../tls.ts'
@@ -123,6 +124,7 @@ export function serveDeno(
 ): Running {
   const deno = (globalThis as unknown as { Deno: DenoLike }).Deno
   const opts = withDeployArgs(options, argv)
+  if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'deno' })
   const inThread = threadCount()
   const cores = Math.max(1, navigator.hardwareConcurrency || 1)
   let count = inThread ?? 1

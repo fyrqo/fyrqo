@@ -16,6 +16,12 @@ export interface Starts {
   init?(env: Record<string, unknown>): unknown
   /** Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file. */
   served?(path: string, platform: unknown): boolean
+  /** Background jobs (`src/jobs`): the server starts their runner once `init` has run, and stops it on shutdown. */
+  jobs?: {
+    readonly driver: string
+    start(platform: unknown): { stop(grace: number): Promise<void> }
+    queueOnly(): void
+  }
 }
 
 /** A plain handler is accepted too: `(request, platform) => Response`. */

@@ -267,6 +267,8 @@ struct Inner {
     operations: HashMap<String, crate::schema::Operation>,
     /// `src/channels/<name>.ts`, by name.
     channels: HashMap<String, Arc<crate::realtime::Channel>>,
+    /// `src/jobs/<name>.ts`: `ctx.jobs`, and what the hosts run.
+    jobs: Option<Arc<crate::jobs::Jobs>>,
     regenerating: Regenerating,
     /// Numbers the renders in `regenerating`.
     renders: std::sync::atomic::AtomicU64,
@@ -315,6 +317,9 @@ pub struct AppBuilder {
     operations: HashMap<String, crate::schema::Operation>,
     channels: Vec<crate::realtime::Channel>,
     channel_schemas: HashMap<String, crate::realtime::ContractSchemas>,
+    job_fns: HashMap<String, crate::jobs::JobFn>,
+    jobs_manifest: Option<crate::spec::JobsManifest>,
+    job_queue: Option<Arc<dyn crate::jobs::JobQueue>>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -686,6 +691,25 @@ impl AppBuilder {
         self
     }
 
+    /// A job's `run` (`src/jobs/<name>.ts`); its options come from `jobs.json` ([`AppBuilder::jobs_manifest`]).
+    pub fn job(mut self, name: &str, f: crate::jobs::JobFn) -> Self {
+        self.job_fns.insert(name.to_string(), f);
+        self
+    }
+
+    /// The jobs' options and the schedules' zones (`jobs.json`, written by the build).
+    pub fn jobs_manifest(mut self, manifest: crate::spec::JobsManifest) -> Self {
+        self.jobs_manifest = Some(manifest);
+        self
+    }
+
+    /// The queue jobs wait in, in place of the one `jobs.driver` names: a host's (`cloudflare-queues` on Workers) or
+    /// the app's own.
+    pub fn job_queue(mut self, queue: Arc<dyn crate::jobs::JobQueue>) -> Self {
+        self.job_queue = Some(queue);
+        self
+    }
+
     /// Input schemas for `route()` endpoints (`operations.json`): validated before the handler.
     pub fn operations(mut self, operations: HashMap<String, crate::schema::Operation>) -> Self {
         self.operations = operations;
@@ -709,6 +733,14 @@ impl AppBuilder {
         // Deepest folder first, like the TS build's fallbacks.
         let mut fallbacks = self.fallbacks;
         fallbacks.sort_by_key(|f| std::cmp::Reverse(f.pattern.split('/').filter(|s| !s.is_empty()).count()));
+        let kv = self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new()));
+        let jobs = (!self.job_fns.is_empty()).then(|| {
+            let stores = crate::jobs::Stores { kv: Some(kv.clone()), db: self.db.clone(), files: self.files.clone() };
+            let manifest = self.jobs_manifest.unwrap_or_default();
+            let jobs =
+                crate::jobs::Jobs::new(manifest, self.job_fns, self.options.jobs.as_ref(), stores, self.job_queue);
+            Arc::new(jobs.with_reporting(self.on_error.clone(), self.options.dev))
+        });
         Ok(App {
             inner: Arc::new(Inner {
                 matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),
@@ -730,7 +762,8 @@ impl AppBuilder {
                 options: self.options,
                 trusted,
                 store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
-                kv: self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new())),
+                kv,
+                jobs,
                 db: self.db,
                 files: self.files,
                 operations: self.operations,
@@ -1006,10 +1039,38 @@ fn document_start(
     format!("<!doctype html><html{html}><head>{h}</head><body>{swap}")
 }
 
+/// `GET /_fyrqo/jobs/cron` with `Authorization: Bearer $CRON_SECRET`: an outside scheduler's tick of the schedules.
+/// `None` for any other request, and when no secret is set (the path is then not there).
+async fn cron(
+    jobs: Option<&Arc<crate::jobs::Jobs>>,
+    url: &Url,
+    headers: &http::HeaderMap,
+    platform: &Arc<dyn Platform>,
+) -> Option<Response> {
+    let jobs = jobs?;
+    if url.pathname != d::JOBS_CRON_PATH {
+        return None;
+    }
+    let secret = platform.env(d::JOBS_CRON_SECRET_ENV).filter(|s| !s.is_empty())?;
+    let given = header_str(headers, "authorization").unwrap_or("");
+    if !crate::random::same_secret(given, &format!("Bearer {secret}")) {
+        return Some(crate::text("Unauthorized", 401));
+    }
+    jobs.scheduled(platform.now_ms(), platform).await;
+    let mut r = crate::response::empty(204);
+    r.headers_mut().insert(http::header::CACHE_CONTROL, http::HeaderValue::from_static("no-store"));
+    Some(r)
+}
+
 impl App {
     /// The `realtime` app options.
     pub fn realtime_options(&self) -> Option<&crate::realtime::RealtimeOptions> {
         self.inner.options.realtime.as_ref()
+    }
+
+    /// The app's jobs (`src/jobs`): servers run them, Workers hand them queue batches and cron ticks.
+    pub fn jobs(&self) -> Option<&Arc<crate::jobs::Jobs>> {
+        self.inner.jobs.as_ref()
     }
 
     /// A realtime channel by name (`src/channels/<name>.ts`), for in-process transports.
@@ -1075,6 +1136,9 @@ impl App {
             .unwrap_or_else(|| "localhost".into());
         let target = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
         let url = Url::new(&scheme, &host, &target);
+        if let Some(r) = cron(inner.jobs.as_ref(), &url, &parts.headers, &platform).await {
+            return r;
+        }
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
         crate::platform::set_current(platform.clone());
@@ -1106,6 +1170,7 @@ impl App {
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
         ctx.files = inner.files.clone();
+        ctx.jobs = inner.jobs.clone();
         ctx.audit_sink = inner.audit.clone();
         ctx.on_error = inner.on_error.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
@@ -2119,6 +2184,11 @@ pub(crate) fn request_id_of(headers: &HeaderMap, platform: &dyn Platform) -> Str
     if let Some((trace, _, _)) = crate::trace::parse_traceparent(header_str(headers, "traceparent")) {
         return trace;
     }
+    uuid()
+}
+
+/// A random UUID (version 4), as `crypto.randomUUID()` gives.
+pub(crate) fn uuid() -> String {
     let mut b = [0u8; 16];
     crate::random::fill(&mut b);
     b[6] = (b[6] & 0x0f) | 0x40;

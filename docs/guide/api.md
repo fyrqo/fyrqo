@@ -2069,6 +2069,13 @@ type HandleError = (input: {
     status: number;
     /** Where it happened. */
     where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background';
+} | {
+    error: unknown;
+    /** The job's context (`src/jobs`): its last attempt failed, and it is a dead letter now. */
+    ctx: JobContext;
+    status: 500;
+    where: 'job';
+    job: JobInfo;
 }) => unknown
 ```
 
@@ -2332,7 +2339,7 @@ What a deployment adapter receives after `fyrqo build`.
 | `images?` | `AdapterImages` | `images`: the runtime loader and what it may ask for (Vercel and Netlify configure their image CDN). |
 | `previews?` | `(dir: string, paths: string[]) => Promise<void>` | With `og` in the config: draws the link preview images of these prerendered pages (URL paths) in `dir` and adds their tags. An adapter that prerenders pages itself calls it on its output. |
 | `backend?` | `{ runtime: Runtime; }` | The resolved backend: which runtime this build targets. |
-| `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
+| `rust?` | `{ binary: string; /** The generated Rust for the app (`app.rs`), for hosts that compile it in (Tauri). */ appRs?: string; /** * Builds the Cloudflare Rust Worker into `out/_worker.js/`; `options.user` is `src/worker.ts` * (bundled next to the Wasm), `options.channels` adds `FyrqoChannels`. Returns what it exports. */ worker?: (out: string, options?: { user?: { file: string; module: string; classes: string[]; handlers: string[]; }; channels?: boolean; /** The jobs' crons Fyrqo added, and the jobs queue the Worker consumes (`src/jobs`). */ jobs?: { crons: string[]; queue?: string; }; /** Gzip bytes over which the build warns (the adapter's `maxGzip`). */ maxGzip?: number; }) => Promise<{ worker: string; wasm: string; bytes: number; /** Durable Object classes the Worker exports. */ classes: string[]; /** `scheduled` / `queue`, when the Rust crate defines them. */ handlers: string[]; }>; }` | `--runtime rust`: the native server binary (in `dist/server`), and a builder for the same app as a Cloudflare Rust Worker (`_worker.js` + `index.wasm` in `out`). |
 | `log` | `(message: string) => void` |  |
 
 #### `AdapterImages`
@@ -2416,8 +2423,9 @@ A running dev platform (see `Adapter.devPlatform`).
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
 | `data?` | `DataOptions` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
+| `jobs?` | `JobsOptions & { dir?: string; }` | Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds. |
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
-| `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers'> & { /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
+| `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs'> & { /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
 | `headers?` | `HeadersConfig` | Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`. An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`. |
 | `icon?` | `string \| IconConfig` | The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page. |
 | `og?` | `boolean \| OgOptions` | Link preview images for every prerendered page, and their `og:` / `twitter:` tags. `true` for the built-in card. |
@@ -2519,6 +2527,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `srcDir` | `string` |  |
 | `routesDir` | `string` | The route files' folder (absolute). |
 | `channelsDir` | `string` | The realtime channels' folder (absolute). |
+| `jobsDir` | `string` | The jobs' folder (absolute). |
 | `hooksFile` | `string` | The middleware module, without its extension (absolute). |
 | `outDir` | `string` |  |
 | `publicDir` | `string` |  |
@@ -3707,6 +3716,294 @@ An RFC 9457 problem body (`application/problem+json`).
 
 <!-- api:end -->
 
+## `fyrqo/jobs`
+
+Background jobs and schedules. See [Jobs and schedules](/docs/jobs).
+
+<!-- api:start fyrqo/jobs (generated by scripts/gen-api-docs.ts) -->
+
+### Exports of `fyrqo/jobs`
+
+| Export | What it does |
+| --- | --- |
+| `databaseQueue` | Jobs in `db` (tables `fyrqo_jobs` and `fyrqo_job_locks`, made on first use). |
+| `job` | Declares a job. |
+| `JobPayloadError` | A payload its job's schema refuses. |
+| `memoryQueue` | Jobs in this process's memory. |
+| `s` | The schema builders. |
+
+#### `databaseQueue`
+
+Jobs in `db` (tables `fyrqo_jobs` and `fyrqo_job_locks`, made on first use).
+
+```ts
+function databaseQueue(db: Database): JobQueue
+```
+
+#### `job`
+
+Declares a job: `export default job({ payload: s.object({…}), async run(ctx, payload) {…} })`.
+
+```ts
+function job<S extends SchemaSource = TypeOnly<undefined>>(definition: JobOptions & {
+    /** The payload's schema: any schema source (RFC 0021). Checked when it is sent. */
+    payload?: S;
+    run(ctx: JobContext, payload: InferSource<S>): unknown;
+}): Job<InferSource<S>>
+```
+
+#### `JobPayloadError`
+
+A payload its job's schema refuses: `issues` say where and why.
+
+```ts
+class JobPayloadError extends Error {
+    name: string;
+    readonly issues: {
+        path: string;
+        message: string;
+    }[];
+    constructor(job: string, issues: {
+        path: string;
+        message: string;
+    }[]);
+}
+```
+
+#### `memoryQueue`
+
+Jobs in this process's memory: for development and tests, lost on restart. Bounded (RFC 0017).
+
+```ts
+function memoryQueue(options?: MemoryQueueOptions): JobQueue
+```
+
+#### `s`
+
+The schema builders: `s.string()`, `s.number()`, `s.object({ … })`, `s.array(…)` and the rest.
+
+```ts
+const Post = s.object({ title: s.string().min(1), tags: s.array(s.string()).optional() })
+```
+
+```ts
+const s: {
+    string: () => StringSchema;
+    number: () => NumberSchema;
+    integer: () => NumberSchema;
+    boolean: () => BooleanSchema;
+    null: () => NullSchema;
+    unknown: () => UnknownSchema;
+    literal: <T extends string | number | boolean | null>(value: T) => LiteralSchema<T>;
+    enum: <const T extends string | number>(values: readonly T[]) => EnumSchema<T>;
+    array: <T>(items: Schema<T>) => ArraySchema<T>;
+    object: <S extends Shape>(shape: S) => ObjectSchema<S>;
+    record: <T>(values: Schema<T>) => RecordSchema<T>;
+    union: <const O extends Schema<unknown>[]>(options: O) => UnionSchema<Infer<O[number]>>;
+    json: <T = unknown>(schema: JsonSchema) => RawSchema<T>;
+}
+```
+
+### Types of `fyrqo/jobs`
+
+| Type | What it is |
+| --- | --- |
+| `Duration` | Milliseconds, or `'90s'`, `'15m'`, `'1h'`, `'2d'`, `'250ms'`. |
+| `FailedJob` | A dead letter. |
+| `Job` | A job, as `job()` returns it. |
+| `JobContext` | What a job's `run` receives. |
+| `JobInfo` | The run a job's code is in. |
+| `JobName` | A job's name. |
+| `JobOptions` | A job's options. |
+| `JobPayload` | What a job's `run` takes as its payload. |
+| `JobQueue` | Where jobs wait. |
+| `JobRecord` | A queued job, as every driver keeps it and as a Cloudflare Queues message carries it. |
+| `JobRegistry` | The jobs of the app, by name (`src/jobs/<name>.ts`); written by `fyrqo sync`, so `send()` is typed. |
+| `Jobs` | `ctx.jobs`. |
+| `MemoryQueueOptions` | Options of the memory driver. |
+| `RetryOptions` | How a failing job is retried. |
+| `SendArgs` | `send(name, payload)`, the payload optional when the job takes none. |
+| `SendOptions` | `send()` options. |
+
+#### `Duration`
+
+Milliseconds, or `'90s'`, `'15m'`, `'1h'`, `'2d'`, `'250ms'`.
+
+```ts
+type Duration = number | `${number}${'ms' | 's' | 'm' | 'h' | 'd'}`
+```
+
+#### `FailedJob`
+
+A dead letter: a job that failed its last attempt.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` |  |
+| `name` | `string` |  |
+| `payload` | `unknown` |  |
+| `attempts` | `number` |  |
+| `error` | `string` |  |
+| `failedAt` | `number` |  |
+| `requestId?` | `string` |  |
+
+#### `Job`
+
+A job, as `job()` returns it.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `~job` | `true` |  |
+| `payload?` | `SchemaSource` |  |
+| `run` | `(ctx: JobContext, payload: P): unknown` |  |
+
+#### `JobContext`
+
+What a job's `run` receives.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `job` | `JobInfo` |  |
+| `requestId` | `string` | The request that sent it, for logs and error reports; the job's id for a scheduled run. |
+| `platform` | `Platform` | Host bindings (Cloudflare `env`, the server's `env`). |
+| `kv` | `KvStore` |  |
+| `db` | `Database` |  |
+| `files` | `FileStore` |  |
+| `jobs` | `Jobs` |  |
+| `signal` | `AbortSignal` | Aborted when the run's `timeout` passes. |
+
+#### `JobInfo`
+
+The run a job's code is in.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` |  |
+| `name` | `string` |  |
+| `attempt` | `number` | This run's number, from 1. |
+| `attempts` | `number` | Runs at most (`retry.attempts`). |
+
+#### `JobName`
+
+A job's name: one of `src/jobs`, once `fyrqo sync` has written them.
+
+```ts
+type JobName = [keyof JobRegistry] extends [never] ? string : keyof JobRegistry & string
+```
+
+#### `JobOptions`
+
+A job's options.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `retry?` | `RetryOptions` | How a failing run is retried. |
+| `timeout?` | `Duration` | How long one run may take. Default `'60s'`. |
+| `concurrency?` | `number` | Runs of this job at once, per process. Default 1. |
+| `schedule?` | `string` | A cron expression (`'0 2 * * *'`, `'@daily'`): the job runs on it, once across instances. |
+| `timezone?` | `string` | The schedule's IANA time zone (`'Europe/London'`). Default UTC. |
+
+#### `JobPayload`
+
+What a job's `run` takes as its payload.
+
+```ts
+type JobPayload<N> = N extends keyof JobRegistry ? JobRegistry[N] extends {
+    default: Job<infer P>;
+} ? P : unknown : unknown
+```
+
+#### `JobQueue`
+
+Where jobs wait. At least once: a job is claimed for a while (`lease`), and one whose worker never finished it is
+claimed again once that has passed. `claim` counts the attempt, so a job that kills its worker still runs out.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `push` | `(job: JobRecord): Promise<string>` | Adds a job. With a `key`, the id of the waiting or running job with that key when there is one. |
+| `claim` | `(name: string, limit: number, now: number, until: number): Promise<JobRecord[]>` | Takes up to `limit` jobs of `name` due at `now`, holding them until `until`; their `attempts` counts this run. |
+| `complete` | `(id: string): Promise<void>` | A run that succeeded: the job is gone. |
+| `fail` | `(job: JobRecord, error: string, runAt: number \| null, now: number): Promise<void>` | A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. |
+| `release` | `(jobs: readonly JobRecord[]): Promise<void>` | Claimed jobs this worker gives back unrun (a stop past its grace period): due now, the attempt not counted. |
+| `failed` | `(limit: number): Promise<JobRecord[]>` | The dead letters, newest first. |
+| `retry` | `(id: string, now: number): Promise<boolean>` | A dead letter queued again, due now, its attempts from zero. False when there is none with that id. |
+| `lock` | `(key: string, now: number, until: number): Promise<boolean>` | Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. |
+
+#### `JobRecord`
+
+A queued job, as every driver keeps it and as a Cloudflare Queues message carries it: the same on both runtimes.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` |  |
+| `name` | `string` | The job's name. |
+| `payload?` | `unknown` | What `ctx.jobs.send()` was given (JSON); none for a scheduled run. |
+| `attempts` | `number` | Runs started so far. |
+| `runAt` | `number` | When it may run next (ms since the epoch). |
+| `createdAt` | `number` |  |
+| `key?` | `string` | `send(…, { key })`: one waiting or running job per key. |
+| `requestId?` | `string` | The request that sent it. |
+| `error?` | `string` | The last run's error. |
+| `failedAt?` | `number` | When it became a dead letter. |
+
+#### `JobRegistry`
+
+The jobs of the app, by name (`src/jobs/<name>.ts`); written by `fyrqo sync`, so `send()` is typed.
+
+```ts
+interface JobRegistry {
+}
+```
+
+#### `Jobs`
+
+`ctx.jobs`: queue work that must happen, see the dead letters, retry one. The same on both runtimes.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `send` | `<N extends JobName>(name: N, ...args: SendArgs<N>): Promise<string>` | Queues a run of the job `name`; resolves with its id once queued. The payload is checked by its schema. |
+| `failed` | `(limit?: number): Promise<FailedJob[]>` | The dead letters, newest first (`limit`: default 100). |
+| `retry` | `(id: string): Promise<boolean>` | Queues a dead letter again, with its attempts counted from zero. False when there is none with that id. |
+
+#### `MemoryQueueOptions`
+
+Options of the memory driver.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `maxQueued?` | `number` | Jobs it holds; past it, `push` throws. Default 10 000. |
+| `maxFailed?` | `number` | Dead letters it keeps, newest first. Default 1000. |
+
+#### `RetryOptions`
+
+How a failing job is retried.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `attempts?` | `number` | Runs at most, the first included. Default 3. |
+| `backoff?` | `Backoff` | How the wait grows: `exponential` (default; doubles), `linear` (adds `minDelay`) or `fixed`. |
+| `minDelay?` | `Duration` | The wait before the first retry. Default `'10s'`. |
+| `maxDelay?` | `Duration` | The longest wait. Default `'1h'`. |
+
+#### `SendArgs`
+
+`send(name, payload)`, the payload optional when the job takes none.
+
+```ts
+type SendArgs<N> = undefined extends JobPayload<N> ? [payload?: JobPayload<N>, options?: SendOptions] : [payload: JobPayload<N>, options?: SendOptions]
+```
+
+#### `SendOptions`
+
+`send()` options.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `delay?` | `Duration` | Run no sooner than this from now (`'5m'`). |
+| `key?` | `string` | One waiting or running job per key: sending again while one is gives back its id. |
+
+<!-- api:end -->
+
 ## `fyrqo/i18n`
 
 Translation and localized routes. See [Internationalization](/docs/i18n).
@@ -4160,6 +4457,7 @@ type App = (((request: Request) => Response | Promise<Response>) | {
 | `kv?` | `KvStore` | Default: in memory, fresh for each context. |
 | `db?` | `Database` | Default: a temporary SQLite database, fresh for each context. |
 | `files?` | `FileStore` | Default: in memory, fresh for each context. |
+| `jobs?` | `Jobs` | `ctx.jobs`. Default: one that records each `send` in `sent`, and runs nothing. |
 | `locale?` | `string` |  |
 | `session?` | `Partial<SessionValues>` | What `ctx.session` holds. A session is always there in tests, configured or not. |
 
@@ -4275,6 +4573,13 @@ type TestContext<P extends Params = Params> = RequestContext<P> & {
     }[];
     /** What the code under test handed to `ctx.defer`: `await Promise.all(ctx.deferred)` to let it finish. */
     deferred: Promise<unknown>[];
+    /** What the code under test sent with `ctx.jobs.send`, in order (with the default `jobs`). */
+    sent: {
+        id: string;
+        name: string;
+        payload: unknown;
+        options: SendOptions;
+    }[];
 }
 ```
 
@@ -4592,6 +4897,7 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 | `createPrefixMatcher` | Builds a test for "this pathname is inside the folder with this pattern". |
 | `derivedCacheControl` | The `Cache-Control` a cached route sends when it sets no `cache`, so CDNs keep it by the same rules. |
 | `fileFor` | The file a prerendered URL is written to. |
+| `hostPlatform` | What the host passed (`env`, `ctx`, …), typed as the app's `Platform`. |
 | `href` | A link to a route, checked by the compiler. |
 | `prerenderEntries` | The `entries()` of `export const prerender = { entries }`. |
 | `revalidateOf` | `export const revalidate` read from a literal (the Rust build), as its object; `undefined` if it isn't one. |
@@ -4679,6 +4985,14 @@ The file a prerendered URL is written to: `/` → `index.html`, `/about` → `ab
 
 ```ts
 function fileFor(path: string, isPage?: boolean): string
+```
+
+#### `hostPlatform`
+
+What the host passed (`env`, `ctx`, …), typed as the app's `Platform`.
+
+```ts
+const hostPlatform: (platform: unknown) => Platform
 ```
 
 #### `href`

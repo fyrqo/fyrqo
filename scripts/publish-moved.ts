@@ -18,7 +18,7 @@ import { AREAS, type Area, oldPackage } from './areas.ts'
 const root = join(import.meta.dir, '..')
 
 /** Areas that never had a release of their own: nothing on npm to move. */
-const NEVER_PUBLISHED: readonly string[] = ['@fyrqo/i18n']
+const NEVER_PUBLISHED: readonly string[] = ['@fyrqo/i18n', '@fyrqo/jobs']
 
 export interface Moved {
   name: string

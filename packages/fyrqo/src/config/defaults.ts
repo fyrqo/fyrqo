@@ -676,3 +676,52 @@ export const BACKGROUND_MAX_TASKS = 1024
 
 /** `fyrqo/test`'s `loadApp` with `runtime: 'rust'`: milliseconds the built server may take to listen. */
 export const TEST_START_TIMEOUT = 30_000
+
+// Jobs and schedules (`src/jobs/*.ts`, RFC 0023)
+/** Background jobs, one module each, a folder in `srcDir` (`jobs.dir`). */
+export const JOBS_DIR = 'jobs'
+/** `jobs.driver`: where queued jobs wait. In memory, per process: lost on restart, and the server says so. */
+export const JOBS_DRIVER = 'memory' as const
+/** Times a job runs at most, the first run included (`retry.attempts`). */
+export const JOB_ATTEMPTS = 3
+/** How the wait between two runs of a failing job grows (`retry.backoff`): `exponential`, `linear` or `fixed`. */
+export const JOB_BACKOFF = 'exponential' as const
+/** Milliseconds before the first retry (`retry.minDelay`). */
+export const JOB_MIN_DELAY = 10_000
+/** The longest wait between two runs, in milliseconds (`retry.maxDelay`). */
+export const JOB_MAX_DELAY = 3_600_000
+/** Milliseconds one run may take before it counts as failed (`timeout`). */
+export const JOB_TIMEOUT = 60_000
+/** Runs of one job at once, per process (`concurrency`). */
+export const JOB_CONCURRENCY = 1
+/** `jobs.poll`: milliseconds between two looks at a shared queue (the `database` driver) for due jobs. */
+export const JOBS_POLL = 1000
+/** `jobs.maxQueued`: jobs the memory driver holds; past it, `ctx.jobs.send()` throws (RFC 0017). */
+export const JOBS_MAX_QUEUED = 10_000
+/** `jobs.maxFailed`: dead letters the memory driver keeps, newest first. */
+export const JOBS_MAX_FAILED = 1000
+/** `jobs.maxPayloadBytes`: the largest payload, as JSON (a Cloudflare Queues message holds 128 KB). */
+export const JOBS_MAX_PAYLOAD_BYTES = 65_536
+/** Dead letters `ctx.jobs.failed()` lists when asked for no number. */
+export const JOBS_FAILED_LIST = 100
+/** Milliseconds a claimed job is held past its `timeout`: a worker that died lets it go after that. */
+export const JOBS_LEASE_MARGIN = 30_000
+/** The `database` driver's tables: the jobs (queued, running and dead letters) and the schedule locks. */
+export const JOBS_TABLE = 'fyrqo_jobs'
+export const JOBS_LOCK_TABLE = 'fyrqo_job_locks'
+/** Milliseconds a schedule's lock on one tick is kept, so a slow instance can't take the same tick later. */
+export const JOBS_LOCK_TTL = 86_400_000
+/** `jobs.binding`: the Workers binding of the Cloudflare Queues producer the `cloudflare-queues` driver sends to. */
+export const JOBS_QUEUE_BINDING = 'FYRQO_JOBS_QUEUE'
+/** `ctx.kv` keys that remember a `key`'s job on Cloudflare Queues (it has no lookup of its own). */
+export const JOBS_KEY_PREFIX = 'fyrqo:job-key:'
+/** Where jobs run in a built server (`--jobs`, `server.jobs`): `on` (with HTTP), `off` (HTTP only), `only` (no HTTP). */
+export const JOBS_MODE = 'on' as const
+/** Overrides `server.jobs` where the server runs, as `--jobs` does. */
+export const ENV_JOBS = 'FYRQO_JOBS'
+/** The path serverless hosts' crons (Vercel) call to run a schedule; the request must carry `CRON_SECRET`. */
+export const JOBS_CRON_PATH = '/_fyrqo/jobs/cron'
+/** The variable holding the secret a host's cron call carries as a bearer token (Vercel sets it). */
+export const JOBS_CRON_SECRET_ENV = 'CRON_SECRET'
+/** Years of a time zone's offsets the build writes for the Rust runtime (it has no time zone database). */
+export const JOBS_ZONE_YEARS = 30

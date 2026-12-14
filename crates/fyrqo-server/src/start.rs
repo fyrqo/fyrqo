@@ -44,6 +44,11 @@ pub fn load(builder: AppBuilder, dist: &Path) -> std::io::Result<fyrqo::App> {
         let ops = serde_json::from_str(&read(dist, "operations.json")?).map_err(|e| invalid("operations.json", e))?;
         builder = builder.operations(ops);
     }
+    // The jobs' options and the schedules' zones, when the app has jobs.
+    if dist.join("server").join("jobs.json").exists() {
+        let jobs = serde_json::from_str(&read(dist, "jobs.json")?).map_err(|e| invalid("jobs.json", e))?;
+        builder = builder.jobs_manifest(jobs);
+    }
     // The copies the build rendered of routes with `prerender` and `revalidate`: the cache starts with them.
     if dist.join("server").join("seed.json").exists() {
         let seed = serde_json::from_str(&read(dist, "seed.json")?).map_err(|e| invalid("seed.json", e))?;
@@ -239,7 +244,7 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
     crate::profile::heap::start(dist.join("server").join("memory-profile.json"));
     rt.block_on(async move {
         let running = serve(Arc::new(app), options, args).await?;
-        println!("fyrqo listening on {}", running.url());
+        println!("{}", running.banner());
         running.wait().await;
         #[cfg(feature = "memory-profile")]
         crate::profile::heap::stop();

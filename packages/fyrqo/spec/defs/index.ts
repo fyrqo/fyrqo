@@ -474,6 +474,48 @@ const PreferencesOptions = s
     'Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages.',
   )
 
+const JobDriver = s
+  .enum(['memory', 'database', 'cloudflare-queues'])
+  .named('JobDriver')
+  .describe(
+    "`memory` (default: per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), or `cloudflare-queues` (the Worker's queue binding).",
+  )
+
+const JobsOptions = s
+  .object({
+    driver: JobDriver.optional().describe('Where queued jobs wait. Default `memory`.'),
+    binding: s
+      .string()
+      .optional()
+      .describe(
+        '`cloudflare-queues`: the Workers binding of the queue producer. Default `FYRQO_JOBS_QUEUE`.',
+      ),
+    queue: s
+      .string()
+      .optional()
+      .describe(
+        "`cloudflare-queues`: the queue's name, for the generated producer and consumer. Default `<worker name>-jobs`.",
+      ),
+    poll: u64()
+      .optional()
+      .describe(
+        'Milliseconds between two looks at the `database` queue for due jobs. Default 1000.',
+      ),
+    maxQueued: u64()
+      .optional()
+      .describe(
+        'Jobs the `memory` driver holds; past it, `ctx.jobs.send()` throws. Default 10 000.',
+      ),
+    maxFailed: u64()
+      .optional()
+      .describe('Dead letters the `memory` driver keeps, newest first. Default 1000.'),
+    maxPayloadBytes: u64()
+      .optional()
+      .describe('The largest payload, as JSON, in bytes. Default 65 536.'),
+  })
+  .named('JobsOptions')
+  .describe('Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.')
+
 const AppOptions = s
   .object({
     lang: s.string().optional().describe('`<html lang>`. Default `en`.'),
@@ -550,6 +592,7 @@ const AppOptions = s
     i18n: I18nOptions.optional(),
     preferences: PreferencesOptions.optional(),
     session: SessionOptions.optional(),
+    jobs: JobsOptions.optional(),
     rateLimit: s
       .record(RateLimitRule)
       .optional()
@@ -772,6 +815,8 @@ const TlsOptions = s
     'HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.',
   )
 
+const JobsMode = s.enum(['on', 'off', 'only']).named('JobsMode')
+
 const ServeOptions = s
   .object({
     port: nonNeg()
@@ -887,6 +932,9 @@ const ServeOptions = s
       .record(s.string())
       .default({})
       .describe("Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`."),
+    jobs: JobsMode.optional().describe(
+      'Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it.',
+    ),
     requiredEnv: s
       .array(s.string())
       .default([])
@@ -976,6 +1024,61 @@ const ServerFrame = s
 
 export type Crate = 'fyrqo' | 'fyrqo-server' | false
 
+// ---------------------------------------------------------------- jobs.json, job records
+
+const Backoff = s.enum(['exponential', 'linear', 'fixed']).named('Backoff')
+
+const JobSpec = s
+  .object({
+    payload: JsonSchema.optional().describe(
+      "The payload's JSON Schema, when the job declares one.",
+    ),
+    attempts: s.integer().min(1).max(1_000_000).describe('Runs at most, the first included.'),
+    backoff: Backoff,
+    minDelay: u64().describe('Milliseconds before the first retry.'),
+    maxDelay: u64().describe('The longest wait between two runs, in milliseconds.'),
+    timeout: u64().describe('Milliseconds one run may take.'),
+    concurrency: s.integer().min(1).max(1_000_000).describe('Runs at once, per process.'),
+    schedule: s.string().optional().describe('A cron expression (five fields, or `@daily`…).'),
+    timezone: s.string().optional().describe("The schedule's IANA time zone. Default UTC."),
+  })
+  .named('JobSpec')
+  .describe('One job of `src/jobs`, its options resolved.')
+
+const JobsManifest = s
+  .object({
+    jobs: s.record(JobSpec).default({}).describe('The jobs, by name (the file name).'),
+    zones: s
+      .record(s.array(s.array(s.number())))
+      .default({})
+      .describe(
+        "The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database.",
+      ),
+  })
+  .named('JobsManifest')
+  .describe('`jobs.json`: the jobs the Rust runtime runs, as the TS build read them.')
+
+const JobRecord = s
+  .object({
+    id: s.string(),
+    name: s.string().describe("The job's name."),
+    payload: s
+      .unknown()
+      .optional()
+      .describe('What `ctx.jobs.send()` was given (JSON); none for a scheduled run.'),
+    attempts: nonNeg().describe('Runs started so far.'),
+    runAt: s.number().describe('When it may run next (ms since the epoch).'),
+    createdAt: s.number(),
+    key: s.string().optional().describe('`send(…, { key })`: one waiting or running job per key.'),
+    requestId: s.string().optional().describe('The request that sent it.'),
+    error: s.string().optional().describe("The last run's error."),
+    failedAt: s.number().optional().describe('When it became a dead letter.'),
+  })
+  .named('JobRecord')
+  .describe(
+    'A queued job, as every driver keeps it and as a Cloudflare Queues message carries it: the same on both runtimes.',
+  )
+
 /** Every top-level type, and which crate gets its Rust version. Nested named types follow their parent. */
 export const SPEC = {
   AppOptions: { schema: AppOptions, crate: 'fyrqo' },
@@ -983,6 +1086,8 @@ export const SPEC = {
   Operation: { schema: Operation, crate: 'fyrqo' },
   ContractSchemas: { schema: ContractSchemas, crate: 'fyrqo' },
   ServeOptions: { schema: ServeOptions, crate: 'fyrqo-server' },
+  JobsManifest: { schema: JobsManifest, crate: 'fyrqo' },
+  JobRecord: { schema: JobRecord, crate: 'fyrqo' },
   Problem: { schema: Problem, crate: false },
   ClientFrame: { schema: ClientFrame, crate: false },
   ServerFrame: { schema: ServerFrame, crate: false },
@@ -994,6 +1099,7 @@ export const SPEC = {
  */
 export const NAMED = [
   AppOptions,
+  Backoff,
   Builtin,
   ClientFrame,
   ClientManifest,
@@ -1020,6 +1126,12 @@ export const NAMED = [
   ImageSource,
   Issue,
   IslandOptions,
+  JobDriver,
+  JobRecord,
+  JobSpec,
+  JobsManifest,
+  JobsMode,
+  JobsOptions,
   SessionOptions,
   RateLimitRule,
   RateLimitKey,

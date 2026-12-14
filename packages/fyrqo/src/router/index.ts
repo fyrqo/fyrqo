@@ -9,6 +9,7 @@ export {
   createPrefixMatcher,
   fileFor,
 } from './match.ts'
+export { hostPlatform } from './platform.ts'
 export type {
   CacheDirectives,
   CacheHeader,

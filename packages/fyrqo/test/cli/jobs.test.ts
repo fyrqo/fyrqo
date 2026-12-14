@@ -1,0 +1,97 @@
+import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { jobsHost } from '#jobs'
+import { jobFiles, jobsEntry } from '../../src/cli/jobs-build.ts'
+import { formatJobs } from '../../src/cli/jobs-command.ts'
+import { serverlessJobsNotes } from '../../src/cli/workers.ts'
+import { createData } from '../../src/data/index.ts'
+import { job } from '../../src/jobs/job.ts'
+import { routeTypes, scanRoutes } from '../../src/router/scan.ts'
+
+const adapter = (name: string) => ({ name: `fyrqo/adapters/${name}`, build: async () => {} })
+
+test('src/jobs: one job per file, named by it; tests, declarations and other files are left out', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-jobs-'))
+  mkdirSync(join(dir, 'nested'))
+  for (const f of [
+    'send-email.ts',
+    'nightly.ts',
+    'nightly.test.ts',
+    'types.d.ts',
+    'notes.md',
+    '_draft.ts',
+  ])
+    writeFileSync(join(dir, f), 'export {}\n')
+  expect(jobFiles({ jobsDir: dir }).map((j) => j.name)).toEqual(['nightly', 'send-email'])
+  expect(jobFiles({ jobsDir: join(dir, 'missing') })).toEqual([])
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('the server entry imports each job and hands them to the handler', () => {
+  const entry = jobsEntry(
+    [
+      { name: 'nightly', file: '/app/src/jobs/nightly.ts' },
+      { name: 'send-email', file: '/app/src/jobs/send-email.ts' },
+    ],
+    (f) => `.${f}`,
+  )
+  expect(entry.imports).toEqual([
+    "import { jobsHost } from '@fyrqo/jobs'",
+    'import * as job0 from "./app/src/jobs/nightly.ts"',
+    'import * as job1 from "./app/src/jobs/send-email.ts"',
+  ])
+  expect(entry.exports).toContain(
+    'export const jobs = { "nightly": job0.default, "send-email": job1.default }',
+  )
+  expect(entry.arg).toBe(', jobs: { modules: jobs, host: jobsHost }')
+  expect(jobsEntry([], (f) => f)).toEqual({ imports: [], exports: '', arg: '' })
+})
+
+test('ctx.jobs.send is typed by the jobs of src/jobs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-jobs-types-'))
+  const routesDir = join(dir, 'src', 'routes')
+  mkdirSync(routesDir, { recursive: true })
+  const text = routeTypes(await scanRoutes(routesDir), {
+    routesDir,
+    outDir: join(dir, '.fyrqo', 'types'),
+    jobs: [{ name: 'send-email', file: join(dir, 'src', 'jobs', 'send-email.ts') }],
+  })
+  expect(text).toContain("declare module 'fyrqo/jobs' {\n  interface JobRegistry {\n")
+  expect(text).toContain('"send-email": M<typeof import("../../src/jobs/send-email.ts")>')
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('serverless builds say what their host does with jobs', () => {
+  const app = (driver?: 'memory' | 'database') => (driver ? { jobs: { driver } } : {})
+  expect(serverlessJobsNotes({ adapter: adapter('vercel'), app: app() }, 0)).toEqual([])
+  const vercel = serverlessJobsNotes({ adapter: adapter('vercel'), app: app() }, 2)
+  expect(vercel).toHaveLength(2)
+  expect(vercel[0]).toContain('memory driver on vercel')
+  expect(vercel[1]).toContain('/_fyrqo/jobs/cron')
+  expect(vercel[1]).toContain('CRON_SECRET')
+  const cf = serverlessJobsNotes({ adapter: adapter('cloudflare'), app: app('database') }, 1)
+  expect(cf).toEqual([])
+  expect(serverlessJobsNotes({ adapter: adapter('bun'), app: app() }, 3)).toEqual([])
+})
+
+test('fyrqo jobs lists the jobs, their options and next runs', () => {
+  const data = createData({})
+  const host = jobsHost({
+    jobs: {
+      email: job({ run: () => {} }),
+      nightly: job({ schedule: '0 2 * * *', timezone: 'Europe/London', run: () => {} }),
+    },
+    data,
+    bindings: () => undefined,
+    bind: () => {},
+    waitUntil: () => {},
+    hasDb: false,
+    log: () => {},
+  })
+  const text = formatJobs(host, Date.UTC(2026, 0, 1, 12))
+  expect(text).toContain('email  3 attempts, exponential backoff, 60000 ms timeout, 1 at a time')
+  expect(text).toContain('nightly  3 attempts')
+  expect(text).toContain('0 2 * * * Europe/London → next 2026-01-02T02:00:00Z')
+})

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type CrateInfo, findCrates } from '../../src/cli/crates.ts'
-import { rustWorkerEntries, workerCrate, workerShim } from '../../src/cli/rust.ts'
+import { rustWorkerEntries, workerCrate, workerShim } from '../../src/cli/rust-worker.ts'
 
 function app(files: Record<string, string>): { root: string; crates: CrateInfo[] } {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-rust-worker-'))
@@ -108,4 +108,37 @@ test('entries that would clash are build errors', () => {
     workerShim([], rust, { file: 'src/worker.ts', classes: ['Counter'], handlers: [] }),
   ).toThrow('exports class Counter')
   for (const a of [twice, queues, channels]) rmSync(a.root, { recursive: true, force: true })
+})
+
+test('jobs: the crons Fyrqo added tick the jobs, the app keeps its own, and the jobs queue is consumed', () => {
+  const { root, crates } = app({ 'lib.rs': LIB, 'jobs.rs': JOBS, 'counter.rs': '' })
+  const jobs = { crons: ['0 3 * * *'], queue: 'app-jobs' }
+  const files = workerCrate(
+    '/repo/crates',
+    crates,
+    { manifest: '/d/manifest.json', options: '/d/options.json', jobs: '/d/jobs.json' },
+    { jobs },
+  )
+  const lib = files['src/lib.rs'] ?? ''
+  expect(lib).toContain('jobs: Some(include_str!(')
+  expect(lib).toContain(
+    'let own = fyrqo_worker::scheduled(app::app, &BUILD, &event, env.clone(), ctx.clone(), &["0 3 * * *"]).await;',
+  )
+  expect(lib).toContain('::edge_server::nightly(event, env, ctx).await')
+  expect(lib).toContain('"app-jobs" => ::fyrqo_worker::jobs_queue(')
+  expect(lib).toContain('"emails" => ::edge_server::jobs::emails(')
+  expect(rustWorkerEntries(crates, false, jobs).handlers).toEqual(['scheduled', 'queue'])
+  // Without crates of its own, the Worker still gets both handlers for its jobs.
+  const bare = app({ 'lib.rs': 'pub fn x() {}\n' })
+  const only = workerCrate(
+    '/repo/crates',
+    bare.crates,
+    { manifest: '/d/manifest.json', options: '/d/options.json', jobs: '/d/jobs.json' },
+    { jobs },
+  )['src/lib.rs']
+  expect(only).toContain('let _ = own;')
+  expect(rustWorkerEntries(bare.crates, false, jobs).handlers).toEqual(['scheduled', 'queue'])
+  expect(rustWorkerEntries(bare.crates, false, { crons: [] }).handlers).toEqual(['scheduled'])
+  rmSync(root, { recursive: true, force: true })
+  rmSync(bare.root, { recursive: true, force: true })
 })

@@ -10,6 +10,7 @@ static BUILD: fyrqo_worker::Build = fyrqo_worker::Build {
     options: include_str!("/d/options.json"),
     operations: None,
     channels: Some(include_str!("/d/channels.json")),
+    jobs: None,
 };
 
 #[worker::event(fetch)]

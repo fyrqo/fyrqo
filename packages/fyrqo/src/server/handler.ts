@@ -48,6 +48,7 @@ import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { currentScope, type JSX, Suspense } from '#core'
 import { createData } from '#data'
+import type { JobContext, JobInfo, JobsConfig, JobsHost } from '#jobs'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
 import type {
@@ -66,7 +67,6 @@ import type {
   Locale,
   PageModule,
   Params,
-  Platform,
   RequestContext,
   RouteDef,
 } from '#router'
@@ -74,6 +74,7 @@ import {
   cacheControlOf,
   createMatcher,
   createPrefixMatcher,
+  hostPlatform,
   revalidateRule,
   runAfter,
   runBefore,
@@ -99,6 +100,7 @@ import {
   translateHead,
 } from './i18n.ts'
 import { idempotently } from './idempotency.ts'
+import { type AppJobs, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { field, platformEnv } from './platform.ts'
 import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
@@ -123,12 +125,14 @@ import { isUpgrade } from './upgrade.ts'
 // the Rust types). Only what can't be JSON (an app's own cache store) is added here.
 export type { Builtin, ClientManifest, ClientNavigation } from '#spec'
 
-export interface AppOptions extends Omit<Spec.AppOptions, 'cache'> {
+export interface AppOptions extends Omit<Spec.AppOptions, 'cache' | 'jobs'> {
   /**
    * The response cache of routes with `revalidate`: `store` is a driver (`memory`, `cloudflare-kv`) or, on the TS
    * runtime, the app's own `CacheStore`; `maxEntries`, `maxHosts`.
    */
   cache?: Omit<Spec.CacheOptions, 'store'> & { store?: Spec.CacheStoreOptions | CacheStore }
+  /** Background jobs (`src/jobs`): the driver by name or, on the TS runtime, the app's own `JobQueue`. */
+  jobs?: JobsConfig
 }
 
 /** What `handle` in `src/hooks.ts` receives: the request, before routing. */
@@ -164,14 +168,25 @@ export type SearchParser = (
  * rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
  * used, and an error it throws is logged, never shown.
  */
-export type HandleError = (input: {
-  error: unknown
-  ctx: HookContext
-  /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
-  status: number
-  /** Where it happened. */
-  where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background'
-}) => unknown
+export type HandleError = (
+  input:
+    | {
+        error: unknown
+        ctx: HookContext
+        /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
+        status: number
+        /** Where it happened. */
+        where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background'
+      }
+    | {
+        error: unknown
+        /** The job's context (`src/jobs`): its last attempt failed, and it is a dead letter now. */
+        ctx: JobContext
+        status: 500
+        where: 'job'
+        job: JobInfo
+      },
+) => unknown
 
 export type Handle = (input: {
   ctx: HookContext
@@ -216,6 +231,8 @@ export interface App {
   i18n?: I18nRuntime
   /** Copies the build rendered of routes with `prerender` and `revalidate`, by path: the cache starts with them. */
   seed?: Record<string, CacheEntry>
+  /** `src/jobs/<name>.ts` modules and the code that runs them (RFC 0023). */
+  jobs?: AppJobs
 }
 
 export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
@@ -223,6 +240,8 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   init?(env?: Record<string, unknown>): Promise<void>
   /** Whether this deployment serves `path` (its route lists); servers ask it before a prerendered page. */
   served(path: string, platform?: unknown): boolean
+  /** The app's jobs (`src/jobs`): servers start their runner, Workers hand them queue batches and cron ticks. */
+  jobs?: JobsHost
 }
 
 /** The response cache's store from `app.cache`; a `CacheStore` given as `app.cache` itself is refused. */
@@ -832,6 +851,32 @@ export function createHandler(app: App): Handler {
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
   const { kv, db, files } = createData(app.options?.data, () => bindings)
+  const jobs = appJobs({
+    jobs: app.jobs,
+    options: app.options?.jobs,
+    data: { kv, db, files },
+    dataOptions: app.options?.data,
+    bindings: () => bindings,
+    bind: (platform) => {
+      bindings = platformEnv(platform) ?? bindings
+    },
+    report: (error, ctx) => {
+      const failed = (e: unknown) => console.error('[fyrqo] handleError failed:', e)
+      try {
+        const out = app.hooks?.handleError?.({
+          error,
+          ctx,
+          status: 500,
+          where: 'job',
+          job: ctx.job,
+        })
+        if (out instanceof Promise) out.catch(failed)
+      } catch (e) {
+        failed(e)
+      }
+    },
+    dev,
+  })
   const sessions = app.options?.session ? sessionConfig(app.options.session, dev) : undefined
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
@@ -1274,6 +1319,9 @@ export function createHandler(app: App): Handler {
   ): Promise<Response> {
     bindings = platformEnv(platform) ?? bindings
     const url = new URL(request.url)
+    // A host's (or an outside scheduler's) cron tick, when the app has jobs and the secret is set.
+    const cron = jobs?.cron(request, platform, envReader(platform))
+    if (cron) return cron
     if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
       // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
       // protocol-relative `Location`, so leading slashes collapse to one.
@@ -1336,7 +1384,7 @@ export function createHandler(app: App): Handler {
       request,
       url,
       // Whatever the host passed (or nothing); its shape is the generated `Platform`.
-      platform: platform as Platform,
+      platform: hostPlatform(platform),
       locals,
       audit,
       defer,
@@ -1356,6 +1404,9 @@ export function createHandler(app: App): Handler {
       },
       get requestId() {
         return idOf()
+      },
+      get jobs() {
+        return jobs ? jobs.client(platform, idOf()) : noJobs
       },
     }
     // Set, not spread in: no object made per request for a CSP that is off.
@@ -1646,6 +1697,7 @@ export function createHandler(app: App): Handler {
     }
   }
   respond.served = isServed
+  if (jobs) respond.jobs = jobs
   if (app.hooks?.init) respond.init = init
   return respond
 }

@@ -7,7 +7,7 @@ order: 12
 
 # Storage
 
-Every loader, action, endpoint and hook gets `ctx.kv` and `ctx.db`. The code is the same on the TS and Rust runtimes; the driver is an [option](/docs/config).
+Every loader, action, endpoint, hook and [job](/docs/jobs) gets `ctx.kv` and `ctx.db`. The code is the same on the TS and Rust runtimes; the driver is an [option](/docs/config).
 
 ```ts title="src/routes/api/notes/+server.ts"
 export async function GET(ctx: RequestContext) {
