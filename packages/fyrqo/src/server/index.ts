@@ -46,3 +46,5 @@ export {
   renderToStringAsync,
   SSRNode,
 } from './runtime.ts'
+export type { SessionSettings, SessionStore } from './session.ts'
+export { kvSessionStore, memorySessionStore } from './session.ts'

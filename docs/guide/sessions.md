@@ -131,6 +131,72 @@ export default defineConfig({
 Use a shared driver (`sqlite` on one server, `cloudflare-kv` on Workers) when more than one process serves the app.
 Both runtimes read and write the same keys.
 
+### Your own session store
+
+Anywhere else (Redis, Postgres, your own service) is a `SessionStore`: three methods over the session's id.
+Fyrqo ships the interface and the store over `ctx.kv`, not drivers for other products:
+
+```ts title="src/lib/sessions.ts"
+import type { SessionStore } from 'fyrqo/server'
+
+/** The calls this store makes: node-redis's client has them, and any other client can be wrapped to. */
+interface Redis {
+  get(key: string): Promise<string | null>
+  set(key: string, value: string, options: { EX: number }): Promise<unknown>
+  del(key: string): Promise<unknown>
+}
+
+export function redisSessions(redis: Redis, prefix = 'session:'): SessionStore {
+  return {
+    async get(id) {
+      const text = await redis.get(prefix + id)
+      return text === null ? null : JSON.parse(text)
+    },
+    async set(id, data, { ttl }) {
+      await redis.set(prefix + id, JSON.stringify(data), { EX: ttl })
+    },
+    async delete(id) {
+      await redis.del(prefix + id)
+    },
+  }
+}
+```
+
+| Method | Called |
+| --- | --- |
+| `get(id)` | On a request whose cookie names a session: its data, or `null` when there is none (never stored, ended, or expired) |
+| `set(id, data, { ttl })` | When the session changed, or is kept alive: keep the data `ttl` seconds (at least 1, at most the idle timeout) |
+| `delete(id)` | After `regenerate()` (the old id) and `destroy()`: the session ends on the server |
+
+Give it to the handler where it is made. The options of `fyrqo.config.ts` reach the built server as JSON, where an
+object loses its methods, so a store written there is refused when the config is read:
+
+```ts title="server.ts"
+import { createClient } from 'redis'
+import { createApp } from './dist/server/app.js'
+import { manifest, options } from './dist/server/entry.js'
+import { seed } from './dist/server/seed.js'
+import { redisSessions } from './src/lib/sessions.ts'
+
+const redis = await createClient({ url: process.env.REDIS_URL }).connect()
+const session = { ...options.session, store: redisSessions(redis) }
+export const handler = createApp(manifest, { ...options, session }, seed)
+```
+
+**What Fyrqo guarantees around a store.**
+- **The id** is 128 random bits Fyrqo draws. It travels in the encrypted cookie, so a client can't pick one (no
+  session fixation), and an id read from the store or a log can't be turned into a cookie without your keys.
+- **The cookie** carries the id and the session's timestamps, never its data.
+- **The timeouts** are the cookie's: a session past `idle` or `maxAge` is over, whatever the store still holds.
+- **A store that fails fails the request** with a 500. Fyrqo never goes on with a session it could not read, never
+  sends a cookie for data the store did not keep, and never answers a sign-out that left the session alive in the
+  store.
+
+`kvSessionStore(kv, prefix)` is the store over any `KvStore` (what `store: 'kv'` uses), and `memorySessionStore()`
+keeps sessions in the process, for tests. A store object is a TS-runtime store. In Rust, implement
+`fyrqo::session::SessionStore` and pass it to `App::builder().session_store(Arc::new(…))`; `KvSessionStore` is the
+store over `ctx.kv`.
+
 ## Guards
 
 A route protects itself with `guard`, next to its loader or handlers:

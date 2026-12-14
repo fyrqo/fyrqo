@@ -263,6 +263,8 @@ struct Inner {
     kv: Arc<dyn crate::data::KvStore>,
     db: Option<Arc<dyn crate::data::Database>>,
     files: Option<Arc<dyn crate::data::FileStore>>,
+    /// Where sessions' data lives: the app's own, or `ctx.kv`'s for `store: 'kv'`; `None` keeps it in the cookie.
+    session_store: Option<Arc<dyn crate::session::SessionStore>>,
     /// `route()` input schemas by `"METHOD /pattern"`.
     operations: HashMap<String, crate::schema::Operation>,
     /// `src/channels/<name>.ts`, by name.
@@ -320,6 +322,7 @@ pub struct AppBuilder {
     job_fns: HashMap<String, crate::jobs::JobFn>,
     jobs_manifest: Option<crate::spec::JobsManifest>,
     job_queue: Option<Arc<dyn crate::jobs::JobQueue>>,
+    session_store: Option<Arc<dyn crate::session::SessionStore>>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -710,6 +713,13 @@ impl AppBuilder {
         self
     }
 
+    /// Where sessions' data lives, in place of `session.store`: the app's own [`crate::session::SessionStore`]. The
+    /// cookie then carries only the session's id. Sessions still need `session` in the options (keys, timeouts).
+    pub fn session_store(mut self, store: Arc<dyn crate::session::SessionStore>) -> Self {
+        self.session_store = Some(store);
+        self
+    }
+
     /// Input schemas for `route()` endpoints (`operations.json`): validated before the handler.
     pub fn operations(mut self, operations: HashMap<String, crate::schema::Operation>) -> Self {
         self.operations = operations;
@@ -736,6 +746,13 @@ impl AppBuilder {
         let mut fallbacks = self.fallbacks;
         fallbacks.sort_by_key(|f| std::cmp::Reverse(f.pattern.split('/').filter(|s| !s.is_empty()).count()));
         let kv = self.kv.unwrap_or_else(|| Arc::new(crate::data::MemoryKv::new()));
+        let kv_sessions =
+            self.options.session.as_ref().and_then(|s| s.store.as_ref()).map(|s| s.as_str()) == Some("kv");
+        let session_store = self.session_store.or_else(|| {
+            kv_sessions.then(|| -> Arc<dyn crate::session::SessionStore> {
+                Arc::new(crate::session::KvSessionStore::new(kv.clone()))
+            })
+        });
         let jobs = (!self.job_fns.is_empty()).then(|| {
             let stores = crate::jobs::Stores { kv: Some(kv.clone()), db: self.db.clone(), files: self.files.clone() };
             let manifest = self.jobs_manifest.unwrap_or_default();
@@ -765,6 +782,7 @@ impl AppBuilder {
                 trusted,
                 store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
                 kv,
+                session_store,
                 jobs,
                 db: self.db,
                 files: self.files,
@@ -1176,34 +1194,26 @@ impl App {
         ctx.audit_sink = inner.audit.clone();
         ctx.on_error = inner.on_error.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
+        // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
+        let store = inner.session_store.as_deref();
         let session = match &inner.options.session {
             Some(o) => match crate::session::config(o, inner.dev(), &*ctx.platform) {
-                Ok(cfg) => {
+                Ok(mut cfg) => {
+                    cfg.stored = store.is_some();
                     let now = (ctx.platform.now_ms() / 1000.0).floor() as i64;
                     let raw = ctx.cookie(&cfg.cookie);
-                    let mut state = crate::session::State::load(raw.as_deref(), &cfg, now);
-                    if cfg.store_kv {
-                        // The data of a stored session: none there means it was ended on the server.
-                        let data = match (&ctx.kv, state.is_new || !state.stored) {
-                            (Some(kv), false) => kv.get(&crate::session::store_key(&state.id)).await.ok(),
-                            _ => None,
-                        };
-                        match data.map(|v| v.to_json_value()) {
-                            Some(serde_json::Value::Object(map)) => state.data = map,
-                            _ if !state.is_new => state = crate::session::State::fresh(now, raw.is_some()),
-                            _ => {}
-                        }
-                    }
-                    let state = Arc::new(std::sync::Mutex::new(state));
-                    ctx.session = Some(state.clone());
-                    Some((cfg, state))
+                    crate::session::load(raw.as_deref(), &cfg, store, now).await.map(|state| {
+                        let state = Arc::new(std::sync::Mutex::new(state));
+                        ctx.session = Some(state.clone());
+                        Some((cfg, state))
+                    })
                 }
                 Err(message) => {
                     ctx.session_error = Some(message.into());
-                    None
+                    Ok(None)
                 }
             },
-            None => None,
+            None => Ok(None),
         };
         let now_ms = ctx.platform.now_ms();
         let rules = inner.options.headers.as_deref().unwrap_or(&DEFAULT_RULES);
@@ -1216,24 +1226,21 @@ impl App {
         ctx.nonce = nonce.clone();
         let ctx = Arc::new(ctx);
         let path = target.split('?').next().unwrap_or("/").to_string();
-        let mut answer = inner.handle(ctx).await;
-        if let Some((cfg, state)) = session {
+        let mut answer = match &session {
+            Ok(_) => inner.handle(ctx).await,
+            Err(e) => inner.store_failed(e),
+        };
+        if let Ok(Some((cfg, state))) = session {
             let now = (now_ms / 1000.0).floor() as i64;
-            let commit = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).commit(&cfg, now);
-            for key in &commit.delete {
-                if let Err(e) = inner.kv.delete(key).await {
-                    eprintln!("[fyrqo] session store: {e}");
+            match crate::session::save(&state, &cfg, store, now).await {
+                Ok(Some(line)) => {
+                    if let Ok(v) = http::HeaderValue::from_str(&line) {
+                        answer.headers_mut().append(header::SET_COOKIE, v);
+                    }
                 }
-            }
-            if let Some((key, data, ttl)) = &commit.set
-                && let Err(e) = inner.kv.set(key, &Value::from(data.clone()), Some(*ttl as f64)).await
-            {
-                eprintln!("[fyrqo] session store: {e}");
-            }
-            if let Some(line) = commit.cookie
-                && let Ok(v) = http::HeaderValue::from_str(&line)
-            {
-                answer.headers_mut().append(header::SET_COOKIE, v);
+                Ok(None) => {}
+                // Not the answer the route gave: it may say "signed out" of a session the store still holds.
+                Err(e) => answer = inner.store_failed(&e),
             }
         }
         let mut response = inner.finish(&method, &req_headers, answer);
@@ -1295,6 +1302,12 @@ impl App {
 impl Inner {
     fn dev(&self) -> bool {
         self.options.dev
+    }
+
+    /// The answer when the session store failed, as the TS runtime gives it: a plain 500 (the message in dev).
+    fn store_failed(&self, e: &crate::Error) -> Response {
+        let message = if self.dev() { e.to_string() } else { "Something went wrong".to_string() };
+        plain_error(500, &message, HeaderMap::new())
     }
 
     /// Logs an unexpected error and tells `handleError` (in the background), which can't change the answer.

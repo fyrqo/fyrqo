@@ -1525,7 +1525,7 @@ fn a_kv_session_keeps_only_its_id_in_the_cookie_and_ends_when_its_key_is_gone() 
     let payload: serde_json::Value = serde_json::from_str(&opened).unwrap();
     assert_eq!(payload["d"], serde_json::json!({}));
     assert_eq!(payload["s"], 1);
-    let key = fyrqo::session::store_key(payload["i"].as_str().unwrap());
+    let key = format!("{}{}", fyrqo::defaults::SESSION_KV_PREFIX, payload["i"].as_str().unwrap());
     assert_eq!(block_on(KV.get(&key)).unwrap().get("user").to_js_string(), "ada");
     // Deleting the key ends it: the guard refuses.
     block_on(KV.delete(&key)).unwrap();
@@ -1544,7 +1544,8 @@ fn a_kv_session_keeps_only_its_id_in_the_cookie_and_ends_when_its_key_is_gone() 
         req("POST", "/logout", &[("cookie", &cookie), ("content-type", "application/json")], "{}"),
         keys.clone(),
     );
-    assert!(matches!(block_on(KV.get(&fyrqo::session::store_key(&id))).unwrap(), Value::Null | Value::Undefined));
+    let key = format!("{}{id}", fyrqo::defaults::SESSION_KV_PREFIX);
+    assert!(matches!(block_on(KV.get(&key)).unwrap(), Value::Null | Value::Undefined));
 }
 
 /// A platform that keeps the work handed to `wait_until`, for a test to run after the answer.

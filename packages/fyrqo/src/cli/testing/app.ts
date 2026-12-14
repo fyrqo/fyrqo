@@ -64,7 +64,12 @@ function testSession(config: ResolvedConfig, dev: boolean): TestSession | undefi
     secret = base64url(crypto.getRandomValues(new Uint8Array(32)))
     process.env[resolved.secretEnv] = secret
   }
-  return { cookie: resolved.cookie, secret, store: resolved.store }
+  // The app's own store (a handler made in code) keeps the data out of the cookie, as `kv` does.
+  return {
+    cookie: resolved.cookie,
+    secret,
+    store: typeof resolved.store === 'string' ? resolved.store : 'kv',
+  }
 }
 
 /**

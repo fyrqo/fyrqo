@@ -6,6 +6,9 @@
  * (salt `fyrqo/session`, info `aes-256-gcm`), and the cookie's name is the additional data, so a value can't be
  * moved to another cookie. The first secret encrypts; any listed secret decrypts, so keys rotate without
  * signing everyone out. The Rust runtime reads and writes the same format.
+ *
+ * With a store (`app.session.store`: `'kv'`, or the app's own `SessionStore`), the data lives there under the
+ * session's id, and the cookie holds the same envelope with no data in it (`"d":{}` and `"s":1`).
  */
 
 import { readEnv } from '#config'
@@ -17,8 +20,9 @@ import {
   SESSION_SECRET_ENV,
   SESSION_STORE,
 } from '#config/defaults'
+import { hasMethods, isRecord } from '#config/guards'
 import { base64url, unbase64url } from '#config/text'
-import type { KvStore } from '#data'
+import { type KvStore, memoryKv } from '#data'
 import type { CookieOptions, Session, SessionValues } from '#router'
 import type { SessionOptions } from '#spec'
 import { serializeCookie } from './cookies.ts'
@@ -30,7 +34,7 @@ interface Payload {
   c: number
   a: number
   r?: number
-  /** `1`: the data is in the store (`app.session.store: 'kv'`), not here. */
+  /** `1`: the data is in the store (`app.session.store`), not here. */
   s?: 1
 }
 
@@ -115,24 +119,101 @@ export async function openSession(
 const newId = (): string => base64url(crypto.getRandomValues(new Uint8Array(16)))
 const now = (): number => Math.floor(Date.now() / 1000)
 
+/**
+ * Where sessions' data lives when it is not in the cookie: `app.session.store` takes any object with these methods
+ * (RFC 0018; Fyrqo ships the interface and `kvSessionStore`, not drivers for other products).
+ *
+ * The id is 128 random bits Fyrqo draws, never one a client chose: the cookie that carries it is encrypted with the
+ * app's keys. A store that throws fails the request (a 500), so a session is never trusted, or reported ended, when
+ * the store could not say.
+ */
+export interface SessionStore {
+  /** The data of session `id`, or `null` when there is none: never stored, ended, or past its `ttl`. */
+  get(id: string): Promise<SessionValues | null>
+  /** Keeps `data` as the data of session `id` for `ttl` seconds from now (at least 1), replacing what was there. */
+  set(id: string, data: SessionValues, options: { ttl: number }): Promise<void>
+  /** Ends session `id`: the next `get` of it answers `null`. */
+  delete(id: string): Promise<void>
+}
+
+/** Whether `v` is a `SessionStore` (an object with its methods). */
+export const isSessionStore = (v: unknown): v is SessionStore =>
+  hasMethods(v, 'get', 'set', 'delete')
+
+/** A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id: what `store: 'kv'` uses. */
+export function kvSessionStore(kv: KvStore, prefix: string = SESSION_KV_PREFIX): SessionStore {
+  return {
+    async get(id) {
+      const data = await kv.get<unknown>(prefix + id)
+      return isRecord(data) ? data : null
+    },
+    set: (id, data, { ttl }) => kv.set(prefix + id, data, { ttl }),
+    delete: (id) => kv.delete(prefix + id),
+  }
+}
+
+/** Sessions in this process's memory, for tests and one-instance servers: they end when it restarts. */
+export function memorySessionStore(): SessionStore {
+  return kvSessionStore(memoryKv())
+}
+
+/** `app.session` as a handler made in code takes it: `store` may be the app's own `SessionStore` (TS runtime). */
+export interface SessionSettings extends Omit<SessionOptions, 'store'> {
+  /** `cookie` (default), `kv` (in `ctx.kv`), or a `SessionStore` of the app's own. */
+  store?: SessionOptions['store'] | SessionStore
+}
+
 /** The resolved session settings. */
 export interface SessionConfig {
   cookie: string
   maxAge: number
   idle: number
   secretEnv: string
-  store: 'cookie' | 'kv'
+  store: 'cookie' | 'kv' | SessionStore
 }
 
-/** `session` from the app options, with the defaults. In `fyrqo dev` on http the cookie has no `__Host-` prefix. */
-export function sessionConfig(options: SessionOptions, dev: boolean): SessionConfig {
+/**
+ * `session` from the app options, with the defaults. In `fyrqo dev` on http the cookie has no `__Host-` prefix. A
+ * `store` that is neither a name nor a store throws: a store object that lost its methods on the way (written as
+ * JSON) must not quietly put the data in the cookie instead.
+ */
+export function sessionConfig(options: SessionSettings, dev: boolean): SessionConfig {
   const cookie = options.cookie ?? SESSION_COOKIE
+  const store = options.store ?? SESSION_STORE
+  if (store !== 'cookie' && store !== 'kv' && !isSessionStore(store))
+    throw new Error(
+      "[fyrqo] app.session.store: 'cookie', 'kv', or a SessionStore (an object with get, set and delete). A store object in fyrqo.config.ts can't reach the built server: pass it where the handler is made.",
+    )
   return {
     cookie: dev ? cookie.replace(/^__Host-/, '') : cookie,
     maxAge: options.maxAge ?? SESSION_MAX_AGE,
     idle: options.idle ?? SESSION_IDLE,
     secretEnv: options.secretEnv ?? SESSION_SECRET_ENV,
-    store: options.store ?? SESSION_STORE,
+    store,
+  }
+}
+
+/**
+ * The store of `config`, made once per handler: `undefined` for sessions in the cookie, `ctx.kv`'s for `'kv'`, else
+ * the app's own.
+ */
+export function sessionStoreOf(
+  config: SessionConfig,
+  kv: KvStore | undefined,
+): SessionStore | undefined {
+  if (config.store === 'cookie') return undefined
+  if (config.store !== 'kv') return config.store
+  if (!kv)
+    throw new Error("[fyrqo] app.session.store 'kv' needs ctx.kv (`data.kv` in fyrqo.config.ts)")
+  return kvSessionStore(kv)
+}
+
+/** `op` of the store, with a failure said as one: the request fails, it does not go on without the session. */
+async function guarded<T>(op: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (cause) {
+    throw new Error(`[fyrqo] session store: ${op} failed`, { cause })
   }
 }
 
@@ -228,13 +309,13 @@ export function requestSession(
   platform: unknown,
   dev: boolean,
   onEvent: (event: string) => void = () => {},
-  kv?: KvStore,
+  /** Where the data is (`sessionStoreOf`); none: in the cookie. */
+  store?: SessionStore,
 ): LoadedSession | Promise<LoadedSession> {
   const secrets = sessionKeys(config, platform, dev)
   // Without keys nothing is read: not the cookies, and no promise to wait for.
   if (typeof secrets === 'string') return unavailable(secrets)
   const raw = cookie(config.cookie)
-  const store = storeOf(config, kv)
   if (raw) return opened(raw, config, secrets, onEvent, store)
   // A visitor without a session: one is made if the request reads it, else nothing is.
   return new Unopened(() => sessionOf(null, undefined, config, secrets, onEvent, store))
@@ -287,21 +368,12 @@ export function loadSession(
   secrets: readonly string[],
   /** Told of `session.regenerated` and `session.destroyed` (audit events). */
   onEvent: (event: string) => void = () => {},
-  /** `ctx.kv`, for `store: 'kv'`. */
-  kv?: KvStore,
+  /** Where the data is (`sessionStoreOf`); none: in the cookie. */
+  store?: SessionStore,
 ): LoadedSession | Promise<LoadedSession> {
   const raw = cookies[config.cookie]
-  const store = storeOf(config, kv)
   if (!raw) return sessionOf(null, raw, config, secrets, onEvent, store)
   return opened(raw, config, secrets, onEvent, store)
-}
-
-/** `ctx.kv` when sessions are kept there. */
-function storeOf(config: SessionConfig, kv: KvStore | undefined): KvStore | undefined {
-  if (config.store !== 'kv') return undefined
-  if (!kv)
-    throw new Error("[fyrqo] app.session.store 'kv' needs ctx.kv (`data.kv` in fyrqo.config.ts)")
-  return kv
 }
 
 /** The session a cookie carries. */
@@ -310,7 +382,7 @@ const opened = (
   config: SessionConfig,
   secrets: readonly string[],
   onEvent: (event: string) => void,
-  store: KvStore | undefined,
+  store: SessionStore | undefined,
 ): Promise<LoadedSession> =>
   openPayload(raw, config, secrets, store).then((payload) =>
     sessionOf(payload, raw, config, secrets, onEvent, store),
@@ -321,17 +393,18 @@ async function openPayload(
   raw: string,
   config: SessionConfig,
   secrets: readonly string[],
-  store: KvStore | undefined,
+  store: SessionStore | undefined,
 ): Promise<Payload | null> {
   const t = now()
   const payload = await openSession(raw, secrets, config.cookie)
   // Past the absolute or the idle timeout: as if there were none.
   if (!payload || t - payload.c >= config.maxAge || t - payload.a >= config.idle) return null
   if (!store) return payload
-  // The data of a stored session: none there means it was ended on the server.
-  const data =
-    payload.s === 1 ? await store.get<SessionValues>(SESSION_KV_PREFIX + payload.i) : null
-  return data && typeof data === 'object' ? { ...payload, d: data } : null
+  // The data of a stored session: none there means it was ended on the server. A cookie without `s` (written
+  // before the store) carries data the store never held: it is not trusted.
+  if (payload.s !== 1) return null
+  const data = await guarded('get', () => store.get(payload.i))
+  return isRecord(data) ? { ...payload, d: data } : null
 }
 
 /** The session over `payload` (a new one when `null`), and what it writes to the response. */
@@ -341,7 +414,7 @@ function sessionOf(
   config: SessionConfig,
   secrets: readonly string[],
   onEvent: (event: string) => void,
-  store: KvStore | undefined,
+  store: SessionStore | undefined,
 ): LoadedSession {
   /** Ids whose stored data goes when the answer is written: replaced by `regenerate`, or ended by `destroy`. */
   const gone: string[] = []
@@ -396,8 +469,10 @@ function sessionOf(
     const left = Math.max(0, state.c + config.maxAge - state.a)
     let sealed: Payload = state
     if (store) {
-      // The store keeps the data as long as the session can live; the cookie carries only the id.
-      await store.set(SESSION_KV_PREFIX + idOf(), state.d, { ttl: Math.min(left, config.idle) })
+      // The store keeps the data as long as the session can live (a second at least: a TTL of 0 means "forever"
+      // to some stores); the cookie carries only the id.
+      const ttl = Math.max(1, Math.min(left, config.idle))
+      await guarded('set', () => store.set(idOf(), state.d, { ttl }))
       sealed = { ...state, d: {}, s: 1 }
     }
     return serializeCookie(
@@ -416,8 +491,10 @@ function sessionOf(
     if (!dirty && !stale) return null
     return seal()
   }
-  const forget = async (kv: KvStore): Promise<void> => {
-    for (const id of gone.splice(0)) await kv.delete(SESSION_KV_PREFIX + id)
+  // The replaced or ended ids go first: a failure fails the request, so a signed-out session is never left
+  // alive in the store behind an expired cookie.
+  const forget = async (from: SessionStore): Promise<void> => {
+    for (const id of gone.splice(0)) await guarded('delete', () => from.delete(id))
   }
   return {
     session,

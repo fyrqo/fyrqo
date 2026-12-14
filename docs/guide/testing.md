@@ -129,8 +129,8 @@ with the app's key, in the format both runtimes open, so guards and rules see a 
 - With `loadApp`, the cookie name comes from `app.session`, and the key from the environment variable it names
   (`SESSION_SECRET` by default). When that is not set, `loadApp` sets one for the test run.
 - With a hand-built handler, pass `{ session: { cookie, secret } }` to `testClient`, or set `SESSION_SECRET`.
-- `app.session.store: 'kv'` keeps sessions in `ctx.kv`, which a test can't write from outside: sign in through
-  the app's own route there, and the cookie jar keeps the session.
+- `app.session.store: 'kv'`, or a `SessionStore` of the app's own, keeps sessions out of the cookie, where a test
+  can't write them from outside: sign in through the app's own route there, and the cookie jar keeps the session.
 
 ### Both runtimes
 
