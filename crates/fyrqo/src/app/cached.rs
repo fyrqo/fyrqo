@@ -121,16 +121,18 @@ impl Inner {
             if timers.contains_key(key) {
                 return;
             }
-            timers.insert(key.to_string(), id);
+            timers.insert(key.to_string(), (id, None));
             while timers.len() > self.max_entries {
-                timers.shift_remove_index(0);
+                if let Some((_, (_, Some(cancel)))) = timers.shift_remove_index(0) {
+                    cancel();
+                }
             }
         }
         let (this, k, r, c) = (self.clone(), key.to_string(), route.clone(), ctx.clone());
         let task: BoxFuture<'static, ()> = Box::pin(async move {
-            // Only the timer still armed for `k` runs: one bounded out, or replaced, does nothing.
+            // Only the timer still armed for `k` runs: one replaced does nothing.
             let armed = this.timers.lock().is_ok_and(|mut t| {
-                let mine = t.get(&k) == Some(&id);
+                let mine = t.get(&k).is_some_and(|(n, _)| *n == id);
                 if mine {
                     t.shift_remove(&k);
                 }
@@ -142,10 +144,18 @@ impl Inner {
         });
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let ms = (every * 1000.0).max(0.0) as u64;
-        if !ctx.platform.timer(ms, task)
-            && let Ok(mut t) = self.timers.lock()
-        {
-            t.shift_remove(key);
+        let cancel = ctx.platform.timer(ms, task);
+        let mut timers = self.timers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match (timers.get_mut(key), cancel) {
+            // Still this timer's entry: it keeps the way to cancel it.
+            (Some(entry), Some(cancel)) if entry.0 == id => entry.1 = Some(cancel),
+            // Dropped past the bound while it was being armed: cancelled at once.
+            (_, Some(cancel)) => cancel(),
+            // A host without timers: nothing is armed.
+            (Some(entry), None) if entry.0 == id => {
+                timers.shift_remove(key);
+            }
+            (_, None) => {}
         }
     }
 

@@ -149,6 +149,8 @@ fn revalidate_tag_drops_the_copies_of_the_routes_with_that_tag_and_no_others() {
 #[derive(Default)]
 struct KeepsTime {
     timers: std::sync::Mutex<Vec<fyrqo::BoxFuture<'static, ()>>>,
+    armed: std::sync::atomic::AtomicUsize,
+    cancelled: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Platform for KeepsTime {
@@ -164,10 +166,28 @@ impl Platform for KeepsTime {
     fn sleep(&self, _ms: u64) -> fyrqo::BoxFuture<'static, ()> {
         Box::pin(std::future::pending())
     }
-    fn timer(&self, _ms: u64, task: fyrqo::BoxFuture<'static, ()>) -> bool {
+    fn timer(&self, _ms: u64, task: fyrqo::BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
         self.timers.lock().unwrap().push(task);
-        true
+        self.armed.fetch_add(1, Ordering::SeqCst);
+        let cancelled = self.cancelled.clone();
+        Some(Box::new(move || {
+            cancelled.fetch_add(1, Ordering::SeqCst);
+        }))
     }
+}
+
+#[test]
+fn timers_past_max_entries_are_cancelled_so_sleeping_refreshes_stay_bounded() {
+    let every = Revalidate { every: Some(30.0), ..Revalidate::default() };
+    let (b, _, _) = news(Some(every), None, None);
+    let app = b.options(fyrqo::AppOptions::from_json(r#"{ "cache": { "maxEntries": 2 } }"#).unwrap()).build().unwrap();
+    let host = Arc::new(KeepsTime::default());
+    // Five copies (the query is part of the key), each arming its timer: three fall past the bound.
+    for n in 0..5 {
+        send_on(&app, req("GET", &format!("/news?n={n}"), &[HTML]), host.clone());
+    }
+    assert_eq!(host.armed.load(Ordering::SeqCst), 5);
+    assert_eq!(host.cancelled.load(Ordering::SeqCst), 3);
 }
 
 #[test]

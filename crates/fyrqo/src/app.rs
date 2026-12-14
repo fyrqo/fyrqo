@@ -275,8 +275,9 @@ struct Inner {
     writing: Mutex<HashMap<String, Shared<BoxFuture<'static, ()>>>>,
     /// The tags of cached keys and the build's copies (`seed.json`), shared with the requests.
     index: crate::cache::Index,
-    /// The `revalidate.every` timers armed, by cache key, each with its number: one bounded out does nothing.
-    timers: Mutex<IndexMap<String, u64>>,
+    /// The `revalidate.every` timers armed, by cache key: each with its number, and how to cancel it. One dropped
+    /// past the bound is cancelled, so the sleeping tasks are as bounded as the map.
+    timers: Mutex<IndexMap<String, (u64, Option<crate::platform::Cancel>)>>,
     /// `cache.maxEntries`: bounds the store, the tags and the timers.
     max_entries: usize,
     /// `images` as a JS value, for `<Image>` (`fyrqo::image`).

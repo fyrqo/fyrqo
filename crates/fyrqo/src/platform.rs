@@ -3,6 +3,9 @@
 use crate::{BoxFuture, MaybeSend, MaybeSync, Result, Value};
 use std::sync::Arc;
 
+/// Cancels a timer `Platform::timer` armed.
+pub type Cancel = Box<dyn FnOnce() + Send>;
+
 /// The host a request runs on: `fyrqo-server` (tokio), a Cloudflare Worker, Tauri, a test.
 pub trait Platform: MaybeSend + MaybeSync {
     /// An environment variable or platform binding (`FYRQO_ROUTES_INCLUDE`, a Cloudflare var...).
@@ -10,10 +13,11 @@ pub trait Platform: MaybeSend + MaybeSync {
     /// Keeps `task` running after the response is sent (a cached copy's refresh).
     fn wait_until(&self, task: BoxFuture<'static, ()>);
     /// Runs `task` after `ms` milliseconds, in the background and not waited for at shutdown: the timed refresh of
-    /// `revalidate: { every }`. `false` (the default) on hosts that don't keep time between requests (serverless).
-    fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> bool {
+    /// `revalidate: { every }`. Gives back how to cancel it (a timer the bounded set drops lets go of what it holds
+    /// now, not when it would have fired); `None` (the default) on hosts that don't keep time between requests.
+    fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<Cancel> {
         let _ = (ms, task);
-        false
+        None
     }
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> f64;
