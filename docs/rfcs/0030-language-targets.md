@@ -164,6 +164,23 @@ Both ways of choosing are supported, and they combine:
 `fyrqo routes` shows, for each route, the named builds that serve it, so a route no build serves, or one two builds
 serve, is visible at a glance. It reports; it doesn't stop a build.
 
+### What a runtime sets up, and what a build writes
+
+Two kinds of files, kept apart:
+
+- **Set up once, owned by the project.** Files the project edits and commits: a Worker's `wrangler.jsonc`, the
+  Rust crate for the project's own Rust code (`server/`, `backend.crate`), later a Go module. `fyrqo add <runtime>`
+  writes them and installs that runtime's dev dependencies (`fyrqo add cloudflare` already does this for
+  Cloudflare; `fyrqo add rust` creates the crate, as `crate:<name>` does on first use today). `bun create fyrqo`
+  and `fyrqo init` ask which runtimes the project deploys to and run the same setup for each. A file that exists
+  is never overwritten. A build for a runtime that isn't set up stops with the `fyrqo add` command to run, as a
+  missing feature package does today.
+- **Written by every build, never edited.** Everything a runtime runs: the bundle or the compiled binary, the
+  generated crate or module, the platform's output format (`.vercel/output`, a Netlify functions folder, a Worker
+  entry). It goes under `dist/` (`dist/<name>/` for a named build), and a build replaces it.
+
+So the project only holds what it chose to edit, and switching or adding a runtime is one `fyrqo add` and one build.
+
 ### Dependencies across languages
 
 npm packages can't be compiled to another language; the portable subset already excludes them from server code.

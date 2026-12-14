@@ -657,7 +657,7 @@
     {
       "rfc": "0030",
       "id": "builds-by-name-or-arguments",
-      "feature": "a build is its routes and its runtime: one `runtime` option (`bun`, `cloudflare`, `cloudflare-rust`, `rust`, …) replaces `adapter` + `backend.runtime` (old configs read with a warning until 1.0); named builds in the config (`builds`, `fyrqo build <name>`, `--all`) or arguments, or both; `fyrqo routes` shows which builds serve each route; dev checks portability against every supported language",
+      "feature": "a build is its routes and its runtime: one `runtime` option (`bun`, `cloudflare`, `cloudflare-rust`, `rust`, …) replaces `adapter` + `backend.runtime` (old configs read with a warning until 1.0); named builds in the config (`builds`, `fyrqo build <name>`, `--all`) or arguments, or both; `fyrqo routes` shows which builds serve each route; dev checks portability against every supported language; `fyrqo add <runtime>` (and `bun create fyrqo` / `fyrqo init`) writes each runtime's project-owned files and dev dependencies, a build writes the rest under `dist/<name>/`",
       "status": "todo"
     },
     {

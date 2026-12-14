@@ -228,7 +228,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 #### RFC 0030: Language targets
 
-- a build is its routes and its runtime: one `runtime` option (`bun`, `cloudflare`, `cloudflare-rust`, `rust`, …) replaces `adapter` + `backend.runtime` (old configs read with a warning until 1.0); named builds in the config (`builds`, `fyrqo build <name>`, `--all`) or arguments, or both; `fyrqo routes` shows which builds serve each route; dev checks portability against every supported language
+- a build is its routes and its runtime: one `runtime` option (`bun`, `cloudflare`, `cloudflare-rust`, `rust`, …) replaces `adapter` + `backend.runtime` (old configs read with a warning until 1.0); named builds in the config (`builds`, `fyrqo build <name>`, `--all`) or arguments, or both; `fyrqo routes` shows which builds serve each route; dev checks portability against every supported language; `fyrqo add <runtime>` (and `bun create fyrqo` / `fyrqo init`) writes each runtime's project-owned files and dev dependencies, a build writes the rest under `dist/<name>/`
 - the Rust emitter rebuilt on a language-neutral IR, with no output change
 - the parity fixtures and conformance checks as one language-neutral suite run over HTTP
 - route tables, header rules, cache policy, validators and error pages generated per runtime
