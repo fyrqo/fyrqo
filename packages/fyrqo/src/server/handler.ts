@@ -1,5 +1,6 @@
 import { parseTraceparent, readEnv } from '#config'
 import {
+  BACKGROUND_MAX_TASKS,
   CACHE_BUILTIN,
   CACHE_PAGE,
   CACHE_STATE_HEADER,
@@ -52,7 +53,9 @@ import { createData } from '#data'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
 import type {
+  After,
   AuditEvent,
+  Before,
   Boundary,
   Cookies,
   EndpointModule,
@@ -69,7 +72,7 @@ import type {
   RequestContext,
   RouteDef,
 } from '#router'
-import { createMatcher, createPrefixMatcher } from '#router'
+import { createMatcher, createPrefixMatcher, runAfter, runBefore } from '#router'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation } from '#spec'
 import {
@@ -158,7 +161,7 @@ export type HandleError = (input: {
   /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
   status: number
   /** Where it happened. */
-  where: 'request' | 'stream' | 'regenerate' | 'error-page'
+  where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background'
 }) => unknown
 
 export type Handle = (input: {
@@ -177,6 +180,10 @@ export type AuditSink = (event: AuditEvent) => unknown
 
 export interface Hooks {
   handle?: Handle
+  /** Run for every route after routing, before the layouts' and the route's own (RFC 0019 §6). */
+  before?: readonly Before[]
+  /** Run on every route's response, after the route's and the layouts' own. */
+  after?: readonly After[]
   handleError?: HandleError
   audit?: AuditSink
   init?: Init
@@ -779,11 +786,13 @@ export function createHandler(app: App): Handler {
       console.error('[fyrqo] audit failed:', e)
     }
   }
+  /** Deferred work (`ctx.defer`, `background()`) still running, across requests. */
+  let pending = 0
   /** Logs an unexpected error and tells `handleError`, which can't break the answer. */
   const report = (
     error: unknown,
     ctx: HookContext,
-    where: 'request' | 'stream' | 'regenerate' | 'error-page',
+    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background',
     status: number,
     label: string,
   ): void => {
@@ -1294,6 +1303,17 @@ export function createHandler(app: App): Handler {
         traceIdOf(platform),
       )
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
+    const waitFor: Promise<unknown>[] = []
+    const defer = (task: PromiseLike<unknown> | (() => unknown)): void => {
+      const run = Promise.resolve()
+        .then(typeof task === 'function' ? task : () => task)
+        .catch((e) => report(e, base, 'background', 200, 'deferred work failed'))
+        .finally(() => {
+          pending--
+        })
+      if (++pending > BACKGROUND_MAX_TASKS) waitFor.push(run)
+      waitUntil(platform, run)
+    }
     const reading = sessions
       ? requestSession(
           (name) => cookieNamed(cookieHeader, name),
@@ -1312,6 +1332,7 @@ export function createHandler(app: App): Handler {
       platform: platform as Platform,
       locals,
       audit,
+      defer,
       setHeader: (name, value) => headers.set(name, value),
       kv,
       db,
@@ -1360,6 +1381,7 @@ export function createHandler(app: App): Handler {
     data.set(SESSION_KEY, loaded)
     data.set(END_KEY, ends)
     const response = await runInRequest(scope, answer)
+    if (waitFor.length > 0) await Promise.allSettled(waitFor)
     // Before the session is written: `session`-scoped stores save into it.
     for (const end of ends) end()
     const committing = loaded.commit()
@@ -1461,99 +1483,114 @@ export function createHandler(app: App): Handler {
     // so that a request nobody logs or reports draws none.
     const ctx: RequestContext = Object.assign(base, { params: found.params as Params, search: {} })
     const { route } = found
+    let leafAfter: readonly After[] | undefined
+    const routed = async (): Promise<Response> => {
+      try {
+        // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
+        const schema = route.page?.search ?? route.endpoint?.search
+        if (schema !== undefined) {
+          if (!app.parseSearch)
+            throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
+          const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
+          const parsed = await app.parseSearch(schema, url.searchParams, strict)
+          if ('response' in parsed) return withHeaders(parsed.response, headers)
+          ctx.search = parsed.value
+        }
+        const read = request.method === 'GET' || request.method === 'HEAD'
+        const wantsPage = !api && route.page && read && wantsHtml(request)
+        // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
+        const negotiated = !api && read && route.page !== undefined && route.endpoint !== undefined
+        const answer = (response: Response): Response =>
+          negotiated ? varyOn(response, 'Accept') : response
+        // A page at a URL without its locale: to the reader's locale's URL.
+        if (wantsPage && loc?.redirect) {
+          const to = new Response(null, {
+            status: loc.status ?? 302,
+            headers: { location: loc.redirect, 'cache-control': 'no-store' },
+          })
+          if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
+          return answer(to)
+        }
+        const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
+        // Rate limits first: a refused request runs nothing of the app.
+        const limits =
+          app.options?.rateLimit || leaf?.rateLimit
+            ? matchingRules(app.options?.rateLimit, url.pathname)
+            : undefined
+        if (limits && leaf?.rateLimit) limits.push([route.id, leaf.rateLimit])
+        if (limits && limits.length > 0) {
+          const limited = await checkRateLimits(
+            limits,
+            ctx.kv,
+            (key) =>
+              (key === 'session' ? sessionId(ctx) : undefined) ??
+              clientAddress(request, ctx.platform),
+            Date.now(),
+          )
+          if (limited.retryAfter !== undefined) {
+            ctx.audit('rate.limited', { route: route.id })
+            return answer(tooManyRequests(limited))
+          }
+          for (const [k, v] of limited.headers) headers.append(k, v)
+        }
+        const guarding = guard(route, ctx, leaf)
+        const guarded = guarding && (await guarding)
+        if (guarded) return answer(withHeaders(guarded, headers))
+        leafAfter = leaf?.after
+        const before = hooksOf(app.hooks?.before, route.layouts, layoutBefore, leaf?.before)
+        const early = before.length > 0 ? await runBefore(before, ctx) : undefined
+        if (early) return answer(withHeaders(early, headers))
+        /** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer. */
+        const once = (run: () => Promise<Response>): Promise<Response> =>
+          leaf?.idempotent
+            ? idempotently(
+                request,
+                ctx.kv,
+                `${route.id}:${sessionId(ctx) ?? clientAddress(request, ctx.platform) ?? ''}`,
+                leaf.idempotent,
+                run,
+              )
+            : run()
+        if (route.endpoint && !wantsPage) {
+          // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
+          // without CORS. Refuse cross-site form submissions to endpoints too.
+          if (isForm(request) && crossSite(ctx, trusted)) {
+            ctx.audit('csrf.refused', { path: ctx.url.pathname })
+            return new Response('Cross-site form submission', { status: 403 })
+          }
+          // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
+          const endpoint = route.endpoint
+          return answer(withHeaders(await once(() => callEndpoint(endpoint, ctx)), headers))
+        }
+        const revalidate = route.page?.revalidate
+        if (
+          route.page &&
+          revalidate !== undefined &&
+          !dev &&
+          (request.method === 'GET' || request.method === 'HEAD') &&
+          request.headers.get(PRERENDER_HEADER) !== '1' &&
+          !notShared(route.page.cache) &&
+          // Decided before the lookup: hooks that marked this request's answer personal (a cookie, `private`,
+          // `no-store`) get a render of its own, whatever copy the cache holds.
+          !headers.has('set-cookie') &&
+          !notShared(headers.get('cache-control'))
+        )
+          return answer(await fromCache(route, ctx, revalidate, headers))
+        const page = route.page
+        if (page)
+          return answer(
+            await once(() => renderPage(page, route.layouts, ctx, headers, route.loading)),
+          )
+        return new Response('Method Not Allowed', { status: 405 })
+      } catch (e) {
+        return fromThrown(e, ctx, headers, route)
+      }
+    }
+    const response = await routed()
+    const after = hooksOf(app.hooks?.after, route.layouts, layoutAfter, leafAfter)
+    if (after.length === 0) return response
     try {
-      // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
-      const schema = route.page?.search ?? route.endpoint?.search
-      if (schema !== undefined) {
-        if (!app.parseSearch)
-          throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
-        const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
-        const parsed = await app.parseSearch(schema, url.searchParams, strict)
-        if ('response' in parsed) return withHeaders(parsed.response, headers)
-        ctx.search = parsed.value
-      }
-      const read = request.method === 'GET' || request.method === 'HEAD'
-      const wantsPage = !api && route.page && read && wantsHtml(request)
-      // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
-      const negotiated = !api && read && route.page !== undefined && route.endpoint !== undefined
-      const answer = (response: Response): Response =>
-        negotiated ? varyOn(response, 'Accept') : response
-      // A page at a URL without its locale: to the reader's locale's URL.
-      if (wantsPage && loc?.redirect) {
-        const to = new Response(null, {
-          status: loc.status ?? 302,
-          headers: { location: loc.redirect, 'cache-control': 'no-store' },
-        })
-        if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
-        return answer(to)
-      }
-      const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
-      // Rate limits first: a refused request runs nothing of the app.
-      const limits =
-        app.options?.rateLimit || leaf?.rateLimit
-          ? matchingRules(app.options?.rateLimit, url.pathname)
-          : undefined
-      if (limits && leaf?.rateLimit) limits.push([route.id, leaf.rateLimit])
-      if (limits && limits.length > 0) {
-        const limited = await checkRateLimits(
-          limits,
-          ctx.kv,
-          (key) =>
-            (key === 'session' ? sessionId(ctx) : undefined) ??
-            clientAddress(request, ctx.platform),
-          Date.now(),
-        )
-        if (limited.retryAfter !== undefined) {
-          ctx.audit('rate.limited', { route: route.id })
-          return answer(tooManyRequests(limited))
-        }
-        for (const [k, v] of limited.headers) headers.append(k, v)
-      }
-      const guarding = guard(route, ctx, leaf)
-      const guarded = guarding && (await guarding)
-      if (guarded) return answer(withHeaders(guarded, headers))
-      /** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer. */
-      const once = (run: () => Promise<Response>): Promise<Response> =>
-        leaf?.idempotent
-          ? idempotently(
-              request,
-              ctx.kv,
-              `${route.id}:${sessionId(ctx) ?? clientAddress(request, ctx.platform) ?? ''}`,
-              leaf.idempotent,
-              run,
-            )
-          : run()
-      if (route.endpoint && !wantsPage) {
-        // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
-        // without CORS. Refuse cross-site form submissions to endpoints too.
-        if (isForm(request) && crossSite(ctx, trusted)) {
-          ctx.audit('csrf.refused', { path: ctx.url.pathname })
-          return new Response('Cross-site form submission', { status: 403 })
-        }
-        // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-        const endpoint = route.endpoint
-        return answer(withHeaders(await once(() => callEndpoint(endpoint, ctx)), headers))
-      }
-      const revalidate = route.page?.revalidate
-      if (
-        route.page &&
-        revalidate !== undefined &&
-        !dev &&
-        (request.method === 'GET' || request.method === 'HEAD') &&
-        request.headers.get(PRERENDER_HEADER) !== '1' &&
-        !notShared(route.page.cache) &&
-        // Decided before the lookup: hooks that marked this request's answer personal (a cookie, `private`,
-        // `no-store`) get a render of its own, whatever copy the cache holds.
-        !headers.has('set-cookie') &&
-        !notShared(headers.get('cache-control'))
-      )
-        return answer(await fromCache(route, ctx, revalidate, headers))
-      const page = route.page
-      if (page)
-        return answer(
-          await once(() => renderPage(page, route.layouts, ctx, headers, route.loading)),
-        )
-      return new Response('Method Not Allowed', { status: 405 })
+      return await runAfter(after, ctx, response)
     } catch (e) {
       return fromThrown(e, ctx, headers, route)
     }
@@ -1610,6 +1647,29 @@ function decodedOr(s: string): string {
  * The route's guards, outermost layout first, then the page's or endpoint's own: the first that refuses answers.
  * A returned `Response` is the answer; `false` is a 403 (thrown, so the error page renders).
  */
+const NO_HOOKS: readonly never[] = []
+const layoutBefore = (l: LayoutModule): readonly Before[] | undefined => l.before
+const layoutAfter = (l: LayoutModule): readonly After[] | undefined => l.after
+
+/** The app's hooks, its layouts' (outermost first), then the route's; nothing made per request when there are none. */
+function hooksOf<T>(
+  app: readonly T[] | undefined,
+  layouts: readonly LayoutModule[],
+  of: (l: LayoutModule) => readonly T[] | undefined,
+  own: readonly T[] | undefined,
+): readonly T[] {
+  let out: T[] | undefined
+  const add = (list: readonly T[] | undefined): void => {
+    if (!list?.length) return
+    if (out) out.push(...list)
+    else out = [...list]
+  }
+  add(app)
+  for (const l of layouts) add(of(l))
+  add(own)
+  return out ?? NO_HOOKS
+}
+
 /** Runs the route's guards, layouts' first; `undefined` (not a promise) when it has none, the common case. */
 function guard(
   route: RouteDef,

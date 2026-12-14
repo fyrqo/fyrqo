@@ -140,6 +140,11 @@ const basicCases: Case[] = [
   // rust: imports: the addon on the TS runtime, the linked crate in the Rust build.
   { path: '/api/slug?title=Hello%2C%20Big%20World!' },
   // Language semantics of compiled code: control flow and the arguments of built-ins.
+  { path: '/api/hooks' },
+  { path: '/api/hooks?name=Ada' },
+  { path: '/api/hooks?name=nobody' },
+  { path: '/api/hooks', method: 'POST', headers: json, body: '{"note":"hi"}' },
+  { path: '/api/hooks', method: 'POST', headers: json, body: '{"note":1}' },
   { path: '/api/semantics' },
   // Optional chains over a query parameter: missing (above), empty, padded with two parts, an emoji.
   { path: '/api/semantics?city=' },
@@ -295,6 +300,9 @@ for (const c of cases) {
     'cache-control',
     'etag',
     'allow',
+    // Set by the `after` hooks of examples/basic (RFC 0019 §6).
+    'x-hooks',
+    'x-hooks-route',
     ...(translated ? ['vary'] : []),
   ]) {
     // The Rust server compresses: its own `Vary: accept-encoding` is not the app's.

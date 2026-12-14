@@ -1,3 +1,4 @@
+export { background, runAfter, runBefore, sequence } from './hooks.ts'
 export type { HrefArgs, HrefOptions } from './href.ts'
 export { href, searchString } from './href.ts'
 export type { Match } from './match.ts'
@@ -10,7 +11,10 @@ export {
 } from './match.ts'
 export type {
   ActionData,
+  After,
   AuditEvent,
+  Before,
+  BeforeResult,
   Boundary,
   CookieOptions,
   Cookies,

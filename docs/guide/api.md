@@ -2028,7 +2028,7 @@ type HandleError = (input: {
     /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
     status: number;
     /** Where it happened. */
-    where: 'request' | 'stream' | 'regenerate' | 'error-page';
+    where: 'request' | 'stream' | 'regenerate' | 'error-page' | 'background';
 }) => unknown
 ```
 
@@ -2814,7 +2814,7 @@ function buildUrl(base: string, path: string, params?: Record<string, unknown>, 
 Declares an endpoint's contract. It holds only schemas, so it is safe to import anywhere.
 
 ```ts
-function contract<const M extends HttpMethod, const Path extends string, P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>>(spec: RouteSpec<P, Q, B, Rs> & {
+function contract<const M extends HttpMethod, const Path extends string, P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>>(spec: Omit<RouteSpec<P, Q, B, Rs>, 'before' | 'after'> & {
     method: M;
     path: Path;
 }): Contract<M, Path, P, Q, B, Rs>
@@ -3397,6 +3397,8 @@ type RoutePaths = {
 | `query?` | `Q` |  |
 | `body?` | `B` |  |
 | `responses?` | `Rs` | Response schemas by status code (or `default`). |
+| `before?` | `readonly ((ctx: RequestContext, input: RouteInput<P, Q, B>) => BeforeResult \| void \| Promise<BeforeResult \| void>)[]` | Run after validation, before the handler, with the typed input (RFC 0019 §6). |
+| `after?` | `readonly After[]` | Run on the handler's response, last first. |
 
 #### `RouteTypes`
 
@@ -4142,6 +4144,8 @@ type TestContext<P extends Params = Params> = RequestContext<P> & {
         event: string;
         details: Record<string, unknown>;
     }[];
+    /** What the code under test handed to `ctx.defer`: `await Promise.all(ctx.deferred)` to let it finish. */
+    deferred: Promise<unknown>[];
 }
 ```
 
@@ -4440,13 +4444,26 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 
 | Export | What it does |
 | --- | --- |
+| `background` | Runs a hook after the response has been sent, never delaying it. |
 | `buildPath` | Fills a pattern with params. |
 | `compilePattern` | Converts a route pattern into a regex. |
 | `createMatcher` | Builds a matcher that prefers static segments over params over rest params. |
 | `createPrefixMatcher` | Builds a test for "this pathname is inside the folder with this pattern". |
 | `fileFor` | The file a prerendered URL is written to. |
 | `href` | A link to a route, checked by the compiler. |
+| `runAfter` | Runs `after` hooks, last first. |
+| `runBefore` | Runs `before` hooks in order. |
 | `searchString` | `?a=1&b=2` (`URLSearchParams` encoding), or `''` when nothing is set. |
+| `sequence` | Combines `before` hooks into one, run in order; the first that answers ends it. |
+
+#### `background`
+
+Runs a hook after the response has been sent, never delaying it: `after = [background(audit)]`. Its failures go
+to `handleError`. An `after` hook run this way sees the response's status and headers, not its body.
+
+```ts
+function background<A extends unknown[]>(hook: (...args: A) => unknown): (...args: A) => undefined
+```
 
 #### `buildPath`
 
@@ -4504,6 +4521,22 @@ A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
 ```
 
+#### `runAfter`
+
+Runs `after` hooks, last first: each may return a replacement for the response.
+
+```ts
+function runAfter(hooks: readonly After[], ctx: RequestContext, response: Response): Promise<Response>
+```
+
+#### `runBefore`
+
+Runs `before` hooks in order: the first `Response` is the answer; `{ locals }` is added to `ctx.locals`.
+
+```ts
+function runBefore(hooks: readonly Before[], ctx: RequestContext): Promise<Response | undefined>
+```
+
 #### `searchString`
 
 `?a=1&b=2` (`URLSearchParams` encoding), or `''` when nothing is set.
@@ -4512,12 +4545,23 @@ function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): st
 function searchString(search?: Record<string, unknown>): string
 ```
 
+#### `sequence`
+
+Combines `before` hooks into one, run in order; the first that answers ends it.
+
+```ts
+function sequence(...hooks: Before[]): Before
+```
+
 ### Types of `fyrqo/router`
 
 | Type | What it is |
 | --- | --- |
 | `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
+| `After` | An `after` hook. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
+| `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page or an endpoint). |
+| `BeforeResult` | What a `before` hook returns. |
 | `Boundary` | An error page plus the layouts that wrap it. |
 | `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
 | `Cookies` | `ctx.cookies`. |
@@ -4571,6 +4615,18 @@ The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minu
 type ActionData<Mod> = Mod extends `/${string}` ? ModuleActionData<PageOf<Mod>> : ModuleActionData<Mod>
 ```
 
+#### `After`
+
+An `after` hook: gets the response (the handler's, a `before`'s or an error page) and may return another.
+They run in the opposite order to the `before` hooks: the route's first, `src/hooks.ts`'s last.
+
+```ts
+type After = (input: {
+    ctx: RequestContext;
+    response: Response;
+}) => Response | undefined | void | Promise<Response | undefined | void>
+```
+
 #### `AuditEvent`
 
 What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
@@ -4584,6 +4640,26 @@ What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
 | `user` | `string \| number \| null` | Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. |
 | `details` | `Record<string, unknown>` |  |
 | `traceId?` | `string` | With `server.telemetry` on: the request's trace, to find the event from a trace and back. |
+
+#### `Before`
+
+A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page or an endpoint): runs after
+routing and the guards, before the handler. It goes on (returns nothing), answers (returns a `Response`), stops
+(`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+
+```ts
+type Before = (ctx: RequestContext) => BeforeResult | void | Promise<BeforeResult | void>
+```
+
+#### `BeforeResult`
+
+What a `before` hook returns: nothing to go on, a `Response` to answer with, or `{ locals }` to add.
+
+```ts
+type BeforeResult = undefined | Response | {
+    locals: Partial<Locals>;
+}
+```
 
 #### `Boundary`
 
@@ -4672,6 +4748,8 @@ type EndpointId = {
 | `DELETE?` | `EndpointHandler` |  |
 | `OPTIONS?` | `EndpointHandler` |  |
 | `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
+| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `after?` | `readonly After[]` | Run on the response, last first. |
 | `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. |
 | `idempotent?` | `Idempotent` | Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. |
 | `search?` | `unknown` | The query string's schema, parsed into `ctx.search`. |
@@ -4758,6 +4836,8 @@ type LayoutId = keyof Layouts & string
 | `guard?` | `Guard` | Covers every page and endpoint below this layout, before their own guards. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `PageModule['head']` |  |
+| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `after?` | `readonly After[]` | Run on the response, last first. |
 
 #### `LayoutProps`
 
@@ -4852,6 +4932,8 @@ type PageId = {
 | `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `action?` | `(ctx: RequestContext) => unknown` |  |
+| `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
+| `after?` | `readonly After[]` | Run on the response, last first. |
 | `head?` | `HeadData \| ((ctx: RequestContext & { data: unknown; }) => HeadData)` |  |
 | `prerender?` | `boolean` | Render this page once, at build time, and serve the file (adapter-static prerenders every page). Use for pages that are the same for everyone until the next deploy. |
 | `entries?` | `() => Params[] \| Promise<Params[]>` | Params to prerender for a dynamic route. |

@@ -150,6 +150,29 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       ? `Some(fyrqo::app::head_fn(${f}))`
       : `Some(fyrqo::app::head_fn(|_v| ${f}()))`
   }
+  /** A module's `before` or `after` hooks, as the runtime takes them. */
+  const hooksOf = (m: ModuleScan, which: 'before' | 'after'): string[] =>
+    (m.options[which] ?? []).map((h) => {
+      const d = m.locals.get(h.name)
+      const f = `${m.rust}::${d ? declRust(d) : h.name}`
+      const made = which === 'before' ? `fyrqo::app::before_fn(${f})` : `fyrqo::app::after_fn(${f})`
+      return h.background ? `fyrqo::app::background_${which}(${made})` : made
+    })
+  /** A method's handler, with its own `route({ before, after })` hooks around it. */
+  const methodHandler = (m: ModuleScan, method: string, f: string): string => {
+    const local = m.exports.get(method) ?? method
+    const hooks = m.options.methods?.[local]
+    const handler = `fyrqo::app::handler_fn(${f})`
+    if (!hooks) return handler
+    const list = (which: 'before' | 'after') =>
+      hooksOf({ ...m, options: { [which]: hooks[which] ?? [] } }, which).join(', ')
+    return `fyrqo::app::with_hooks(${handler}, vec![${list('before')}], vec![${list('after')}])`
+  }
+  /** `v.before = vec![…]; v.after = vec![…];` for a page or endpoint, or nothing. */
+  const hookLines = (m: ModuleScan, v: string): string[] =>
+    (['before', 'after'] as const)
+      .filter((w) => hooksOf(m, w).length > 0)
+      .map((w) => `${v}.${w} = vec![${hooksOf(m, w).join(', ')}];`)
   const loadOf = (m: ModuleScan, name: 'loader' | 'action' | 'guard'): string => {
     const f = exportFn(m, name)
     return f ? `Some(fyrqo::app::load_fn(${f}))` : 'None'
@@ -179,6 +202,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       `let mut p = fyrqo::PageModule::new(${renderOf(m)});`,
       `p.load = ${loadOf(m, 'loader')};`,
       `p.guard = ${loadOf(m, 'guard')};`,
+      ...hookLines(m, 'p'),
     ]
     lines.push(
       `p.action = ${loadOf(m, 'action')};`,
@@ -202,7 +226,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   }
   const layout = (file: string): string => {
     const m = mod(file)
-    return `std::sync::Arc::new(fyrqo::LayoutModule { render: ${renderOf(m)}, load: ${loadOf(m, 'loader')}, head: ${headOf(m)}, guard: ${loadOf(m, 'guard')} })`
+    return `std::sync::Arc::new(fyrqo::LayoutModule { render: ${renderOf(m)}, load: ${loadOf(m, 'loader')}, head: ${headOf(m)}, guard: ${loadOf(m, 'guard')}, before: vec![${hooksOf(m, 'before').join(', ')}], after: vec![${hooksOf(m, 'after').join(', ')}] })`
   }
   const boundary = (b: BoundaryFile): string =>
     `std::sync::Arc::new(fyrqo::Boundary { page: ${page(b.file)}, layouts: vec![${b.layouts.map(layout).join(', ')}] })`
@@ -211,13 +235,14 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     const lines = [
       'let mut e = fyrqo::EndpointModule::default();',
       `e.guard = ${loadOf(m, 'guard')};`,
+      ...hookLines(m, 'e'),
       ...rateLimitOf(m, 'e'),
     ]
     for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
       const f = exportFn(m, method)
       if (f)
         lines.push(
-          `e.handlers.insert(${rustStr(method)}.to_string(), fyrqo::app::handler_fn(${f}));`,
+          `e.handlers.insert(${rustStr(method)}.to_string(), ${methodHandler(m, method, f)});`,
         )
     }
     return `{ ${lines.join(' ')} e }`
@@ -255,6 +280,13 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   }
   const hooks = modules.get(hooksFile)
   const handle = hooks ? exportFn(hooks, 'handle') : undefined
+  // `before` and `after` in `src/hooks.ts`: around every route.
+  const globalHooks = hooks
+    ? [
+        ...hooksOf(hooks, 'before').map((h) => `  b = b.before(${h});\n`),
+        ...hooksOf(hooks, 'after').map((h) => `  b = b.after(${h});\n`),
+      ].join('')
+    : ''
   // `handleError`: async, or a plain function wrapped into one.
   const onError = hooks ? exportFn(hooks, 'handleError') : undefined
   const onErrorAsync = hooks
@@ -330,7 +362,7 @@ pub fn app() -> fyrqo::AppBuilder {
   for f in fallbacks() {
     b = b.fallback(f);
   }
-${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${errorHook}${auditHook}${initHook}${channels.join('')}  b
+${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${globalHooks}${errorHook}${auditHook}${initHook}${channels.join('')}  b
 }
 `)
   return {

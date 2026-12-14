@@ -435,6 +435,7 @@ These can't be changed, and this is why.
 | --- | --- | --- |
 | `OTLP_BATCH` | `512` | Half of what most collectors accept in one request by default; a smaller batch only adds requests. |
 | `OTLP_QUEUE` | `2048` | Bounds the memory spans can take while the collector is away (RFC 0017). |
+| `BACKGROUND_MAX_TASKS` | `1024` | Bounds the memory deferred work can take (RFC 0017); past it a response waits for its own deferred work, so nothing is dropped. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |

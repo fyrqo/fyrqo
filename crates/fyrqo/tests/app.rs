@@ -32,6 +32,8 @@ fn app(options: AppOptions) -> App {
         load: None,
         head: None,
         guard: None,
+        before: Vec::new(),
+        after: Vec::new(),
     })];
     let mut form = Route::new("/form");
     form.page = Some(page(|props| format!("form:{}", props.get("form").get("ok").to_js_string())));
@@ -1525,4 +1527,135 @@ fn a_kv_session_keeps_only_its_id_in_the_cookie_and_ends_when_its_key_is_gone() 
         keys.clone(),
     );
     assert!(matches!(block_on(KV.get(&fyrqo::session::store_key(&id))).unwrap(), Value::Null | Value::Undefined));
+}
+
+/// A platform that keeps the work handed to `wait_until`, for a test to run after the answer.
+#[derive(Default)]
+struct KeepsTasks {
+    tasks: std::sync::Mutex<Vec<fyrqo::BoxFuture<'static, ()>>>,
+}
+
+impl Platform for KeepsTasks {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: fyrqo::BoxFuture<'static, ()>) {
+        self.tasks.lock().unwrap().push(task);
+    }
+    fn now_ms(&self) -> f64 {
+        0.0
+    }
+    fn sleep(&self, _ms: u64) -> fyrqo::BoxFuture<'static, ()> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[test]
+fn before_and_after_hooks_run_around_a_route_and_deferred_work_after_the_answer() {
+    use fyrqo::app::{AfterFn, Before, BeforeFn, after_fn, background_after, before_fn, handler_fn};
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let before = |name: &'static str| -> BeforeFn {
+        let seen = seen.clone();
+        before_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            seen.lock().unwrap().push(format!("before {name}"));
+            // `?stop=<name>`: that hook answers itself.
+            let stop = ctx.query("stop") == Some(name.to_string());
+            async move {
+                if stop {
+                    return Ok(Before::Answer(Response::new(Body::from(format!("stopped by {name}")))));
+                }
+                Ok(Before::Next(Value::object([("locals", Value::object([(name, Value::Bool(true))]))])))
+            }
+        })
+    };
+    let after = |name: &'static str| -> AfterFn {
+        let seen = seen.clone();
+        after_fn(move |_ctx: Arc<fyrqo::Ctx>, mut r: Response| {
+            seen.lock().unwrap().push(format!("after {name}"));
+            r.headers_mut().append("x-after", name.parse().unwrap());
+            async move { Ok(r) }
+        })
+    };
+    let mut route = Route::new("/x");
+    let mut endpoint = fyrqo::EndpointModule::default();
+    let handler_seen = seen.clone();
+    endpoint.handlers.insert(
+        "GET".to_string(),
+        handler_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            handler_seen.lock().unwrap().push("handler".to_string());
+            let audit = handler_seen.clone();
+            async move {
+                ctx.defer(Box::pin(async move {
+                    audit.lock().unwrap().push("deferred".to_string());
+                    Ok(Value::Undefined)
+                }))
+                .await;
+                ctx.defer(Box::pin(async { Err(fyrqo::other("lost")) })).await;
+                let locals = ctx.locals.lock().unwrap().keys().cloned().collect::<Vec<_>>().join(",");
+                Ok(Response::new(Body::from(locals)))
+            }
+        }),
+    );
+    endpoint.before = vec![before("route")];
+    endpoint.after = vec![after("route")];
+    route.endpoint = Some(endpoint);
+    route.layouts = vec![Arc::new(LayoutModule {
+        render: render(|_| String::new()),
+        load: None,
+        head: None,
+        guard: None,
+        before: vec![before("layout")],
+        after: vec![after("layout"), background_after(after("background"))],
+    })];
+    let errors = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let reported = errors.clone();
+    let app = App::builder()
+        .route(route)
+        .before(before("global"))
+        .after(after("global"))
+        .on_error(Arc::new(move |v: Value| {
+            reported.lock().unwrap().push(format!(
+                "{} {}",
+                v.get("where").to_js_string(),
+                v.get("error").get("message").to_js_string()
+            ));
+            Box::pin(async { Ok(Value::Undefined) })
+        }))
+        .build()
+        .unwrap();
+    let keeps = Arc::new(KeepsTasks::default());
+    let res: Response = block_on(app.fetch(req("GET", "/x", &[], ""), keeps.clone()));
+    let x_after: Vec<_> = res.headers().get_all("x-after").iter().map(|v| v.to_str().unwrap().to_string()).collect();
+    assert_eq!(x_after, ["route", "layout", "global"]);
+    let body = block_on(async { String::from_utf8(res.into_body().bytes(None).await.unwrap().to_vec()).unwrap() });
+    assert_eq!(body, "global,layout,route");
+    // Nothing deferred has run before the answer; the background hook saw the response before `layout` and `global`.
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["before global", "before layout", "before route", "handler", "after route", "after layout", "after global"]
+    );
+    let tasks: Vec<_> = keeps.tasks.lock().unwrap().drain(..).collect();
+    for t in tasks {
+        block_on(t);
+    }
+    // The failed task's report is itself handed to the platform.
+    let reports: Vec<_> = keeps.tasks.lock().unwrap().drain(..).collect();
+    for t in reports {
+        block_on(t);
+    }
+    {
+        let seen = seen.lock().unwrap();
+        assert!(seen.contains(&"deferred".to_string()) && seen.contains(&"after background".to_string()));
+        assert_eq!(*errors.lock().unwrap(), ["background lost"]);
+    }
+    // A `before` that answers: the hooks after it and the handler don't run; every `after` still does.
+    seen.lock().unwrap().clear();
+    let res: Response = block_on(app.fetch(req("GET", "/x?stop=layout", &[], ""), keeps.clone()));
+    assert_eq!(res.headers().get_all("x-after").iter().count(), 3);
+    let body = block_on(async { String::from_utf8(res.into_body().bytes(None).await.unwrap().to_vec()).unwrap() });
+    assert_eq!(body, "stopped by layout");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["before global", "before layout", "after route", "after layout", "after global"]
+    );
 }
