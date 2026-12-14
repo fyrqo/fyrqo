@@ -684,7 +684,9 @@
       "rfc": "0024",
       "id": "job-helpers",
       "feature": "fyrqo/test job helpers (ctx.jobs.sent(), runJobs()), with RFC 0023 jobs",
-      "status": "todo"
+      "status": "done",
+      "commit": "b2a2d20",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0024",
