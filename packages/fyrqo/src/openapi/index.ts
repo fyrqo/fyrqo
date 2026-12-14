@@ -7,13 +7,30 @@ export {
   type RoutePaths,
 } from './client.ts'
 export {
+  type Contract,
+  contract,
+  implement,
+} from './contract.ts'
+export {
+  contractMismatches,
   OPENAPI_VERSION,
   type OpenApiOptions,
   openapiDocument,
   openapiPath,
   operationSchemas,
   type SecurityScheme,
+  schemaGaps,
 } from './document.ts'
+export type { FromSchema } from './from-schema.ts'
+export type {
+  Body,
+  ErrorOf,
+  HttpMethod,
+  Params,
+  Query,
+  RequestOf,
+  ResponseOf,
+} from './helpers.ts'
 export {
   invalid,
   Problem,
@@ -21,6 +38,7 @@ export {
   parseSearch,
   problem,
   type ResponseData,
+  type ResponseTypes,
   type RouteHandler,
   type RouteInput,
   type RouteSpec,
@@ -41,5 +59,15 @@ export {
   type StandardSchemaV1,
   s,
 } from './schema.ts'
+export {
+  type InferSource,
+  type JsonSchemaConverter,
+  type JsonSchemaSource,
+  resolveSchema,
+  type SchemaSource,
+  type TypeOnly,
+  type,
+  useJsonSchemaConverter,
+} from './source.ts'
 export { apiDts, schemaToTs } from './types.ts'
 export { type Issue, validate } from './validate.ts'

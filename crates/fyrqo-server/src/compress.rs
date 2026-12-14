@@ -116,9 +116,10 @@ impl Compressor {
                 Body::stream(stream_compress(s, enc, if enc == Encoding::Br { self.br.0 } else { self.gz.0 }));
             return encoded(r, enc);
         }
-        // Only a shareable copy of a file (the static server's: a GET, 200, with an ETag naming its
-        // bytes) is cached, and under that ETag: a hit can never stand in for another response.
-        let key = if path.starts_with(immutable_prefix) { cache_key(method, &r, enc, path) } else { None };
+        // A shareable copy of a file (the static server's: a GET, 200, with an ETag naming its bytes) is cached
+        // under that ETag; any other shareable answer under a digest of its bytes, below.
+        let file = path.starts_with(immutable_prefix);
+        let key = if file { cache_key(method, &r, enc, path) } else { None };
         if let Some(key) = &key
             && let Some(b) = self.cache.lock().ok().and_then(|c| c.1.get(key).cloned())
         {
@@ -137,6 +138,21 @@ impl Compressor {
             (Encoding::Gzip, true) => self.gz.1,
             (Encoding::Gzip, false) => self.gz.0,
         };
+        // A page many visitors get the same bytes of is compressed once, not on every request: each brotli run
+        // allocates about 1 MB of tables (measured with the `memory-profile` build, RFC 0017). The key is a
+        // SHA-256 of the bytes, so a hit can only stand for the very same body; private answers are never kept.
+        let key = match key {
+            Some(k) => Some(k),
+            None if !file && shareable(method, &r) => Some(content_key(enc, level, &raw)),
+            None => None,
+        };
+        if !file
+            && let Some(k) = &key
+            && let Some(b) = self.cache.lock().ok().and_then(|c| c.1.get(k).cloned())
+        {
+            *r.body_mut() = Body::Full(b);
+            return encoded(r, enc);
+        }
         let out = Bytes::from(compress_all(&raw, enc, level));
         if let Some(key) = key
             && let Ok(mut c) = self.cache.lock()
@@ -157,26 +173,34 @@ impl Compressor {
 /// The cache key of a response that may be shared, or `None`: a GET answered 200 with an ETag, and
 /// nothing private to one client (no `Set-Cookie`, no `no-store` or `private`).
 fn cache_key(method: &Method, r: &Response, enc: Encoding, path: &str) -> Option<String> {
+    let tag = r.headers().get(header::ETAG)?.to_str().ok()?;
+    shareable(method, r).then(|| format!("{}:{path}:{tag}", enc.name()))
+}
+
+/// A GET answered 200 with nothing private to one client: no `Set-Cookie`, no `no-store` or `private`.
+fn shareable(method: &Method, r: &Response) -> bool {
     let h = r.headers();
-    let tag = h.get(header::ETAG)?.to_str().ok()?;
     let private = h.get_all(header::CACHE_CONTROL).iter().filter_map(|v| v.to_str().ok()).any(|v| {
         v.split(',')
             .map(|d| d.trim().to_ascii_lowercase())
             .any(|d| d == "no-store" || d == "private" || d.starts_with("private="))
     });
-    if *method != Method::GET || r.status() != http::StatusCode::OK || h.contains_key(header::SET_COOKIE) || private {
-        return None;
-    }
-    Some(format!("{}:{path}:{tag}", enc.name()))
+    *method == Method::GET && r.status() == http::StatusCode::OK && !h.contains_key(header::SET_COOKIE) && !private
+}
+
+/// The cache key of a body's compressed form: its encoding, level and SHA-256.
+fn content_key(enc: Encoding, level: u32, raw: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(raw);
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}:{level}:sha256:{hex}", enc.name())
 }
 
 fn add_vary(h: &mut HeaderMap) {
-    let vary = h.get(header::VARY).and_then(|v| v.to_str().ok()).map(str::to_string);
-    if vary.as_deref().is_some_and(|v| v.to_ascii_lowercase().contains("accept-encoding")) {
-        return;
-    }
-    let v = vary.map_or_else(|| "accept-encoding".to_string(), |v| format!("{v}, accept-encoding"));
-    if let Ok(v) = HeaderValue::from_str(&v) {
+    let vary = h.get(header::VARY).and_then(|v| v.to_str().ok());
+    if let Some(v) = fyrqo::http_rules::vary_with(vary, "accept-encoding")
+        && let Ok(v) = HeaderValue::from_str(&v)
+    {
         h.insert(header::VARY, v);
     }
 }
@@ -221,7 +245,8 @@ pub fn compress_all(raw: &[u8], enc: Encoding, level: u32) -> Vec<u8> {
 
 enum Encoder {
     Br(Box<brotli::CompressorWriter<Vec<u8>>>),
-    Gz(flate2::write::GzEncoder<Vec<u8>>),
+    // Boxed like `Br`: zlib-rs keeps its state inline, which would make every `Encoder` that large.
+    Gz(Box<flate2::write::GzEncoder<Vec<u8>>>),
 }
 
 impl Encoder {
@@ -257,7 +282,9 @@ pub fn stream_compress(
 ) -> impl futures_util::Stream<Item = Result<Bytes, fyrqo::body::BoxError>> + Send {
     let encoder = match enc {
         Encoding::Br => Encoder::Br(Box::new(brotli::CompressorWriter::new(Vec::new(), 4096, level, 22))),
-        Encoding::Gzip => Encoder::Gz(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level))),
+        Encoding::Gzip => {
+            Encoder::Gz(Box::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(level))))
+        }
     };
     futures_util::stream::unfold((source, Some(encoder)), |(mut source, encoder)| async move {
         let mut encoder = encoder?;
@@ -290,6 +317,37 @@ mod tests {
         let mut s = String::new();
         std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&b[..]), &mut s).unwrap();
         s
+    }
+
+    #[tokio::test]
+    async fn a_page_is_compressed_once_per_body_and_a_private_one_never_kept() {
+        let c = Compressor::new(&CompressionOptions::default());
+        let mut req = HeaderMap::new();
+        req.insert(header::ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
+        let page = |body: &str, headers: &[(&str, &str)]| {
+            let mut r = fyrqo::text(body.to_string(), 200);
+            r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html"));
+            for (k, v) in headers {
+                r.headers_mut()
+                    .append(http::HeaderName::from_bytes(k.as_bytes()).unwrap(), HeaderValue::from_str(v).unwrap());
+            }
+            r
+        };
+        let size = |c: &Compressor| c.cache.lock().unwrap().1.len();
+        let a = format!("<p>a</p>{}", "x".repeat(2000));
+        let b = format!("<p>b</p>{}", "x".repeat(2000));
+        for _ in 0..3 {
+            assert_eq!(gunzip(c.compress(&Method::GET, "/", &req, page(&a, &[]), "/_fyrqo/").await), a);
+        }
+        assert_eq!(size(&c), 1);
+        // Other bytes on the same path are their own entry, never the first page's.
+        assert_eq!(gunzip(c.compress(&Method::GET, "/", &req, page(&b, &[]), "/_fyrqo/").await), b);
+        assert_eq!(size(&c), 2);
+        for private in [&[("set-cookie", "s=1")][..], &[("cache-control", "private")]] {
+            let secret = format!("<p>alice</p>{}", "x".repeat(2000));
+            assert_eq!(gunzip(c.compress(&Method::GET, "/me", &req, page(&secret, private), "/_fyrqo/").await), secret);
+        }
+        assert_eq!(size(&c), 2);
     }
 
     #[tokio::test]

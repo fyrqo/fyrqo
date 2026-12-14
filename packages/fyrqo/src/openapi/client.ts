@@ -44,12 +44,20 @@ type HandlerOp<R extends string, Fn> = Fn extends {
 }
   ? [NonNullable<T>] extends [never]
     ? PlainOp<R, Fn>
-    : NonNullable<T> extends { params: infer P; query: infer Q; body: infer B; response: infer Res }
-      ? (HasKeys<P> extends true ? { params: P } : unknown) &
-          (HasKeys<Q> extends true ? { query: Q } : unknown) &
-          ([B] extends [undefined] ? unknown : { body: B }) & { response: Res }
+    : NonNullable<T> extends { params: unknown; query: unknown; body: unknown; response: unknown }
+      ? CallArgs<NonNullable<T>>
       : PlainOp<R, Fn>
   : PlainOp<R, Fn>
+/** A `route()`'s or contract's types as the client takes them: only the parts it has. */
+type CallArgs<T> = T extends { params: infer P; query: infer Q; body: infer B; response: infer Res }
+  ? (HasKeys<P> extends true ? { params: P } : unknown) &
+      (HasKeys<Q> extends true ? { query: Q } : unknown) &
+      ([B] extends [undefined] ? unknown : { body: B }) & { response: Res } & (T extends {
+        responses: infer Rs
+      }
+        ? { responses: Rs }
+        : unknown)
+  : never
 type PlainOp<R extends string, Fn> = (HasKeys<RouteParams<R>> extends true
   ? { params: RouteParams<R> }
   : unknown) & {
@@ -122,9 +130,25 @@ type Loose = {
   signal?: AbortSignal
 }
 
+/** A contract as `call` reads it: its method and path, and its types. */
+interface Callable {
+  readonly method: string
+  readonly path: string
+  readonly '~types'?: unknown
+}
+type CallOp<C> = C extends { readonly '~types'?: infer T } ? CallArgs<NonNullable<T>> : never
+
+/** `call(contract, args)`: the contract's method and path, typed by its schemas. */
+type Call = <C extends Callable>(
+  contract: C,
+  ...args: CallOp<C> extends { params: unknown } | { body: unknown }
+    ? [args: Args<CallOp<C>>]
+    : [args?: Args<CallOp<C>>]
+) => Promise<Res<CallOp<C>>>
+
 export type Client<P> = 0 extends 1 & P
   ? // biome-ignore lint/suspicious/noExplicitAny: untyped calls return what the server sent.
-    { [M in Method]: (path: string, args?: Loose) => Promise<any> }
+    { [M in Method]: (path: string, args?: Loose) => Promise<any> } & { call: Call }
   : {
       [M in Method]: <K extends PathsWith<P, M>>(
         path: K,
@@ -132,7 +156,7 @@ export type Client<P> = 0 extends 1 & P
           ? [args: Args<OpOf<P, K, M>>]
           : [args?: Args<OpOf<P, K, M>>]
       ) => Promise<Res<OpOf<P, K, M>>>
-    }
+    } & { call: Call }
 
 /**
  * Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the
@@ -163,7 +187,7 @@ export function createClient<P = ApiPaths & RoutePaths>(options: ClientOptions =
   const f = options.fetch ?? globalThis.fetch.bind(globalThis)
   const base = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
   const call =
-    (method: Method) =>
+    (method: string) =>
     async (
       path: string,
       args: {
@@ -195,5 +219,8 @@ export function createClient<P = ApiPaths & RoutePaths>(options: ClientOptions =
     put: call('put'),
     patch: call('patch'),
     delete: call('delete'),
+    call: (c: Callable, args?: Loose) => call(c.method)(c.path, args),
   } as unknown as Client<P>
 }
+
+export type * from './helpers.ts'

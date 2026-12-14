@@ -8,6 +8,7 @@ import {
   writeHeaders,
 } from '#adapters/utils'
 import { outputFolder } from '#adapters/utils/paths'
+import { PRERENDER_HEADER } from '#config/defaults'
 import { prefixRoot, sitemap, staticPages } from '#i18n/static'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor } from '#router'
@@ -122,7 +123,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
               // Files must be complete: wait for streamed (Suspense) content too.
               headers: {
                 accept: job.page ? 'text/html' : '*/*',
-                'x-fyrqo-prerender': '1',
+                [PRERENDER_HEADER]: '1',
                 ...job.headers,
               },
             }),

@@ -5,6 +5,7 @@
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isRecord } from '#config/guards'
 
 /** Where each old public entry point went, among fyrqo's import paths. Missing: internal to fyrqo now. */
 export const MOVED_IMPORTS: Readonly<Record<string, string>> = {
@@ -65,10 +66,6 @@ export function migrateImports(source: string): { text: string | undefined; inte
 }
 
 type Deps = Record<string, string>
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 /** A dependency field as name → spec (non-string entries are dropped: package managers reject them anyway). */
 function depsIn(pkg: Record<string, unknown>, field: string): Deps | undefined {

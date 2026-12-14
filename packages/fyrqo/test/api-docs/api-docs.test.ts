@@ -59,9 +59,10 @@ test('renders operations, schemas, samples and the try-it panel', () => {
     '<code class="fq-name">email</code> <span class="fq-type">string (email)</span> <span class="fq-req">required</span>',
   )
   expect(html).toContain('≥ 0')
-  expect(html).toContain("curl -X POST 'https://api.example.com/api/users'")
+  // Samples are escaped as all page text is (`'` too), and read the same.
+  expect(html).toContain('curl -X POST &#39;https://api.example.com/api/users&#39;')
   expect(html).toContain('&quot;email&quot;: &quot;user@example.com&quot;')
-  expect(html).toContain("api.get('/api/users/{id}', { params: { id: '…' } })")
+  expect(html).toContain('api.get(&#39;/api/users/{id}&#39;, { params: { id: &#39;…&#39; } })')
   expect(html).not.toContain('>fetch<')
   expect(html).toContain('data-method="POST" data-path="/api/users"')
   expect(renderApiDocs(doc, { tryIt: false })).not.toContain('fq-try">')

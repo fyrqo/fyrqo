@@ -14,11 +14,19 @@ export interface LinkOptions {
   routing: I18nRouting
   domains: Record<string, string>
   queryParam: string
+  /** Path prefixes never localized besides Fyrqo's own: the app's API folders. */
+  unlocalized?: readonly string[] | undefined
 }
 
-/** Whether a path keeps its URL in every locale: API routes, build files and files (a last segment with an extension). */
-export function unlocalized(path: string): boolean {
-  for (const p of I18N_UNLOCALIZED) if (path === p || path.startsWith(`${p}/`)) return true
+const under = (path: string, p: string): boolean => path === p || path.startsWith(`${p}/`)
+
+/**
+ * Whether a path keeps its URL in every locale: Fyrqo's own, the app's API folders (`prefixes`), and files (a last
+ * segment with an extension).
+ */
+export function unlocalized(path: string, prefixes: readonly string[] = []): boolean {
+  for (const p of I18N_UNLOCALIZED) if (under(path, p)) return true
+  for (const p of prefixes) if (under(path, p)) return true
   return path.slice(path.lastIndexOf('/')).includes('.')
 }
 
@@ -44,7 +52,7 @@ export function localizeHref(
   const cut = href.search(/[?#]/)
   const path = cut < 0 ? href : href.slice(0, cut)
   const rest = cut < 0 ? '' : href.slice(cut)
-  if (unlocalized(path)) return href
+  if (unlocalized(path, o.unlocalized)) return href
   switch (o.routing) {
     case 'prefix':
     case 'prefix-except-source':

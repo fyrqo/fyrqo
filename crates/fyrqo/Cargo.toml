@@ -23,6 +23,9 @@ indexmap.workspace = true
 regex-lite.workspace = true
 ryu-js.workspace = true
 fyrqo-macros.workspace = true
+aes-gcm.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
 
 # Session ids and tokens from the OS's CSPRNG (Wasm hosts register theirs: `random::set_source`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -5,7 +5,7 @@
  */
 import { dirname, relative } from 'node:path'
 import { compilePattern } from './match.ts'
-import { importPath, type ScanResult } from './scan.ts'
+import { importPath, type ScanResult, urlPattern } from './scan.ts'
 
 /** A param of a pattern, as the matcher fills it in. */
 export interface PatternParam {
@@ -26,9 +26,6 @@ export function patternParams(pattern: string): PatternParam[] {
   }
   return out
 }
-
-const urlPattern = (dir: string): string =>
-  `/${(dir ? dir.split('/') : []).filter((p) => !/^\(.*\)$/.test(p)).join('/')}`
 
 /** The folder of a route file under `routesDir`, `''` for the root. */
 const folderOf = (routesDir: string, file: string): string => {

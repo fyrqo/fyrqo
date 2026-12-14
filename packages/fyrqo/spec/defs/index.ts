@@ -95,6 +95,53 @@ const RealtimeOptions = s
   .named('RealtimeOptions')
   .describe('Realtime channels: heartbeat, message size limit, transports.')
 
+const RateLimitKey = s.enum(['ip', 'session', 'global']).named('RateLimitKey')
+
+const RateLimitRule = s
+  .object({
+    limit: u64().describe('Requests allowed per window.'),
+    window: u64().describe('The window, in seconds.'),
+    key: RateLimitKey.optional().describe(
+      "Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together).",
+    ),
+  })
+  .named('RateLimitRule')
+  .describe(
+    'A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`.',
+  )
+
+const SessionOptions = s
+  .object({
+    cookie: s
+      .string()
+      .optional()
+      .describe(
+        "The session cookie's name. Default `__Host-fyrqo-session` (without `__Host-` in `fyrqo dev`).",
+      ),
+    maxAge: u64()
+      .optional()
+      .describe('Seconds a session lasts from when it starts (absolute timeout). Default 86 400.'),
+    idle: u64()
+      .optional()
+      .describe(
+        'Seconds without a request after which a session ends (idle timeout). Default 1 800.',
+      ),
+    secretEnv: s
+      .string()
+      .optional()
+      .describe(
+        'The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate. 32+ characters each. Default `SESSION_SECRET`.',
+      ),
+    store: s
+      .enum(['cookie', 'kv'])
+      .optional()
+      .describe(
+        "Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can.",
+      ),
+  })
+  .named('SessionOptions')
+  .describe('`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).')
+
 const IslandOptions = s
   .object({
     propsWarn: u64()
@@ -328,6 +375,12 @@ const I18nOptions = s
     routing: I18nRouting,
     domains: s.record(s.string()).default({}).describe('`domain` routing: host → locale.'),
     queryParam: s.string().describe('`query` routing: the parameter naming the locale.'),
+    unlocalized: s
+      .array(s.string())
+      .default([])
+      .describe(
+        'Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`.',
+      ),
     detect: s
       .array(s.enum(['url', 'cookie', 'header']))
       .describe('How a request whose URL names no locale is matched, in order.'),
@@ -471,6 +524,13 @@ const AppOptions = s
     images: ImageOptions.optional(),
     i18n: I18nOptions.optional(),
     preferences: PreferencesOptions.optional(),
+    session: SessionOptions.optional(),
+    rateLimit: s
+      .record(RateLimitRule)
+      .optional()
+      .describe(
+        "Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own.",
+      ),
     dev: s.boolean().default(false).describe('Set by `fyrqo dev`.'),
   })
   .named('AppOptions')
@@ -512,6 +572,24 @@ const ClientManifest = s
       .default({})
       .describe(
         "Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it).",
+      ),
+    integrity: s
+      .record(s.string())
+      .default({})
+      .describe(
+        '`security.sri`: URL → `sha384-…` of every script and stylesheet the build wrote, for `integrity` attributes.',
+      ),
+    importMap: s
+      .string()
+      .optional()
+      .describe(
+        "`security.sri`: the import map with every script's integrity, so modules loaded by `import()` are checked too.",
+      ),
+    beforePaint: s
+      .array(s.string())
+      .default([])
+      .describe(
+        "`app.beforePaint`: each module's minified script, in order, written into every page's `<head>` after Fyrqo's own preference and locale scripts.",
       ),
   })
   .named('ClientManifest')
@@ -677,13 +755,55 @@ const ServeOptions = s
         'Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default.',
       ),
     health: s
-      .union([Env(s.boolean()), s.object({ path: s.string().optional() })])
+      .union([
+        Env(s.boolean()),
+        s.object({ path: s.string().optional(), readyPath: s.string().optional() }),
+      ])
       .optional()
       .describe(
-        'A health endpoint for load balancers: 200 while serving, 503 while draining. Off by default.',
+        'Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default.',
+      ),
+    metrics: s
+      .union([
+        Env(s.boolean()),
+        s.object({ path: s.string().optional(), buckets: s.array(s.number()).optional() }),
+      ])
+      .optional()
+      .describe(
+        'Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default.',
+      ),
+    profile: s
+      .union([
+        Env(s.boolean()),
+        s.object({ path: s.string().optional(), heap: s.boolean().optional() }),
+      ])
+      .optional()
+      .describe(
+        'Memory readings of the running server at an endpoint, and heap profiles on request (`?heap`). Off by default.',
+      ),
+    telemetry: s
+      .union([
+        Env(s.boolean()),
+        s.object({
+          endpoint: s.string().optional(),
+          serviceName: s.string().optional(),
+          headers: s.record(s.string()).optional(),
+          interval: nonNeg().optional(),
+          sample: s.number().min(0).max(1).optional(),
+        }),
+      ])
+      .optional()
+      .describe(
+        'OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default.',
       ),
     logs: s
-      .union([Env(s.boolean()), s.object({ format: s.enum(['json', 'text']).optional() })])
+      .union([
+        Env(s.boolean()),
+        s.object({
+          format: s.enum(['json', 'text']).optional(),
+          redact: s.array(s.string()).optional(),
+        }),
+      ])
       .optional()
       .describe('Access logs. Off by default.'),
     shutdown: ShutdownOptions.default({}),
@@ -821,6 +941,9 @@ export const NAMED = [
   ImageSource,
   Issue,
   IslandOptions,
+  SessionOptions,
+  RateLimitRule,
+  RateLimitKey,
   IsrOptions,
   IsrStore,
   JsonSchema,

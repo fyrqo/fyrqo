@@ -22,6 +22,7 @@ type Escape =
   | 'cast to a named type'
   | 'non-null assertion'
   | 'suppressed error'
+  | 'trusted'
 
 const KINDS: Escape[] = [
   'any',
@@ -31,6 +32,9 @@ const KINDS: Escape[] = [
   'cast to a named type',
   'non-null assertion',
   'suppressed error',
+  // A call of `trust` from `#config/guards`, or a type guard that answers `true` without looking: a cast by
+  // another name, counted as one.
+  'trusted',
 ]
 
 /** How many of each escape a source tree has today. Only ever lower these. */
@@ -40,11 +44,16 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
   'packages/fyrqo/src': {
     any: 4,
     'as unknown as': 35,
-    'as never': 14,
+    'as never': 13,
     'as any': 0,
-    'cast to a named type': 796,
+    'cast to a named type': 750,
     'non-null assertion': 0,
     'suppressed error': 0,
+    // Introduced 2026-12-14, replacing three always-true guards: reconcile's result, a shared resource entry,
+    // and a draft standing for its value (twice). Then `setIn` and `merge` (a value rebuilt along a typed path or
+    // from a partial), and `reactive` (a proxy and its object read as each other), +4. Then the store registries:
+    // one lookup for all three replaced four named casts, and a provided instance, +2.
+    trusted: 10,
   },
   'packages/create-fyrqo/src': {
     any: 0,
@@ -54,6 +63,7 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
     'cast to a named type': 0,
     'non-null assertion': 0,
     'suppressed error': 0,
+    trusted: 0,
   },
   scripts: {
     any: 0,
@@ -63,6 +73,7 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
     'cast to a named type': 28,
     'non-null assertion': 0,
     'suppressed error': 0,
+    trusted: 0,
   },
 }
 
@@ -95,6 +106,22 @@ function castTarget(annotation: unknown): 'unknown' | 'never' | 'any' | 'const' 
   return 'named'
 }
 
+/** A function typed as a type guard whose body is `true`, or only `return true`: it checks nothing. */
+function isAlwaysTrueGuard(value: SyntaxNode): boolean {
+  if (value.type !== 'ArrowFunctionExpression' && value.type !== 'FunctionDeclaration') return false
+  const returns = value.returnType
+  const predicate = isNode(returns) ? returns.typeAnnotation : undefined
+  if (!isNode(predicate) || predicate.type !== 'TSTypePredicate') return false
+  const isTrue = (v: unknown): boolean => isNode(v) && v.type === 'Literal' && v.value === true
+  const body = value.body
+  if (isTrue(body)) return true
+  if (!isNode(body) || body.type !== 'BlockStatement' || !Array.isArray(body.body)) return false
+  const [only, ...rest] = body.body
+  return (
+    rest.length === 0 && isNode(only) && only.type === 'ReturnStatement' && isTrue(only.argument)
+  )
+}
+
 /** Every escape in one file, as `[kind, offset]`. */
 function escapes(file: string, source: string): [Escape, number][] {
   const found: [Escape, number][] = []
@@ -109,6 +136,11 @@ function escapes(file: string, source: string): [Escape, number][] {
     }
     if (!isNode(value)) return
     if (value.type === 'TSNonNullExpression') found.push(['non-null assertion', value.start])
+    const callee = value.type === 'CallExpression' ? value.callee : undefined
+    if (isNode(callee) && callee.type === 'Identifier' && callee.name === 'trust')
+      found.push(['trusted', value.start])
+    if (isAlwaysTrueGuard(value) && !file.endsWith(join('config', 'guards.ts')))
+      found.push(['trusted', value.start])
     if (value.type === 'TSAsExpression' || value.type === 'TSTypeAssertion') {
       const target = castTarget(value.typeAnnotation)
       const inner = value.expression

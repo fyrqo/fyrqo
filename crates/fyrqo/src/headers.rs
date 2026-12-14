@@ -46,6 +46,25 @@ pub fn default_rules() -> Vec<HeaderRule> {
     vec![HeaderRule { path: "/*".into(), set, remove: Vec::new() }]
 }
 
+/// Whether the rules hold a policy with `security.cspNonce`'s source, to replace per request.
+pub fn wants_nonce(rules: &[HeaderRule]) -> bool {
+    rules.iter().any(|r| r.set.values().any(|v| v.contains(crate::defaults::CSP_NONCE_SOURCE)))
+}
+
+/// The policy headers with `nonce` in place of `security.cspNonce`'s source.
+pub fn apply_nonce(headers: &mut HeaderMap, nonce: &str) {
+    for name in ["content-security-policy", "content-security-policy-report-only"] {
+        let Some(v) = headers.get(name).and_then(|v| v.to_str().ok()) else { continue };
+        if !v.contains(crate::defaults::CSP_NONCE_SOURCE) {
+            continue;
+        }
+        let value = v.replace(crate::defaults::CSP_NONCE_SOURCE, &format!("'nonce-{nonce}'"));
+        if let Ok(v) = http::HeaderValue::from_str(&value) {
+            headers.insert(name, v);
+        }
+    }
+}
+
 /// Applies the rules that match `path`, in order; a later rule wins for a header. A header is set when the response
 /// lacks it or when it is one of the framework's `defaults`; headers the app set itself are kept. Removing always applies.
 pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRule], defaults: &[&str]) {

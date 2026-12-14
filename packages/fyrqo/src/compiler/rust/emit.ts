@@ -4,6 +4,9 @@
  * produces; loaders, actions, endpoints, hooks and helpers become async Rust functions.
  * Anything outside the portable subset is a `PortableError` with a code frame.
  */
+
+import { escapeHtml } from '#config/text'
+import { jsxAttrName, jsxName, unwrapTs } from '../ast.ts'
 import {
   cleanJsxText,
   decodeEntities,
@@ -14,6 +17,8 @@ import {
 } from '../html.ts'
 import { readIsoDate } from './date.ts'
 import { HINT, KIND_NAMES, notPortableBinding, PortableError } from './errors.ts'
+
+export { unwrapTs }
 
 /** An oxc AST node, walked dynamically: shapes are checked by `type` at each use. */
 // biome-ignore lint/suspicious/noExplicitAny: the translator reads many node shapes by `type`
@@ -122,38 +127,11 @@ function unwrapChain(node: Node): Node {
   return e
 }
 
-export function unwrapTs(node: Node): Node {
-  let e = node
-  while (
-    e.type === 'TSAsExpression' ||
-    e.type === 'TSSatisfiesExpression' ||
-    e.type === 'TSNonNullExpression' ||
-    e.type === 'ParenthesizedExpression' ||
-    e.type === 'TSTypeAssertion' ||
-    e.type === 'TSInstantiationExpression'
-  )
-    e = e.expression as Node
-  return e
-}
-
 const isFn = (n: Node): boolean =>
   n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression'
 
-function tagName(name: Node): string {
-  if (name.type === 'JSXIdentifier') return name.name
-  if (name.type === 'JSXNamespacedName') return `${name.namespace.name}:${name.name.name}`
-  if (name.type === 'JSXMemberExpression') return `${tagName(name.object)}.${name.property.name}`
-  return 'this'
-}
-
 const isComponentTag = (name: Node): boolean =>
   name.type === 'JSXMemberExpression' || (name.type === 'JSXIdentifier' && /^[A-Z]/.test(name.name))
-
-function attrName(attr: Node): string {
-  return attr.name.type === 'JSXNamespacedName'
-    ? `${attr.name.namespace.name}:${attr.name.name.name}`
-    : attr.name.name
-}
 
 interface Child {
   kind: 'text' | 'element' | 'expr' | 'component'
@@ -489,6 +467,41 @@ export class Emitter {
     }
   }
 
+  /**
+   * `ctx.cookies.get/set/delete(…)` and `ctx.session.get/has/set/delete/regenerate/destroy/authAge(…)`: the same
+   * cookies and session (format included) on the Rust runtime.
+   */
+  private cookieOrSessionCall(e: Node, callee: Node, scope: Scope): string | undefined {
+    const holder = unwrapTs(callee.object)
+    if (holder.type !== 'MemberExpression' || holder.computed) return undefined
+    const which = holder.property.name
+    if (which !== 'cookies' && which !== 'session') return undefined
+    const root = unwrapTs(holder.object)
+    const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
+    if (b?.kind !== 'ctx') return undefined
+    const c = b.rust
+    const m = String(callee.property.name)
+    const a = this.args(e, scope)
+    const u = 'fyrqo::Value::Undefined'
+    const key = `&${a[0] ?? u}.to_js_string()`
+    const calls: Record<string, string> = {
+      'cookies.get': `${c}.cookie(${key}).map_or(${u}, fyrqo::Value::from)`,
+      'cookies.set': `{ ${c}.set_cookie(${key}, &${a[1] ?? u}.to_js_string(), &${a[2] ?? u}); ${u} }`,
+      'cookies.delete': `{ ${c}.delete_cookie(${key}, &${a[1] ?? u}); ${u} }`,
+      'session.get': `${c}.session_get(${key})?`,
+      'session.has': `${c}.session_has(${key})?`,
+      'session.set': `${c}.session_set(${key}, &${a[1] ?? u})?`,
+      'session.delete': `${c}.session_delete(${key})?`,
+      'session.regenerate': `${c}.session_regenerate()?`,
+      'session.destroy': `${c}.session_destroy()?`,
+      'session.authAge': `${c}.session_auth_age()?`,
+    }
+    const call = calls[`${which}.${m}`]
+    if (!call)
+      this.fail(callee.property, `\`ctx.${which}.${m}()\` is not portable to the Rust runtime.`)
+    return call
+  }
+
   /** `ctx.…` chains in loaders, actions and endpoints. */
   private ctxMember(e: Node, scope: Scope): string | undefined {
     const path: string[] = []
@@ -517,6 +530,10 @@ export class Emitter {
       return `fyrqo::Value::from(${c}.param(${rustStr(field)}).map(str::to_string))`
     if (a === 'search' && field) return `${c}.search().get(${rustStr(field)})`
     if (a === 'locals' && field) return `${c}.local(${rustStr(field)})`
+    if (a === 'nonce' && path.length === 1) return `${c}.nonce()`
+    if (a === 'requestId' && path.length === 1) return `fyrqo::Value::str(${c}.request_id())`
+    if (a === 'session' && field === 'id') return `${c}.session_id()?`
+    if (a === 'session' && field === 'isNew') return `${c}.session_is_new()?`
     if (a === 'request' && field === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
     if (a === 'request' && field === 'url') return `fyrqo::Value::str(${c}.url.href())`
     if (path.length === 1 && a) return `${c}.to_value().get(${rustStr(a)})`
@@ -698,8 +715,17 @@ export class Emitter {
     if (callee.type === 'MemberExpression' && !callee.computed) {
       const connCall = this.connCall(e, callee, scope)
       if (connCall) return connCall
+      const stateCall = this.cookieOrSessionCall(e, callee, scope)
+      if (stateCall) return stateCall
       const method = callee.property.name as string
       const obj = unwrapTs(callee.object)
+      // `ctx.audit(event, details)`: a statement, `undefined` as a value.
+      const holder = obj.type === 'Identifier' ? scope.get(obj.name) : undefined
+      if (method === 'audit' && holder?.kind === 'ctx') {
+        const c = holder.rust
+        const [event, details] = this.args(e, scope)
+        return `{ ${c}.audit(&${event ?? 'fyrqo::Value::Undefined'}.to_js_string(), ${details ?? 'fyrqo::Value::Undefined'}); fyrqo::Value::Undefined }`
+      }
       if (obj.type === 'Identifier' && !scope.get(obj.name)) {
         const g = this.staticCall(obj.name, method, e, scope)
         if (g) return g
@@ -2033,7 +2059,7 @@ export class Emitter {
       ops.push(code)
     }
     const build = (el: Node): void => {
-      const tag = tagName(el.openingElement.name)
+      const tag = jsxName(el.openingElement.name)
       push(`<${tag}`)
       let raw: string | undefined
       for (const attr of el.openingElement.attributes as Node[]) {
@@ -2041,7 +2067,7 @@ export class Emitter {
           op(`__h.push_str(&fyrqo::html::spread(&${this.expr(attr.argument, scope)}));`)
           continue
         }
-        let name = attrName(attr)
+        let name = jsxAttrName(attr)
         if (name === 'ref' || name.startsWith('client:') || /^on[A-Z]/.test(name)) continue
         if (name === 'className') name = 'class'
         if (name === 'htmlFor') name = 'for'
@@ -2105,7 +2131,7 @@ export class Emitter {
         groups.push(this.expr(attr.argument, scope))
         continue
       }
-      const name = attrName(attr)
+      const name = jsxAttrName(attr)
       if (skip.has(name)) continue
       const v = attr.value as Node | null
       let value: string
@@ -2135,7 +2161,7 @@ export class Emitter {
 
   private attr(node: Node, name: string): Node | null | undefined {
     for (const a of node.openingElement.attributes as Node[])
-      if (a.type === 'JSXAttribute' && attrName(a) === name) {
+      if (a.type === 'JSXAttribute' && jsxAttrName(a) === name) {
         const v = a.value as Node | null
         if (v === null) return null
         return v.type === 'JSXExpressionContainer' ? v.expression : v
@@ -2177,7 +2203,7 @@ export class Emitter {
   }
 
   private component(node: Node, scope: Scope): string {
-    const name = tagName(node.openingElement.name)
+    const name = jsxName(node.openingElement.name)
     const b = scope.get(name)
     if (b?.kind === 'builtin' && BUILTIN_FLOW.has(b.name)) return this.flow(b.name, node, scope)
     // `<Image>` from fyrqo/image: the same markup rules in Rust (`fyrqo::image`).
@@ -2302,11 +2328,4 @@ export class Emitter {
     }
     return this.fail(node, `<${kind}> is not supported.`)
   }
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string,
-  )
 }

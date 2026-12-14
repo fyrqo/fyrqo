@@ -4,23 +4,33 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
-import type { BunPlugin } from 'bun'
+import type { BuildMetafile, BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
-import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults'
-import type { HeaderRule } from '#config/headers'
+import { ASSETS_PREFIX, I18N_CHUNK_PREFIX, SOURCEMAP_DIR } from '#config/defaults'
+import { isRecord } from '#config/guards'
+import { type HeaderRule, resolveSecurity } from '#config/headers'
+import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
-import { apiDts, openapiDocument, operationSchemas } from '#openapi'
+import {
+  apiDts,
+  contractMismatches,
+  openapiDocument,
+  operationSchemas,
+  schemaGaps,
+  useJsonSchemaConverter,
+} from '#openapi'
 import { patternsError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
-import { type BoundaryFile, importPath, scanRoutes } from '#router/scan'
+import { type BoundaryFile, endpointPrefixes, importPath, scanRoutes } from '#router/scan'
 import type { Builtin, ClientManifest } from '#server'
 import { writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches } from './boundary.ts'
@@ -47,6 +57,7 @@ import {
   serverEnvMessage,
   writeEnvTypes,
 } from './env.ts'
+import { beforePaintScripts, type ReflectedStore, reflectModule } from './head-scripts.ts'
 import { resolveHeaderRules } from './headers.ts'
 import {
   appI18nOptions,
@@ -165,6 +176,8 @@ export interface BuildResult {
   headers: Required<HeaderRule>[]
   /** The page `head`: the config's, plus the icon and PWA tags. */
   head: string
+  /** Every source file the bundler read (absolute paths): what `fyrqo dev` watches. */
+  inputs: string[]
 }
 
 const brotli = (data: Uint8Array | string): number => brotliCompressSync(data).byteLength
@@ -194,7 +207,7 @@ export function exportsSearch(file: string): boolean {
 async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise<string> {
   // Translated: locale resolution and links, which the handler is given (apps without `i18n` bundle none).
   const i18n = config.i18n ? "import * as i18n from '@fyrqo/i18n/resolve'" : ''
-  const scan = await scanRoutes(config.routesDir)
+  const scan = await scanRoutes(config.routesDir, { apiBase: config.api.base })
   const imports: string[] = []
   const names = new Map<string, string>()
   const name = (file: string): string => {
@@ -274,6 +287,14 @@ export function createApp(manifest, options) {
   return file
 }
 
+/** Whether any route file's text has `needle` (cheap: read, not imported; whatever the files are named). */
+function routesUse(dir: string, needle: string): boolean {
+  if (!existsSync(dir)) return false
+  for (const f of new Bun.Glob('**/*.{ts,tsx,js,jsx,mts}').scanSync({ cwd: dir }))
+    if (readFileSync(join(dir, f), 'utf8').includes(needle)) return true
+  return false
+}
+
 /**
  * From the built routes: the OpenAPI document and docs page (served as builtins by both
  * runtimes), `.fyrqo/types/api.d.ts` for the typed client, and `operations.json` (the JSON
@@ -288,12 +309,26 @@ async function apiArtifacts(
   const rust = config.backend.runtime === 'rust'
   // A portable app's schemas must validate the same on the Rust runtime (`pattern` syntax).
   const portable = rust || config.portable
-  if (!api.document && !portable) return { builtins: [] }
+  // `implement(contract, …)` in a route: its contract's method and path are checked against the route's.
+  const contracts = routesUse(config.routesDir, 'implement(')
+  if (!api.document && !portable && !contracts) return { builtins: [] }
   const { routes, channels } = (await import(`${join(serverDir, 'app.js')}?api=${Date.now()}`)) as {
     routes: RouteDef[]
     channels?: Record<string, { contract?: Contract }>
   }
+  const wrong = contractMismatches(routes)
+  if (wrong.length)
+    throw new Error(
+      `Endpoints that implement another endpoint's contract:\n${wrong.map((w) => `  ${w}`).join('\n')}`,
+    )
+  // Asked for a library schema's JSON Schema when the library has no Standard JSON Schema of its own (RFC 0021).
+  useJsonSchemaConverter(api.toJsonSchema ?? undefined)
   if (portable) {
+    const gaps = schemaGaps(routes)
+    if (gaps.length)
+      throw new Error(
+        `Schemas with no JSON Schema form, which the Rust runtime can't validate (give the library's JSON Schema with \`api.toJsonSchema\`, or set \`portable: false\` for a TS-only app):\n${gaps.map((g) => `  ${g}`).join('\n')}`,
+      )
     const operations = operationSchemas(routes)
     const contracts: Record<string, ContractSchemas> = {}
     for (const [name, mod] of Object.entries(channels ?? {}))
@@ -342,29 +377,51 @@ export function channelFiles(dir: string): { name: string; file: string }[] {
     .map((f) => ({ name: f.replace(/\.ts$/, ''), file: join(dir, f) }))
 }
 
+/** A preference as the build sees it. */
+interface DeclaredPreference {
+  name: string
+  values: string[]
+  default: string
+  attribute: string
+}
+
 /**
- * The preferences the app declares (`preference()` from `fyrqo/store`): read from the server
- * bundle's registry, only when the bundle has one.
+ * What the app declares at module level, read from the server bundle's registries (only when the bundle has one):
+ * its preferences (`preference()` from `fyrqo/store`) and the stores that reflect fields (`persist.reflect`).
  */
-async function declaredPreferences(
+async function declarations(
   outputs: readonly { path: string; text: () => Promise<string> }[],
   serverDir: string,
-): Promise<{ name: string; values: string[]; default: string; attribute: string }[]> {
-  let uses = false
-  for (const o of outputs) if ((await o.text()).includes('fyrqo.preferences')) uses = true
-  if (!uses) return []
-  const key = Symbol.for('fyrqo.preferences')
-  const g = globalThis as Record<symbol, Map<string, unknown> | undefined>
+): Promise<{ preferences: DeclaredPreference[]; reflected: ReflectedStore[] }> {
+  const keys = [PREFERENCES_KEY, REFLECT_KEY]
+  const used = new Set<symbol>()
+  for (const o of outputs) {
+    const text = await o.text()
+    for (const key of keys) if (key.description && text.includes(key.description)) used.add(key)
+  }
+  if (used.size === 0) return { preferences: [], reflected: [] }
   // A dev rebuild: only what this build declares.
-  g[key] = new Map()
-  await import(`${join(serverDir, 'app.js')}?prefs=${Date.now()}`)
-  const found = [...(g[key]?.values() ?? [])] as {
-    name: string
-    values: readonly string[]
-    default: string
-    attribute: string
-  }[]
-  return found.map((p) => ({ ...p, values: [...p.values] }))
+  for (const key of keys) Reflect.set(globalThis, key, new Map())
+  await import(`${join(serverDir, 'app.js')}?declared=${Date.now()}`)
+  const entries = (key: symbol): [unknown, unknown][] => {
+    const found: unknown = Reflect.get(globalThis, key)
+    return found instanceof Map ? [...found.entries()] : []
+  }
+  const text = (v: unknown): v is string => typeof v === 'string'
+  const preferences = entries(PREFERENCES_KEY).flatMap(([, p]) =>
+    isRecord(p) &&
+    text(p.name) &&
+    text(p.default) &&
+    text(p.attribute) &&
+    Array.isArray(p.values) &&
+    p.values.every(text)
+      ? [{ name: p.name, values: [...p.values], default: p.default, attribute: p.attribute }]
+      : [],
+  )
+  const reflected = entries(REFLECT_KEY).flatMap(([id, persist]) =>
+    text(id) && isRecord(persist) ? [{ id, persist }] : [],
+  )
+  return { preferences, reflected }
 }
 
 /**
@@ -419,6 +476,7 @@ export async function build(
       config.routesDir,
       channelFiles(config.channelsDir),
       findCrates(config.root, config.backend.crate).length > 0,
+      config.api.base,
     )
   const dev = options.dev ?? false
   const outDir = options.outDir ?? config.outDir
@@ -441,6 +499,15 @@ export async function build(
   // Translation: every message from the code, the catalogs brought in step (the build extracts),
   // then compiled. Each message's id is its place in the extraction, the same in both bundles.
   const i18n = config.i18n
+  // Links never localize the app's API folders, wherever they are (`/api`, `/v1`): found here, not assumed.
+  const unlocalized = i18n
+    ? [
+        ...endpointPrefixes(
+          (await scanRoutes(config.routesDir, { apiBase: config.api.base })).routes,
+        ),
+        ...i18n.unlocalized,
+      ]
+    : []
   let extraction: Extraction | undefined
   let catalogs: Record<string, (Entry | null)[]> = {}
   if (i18n) {
@@ -463,7 +530,7 @@ export async function build(
     writeFileSync(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(i18n))
   }
   const i18nDefine = {
-    ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n)) } : {}),
+    ...(i18n ? { __FYRQO_I18N__: JSON.stringify(runtimeConfig(i18n, unlocalized)) } : {}),
     // Where `preference()` keeps its values in the browser (the server reads the same cookie).
     __FYRQO_PREFERENCES__: JSON.stringify([
       config.preferences.cookie,
@@ -491,10 +558,12 @@ export async function build(
     outdir: serverDir,
     naming: 'app.js',
     target: config.adapter?.serverTarget ?? 'node',
-    // Dev: error stacks point at your source files.
-    sourcemap: dev ? 'inline' : 'none',
+    // Dev: error stacks point at your source files. The server's maps are never served.
+    sourcemap: dev ? 'inline' : config.sourcemap === false ? 'none' : 'linked',
     format: 'esm',
     minify: !dev,
+    // The files it read: what the dev server watches.
+    metafile: dev,
     define: {
       ...builtInEnv(dev),
       ...imageDefine,
@@ -519,6 +588,12 @@ export async function build(
     throw: false,
   })
   if (!server.success) fail('Server build', server.logs)
+  const inputs = new Set<string>()
+  const read = (metafile: BuildMetafile | undefined, base: string): void => {
+    for (const key of Object.keys(metafile?.inputs ?? {}))
+      if (!key.includes(':')) inputs.add(resolve(base, key))
+  }
+  read(server.metafile, process.cwd())
 
   // 2. Client islands: one entry per island module, shared chunks split out.
   const manifestIslands: Record<string, string> = {}
@@ -545,7 +620,14 @@ export async function build(
       format: 'esm',
       splitting: true,
       minify: !dev,
-      sourcemap: dev ? 'inline' : 'none',
+      // `hidden`: maps without the comment that links them, moved out of the served files below.
+      sourcemap: dev
+        ? 'inline'
+        : config.sourcemap === 'hidden'
+          ? 'external'
+          : config.sourcemap
+            ? 'linked'
+            : 'none',
       // The import graph as the bundler resolved it: what the server-only check walks.
       metafile: true,
       naming: {
@@ -584,6 +666,7 @@ export async function build(
       throw: false,
     })
     if (!client.success) fail('Client build', client.logs)
+    read(client.metafile, config.root)
     if (!client.metafile)
       refuse(
         clientDir,
@@ -608,6 +691,9 @@ export async function build(
     for (const o of client.outputs)
       if (/\.(js|css|json|map|html|svg|txt)$/.test(o.path))
         browserFiles.push({ file: relative(clientDir, o.path), text: await o.text() })
+    // Scanned for secrets above like the rest; then out of what is served.
+    if (!dev && config.sourcemap === 'hidden')
+      hideMaps(clientDir, join(outDir, SOURCEMAP_DIR, 'client'))
     for (const [id, file] of islands) {
       const rel = relative(config.root, file).replace(/\.[jt]sx?$/, '')
       const out = client.outputs.find(
@@ -668,6 +754,21 @@ export async function build(
   if (!loaderBuild.success) fail('Loader build', loaderBuild.logs)
   const loader = (await loaderBuild.outputs[0]?.text())?.trim() ?? ''
 
+  // 3b. Before-paint scripts: the stores' `persist.reflect`, then `app.beforePaint`. Browser code too, so the
+  // secret scan below reads them.
+  const { preferences, reflected } = await declarations(server.outputs, serverDir)
+  const reflection = reflectModule(reflected)
+  const painted = await beforePaintScripts({
+    ...config.beforePaint,
+    ...(reflection ? { generated: [{ name: 'persist.reflect', source: reflection }] } : {}),
+    root: config.root,
+    dir: join(config.workDir, 'cache', 'before-paint'),
+    define: builtInEnv(dev),
+    plugins: [frameworkResolver(config.root), fyrqoPlugin({ mode: 'dom', root: config.root, env })],
+  })
+  for (const { where, code } of painted) browserFiles.push({ file: where, text: code })
+  const beforePaint = painted.map((p) => p.code)
+
   // 4. CSS: src/app.css plus every CSS file imported by components, in import order.
   let css: ClientManifest['css']
   let fonts: string[] = []
@@ -685,9 +786,11 @@ export async function build(
       outdir: join(clientDir, assetDir),
       naming: { entry: 'styles-[hash].[ext]', asset: 'a-[hash].[ext]' },
       minify: !dev,
+      metafile: dev,
       throw: false,
     })
     if (!cssBuild.success) fail('CSS build', cssBuild.logs)
+    read(cssBuild.metafile, process.cwd())
     const out = cssBuild.outputs.find((o) => o.path.endsWith('.css'))
     if (out) {
       const text = extractDataUrls(
@@ -722,6 +825,7 @@ export async function build(
     loader,
     ...(css ? { css } : {}),
     ...(fonts.length > 0 ? { fonts } : {}),
+    ...(beforePaint.length > 0 ? { beforePaint } : {}),
   }
   // Each island's catalog chunk per locale, preloaded with it.
   if (i18n && extraction && islands.size > 0) {
@@ -760,6 +864,9 @@ export async function build(
     ]
     manifest.build = Bun.hash(JSON.stringify(parts)).toString(36)
   }
+  // Subresource Integrity: a hash of every script and stylesheet, for the tags and for `import()` (an import map).
+  if (resolveSecurity(config.security).sri && !dev)
+    Object.assign(manifest, integrityOf(clientDir, assetsPrefix))
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime.
   const api = await apiArtifacts(config, serverDir, outDir)
   // 7. App icons and PWA files; their tags join `head`, which both runtimes render.
@@ -778,7 +885,6 @@ export async function build(
   if (config.pwa) generated += writePwa(config.pwa, manifestIcons, clientDir, dev, assetsPrefix)
   const head = mergeHead(config.app.head ?? '', generated)
   // 8. Translation and reader preferences: what both runtimes render them with.
-  const preferences = await declaredPreferences(server.outputs, serverDir)
   const baseOptions = {
     ...config.app,
     ...(head ? { head } : {}),
@@ -794,6 +900,7 @@ export async function build(
             i18n.routing === 'query' || i18n.routing === 'none'
               ? staticLocaleScript(i18n, config.preferences.guardTimeout)
               : undefined,
+            unlocalized,
           ),
         }
       : {}),
@@ -884,6 +991,7 @@ export default {
     builtins: api.builtins,
     headers,
     head,
+    inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
   }
 }
 
@@ -910,4 +1018,33 @@ export function checkBudgets(
 
 export function ensureDir(file: string): void {
   mkdirSync(dirname(file), { recursive: true })
+}
+
+/** Moves the browser build's source maps out of what is served (`sourcemap: 'hidden'`), keeping their paths. */
+function hideMaps(from: string, to: string): void {
+  for (const file of new Bun.Glob('**/*.map').scanSync({ cwd: from })) {
+    mkdirSync(dirname(join(to, file)), { recursive: true })
+    renameSync(join(from, file), join(to, file))
+  }
+}
+
+/** `sha384-…` of every JS and CSS file under `clientDir`, by URL, and the import map that checks modules. */
+function integrityOf(
+  clientDir: string,
+  assetsPrefix: string,
+): Pick<ClientManifest, 'integrity' | 'importMap'> {
+  const integrity: Record<string, string> = {}
+  const files = [...new Bun.Glob('**/*.{js,css}').scanSync({ cwd: clientDir })].sort()
+  for (const file of files) {
+    const url = `/${file.split('\\').join('/')}`
+    if (!url.startsWith(assetsPrefix)) continue
+    const digest = new Bun.CryptoHasher('sha384')
+      .update(readFileSync(join(clientDir, file)))
+      .digest('base64')
+    integrity[url] = `sha384-${digest}`
+  }
+  const modules = Object.fromEntries(
+    Object.entries(integrity).filter(([url]) => url.endsWith('.js')),
+  )
+  return { integrity, importMap: JSON.stringify({ integrity: modules }) }
 }

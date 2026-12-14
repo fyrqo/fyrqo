@@ -7,6 +7,8 @@
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { DEV_PATH_PREFIX } from '#config/defaults'
+import { records } from '#config/guards'
 import {
   type AppConfig,
   mergeWranglerConfig,
@@ -17,7 +19,7 @@ import {
 import { platformWorkerEntry, type WorkerExports } from './worker.ts'
 
 /** `fyrqo dev` forwards this to the platform Worker's `scheduled` handler (`?cron=` picks the cron). */
-export const DEV_SCHEDULED_PATH = '/_fyrqo/dev/scheduled'
+export const DEV_SCHEDULED_PATH = `${DEV_PATH_PREFIX}scheduled`
 
 /** What dev says when the Worker's own module (`worker`, as shown to the user) can't run: no Node.js. */
 export const needsNode = (worker: string): string =>
@@ -31,11 +33,6 @@ export interface PlatformWorker {
   url: string
   stop: () => Promise<void>
 }
-
-const records = (v: unknown): Record<string, unknown>[] =>
-  Array.isArray(v)
-    ? v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
-    : []
 
 /**
  * The proxy's config: the app's, with its own Durable Object and Workflow classes reached through

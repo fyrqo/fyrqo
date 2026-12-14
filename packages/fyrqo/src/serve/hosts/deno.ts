@@ -15,6 +15,7 @@ interface DenoSocket {
   addEventListener(type: string, fn: (e: { data: unknown }) => void): void
 }
 interface DenoLike {
+  memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number }
   upgradeWebSocket(request: Request): { socket: DenoSocket; response: Response }
   serve(
     options: { port: number; hostname: string; signal?: AbortSignal; onListen?: () => void },
@@ -30,7 +31,11 @@ export function serveDeno(
 ): Running {
   const deno = (globalThis as unknown as { Deno: DenoLike }).Deno
   const opts = withDeployArgs(options, argv)
-  const server = createServer(app, opts, { host: 'deno' })
+  // Deno has no heap snapshot API for a running program: readings only.
+  const server = createServer(app, opts, {
+    host: 'deno',
+    memory: { read: () => deno.memoryUsage() },
+  })
   const abort = new AbortController()
   const ds = deno.serve(
     { port: opts.port, hostname: opts.host, signal: abort.signal, onListen: () => {} },

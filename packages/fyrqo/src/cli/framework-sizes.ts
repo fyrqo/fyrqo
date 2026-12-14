@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliCompressSync, gzipSync } from 'node:zlib'
-import { fyrqoPlugin } from '#compiler'
+import { builtInEnv, fyrqoPlugin } from '#compiler'
 
 /** Brotli bytes each bundle may weigh. */
 export const BUDGETS = {
@@ -32,12 +32,39 @@ export const BUDGETS = {
   // 3.69 KB until `reset()` of an `<ErrorBoundary>` recovered a failure of the first render
   // (finding 75): +24 B, 3,802 B.
   // 3.72 KB until `<Await>` rendered again only for its current value (finding 76): +30 B, 3,832 B.
-  runtime: 3.75 * 1024,
+  // 3.75 KB until templates were made through the `fyrqo` Trusted Types policy and signals and computeds took an
+  // `equals` comparison (RFC 0018, RFC 0016): +172 B, 3,832 → 4,004 B.
+  // 3.92 KB until the style-key helper became one shared copy (config/text.ts `cssProperty`, also the server's):
+  // the same minified bytes (11,131 B), placed elsewhere in the bundle, compress 12 B worse (4,004 → 4,016 B).
+  // 3.93 KB until stores on the server (RFC 0016): `currentScope` finds a request's scope after an `await`
+  // (`setScopeLookup`, set by the server runtime): +35 B, 4,022 → 4,057 B.
+  runtime: 3.97 * 1024,
   loader: 1 * 1024,
   // 1.75 KB until other tabs' changes were checked against the store's version (finding 63 of the audit of
   // 2026-12-12, +15 B), only switching saving off removed the saved copy (finding 71, +22 B) and a storage
   // driver's failures were reported (finding 72, +10 B).
-  store: 1.76 * 1024,
+  // 1.76 KB until config/defaults.ts gained the server's metrics and readiness defaults: no store code changed, the
+  // minifier names the same identifiers differently with more exports in the graph, +9 B (1,797 → 1,806 B).
+  // 1.77 KB until stores reconciled what arrives from outside (RFC 0016: the server's snapshot, the saved copy,
+  // other tabs), so equal data updates nothing: +419 B, 1,806 → 2,225 B, measured as shipped (the production
+  // `define`, which drops development warnings).
+  // 2.18 KB until a store field could be a `reactive` object, saved and restored whole (RFC 0016); the store finds
+  // its field through a small shared module, without loading `reactive`: +36 B, 2,225 → 2,261 B.
+  // 2.21 KB until the server's state and saved copies used the serialized form (RFC 0016), which keeps dates,
+  // maps, sets, `undefined` and shared references that JSON loses, and reports a field it can't keep instead of
+  // dropping it: its reader (every handoff) and writer (every saved copy), +1,128 B, 2,261 → 3,389 B.
+  // 3.31 KB until the store lifecycle (RFC 0016): a baseline with `$revert`, `$commit`, `$dirty` (compared all the
+  // way down), `$changes` and `$isDirty`; `$reset` by field; `$subscribe`; keyed instances and `$dispose`; `schema`
+  // on what arrives; `persist.maxAge`; and the unsaved-changes guard. History and `select` are loaded only by apps
+  // that import them: +1,070 B, 3,389 → 4,459 B. 4.36 KB until who may change a store (RFC 0016): `routes` (the
+  // instance ends when client navigation leaves them, with its saved copy), `provideStore`'s instances found by
+  // `useStore`, `readonly`; and one registry lookup for the page, the request and providers: +210 B, 4,459 → 4,669 B.
+  // 4.56 KB until stores on the server (RFC 0016): `scope` (request, session, app, browser), `handoff`, `$queue`,
+  // and saving a `session` store into the request's session: +343 B, 4,669 → 5,012 B.
+  // 4.9 KB until the browser's state before the paint (RFC 0014): `persist.reflect` (keeps `<html>` in step),
+  // `persist.source` (the server's snapshot or the saved copy), `bootValue`, and the saved copy's reader shared
+  // with before-paint scripts: +243 B, 5,012 → 5,255 B.
+  store: 5.14 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until
@@ -46,7 +73,23 @@ export const BUDGETS = {
   // other tabs' changes were taken only from the store's own version (finding 63, +13 B). 2.77 KB until
   // only switching saving off removed the saved copy (finding 71, +16 B). 2.79 KB until a storage driver's
   // failures were reported and a failed read was never written over (finding 72, +18 B).
-  'store-full': 2.8 * 1024,
+  // 2.8 KB until `shallow` and `deep` comparisons for `equals` (RFC 0016), which only apps that import them load:
+  // +271 B, 2,866 → 3,137 B.
+  // 3.07 KB until `reconcile` (RFC 0016), applied to stores and resource results: +378 B, 3,137 → 3,515 B.
+  // 3.44 KB until `resource` took a source, aborts, a shared cache bounded by `gcTime` and `maxEntries`,
+  // `staleTime`, `keepPrevious`, retries, refetching on focus, reconnect and an interval, `status` and
+  // `updatedAt`, with `invalidate` and `mutation` (optimistic updates, each undone on its own; RFC 0016). Only
+  // apps that import them load them: +1,761 B, 3,515 → 5,276 B.
+  // 5.16 KB until drafts (`draft`), `reactive` with `set` and `toRaw`, `linked`, and `setIn`, `merge`, `upsert`,
+  // `remove` and `move` (RFC 0016), each loaded only by the apps that import it: +2,855 B, 5,276 → 8,131 B.
+  // 7.95 KB until the serialized form (see `store`): +1,054 B, 8,131 → 9,185 B. 8.97 KB until config/defaults.ts
+  // gained the validation rules both runtimes share: no store code changed and the minified size is the same
+  // (26,807 B), but the minifier names things differently, which compresses 22 B worse: 9,185 → 9,207 B (budget 9 KB).
+  // 9 KB until the store lifecycle (see `store`), with `history()` and `select`: +1,225 B, 9,207 → 10,432 B.
+  // 10.19 KB until who may change a store (see `store`): +298 B, 10,432 → 10,730 B.
+  // 10.48 KB until stores on the server (see `store`): +292 B, 10,732 → 11,024 B.
+  // 10.77 KB until the browser's state before the paint (see `store`): +325 B, 11,024 → 11,349 B.
+  'store-full': 11.09 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):
@@ -76,7 +119,17 @@ export const BUDGETS = {
   // 5.93 KB until Back to a place the page was not tall enough for yet kept it: the entry holds the position owed,
   // it is tried again as the page grows (a ResizeObserver) and given up when the visitor scrolls, +125 B
   // (6,067 → 6,192 B; found by Prismora's changelog test in Firefox).
-  router: 6.06 * 1024,
+  // 6.06 KB until fetched pages were parsed through the `fyrqo` Trusted Types policy, and a form posted by the
+  // router sent an idempotency key and refused a second submission while the first was on its way (RFC 0018):
+  // +194 B, 6,192 → 6,386 B.
+  // 6.24 KB until the same renaming (metrics and readiness defaults; no router code changed), +5 B (6,386 → 6,391 B).
+  // 6.25 KB until the navigation request header was named once in the defaults, for the router, the handler and
+  // both runtimes, instead of written in each: the imported name stays a binding (+10 B minified), +11 B
+  // (6,391 → 6,402 B).
+  // 6.26 KB until client navigation ran an inline module script only once per text (RFC 0017): Chromium keeps
+  // every inline module it runs until the page closes, and running the island loader again on each visit to a page
+  // with islands kept about 1 KB per navigation (found by e2e/leaks.test.ts), +56 B (6,409 → 6,465 B).
+  router: 6.32 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
@@ -143,7 +196,8 @@ export async function measureSizes(): Promise<Size[]> {
       minify: true,
       format: 'esm',
       external,
-      ...(define ? { define } : {}),
+      // What a production build defines in every module, so development-only code is measured as shipped: dropped.
+      define: { ...builtInEnv(false), ...define },
       // `<Image>` is TSX: compiled as the build compiles islands.
       plugins: [
         fyrqoPlugin({ mode: 'dom', root: tmp }),

@@ -19,11 +19,12 @@ import type { ErrorProps } from 'fyrqo'
 
 export const head = ({ data }: { data: ErrorProps }) => ({ title: `Error ${data.status}` })
 
-export default function ErrorPage({ status, message, stack }: ErrorProps) {
+export default function ErrorPage({ status, message, stack, requestId }: ErrorProps) {
   return (
     <section>
       <h1>{status === 500 ? 'Something broke' : `Error ${status}`}</h1>
       <p>{message}</p>
+      <p>Reference: {requestId}</p>
       {stack && <pre>{stack}</pre>}
     </section>
   )
@@ -38,6 +39,42 @@ export default function ErrorPage({ status, message, stack }: ErrorProps) {
 | `message` | Safe to show. The text you passed to `error()`, or a generic message for crashes |
 | `params`, `url` | The request's params and URL |
 | `stack` | Stack of an unexpected error. **Dev server only** |
+| `requestId` | The request's id (`ctx.requestId`): a visitor can quote it, and support finds the request in the logs |
+
+## Reporting errors
+
+`handleError` in `src/hooks.ts` hears of every unexpected error on the server: loaders, actions, endpoints,
+rendering, streamed regions, background regeneration and error pages that fail themselves. Send them to Sentry or
+your own system:
+
+```ts
+// src/hooks.ts
+import type { HandleError } from 'fyrqo/server'
+
+export const handleError: HandleError = async ({ error, ctx, status, where }) => {
+  await fetch('https://errors.example.com/report', {
+    method: 'POST',
+    body: JSON.stringify({ requestId: ctx.requestId, path: ctx.url.pathname, status, where, message: String(error) }),
+  })
+}
+```
+
+**What it hears.**
+- Not expected errors: an `error(404)` or a `redirect()` is an answer, not a failure.
+- It can't change the answer. What it returns is ignored, and an error it throws is logged.
+- It runs in the background (`waitUntil`), so a slow reporter doesn't slow the page.
+
+**`ctx.requestId`** names each request, everywhere `ctx` is. It's taken from the host when the server makes ids (`serve`'s
+`requestId`), else a valid `X-Request-Id`, else the trace id of a W3C `traceparent`, else a new one. Log lines and
+error pages carry it.
+
+**Readable stacks without publishing your source.** `sourcemap: 'hidden'` in `fyrqo.config.ts` writes the browser
+build's source maps to `dist/sourcemaps/`, out of what is served, and links none of them. Upload them to your error
+reporter at deploy time. The server bundle's maps stay next to it. `sourcemap: true` puts them next to the files
+instead, where anyone can read them.
+
+**On the Rust runtime,** `handleError` is compiled like the rest. `ctx` there is the request as data: `requestId`,
+`url.href`, `url.pathname`, `url.search`, `request.method` and `params`. `error` has `name` and `message`.
 
 ## Not-found pages
 
@@ -100,4 +137,4 @@ addEventListener('fyrqo:island-error', (e) => report((e as CustomEvent).detail))
 
 ## The dev overlay
 
-`fyrqo dev` shows an overlay for build errors, uncaught errors, unhandled promise rejections and failed islands, with the message and stack. Press Esc to dismiss it; it reloads by itself once you save a fix. It's never included in production builds.
+`fyrqo dev` shows an overlay for build errors, uncaught errors, unhandled promise rejections and failed islands, with the message and stack. Press Esc to dismiss it; the page updates by itself once you save a fix. It's never included in production builds.

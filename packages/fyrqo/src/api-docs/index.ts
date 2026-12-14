@@ -4,6 +4,9 @@
  * exportable as a static file. The only script is the optional "Try it" panel and the search.
  */
 
+import { API_DOCS_GROUPS } from '#config/defaults'
+import { escapeHtml } from '#config/text'
+
 type Json = Record<string, unknown>
 
 export interface ApiDocsOptions {
@@ -30,12 +33,7 @@ export interface ApiDocsOptions {
   }
 }
 
-const esc = (v: unknown): string =>
-  String(v ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
+const esc = (v: unknown): string => escapeHtml(String(v ?? ''))
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'options'] as const
 
@@ -316,7 +314,7 @@ export function renderApiDocs(doc: Json, options: ApiDocsOptions = {}): string {
   const groups = new Map<string, Op[]>()
   for (const o of ops) {
     const key =
-      options.groups === 'paths'
+      (options.groups ?? API_DOCS_GROUPS) === 'paths'
         ? `/${o.path.split('/').filter(Boolean).slice(0, 2).join('/')}`
         : (((o.op.tags ?? []) as string[])[0] ?? 'Endpoints')
     groups.set(key, [...(groups.get(key) ?? []), o])

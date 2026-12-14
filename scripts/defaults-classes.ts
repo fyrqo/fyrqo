@@ -26,7 +26,17 @@ const PLATFORM_ICONS = 'The sizes the platform asks for.'
 const CHANNEL_PROTOCOL =
   "Part of the protocol between Fyrqo's realtime client and server, which ship together."
 
+const SCHEMA_RULE =
+  'A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`.'
+
+const OWN_PARTS =
+  "A header between Fyrqo's own parts (the build, the server, the client router), which ship together."
+
 export const CLASSES: Record<string, DefaultClass> = {
+  OTLP_BATCH: fixed(
+    'Half of what most collectors accept in one request by default; a smaller batch only adds requests.',
+  ),
+  OTLP_QUEUE: fixed('Bounds the memory spans can take while the collector is away (RFC 0017).'),
   // Set where they are used
   RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
   CLOUDFLARE_TARGET: option('`cloudflare({ target })`'),
@@ -47,14 +57,39 @@ export const CLASSES: Record<string, DefaultClass> = {
   CROSS_ORIGIN_OPENER_POLICY: option(
     '`security.crossOriginOpenerPolicy` (the value `true` stands for)',
   ),
+  CROSS_ORIGIN_RESOURCE_POLICY: option(
+    '`security.crossOriginResourcePolicy` (the value `true` stands for)',
+  ),
   PERMISSIONS_POLICY: option('`security.permissionsPolicy` (the value `true` stands for)'),
   CSP_DIRECTIVES: option('`security.csp` (the policy `true` stands for)'),
+  IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
+  LOG_REDACT: option('`server.logs.redact` adds names to these'),
+  STRICT_CSP_DIRECTIVES: option("`security.csp` directives change them under `preset: 'strict'`"),
   STORE_VERSION: option('`persist.version` in `defineStore`'),
   STORE_DEBOUNCE: option('`persist.debounce` in `defineStore`'),
+  RESOURCE_STALE_TIME: option('`staleTime` in `resource`'),
+  RESOURCE_GC_TIME: option('`gcTime` in `resource`'),
+  RESOURCE_MAX_ENTRIES: option('`maxEntries` in `resource`'),
+  RESOURCE_RETRY: option('`retry` (or `retry.count`) in `resource`'),
+  RESOURCE_RETRY_DELAY: option('`retry.delay` in `resource`'),
+  RESOURCE_RETRY_MAX_DELAY: option('`retry.delay` in `resource`'),
+  STORE_GUARD_MESSAGE: option('`guard: { message }` in `defineStore`'),
+  STORE_HISTORY_LIMIT: option('`limit` in `history()`'),
+  STORE_HISTORY_GROUP_MS: option('`groupMs` in `history()`'),
   IMAGE_PREFIX: option('`assetsPrefix` (encoded images are in its `img/` folder)'),
   I18N_CHUNK_PREFIX: option('`assetsPrefix` (catalog chunks are in its `i18n/` folder)'),
 
   // Fixed by design
+  LOG_REDACTED: fixed('What log readers search for; the same from both servers.'),
+  SESSION_KV_PREFIX: fixed(
+    'Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys.',
+  ),
+  SOURCEMAP_DIR: fixed(
+    "A folder of `outDir` that is never served; error reporters' upload steps look for it there.",
+  ),
+  CSP_NONCE_SOURCE: fixed(
+    "The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source.",
+  ),
   ENV_MODE: fixed(ENV_NAME),
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),
@@ -85,6 +120,28 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_CHANNELS_BINDING: fixed('The binding of the Durable Object class above.'),
   CHANNEL_PREFIX: fixed(CHANNEL_PROTOCOL),
   CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
+  CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
+  PRERENDER_HEADER: fixed(OWN_PARTS),
+  CACHE_STATE_HEADER: fixed(OWN_PARTS),
+  ISR_STATES: fixed(OWN_PARTS),
+  CACHE_BUILTIN: fixed(
+    'The documents change with each build: browsers ask again every time, and get a 304 when unchanged.',
+  ),
+  DEV_PATH_PREFIX: fixed(OWN_PARTS),
+  EXPORT_WRAPPER_PREFIX: fixed(
+    'A name between the `fyrqo-macros` crate and the build, which ship together.',
+  ),
+  SCHEMA_FORMAT_EMAIL: fixed(SCHEMA_RULE),
+  SCHEMA_FORMAT_UUID: fixed(SCHEMA_RULE),
+  SCHEMA_FORMAT_URI: fixed(SCHEMA_RULE),
+  SCHEMA_FORMAT_DATE: fixed(SCHEMA_RULE),
+  SCHEMA_FORMAT_DATE_TIME: fixed(SCHEMA_RULE),
+  SCHEMA_NUMERIC: fixed(SCHEMA_RULE),
+  SCHEMA_PATTERN_CACHE: fixed(
+    'A bound on memory, not on behaviour: a pattern past it still validates, compiled again on each use.',
+  ),
+  NAV_HEADER: fixed(OWN_PARTS),
+  CORS_PROBE_HEADER: fixed('Never leaves the process: set and removed again on the same response.'),
   CHANNEL_TOKEN_BYTES: fixed(
     '256 bits of randomness for a session token: a security floor, not a preference.',
   ),

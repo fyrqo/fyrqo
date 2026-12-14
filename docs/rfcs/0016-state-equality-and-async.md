@@ -49,9 +49,11 @@ and devalue-style serialization in SvelteKit and Qwik. Fyrqo should match them, 
 signal(value, { equals })    // and computed(fn, { equals })
 ```
 
-- `equals` is `Object.is` (the default, unchanged), `false` (always notify, for values mutated in place),
-  `'shallow'` (own keys or array items compared with `Object.is`), `'deep'`, or `(a, b) => boolean`.
-- `'shallow'` and `'deep'` live in `fyrqo/store`, so the core runtime only gains the option. The runtime budget is
+- `equals` is `Object.is` (the default, unchanged), `false` (always notify, for values mutated in place), or
+  `(a, b) => boolean`. `shallow` (own keys or array items compared with `Object.is`) and `deep` are such functions.
+- `shallow` and `deep` live in `fyrqo/store`, so the core runtime only gains the option. (Implemented as imported
+  functions rather than the strings `'shallow'`/`'deep'` first proposed: a string would make the core runtime carry
+  both comparisons.) The runtime budget is
   checked, and raised with a reason if it must be.
 
 ### 2. `reconcile()`: keep what didn't change
@@ -122,7 +124,7 @@ helpers for the common shapes.
 ```ts
 import { merge, remove, setIn, upsert, move } from 'fyrqo/store'
 
-user.update((draft) => { draft.address.city = 'Paris' })      // draft is copy-on-write, like Immer
+user.update(draft((d) => { d.address.city = 'Paris' }))      // copy-on-write, like Immer (see Decided)
 setIn(user, ['address', 'city'], 'Paris')                       // one key at a path (typed paths)
 merge(user, { address: { zip: 'W1' } })                         // deep merge of a partial
 merge(settings, patch, { arrays: 'replace' })                   // 'replace' (default) | 'concat' | 'byKey'
@@ -486,3 +488,40 @@ Docs land with each step (see Docs). The generated API reference comes first, be
 
 - **Keyed `For`** passes the item as an accessor.
 - **`reconcile`** matches array items by `id` when they have one, and by index otherwise. `key` overrides it.
+- **Drafts are asked for:** `signal.update(draft((d) => { … }))`, not a draft whenever `fn` mutates. The core
+  can't tell before calling `fn` whether it will mutate, so it would have to make a draft every time (the draft
+  code in every page's runtime), or have `fyrqo/store` install it on import (dropped by tree-shaking when the app
+  imports nothing else from it). `draft` is loaded only by the apps that import it, and a function that mutates
+  without it is a type error, since `update` takes `(prev) => T`.
+- **`upsert` takes a whole item**, since it may add it; a partial update by key is
+  `merge(list, [patch], { arrays: 'byKey' })`.
+- **`maxEntries` bounds the unused entries** of the resource cache: entries in use are bounded by what is on the
+  page (RFC 0017).
+- **History is `history: history({ … })`**, a function rather than an options object: the store would have to
+  contain the undo code to read `{ limit }`, in every page that has a store. Given as a function, it is loaded
+  only by the apps that import it. Without it, `$undo` and `$redo` do nothing and `$canUndo` stays false.
+- **`schema` checks a part as part of the whole**: a copy saved with `pick` and another tab's change carry some
+  fields only, so the schema validates them merged into the current state, and only their fields are taken
+  (from what it parsed). An async schema applies the data when it answers.
+- **`maxAge` without a write time is expired**: a copy saved before write times were kept has no age, and
+  expiring it is the safe reading for drafts and caches.
+- **`guard: { message }`** words the question a client navigation asks (a function is read each time, for a
+  translated message); browsers word their own on reload and close.
+- **A disposed instance saves what waits for its write** before it stops, so `$dispose()` loses no edit.
+- **`routes` matches paths as header rules do** (`pathMatches` in `#config/headers`: exact, or a prefix ending in
+  `*`), so `/checkout/**` is written `/checkout/*`: one path syntax across the config, the server and the stores.
+- **`provideStore(def, fn, { key? })`** follows `provide(ctx, value, fn)`. Without a key the instance lives with
+  its provider only (not handed off or saved: two providers of one store would otherwise share its saved copy and
+  server state); with one, it is that keyed instance. Context does not cross islands, which hydrate on their own.
+- **A request scope for every request.** The handler runs each request in one (AsyncLocalStorage across `await`),
+  holding its URL, stores and session; a render's scope starts from it with a state map of its own, so a store goes
+  to the browser only when a render with islands used it, never because a hook did.
+- **`$queue(step)`'s step takes no argument**: it closes over the instance it was called on, as `$batch` does.
+- **A `session` store is kept in the session** (`fyrqo:<id>`), wherever `session.store` keeps its data, and saved
+  when the response is ready (before the session cookie is written), only if it changed. So it takes no `persist`:
+  the session store is its storage. Changes made while a page streams after its first bytes aren't saved.
+- **An `app` store saves on the server only to an explicit `persist.storage` driver**, and syncs between threads
+  only with `sync: true`; across servers, `sync` with an adapter waits for the pub/sub adapters (RFC 0025).
+- **`scope: 'browser'`** gives the server a fresh instance per use, never registered or handed off.
+- **Stores in the Rust runtime** are their own item in the tracker: the Rust runtime renders no stores yet, so
+  there is no parity to keep until the TS → Rust compiler handles store modules.

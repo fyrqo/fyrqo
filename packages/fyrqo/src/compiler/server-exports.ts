@@ -1,12 +1,8 @@
 import type { Program } from 'oxc-parser'
+import { type AnyNode, isNode } from './ast.ts'
 import { SourceEdits } from './edits.ts'
 
-interface Node {
-  type: string
-  start: number
-  end: number
-  [key: string]: unknown
-}
+type Node = AnyNode
 
 /**
  * Route-module exports that only ever run on the server. `search` is one: the server parses the query string with
@@ -22,10 +18,10 @@ export const SERVER_EXPORTS = new Set([
   'cache',
   'ssr',
   'search',
+  'guard',
+  'rateLimit',
+  'idempotent',
 ])
-
-const isNode = (v: unknown): v is Node =>
-  typeof v === 'object' && v !== null && typeof (v as Node).type === 'string'
 
 /** Every identifier name used inside `node` (over-approximates: shadowing just keeps more code). */
 function names(node: unknown, out: Set<string>): Set<string> {

@@ -202,6 +202,18 @@ describe('server pipeline', () => {
     expect(JSON.parse(lines[0] as string).path).toBe('/j')
     expect(lines[1]).toMatch(/^GET \/t 200 [\d.]+ms$/)
   })
+  test('logs: secrets in the query are redacted, any case, plus logs.redact; times are ISO', async () => {
+    const entries: LogEntry[] = []
+    const s = createServer(echo, { logs: { write: (e) => entries.push(e), redact: ['Email'] } })
+    await s.fetch(
+      new Request('http://x/cb?code=abc&state=s1&Access_Token=t&email=a%40b&page=2&flag'),
+    )
+    expect(entries[0]?.path).toBe(
+      '/cb?code=[redacted]&state=s1&Access_Token=[redacted]&email=[redacted]&page=2&flag',
+    )
+    expect(entries[0]?.runtime).toBe('js')
+    expect(entries[0]?.time).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
+  })
   test('in-flight tracking and waitUntil: idle() waits for both', async () => {
     let release: () => void = () => {}
     const gate = new Promise<void>((r) => {

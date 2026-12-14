@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { SRC_DIR, WORK_DIR, WORKER_ENTRY } from '#config/defaults'
+import { writeIfChanged } from '#config/fs'
 import { installCommand, installDocs } from '#config/packages'
 import { findConfigFile, parseConfig, rebasePaths } from './config.ts'
 import { scanWorker } from './worker.ts'
@@ -170,13 +171,6 @@ declare module 'fyrqo/router' {
 }
 
 let warned = false
-
-/** Writes a file unless it already has this content (so the TS server doesn't re-check). */
-function writeIfChanged(file: string, text: string): void {
-  if (existsSync(file) && readFileSync(file, 'utf8') === text) return
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, text)
-}
 
 /** Files besides the config that change what `wrangler types` writes (secrets are typed from them). */
 const secretFiles = (dir: string, env: string | undefined): string[] =>

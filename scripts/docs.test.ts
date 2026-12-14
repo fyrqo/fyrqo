@@ -62,6 +62,7 @@ test('every command and option of `fyrqo --help` is in docs/guide/cli.md', () =>
 test('the sizes the README and the guide quote are the budgets the size check enforces', () => {
   const kb = (bytes: number): number => Number((bytes / 1024).toFixed(2))
   const router = Math.round(kb(BUDGETS.router))
+  const about = (bytes: number): string => (bytes / 1024).toFixed(1)
   // Where a size is quoted, and the sentence it is quoted in: a budget that moves fails here until the
   // sentence says the new number.
   const quoted: [file: string, text: string][] = [
@@ -75,9 +76,71 @@ test('the sizes the README and the guide quote are the budgets the size check en
     ],
     ['docs/guide/navigation.md', `about ${router} KB, loaded once`],
     ['docs/guide/navigation.md', `(about ${router} KB, compressed)`],
+    ['README.md', `cookie consent if you need to. About ${about(BUDGETS.store)} KB.`],
+    ['docs/guide/i18n.md', `the runtime is about ${about(BUDGETS.i18n)} KB`],
   ]
   const missing = quoted.filter(
     ([file, text]) => !readFileSync(join(root, file), 'utf8').includes(text),
   )
   expect(missing).toEqual([])
+})
+
+test('AGENTS.md names every example app', () => {
+  const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+  const row = agents.split('\n').find((l) => l.startsWith('| `examples/` |')) ?? ''
+  const named = [...row.matchAll(/`([a-z0-9-]+)`/g)].map((m) => m[1]).sort()
+  const apps = readdirSync(join(root, 'examples'), { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name)
+    .sort()
+  expect(named).toEqual(apps)
+})
+
+/** Tags removed until none is left: one pass can leave one made of the pieces around another (`<<b>b>`). */
+function withoutTags(text: string): string {
+  let out = text
+  for (let before = ''; before !== out; ) {
+    before = out
+    out = out.replace(/<[^>]+>/g, '')
+  }
+  return out
+}
+
+/**
+ * A heading's id as www.fyrqo.com makes it (`slugify` in the site's `build-content.ts`), from the heading's text:
+ * links become their text, and code, emphasis and punctuation drop out.
+ */
+const headingId = (text: string): string =>
+  withoutTags(text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').toLowerCase())
+    .replace(/&[a-z]+;/g, '')
+    .replace(/[^\w\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+
+test('every link between guide pages goes to a page and a heading that exist', () => {
+  const dir = join(root, 'docs/guide')
+  const pages = new Map<string, Set<string>>()
+  const texts = new Map<string, string>()
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.md'))) {
+    const text = readFileSync(join(dir, file), 'utf8')
+    // Fenced code is not headings or links.
+    const prose = text.replace(/^```[\s\S]*?^```/gm, '')
+    const ids = new Set([...prose.matchAll(/^#{2,6} (.+)$/gm)].map((m) => headingId(m[1] ?? '')))
+    const page = file.replace(/\.md$/, '').replace(/^\d+-/, '')
+    pages.set(page, ids)
+    texts.set(page, prose)
+  }
+  const broken: string[] = []
+  for (const [page, prose] of texts)
+    for (const [link = '', docs, slug, anchor] of prose.matchAll(
+      /\]\((\/docs(?:\/([\w-]+))?)?(?:#([\w-]+))?\)/g,
+    )) {
+      if (!docs && !anchor) continue
+      // `/docs` is the introduction; a bare `#anchor` is this page.
+      const target = docs ? (slug ?? 'introduction') : page
+      const ids = pages.get(target)
+      if (!ids) broken.push(`${page}: ${link} is not a page`)
+      else if (anchor && !ids.has(anchor)) broken.push(`${page}: ${link} is not a heading`)
+    }
+  expect(broken).toEqual([])
 })

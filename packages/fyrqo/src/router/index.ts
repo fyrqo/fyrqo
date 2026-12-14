@@ -10,7 +10,10 @@ export {
 } from './match.ts'
 export type {
   ActionData,
+  AuditEvent,
   Boundary,
+  CookieOptions,
+  Cookies,
   DataLayoutProps,
   DataPageProps,
   EndpointHandler,
@@ -19,6 +22,7 @@ export type {
   ErrorModule,
   ErrorProps,
   Fallback,
+  Guard,
   HeadData,
   LayoutId,
   LayoutModule,
@@ -28,6 +32,7 @@ export type {
   LoadingModule,
   Locale,
   Locales,
+  Locals,
   PageId,
   PageModule,
   PageProps,
@@ -43,5 +48,8 @@ export type {
   SearchInput,
   SearchParams,
   SearchValue,
+  Session,
+  SessionData,
+  SessionValues,
   UnknownRoute,
 } from './types.ts'

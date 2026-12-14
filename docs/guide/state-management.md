@@ -55,20 +55,50 @@ Both components are islands, because they call `useStore`. They load independent
 | Environment | Instance |
 | --- | --- |
 | Browser | One per page, shared by every island and module |
-| Server render | One per request. State **never leaks between users** |
-| Server, outside a render | A fresh instance per `useStore` call |
+| Server, in a request | One per request (the default `scope`): the same in hooks, guards, loaders, actions, endpoints and rendering. State **never leaks between users** |
+| Server, outside any request | A fresh instance per `useStore` call (a script, a test) |
 
 That's why `defineStore` takes a *setup function* instead of an object: it can run once per request on the server.
 
+### Scopes on the server
+
+`scope` decides which instance `useStore` gets on the server. In the browser every scope is the page's one instance.
+
+```ts
+defineStore('cart', setup)                                    // 'request' (default)
+defineStore('wizard', setup, { scope: 'session' })            // per visitor, kept in their session
+defineStore('flags', setup, { scope: 'app', handoff: false }) // one per server instance, shared by all requests
+defineStore('drawer', setup, { scope: 'browser' })            // none: the server renders the defaults
+```
+
+| Scope | One instance per | Sent to the browser | Typical use |
+| --- | --- | --- | --- |
+| `request` | Request | Yes, when a page with islands uses it in rendering | Data assembled for this response |
+| `session` | [Session](/docs/sessions): loaded from it on first use, saved to it when the response is ready, if it changed | Yes, as `request` | Multi-step flows, per-visitor state kept on the server |
+| `app` | Server instance (one process or isolate), shared by every request and user | Only the fields `handoff` names | Caches, feature flags, counters, configuration loaded at start |
+| `browser` | None on the server | No | State that only means something in the browser |
+
+- **`handoff`** says what goes to the browser, for any scope: `true`, `false`, or a list of fields, so server-only fields (a token, an internal id) never reach the HTML. An `app` store is shared by every user, so it sends nothing unless `handoff` lists fields; development warns when a page uses one without it.
+- **A `session` store** is kept in the session under `fyrqo:<id>`, wherever the [session store](/docs/sessions) keeps its data (with the default cookie store, it counts toward the cookie's size). An action that changes it and redirects has saved it. When the session ends or expires it starts from the defaults again. Changes made while a page streams after its first bytes aren't saved: make them in a loader or an action. Without `session` in the config it lives for the request, and development says so.
+- **An `app` store with `persist`** is saved on the server to the `storage` driver you give it (`persist: { storage: myDriver }`, any [`StorageDriver`](/docs/persistence#custom-drivers)); without one it lives in memory and a restart starts it from `setup`. It is one copy per process or isolate: on Workers, each isolate has its own, and three servers have three copies.
+- **Concurrent requests:** a signal write is synchronous, so one update can't interleave with another. For an `await` between reading and writing, `$queue(async () => …)` runs such steps on one instance one at a time, in order; a step that throws rejects its own promise and the next still runs.
+- **`routes`** is checked on the server too, against the request's path.
+
+The request's instance follows it across `await` through AsyncLocalStorage (Bun, Node, Deno, and Cloudflare with `nodejs_compat`). Where the runtime has none, a hook or loader sees it only until its first `await`.
+
 ## Server → browser handoff
 
-When a store is used during server rendering, its writable signals are serialized into the page:
+When a store is used while a page with islands renders on the server, its writable signals (those `handoff` allows) are serialized into the page:
 
 ```html
-<script type="application/json" id="fyrqo-state">{"cart":{"items":[…]}}</script>
+<script type="application/json" id="fyrqo-state">[{"cart":1},{"items":2},[…]]</script>
 ```
 
 When the store is created in the browser, it starts from those values, so the islands render exactly what the server sent. Only signals are serialized: computed values and functions are rebuilt by `setup`.
+
+The form keeps what JSON loses: `Date`, `Map`, `Set`, `BigInt`, `URL`, `RegExp`, `undefined`, `NaN`, `±Infinity`, `-0`, and an object used in two places (or inside itself) stays one object. A field it can't keep (a function, a class instance without `toJSON`) is an error that says where: `a function can't be serialized at .cart.onPay`. Nothing is dropped without a word. Saved copies use the same form (see [persistence](/docs/persistence)); both runtimes write it byte for byte the same.
+
+The server's values, a saved copy and other tabs' changes are [reconciled](/docs/signals#keeping-what-didnt-change-reconcile) into the store: what equals the current value keeps its object, so nothing renders again for it.
 
 ## The store API
 
@@ -79,7 +109,15 @@ When the store is created in the browser, it starts from those values, so the is
 | `$id` | The store id |
 | `$snapshot()` | Plain values of all writable signals |
 | `$patch(data)` | Set several signals in one batch |
-| `$reset()` | Restore the initial values |
+| `$reset(fields?)` | Back to the values `setup` created (all fields, or these) |
+| `$revert(fields?)` | Back to the baseline (all fields, or these) |
+| `$commit()` | The current state becomes the baseline |
+| `$dirty` | Signal: anything differs from the baseline, compared all the way down |
+| `$isDirty(field)`, `$changes()` | One field; or what differs, by path: `{ 'address.city': { from, to } }` |
+| `$subscribe(fn, { fields? })` | Calls `fn(state, changes)` after each change, outside components; returns the unsubscribe |
+| `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)` | With [`history()`](#undo-and-redo-history) |
+| `$dispose()` | Ends this instance (see [instances](#an-instance-per-key)) |
+| `$queue(step)` | Runs async steps on this instance one at a time (see [scopes](#scopes-on-the-server)) |
 | `$ready` | Promise that resolves once persisted data is loaded |
 | `$hydrated` | Signal: `true` once persisted data has been applied |
 
@@ -88,6 +126,79 @@ const cart = useStore(cartStore)
 cart.$patch({ items: [] })
 await cart.$ready
 ```
+
+## Defaults, baseline and unsaved changes
+
+A store knows two starting points. The **defaults** are what `setup` returns; `$reset()` goes back to them ("clear filters", sign-out). The **baseline** is the last state known to be saved: the server's snapshot or the saved copy when the store starts, then whatever `$commit()` marks. `$revert()` goes back to it ("discard changes"), and `$dirty` says whether anything differs from it.
+
+```ts
+const settings = useStore(settingsStore)
+
+settings.$dirty.value            // false: as loaded
+settings.email.value = 'new@example.com'
+settings.$changes()              // { email: { from: 'old@example.com', to: 'new@example.com' } }
+await api.save(settings.$snapshot())
+settings.$commit()               // saved: this is the baseline now
+```
+
+Equal data never counts as a change: an object replaced by an equal copy, or reconciled data from the server, leaves `$dirty` false. A `$commit()` made while the saved copy is still being read keeps its baseline; the copy only sets the baseline when nothing was committed first.
+
+**Asking before leaving.** With `guard: 'dirty'`, a store that has unsaved changes asks before the page is left: a client navigation (refused, it is cancelled) and a reload or a closed tab (the browser's own question). `guard: { message }` words the question a client navigation asks; a function is read each time, for a translated message.
+
+```ts
+export const settingsStore = defineStore('settings', setup, { guard: { message: () => t('unsaved') } })
+```
+
+**Checking what arrives.** `schema` takes any [Standard Schema](https://standardschema.dev) (`s.object(…)`, Zod, Valibot, ArkType…) and checks data that comes from outside: the server's snapshot, the saved copy and other tabs' changes. What it rejects is dropped and the store keeps what it has (development shows why in the console); what it accepts is what it parsed to. A part (a copy saved with `pick`, another tab's change) is checked as part of the whole store.
+
+**Watching from outside components.** `$subscribe((state, changes) => …, { fields })` is for analytics, logging and code that isn't reactive. `select(store, (s) => s.items.value.length)` is a computed that updates only when its result changes (pass `{ equals }` to compare otherwise).
+
+## Undo and redo: `history()`
+
+```ts
+import { defineStore, history } from 'fyrqo/store'
+
+export const editor = defineStore('editor', setup, { history: history({ limit: 50, groupMs: 300 }) })
+
+doc.$undo()
+doc.$redo()
+doc.$canUndo.value
+doc.$batch(() => { doc.title.value = 'New'; doc.tags.value = [] })   // one step
+```
+
+Changes less than `groupMs` apart are one step, as typing a word is; `$batch(fn)` makes one step of anything. `fields` limits which fields are undone, and `limit` how many steps are kept (the oldest goes first). `$reset()` and `$revert()` are steps of their own, `$commit()` keeps the history, and a `reactive` field is undone whole. History lives in memory only. It's a function, not an option object, so a page whose stores have no history doesn't load it.
+
+## Who can change a store
+
+The store's own code decides: what `setup` returns is its API. Return fields read-only and the functions allowed to change them, and set `writable: false` so `$patch`, `$reset` and `$revert` leave its type:
+
+```ts
+import { defineStore, readonly, upsert } from 'fyrqo/store'
+
+export const cartStore = defineStore('cart', () => {
+  const items = signal<Item[]>([])
+  return { items: readonly(items), add: (item: Item) => upsert(items, item, { key: 'id' }) }
+}, { writable: false })
+
+cart.add(item)         // allowed
+cart.items.value = []  // type error: read-only
+cart.$patch({})        // type error: writable: false
+```
+
+`readonly(signal)` is the same signal typed `ReadonlySignal`; it costs nothing at run time. Saving, other tabs and the server's data still apply to a read-only store.
+
+**Only on some routes.** `routes: ['/checkout', '/checkout/*']` (matched like header rules: a path exactly, or everything under a path ending in `*`) keeps the state while the page is on them. Leaving them by client navigation ends the instance and clears its saved copy, so a checkout wizard starts clean next time. In development, using the store elsewhere is an error naming the store and the path; production builds leave the check out.
+
+**Only in part of the page.** `provideStore(def, () => children)` in a component gives the components below it an instance of their own, and `useStore(def)` inside gets it (the nearest provider wins). It lives with that provider: it starts from `setup`, isn't saved and ends with it; pass `{ key }` to provide a keyed instance instead. Context reaches the components of one island, and the whole page on the server, not another island: across islands, use a key.
+
+> [!WARNING]
+> None of this keeps data from the person using the browser: devtools can read any store. Protect data on the server: [guards](/docs/sessions#guards) on routes, loaders that send only what the user may see, and [server-only code](/docs/server-and-browser-code#server-only-modules).
+
+## An instance per key
+
+Stores are global by default: one per page, one per request on the server. `useStore(def, { key })` gives an instance of its own per key, for two editors side by side or a list of widgets. Its `$id` is `<id>:<key>`, and a persisted one is saved under its own key (`fyrqo:<id>:<key>`). `$dispose()` ends an instance: what is waiting for its write is saved, then its effects, saving and cross-tab sync stop, later writes to it (a request answering late) are dropped, and the next `useStore` with that key makes a new one.
+
+In development every store of the page is listed on `globalThis.__FYRQO_STORES__`, for devtools; production builds leave this out.
 
 > [!TIP]
 > Keep stores in `src/stores/`. Rather than one giant store, prefer one store per domain (cart, session, preferences). Unused stores ship no code.

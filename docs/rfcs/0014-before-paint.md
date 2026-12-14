@@ -209,3 +209,19 @@ Additive; nothing breaks. www.fyrqo.com moves its no-flash script to `reflect` p
 - **The name** is `beforePaint`.
 - **`ready()`** runs once per page load. After an in-app navigation, a module listens for the router's navigation
   event if it needs to run again.
+- **The helpers are named exports of `fyrqo/before-paint`**, not a context passed to `fn`: a bundler drops the
+  ones a module doesn't import, so a script that only sets an attribute carries no storage reader. `root()` is a
+  function, so importing the module outside a browser (a test) doesn't touch `document`.
+- **`store(id, { storage, key, version, maxAge })`** returns `Record<string, unknown> | null`, read with the same
+  `openEnvelope` the store uses (`store/envelope.ts`): one format. A module narrows the fields itself.
+- **The default limit is 4096 bytes**, not 2048: reading a store's saved copy brings the deserializer of typed data
+  (Dates, Maps, `undefined`…), about 2 KB minified and 977 bytes with brotli, which left no room for the app's own
+  code. A script that only reads storage or media queries stays in the tens of bytes.
+- **`ready(fn)`** listens to `readystatechange`: the document turns `interactive` before deferred and module scripts
+  run, so `fn` runs before islands start.
+- **The nonce goes on the tag only**: the script's text is the module's, which `withNonce` would rewrite where it
+  says `<script`. The build escapes `</script` and `<!--` in it.
+- **`reflect(el, target, value)`** is exported too: the generated `persist.reflect` script and the store's own
+  update use it, and so can a module.
+- **Reflected stores are found as preferences are**: `defineStore` registers them on the server, and the build
+  reads both registries with one import of the server bundle.

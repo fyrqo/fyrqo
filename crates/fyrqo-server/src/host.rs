@@ -75,7 +75,23 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         Some(fyrqo::spec::Toggle::On(list)) => list.clone(),
         None => d::SHUTDOWN_SIGNALS.iter().map(|s| (*s).to_string()).collect(),
     };
+    // A collector the server can't send to stops the start, like a missing variable.
+    crate::server::telemetry_of(&options).map_err(std::io::Error::other)?;
     let server = Arc::new(Server::new(app, options));
+    if let Some(every) = server.telemetry_interval() {
+        let srv = server.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(every);
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                srv.flush_telemetry().await;
+            }
+        });
+    }
+    // `init` starts now, while the port opens: readiness is 503 until it has run.
+    let starting = server.clone();
+    tokio::spawn(async move { starting.start().await });
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     let addr = listener.local_addr()?;
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);

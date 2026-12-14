@@ -7,6 +7,7 @@ import {
   findCrates,
   rustDts,
   rustToTs,
+  scanCrate,
   workerClientGuard,
 } from '../../src/cli/crates.ts'
 import { dataRef, renameField, renameVariant, scanDataTypes } from '../../src/cli/data-types.ts'
@@ -71,6 +72,28 @@ test('Rust types map to TS like serde JSON', () => {
   expect(rustToTs('Result<User, Error>', known)).toBe('User')
   expect(rustToTs('serde_json::Value')).toBe('unknown')
   expect(rustToTs('SomethingElse')).toBe('unknown')
+  // The derive's mapping (dataRef), shared: paths, lifetimes, Cow, () and one-item tuples.
+  expect(rustToTs("std::collections::HashMap<String, Cow<'a, str>>")).toBe('Record<string, string>')
+  expect(rustToTs('Vec<()>')).toBe('null[]')
+  expect(rustToTs('()')).toBe('void')
+  expect(rustToTs('(u8,)')).toBe('number')
+  expect(rustToTs('anyhow::Result<Vec<User>>', known)).toBe('User[]')
+})
+
+test('an export whose parameter takes a closure (`->`) keeps its other parameters', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-arrow-'))
+  mkdirSync(join(root, 'src'), { recursive: true })
+  writeFileSync(join(root, 'Cargo.toml'), '[package]\nname = "arrows"\nversion = "0.1.0"\n')
+  writeFileSync(
+    join(root, 'src/lib.rs'),
+    '#[fyrqo::export]\npub fn apply(n: Box<dyn Fn(u8) -> u8>, f: Vec<(u8, u8)>, label: String) -> u8 { 0 }\n',
+  )
+  try {
+    const c = scanCrate(root)
+    expect(c?.exports[0]?.params.map((p) => p.name)).toEqual(['n', 'f', 'label'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('the generated declarations and dispatch', () => {
@@ -137,6 +160,21 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
     { package: 'my-server', dir: '/a/server', exports: [] } as never,
   ])
   expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
+})
+
+test('the heap profiler is in the Rust binary only when server.profile.heap asks for it', async () => {
+  const { CRATE_VERSION, cargoToml, serverFeatures } = await import('../../src/cli/rust.ts')
+  for (const profile of [undefined, false, true, { dev: true }, { path: '/p' }, { heap: false }])
+    expect(serverFeatures({ profile })).toEqual([])
+  expect(serverFeatures({ profile: { heap: true } })).toEqual(['memory-profile'])
+  const server = (toml: string) => toml.split('\n').find((l) => l.startsWith('fyrqo-server ='))
+  expect(server(cargoToml('app', '/c'))).toBe('fyrqo-server = { path = "/c/fyrqo-server" }')
+  expect(server(cargoToml('app', '/c', [], ['memory-profile']))).toBe(
+    'fyrqo-server = { path = "/c/fyrqo-server", features = ["memory-profile"] }',
+  )
+  expect(server(cargoToml('app', undefined, [], ['memory-profile']))).toBe(
+    `fyrqo-server = { version = "=${CRATE_VERSION}", features = ["memory-profile"] }`,
+  )
 })
 
 test('workerClientGuard: an island importing a file the host runs only on the server fails the client build', async () => {

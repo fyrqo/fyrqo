@@ -1,7 +1,7 @@
-import { realpathSync } from 'node:fs'
 import { relative, sep } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { parseSync } from 'oxc-parser'
+import { realPath } from '#config/fs'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import type { ExtractedMessage, LocalizeOptions } from './i18n.ts'
 import { type RouteIdIssue, routeFileId, routeIdIssues } from './routes.ts'
@@ -48,14 +48,6 @@ function report(issues: RouteIdIssue[] | undefined, level: 'error' | 'warn' | fa
 const IN_PACKAGE = /[\\/]node_modules[\\/]/
 /** Scripts without JSX that are not in a package: only these are read here, the rest Bun loads itself. */
 const APP_SCRIPT = /^(?!.*[\\/]node_modules[\\/]).*\.[cm]?[jt]s$/
-
-function realPath(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch {
-    return path
-  }
-}
 
 /** `+server.ts`, `+page.ts`, `+layout.ts`: route files without JSX. */
 const ROUTE_SCRIPT = /[\\/]\+(server|page|layout)\.[jt]s$/

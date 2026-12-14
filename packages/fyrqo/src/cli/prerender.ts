@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles, renderNative } from '#adapters/utils'
+import { PRERENDER_HEADER } from '#config/defaults'
 import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
 import { buildPath, fileFor, type RouteDef } from '#router'
 import type { I18nOptions } from '#spec'
@@ -110,7 +111,7 @@ export async function prerenderPages(
       const url = page.url.startsWith('http') ? page.url : `http://localhost${page.url}`
       const res = await handler(
         new Request(url, {
-          headers: { accept: 'text/html', 'x-fyrqo-prerender': '1', ...page.headers },
+          headers: { accept: 'text/html', [PRERENDER_HEADER]: '1', ...page.headers },
         }),
       )
       if (res.status !== 200) throw new Error(`Prerendering ${page.url} returned ${res.status}`)

@@ -1,6 +1,8 @@
-import { readEnv } from '#config'
+import { parseTraceparent, readEnv } from '#config'
 import {
+  CACHE_BUILTIN,
   CACHE_PAGE,
+  CACHE_STATE_HEADER,
   CHANNEL_PREFIX,
   CLOUDFLARE_CHANNELS_BINDING,
   ENV_MODE,
@@ -10,32 +12,53 @@ import {
   ISR_MAX_ENTRIES,
   ISR_SERVE_STALE,
   ISR_STALE_WHILE_REVALIDATE,
+  type ISR_STATES,
   LANG,
   MODE,
+  PRERENDER_HEADER,
   REALTIME_HEARTBEAT,
   REALTIME_MAX_MESSAGE_BYTES,
   REALTIME_TRANSPORTS,
   REDIRECT_STATUS,
   RENDER_TIMEOUT,
+  REQUEST_ID_HEADER,
   SPECULATION_EAGERNESS,
   VIEWPORT,
 } from '#config/defaults'
 import {
   applyHeaderRules,
+  applyNonce,
   type HeaderRule,
   inlineScripts,
   policyKey,
   securityRule,
+  wantsNonce,
+  withNonce,
 } from '#config/headers'
-import { type JSX, Suspense } from '#core'
+import { isRequestId, noneMatch, varyWith } from '#config/http'
+import {
+  END_KEY,
+  I18N_KEY,
+  PREFS_KEY,
+  SESSION_KEY,
+  STATE_KEY,
+  STORES_KEY,
+  URL_KEY,
+} from '#config/keys'
+import { serialize } from '#config/serial'
+import { scriptJson } from '#config/text'
+import { currentScope, type JSX, Suspense } from '#core'
 import { createData } from '#data'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
 import type {
+  AuditEvent,
   Boundary,
+  Cookies,
   EndpointModule,
   ErrorProps,
   Fallback,
+  Guard,
   HeadData,
   LayoutModule,
   LoadingModule,
@@ -58,17 +81,19 @@ import {
   registerStore,
   waitUntil,
 } from './cache.ts'
+import { cookieNamed, createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
 import {
   htmlLang,
-  I18N_KEY,
   type I18nRuntime,
-  PREFS_KEY,
   preferenceAttrs,
   readPreferences,
   seoTags,
   translateHead,
 } from './i18n.ts'
+import { idempotently } from './idempotency.ts'
+import { field, platformEnv } from './platform.ts'
+import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
 import {
   collectState,
   escapeHtml,
@@ -78,9 +103,11 @@ import {
   RenderTimeoutError,
   renderToStream,
   renderToStringAsync,
+  runInRequest,
   SSRNode,
   SWAP_SCRIPT,
 } from './runtime.ts'
+import { noSession, requestSession, sessionConfig } from './session.ts'
 import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
@@ -104,7 +131,10 @@ export type SearchParser = (
   search: unknown,
   params: URLSearchParams,
   strict: boolean,
-) => { value: Record<string, unknown> } | { response: Response }
+) =>
+  | { value: Record<string, unknown> }
+  | { response: Response }
+  | Promise<{ value: Record<string, unknown> } | { response: Response }>
 
 /**
  * Middleware, exported as `handle` from `src/hooks.ts`. Runs for every request (pages,
@@ -117,13 +147,39 @@ export type SearchParser = (
  *     return response
  *   }
  */
+/**
+ * `handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints,
+ * rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
+ * used, and an error it throws is logged, never shown.
+ */
+export type HandleError = (input: {
+  error: unknown
+  ctx: HookContext
+  /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
+  status: number
+  /** Where it happened. */
+  where: 'request' | 'stream' | 'regenerate' | 'error-page'
+}) => unknown
+
 export type Handle = (input: {
   ctx: HookContext
   resolve: (ctx: HookContext) => Promise<Response>
 }) => Response | Promise<Response>
 
+/**
+ * `init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
+ * server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+ */
+export type Init = (input: { env: Record<string, unknown> }) => unknown
+
+/** `audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs). */
+export type AuditSink = (event: AuditEvent) => unknown
+
 export interface Hooks {
   handle?: Handle
+  handleError?: HandleError
+  audit?: AuditSink
+  init?: Init
 }
 
 export interface App {
@@ -144,7 +200,10 @@ export interface App {
   i18n?: I18nRuntime
 }
 
-export type Handler = (request: Request, platform?: unknown) => Promise<Response>
+export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
+  /** Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. */
+  init?(env?: Record<string, unknown>): Promise<void>
+}
 
 type Resolution = ReturnType<I18nRuntime['resolveLocale']>
 
@@ -252,7 +311,7 @@ const tag = (name: string, attrs: Record<string, string>): string =>
     .join('')}>`
 
 const stateScript = (state: Record<string, unknown>, first: boolean): string =>
-  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${JSON.stringify(state).replace(/</g, '\\u003c')}</script>`
+  `<script type="application/json" ${first ? 'id="fyrqo-state"' : 'data-fyrqo-state'}>${scriptJson(serialize(state))}</script>`
 
 const loaderBody = (manifest: ClientManifest): string =>
   manifest.loader.replace(/<\/script/gi, '<\\/script')
@@ -283,12 +342,14 @@ function speculationRules(o: AppOptions): string | undefined {
 export function inlineScriptBodies(manifest: ClientManifest, options: AppOptions = {}): string[] {
   const out = [SWAP_SCRIPT.slice('<script>'.length, -'</script>'.length)]
   if (manifest.loader) out.push(loaderBody(manifest))
+  if (manifest.importMap) out.push(manifest.importMap)
   const rules = speculationRules(options)
   if (rules) out.push(rules)
   if (options.head) out.push(...inlineScripts(options.head))
   // Prerendered pages: preferences and the locale set before the first paint.
   if (options.preferences?.declared?.length) out.push(options.preferences.script)
   if (options.i18n?.script) out.push(options.i18n.script)
+  out.push(...(manifest.beforePaint ?? []))
   return out
 }
 
@@ -310,10 +371,13 @@ function document(
   state: Record<string, unknown> | null,
   extras: PageExtras | undefined,
   path: string,
+  nonce: string | undefined,
 ): string {
   const tail =
-    islands.length > 0 ? (state ? stateScript(state, true) : '') + loaderScript(app, false) : ''
-  return `${documentStart(app, head, islands, false, extras, path)}${body}${tail}</body></html>`
+    islands.length > 0
+      ? (state ? stateScript(state, true) : '') + withNonce(loaderScript(app, false), nonce)
+      : ''
+  return `${documentStart(app, head, islands, false, extras, path, nonce)}${body}${tail}</body></html>`
 }
 
 /** The build marker for the page at `path`: the build, then its policy rules (`#1,3`) if any. */
@@ -330,13 +394,25 @@ function documentStart(
   streaming: boolean,
   extras: PageExtras | undefined,
   path: string,
+  nonce: string | undefined,
 ): string {
   const o = app.options ?? {}
   const nav = clientNavigation(o)
   const viewport = o.viewport ?? VIEWPORT
   let h = '<meta charset="utf-8">'
   if (viewport !== false) h += tag('meta', { name: 'viewport', content: viewport })
-  if (extras) h += extras.scripts
+  // `security.sri`: the import map goes before any module loads, so `import()` of an island is checked too.
+  const sri = app.manifest.integrity ?? {}
+  const modules = islands.length > 0 || (nav !== null && app.manifest.router !== undefined)
+  if (app.manifest.importMap && modules)
+    h += withNonce(`<script type="importmap">${app.manifest.importMap}</script>`, nonce)
+  const checked = (href: string): Record<string, string> =>
+    sri[href] ? { integrity: sri[href] } : {}
+  if (extras) h += withNonce(extras.scripts, nonce)
+  // `app.beforePaint`, after Fyrqo's own (a module can read the attributes they set), before any stylesheet.
+  // The nonce on the tag only: the script's own text is the module's.
+  for (const script of app.manifest.beforePaint ?? [])
+    h += `<script${nonce ? ` nonce="${nonce}"` : ''}>${script}</script>`
   h += `<title>${escapeHtml(head.title ?? '')}</title>`
   if (head.description) h += tag('meta', { name: 'description', content: head.description })
   for (const m of head.meta ?? []) h += tag('meta', m)
@@ -351,7 +427,8 @@ function documentStart(
   if (style) h += `<style>${style.replace(/<\/style/gi, '<\\/style')}</style>`
   for (const href of app.manifest.fonts ?? [])
     h += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
-  if (css && 'href' in css) h += tag('link', { rel: 'stylesheet', href: css.href })
+  if (css && 'href' in css)
+    h += tag('link', { rel: 'stylesheet', href: css.href, ...checked(css.href) })
   const preload = new Set<string>()
   for (const i of islands) {
     if (i.strategy !== 'load' || !(o.islands?.preload ?? ISLAND_PRELOAD)) continue
@@ -359,7 +436,7 @@ function documentStart(
     // The island's catalog chunk loads with it (`fyrqo/i18n`).
     if (i.catalog) preload.add(i.catalog)
   }
-  for (const href of preload) h += tag('link', { rel: 'modulepreload', href })
+  for (const href of preload) h += tag('link', { rel: 'modulepreload', href, ...checked(href) })
   if (nav && app.manifest.router) {
     const { mode: _mode, ...settings } = nav
     h += tag('meta', {
@@ -372,13 +449,18 @@ function documentStart(
         ...(app.manifest.loading ? { loading: app.manifest.loading } : {}),
       }),
     })
-    h += `<script type="module" src="${escapeHtml(app.manifest.router)}"></script>`
+    const integrity = sri[app.manifest.router]
+    h += withNonce(
+      `<script type="module" src="${escapeHtml(app.manifest.router)}"${integrity ? ` integrity="${integrity}"` : ''}></script>`,
+      nonce,
+    )
   }
   const rules = speculationRules(o)
-  if (rules) h += `<script type="speculationrules">${rules}</script>`
-  if (o.head) h += o.head
+  if (rules) h += withNonce(`<script type="speculationrules">${rules}</script>`, nonce)
+  // The app's own head, from its config: trusted, so its scripts get the nonce too.
+  if (o.head) h += withNonce(o.head, nonce)
   const html = extras ? extras.html : ` lang="${escapeHtml(o.lang ?? LANG)}"`
-  return `<!doctype html><html${html}><head>${h}</head><body>${streaming ? SWAP_SCRIPT : ''}`
+  return `<!doctype html><html${html}><head>${h}</head><body>${streaming ? withNonce(SWAP_SCRIPT, nonce) : ''}`
 }
 
 /** The client navigation settings, or `null` in document mode. */
@@ -400,16 +482,6 @@ export function etag(body: string): string {
   return `W/"${body.length.toString(36)}-${(h >>> 0).toString(36)}"`
 }
 
-/** `If-None-Match` matches (weak comparison, as RFC 9110 asks for GET and HEAD). */
-function notModified(header: string | null, tag: string): boolean {
-  if (!header) return false
-  const bare = tag.replace(/^W\//, '')
-  return header.split(',').some((t) => {
-    const v = t.trim()
-    return v === '*' || v.replace(/^W\//, '') === bare
-  })
-}
-
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 const defaulted = new WeakMap<Response, Set<string>>()
 
@@ -418,19 +490,73 @@ function withHeaderRules(
   request: Request,
   response: Response,
   rules: readonly Spec.HeaderRule[],
+  nonce?: string,
 ): Response {
   const path = new URL(request.url).pathname
   const own = defaulted.get(response)
+  const apply = (headers: Headers): void => {
+    applyHeaderRules(headers, path, rules, own)
+    if (nonce) applyNonce(headers, nonce)
+  }
   try {
-    applyHeaderRules(response.headers, path, rules, own)
+    apply(response.headers)
     return response
   } catch {
     // Headers of a `fetch` response or `Response.redirect` cannot change: copy them (not an upgrade's).
     if (isUpgrade(response)) return response
     const copy = new Response(response.body, response)
-    applyHeaderRules(copy.headers, path, rules, own)
+    apply(copy.headers)
     return copy
   }
+}
+
+/** The client's address: the host's (through trusted proxies), else Cloudflare's header on Cloudflare. */
+function clientAddress(request: Request, platform: unknown): string | undefined {
+  const own = field(platform, 'clientAddress')
+  if (typeof own === 'string') return own
+  // `request.cf` exists only on Cloudflare, which sets this header itself.
+  return Reflect.has(request, 'cf')
+    ? (request.headers.get('cf-connecting-ip') ?? undefined)
+    : undefined
+}
+
+/**
+ * `ctx.session.id` of a session the visitor already has, or `undefined` (sessions off, or a new one: its id would be
+ * different on each request until the cookie comes back).
+ */
+function sessionId(ctx: RequestContext): string | undefined {
+  try {
+    return ctx.session.isNew ? undefined : ctx.session.id
+  } catch {
+    return undefined
+  }
+}
+
+/** `ctx` without its nonce. */
+function withoutNonce(ctx: RequestContext): RequestContext {
+  const { nonce: _nonce, ...rest } = ctx
+  return rest
+}
+
+/** The trace id the server gave the request (`server.telemetry`), if any. */
+function traceIdOf(platform: unknown): string | undefined {
+  const id = field(field(platform, 'trace'), 'traceId')
+  return typeof id === 'string' ? id : undefined
+}
+
+/** The request's id: the host's, a valid `X-Request-Id`, the trace id of `traceparent`, or a new one. */
+function requestIdOf(request: Request, platform: unknown): string {
+  const own = field(platform, 'requestId')
+  if (typeof own === 'string' && own) return own
+  const given = request.headers.get(REQUEST_ID_HEADER)
+  if (given && isRequestId(given)) return given
+  return parseTraceparent(request.headers.get('traceparent'))?.traceId ?? crypto.randomUUID()
+}
+
+/** 16 random bytes, base64: a CSP nonce. */
+function newNonce(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return btoa(String.fromCharCode(...bytes))
 }
 
 /** ETag + 304 for pages (unless `app.etag` is off), and no body for HEAD, whatever the runtime does with it. */
@@ -447,7 +573,7 @@ function finish(request: Request, response: Response, tagged: boolean): Response
   ) {
     const tag = etag(body)
     response.headers.set('etag', tag)
-    if (notModified(request.headers.get('if-none-match'), tag)) {
+    if (noneMatch(request.headers.get('if-none-match'), tag)) {
       const headers = new Headers(response.headers)
       headers.delete('content-length')
       return new Response(null, { status: 304, headers })
@@ -464,9 +590,21 @@ function finish(request: Request, response: Response, tagged: boolean): Response
   return response
 }
 
+/** `response` with a `Set-Cookie` added (on a copy when its headers can't change: `Response.redirect`'s). */
+function withCookie(response: Response, cookie: string): Response {
+  try {
+    response.headers.append('set-cookie', cookie)
+    return response
+  } catch {
+    const copy = new Response(response.body, response)
+    copy.headers.append('set-cookie', cookie)
+    return copy
+  }
+}
+
 function plainError(status: number, message: string, headers = new Headers()): Response {
   return htmlResponse(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${status}</title></head><body><h1>${status}</h1><p>${escapeHtml(message)}</p></body></html>`,
+    `<!doctype html><html lang="${LANG}"><head><meta charset="utf-8"><meta name="viewport" content="${VIEWPORT}"><title>${status}</title></head><body><h1>${status}</h1><p>${escapeHtml(message)}</p></body></html>`,
     status,
     headers,
   )
@@ -474,16 +612,16 @@ function plainError(status: number, message: string, headers = new Headers()): R
 
 /** Adds `field` to the response's `Vary` unless it's there (or `*`). */
 function varyOn(response: Response, field: string): Response {
-  const listed = (response.headers.get('vary') ?? '').split(',').map((v) => v.trim().toLowerCase())
-  if (listed.includes('*') || listed.includes(field.toLowerCase())) return response
+  const vary = varyWith(response.headers.get('vary'), field)
+  if (vary === null) return response
   try {
-    response.headers.append('vary', field)
+    response.headers.set('vary', vary)
     return response
   } catch {
     // Immutable headers (a fetched response): a copy that can carry it.
     if (isUpgrade(response)) return response
     const out = new Response(response.body, response)
-    out.headers.append('vary', field)
+    out.headers.set('vary', vary)
     const body = bodies.get(response)
     if (body !== undefined) bodies.set(out, body)
     return out
@@ -521,6 +659,8 @@ function streamResponse(
   headers: Headers,
   extras: PageExtras | undefined,
   path: string,
+  nonce: string | undefined,
+  onError: (e: unknown) => void,
 ): Response {
   const encoder = new TextEncoder()
   const sent = new Set<string>()
@@ -540,7 +680,7 @@ function streamResponse(
   const wake = (): string => {
     if (loader || ctx.islands.length === 0) return ''
     loader = true
-    return loaderScript(app, true)
+    return withNonce(loaderScript(app, true), nonce)
   }
   let open = true
   const body = new ReadableStream<Uint8Array>({
@@ -550,7 +690,7 @@ function streamResponse(
         if (open) controller.enqueue(encoder.encode(html))
       }
       write(
-        `${documentStart(app, head, ctx.islands, true, extras, path)}${stream.shell}${newState(true)}${wake()}`,
+        `${documentStart(app, head, ctx.islands, true, extras, path, nonce)}${stream.shell}${newState(true)}${wake()}`,
       )
       try {
         for await (const chunk of stream.chunks) {
@@ -558,7 +698,7 @@ function streamResponse(
           write(chunk + newState(false) + wake())
         }
       } catch (e) {
-        console.error('[fyrqo] streaming failed:', e)
+        onError(e)
       }
       if (!open) return
       write('</body></html>')
@@ -605,9 +745,63 @@ export function createHandler(app: App): Handler {
   // Without rules from the build (an app made by hand), the default security headers.
   const headerRules = app.options?.headers ?? [securityRule(undefined, 'production', [])]
   if (cors) checkCors(cors)
+  /** `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts. */
+  const nonces = wantsNonce(headerRules)
+  /** An audit event to `audit` in the hooks, else one JSON line on the console. */
+  const writeAudit = (
+    event: string,
+    details: Record<string, unknown>,
+    requestId: string,
+    ip: string | null,
+    locals: Record<string, unknown>,
+    traceId: string | undefined,
+  ): void => {
+    const u = locals.user
+    const id: unknown = u && typeof u === 'object' ? Reflect.get(u, 'id') : u
+    const entry: AuditEvent = {
+      event,
+      at: new Date().toISOString(),
+      requestId,
+      ip,
+      user: typeof id === 'string' || typeof id === 'number' ? id : null,
+      details,
+      ...(traceId ? { traceId } : {}),
+    }
+    const sink = app.hooks?.audit
+    if (!sink) {
+      console.info(JSON.stringify({ audit: entry }))
+      return
+    }
+    try {
+      const out = sink(entry)
+      if (out instanceof Promise) out.catch((e) => console.error('[fyrqo] audit failed:', e))
+    } catch (e) {
+      console.error('[fyrqo] audit failed:', e)
+    }
+  }
+  /** Logs an unexpected error and tells `handleError`, which can't break the answer. */
+  const report = (
+    error: unknown,
+    ctx: HookContext,
+    where: 'request' | 'stream' | 'regenerate' | 'error-page',
+    status: number,
+    label: string,
+  ): void => {
+    console.error(`[fyrqo] ${label} (request ${ctx.requestId}):`, error)
+    const hook = app.hooks?.handleError
+    if (!hook) return
+    const failed = (e: unknown) => console.error('[fyrqo] handleError failed:', e)
+    try {
+      const out = hook({ error, ctx, status, where })
+      if (out instanceof Promise) waitUntil(ctx.platform, out.catch(failed))
+    } catch (e) {
+      failed(e)
+    }
+  }
   /** The latest platform `env` (Workers bindings are the same object for every request). */
   let bindings: Record<string, unknown> | undefined
   const { kv, db, files } = createData(app.options?.data, () => bindings)
+  const sessions = app.options?.session ? sessionConfig(app.options.session, dev) : undefined
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
   const trusted = [
@@ -619,7 +813,7 @@ export function createHandler(app: App): Handler {
   const envMode = readEnv(ENV_MODE)
   /** `FYRQO_MODE` (process env or platform binding) wins over the build's `mode`. */
   const modeFor = (platform: unknown): 'app' | 'api' => {
-    const bound = (platform as { env?: Record<string, unknown> } | undefined)?.env?.[ENV_MODE]
+    const bound = platformEnv(platform)?.[ENV_MODE]
     const value = typeof bound === 'string' ? bound : envMode
     if (value === 'app' || value === 'api') return value
     if (value) console.warn(`[fyrqo] ignoring ${ENV_MODE}="${value}" (expected app or api)`)
@@ -668,7 +862,7 @@ export function createHandler(app: App): Handler {
         const headers = new Headers()
         // Complete HTML (no streaming): it's stored and replayed.
         const request = new Request(ctx.request.url, {
-          headers: { accept: 'text/html', 'x-fyrqo-prerender': '1' },
+          headers: { accept: 'text/html', [PRERENDER_HEADER]: '1' },
         })
         // The copy is for everyone, so nothing of the visitor who caused it gets in: the request has no
         // cookie or other header of theirs, and `locals` is empty (the hooks filled it for that visitor).
@@ -676,7 +870,15 @@ export function createHandler(app: App): Handler {
         const res = await renderPage(
           route.page as PageModule,
           route.layouts,
-          { ...ctx, request, locals: {}, setHeader: (k, v) => headers.set(k, v) },
+          {
+            // Not the visitor's nonce either: the copy serves requests with nonces of their own.
+            ...withoutNonce(ctx),
+            request,
+            locals: {},
+            setHeader: (k, v) => headers.set(k, v),
+            cookies: createCookies(request, headers),
+            session: noSession,
+          },
           headers,
           route.loading,
         )
@@ -746,9 +948,9 @@ export function createHandler(app: App): Handler {
     // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
     const key = cacheKey(ctx.url, i18n ? ctx.locale : undefined, app.options?.isr?.maxHosts)
     const page = route.page as PageModule
-    const send = (entry: CacheEntry, state: 'HIT' | 'STALE' | 'MISS'): Response => {
+    const send = (entry: CacheEntry, state: (typeof ISR_STATES)[number]): Response => {
       const headers = new Headers(entry.headers)
-      headers.set('x-fyrqo-cache', state)
+      headers.set(CACHE_STATE_HEADER, state)
       headers.set('age', String(Math.floor((Date.now() - entry.time) / 1000)))
       // CDNs (Vercel, Netlify, Cloudflare...) keep a copy at the edge with the same rules.
       headers.set(
@@ -765,7 +967,7 @@ export function createHandler(app: App): Handler {
     if (entry && age < seconds * 1000) return send(entry, 'HIT')
     if (entry && age < (seconds + staleFor) * 1000) {
       const task = regenerate(key, route, ctx, seconds).catch((e) =>
-        console.error(`[fyrqo] regenerating ${key} failed:`, e),
+        report(e, ctx, 'regenerate', 200, `regenerating ${key} failed`),
       )
       waitUntil(ctx.platform, task)
       return send(entry, 'STALE')
@@ -799,10 +1001,16 @@ export function createHandler(app: App): Handler {
       dev,
       ...(propsWarn !== undefined ? { propsWarn } : {}),
     }
-    const prerender = ctx.request.headers.get('x-fyrqo-prerender') === '1'
+    const prerender = ctx.request.headers.get(PRERENDER_HEADER) === '1'
     let extras: PageExtras | undefined
+    // The render's scope: the request's (its URL, stores and session), the state this render hands to the browser,
+    // and translation and preferences.
+    // The request's map itself, not a copy: a request renders one page at a time (an error page only after the
+    // page's render has ended), and each render starts its own state.
+    const data = currentScope()?.data ?? new Map<unknown, unknown>([[URL_KEY, ctx.url]])
+    data.set(STATE_KEY, new Map())
+    renderCtx.scope = { data }
     if (i18n || prefs) {
-      const data = new Map<unknown, unknown>()
       extras = { html: '', scripts: '', seo: '' }
       if (i18n) {
         const { o, rt } = i18n
@@ -843,7 +1051,6 @@ export function createHandler(app: App): Handler {
         extras.html += preferenceAttrs(prefs, values)
         if (prerender) extras.scripts = `<script>${prefs.script}</script>${extras.scripts}`
       }
-      renderCtx.scope = { data }
     }
     const base = { params: ctx.params, url: ctx.url }
     const outlet = clientNavigation(app.options ?? {}) !== null
@@ -864,7 +1071,7 @@ export function createHandler(app: App): Handler {
       const body = await renderToStringAsync(render, renderCtx, timeout)
       const state = renderCtx.scope ? collectState(renderCtx.scope) : null
       return htmlResponse(
-        document(app, head, body, renderCtx.islands, state, extras, ctx.url.pathname),
+        document(app, head, body, renderCtx.islands, state, extras, ctx.url.pathname, ctx.nonce),
         status,
         headers,
       )
@@ -873,12 +1080,32 @@ export function createHandler(app: App): Handler {
     if (!stream.streaming) {
       const state = renderCtx.scope ? collectState(renderCtx.scope) : null
       return htmlResponse(
-        document(app, head, stream.shell, renderCtx.islands, state, extras, ctx.url.pathname),
+        document(
+          app,
+          head,
+          stream.shell,
+          renderCtx.islands,
+          state,
+          extras,
+          ctx.url.pathname,
+          ctx.nonce,
+        ),
         status,
         headers,
       )
     }
-    return streamResponse(app, head, stream, renderCtx, status, headers, extras, ctx.url.pathname)
+    return streamResponse(
+      app,
+      head,
+      stream,
+      renderCtx,
+      status,
+      headers,
+      extras,
+      ctx.url.pathname,
+      ctx.nonce,
+      (e) => report(e, ctx, 'stream', status, 'streaming failed'),
+    )
   }
 
   async function renderPage(
@@ -893,8 +1120,10 @@ export function createHandler(app: App): Handler {
     if (method !== 'GET' && method !== 'HEAD') {
       if (!page.action)
         return new Response('Method Not Allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
-      if (crossSite(ctx, trusted))
+      if (crossSite(ctx, trusted)) {
+        ctx.audit('csrf.refused', { path: ctx.url.pathname })
         return new Response('Cross-site form submission', { status: 403 })
+      }
       const result = await page.action(ctx)
       if (result instanceof Response) return withHeaders(result, headers)
       form = result
@@ -976,14 +1205,20 @@ export function createHandler(app: App): Handler {
     headers.set('cache-control', 'no-store')
     const boundary = boundaryFor(status, route, ctx.url.pathname)
     if (!boundary) return plainError(status, message, headers)
-    const props: ErrorProps = { status, message, params: ctx.params, url: ctx.url }
+    const props: ErrorProps = {
+      status,
+      message,
+      params: ctx.params,
+      url: ctx.url,
+      requestId: ctx.requestId,
+    }
     if (stack) props.stack = stack
     const view = (): unknown => boundary.page.default({ ...props, 'client:load': true } as never)
     for (const layouts of [boundary.layouts, []]) {
       try {
         return await renderTree(boundary.page, layouts, ctx, headers, status, () => props, view)
       } catch (e) {
-        console.error('[fyrqo] error page failed to render:', e)
+        report(e, ctx, 'error-page', status, 'error page failed to render')
         if (layouts.length === 0) break
       }
     }
@@ -1004,7 +1239,7 @@ export function createHandler(app: App): Handler {
         : thrown
     const known = e instanceof HttpError
     const status = known ? e.status : 500
-    if (!known) console.error(`[fyrqo] ${route ? `route ${route.id}` : ctx.url.pathname}:`, e)
+    if (!known) report(e, ctx, 'request', 500, route ? `route ${route.id}` : ctx.url.pathname)
     const message = known
       ? e.message
       : dev && e instanceof Error
@@ -1016,8 +1251,12 @@ export function createHandler(app: App): Handler {
     return renderError(status, message, ctx, headers, route, stack)
   }
 
-  async function handle(request: Request, platform: unknown): Promise<Response> {
-    bindings = (platform as { env?: Record<string, unknown> } | undefined)?.env ?? bindings
+  async function handle(
+    request: Request,
+    platform: unknown,
+    nonce: string | undefined,
+  ): Promise<Response> {
+    bindings = platformEnv(platform) ?? bindings
     const url = new URL(request.url)
     if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
       // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
@@ -1035,30 +1274,97 @@ export function createHandler(app: App): Handler {
           userAgent: request.headers.get('user-agent'),
         })
       : undefined
+    // The jar is made when `ctx.cookies` is read; the session needs only its own cookie, found without it.
+    let jar: Cookies | undefined
+    const cookieHeader = sessions ? request.headers.get('cookie') : null
+    // Drawn when read (a log, an audit event, an error page): most requests are none of those.
+    let requestId: string | undefined
+    const idOf = (): string => {
+      requestId ??= requestIdOf(request, platform)
+      return requestId
+    }
+    const locals: Record<string, unknown> = {}
+    const audit = (event: string, details: Record<string, unknown> = {}): void =>
+      writeAudit(
+        event,
+        details,
+        idOf(),
+        clientAddress(request, platform) ?? null,
+        locals,
+        traceIdOf(platform),
+      )
+    // Read before hooks, so they and every loader see it; written to the response once it is ready.
+    const reading = sessions
+      ? requestSession(
+          (name) => cookieNamed(cookieHeader, name),
+          sessions,
+          platform,
+          dev,
+          audit,
+          kv,
+        )
+      : undefined
+    const loaded = reading instanceof Promise ? await reading : reading
     const base: HookContext = {
       request,
       url,
       // Whatever the host passed (or nothing); its shape is the generated `Platform`.
       platform: platform as Platform,
-      locals: {},
+      locals,
+      audit,
       setHeader: (name, value) => headers.set(name, value),
       kv,
       db,
       files,
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
+      get cookies() {
+        jar ??= createCookies(request, headers)
+        return jar
+      },
+      // Read when used: a request that never touches its session makes none.
+      get session() {
+        return loaded ? loaded.session : noSession
+      },
+      get requestId() {
+        return idOf()
+      },
     }
+    // Set, not spread in: no object made per request for a CSP that is off.
+    if (nonce) base.nonce = nonce
     const hook = app.hooks?.handle
-    const run = async (ctx: HookContext): Promise<Response> => {
-      const response = await dispatch(ctx, headers, loc)
-      return loc ? localized(response, ctx, loc) : response
-    }
-    if (!hook) return run(base)
-    try {
-      return await hook({ ctx: base, resolve: run })
-    } catch (e) {
-      return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
-    }
+    // Plain functions, not async ones, where they only hand a promise on: each async layer is a frame and more
+    // microtask turns on every request.
+    const run = loc
+      ? async (ctx: HookContext): Promise<Response> =>
+          localized(await dispatch(ctx, headers, loc), ctx, loc)
+      : (ctx: HookContext): Promise<Response> => dispatch(ctx, headers, loc)
+    const answer = hook
+      ? async (): Promise<Response> => {
+          try {
+            return await hook({ ctx: base, resolve: run })
+          } catch (e) {
+            return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
+          }
+        }
+      : (): Promise<Response> => run(base)
+    // The request's scope: one instance of each store for its hooks, guards, loaders, actions, endpoints and renders
+    // (made here, so a render's copy of the scope shares it). The session's part only when there is one.
+    const data = new Map<unknown, unknown>()
+    data.set(URL_KEY, url)
+    data.set(STORES_KEY, new Map())
+    const scope = { data }
+    if (!loaded) return runInRequest(scope, answer)
+    const ends = new Set<() => void>()
+    // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
+    data.set(SESSION_KEY, loaded)
+    data.set(END_KEY, ends)
+    const response = await runInRequest(scope, answer)
+    // Before the session is written: `session`-scoped stores save into it.
+    for (const end of ends) end()
+    const committing = loaded.commit()
+    const cookie = committing instanceof Promise ? await committing : committing
+    return cookie ? withCookie(response, cookie) : response
   }
 
   /** Redirects to the page in this locale, and `Vary` for pages whose locale was detected. */
@@ -1103,10 +1409,7 @@ export function createHandler(app: App): Handler {
         if (crossSite({ ...base, params: {}, search: {} }, trusted))
           return new Response('Cross-site channel connection', { status: 403 })
         // Cloudflare Workers with the channels Durable Object: the room's object serves it.
-        const ns = channelsNamespace(
-          (base.platform as { env?: unknown } | undefined)?.env,
-          CLOUDFLARE_CHANNELS_BINDING,
-        )
+        const ns = channelsNamespace(platformEnv(base.platform), CLOUDFLARE_CHANNELS_BINDING)
         if (ns) return forwardChannel(ns, name, request, url, base.locals)
         const upgrade = (base.platform as { upgradeWebSocket?: UpgradeWebSocket } | undefined)
           ?.upgradeWebSocket
@@ -1130,7 +1433,7 @@ export function createHandler(app: App): Handler {
     const builtin = builtins.get(url.pathname)
     if (builtin && (request.method === 'GET' || request.method === 'HEAD')) {
       headers.set('content-type', builtin.type)
-      headers.set('cache-control', 'no-cache')
+      headers.set('cache-control', CACHE_BUILTIN)
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
     const api = modeFor(base.platform) === 'api'
@@ -1154,7 +1457,9 @@ export function createHandler(app: App): Handler {
       const ctx: RequestContext = { ...base, params: {}, search: {} }
       return fromThrown(notFound(), ctx, headers, null)
     }
-    const ctx: RequestContext = { ...base, params: found.params as Params, search: {} }
+    // The request's context itself, not a copy: a spread would read every getter on it, and the request id is one
+    // so that a request nobody logs or reports draws none.
+    const ctx: RequestContext = Object.assign(base, { params: found.params as Params, search: {} })
     const { route } = found
     try {
       // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
@@ -1163,7 +1468,7 @@ export function createHandler(app: App): Handler {
         if (!app.parseSearch)
           throw new Error(`route ${route.id} exports \`search\`, but no parser was passed`)
         const strict = (app.options?.invalidSearch ?? INVALID_SEARCH) === '400'
-        const parsed = app.parseSearch(schema, url.searchParams, strict)
+        const parsed = await app.parseSearch(schema, url.searchParams, strict)
         if ('response' in parsed) return withHeaders(parsed.response, headers)
         ctx.search = parsed.value
       }
@@ -1182,13 +1487,52 @@ export function createHandler(app: App): Handler {
         if (loc.vary) for (const v of loc.vary) to.headers.append('vary', v)
         return answer(to)
       }
+      const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
+      // Rate limits first: a refused request runs nothing of the app.
+      const limits =
+        app.options?.rateLimit || leaf?.rateLimit
+          ? matchingRules(app.options?.rateLimit, url.pathname)
+          : undefined
+      if (limits && leaf?.rateLimit) limits.push([route.id, leaf.rateLimit])
+      if (limits && limits.length > 0) {
+        const limited = await checkRateLimits(
+          limits,
+          ctx.kv,
+          (key) =>
+            (key === 'session' ? sessionId(ctx) : undefined) ??
+            clientAddress(request, ctx.platform),
+          Date.now(),
+        )
+        if (limited.retryAfter !== undefined) {
+          ctx.audit('rate.limited', { route: route.id })
+          return answer(tooManyRequests(limited))
+        }
+        for (const [k, v] of limited.headers) headers.append(k, v)
+      }
+      const guarding = guard(route, ctx, leaf)
+      const guarded = guarding && (await guarding)
+      if (guarded) return answer(withHeaders(guarded, headers))
+      /** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer. */
+      const once = (run: () => Promise<Response>): Promise<Response> =>
+        leaf?.idempotent
+          ? idempotently(
+              request,
+              ctx.kv,
+              `${route.id}:${sessionId(ctx) ?? clientAddress(request, ctx.platform) ?? ''}`,
+              leaf.idempotent,
+              run,
+            )
+          : run()
       if (route.endpoint && !wantsPage) {
         // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
         // without CORS. Refuse cross-site form submissions to endpoints too.
-        if (isForm(request) && crossSite(ctx, trusted))
+        if (isForm(request) && crossSite(ctx, trusted)) {
+          ctx.audit('csrf.refused', { path: ctx.url.pathname })
           return new Response('Cross-site form submission', { status: 403 })
+        }
         // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
-        return answer(withHeaders(await callEndpoint(route.endpoint, ctx), headers))
+        const endpoint = route.endpoint
+        return answer(withHeaders(await once(() => callEndpoint(endpoint, ctx)), headers))
       }
       const revalidate = route.page?.revalidate
       if (
@@ -1196,7 +1540,7 @@ export function createHandler(app: App): Handler {
         revalidate !== undefined &&
         !dev &&
         (request.method === 'GET' || request.method === 'HEAD') &&
-        request.headers.get('x-fyrqo-prerender') !== '1' &&
+        request.headers.get(PRERENDER_HEADER) !== '1' &&
         !notShared(route.page.cache) &&
         // Decided before the lookup: hooks that marked this request's answer personal (a cookie, `private`,
         // `no-store`) get a render of its own, whatever copy the cache holds.
@@ -1204,19 +1548,37 @@ export function createHandler(app: App): Handler {
         !notShared(headers.get('cache-control'))
       )
         return answer(await fromCache(route, ctx, revalidate, headers))
-      if (route.page)
-        return answer(await renderPage(route.page, route.layouts, ctx, headers, route.loading))
+      const page = route.page
+      if (page)
+        return answer(
+          await once(() => renderPage(page, route.layouts, ctx, headers, route.loading)),
+        )
       return new Response('Method Not Allowed', { status: 405 })
     } catch (e) {
       return fromThrown(e, ctx, headers, route)
     }
   }
 
-  return async (request, platform) => {
+  let initialized: Promise<void> | undefined
+  const init = (env?: Record<string, unknown>): Promise<void> => {
+    const hook = app.hooks?.init
+    initialized ??= hook
+      ? Promise.resolve().then(async () => void (await hook({ env: env ?? {} })))
+      : Promise.resolve()
+    return initialized
+  }
+  const respond: Handler = async (request, platform) => {
+    // On hosts that never call `init` first (Workers, functions), the first request runs it.
+    if (app.hooks?.init) await init(envOf(platform))
     try {
       if (cors && isPreflight(request)) return preflight(request, cors)
-      let response = finish(request, await handle(request, platform), app.options?.etag ?? ETAG)
-      if (headerRules.length > 0) response = withHeaderRules(request, response, headerRules)
+      const nonce = nonces ? newNonce() : undefined
+      let response = finish(
+        request,
+        await handle(request, platform, nonce),
+        app.options?.etag ?? ETAG,
+      )
+      if (headerRules.length > 0) response = withHeaderRules(request, response, headerRules, nonce)
       return cors ? withCors(request, response, cors) : response
     } catch (e) {
       if (e instanceof Response) return e
@@ -1226,6 +1588,13 @@ export function createHandler(app: App): Handler {
       return headerRules.length > 0 ? withHeaderRules(request, failed, headerRules) : failed
     }
   }
+  if (app.hooks?.init) respond.init = init
+  return respond
+}
+
+/** The host's `env` bindings on a platform object, if it has them. */
+function envOf(platform: unknown): Record<string, unknown> {
+  return { ...platformEnv(platform) }
 }
 
 /** `decodeURIComponent(s)`, or `s` itself when its escapes are malformed. */
@@ -1235,6 +1604,37 @@ function decodedOr(s: string): string {
   } catch {
     return s
   }
+}
+
+/**
+ * The route's guards, outermost layout first, then the page's or endpoint's own: the first that refuses answers.
+ * A returned `Response` is the answer; `false` is a 403 (thrown, so the error page renders).
+ */
+/** Runs the route's guards, layouts' first; `undefined` (not a promise) when it has none, the common case. */
+function guard(
+  route: RouteDef,
+  ctx: RequestContext,
+  leaf: { guard?: Guard } | undefined,
+): Promise<Response | undefined> | undefined {
+  const guards: Guard[] = []
+  for (const l of route.layouts) if (l.guard) guards.push(l.guard)
+  if (leaf?.guard) guards.push(leaf.guard)
+  return guards.length > 0 ? runGuards(route, ctx, guards) : undefined
+}
+
+async function runGuards(
+  route: RouteDef,
+  ctx: RequestContext,
+  guards: Guard[],
+): Promise<Response | undefined> {
+  for (const g of guards) {
+    const result = await g(ctx)
+    if (result instanceof Response || result === false)
+      ctx.audit('guard.denied', { route: route.id, status: result === false ? 403 : result.status })
+    if (result instanceof Response) return result
+    if (result === false) throw new HttpError(403, 'Forbidden')
+  }
+  return undefined
 }
 
 async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {

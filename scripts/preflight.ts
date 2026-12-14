@@ -6,6 +6,7 @@
  *   bun run preflight --rust     and the Rust job (fmt, clippy, tests, wasm32) with the TS ↔ Rust parity run
  *   bun run preflight --e2e      and the browser and adapter tests (Chrome; CHROME_PATH)
  *   bun run preflight --codeql   and GitHub's code scanning (`scripts/codeql.ts`; needs the CodeQL CLI)
+ *   bun run preflight --bench    and the benchmarks against the base, with CI's thresholds (measured, never cached)
  *
  * The checks run as units (`scripts/registry.json`): the unit tests one area of `fyrqo` (or one script's test) at
  * a time, then the coverage check over all of their reports; fmt, clippy and the tests one crate at a time; the
@@ -19,8 +20,13 @@
  *   bun run preflight --affected   runs nothing: each unit that would run, and why (the path from what changed)
  *   bun run preflight --no-cache   runs everything, and writes every result again
  *   bun run preflight --status     the results, the tree each was taken at, and whether they hold for the tree now
+ *
+ * Every unit run is added to `.preflight/history.jsonl` with its duration and peak memory: a unit much slower or
+ * heavier than its recent passes on this machine is reported (`slower …`), and so is one that passed and failed on
+ * the same inputs (`flaky …`). Both are warnings (`scripts/preflight-history.ts`).
  * CI keeps nothing between runs: it runs everything on every pull request and on main.
  */
+
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { merge } from './coverage-check.ts'
@@ -42,6 +48,15 @@ import {
   verdict,
   why,
 } from './preflight-cache.ts'
+import {
+  appendHistory,
+  flaky,
+  HISTORY,
+  type HistoryEntry,
+  machine,
+  readHistory,
+  regressions,
+} from './preflight-history.ts'
 import { generate, type Job, type Registry } from './registry.ts'
 
 const ROOT = join(import.meta.dir, '..')
@@ -211,11 +226,26 @@ if (import.meta.main) {
     saveStore(store, state.blobs, state.tree)
   }
   /** Runs one command, its output to the unit's log. */
-  const execute = (cmd: string[], log: string): { code: number; seconds: number } => {
+  /** This run's units, for the history: how long each took and its peak memory. */
+  const runs: HistoryEntry[] = []
+  const where = machine()
+  /** Runs one command, its output to the unit's log; its peak memory (the whole process tree) is noted. */
+  const execute = (cmd: string[], log: string, id?: string): { code: number; seconds: number } => {
     const started = performance.now()
     const r = Bun.spawnSync([...wrap, ...cmd], { cwd: ROOT, stdout: 'pipe', stderr: 'pipe' })
     writeFileSync(log, `$ ${cmd.join(' ')}\n${r.stdout.toString()}${r.stderr.toString()}`)
-    return { code: r.exitCode ?? 1, seconds: Math.round((performance.now() - started) / 1000) }
+    const seconds = Math.round((performance.now() - started) / 100) / 10
+    if (id)
+      runs.push({
+        unit: id,
+        hash: reg.units[id] ? hasher.hash(id) : '',
+        result: r.exitCode === 0 ? 'pass' : 'fail',
+        seconds,
+        peakMb: Math.round(Number(r.resourceUsage?.maxRSS ?? 0) / 2 ** 20),
+        date: now(),
+        machine: where,
+      })
+    return { code: r.exitCode ?? 1, seconds: Math.round(seconds) }
   }
   const show = (
     id: string,
@@ -238,7 +268,7 @@ if (import.meta.main) {
         console.log(`cached ${id} (nothing that runs needs it)`)
         continue
       }
-      const r = execute(unit.cmd, log)
+      const r = execute(unit.cmd, log, id)
       ran++
       if (r.code !== 0) failed.push(id)
       show(id, r.code === 0 ? 'pass' : 'fail', r.seconds, log)
@@ -285,7 +315,11 @@ if (import.meta.main) {
     const coverage = join(LOGS, 'coverage-run', fileName(id))
     rmSync(junit, { force: true })
     rmSync(coverage, { recursive: true, force: true })
-    const r = execute(command(reg, id, { ...(from ? { base: from } : {}), junit, coverage }), log)
+    const r = execute(
+      command(reg, id, { ...(from ? { base: from } : {}), junit, coverage }),
+      log,
+      id,
+    )
     ran++
     const report =
       unit.kind === 'test' && existsSync(junit) ? readJunit(readFileSync(junit, 'utf8')) : undefined
@@ -298,6 +332,8 @@ if (import.meta.main) {
       keepReport(id, hasher.hash(id), text, state.blobs)
     }
     remember(id, v, r.seconds)
+    const last = runs.at(-1)
+    if (last?.unit === id) last.result = v.result
     if (v.result === 'fail') failed.push(id)
     if (v.result === 'incomplete') incomplete.push(id)
     show(
@@ -308,6 +344,27 @@ if (import.meta.main) {
       v.result === 'incomplete' ? `${v.skip} skipped, no test, or a test file with .only` : '',
     )
   }
+  // `--bench`: the benchmarks against the base, as CI runs them on a pull request (measured, never cached).
+  if (args.includes('--bench')) {
+    for (const suite of ['reactivity', 'server']) {
+      const id = `bench:${suite}`
+      const log = join(LOGS, `${fileName(id)}.log`)
+      const r = execute(
+        ['bun', 'scripts/bench-compare.ts', '--base', from ?? 'origin/main', '--suite', suite],
+        log,
+        id,
+      )
+      ran++
+      if (r.code !== 0) failed.push(id)
+      show(id, r.code === 0 ? 'pass' : 'fail', r.seconds, log)
+    }
+  }
+  // Trends (RFC 0029): slower or heavier than usual, and flaky units. Reported, never failing the run.
+  const history = join(ROOT, HISTORY)
+  const past = readHistory(history)
+  appendHistory(history, runs)
+  for (const line of regressions(past, runs)) console.log(`slower ${line}`)
+  for (const line of flaky([...past, ...runs])) console.log(`flaky  ${line}`)
   const counts = `(${ran} run, ${kept} cached)`
   if (failed.length) {
     console.log(`PREFLIGHT FAILED: ${failed.join(' ')} ${counts}`)

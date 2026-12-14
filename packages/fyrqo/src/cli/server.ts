@@ -8,7 +8,16 @@ export type {
   SearchParams,
 } from '#router'
 export { href } from '#router'
-export type { CacheEntry, CacheStore, Handle, HookContext, TypedResponse } from '#server'
+export type {
+  AuditSink,
+  CacheEntry,
+  CacheStore,
+  Handle,
+  HandleError,
+  HookContext,
+  Init,
+  TypedResponse,
+} from '#server'
 export {
   defer,
   error,

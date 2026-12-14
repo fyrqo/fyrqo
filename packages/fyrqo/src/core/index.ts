@@ -21,7 +21,7 @@ export {
   settled,
 } from './flow.ts'
 export type { Component, JSX, ParentProps } from './jsx.ts'
-export type { ReadonlySignal, Scope } from './reactive.ts'
+export type { Equals, ReadonlySignal, Scope, SignalOptions } from './reactive.ts'
 export {
   batch,
   computed,
@@ -36,6 +36,7 @@ export {
   runInScope,
   runWithOwner,
   Signal,
+  setScopeLookup,
   signal,
   untrack,
 } from './reactive.ts'

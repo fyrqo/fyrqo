@@ -4,9 +4,10 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { ApiDocsOptions } from '#api-docs'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
 import * as d from '#config/defaults'
+import { SQLITE_PATH } from '#config/defaults'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import type { DataOptions } from '#data'
-import type { OpenApiOptions } from '#openapi'
+import type { JsonSchemaConverter, OpenApiOptions } from '#openapi'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
 import type { DepEquivalent } from './add.ts'
@@ -221,8 +222,16 @@ export interface FyrqoConfig {
     maxQueuedBytes?: number
     transports?: ('websocket' | 'sse')[]
   }
-  /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`. */
-  app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data' | 'headers'>
+  /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. */
+  app?: Omit<AppOptions, 'dev' | 'mode' | 'cors' | 'data' | 'headers'> & {
+    /**
+     * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package
+     * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`.
+     */
+    beforePaint?: string[]
+    /** The most bytes a before-paint script may have once minified. Default 4096. */
+    beforePaintMaxBytes?: number
+  }
   /**
    * Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`.
    * An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`.
@@ -293,6 +302,12 @@ export interface FyrqoConfig {
   /** Size budgets enforced by `fyrqo build`. */
   budgets?: Budgets
   /**
+   * Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an
+   * error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev
+   * server always has them.
+   */
+  sourcemap?: boolean | 'hidden'
+  /**
    * `document` (default): normal page loads, made instant by prerendering, 0 KB of JS.
    * `client`: links and forms update the page in place (about 6 KB), with navigation state,
    * loading UI, prefetching and enhanced forms. Same as `app.navigation`.
@@ -331,6 +346,11 @@ export interface I18nConfig {
   /** `domain` routing: host → locale. */
   domains?: Record<string, string>
   queryParam?: string
+  /**
+   * Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and
+   * Fyrqo's own `/_fyrqo`: `['/files']`.
+   */
+  unlocalized?: string[]
   detect?: ('url' | 'cookie' | 'header')[]
   cookie?: { name?: string; maxAge?: number } | false
   /** Locales written by people, never machine-translated. */
@@ -373,6 +393,7 @@ export interface ResolvedI18n {
   routing: NonNullable<I18nConfig['routing']>
   domains: Record<string, string>
   queryParam: string
+  unlocalized: string[]
   detect: ('url' | 'cookie' | 'header')[]
   cookie: { name: string; maxAge: number } | false
   authored: string[]
@@ -473,6 +494,7 @@ export function resolveI18n(root: string, i: I18nConfig): ResolvedI18n {
     routing,
     domains,
     queryParam: i.queryParam ?? d.I18N_QUERY_PARAM,
+    unlocalized: i.unlocalized ?? [],
     detect: i.detect ?? (d.I18N_DETECT as ResolvedI18n['detect']),
     cookie,
     authored: i.authored ?? [],
@@ -506,6 +528,8 @@ export interface ResolvedConfig {
   api: ResolvedApi
   rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
   app: Omit<AppOptions, 'dev'>
+  /** `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. */
+  beforePaint: { modules: string[]; maxBytes: number }
   headers: HeadersConfig
   security: SecurityConfig
   icon?: ResolvedIcon
@@ -535,6 +559,7 @@ export interface ResolvedConfig {
   cssAssetInlineLimit: number
   fontPreloads: number
   budgets: Required<Budgets>
+  sourcemap: boolean | 'hidden'
   port: number
   portAttempts: number
 }
@@ -608,6 +633,16 @@ export interface ApiConfig {
     include?: string[]
     exclude?: string[]
   }
+  /**
+   * Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library
+   * doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`).
+   */
+  toJsonSchema?: JsonSchemaConverter
+  /**
+   * Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts`
+   * at `/v1/users`. Pages stay where their folders put them. Default: none.
+   */
+  base?: string
   docs?: Omit<ApiDocsOptions, 'tryIt'> & {
     /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */
     enabled?: Env<boolean>
@@ -626,6 +661,10 @@ export interface ResolvedApi {
   openapiPath: string | null
   output: string | null
   docs: (ApiDocsOptions & { path: string; staticOut: string | null }) | null
+  /** `api.toJsonSchema`. */
+  toJsonSchema: JsonSchemaConverter | null
+  /** `api.base`, when set. */
+  base: string | undefined
 }
 
 async function resolveApi(
@@ -637,7 +676,10 @@ async function resolveApi(
   const dc = api?.docs
   const openapiOn = resolveEnv(o?.enabled, stage, d.OPENAPI_ENABLED)
   const docsOn = resolveEnv(dc?.enabled, stage, d.API_DOCS_ENABLED)
-  if (!openapiOn && !docsOn) return { document: null, openapiPath: null, output: null, docs: null }
+  const toJsonSchema = api?.toJsonSchema ?? null
+  const base = api?.base
+  if (!openapiOn && !docsOn)
+    return { document: null, openapiPath: null, output: null, docs: null, toJsonSchema, base }
   let info = o?.info
   if (!info) {
     const file = join(root, 'package.json')
@@ -671,13 +713,17 @@ async function resolveApi(
         : null,
     output: openapiOn && o?.output ? join(root, o.output) : null,
     docs,
+    toJsonSchema,
+    base,
   }
 }
 
 /** SQLite paths are relative to the project root (`:memory:` stays). */
 function resolveDataPaths(root: string, data: DataOptions): DataOptions {
   const fix = <T extends { path?: string }>(d: T | undefined): T | undefined =>
-    d?.path && d.path !== ':memory:' && !isAbsolute(d.path) ? { ...d, path: join(root, d.path) } : d
+    d?.path && d.path !== SQLITE_PATH && !isAbsolute(d.path)
+      ? { ...d, path: join(root, d.path) }
+      : d
   const kv = fix(data.kv)
   const db = fix(data.db)
   // The `fs` file store always gets an absolute folder (`.data/files` by default).
@@ -766,9 +812,13 @@ export async function loadConfig(
         ...(await packageName(root)),
       })
     : undefined
-  const app = config.navigation
-    ? { ...config.app, navigation: config.navigation }
-    : { ...config.app }
+  // Before-paint modules are the build's input; the runtimes get the scripts it makes (the manifest).
+  const {
+    beforePaint = [],
+    beforePaintMaxBytes = d.BEFORE_PAINT_MAX_BYTES,
+    ...appOptions
+  } = config.app ?? {}
+  const app = config.navigation ? { ...appOptions, navigation: config.navigation } : appOptions
   const resolved: ResolvedConfig = {
     root,
     stage,
@@ -795,6 +845,7 @@ export async function loadConfig(
       ...(config.realtime ? { realtime: config.realtime } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),
     },
+    beforePaint: { modules: beforePaint, maxBytes: beforePaintMaxBytes },
     headers: config.headers ?? {},
     security: config.security ?? {},
     ...(icon ? { icon } : {}),
@@ -833,6 +884,7 @@ export async function loadConfig(
       clientJs: config.budgets?.clientJs ?? d.BUDGET_CLIENT_JS,
       css: config.budgets?.css ?? d.BUDGET_CSS,
     },
+    sourcemap: config.sourcemap ?? d.SOURCEMAP,
     port: config.port ?? d.DEV_PORT,
     portAttempts: config.portAttempts ?? d.PORT_ATTEMPTS,
   }

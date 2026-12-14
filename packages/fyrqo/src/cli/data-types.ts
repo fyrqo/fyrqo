@@ -25,8 +25,8 @@ interface Serde {
   flatten: boolean
 }
 
-/** Splits on top-level commas (outside `<([{` and strings). */
-function splitTop(s: string): string[] {
+/** Splits on top-level commas (outside `<([{` and strings; the `>` of `->` closes nothing). */
+export function splitTop(s: string): string[] {
   const out: string[] = []
   let depth = 0
   let cur = ''
@@ -157,8 +157,18 @@ const wrap = (ts: string): string => (ts.includes(' | ') || ts.includes(' & ') ?
 
 const NUMBER = /^(?:[iu](?:8|16|32|64|128|size)|f32|f64)$/
 
-/** A field type as `Data::ts_ref()` writes it; names it cannot resolve go to `refs`. */
-export function dataRef(rust: string, refs: Set<string>): string {
+/**
+ * A field type as `Data::ts_ref()` writes it (serde's JSON mapping). A type name it cannot resolve goes through
+ * `named`: by default added to `refs` and written as it is.
+ */
+export function dataRef(
+  rust: string,
+  refs: Set<string>,
+  named: (name: string) => string = (name) => {
+    refs.add(name)
+    return name
+  },
+): string {
   const t = rust
     .trim()
     .replace(/^&\s*(?:'\w+\s+)?(?:mut\s+)?/, '')
@@ -172,7 +182,7 @@ export function dataRef(rust: string, refs: Set<string>): string {
   if (generic) {
     const name = (generic[1] as string).split('::').pop() as string
     const args = splitTop(generic[2] as string).filter((a) => !a.startsWith("'"))
-    const arg = (i: number): string => dataRef(args[i] ?? '', refs)
+    const arg = (i: number): string => dataRef(args[i] ?? '', refs, named)
     if (['Vec', 'VecDeque', 'HashSet', 'BTreeSet', 'IndexSet'].includes(name))
       return `${wrap(arg(0))}[]`
     if (name === 'Option') return `${arg(0)} | null`
@@ -180,18 +190,16 @@ export function dataRef(rust: string, refs: Set<string>): string {
     if (['HashMap', 'BTreeMap', 'IndexMap'].includes(name)) return `Record<string, ${arg(1)}>`
   }
   const slice = /^\[(.+?)(?:;\s*[^\]]+)?\]$/s.exec(t)
-  if (slice) return `${wrap(dataRef(slice[1] as string, refs))}[]`
+  if (slice) return `${wrap(dataRef(slice[1] as string, refs, named))}[]`
   const tuple = /^\((.*)\)$/s.exec(t)
   if (tuple) {
     const items = splitTop(tuple[1] as string)
     return items.length === 1
-      ? dataRef(items[0] as string, refs)
-      : `[${items.map((x) => dataRef(x, refs)).join(', ')}]`
+      ? dataRef(items[0] as string, refs, named)
+      : `[${items.map((x) => dataRef(x, refs, named)).join(', ')}]`
   }
   const last = t.split('::').pop() as string
-  if (!/^[A-Za-z_]\w*$/.test(last)) return 'unknown'
-  refs.add(last)
-  return last
+  return /^[A-Za-z_]\w*$/.test(last) ? named(last) : 'unknown'
 }
 
 /** `pub(crate) r#type: Type`: the name and the type. */

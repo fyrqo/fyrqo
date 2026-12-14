@@ -50,7 +50,7 @@ pub fn load(builder: AppBuilder, dist: &Path) -> std::io::Result<fyrqo::App> {
 /// Sets up `ctx.kv` / `ctx.db` from the `data` options.
 pub fn with_data(mut builder: AppBuilder, data: fyrqo::data::DataOptions) -> std::io::Result<AppBuilder> {
     use fyrqo::data::Driver;
-    let path = |d: &fyrqo::data::DriverOptions| d.path.clone().unwrap_or_else(|| ":memory:".into());
+    let path = |d: &fyrqo::data::DriverOptions| d.path.clone().unwrap_or_else(|| fyrqo::defaults::SQLITE_PATH.into());
     if let Some(kv) = &data.kv {
         match kv.driver {
             Driver::Memory => {}
@@ -120,6 +120,8 @@ pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> s
         env: Arc::new(HashMap::new()),
         tasks: tokio_util::task::TaskTracker::new(),
         client: None,
+        request_id: None,
+        trace_id: None,
     });
     let mut done = Vec::new();
     for path in paths {
@@ -168,6 +170,8 @@ pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io
         env: Arc::new(HashMap::new()),
         tasks: tokio_util::task::TaskTracker::new(),
         client: None,
+        request_id: None,
+        trace_id: None,
     });
     for job in jobs {
         // An absolute URL: a locale's domain (`i18n` with `domain` routing).
@@ -175,7 +179,7 @@ pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io
         let mut req = http::Request::builder()
             .uri(url)
             .header("accept", if job.page { "text/html" } else { "*/*" })
-            .header("x-fyrqo-prerender", "1");
+            .header(fyrqo::defaults::PRERENDER_HEADER, "1");
         for (k, v) in &job.headers {
             req = req.header(k.as_str(), v.as_str());
         }
@@ -218,10 +222,16 @@ pub fn start(builder: AppBuilder, prerender_paths: &[&str]) -> std::io::Result<(
         return Ok(());
     }
     let options = serve_options(&dist)?;
+    // A profiling build (`server.profile: { heap: true }`): the heap profile is written beside the binary when the
+    // server stops, and served at the profile endpoint on request.
+    #[cfg(feature = "memory-profile")]
+    crate::profile::heap::start(dist.join("server").join("memory-profile.json"));
     rt.block_on(async move {
         let running = serve(Arc::new(app), options, args).await?;
         println!("fyrqo listening on {}", running.url());
         running.wait().await;
+        #[cfg(feature = "memory-profile")]
+        crate::profile::heap::stop();
         Ok(())
     })
 }

@@ -1,0 +1,17 @@
+/**
+ * `fyrqo/test` (RFC 0024): test an app at every level, with full types: a component or island (`render`,
+ * `user`), its server HTML (`html`, `hydrate`), a store (`testStore`), a loader, action or endpoint
+ * (`createContext`), and the whole app in-process (`testClient`, `loadApp`). Time and the network are
+ * `clock` and `mockFetch`. Never part of a production build.
+ */
+export type { App, TestClient, TestClientOptions } from './client.ts'
+export { loadApp, testClient } from './client.ts'
+export { clock, duration } from './clock.ts'
+export type { ContextOptions, TestContext } from './context.ts'
+export { createContext, memoryFiles, memorySession } from './context.ts'
+export type { MockAnswer, MockedFetch } from './fetch.ts'
+export { mockFetch } from './fetch.ts'
+export type { Queries, Rendered } from './render.ts'
+export { cleanup, html, hydrate, render, user, within } from './render.ts'
+export type { TestStoreOptions } from './store.ts'
+export { testStore } from './store.ts'

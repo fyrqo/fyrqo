@@ -9,13 +9,16 @@
  * Without JavaScript, or when anything unexpected happens (a non-HTML response, a new build,
  * a network failure), it falls back to a normal page load.
  */
+
 import {
+  NAV_HEADER,
   NAV_PREFETCH_MAX_BYTES,
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
   NAV_SHOW_AFTER,
   NAV_STEP_TIMEOUT,
 } from '#config/defaults'
+import { STORES_KEY, SWAP_KEY } from '#config/keys'
 import { attr, mergeHead, morph, remember, served } from './morph.ts'
 import {
   closeLayers,
@@ -24,6 +27,7 @@ import {
   type Navigation,
   shared,
 } from './navigation.ts'
+import { trustedHTML } from './trusted.ts'
 
 interface Config {
   /** `hover` (default), `viewport` or `none`. */
@@ -56,7 +60,7 @@ interface SwapHooks {
   apply: (next: Document) => void
 }
 const swapHooks = (): SwapHooks | undefined =>
-  (globalThis as Record<symbol, SwapHooks | undefined>)[Symbol.for('fyrqo.swap')]
+  (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
 
 interface HistoryState {
   fyrqo?: 1
@@ -160,7 +164,7 @@ function showLoading(to: URL): void {
   const skeleton = document.createElement('div')
   skeleton.setAttribute('slot', SLOT)
   skeleton.style.display = 'contents'
-  skeleton.innerHTML = page.html
+  skeleton.innerHTML = trustedHTML(page.html)
   outlet.append(skeleton)
   stashed = { outlet, skeleton }
   slot(outlet, ` name="${SLOT}"`)
@@ -170,7 +174,7 @@ function showLoading(to: URL): void {
 /** What the outlet shows: its content (the default slot), or only the `+loading` page. */
 function slot(outlet: Element, name = ''): void {
   const shadow = outlet.shadowRoot ?? outlet.attachShadow({ mode: 'open' })
-  shadow.innerHTML = `<slot${name}></slot>`
+  shadow.innerHTML = trustedHTML(`<slot${name}></slot>`)
 }
 
 /** Takes the `+loading` page away: the outlet shows its own content again. */
@@ -218,7 +222,7 @@ const emit = (name: string, detail: unknown): boolean =>
 
 async function load(url: URL, init: RequestInit, signal?: AbortSignal): Promise<Loaded> {
   const headers = new Headers(init.headers)
-  headers.set('x-fyrqo-nav', '1')
+  headers.set(NAV_HEADER, '1')
   headers.set('accept', 'text/html')
   const res = await fetch(url, {
     ...init,
@@ -321,7 +325,7 @@ function swap(next: Document): void {
   restoreContent()
   morph(document.body, next.body)
   // New server state for stores created on this page (live stores keep their values).
-  const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[Symbol.for('fyrqo.stores')]
+  const reg = (globalThis as Record<symbol, { serverState?: unknown }>)[STORES_KEY]
   if (reg) reg.serverState = undefined
 }
 
@@ -464,7 +468,7 @@ async function go(href: string, options: GoOptions): Promise<void> {
     const loaded = await page
     if (ctl !== controller) return
     const next = loaded.type.includes('text/html')
-      ? new DOMParser().parseFromString(loaded.html, 'text/html')
+      ? new DOMParser().parseFromString(trustedHTML(loaded.html), 'text/html')
       : null
     if (options.form && !next) {
       // A form answered with something that is not a page (JSON, a file). Asking the browser to load its URL
@@ -610,6 +614,9 @@ window.addEventListener('click', (e) => {
   void go(url.href, { type: 'link' })
 })
 
+/** Forms whose submission is on its way. */
+const submitting = new WeakSet<HTMLFormElement>()
+
 /**
  * A form's fields as the browser sends them URL-encoded (HTML's "convert to a list of name-value pairs"): a file
  * is its name, and every line break in a name or a value is CRLF.
@@ -656,18 +663,26 @@ window.addEventListener('submit', (e) => {
     void go(action.href, { type: 'form' })
     return
   }
+  // A second click while the first submission is on its way sends nothing.
+  if (submitting.has(form)) return
+  submitting.add(form)
   // A post can change the session (signing in or out): pages fetched before it may be stale.
   for (const key of prefetched.keys()) drop(key)
+  // One key per submission: a server that keeps them (`export const idempotent`) runs a retried one once.
+  const key = { 'idempotency-key': `"${crypto.randomUUID()}"` }
   void go(action.href, {
     type: 'form',
     form: {
       method: method.toUpperCase(),
       // The content type as a form sends it (a fetch would add a charset to it).
       ...(enctype === 'multipart/form-data'
-        ? { body: data }
-        : { body: pairs(data), headers: { 'content-type': 'application/x-www-form-urlencoded' } }),
+        ? { body: data, headers: key }
+        : {
+            body: pairs(data),
+            headers: { ...key, 'content-type': 'application/x-www-form-urlencoded' },
+          }),
     },
-  })
+  }).finally(() => submitting.delete(form))
 })
 
 window.addEventListener('popstate', (e) => {
@@ -743,7 +758,10 @@ else {
     { passive: true },
   )
 }
-addEventListener('pagehide', noteScroll)
+// Leaving the document for good: the last position is written. Not when the page goes into the back/forward cache
+// (`persisted`): it comes back as it was, scroll included, and Chrome evicts a page that writes history while it is
+// put away (Lighthouse: "Page prevented back/forward cache restoration").
+window.addEventListener('pagehide', (e) => e.persisted || noteScroll())
 // The position owed is tried again each time the page grows, and given up once the visitor scrolls themselves.
 if (typeof ResizeObserver === 'function')
   new ResizeObserver(() => {

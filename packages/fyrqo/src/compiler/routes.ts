@@ -5,16 +5,7 @@
 import { dirname, relative } from 'node:path'
 import type { Program } from 'oxc-parser'
 import { href } from '#router'
-
-interface Spanned {
-  type: string
-  start: number
-  end: number
-}
-type AnyNode = Spanned & Record<string, unknown>
-
-const isNode = (v: unknown): v is AnyNode =>
-  typeof v === 'object' && v !== null && typeof (v as AnyNode).type === 'string'
+import { type AnyNode, isNode } from './ast.ts'
 
 function visit(node: AnyNode, fn: (child: AnyNode) => boolean | undefined): void {
   for (const key in node) {

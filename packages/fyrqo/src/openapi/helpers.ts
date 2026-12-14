@@ -1,0 +1,72 @@
+/**
+ * Types for every part of a request and response, from one place (RFC 0019 §2): a route id
+ * (`'/api/users/[id]'`), an OpenAPI path (`'/api/users/{id}'`), a contract (`typeof getUser`) or a `route()`
+ * handler (`typeof GET`). Types only: importing them adds no bytes.
+ */
+import type { RouteParams, Routes } from '#router'
+import type { ApiPaths, RoutePaths } from './client.ts'
+
+/** The methods an endpoint answers. */
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+type Operations<E> = E extends keyof RoutePaths
+  ? RoutePaths[E]
+  : E extends keyof ApiPaths
+    ? ApiPaths[E]
+    : never
+
+/** One operation's types: a contract's or handler's own, else the endpoint's for `M`. */
+type Op<E, M extends HttpMethod> = E extends { readonly '~types'?: infer T }
+  ? NonNullable<T>
+  : Lowercase<M> extends keyof Operations<E>
+    ? Operations<E>[Lowercase<M>]
+    : never
+
+type Field<O, K extends string, Else> = O extends { readonly [P in K]: infer X } ? X : Else
+
+/** The responses by status. */
+type Responses<O> = Field<O, 'responses', Record<never, never>>
+
+/** A route's params (the same for every method), or a contract's. */
+export type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string
+  ? RouteParams<E>
+  : Field<Op<E, M>, 'params', Record<string, never>>
+
+/** The validated query of an operation. */
+export type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<string, never>>
+
+/** The validated body of an operation, `undefined` without one. */
+export type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
+
+/**
+ * The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`,
+ * `ResponseOf<'/api/users', 'POST', 201>`).
+ */
+export type ResponseOf<
+  E,
+  A extends HttpMethod | number = 'GET',
+  S extends number = never,
+> = A extends number
+  ? StatusBody<Op<E, 'GET'>, A>
+  : A extends HttpMethod
+    ? [S] extends [never]
+      ? Field<Op<E, A>, 'response', unknown>
+      : StatusBody<Op<E, A>, S>
+    : never
+
+type StatusBody<O, S extends number> = S extends keyof Responses<O> ? Responses<O>[S] : never
+
+/** The error answers an operation declares: `{ status: 404; problem: NotFound } | …`. */
+export type ErrorOf<E, M extends HttpMethod = 'GET'> = {
+  [S in keyof Responses<Op<E, M>>]: `${S & (number | string)}` extends `2${string}`
+    ? never
+    : { status: S; problem: Responses<Op<E, M>>[S] }
+}[keyof Responses<Op<E, M>>]
+
+/** Everything a call sends. */
+export interface RequestOf<E, M extends HttpMethod = 'GET'> {
+  params: Params<E, M>
+  query: Query<E, M>
+  body: Body<E, M>
+  headers: Headers
+}

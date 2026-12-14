@@ -1,0 +1,140 @@
+import { describe, expect, test } from 'bun:test'
+import { parseTraceparent, traceFor } from '../../src/config/trace.ts'
+import { createServer } from '../../src/serve/server.ts'
+import type { LogEntry } from '../../src/serve/types.ts'
+import { createHandler } from '../../src/server/handler.ts'
+
+const PARENT = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'
+
+/** A collector that keeps what it was sent. */
+function collector() {
+  const sent: { url: string; headers: Headers; body: Record<string, unknown> }[] = []
+  const fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    sent.push({
+      url: String(input),
+      headers: new Headers(init?.headers),
+      body: JSON.parse(String(init?.body)),
+    })
+    return new Response('{}')
+  }
+  return { sent, fetch: fetch as typeof globalThis.fetch }
+}
+
+describe('trace context', () => {
+  test('traceparent is continued when valid and started otherwise', () => {
+    const t = traceFor(PARENT, 0)
+    expect(t.traceId).toBe('4bf92f3577b34da6a3ce929d0e0e4736')
+    expect(t.parentId).toBe('00f067aa0ba902b7')
+    expect(t.sampled).toBe(true)
+    expect(t.spanId).toMatch(/^[0-9a-f]{16}$/)
+    expect(t.traceparent).toBe(`00-4bf92f3577b34da6a3ce929d0e0e4736-${t.spanId}-01`)
+    for (const bad of [
+      '00-00000000000000000000000000000000-00f067aa0ba902b7-01',
+      '00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01',
+      '00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01',
+      'ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01',
+      `${PARENT}-extra`,
+      '00-short-00f067aa0ba902b7-01',
+    ])
+      expect(parseTraceparent(bad)).toBeNull()
+    expect(
+      parseTraceparent('01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00-later'),
+    ).not.toBeNull()
+    const fresh = traceFor(null, 0)
+    expect(fresh.traceId).toMatch(/^[0-9a-f]{32}$/)
+    expect(fresh.sampled).toBe(false)
+    expect(traceFor(null, 1).sampled).toBe(true)
+  })
+})
+
+describe('telemetry', () => {
+  test('a span per request, continued from traceparent, with the metrics; logs and the app see the trace', async () => {
+    const c = collector()
+    const logs: LogEntry[] = []
+    let seen: unknown
+    const s = createServer(
+      async (r, p) => {
+        seen = p.trace?.traceparent
+        return new Response('x', { status: new URL(r.url).pathname === '/boom' ? 500 : 200 })
+      },
+      {
+        telemetry: {
+          endpoint: 'http://collector:4318/',
+          serviceName: 'shop',
+          headers: { 'x-key': 'k' },
+        },
+        logs: { write: (e) => logs.push(e) },
+      },
+      { fetch: c.fetch },
+    )
+    await s.fetch(new Request('http://shop.test/cart?id=1', { headers: { traceparent: PARENT } }))
+    await s.fetch(new Request('http://shop.test/boom'))
+    expect(String(seen)).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/)
+    expect(logs[0]?.traceId).toBe('4bf92f3577b34da6a3ce929d0e0e4736')
+    expect(logs[0]?.spanId).toMatch(/^[0-9a-f]{16}$/)
+    s.drain()
+    await s.idle()
+    const traces = c.sent.find((x) => x.url === 'http://collector:4318/v1/traces')
+    const metrics = c.sent.find((x) => x.url === 'http://collector:4318/v1/metrics')
+    expect(traces?.headers.get('x-key')).toBe('k')
+    expect(traces?.headers.get('content-type')).toBe('application/json')
+    const text = JSON.stringify(traces?.body)
+    expect(text).toContain('"service.name","value":{"stringValue":"shop"}')
+    expect(text).toContain('"traceId":"4bf92f3577b34da6a3ce929d0e0e4736"')
+    expect(text).toContain('"parentSpanId":"00f067aa0ba902b7"')
+    expect(text).toContain('"key":"url.path","value":{"stringValue":"/cart"}')
+    expect(text).toContain('"key":"http.response.status_code","value":{"intValue":"500"}')
+    expect(text).toContain('"status":{"code":2}')
+    const m = JSON.stringify(metrics?.body)
+    expect(m).toContain('"name":"fyrqo.requests"')
+    expect(m).toContain('"name":"fyrqo.request.duration"')
+    expect(m).toContain('"count":"2"')
+    expect(m).toContain('"bucketCounts":["')
+  })
+
+  test('the OpenTelemetry variables win over the config; an unsampled trace is logged, not sent', async () => {
+    const c = collector()
+    const s = createServer(
+      async () => new Response('x'),
+      {
+        telemetry: { endpoint: 'http://config:4318', sample: 0 },
+        env: {
+          OTEL_EXPORTER_OTLP_ENDPOINT: 'http://env:4318',
+          OTEL_SERVICE_NAME: 'from-env',
+          OTEL_EXPORTER_OTLP_HEADERS: 'api-key=a%20b',
+        },
+      },
+      { fetch: c.fetch },
+    )
+    await s.fetch(new Request('http://x/'))
+    s.drain()
+    await s.idle()
+    expect(c.sent.map((x) => x.url)).toEqual(['http://env:4318/v1/metrics'])
+    expect(c.sent[0]?.headers.get('api-key')).toBe('a b')
+    expect(JSON.stringify(c.sent[0]?.body)).toContain('"stringValue":"from-env"')
+  })
+
+  test('audit events carry the trace id', async () => {
+    const events: unknown[] = []
+    const handler = createHandler({
+      routes: [],
+      manifest: { islands: {}, loader: '' },
+      hooks: {
+        handle: ({ ctx, resolve }) => {
+          ctx.audit('looked', {})
+          return resolve(ctx)
+        },
+        audit: (e) => {
+          events.push(e)
+        },
+      },
+    })
+    const s = createServer(handler, { telemetry: true }, { fetch: collector().fetch })
+    await s.fetch(new Request('http://x/', { headers: { traceparent: PARENT } }))
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      event: 'looked',
+      traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+    })
+  })
+})

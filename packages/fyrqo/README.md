@@ -25,7 +25,7 @@
   <a href="https://www.fyrqo.com/llms.txt">llms.txt</a>
 </p>
 
-> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. See the [roadmap](https://github.com/fyrqo/fyrqo/blob/main/docs/ROADMAP.md).
+> **Status: beta.** Everything below is implemented and tested in real browsers. APIs may still change in minor versions before 1.0, always with a changeset and migration notes. See the [roadmap](https://www.fyrqo.com/docs/roadmap).
 
 ## Why Fyrqo
 
@@ -33,8 +33,8 @@
 | --- | --- |
 | **0 KB JS by default** | Pages render to HTML on the server. A page with no interactive components ships no JavaScript. |
 | **Islands, inferred** | Components that use `signal()` or event handlers are detected by the compiler and become islands automatically. No directives are needed. |
-| **Tiny when you do need JS** | The whole client runtime (signals + DOM bindings) is **3.75 KB brotli**. The island loader is under **1 KB**, inlined only on pages that use it. |
-| **Global state, persisted** | `defineStore()` gives every island the same store: one instance per page in the browser and one per request on the server. Persistence is opt-in: choose the storage (local, session, IndexedDB, memory or your own), which fields, versioned migrations, cross-tab sync, and wait for cookie consent if you need to. About 1.6 KB. |
+| **Tiny when you do need JS** | The whole client runtime (signals + DOM bindings) is **3.97 KB brotli**. The island loader is under **1 KB**, inlined only on pages that use it. |
+| **Global state, persisted** | `defineStore()` gives every island the same store: one instance per page in the browser and one per request on the server. Persistence is opt-in: choose the storage (local, session, IndexedDB, memory or your own), which fields, versioned migrations, cross-tab sync, and wait for cookie consent if you need to. About 5.1 KB. |
 | **No hydration tax** | Islands load when visible, when idle or on first interaction. Clicks made before an island is live are captured and replayed. |
 | **Compiled, fine-grained** | TSX compiles to template cloning plus direct signal→DOM bindings. There is no virtual DOM and no re-rendering of components. |
 | **Instant navigation, zero JS** | Speculation Rules prerender the next page on hover, and cross-document View Transitions animate it. Or opt into client navigation (6 KB): no reloads, `+loading` states, a navigation state for your own animations, enhanced forms and a native back button. |
@@ -162,7 +162,7 @@ import { slugify } from 'rust:my_server' // a native addon in dev, a direct call
 
 Also built in, on both runtimes: **OpenAPI 3.2** with request validation and RFC 9457 errors, an API reference page and a typed client; **realtime channels** (WebSocket/SSE, RPC, rooms, presence, WebRTC signalling); `ctx.kv` / `ctx.db` (SQLite, Workers KV, D1). **Tauri 2** apps can run the whole Rust backend in-process, offline. See [Runtimes](https://github.com/fyrqo/fyrqo/blob/main/docs/guide/runtimes.md).
 
-App targets for **PWA** and **browser extensions (MV3)** are planned: see [`packages/targets`](https://github.com/fyrqo/fyrqo/blob/main/packages/targets) and the [roadmap](https://github.com/fyrqo/fyrqo/blob/main/docs/ROADMAP.md).
+App targets for **PWA** and **browser extensions (MV3)** are planned: see [`packages/targets`](https://github.com/fyrqo/fyrqo/blob/main/packages/targets) and the [roadmap](https://www.fyrqo.com/docs/roadmap).
 
 ## How it compares
 

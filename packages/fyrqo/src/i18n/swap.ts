@@ -4,7 +4,11 @@
  * catalogs, then swaps it in with the router's morph, in one frame: the old page stays whole
  * until then.
  */
+
+import { NAV_HEADER } from '#config/defaults'
+import { NAVIGATION_KEY, SWAP_KEY } from '#config/keys'
 import { mergeHead, morph } from '#dom/morph'
+import { trustedHTML } from '#dom/trusted'
 import type { I18nConfig, SwapHooks } from './index.ts'
 import { type LinkOptions, localizeHref, splitPrefix } from './link.ts'
 
@@ -25,7 +29,7 @@ export async function switchLocale(
   if (config.switch === 'reload' || new URL(url, href).origin !== location.origin)
     return location.assign(url)
   const go = (globalThis as Record<symbol, { go?: (u: string, o: object) => Promise<void> }>)[
-    Symbol.for('fyrqo.navigation')
+    NAVIGATION_KEY
   ]?.go
   if (go) return go(url, { type: 'code', replace: url === href })
   return swap(url)
@@ -37,13 +41,13 @@ export async function swap(url: string): Promise<void> {
   const busy = setTimeout(() => (root.dataset.nav = 'loading'), 120)
   try {
     const res = await fetch(url, {
-      headers: { accept: 'text/html', 'x-fyrqo-nav': '1' },
+      headers: { accept: 'text/html', [NAV_HEADER]: '1' },
       credentials: 'same-origin',
     })
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('text/html'))
       return location.assign(url)
-    const next = new DOMParser().parseFromString(await res.text(), 'text/html')
-    const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[Symbol.for('fyrqo.swap')]
+    const next = new DOMParser().parseFromString(trustedHTML(await res.text()), 'text/html')
+    const hooks = (globalThis as Record<symbol, SwapHooks | undefined>)[SWAP_KEY]
     await hooks?.prepare(next)
     const run = (): void => {
       mergeHead(next)

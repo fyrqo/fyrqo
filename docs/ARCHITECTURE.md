@@ -57,6 +57,7 @@ the app (`src/config/packages.ts`, RFC 0013). The compiler and the build emit im
 
 | Area | Knows about | Must not depend on |
 | --- | --- | --- |
+| `#config` | the base every area may import: defaults (the only place they live), env, schema, header rules, and one copy of the shared rules (`http.ts`: cookies, `Vary`, ETags, request ids, status titles; `text.ts`: HTML escaping, hex, base64url, secrets; `trace.ts`: W3C trace context). A helper two areas need goes here, not into both | any other area but `#spec` types |
 | `#core` | reactivity, ownership, context, `For`/`Show` | DOM, server, Bun |
 | `#dom` | DOM + core | server, Bun |
 | `#server` | Web `Request`/`Response`, core, router types | DOM, Bun, Node built-ins |

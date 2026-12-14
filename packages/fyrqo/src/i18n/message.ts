@@ -3,6 +3,7 @@
  * `#` (the count, in plurals) and `\` escaping the next character. Rendering a message is the same
  * in every runtime: the Rust runtime (`fyrqo::i18n`) mirrors these functions byte for byte.
  */
+import { escapeMessage } from '#config/text'
 import { isSignal } from '#core'
 
 /** A message's tag: renders its content (`<0>…</0>`), or itself (`<0/>`). Attributes stay in code. */
@@ -77,7 +78,4 @@ export function pluralCategory(locale: string, n: number): string {
   return Number.isInteger(n) ? new Intl.PluralRules(locale).select(n) : 'other'
 }
 
-/** Escapes text so it reads as itself in a message (`plural`: `#` too). */
-export function escapeMessage(text: string, plural = false): string {
-  return text.replace(plural ? /[\\{<#]/g : /[\\{<]/g, '\\$&')
-}
+export { escapeMessage }

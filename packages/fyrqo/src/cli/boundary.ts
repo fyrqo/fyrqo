@@ -1,10 +1,6 @@
-/**
- * The line between server and browser code (RFC 0015): the browser build must not reach a server-only module.
- * The bundler has already resolved every import of every island; this walks that graph and names the way in.
- */
-import { realpathSync } from 'node:fs'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import type { BuildMetafile, BunPlugin } from 'bun'
+import { realPath, within } from '#config/fs'
 
 const here = realPath(import.meta.dir)
 
@@ -38,18 +34,9 @@ export interface ServerOnlyReach {
   chain: string[]
 }
 
-function realPath(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch {
-    return path
-  }
-}
-
-const within = (dir: string, file: string): boolean => {
-  const rel = relative(dir, file)
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
-}
+/** Inside `dir`, not `dir` itself. */
+const inside = (dir: string, file: string): boolean =>
+  relative(dir, file) !== '' && within(dir, file)
 
 /** A file as messages show it: relative to the root, or from its package's name in `node_modules`. */
 function display(root: string, file: string): string {
@@ -62,7 +49,7 @@ function display(root: string, file: string): string {
 /** What makes the module at `file` server-only by its name or its folder: `''` when the name says it, or `undefined`. */
 export function serverOnlyFile(file: string, options: ServerOnlyOptions): string | undefined {
   if (SERVER_FILE.test(file)) return ''
-  const dir = options.dirs.find((d) => within(d, file))
+  const dir = options.dirs.find((d) => inside(d, file))
   if (dir !== undefined) return `it is in ${display(options.root, dir)}/`
   if (SERVER_ENTRIES.has(file) || file.startsWith(ADAPTERS)) return 'a Fyrqo server entry point'
   return undefined

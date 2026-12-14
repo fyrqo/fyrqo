@@ -1,0 +1,584 @@
+/**
+ * Async data (RFC 0016): `resource` fetches from a source, shares one cache entry and one request per key, retries,
+ * refetches when the page comes back, and `invalidate` marks entries stale. `mutation` runs a write with an
+ * optimistic update that is undone, on its own, when the write fails.
+ */
+import {
+  RESOURCE_GC_TIME,
+  RESOURCE_MAX_ENTRIES,
+  RESOURCE_RETRY,
+  RESOURCE_RETRY_DELAY,
+  RESOURCE_RETRY_MAX_DELAY,
+  RESOURCE_STALE_TIME,
+} from '#config/defaults'
+import { trust } from '#config/guards'
+import {
+  batch,
+  computed,
+  effect,
+  onCleanup,
+  type ReadonlySignal,
+  type Signal,
+  signal,
+  untrack,
+} from '#core'
+import { recordWrites } from '#core/reactive'
+import type { StorageDriver, StorageKind } from './drivers.ts'
+import { isBrowser, persisted } from './helpers.ts'
+import { type ReconcileOptions, reconciler } from './reconcile.ts'
+
+/** Where a resource is: nothing to fetch, a first fetch, a fetch over data it has, done, or failed. */
+export type ResourceStatus = 'idle' | 'loading' | 'refreshing' | 'success' | 'error'
+
+/** A cache key: a string, or an array whose first items can be matched as a prefix (`['product']`). */
+export type ResourceKey = string | readonly unknown[]
+
+/** The entries `invalidate` marks stale: a key (or the start of one), or a test of each key. */
+export type KeyFilter = ResourceKey | ((key: readonly unknown[]) => boolean)
+
+/** What a fetcher gets: a signal that aborts when its answer is no longer wanted. */
+export interface FetchContext {
+  readonly signal: AbortSignal
+}
+
+/** What `resource` returns. */
+export interface Resource<T> {
+  /** The last value fetched: `initial` (or `undefined`) until the first one arrives. */
+  readonly data: ReadonlySignal<T | undefined>
+  /** What the last fetch threw; `undefined` while one runs and after one that worked. */
+  readonly error: ReadonlySignal<unknown>
+  /** Whether a fetch is running. */
+  readonly loading: ReadonlySignal<boolean>
+  /** Where the resource is (`idle`, `loading`, `refreshing`, `success`, `error`). */
+  readonly status: ReadonlySignal<ResourceStatus>
+  /** When `data` last arrived (`Date.now()`), `0` before it has. */
+  readonly updatedAt: ReadonlySignal<number>
+  /** Fetches again, even when fresh; resolves when done. */
+  refetch(): Promise<void>
+}
+
+/** Retries of a failed fetch. */
+export interface RetryOptions {
+  /** How many times to try again. */
+  count?: number
+  /** The wait before retry `attempt` (from 0), in ms. Default: 250 ms, doubled each time, at most 30 s. */
+  delay?: (attempt: number) => number
+}
+
+/** When a resource fetches again on its own, if its data is stale. */
+export interface RefetchOn {
+  /** When the page is shown again (another tab or window was in front). */
+  focus?: boolean
+  /** When the browser is back online. */
+  reconnect?: boolean
+  /** Every this many ms while the page is shown; `0` never. */
+  interval?: number
+}
+
+/** Options of `resource`. */
+export interface ResourceOptions<T, S = true> {
+  /** The value of `data` before the first fetch ends, and during server rendering. */
+  initial?: T
+  /**
+   * Resources with one key share one entry: its data, its state and the request in flight. With a source, a
+   * function of the source's value. Results under one key must be of one type.
+   */
+  key?: ResourceKey | ((source: S) => ResourceKey)
+  /**
+   * Keep the last result in storage under this key, so revisits render it at once while it is fetched again.
+   * Without `key`, resources with one `cacheKey` share their entry.
+   */
+  cacheKey?: string
+  /** Where the `cacheKey` copy is kept. Default `'session'`. */
+  storage?: StorageKind | StorageDriver
+  /**
+   * A result keeps the objects of the last one that didn't change, so an equal answer updates nothing.
+   * `key` names the field that identifies array items (default `'id'`); `false` sets results as they come.
+   */
+  reconcile?: boolean | ReconcileOptions
+  /** How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. */
+  staleTime?: number
+  /** How long a shared entry nothing uses is kept (ms). Default 5 minutes. */
+  gcTime?: number
+  /** The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. */
+  maxEntries?: number
+  /** Keep showing the last data while the next source's first fetch runs. Default `false`. */
+  keepPrevious?: boolean
+  /** Try a failed fetch again: a count, or a count and the wait before each. Default `0`. */
+  retry?: number | RetryOptions
+  /** Fetch again when the page is shown, when back online, or on an interval. Default: none. */
+  refetchOn?: RefetchOn
+}
+
+/** What a resource entry shares with code that doesn't know its data's type. */
+interface Common {
+  readonly key: readonly unknown[]
+  readonly updatedAt: Signal<number>
+  users: number
+  stale: boolean
+  gc?: ReturnType<typeof setTimeout> | undefined
+  /** Starts a fetch with the latest resource's fetcher (`force`: even if one is running). */
+  load?: ((force: boolean) => Promise<void>) | undefined
+}
+
+interface Entry<T> extends Common {
+  readonly data: Signal<T | undefined>
+  readonly error: Signal<unknown>
+  readonly status: Signal<ResourceStatus>
+  run: number
+  abort?: AbortController | undefined
+  pending?: Promise<void> | undefined
+}
+
+const cache = new Map<string, Common>()
+
+/** A key as text, with object keys in order, so equal keys are one entry. */
+const idOf = (key: readonly unknown[]): string =>
+  JSON.stringify(key, (_k, v: unknown) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v,
+  )
+
+const keyOf = (key: ResourceKey): readonly unknown[] => (typeof key === 'string' ? [key] : key)
+
+const startsWith = (key: readonly unknown[], prefix: readonly unknown[]): boolean =>
+  prefix.length <= key.length && prefix.every((p, i) => idOf([p]) === idOf([key[i]]))
+
+function entry<T>(key: readonly unknown[], data: Signal<T | undefined>): Entry<T> {
+  return {
+    key,
+    data,
+    error: signal<unknown>(undefined),
+    status: signal<ResourceStatus>(data.peek() === undefined ? 'idle' : 'success'),
+    updatedAt: signal(0),
+    users: 0,
+    stale: false,
+    run: 0,
+  }
+}
+
+/** The shared entry for `id`, made if missing; the most recently used go last, and past `max` unused ones go. */
+function shared<T>(id: string, make: () => Entry<T>, max: number): Entry<T> {
+  const found = cache.get(id)
+  // Resources under one key fetch one type (the documented rule of `key`).
+  if (found && trust<Entry<T>>(found)) {
+    cache.delete(id)
+    cache.set(id, found)
+    return found
+  }
+  const made = make()
+  cache.set(id, made)
+  trim(max, made)
+  return made
+}
+
+/**
+ * Frees the least recently used entries nothing uses (but `keep`) until at most `max` of them are left. Entries in
+ * use are bounded by what is on the page.
+ */
+function trim(max: number, keep?: Common): void {
+  const idle = (e: Common): boolean => !e.users && e !== keep
+  let unused = 0
+  for (const e of cache.values()) if (idle(e)) unused++
+  for (const [k, e] of cache) {
+    if (unused <= max) break
+    if (!idle(e)) continue
+    clearTimeout(e.gc)
+    cache.delete(k)
+    unused--
+  }
+}
+
+/** Waits `ms`, or less if `signal` aborts first: `true` when the wait ran out. */
+const wait = (ms: number, signal: AbortSignal): Promise<boolean> =>
+  new Promise((done) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', stop)
+      done(true)
+    }, ms)
+    const stop = (): void => {
+      clearTimeout(timer)
+      done(false)
+    }
+    signal.addEventListener('abort', stop, { once: true })
+  })
+
+const defaultDelay = (attempt: number): number =>
+  Math.min(RESOURCE_RETRY_DELAY * 2 ** attempt, RESOURCE_RETRY_MAX_DELAY)
+
+interface Fetching<T> {
+  fetch: (signal: AbortSignal) => Promise<T>
+  merge: (old: T | undefined, next: T) => T
+  retries: number
+  delay: (attempt: number) => number
+}
+
+/** Fetches into `e`: the latest fetch started is the one that writes, and an aborted one writes nothing. */
+function start<T>(e: Entry<T>, how: Fetching<T>, force: boolean): Promise<void> {
+  if (e.pending && !force) return e.pending
+  e.abort?.abort()
+  const controller = new AbortController()
+  e.abort = controller
+  const run = ++e.run
+  e.stale = false
+  batch(() => {
+    e.status.value = e.data.peek() === undefined ? 'loading' : 'refreshing'
+    e.error.value = undefined
+  })
+  const latest = (): boolean => run === e.run && !controller.signal.aborted
+  const pending = (async () => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const value = await how.fetch(controller.signal)
+        if (!latest()) return
+        batch(() => {
+          e.data.value = how.merge(e.data.peek(), value)
+          e.updatedAt.value = Date.now()
+          e.status.value = 'success'
+        })
+        return
+      } catch (error) {
+        if (!latest()) return
+        if (attempt >= how.retries) {
+          batch(() => {
+            e.error.value = error
+            e.status.value = 'error'
+          })
+          return
+        }
+        if (!(await wait(how.delay(attempt), controller.signal))) return
+      }
+    }
+  })().finally(() => {
+    if (e.pending === pending) e.pending = undefined
+  })
+  e.pending = pending
+  return pending
+}
+
+/** Stops `e`'s fetch: no one wants its answer. It is back where it was before the fetch began. */
+function stop<T>(e: Entry<T>): void {
+  if (!e.pending) return
+  e.abort?.abort()
+  e.pending = undefined
+  e.status.value =
+    e.error.peek() !== undefined ? 'error' : e.data.peek() === undefined ? 'idle' : 'success'
+}
+
+type Source<S> = () => S | null | false | undefined
+type Plain<T> = [
+  fetcher: (ctx: FetchContext) => Promise<T>,
+  options?: ResourceOptions<T> | undefined,
+]
+type Sourced<S, T> = [
+  source: Source<S>,
+  fetcher: (source: S, ctx: FetchContext) => Promise<T>,
+  options?: ResourceOptions<T, S> | undefined,
+]
+
+const fromSource = <S, T>(args: Plain<T> | Sourced<S, T>): args is Sourced<S, T> =>
+  typeof args[1] === 'function'
+
+/**
+ * Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
+ * value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
+ *   const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
+ */
+export function resource<T>(
+  fetcher: (ctx: FetchContext) => Promise<T>,
+  options?: ResourceOptions<T>,
+): Resource<T>
+export function resource<S, T>(
+  source: Source<S>,
+  fetcher: (source: S, ctx: FetchContext) => Promise<T>,
+  options?: ResourceOptions<T, S>,
+): Resource<T>
+export function resource<S, T>(...args: Plain<T> | Sourced<S, T>): Resource<T> {
+  if (fromSource(args)) return sourced(args[0], args[1], args[2] ?? {})
+  const [fetcher, options = {}] = args
+  const { key, ...rest } = options
+  return sourced<true, T>(
+    () => true,
+    (_, ctx) => fetcher(ctx),
+    key === undefined ? rest : { ...rest, key: typeof key === 'function' ? key(true) : key },
+  )
+}
+
+function sourced<S, T>(
+  source: Source<S>,
+  fetcher: (source: S, ctx: FetchContext) => Promise<T>,
+  options: ResourceOptions<T, S>,
+): Resource<T> {
+  const {
+    initial,
+    cacheKey,
+    staleTime = RESOURCE_STALE_TIME,
+    gcTime = RESOURCE_GC_TIME,
+    maxEntries = RESOURCE_MAX_ENTRIES,
+    keepPrevious = false,
+    retry = RESOURCE_RETRY,
+    refetchOn = {},
+  } = options
+  const current = signal<Entry<T> | undefined>(undefined)
+  // What the last entry showed when the source moved on: `keepPrevious` shows it until the next one has data.
+  let previous: T | undefined
+  const data = computed<T | undefined>(() => {
+    const e = current.value
+    if (!e) return undefined
+    const value = e.data.value
+    return value === undefined && keepPrevious && e.status.value === 'loading' ? previous : value
+  })
+  const status = computed<ResourceStatus>(() => current.value?.status.value ?? 'idle')
+  const out: Resource<T> = {
+    data,
+    error: computed(() => current.value?.error.value),
+    loading: computed(() => status.value === 'loading' || status.value === 'refreshing'),
+    status,
+    updatedAt: computed(() => current.value?.updatedAt.value ?? 0),
+    refetch: () => Promise.resolve(),
+  }
+  // `initial` (from the loader) is the first source's data; a later source starts with none. It wins over the
+  // `cacheKey` copy, which may be older (RFC 0014), and replaces it.
+  const store = (name: string, seed: T | undefined): Signal<T | undefined> =>
+    cacheKey
+      ? persisted<T | undefined>(`resource:${name}`, seed, {
+          storage: options.storage ?? 'session',
+          sync: false,
+          ...(seed === undefined ? {} : { source: () => ({ value: seed }) }),
+        })
+      : signal<T | undefined>(seed)
+
+  // On the server, nothing is fetched or shared between requests: the resource shows `initial`.
+  if (!isBrowser()) {
+    const value = source()
+    if (value !== null && value !== false && value !== undefined)
+      current.value = entry([], store(cacheKey ?? '', initial))
+    return out
+  }
+
+  const how: Fetching<T> = {
+    fetch: () => Promise.reject(new Error('resource: no source')),
+    merge: reconciler(options.reconcile),
+    retries: typeof retry === 'number' ? retry : (retry.count ?? RESOURCE_RETRY),
+    delay: (typeof retry === 'object' && retry.delay) || defaultDelay,
+  }
+  const stale = (e: Entry<T>): boolean =>
+    e.stale || e.data.peek() === undefined || Date.now() - e.updatedAt.peek() >= staleTime
+  let first = true
+  let own: ((force: boolean) => Promise<void>) | undefined
+
+  const release = (e: Entry<T>): void => {
+    if (--e.users > 0) return
+    stop(e)
+    e.load = undefined
+    if (!cache.has(idOf(e.key)) || !e.key.length) return
+    trim(maxEntries)
+    clearTimeout(e.gc)
+    e.gc = setTimeout(() => {
+      if (!e.users) cache.delete(idOf(e.key))
+    }, gcTime)
+  }
+
+  const attach = (value: S | null | false | undefined): void => {
+    const old = current.peek()
+    if (value === null || value === false || value === undefined) {
+      current.value = undefined
+      own = undefined
+      if (old) release(old)
+      return
+    }
+    const k =
+      options.key === undefined
+        ? undefined
+        : typeof options.key === 'function'
+          ? options.key(value)
+          : options.key
+    const key = k === undefined ? (cacheKey ? [cacheKey] : undefined) : keyOf(k)
+    const make = (): Entry<T> => {
+      const name =
+        key && cacheKey && k !== undefined ? `${cacheKey}:${idOf(key)}` : (cacheKey ?? '')
+      const e = entry(key ?? [], store(name, first ? initial : undefined))
+      // `initial` is fresh for `staleTime`: with none, it is fetched again once, as before.
+      if (first && initial !== undefined && staleTime > 0) e.updatedAt.value = Date.now()
+      return e
+    }
+    const e = key ? shared(idOf(key), make, maxEntries) : make()
+    first = false
+    if (e === old) return
+    previous = data.peek()
+    e.users++
+    clearTimeout(e.gc)
+    // `refetch` uses this resource's fetcher; `invalidate` the latest reader's.
+    own = (force) => start(e, { ...how, fetch: (signal) => fetcher(value, { signal }) }, force)
+    e.load = own
+    current.value = e
+    if (old) release(old)
+    // Under a `key`, one request serves every reader; under only a `cacheKey`, each mount fetches and the newest
+    // answer is the one that counts, as before keys.
+    if (stale(e)) void own(options.key === undefined)
+  }
+
+  effect(() => {
+    const value = source()
+    untrack(() => attach(value))
+  })
+  out.refetch = () => own?.(true) ?? Promise.resolve()
+
+  const again = (): void => {
+    const e = current.peek()
+    if (e && document.visibilityState !== 'hidden' && stale(e)) void e.load?.(false)
+  }
+  const shown = (): void => {
+    if (document.visibilityState === 'visible') again()
+  }
+  if (refetchOn.focus) document.addEventListener('visibilitychange', shown)
+  if (refetchOn.reconnect) addEventListener('online', again)
+  const timer = refetchOn.interval ? setInterval(again, refetchOn.interval) : undefined
+  onCleanup(() => {
+    document.removeEventListener('visibilitychange', shown)
+    removeEventListener('online', again)
+    clearInterval(timer)
+    const e = current.peek()
+    current.value = undefined
+    if (e) release(e)
+  })
+  return out
+}
+
+/**
+ * Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use.
+ *   await invalidate(['product'])
+ */
+export function invalidate(filter: KeyFilter): Promise<void> {
+  const match =
+    typeof filter === 'function'
+      ? filter
+      : (key: readonly unknown[]) => startsWith(key, keyOf(filter))
+  const runs: Promise<void>[] = []
+  for (const e of cache.values()) {
+    if (!match(e.key)) continue
+    e.stale = true
+    const run = e.users ? e.load?.(true) : undefined
+    if (run) runs.push(run)
+  }
+  return Promise.all(runs).then(() => undefined)
+}
+
+/** One optimistic update still on the page: how to apply it again, and how to undo what it wrote. */
+interface Layer {
+  apply: () => void
+  undo: (() => void)[]
+  settled: boolean
+}
+const layers: Layer[] = []
+
+/** Applies `layer`, recording each signal it writes and the value that signal had before. */
+function apply(layer: Layer): void {
+  const seen = new Set<object>()
+  const marks: (() => () => void)[] = []
+  recordWrites(layer.apply, (s, prev) => {
+    if (seen.has(s)) return
+    seen.add(s)
+    // Undone only while the signal still holds what this update left: a newer answer from the server stays.
+    marks.push(() => {
+      const after = s.peek()
+      return () => {
+        if (Object.is(s.peek(), after)) s.value = prev
+      }
+    })
+  })
+  layer.undo = marks.map((mark) => mark())
+}
+
+/** Takes `layer` out: the updates after it are undone, it is undone, and they are applied again over the result. */
+function rollback(layer: Layer): void {
+  const at = layers.indexOf(layer)
+  if (at < 0) return
+  const after = layers.slice(at + 1)
+  batch(() => {
+    for (const l of [...after].reverse()) for (const u of l.undo) u()
+    for (const u of layer.undo) u()
+    layers.splice(at, 1)
+    for (const l of after) apply(l)
+  })
+}
+
+/** Keeps a settled update's change, once no update before it can still be undone. */
+function settle(layer: Layer): void {
+  layer.settled = true
+  while (layers[0]?.settled) layers.shift()
+}
+
+/** Options of `mutation`. */
+export interface MutationOptions<I, R> {
+  /** Changes the page at once, as if the write had worked; undone on its own when it fails. */
+  optimistic?: (input: I) => void
+  /** The resource keys to mark stale and fetch again when the write worked. */
+  invalidate?: readonly KeyFilter[] | ((result: R, input: I) => readonly KeyFilter[])
+}
+
+/** What `mutation` returns. */
+export interface Mutation<I, R> {
+  /** Runs the write: its result, or `undefined` when it failed (the error is in `error`). */
+  run(input: I): Promise<R | undefined>
+  /** Whether a write is running. */
+  readonly pending: ReadonlySignal<boolean>
+  /** What the last write threw; `undefined` while one runs and after one that worked. */
+  readonly error: ReadonlySignal<unknown>
+  /** The last write's result. */
+  readonly data: ReadonlySignal<R | undefined>
+}
+
+/**
+ * A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
+ * change, even with others on the page), and the resources it makes stale.
+ *   const save = mutation((todo: Todo) => api.save(todo), { optimistic: (t) => todos.update(...), invalidate: [['todos']] })
+ */
+export function mutation<I, R>(
+  write: (input: I) => Promise<R>,
+  options: MutationOptions<I, R> = {},
+): Mutation<I, R> {
+  const running = signal(0)
+  const error = signal<unknown>(undefined)
+  const data = signal<R | undefined>(undefined)
+  return {
+    pending: computed(() => running.value > 0),
+    error,
+    data,
+    async run(input) {
+      const { optimistic } = options
+      const layer: Layer | undefined =
+        optimistic && isBrowser()
+          ? { apply: () => optimistic(input), undo: [], settled: false }
+          : undefined
+      batch(() => {
+        running.value++
+        error.value = undefined
+        if (layer) {
+          layers.push(layer)
+          apply(layer)
+        }
+      })
+      try {
+        const result = await write(input)
+        batch(() => {
+          data.value = result
+          if (layer) settle(layer)
+        })
+        const stale = options.invalidate
+        const filters = typeof stale === 'function' ? stale(result, input) : (stale ?? [])
+        await Promise.all(filters.map(invalidate))
+        return result
+      } catch (e) {
+        batch(() => {
+          error.value = e
+          if (layer) rollback(layer)
+        })
+        return undefined
+      } finally {
+        running.value--
+      }
+    },
+  }
+}

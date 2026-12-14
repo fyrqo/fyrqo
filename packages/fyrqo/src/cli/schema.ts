@@ -38,7 +38,7 @@ const cors: Spec = {
 const navigation: Spec = {
   type: 'union',
   doc: '`document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state.',
-  default: 'document',
+  default: d.NAVIGATION,
   of: [
     { type: 'enum', values: ['document', 'client'] },
     {
@@ -86,6 +86,15 @@ export const appSpec: Spec = {
       d.ETAG,
     ),
     head: str('Extra HTML appended to every `<head>`.'),
+    beforePaint: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: 'Modules that run in `<head>` before the first paint (`export default beforePaint(…)` from `fyrqo/before-paint`): paths in the app, or package specifiers. Each becomes a minified inline script on every page.',
+    },
+    beforePaintMaxBytes: num(
+      'The most bytes a before-paint script may have once minified: the build fails over it, since these scripts block rendering.',
+      d.BEFORE_PAINT_MAX_BYTES,
+    ),
     navigation,
     renderTimeout: num('Milliseconds a page may wait for its data.', d.RENDER_TIMEOUT),
     trustedOrigins: {
@@ -120,6 +129,51 @@ export const appSpec: Spec = {
         ),
       },
     },
+    session: {
+      type: 'object',
+      doc: '`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes).',
+      keys: {
+        cookie: str(
+          "The session cookie's name. `__Host-` makes browsers require Secure, Path=/ and no Domain; it is dropped in `fyrqo dev`.",
+          d.SESSION_COOKIE,
+        ),
+        maxAge: num(
+          'Seconds a session lasts from when it starts (absolute timeout).',
+          d.SESSION_MAX_AGE,
+        ),
+        idle: num(
+          'Seconds without a request after which a session ends (idle timeout).',
+          d.SESSION_IDLE,
+        ),
+        secretEnv: str(
+          'The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate without signing anyone out. 32+ characters each.',
+          d.SESSION_SECRET_ENV,
+        ),
+        store: {
+          type: 'enum',
+          values: ['cookie', 'kv'],
+          doc: "Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can.",
+          default: d.SESSION_STORE,
+        },
+      },
+    },
+    rateLimit: {
+      type: 'record',
+      of: {
+        type: 'object',
+        keys: {
+          limit: num('Requests allowed per window.'),
+          window: num('The window, in seconds.'),
+          key: {
+            type: 'enum',
+            values: ['ip', 'session', 'global'],
+            doc: "Who a count is for: the client's address, `ctx.session.id`, or everyone together.",
+            default: d.RATE_LIMIT_KEY,
+          },
+        },
+      },
+      doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a prefix ends in `*`), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes.",
+    },
     isr: {
       type: 'object',
       doc: 'Incremental static regeneration.',
@@ -141,7 +195,7 @@ export const appSpec: Spec = {
               type: 'enum',
               values: ['memory', 'cloudflare-kv'],
               doc: '`cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent).',
-              default: 'memory',
+              default: d.ISR_STORE_DRIVER,
             },
             binding: str('Workers KV binding name (`cloudflare-kv`).'),
             prefix: str(
@@ -181,14 +235,14 @@ export const serverSpec: Spec = {
         ),
         immutableCacheControl: str('`cache-control` for hashed assets.', d.CACHE_IMMUTABLE),
         cacheControl: str('`cache-control` for other files.', d.CACHE_REVALIDATE),
-        htmlExtension: bool('Serve `/about` from `about.html`.', true),
+        htmlExtension: bool('Serve `/about` from `about.html`.', d.STATIC_HTML_EXTENSION),
         index: {
           type: 'union',
           of: [{ type: 'string' }, { type: 'enum', values: [false] }],
           doc: 'File for `/`.',
           default: d.INDEX_FILE,
         },
-        ranges: bool('Answer `Range` requests.', true),
+        ranges: bool('Answer `Range` requests.', d.STATIC_RANGES),
         etag: bool(
           'An `ETag` from the size and date of each file, with a 304 when the request has it.',
           d.STATIC_ETAG,
@@ -197,7 +251,7 @@ export const serverSpec: Spec = {
           '`Last-Modified` on each file, with a 304 for `If-Modified-Since`.',
           d.STATIC_LAST_MODIFIED,
         ),
-        dotfiles: bool('Serve dotfiles.', false),
+        dotfiles: bool('Serve dotfiles.', d.STATIC_DOTFILES),
         types: { type: 'record', of: { type: 'string' }, doc: 'Media types by extension.' },
       },
     },
@@ -282,9 +336,88 @@ export const serverSpec: Spec = {
       type: 'union',
       of: [
         perStage({ type: 'boolean' }, ''),
-        { type: 'object', keys: { path: str('Path.', d.HEALTH_PATH) } },
+        {
+          type: 'object',
+          keys: {
+            path: str('Liveness path: 200 while serving, 503 while draining.', d.HEALTH_PATH),
+            readyPath: str(
+              'Readiness path: 503 until `init` in `src/hooks.ts` has finished, and while draining.',
+              d.READY_PATH,
+            ),
+          },
+        },
       ],
-      doc: 'Health endpoint. Off by default.',
+      doc: 'Health and readiness endpoints. Off by default.',
+      default: false,
+    },
+    metrics: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        {
+          type: 'object',
+          keys: {
+            path: str('Path.', d.METRICS_PATH),
+            buckets: {
+              type: 'array',
+              of: { type: 'number' },
+              doc: 'Upper bounds of the duration histogram, in seconds.',
+              default: d.METRICS_BUCKETS,
+            },
+          },
+        },
+      ],
+      doc: `Prometheus metrics. Off by default. With \`${d.METRICS_TOKEN_ENV}\` set, the endpoint wants that bearer token.`,
+      default: false,
+    },
+    profile: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        {
+          type: 'object',
+          keys: {
+            path: str('Path.', d.PROFILE_PATH),
+            heap: {
+              type: 'boolean',
+              doc: 'Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it.',
+              default: false,
+            },
+          },
+        },
+      ],
+      doc: `Memory readings at an endpoint, and heap profiles on request (\`?heap\`). Off by default. With \`${d.PROFILE_TOKEN_ENV}\` set, the endpoint wants that bearer token; heap profiles hold the heap's contents, so outside \`dev\` they need it.`,
+      default: false,
+    },
+    telemetry: {
+      type: 'union',
+      of: [
+        perStage({ type: 'boolean' }, ''),
+        {
+          type: 'object',
+          keys: {
+            endpoint: str(
+              `The collector's OTLP/HTTP address (spans to \`/v1/traces\`, metrics to \`/v1/metrics\`). \`${d.OTEL_ENDPOINT_ENV}\` overrides it.`,
+              d.OTLP_ENDPOINT,
+            ),
+            serviceName: str(
+              `\`service.name\` on everything sent. \`${d.OTEL_SERVICE_NAME_ENV}\` overrides it.`,
+              d.TELEMETRY_SERVICE_NAME,
+            ),
+            headers: {
+              type: 'record',
+              of: { type: 'string' },
+              doc: `Headers on every send (a vendor's key). \`${d.OTEL_HEADERS_ENV}\` (\`k=v,k2=v2\`) adds to them; keep keys there, not in the config.`,
+            },
+            interval: num('Milliseconds between sends.', d.OTLP_INTERVAL),
+            sample: num(
+              "Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice.",
+              d.TELEMETRY_SAMPLE,
+            ),
+          },
+        },
+      ],
+      doc: 'OpenTelemetry traces and metrics, sent to a collector. Off by default.',
       default: false,
     },
     logs: {
@@ -298,6 +431,11 @@ export const serverSpec: Spec = {
               type: 'enum',
               values: ['json', 'text'],
               doc: 'How a request is written: one JSON object per line (when not set), or plain text.',
+            },
+            redact: {
+              type: 'array',
+              of: { type: 'string' },
+              doc: 'More query parameters whose values are written as `[redacted]`, in any case. `token`, `code`, `password`, `secret`, `key`, `signature` and the like always are.',
             },
           },
         },
@@ -609,6 +747,14 @@ export const configSpec: Spec = {
           'Send `Content-Security-Policy-Report-Only` instead, to try a policy first.',
           false,
         ),
+        sri: bool(
+          'Subresource Integrity: an `integrity` hash on every script and stylesheet the build wrote, and an import map with the hash of each module, so the browser refuses a file changed on a CDN or in transit.',
+          false,
+        ),
+        cspNonce: bool(
+          "A fresh nonce in `script-src` for every rendered page: on every script Fyrqo writes, and in `ctx.nonce` for the app's own (`<script nonce={…}>`). The hashes stay, so cached and prerendered pages still run.",
+          false,
+        ),
         hsts: {
           type: 'union',
           of: [
@@ -629,6 +775,20 @@ export const configSpec: Spec = {
           type: 'union',
           of: [{ type: 'boolean' }, { type: 'enum', values: ['DENY', 'SAMEORIGIN'] }],
           doc: '`X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`.',
+          default: false,
+        },
+        preset: {
+          type: 'enum',
+          values: ['strict'],
+          doc: "`strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, and `sri`. Set an option to change it.",
+        },
+        crossOriginResourcePolicy: {
+          type: 'union',
+          of: [
+            { type: 'boolean' },
+            { type: 'enum', values: ['same-origin', 'same-site', 'cross-origin'] },
+          ],
+          doc: '`Cross-Origin-Resource-Policy`. `true` is `same-origin`.',
           default: false,
         },
         crossOriginOpenerPolicy: {
@@ -693,9 +853,9 @@ export const configSpec: Spec = {
               type: 'enum',
               values: ['memory', 'sqlite', 'cloudflare-kv'],
               doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
-              default: 'memory',
+              default: d.KV_DRIVER,
             },
-            path: str('SQLite file.', ':memory:'),
+            path: str('SQLite file.', d.SQLITE_PATH),
             binding: str('Workers KV binding name (`cloudflare-kv`).'),
           },
         },
@@ -708,7 +868,7 @@ export const configSpec: Spec = {
               values: ['sqlite', 'd1'],
               doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
             },
-            path: str('SQLite file.', ':memory:'),
+            path: str('SQLite file.', d.SQLITE_PATH),
             binding: str('D1 binding name (`d1`).'),
           },
         },
@@ -769,6 +929,14 @@ export const configSpec: Spec = {
       type: 'object',
       doc: 'OpenAPI document and API reference page (both off unless enabled).',
       keys: {
+        base: {
+          type: 'string',
+          doc: 'Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them.',
+        },
+        toJsonSchema: {
+          type: 'any',
+          doc: "A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own.",
+        },
         openapi: {
           type: 'object',
           doc: 'The OpenAPI 3.2 document.',
@@ -828,7 +996,7 @@ export const configSpec: Spec = {
               type: 'enum',
               values: ['tags', 'paths'],
               doc: 'Group operations by tag or path.',
-              default: 'tags',
+              default: d.API_DOCS_GROUPS,
             },
             theme: {
               type: 'object',
@@ -888,6 +1056,12 @@ export const configSpec: Spec = {
           doc: '`domain` routing: host → locale (`{ "acme.es": "es" }`).',
         },
         queryParam: str('`query` routing: the parameter naming the locale.', d.I18N_QUERY_PARAM),
+        unlocalized: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and `/_fyrqo`.',
+          default: [],
+        },
         detect: {
           type: 'array',
           of: { type: 'enum', values: ['url', 'cookie', 'header'] },
@@ -1112,6 +1286,12 @@ export const configSpec: Spec = {
         ),
         css: num('Brotli KB for CSS.', d.BUDGET_CSS),
       },
+    },
+    sourcemap: {
+      type: 'union',
+      of: [{ type: 'boolean' }, { type: 'enum', values: ['hidden'] }],
+      doc: "Source maps of a production build: `'hidden'` writes them to `dist/sourcemaps/`, never served or linked, for an error reporter; `true` puts them next to the files, linked. The dev server always has them.",
+      default: d.SOURCEMAP,
     },
     navigation: { ...navigation, doc: 'Same as `app.navigation`.' },
     port: num('Dev server port; preview uses the next one.', d.DEV_PORT),

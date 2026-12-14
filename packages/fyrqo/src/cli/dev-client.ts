@@ -1,10 +1,35 @@
 /**
- * Browser code injected by `fyrqo dev` (never in production builds): live reload over a
- * WebSocket, and an overlay that shows build errors, uncaught errors and failed islands.
+ * Browser code injected by `fyrqo dev` (never in production builds): live updates over a WebSocket, and an
+ * overlay that shows build errors, uncaught errors and failed islands.
+ *
+ * A change updates open pages in place, with the client router's morph: what did not change stays as it is
+ * (scroll, focus, what was typed, open details), islands whose code and props are the same keep their state,
+ * and stores keep their values. A CSS-only change swaps the stylesheets and touches nothing else. A config
+ * change, a lost connection or a failed update reloads the page.
  */
-export const RELOAD_PATH = '/__fyrqo/reload'
 
-const client = (reloadPath: string, initial: string | null): void => {
+import { STORES_KEY } from '#config/keys'
+import { scriptJson } from '#config/text'
+export const RELOAD_PATH = '/__fyrqo/reload'
+/** The page morph, served by the dev server for in-place updates. */
+export const MORPH_PATH = '/__fyrqo/morph.js'
+
+/** What open pages do after a rebuild. */
+export type DevChange = 'css' | 'update' | 'reload'
+
+interface Morph {
+  morph: (current: Element, next: Element) => void
+  mergeHead: (next: Document) => void
+  remember: () => void
+}
+
+// Sent as source (`client.toString()`): it sees only its arguments, so the stores' key comes as its name.
+const client = (
+  reloadPath: string,
+  morphPath: string,
+  initial: string | null,
+  storesKey: string,
+): void => {
   const css = `:host{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgb(10 8 6/.72);backdrop-filter:blur(6px);font:14px/1.5 ui-sans-serif,system-ui,sans-serif;color:#f6efe9}
 .box{inline-size:min(100% - 2rem,56rem);max-block-size:calc(100% - 2rem);overflow:auto;background:#1b1512;border:1px solid #ff6a0055;border-top:4px solid #ff6a00;border-radius:12px;padding:1.25rem 1.5rem;box-shadow:0 30px 80px #000a}
 header{display:flex;gap:1rem;align-items:center;justify-content:space-between}
@@ -23,7 +48,7 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
     host = document.createElement('fyrqo-dev-overlay')
     const root = host.attachShadow({ mode: 'open' })
     const clean = stack.replaceAll(location.origin, '').replace(/\?[^:\s)]*/g, '')
-    root.innerHTML = `<style>${css}</style><div class="box" role="alertdialog" aria-label="${title}"><header><h2></h2><button type="button">Close (Esc)</button></header><p></p><pre></pre><small>Fix the code and save: the page reloads on its own.</small></div>`
+    root.innerHTML = `<style>${css}</style><div class="box" role="alertdialog" aria-label="${title}"><header><h2></h2><button type="button">Close (Esc)</button></header><p></p><pre></pre><small>Fix the code and save: the page updates on its own.</small></div>`
     ;(root.querySelector('h2') as HTMLElement).textContent = title
     ;(root.querySelector('p') as HTMLElement).textContent = message
     const pre = root.querySelector('pre') as HTMLElement
@@ -78,12 +103,78 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
       if (document.readyState !== 'complete') addEventListener('load', restore, { once: true })
     }
   }
+  // Loaded now, so it notes what the server sent before the visitor changes anything.
+  const morphing = import(morphPath).then((m: Morph) => {
+    m.remember()
+    return m
+  })
+  let queue = Promise.resolve()
+  const update = async (kind: 'css' | 'update'): Promise<void> => {
+    const res = await fetch(location.href, { headers: { accept: 'text/html' }, cache: 'no-store' })
+    if (!(res.headers.get('content-type') ?? '').includes('text/html')) return reload()
+    const next = new DOMParser().parseFromString(await res.text(), 'text/html')
+    const m = await morphing
+    // New stylesheets are fetched first, so the swap shows no unstyled frame.
+    const have = new Set(
+      [...document.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')].map((l) => l.href),
+    )
+    await Promise.all(
+      [...next.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')]
+        .map((l) => l.href)
+        .filter((href) => !have.has(href))
+        .map((href) => fetch(href).catch(() => undefined)),
+    )
+    close()
+    if (kind === 'css') {
+      // Only the head's stylesheets change: kept ones stay in place, new ones go after the one before them
+      // in the new page (equal-precedence CSS depends on the order), gone ones are removed.
+      const styles = 'link[rel=stylesheet],style'
+      const now = [...document.head.querySelectorAll(styles)]
+      const byKey = new Map(now.map((el) => [el.outerHTML, el]))
+      const want = [...next.head.querySelectorAll(styles)]
+      const keys = new Set(want.map((el) => el.outerHTML))
+      let prev: Element | null = null
+      for (const w of want) {
+        let el = byKey.get(w.outerHTML)
+        if (!el) {
+          el = document.importNode(w, true)
+          if (prev) prev.after(el)
+          else if (now[0]) now[0].before(el)
+          else document.head.append(el)
+        }
+        prev = el
+      }
+      for (const el of now) if (!keys.has(el.outerHTML)) el.remove()
+      dispatchEvent(new CustomEvent('fyrqo:dev-update', { detail: { kind } }))
+      return
+    }
+    // A streamed page arrives whole here: each finished region goes in place of its fallback.
+    for (const t of next.querySelectorAll<HTMLTemplateElement>('template[data-fq]')) {
+      next.getElementById(`fq${t.dataset.fq}`)?.replaceWith(t.content)
+      t.nextElementSibling?.remove()
+      t.remove()
+    }
+    m.mergeHead(next)
+    m.morph(document.body, next.body)
+    // Stores created from now on read the new server state; live ones keep their values.
+    const reg: unknown = Reflect.get(globalThis, Symbol.for(storesKey))
+    if (reg && typeof reg === 'object') Reflect.set(reg, 'serverState', undefined)
+    dispatchEvent(new CustomEvent('fyrqo:dev-update', { detail: { kind } }))
+  }
   const ws = new WebSocket(
     `${location.protocol === 'https:' ? 'wss://' : 'ws://'}${location.host}${reloadPath}`,
   )
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data) as { type: string; message?: string }
-    if (m.type === 'reload') reload()
+    if (m.type === 'css' || m.type === 'update') {
+      const kind = m.type
+      queue = queue
+        .then(() => update(kind))
+        .catch((e: unknown) => {
+          console.warn('[fyrqo] live update failed, reloading:', e)
+          reload()
+        })
+    } else if (m.type === 'reload') reload()
     else if (m.type === 'error') show('Build error', m.message ?? '')
   }
   ws.onclose = () => setTimeout(reload, 1000)
@@ -91,9 +182,8 @@ small{display:block;margin-top:.75rem;color:#a79a90}`
 
 /** The `<script>` to add to every dev page; `buildError` opens the overlay right away. */
 export function devClient(buildError: string | null = null): string {
-  const args = `${JSON.stringify(RELOAD_PATH)},${JSON.stringify(buildError)}`.replace(
-    /</g,
-    '\\u003c',
-  )
+  const args = [RELOAD_PATH, MORPH_PATH, buildError, STORES_KEY.description ?? '']
+    .map(scriptJson)
+    .join(',')
   return `<script type="module">(${client.toString()})(${args})</script>`
 }

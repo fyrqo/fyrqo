@@ -17,12 +17,10 @@ import {
   CLOUDFLARE_NOT_FOUND_HANDLING,
   CLOUDFLARE_ROUTE_RULES_MAX,
 } from '#config/defaults'
+import { isRecord } from '#config/guards'
 
 /** A Wrangler config as plain data (`wrangler.json`, `.jsonc` or `.toml`). */
 export type WranglerConfig = Record<string, unknown>
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /** An error in the app's Wrangler config: the message names the file and the key. */
 export class WranglerConfigError extends Error {

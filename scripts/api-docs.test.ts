@@ -14,6 +14,7 @@ const guide = join(root, 'docs', 'guide')
 /** Import paths without a reference, and why. */
 const NOT_LISTED: Record<string, string> = {
   'fyrqo/server-only': 'exports nothing: importing it marks a module as server code',
+  'fyrqo/test/dom': 'exports nothing: a test preload that registers a DOM (see the Testing page)',
   'fyrqo/jsx-runtime': 'loaded by TypeScript and the compiler from `"jsxImportSource": "fyrqo"`',
   'fyrqo/jsx-dev-runtime':
     'loaded by TypeScript and the compiler from `"jsxImportSource": "fyrqo"`',

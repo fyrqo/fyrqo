@@ -9,7 +9,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BunPlugin } from 'bun'
-import { type DataType, scanDataTypes } from './data-types.ts'
+import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
+import { type DataType, dataRef, scanDataTypes, splitTop } from './data-types.ts'
 
 export interface RustParam {
   name: string
@@ -95,23 +96,6 @@ function modulePath(srcDir: string, file: string): string {
     .join('::')
 }
 
-/** Splits `a: T, b: Vec<(X, Y)>` at top-level commas. */
-function splitTop(s: string): string[] {
-  const out: string[] = []
-  let depth = 0
-  let cur = ''
-  for (const c of s) {
-    if ('<([{'.includes(c)) depth++
-    if ('>)]}'.includes(c)) depth--
-    if (c === ',' && depth === 0) {
-      if (cur.trim()) out.push(cur.trim())
-      cur = ''
-    } else cur += c
-  }
-  if (cur.trim()) out.push(cur.trim())
-  return out
-}
-
 /** `&Ctx` / `&fyrqo::Ctx`: the platform context an export may take first. */
 const CTX_PARAM = /^&\s*(?:'\w+\s+)?(?:(?:::)?fyrqo\s*::\s*)?Ctx$/
 
@@ -178,7 +162,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
       exports.push({
         crate: ident,
         name,
-        wrapper: [ident, mod, `__fyrqo_export_${name}`].filter(Boolean).join('::'),
+        wrapper: [ident, mod, `${EXPORT_WRAPPER_PREFIX}${name}`].filter(Boolean).join('::'),
         params,
         ret: tail?.[1]?.trim() ?? '()',
         async: !!sig[1],
@@ -228,40 +212,18 @@ export function findCrates(root: string, crateDir: string): CrateInfo[] {
   return out
 }
 
-const NUMBER = /^(?:[iu](?:8|16|32|64|128|size)|f32|f64)$/
-
-/** A Rust type as TypeScript (serde's JSON mapping). */
+/**
+ * A Rust type as TypeScript, as serde writes it to JSON (`dataRef`, the derive's mapping), for an export's
+ * parameters and result: a `Result` is its `Ok` type (an `Err` is an HTTP error), `()` is `void`, and a type the
+ * crates don't declare reads as `unknown`.
+ */
 export function rustToTs(rust: string, known: Set<string> = new Set()): string {
-  const t = rust.trim().replace(/^&\s*(?:'\w+\s+)?(?:mut\s+)?/, '')
-  if (t === 'str' || t === 'String' || t === 'char' || /^Cow\s*<.*str\s*>$/.test(t)) return 'string'
-  if (NUMBER.test(t)) return 'number'
-  if (t === 'bool') return 'boolean'
+  const t = rust.trim()
   if (t === '()') return 'void'
-  if (/^(?:serde_json::)?Value$/.test(t)) return 'unknown'
-  const generic = /^([\w:]+)\s*<(.*)>$/.exec(t)
-  if (generic) {
-    const name = (generic[1] as string).split('::').pop() as string
-    const args = splitTop(generic[2] as string)
-    if (['Vec', 'VecDeque', 'HashSet', 'BTreeSet', 'IndexSet'].includes(name))
-      return `${wrap(rustToTs(args[0] ?? '', known))}[]`
-    if (name === 'Option') return `${rustToTs(args[0] ?? '', known)} | null`
-    if (name === 'Box' || name === 'Arc' || name === 'Rc') return rustToTs(args[0] ?? '', known)
-    if (name === 'Result') return rustToTs(args[0] ?? '', known)
-    if (['HashMap', 'BTreeMap', 'IndexMap'].includes(name))
-      return `Record<string, ${rustToTs(args[1] ?? '', known)}>`
-  }
-  const slice = /^\[(.+?)(?:;\s*\d+)?\]$/.exec(t)
-  if (slice) return `${wrap(rustToTs(slice[1] as string, known))}[]`
-  const tuple = /^\((.*)\)$/.exec(t)
-  if (tuple)
-    return `[${splitTop(tuple[1] as string)
-      .map((x) => rustToTs(x, known))
-      .join(', ')}]`
-  const last = t.split('::').pop() as string
-  return known.has(last) ? last : 'unknown'
+  const result = /^(?:[\w:]+::)?Result\s*<(.*)>$/s.exec(t)
+  if (result) return rustToTs(splitTop(result[1] ?? '')[0] ?? '', known)
+  return dataRef(t, new Set(), (name) => (known.has(name) ? name : 'unknown'))
 }
-
-const wrap = (ts: string): string => (ts.includes(' | ') ? `(${ts})` : ts)
 
 /** `.fyrqo/types/rust.d.ts`: one `declare module 'rust:<crate>'` per crate. */
 export function rustDts(crates: CrateInfo[]): string {

@@ -120,11 +120,6 @@ fn digits(s: &str) -> Result<u64, ()> {
     Ok(s.parse().unwrap_or(u64::MAX))
 }
 
-fn none_match(header: &str, tag: &str) -> bool {
-    let bare = tag.trim_start_matches("W/");
-    header.split(',').map(str::trim).any(|t| t == "*" || t.trim_start_matches("W/") == bare)
-}
-
 /// Parses an HTTP date (IMF-fixdate) into seconds since the epoch.
 fn parse_http_date(s: &str) -> Option<u64> {
     let parts: Vec<&str> = s.split_whitespace().collect();
@@ -190,7 +185,7 @@ pub async fn serve_static(
     if pathname.contains('\0') || pathname.contains('\\') || (pathname.ends_with('/') && pathname != "/") {
         return None;
     }
-    if options.dotfiles != Some(true) && pathname.contains("/.") {
+    if !options.dotfiles.unwrap_or(d::STATIC_DOTFILES) && pathname.contains("/.") {
         return None;
     }
     let index = match &options.index {
@@ -200,7 +195,7 @@ pub async fn serve_static(
     };
     let candidates: Vec<String> = if pathname == "/" {
         index.map(|i| vec![format!("/{i}")]).unwrap_or_default()
-    } else if !extension(&pathname).is_empty() || options.html_extension == Some(false) {
+    } else if !extension(&pathname).is_empty() || !options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION) {
         vec![pathname.clone()]
     } else {
         vec![format!("{pathname}.html"), pathname.clone()]
@@ -270,7 +265,7 @@ async fn respond(
     let get = |k: &str| req.get(k).and_then(|v| v.to_str().ok());
     let inm = tag.as_deref().and_then(|t| get("if-none-match").map(|inm| (inm, t)));
     let unchanged = match (inm, get("if-modified-since").filter(|_| dated)) {
-        (Some((inm, tag)), _) => none_match(inm, tag),
+        (Some((inm, tag)), _) => fyrqo::http_rules::none_match(Some(inm), tag),
         (None, Some(ims)) => parse_http_date(ims).is_some_and(|since| mtime / 1000 <= since),
         _ => false,
     };
@@ -283,7 +278,7 @@ async fn respond(
     if unchanged {
         return build(304, Body::Empty, h);
     }
-    let ranges = o.ranges != Some(false);
+    let ranges = o.ranges.unwrap_or(d::STATIC_RANGES);
     if ranges {
         set(&mut h, "accept-ranges", "bytes");
     }

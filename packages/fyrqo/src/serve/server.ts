@@ -1,14 +1,33 @@
-import { readEnv, resolveEnv, type Stage } from '#config'
+import { readEnv, resolveEnv, type Stage, type TraceContext, traceFor } from '#config'
 import {
   ASSETS_PREFIX,
   BODY_LIMIT,
+  CACHE_STATE_HEADER,
   ENV_STAGE,
   HEALTH_PATH,
+  METRICS_PATH,
+  METRICS_TOKEN_ENV,
+  OTEL_ENDPOINT_ENV,
+  OTEL_HEADERS_ENV,
+  OTEL_SERVICE_NAME_ENV,
+  OTLP_ENDPOINT,
+  OTLP_INTERVAL,
+  PROFILE_PATH,
+  PROFILE_TOKEN_ENV,
+  READY_PATH,
   REQUEST_ID_HEADER,
+  TELEMETRY_SAMPLE,
+  TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
+import { isRequestId } from '#config/http'
+import { sameSecret } from '#config/text'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
+import { redactNames, redactQuery } from './log.ts'
+import { Metrics } from './metrics.ts'
+import { Exporter, nowNanos } from './otlp.ts'
+import { type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
 import type { AppLike, ExecutionContext, LogEntry, Platform, ServeOptions } from './types.ts'
@@ -38,6 +57,10 @@ export interface ServerInternals {
   files?: Files
   /** `bun`, `node`, `deno` or `fetch`. */
   host?: string
+  /** How telemetry is sent (tests); the global `fetch` by default. */
+  fetch?: typeof fetch
+  /** How the host reads its memory, for `profile`. */
+  memory?: Memory
 }
 
 class BodyTooLarge extends Error {}
@@ -57,6 +80,18 @@ function feature<T extends object>(
   if (keys.length && keys.every((k) => k === 'dev' || k === 'preview' || k === 'production'))
     return resolveEnv(value as { dev?: boolean }, stage, false) ? ({} as T) : null
   return value as T
+}
+
+/** `profile` as a server in `stage` runs it, with `FYRQO_PROFILE_TOKEN`'s value; null when off. */
+export function profileOf(
+  option: ServeOptions['profile'],
+  stage: Stage,
+  tokenSet: unknown,
+): Profile | null {
+  const on = feature<{ path?: string; heap?: boolean }>(option, stage)
+  if (!on) return null
+  const token = typeof tokenSet === 'string' ? tokenSet : ''
+  return { path: on.path ?? PROFILE_PATH, token, heap: token !== '' || stage === 'dev' }
 }
 
 /** Normalizes a Fyrqo app, a WinterTC `{ fetch }` object or a plain handler into one call shape. */
@@ -90,12 +125,35 @@ export function createServer(
   const idHeader = idOption
     ? ((typeof idOption === 'object' ? idOption.header : undefined) ?? REQUEST_ID_HEADER)
     : null
-  const health = feature<{ path?: string }>(options.health, stage)
+  const health = feature<{ path?: string; readyPath?: string }>(options.health, stage)
   const healthPath = health ? (health.path ?? HEALTH_PATH) : null
-  const logs = feature<{ format?: 'json' | 'text'; write?: (e: LogEntry) => void }>(
-    options.logs,
+  const readyPath = health ? (health.readyPath ?? READY_PATH) : null
+  const metricsOption = feature<{ path?: string; buckets?: number[] }>(options.metrics, stage)
+  const telemetry = feature<{
+    endpoint?: string
+    serviceName?: string
+    headers?: Record<string, string>
+    interval?: number
+    sample?: number
+  }>(options.telemetry, stage)
+  // Telemetry sends the metrics too, whether or not they are also served to a scraper.
+  const metrics = metricsOption || telemetry ? new Metrics(metricsOption?.buckets) : null
+  const metricsSince = nowNanos()
+  const sample = telemetry?.sample ?? TELEMETRY_SAMPLE
+  const metricsPath = metricsOption ? (metricsOption.path ?? METRICS_PATH) : null
+  /** `FYRQO_METRICS_TOKEN`: when set, a scrape must carry it as a bearer token. */
+  const metricsToken = metrics ? (env[METRICS_TOKEN_ENV] ?? readEnv(METRICS_TOKEN_ENV) ?? '') : ''
+  const profile = profileOf(
+    options.profile,
     stage,
+    env[PROFILE_TOKEN_ENV] ?? readEnv(PROFILE_TOKEN_ENV),
   )
+  const logs = feature<{
+    format?: 'json' | 'text'
+    redact?: string[]
+    write?: (e: LogEntry) => void
+  }>(options.logs, stage)
+  const redacted = redactNames(logs?.redact)
   const write =
     logs?.write ??
     (logs?.format === 'text'
@@ -105,6 +163,48 @@ export function createServer(
 
   let draining = false
   let inflight = 0
+  const setting = (name: string): string | undefined => {
+    const v = env[name] ?? readEnv(name)
+    return typeof v === 'string' && v !== '' ? v : undefined
+  }
+  const exporter = telemetry
+    ? new Exporter({
+        endpoint: setting(OTEL_ENDPOINT_ENV) ?? telemetry.endpoint ?? OTLP_ENDPOINT,
+        serviceName:
+          setting(OTEL_SERVICE_NAME_ENV) ?? telemetry.serviceName ?? TELEMETRY_SERVICE_NAME,
+        headers: { ...telemetry.headers, ...otelHeaders(setting(OTEL_HEADERS_ENV)) },
+        fetch: internals.fetch ?? fetch,
+        metrics: metrics
+          ? () => ({ snapshot: metrics.snapshot(), inflight, start: metricsSince })
+          : undefined,
+      })
+    : null
+  if (exporter) {
+    const timer: unknown = setInterval(
+      () => void exporter.flush(),
+      telemetry?.interval ?? OTLP_INTERVAL,
+    )
+    // The sends never keep the process alive on their own (Node, Bun and Deno have `unref`).
+    const unref: unknown =
+      typeof timer === 'object' && timer !== null ? Reflect.get(timer, 'unref') : undefined
+    if (typeof unref === 'function') Reflect.apply(unref, timer, [])
+  }
+  // `init` in `src/hooks.ts`: run once, now; readiness and every request wait for it. One that fails keeps the
+  // instance out of rotation (503) instead of serving half started.
+  let state: 'starting' | 'ready' | 'failed' = app.init ? 'starting' : 'ready'
+  const initialized: Promise<void> = app.init
+    ? Promise.resolve()
+        .then(() => app.init?.(env))
+        .then(
+          () => {
+            state = 'ready'
+          },
+          (e) => {
+            state = 'failed'
+            console.error('[fyrqo] init failed:', e)
+          },
+        )
+    : Promise.resolve()
   const tasks = new Set<Promise<unknown>>()
   let waiters: (() => void)[] = []
   const settle = (): void => {
@@ -131,7 +231,8 @@ export function createServer(
   async function handle(
     request: Request,
     remote: string | undefined,
-    upgrade?: UpgradeWebSocket,
+    upgrade: UpgradeWebSocket | undefined,
+    trace: TraceContext | undefined,
   ): Promise<{ response: Response; id: string | undefined; ip: string | undefined }> {
     const url = new URL(request.url)
     let ip = remote
@@ -149,13 +250,10 @@ export function createServer(
     }
     if (idHeader) {
       const incoming = trust !== false ? request.headers.get(idHeader) : null
-      id = incoming && /^[\w.:-]{1,128}$/.test(incoming) ? incoming : crypto.randomUUID()
+      id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
     }
-    if (
-      healthPath &&
-      url.pathname === healthPath &&
-      (request.method === 'GET' || request.method === 'HEAD')
-    )
+    const read = request.method === 'GET' || request.method === 'HEAD'
+    if (healthPath && url.pathname === healthPath && read)
       return {
         response: Response.json(
           { status: draining ? 'draining' : 'ok' },
@@ -164,6 +262,39 @@ export function createServer(
         id,
         ip,
       }
+    if (readyPath && url.pathname === readyPath && read) {
+      const status = draining ? 'draining' : state
+      return {
+        response: Response.json(
+          { status },
+          { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
+        ),
+        id,
+        ip,
+      }
+    }
+    if (profile && url.pathname === profile.path && read)
+      return {
+        response: await profileResponse(request, url, profile, internals.memory, host),
+        id,
+        ip,
+      }
+    if (metrics && url.pathname === metricsPath && read) {
+      const auth = request.headers.get('authorization') ?? ''
+      // Not found rather than unauthorized: the endpoint does not say it is there.
+      if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`))
+        return { response: new Response('Not Found', { status: 404 }), id, ip }
+      return {
+        response: new Response(metrics.text(inflight), {
+          headers: {
+            'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+            'cache-control': 'no-store',
+          },
+        }),
+        id,
+        ip,
+      }
+    }
 
     // Body size: refuse declared oversize bodies up front; count streamed ones as they are read.
     const declared = request.headers.get('content-length')
@@ -196,6 +327,18 @@ export function createServer(
       const file = await serveStatic(request, options.static, files)
       if (file) return { response: file, id, ip }
     }
+    if (state !== 'ready') {
+      await initialized
+      if (state === 'failed')
+        return {
+          response: Response.json(
+            { status: 503, message: 'Service Unavailable' },
+            { status: 503, headers: { 'retry-after': '5' } },
+          ),
+          id,
+          ip,
+        }
+    }
     const ctx = ctxFor(upgrade)
     const platform: Platform = {
       ...(upgrade ? { upgradeWebSocket: upgrade } : {}),
@@ -204,6 +347,7 @@ export function createServer(
       waitUntil: (p) => ctx.waitUntil(p),
       clientAddress: ip,
       requestId: id,
+      trace,
       host,
     }
     let response: Response
@@ -235,10 +379,13 @@ export function createServer(
       return new Promise<void>((resolve) => {
         waiters.push(resolve)
         settle()
-      })
+        // What is left goes to the collector before the process ends.
+      }).then(() => exporter?.flush())
     },
     async fetch(request, connection) {
       const started = performance.now()
+      const trace = exporter ? traceFor(request.headers.get('traceparent'), sample) : undefined
+      const startedAt = trace ? nowNanos() : ''
       inflight++
       try {
         // Hosts build the URL from `Host`; one that is not a host leaves no URL to serve.
@@ -251,22 +398,61 @@ export function createServer(
           response: raw,
           id,
           ip,
-        } = await handle(request, connection?.remoteAddress, connection?.upgradeWebSocket)
+        } = await handle(request, connection?.remoteAddress, connection?.upgradeWebSocket, trace)
         // An upgraded WebSocket: the host binding finishes the handshake with this object.
         if (isUpgraded(raw)) return raw
+        if (metrics) {
+          const path = new URL(request.url).pathname
+          // The checks themselves are not traffic.
+          if (
+            path !== metricsPath &&
+            path !== healthPath &&
+            path !== readyPath &&
+            path !== profile?.path
+          )
+            metrics.observe(
+              request.method,
+              raw.status,
+              (performance.now() - started) / 1000,
+              raw.headers.get(CACHE_STATE_HEADER),
+            )
+        }
         let response = compression ? await compression.compress(request, raw, immutablePrefix) : raw
         if (id || draining)
           response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], draining)
+        if (exporter && trace) {
+          const url = new URL(request.url)
+          exporter.record({
+            trace,
+            name: request.method,
+            start: startedAt,
+            end: nowNanos(),
+            attributes: {
+              'http.request.method': request.method,
+              'url.path': url.pathname,
+              'url.scheme': url.protocol.slice(0, -1),
+              'server.address': url.hostname,
+              'http.response.status_code': raw.status,
+              ...(ip ? { 'client.address': ip } : {}),
+              ...(request.headers.get('user-agent')
+                ? { 'user_agent.original': request.headers.get('user-agent') ?? '' }
+                : {}),
+            },
+            error: raw.status >= 500,
+          })
+        }
         if (logs) {
           const url = new URL(request.url)
           write({
             time: new Date().toISOString(),
             id,
             method: request.method,
-            path: url.pathname + url.search,
+            path: redactQuery(url.pathname + url.search, redacted),
             status: response.status,
             ms: Math.round((performance.now() - started) * 10) / 10,
             ip,
+            runtime: 'js',
+            ...(trace ? { traceId: trace.traceId, spanId: trace.spanId } : {}),
           })
         }
         return response
@@ -276,6 +462,23 @@ export function createServer(
       }
     },
   }
+}
+
+/** `OTEL_EXPORTER_OTLP_HEADERS`: `k=v,k2=v2`, values percent-encoded, as the OpenTelemetry specification writes it. */
+function otelHeaders(value: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const pair of (value ?? '').split(',')) {
+    const at = pair.indexOf('=')
+    if (at <= 0) continue
+    const key = pair.slice(0, at).trim()
+    const raw = pair.slice(at + 1).trim()
+    try {
+      out[key] = decodeURIComponent(raw)
+    } catch {
+      out[key] = raw
+    }
+  }
+  return out
 }
 
 function tooLarge(limit: number): Response {

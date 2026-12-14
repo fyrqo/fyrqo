@@ -45,12 +45,12 @@ fn has_code(o: &I18nOptions, code: &str) -> bool {
     codes(o).any(|c| c == code)
 }
 
-/// Whether a path keeps its URL in every locale: API routes, build files and files.
-pub fn unlocalized(path: &str) -> bool {
-    for p in d::I18N_UNLOCALIZED {
-        if path == *p || path.strip_prefix(p).is_some_and(|rest| rest.starts_with('/')) {
-            return true;
-        }
+/// Whether a path keeps its URL in every locale: Fyrqo's own, the app's API folders (`prefixes`, found by the
+/// build) and files.
+pub fn unlocalized(path: &str, prefixes: &[String]) -> bool {
+    let under = |p: &str| path == p || path.strip_prefix(p).is_some_and(|rest| rest.starts_with('/'));
+    if d::I18N_UNLOCALIZED.iter().any(|p| under(p)) || prefixes.iter().any(|p| under(p)) {
+        return true;
     }
     path[path.rfind('/').unwrap_or(0)..].contains('.')
 }
@@ -107,7 +107,7 @@ pub fn localize_href(o: &I18nOptions, href: &str, target: &str, current: &str, p
     }
     let cut = href.find(['?', '#']);
     let (path, rest) = href.split_at(cut.unwrap_or(href.len()));
-    if unlocalized(path) {
+    if unlocalized(path, &o.unlocalized) {
         return href.to_string();
     }
     match o.routing {
@@ -194,17 +194,7 @@ pub fn best_fit<'a>(header: &str, codes: &[&'a str]) -> Option<&'a str> {
     None
 }
 
-/// A cookie's value from a `Cookie` header.
-pub fn read_cookie(header: Option<&str>, name: &str) -> Option<String> {
-    for part in header.unwrap_or("").split(';') {
-        let Some(eq) = part.find('=') else { continue };
-        if part[..eq].trim() != name {
-            continue;
-        }
-        return crate::router::decode_uri_component(part[eq + 1..].trim()).ok();
-    }
-    None
-}
+pub use crate::http_rules::read_cookie;
 
 fn locale_like(s: &str) -> bool {
     let Some((a, b)) = s.split_once('-') else { return false };
@@ -309,7 +299,7 @@ pub struct StaticPage {
 }
 
 fn file_for(path: &str) -> String {
-    if path == "/" { "index.html".into() } else { format!("{}.html", &path[1..]) }
+    crate::router::file_for(path, true)
 }
 
 /// The files a prerendered page is written to, one per locale (RFC 0007 §6).
@@ -960,15 +950,7 @@ pub fn locales(page: Option<&Page>) -> Value {
 
 /// The values of declared preferences from their cookie (`name=value&…`), defaults for the rest.
 pub fn read_preferences(p: &PreferencesOptions, cookie_header: Option<&str>) -> Vec<(String, String)> {
-    let mut raw = "";
-    for part in cookie_header.unwrap_or("").split(';') {
-        if let Some(eq) = part.find('=').filter(|e| *e > 0)
-            && part[..eq].trim() == p.cookie
-        {
-            raw = part[eq + 1..].trim();
-        }
-    }
-    let saved = crate::router::decode_uri_component(raw).map(|s| query_pairs(&s)).unwrap_or_default();
+    let saved = read_cookie(cookie_header, &p.cookie).map(|s| query_pairs(&s)).unwrap_or_default();
     p.declared
         .iter()
         .map(|d| {

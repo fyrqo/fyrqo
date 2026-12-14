@@ -68,6 +68,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.viewport` | `string \| false` | `"width=device-width, initial-scale=1"` | `content` of the `<meta name="viewport">` of every page, or `false` for no tag. |
 | `app.etag` | `boolean` | `true` | A weak `ETag` on pages and `json()` responses, with a 304 when the request has it. `false`: neither, and no hash of the body is taken. |
 | `app.head` | `string` | — | Extra HTML appended to every `<head>`. |
+| `app.beforePaint` | `string[]` | — | Modules that run in `<head>` before the first paint (`export default beforePaint(…)` from `fyrqo/before-paint`): paths in the app, or package specifiers. Each becomes a minified inline script on every page. |
+| `app.beforePaintMaxBytes` | `number` | `4096` | The most bytes a before-paint script may have once minified: the build fails over it, since these scripts block rendering. |
 | `app.navigation` | `"document" \| "client" \| object` | `"document"` | `document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state. |
 | `app.navigation.mode` | `"client"` | — | The object form is client navigation: its other keys tune it. |
 | `app.navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
@@ -83,6 +85,13 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.islands.idleTimeout` | `number` | `2000` | Milliseconds an island waiting for an idle browser (`client:idle`, and `client:visible` once in view) waits at most: a busy page or a hidden tab may never be idle. |
 | `app.islands.idleFallback` | `number` | `200` | Milliseconds before such an island starts in a browser without `requestIdleCallback`. |
 | `app.islands.preload` | `boolean` | `true` | A `modulepreload` in `<head>` for each `client:load` island. |
+| `app.session` | `object` | — | `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM, both runtimes). |
+| `app.session.cookie` | `string` | `"__Host-fyrqo-session"` | The session cookie's name. `__Host-` makes browsers require Secure, Path=/ and no Domain; it is dropped in `fyrqo dev`. |
+| `app.session.maxAge` | `number` | `86400` | Seconds a session lasts from when it starts (absolute timeout). |
+| `app.session.idle` | `number` | `1800` | Seconds without a request after which a session ends (idle timeout). |
+| `app.session.secretEnv` | `string` | `"SESSION_SECRET"` | The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate without signing anyone out. 32+ characters each. |
+| `app.session.store` | `"cookie" \| "kv"` | `"cookie"` | Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can. |
+| `app.rateLimit` | `object of object` | — | Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a prefix ends in `*`), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. |
 | `app.isr` | `object` | — | Incremental static regeneration. |
 | `app.isr.maxEntries` | `number` | `500` | Pages kept by the default in-memory cache. |
 | `app.isr.serveStale` | `boolean` | `true` | Past `revalidate`, serve the cached page at once and render a fresh one for the next request. `false`: the request waits for a fresh render. |
@@ -124,10 +133,24 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
 | `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
-| `server.health` | `boolean (or per stage) \| object` | `false` | Health endpoint. Off by default. |
-| `server.health.path` | `string` | `"/_fyrqo/health"` | Path. |
+| `server.health` | `boolean (or per stage) \| object` | `false` | Health and readiness endpoints. Off by default. |
+| `server.health.path` | `string` | `"/_fyrqo/health"` | Liveness path: 200 while serving, 503 while draining. |
+| `server.health.readyPath` | `string` | `"/_fyrqo/ready"` | Readiness path: 503 until `init` in `src/hooks.ts` has finished, and while draining. |
+| `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. |
+| `server.metrics.path` | `string` | `"/_fyrqo/metrics"` | Path. |
+| `server.metrics.buckets` | `number[]` | `[0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10]` | Upper bounds of the duration histogram, in seconds. |
+| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, and heap profiles on request (`?heap`). Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint wants that bearer token; heap profiles hold the heap's contents, so outside `dev` they need it. |
+| `server.profile.path` | `string` | `"/_fyrqo/profile"` | Path. |
+| `server.profile.heap` | `boolean` | `false` | Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it. |
+| `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. |
+| `server.telemetry.endpoint` | `string` | `"http://localhost:4318"` | The collector's OTLP/HTTP address (spans to `/v1/traces`, metrics to `/v1/metrics`). `OTEL_EXPORTER_OTLP_ENDPOINT` overrides it. |
+| `server.telemetry.serviceName` | `string` | `"fyrqo-app"` | `service.name` on everything sent. `OTEL_SERVICE_NAME` overrides it. |
+| `server.telemetry.headers` | `object of string` | — | Headers on every send (a vendor's key). `OTEL_EXPORTER_OTLP_HEADERS` (`k=v,k2=v2`) adds to them; keep keys there, not in the config. |
+| `server.telemetry.interval` | `number` | `5000` | Milliseconds between sends. |
+| `server.telemetry.sample` | `number` | `1` | Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice. |
 | `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. |
 | `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
+| `server.logs.redact` | `string[]` | — | More query parameters whose values are written as `[redacted]`, in any case. `token`, `code`, `password`, `secret`, `key`, `signature` and the like always are. |
 | `server.shutdown` | `object` | — | Graceful shutdown. |
 | `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
 | `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
@@ -191,11 +214,15 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `security` | `object` | — | Security headers. Each key is a header; `false` leaves it out. |
 | `security.csp` | `boolean \| object of string[] \| false (or per stage)` | — | `Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': ["'self'", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks. |
 | `security.cspReportOnly` | `boolean` | `false` | Send `Content-Security-Policy-Report-Only` instead, to try a policy first. |
+| `security.sri` | `boolean` | `false` | Subresource Integrity: an `integrity` hash on every script and stylesheet the build wrote, and an import map with the hash of each module, so the browser refuses a file changed on a CDN or in transit. |
+| `security.cspNonce` | `boolean` | `false` | A fresh nonce in `script-src` for every rendered page: on every script Fyrqo writes, and in `ctx.nonce` for the app's own (`<script nonce={…}>`). The hashes stay, so cached and prerendered pages still run. |
 | `security.hsts` | `boolean \| object` | `false` | `Strict-Transport-Security`. Off by default: browsers remember it, so turn it on once HTTPS is there to stay. |
 | `security.hsts.maxAge` | `number` | `63072000` | Seconds. |
 | `security.hsts.includeSubDomains` | `boolean` | `true` | Subdomains too. |
 | `security.hsts.preload` | `boolean` | `false` | Ask to be on the browsers' preload list. |
 | `security.frameOptions` | `boolean \| "DENY" \| "SAMEORIGIN"` | `false` | `X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`. |
+| `security.preset` | `"strict"` | — | `strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, and `sri`. Set an option to change it. |
+| `security.crossOriginResourcePolicy` | `boolean \| "same-origin" \| "same-site" \| "cross-origin"` | `false` | `Cross-Origin-Resource-Policy`. `true` is `same-origin`. |
 | `security.crossOriginOpenerPolicy` | `boolean \| "same-origin" \| "same-origin-allow-popups" \| "unsafe-none"` | `false` | `Cross-Origin-Opener-Policy`. `true` is `same-origin`. |
 | `security.permissionsPolicy` | `boolean \| object of string[]` | `false` | `Permissions-Policy`: features with the origins allowed (`{ camera: [] }`). `true` turns off camera, microphone, geolocation, payment, USB and topics. |
 | `security.contentTypeOptions` | `"nosniff" \| false` | `"nosniff"` | `X-Content-Type-Options`. |
@@ -231,6 +258,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `typescript.require` | `string[]` | `["strict","exactOptionalPropertyTypes"]` | Compiler options that must be true. |
 | `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
+| `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
+| `api.toJsonSchema` | `any` | — | A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own. |
 | `api.openapi` | `object` | — | The OpenAPI 3.2 document. |
 | `api.openapi.enabled` | `boolean (or per stage)` | `false` | Generate the document. |
 | `api.openapi.serve` | `boolean (or per stage)` | `true` | Serve it over HTTP (else only written at build time). |
@@ -262,6 +291,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `i18n.routing` | `"prefix" \| "prefix-except-source" \| "domain" \| "query" \| "none"` | `"prefix-except-source"` | Where the locale lives in the address: `/es/pricing`, `/pricing` for the source and `/es/pricing` for others, a domain per locale, `?lang=es`, or nowhere (cookie and `Accept-Language`). |
 | `i18n.domains` | `object of string` | — | `domain` routing: host → locale (`{ "acme.es": "es" }`). |
 | `i18n.queryParam` | `string` | `"lang"` | `query` routing: the parameter naming the locale. |
+| `i18n.unlocalized` | `string[]` | `[]` | Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and `/_fyrqo`. |
 | `i18n.detect` | `"url" \| "cookie" \| "header"[]` | `["url","cookie","header"]` | How a request whose URL names no locale is matched, in order. A URL that names one always wins. |
 | `i18n.cookie` | `false \| object` | — | The cookie that keeps the reader's choice (set only when they pick one), or `false` for none. |
 | `i18n.cookie.name` | `string` | `"fyrqo-locale"` | Cookie name. |
@@ -314,6 +344,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `budgets` | `object` | — | Size budgets enforced by `fyrqo build`. |
 | `budgets.clientJs` | `number` | `30` | Brotli KB for all island JS together (every page and shared chunk). |
 | `budgets.css` | `number` | `20` | Brotli KB for CSS. |
+| `sourcemap` | `boolean \| "hidden"` | `false` | Source maps of a production build: `'hidden'` writes them to `dist/sourcemaps/`, never served or linked, for an error reporter; `true` puts them next to the files, linked. The dev server always has them. |
 | `navigation` | `"document" \| "client" \| object` | `"document"` | Same as `app.navigation`. |
 | `navigation.mode` | `"client"` | — | The object form is client navigation: its other keys tune it. |
 | `navigation.prefetch` | `"hover" \| "viewport" \| "none"` | `"hover"` | When to fetch pages ahead. |
@@ -376,10 +407,23 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `REDIRECT_STATUS` | `303` | `redirect(url, status)` |
 | `FRAME_OPTIONS` | `"SAMEORIGIN"` | `security.frameOptions` (the value `true` stands for) |
 | `CROSS_ORIGIN_OPENER_POLICY` | `"same-origin"` | `security.crossOriginOpenerPolicy` (the value `true` stands for) |
+| `CROSS_ORIGIN_RESOURCE_POLICY` | `"same-origin"` | `security.crossOriginResourcePolicy` (the value `true` stands for) |
 | `PERMISSIONS_POLICY` | `["camera=()","microphone=()","geolocation=()","payment=()…` | `security.permissionsPolicy` (the value `true` stands for) |
 | `CSP_DIRECTIVES` | `["default-src 'self'","script-src 'self'","style-src 'sel…` | `security.csp` (the policy `true` stands for) |
+| `IDEMPOTENCY_TTL` | `86400` | `export const idempotent = { ttl }` in the route |
+| `LOG_REDACT` | `["token","access_token","refresh_token","id_token","code"…` | `server.logs.redact` adds names to these |
+| `STRICT_CSP_DIRECTIVES` | `["base-uri 'none'","require-trusted-types-for 'script'","…` | `security.csp` directives change them under `preset: 'strict'` |
 | `STORE_VERSION` | `1` | `persist.version` in `defineStore` |
 | `STORE_DEBOUNCE` | `0` | `persist.debounce` in `defineStore` |
+| `RESOURCE_STALE_TIME` | `0` | `staleTime` in `resource` |
+| `RESOURCE_GC_TIME` | `300000` | `gcTime` in `resource` |
+| `RESOURCE_MAX_ENTRIES` | `100` | `maxEntries` in `resource` |
+| `RESOURCE_RETRY` | `0` | `retry` (or `retry.count`) in `resource` |
+| `RESOURCE_RETRY_DELAY` | `250` | `retry.delay` in `resource` |
+| `RESOURCE_RETRY_MAX_DELAY` | `30000` | `retry.delay` in `resource` |
+| `STORE_GUARD_MESSAGE` | `"Leave this page? Changes you made will not be saved."` | `guard: { message }` in `defineStore` |
+| `STORE_HISTORY_LIMIT` | `50` | `limit` in `history()` |
+| `STORE_HISTORY_GROUP_MS` | `300` | `groupMs` in `history()` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `assetsPrefix` (encoded images are in its `img/` folder) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 
@@ -389,6 +433,12 @@ These can't be changed, and this is why.
 
 | Default | Value | Why it is fixed |
 | --- | --- | --- |
+| `OTLP_BATCH` | `512` | Half of what most collectors accept in one request by default; a smaller batch only adds requests. |
+| `OTLP_QUEUE` | `2048` | Bounds the memory spans can take while the collector is away (RFC 0017). |
+| `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
+| `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
+| `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
+| `CSP_NONCE_SOURCE` | `"'nonce-{fyrqo}'"` | The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source. |
 | `ENV_MODE` | `"FYRQO_MODE"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_RUNTIME` | `"FYRQO_RUNTIME"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_STAGE` | `"FYRQO_ENV"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
@@ -407,6 +457,22 @@ These can't be changed, and this is why.
 | `CLOUDFLARE_CHANNELS_BINDING` | `"FYRQO_CHANNELS"` | The binding of the Durable Object class above. |
 | `CHANNEL_PREFIX` | `"/_fyrqo/ch/"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
 | `CHANNEL_TOKEN_HEADER` | `"x-fyrqo-channel-token"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
+| `CHANNEL_LOCALS_HEADER` | `"x-fyrqo-channel-locals"` | Part of the protocol between Fyrqo's realtime client and server, which ship together. |
+| `PRERENDER_HEADER` | `"x-fyrqo-prerender"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `CACHE_STATE_HEADER` | `"x-fyrqo-cache"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `ISR_STATES` | `["HIT","STALE","MISS"]` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
+| `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |
+| `SCHEMA_FORMAT_EMAIL` | `"^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_FORMAT_UUID` | `"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_FORMAT_URI` | `"^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r \\u00a0\\u168…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_FORMAT_DATE` | `"^\\d{4}-\\d{2}-\\d{2}$"` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_FORMAT_DATE_TIME` | `"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z\|[…` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_NUMERIC` | `"^-?(?:\\d+(?:\\.\\d*)?\|\\.\\d+)(?:[eE][+-]?\\d+)?$"` | A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`. |
+| `SCHEMA_PATTERN_CACHE` | `256` | A bound on memory, not on behaviour: a pattern past it still validates, compiled again on each use. |
+| `NAV_HEADER` | `"x-fyrqo-nav"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `CORS_PROBE_HEADER` | `"x-fyrqo-probe"` | Never leaves the process: set and removed again on the same response. |
 | `CHANNEL_TOKEN_BYTES` | `32` | 256 bits of randomness for a session token: a security floor, not a preference. |
 | `FAVICON_SIZES` | `[16,32,48]` | The sizes the platform asks for. |
 | `APPLE_TOUCH_ICON_SIZE` | `180` | The sizes the platform asks for. |
@@ -425,7 +491,7 @@ These should be options and will be (RFC 0020). The list only gets shorter.
 
 | Default | Value | Planned option |
 | --- | --- | --- |
-| `I18N_UNLOCALIZED` | `["/api","/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
+| `I18N_UNLOCALIZED` | `["/_fyrqo"]` | `i18n.unlocalized`, and endpoint folders found by the build (RFC 0019) |
 | `NAV_PREFETCH_MAX_ENTRIES` | `32` | `navigation.prefetchMaxEntries` (needs an RFC) |
 | `NAV_PREFETCH_MAX_BYTES` | `8000000` | `navigation.prefetchMaxBytes` (needs an RFC) |
 

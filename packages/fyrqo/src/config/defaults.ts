@@ -125,8 +125,54 @@ export const SHUTDOWN_TIMEOUT = 10_000
 export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
 /** Health check path, when `health` is enabled. */
 export const HEALTH_PATH = '/_fyrqo/health'
+/** Readiness check path, when `health` is enabled: 503 until the app's `init` hook has finished. */
+export const READY_PATH = '/_fyrqo/ready'
+/** Prometheus metrics path, when `metrics` is enabled. */
+export const METRICS_PATH = '/_fyrqo/metrics'
+/** Upper bounds, in seconds, of the request duration histogram's buckets (Prometheus' usual ones). */
+export const METRICS_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10] as const
+/** When this environment variable is set, the metrics endpoint wants `Authorization: Bearer <its value>`. */
+export const METRICS_TOKEN_ENV = 'FYRQO_METRICS_TOKEN'
+/** Memory readings path, when `profile` is enabled. */
+export const PROFILE_PATH = '/_fyrqo/profile'
+/** When set, the profile endpoint wants `Authorization: Bearer <its value>`, and heap profiles are served outside `dev`. */
+export const PROFILE_TOKEN_ENV = 'FYRQO_PROFILE_TOKEN'
+/** Where spans and metrics go when `telemetry` is on and no endpoint is set: a collector on this machine (OTLP/HTTP). */
+export const OTLP_ENDPOINT = 'http://localhost:4318'
+/** Milliseconds between sends of spans and metrics to the collector. */
+export const OTLP_INTERVAL = 5_000
+/** Spans per request to the collector. */
+export const OTLP_BATCH = 512
+/** Spans held while the collector is slow or away; the oldest go first past this. */
+export const OTLP_QUEUE = 2_048
+/** `service.name` when neither `telemetry.serviceName` nor `OTEL_SERVICE_NAME` is set. */
+export const TELEMETRY_SERVICE_NAME = 'fyrqo-app'
+/** Share of new traces recorded (a trace continued from `traceparent` keeps its caller's choice). */
+export const TELEMETRY_SAMPLE = 1
+/** The OpenTelemetry environment variables `telemetry` reads, as every OpenTelemetry SDK does. */
+export const OTEL_ENDPOINT_ENV = 'OTEL_EXPORTER_OTLP_ENDPOINT'
+export const OTEL_SERVICE_NAME_ENV = 'OTEL_SERVICE_NAME'
+export const OTEL_HEADERS_ENV = 'OTEL_EXPORTER_OTLP_HEADERS'
 /** Request id header, when `requestId` is enabled. */
 export const REQUEST_ID_HEADER = 'x-request-id'
+/** Query parameters whose values access logs never write (any case); `logs.redact` adds to them. */
+export const LOG_REDACT = [
+  'token',
+  'access_token',
+  'refresh_token',
+  'id_token',
+  'code',
+  'password',
+  'secret',
+  'key',
+  'api_key',
+  'apikey',
+  'signature',
+  'sig',
+  'auth',
+]
+/** What a redacted value is written as. */
+export const LOG_REDACTED = '[redacted]'
 /** Responses under this many bytes are sent uncompressed. */
 export const COMPRESS_MIN_BYTES = 512
 export const COMPRESS_ENCODINGS = ['br', 'gzip'] as const
@@ -152,6 +198,10 @@ export const CSS_ASSET_INLINE_LIMIT = 2048
 export const FONT_PRELOADS = 3
 /** Brotli KB budget for all island JS together (every page and shared chunk). */
 export const BUDGET_CLIENT_JS = 30
+/** Production builds write no source maps unless `sourcemap` asks. */
+export const SOURCEMAP = false
+/** `sourcemap: 'hidden'`: where the maps go, in `dist`, out of what is served. */
+export const SOURCEMAP_DIR = 'sourcemaps'
 /** Brotli KB budget for CSS. */
 export const BUDGET_CSS = 20
 
@@ -165,6 +215,12 @@ export const CACHE_PAGE = 'no-cache'
 export const STATIC_ETAG = true
 /** Static files get `Last-Modified` (`server.static.lastModified`). */
 export const STATIC_LAST_MODIFIED = true
+/** Serve `/about` from `about.html`. */
+export const STATIC_HTML_EXTENSION = true
+/** Answer `Range` requests with 206 (and 416 for a range past the end). */
+export const STATIC_RANGES = true
+/** Serve files whose path has a part starting with `.`. */
+export const STATIC_DOTFILES = false
 
 // Documents
 export const LANG = 'en'
@@ -172,12 +228,34 @@ export const SPECULATION_EAGERNESS = 'moderate' as const
 export const VIEW_TRANSITIONS = true
 /** `content` of the `<meta name="viewport">` of every page (`app.viewport`; `false` leaves the tag out). */
 export const VIEWPORT = 'width=device-width, initial-scale=1'
+/**
+ * The most bytes a before-paint script (`app.beforePaint`) may have once minified: these block rendering. Reading a
+ * store's saved copy (`store()`) alone is about 2 KB, the deserializer of typed data (under 1 KB compressed).
+ */
+export const BEFORE_PAINT_MAX_BYTES = 4096
 /** Pages and `json()` responses get a weak `ETag`, and a 304 when it matches (`app.etag`). */
 export const ETAG = true
 
 // Rendering
 /** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */
 export const RENDER_TIMEOUT = 10_000
+
+/** `session.cookie`: the session cookie's name (`__Host-`: Secure, Path=/, no Domain; dropped in `fyrqo dev`). */
+export const SESSION_COOKIE = '__Host-fyrqo-session'
+/** `session.maxAge`: seconds a session lasts from when it starts (absolute timeout). */
+export const SESSION_MAX_AGE = 86_400
+/** `session.idle`: seconds without a request after which a session ends (idle timeout). */
+export const SESSION_IDLE = 1_800
+/** `session.secretEnv`: the environment variable (or platform binding) holding the session keys. */
+export const SESSION_SECRET_ENV = 'SESSION_SECRET'
+/** `app.session.store`: the data in the encrypted cookie, nothing to set up. */
+export const SESSION_STORE = 'cookie'
+/** `app.session.store: 'kv'`: the `ctx.kv` key of a session's data is this and its id. */
+export const SESSION_KV_PREFIX = 'fyrqo:session:'
+/** `rateLimit` rules count per client address unless they say otherwise. */
+export const RATE_LIMIT_KEY = 'ip'
+/** Seconds the first answer to an `Idempotency-Key` is kept for repeats (`export const idempotent`). */
+export const IDEMPOTENCY_TTL = 86_400
 export const REDIRECT_STATUS = 303
 
 // Islands
@@ -224,6 +302,14 @@ export const CONTENT_TYPE_OPTIONS = 'nosniff'
 export const REFERRER_POLICY = 'strict-origin-when-cross-origin'
 export const FRAME_OPTIONS = 'SAMEORIGIN'
 export const CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+/** `security.crossOriginResourcePolicy: true`. */
+export const CROSS_ORIGIN_RESOURCE_POLICY = 'same-origin'
+/** `security.preset: 'strict'`: directives it adds to the policy, over the defaults. */
+export const STRICT_CSP_DIRECTIVES = [
+  "base-uri 'none'",
+  "require-trusted-types-for 'script'",
+  'trusted-types fyrqo',
+]
 /** `Strict-Transport-Security` max-age in seconds: two years, what the preload list asks for. */
 export const HSTS_MAX_AGE = 63_072_000
 export const HSTS_INCLUDE_SUBDOMAINS = true
@@ -253,6 +339,12 @@ export const CSP_DIRECTIVES = [
   "frame-ancestors 'self'",
 ]
 
+/**
+ * `security.cspNonce`: the source the policy holds in place of each request's nonce. Not a valid nonce (`{`), so a
+ * host that serves the policy without replacing it (a static `_headers` file) only drops that source.
+ */
+export const CSP_NONCE_SOURCE = "'nonce-{fyrqo}'"
+
 // CORS (off unless `backend.cors` is set)
 export const CORS_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 /** Seconds browsers may cache a preflight answer. */
@@ -261,6 +353,23 @@ export const CORS_MAX_AGE = 600
 // Stores
 export const STORE_VERSION = 1
 export const STORE_DEBOUNCE = 0
+/** How long a `resource` result counts as fresh: no refetch on use, focus or reconnect until then (ms). */
+export const RESOURCE_STALE_TIME = 0
+/** How long a shared `resource` entry nothing uses is kept before it is freed (ms). */
+export const RESOURCE_GC_TIME = 300_000
+/** The most shared `resource` entries a page keeps that nothing uses; past it the least recently used goes. */
+export const RESOURCE_MAX_ENTRIES = 100
+/** How many times a failed `resource` fetch is tried again. */
+export const RESOURCE_RETRY = 0
+/** The wait before the first retry (ms); it doubles for each one after, up to `RESOURCE_RETRY_MAX_DELAY`. */
+export const RESOURCE_RETRY_DELAY = 250
+export const RESOURCE_RETRY_MAX_DELAY = 30_000
+/** What `guard: 'dirty'` asks before a client navigation leaves unsaved changes (browsers word their own on unload). */
+export const STORE_GUARD_MESSAGE = 'Leave this page? Changes you made will not be saved.'
+/** The most undo steps `history()` keeps. */
+export const STORE_HISTORY_LIMIT = 50
+/** Changes this close together (ms) are one undo step: typing a word is one step, not one per letter. */
+export const STORE_HISTORY_GROUP_MS = 300
 
 // Data (`ctx.kv`, `ctx.db`, `ctx.files`)
 /** The `fs` file store's folder, relative to the project root. */
@@ -286,6 +395,27 @@ export const API_DOCS_PATH = '/docs/api'
 export const API_DOCS_TRY_IT = true
 /** Where `api.docs.staticExport` writes the page, relative to the output directory. */
 export const API_DOCS_STATIC_OUT = 'api-docs/index.html'
+/** How the API reference groups operations: by tag, or by path. */
+export const API_DOCS_GROUPS = 'tags' as const
+
+// Request validation: the rules both runtimes check values with, written once. Each runs in linear time in a
+// backtracking engine (JavaScript's) as well as in Rust's regex-lite, and spells out JavaScript's `\s`, which
+// regex-lite reads as ASCII whitespace only. Plain literals, not `String.raw`: a tagged template is a call, which
+// a bundler keeps in every bundle that imports this module.
+const SPACE =
+  '\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff'
+/** `format: 'email'`: one `@`, and a dot in the domain that is neither its first nor its last character. */
+export const SCHEMA_FORMAT_EMAIL = `^[^${SPACE}@]+@[^${SPACE}@][^${SPACE}@.]*\\.[^${SPACE}@]+$`
+export const SCHEMA_FORMAT_UUID =
+  '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+export const SCHEMA_FORMAT_URI = `^[a-zA-Z][a-zA-Z0-9+.-]*:[^${SPACE}]*$`
+export const SCHEMA_FORMAT_DATE = '^\\d{4}-\\d{2}-\\d{2}$'
+export const SCHEMA_FORMAT_DATE_TIME =
+  '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$'
+/** A number in a query string or a path param: decimal only. */
+export const SCHEMA_NUMERIC = '^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$'
+/** Compiled `pattern`s each runtime keeps for reuse; one past it compiles on each use. */
+export const SCHEMA_PATTERN_CACHE = 256
 
 // Realtime channels (`src/channels/<name>.ts`, served at `/_fyrqo/ch/<name>`)
 export const CHANNEL_PREFIX = '/_fyrqo/ch/'
@@ -301,6 +431,8 @@ export const REALTIME_TRANSPORTS = ['websocket', 'sse'] as const
  * client that opened the stream can send frames into it.
  */
 export const CHANNEL_TOKEN_HEADER = 'x-fyrqo-channel-token'
+/** The header that carries a channel connection's `locals` to the Durable Object that serves it (Cloudflare). */
+export const CHANNEL_LOCALS_HEADER = 'x-fyrqo-channel-locals'
 /** Random bytes in an SSE session's POST token (hex on the wire). */
 export const CHANNEL_TOKEN_BYTES = 32
 
@@ -438,11 +570,11 @@ export const I18N_CRAWLERS = [
   'preview',
 ]
 /**
- * Links to these paths, and to files (a last segment with an extension), keep their URL in every locale. Build
- * files are files, so they need no entry wherever `assetsPrefix` puts them: `/_fyrqo` is here for the paths
- * without an extension, the realtime channels and the health check.
+ * Links to these paths, and to files (a last segment with an extension), keep their URL in every locale: Fyrqo's
+ * own prefix (the realtime channels, the health check). Build files are files, so they need no entry wherever
+ * `assetsPrefix` puts them. The app's API folders are found by the build (`I18nOptions.unlocalized`), never assumed.
  */
-export const I18N_UNLOCALIZED = ['/api', '/_fyrqo']
+export const I18N_UNLOCALIZED = ['/_fyrqo']
 /** Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. */
 export const I18N_REDIRECT_STATUS = 302
 
@@ -470,3 +602,29 @@ export const ENV_SCAN_MIN_LENGTH = 8
 export const SERVER_ONLY_DIR = 'server'
 /** An island whose props serialize to more than this many bytes gets a warning in dev: they are in the page's HTML. */
 export const ISLAND_PROPS_WARN_BYTES = 16 * 1024
+
+// Headers between Fyrqo's own parts. Not options: both ends ship together.
+/** On a request the build (or ISR) renders a page with: the page renders as it would be served, uncached. */
+export const PRERENDER_HEADER = 'x-fyrqo-prerender'
+/** On an ISR page's response: `HIT`, `STALE` or `MISS`, which the metrics count. */
+export const CACHE_STATE_HEADER = 'x-fyrqo-cache'
+/** What `CACHE_STATE_HEADER` says: served from the cache, served stale while refreshed behind, or rendered now. */
+export const ISR_STATES = ['HIT', 'STALE', 'MISS'] as const
+/** On the client router's and the locale switch's page fetches: an in-place navigation, not a document load. */
+export const NAV_HEADER = 'x-fyrqo-nav'
+/** Set and removed again to learn whether a response's headers can still change (CORS on an immutable answer). */
+export const CORS_PROBE_HEADER = 'x-fyrqo-probe'
+/** `Cache-Control` of the documents the build hands both runtimes (the OpenAPI document, the API reference). */
+export const CACHE_BUILTIN = 'no-cache'
+/** The paths `fyrqo dev` keeps for the platform's own dev endpoints (Cloudflare: a cron run). */
+export const DEV_PATH_PREFIX = '/_fyrqo/dev/'
+/** The name `#[fyrqo::export]` gives a function's JSON wrapper: `<prefix><name>`, which the build calls. */
+export const EXPORT_WRAPPER_PREFIX = '__fyrqo_export_'
+
+/** `app.navigation`: normal page loads (no JavaScript for navigation). */
+export const NAVIGATION = 'document' as const
+/** Where `ctx.kv` keeps values, and where ISR keeps pages: in memory, per instance. */
+export const KV_DRIVER = 'memory' as const
+export const ISR_STORE_DRIVER = 'memory' as const
+/** The SQLite file of the `sqlite` drivers: an in-memory database, gone at exit. */
+export const SQLITE_PATH = ':memory:'

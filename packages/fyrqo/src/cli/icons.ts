@@ -28,7 +28,6 @@ import {
   TAURI_ICON_SIZES,
 } from '#config/defaults'
 import { missingPackages } from '#config/packages'
-import { resolveFrom } from './packages.ts'
 import {
   compose,
   decodePng,
@@ -39,7 +38,8 @@ import {
   ico,
   parseColor,
   resize,
-} from './raster.ts'
+} from '#config/raster'
+import { resolveFrom } from './packages.ts'
 
 /** `icon` in fyrqo.config.ts: a path, or a path with settings. */
 export interface IconConfig {

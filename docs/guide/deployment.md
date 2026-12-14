@@ -82,6 +82,128 @@ Bun.serve({ fetch: handler })
 // Deno.serve(handler) · export default { fetch: handler } · …
 ```
 
+### Access logs
+
+`server.logs: true` writes one JSON line per request, from both the TS server and the Rust binary:
+
+```json
+{"time":"2026-12-13T09:30:00.120Z","id":"4bf9…","method":"GET","path":"/cb?code=[redacted]&state=s1","status":302,"ms":4.1,"ip":"203.0.113.9","runtime":"js"}
+```
+
+Query parameters that carry secrets (`token`, `access_token`, `code`, `password`, `secret`, `key`, `signature`…) are
+written as `[redacted]`, in any case. `server.logs.redact` adds more names. Headers and bodies are never logged.
+`id` is the request id when `server.requestId` is on; `traceId` and `spanId` are there when `server.telemetry` is.
+`format: 'text'` writes `GET /path 200 4.1ms` instead.
+
+### Health, readiness and metrics
+
+`server.health: true` answers two paths, from both the TS server and the Rust binary:
+
+| Path | Answers | Use it as |
+| --- | --- | --- |
+| `/_fyrqo/health` (`health.path`) | 200 `{"status":"ok"}` while the process serves, 503 `{"status":"draining"}` once shutdown began | the liveness check |
+| `/_fyrqo/ready` (`health.readyPath`) | 503 `{"status":"starting"}` until `init` in `src/hooks.ts` has finished, then 200 `{"status":"ready"}`; 503 `{"status":"failed"}` when `init` threw, and while draining | the readiness check |
+
+`init` is in [Middleware](/docs/middleware#before-the-first-request-init). In Kubernetes:
+
+```yaml
+livenessProbe: { httpGet: { path: /_fyrqo/health, port: 3000 } }
+readinessProbe: { httpGet: { path: /_fyrqo/ready, port: 3000 } }
+```
+
+`server.metrics: true` serves Prometheus metrics at `/_fyrqo/metrics` (`metrics.path`):
+
+| Metric | Type | Labels |
+| --- | --- | --- |
+| `fyrqo_requests_total` | counter | `method` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER), `status` |
+| `fyrqo_request_duration_seconds` | histogram | buckets `server.metrics.buckets` |
+| `fyrqo_requests_in_flight` | gauge | |
+| `fyrqo_isr_total` | counter | `state` (HIT, STALE or MISS) |
+
+Labels are a fixed set, so memory stays flat whatever URLs are requested. Health checks and scrapes are not
+counted. The path is on the app's own port: let the proxy in front refuse it from outside, or set the environment
+variable `FYRQO_METRICS_TOKEN`, and the endpoint answers 404 unless the scrape sends
+`Authorization: Bearer <that value>`:
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: fyrqo
+    metrics_path: /_fyrqo/metrics
+    authorization: { credentials_file: /etc/prometheus/fyrqo-token }
+    static_configs: [{ targets: ['app:3000'] }]
+```
+
+### Memory profiles
+
+`server.profile` reads the server's memory while it runs, from the TS server, the Rust binary and `fyrqo dev`.
+It is off by default and opt-in per stage, like metrics: `profile: true`, or `profile: { dev: true }` for
+`fyrqo dev` only.
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ server: { profile: true } })
+```
+
+`GET /_fyrqo/profile` (`profile.path`) answers the readings, in bytes:
+
+```json
+{ "runtime": "bun", "rss": 61210624, "peakRss": 70123520, "heapUsed": 8327168, "heapTotal": 9175040, "external": 1250120 }
+```
+
+| Field | Bun, Node | Deno | Rust |
+| --- | --- | --- | --- |
+| `rss`, `peakRss` | yes | `rss` | yes (Linux) |
+| `heapUsed`, `heapTotal`, `external` | yes | yes | `heapUsed` with `heap: true` |
+| `heap` (bytes and blocks now, at the peak, and in total) | | | with `heap: true` |
+
+`GET /_fyrqo/profile?heap` downloads a heap profile:
+
+- **Bun and Node:** a V8 heap snapshot (`.heapsnapshot`); open it in Chrome DevTools, Memory panel, Load.
+- **Rust:** needs `profile: { heap: true }`. `fyrqo build` then compiles the binary with the heap profiler, which
+  counts every allocation by where it was made, at a cost to speed, so use it for a profiling deploy. The download is
+  [dhat](https://docs.rs/dhat)'s JSON (open it in dhat's viewer), covering the time since the last one; the
+  binary also writes `dist/server/memory-profile.json` when it stops. A build without `heap: true` has no profiler
+  compiled in.
+- **Deno:** readings only.
+
+A heap snapshot holds the heap's contents, secrets included. Outside `fyrqo dev` it is served only when the
+environment variable `FYRQO_PROFILE_TOKEN` is set, and with the token set the whole endpoint answers 404 unless
+the request sends `Authorization: Bearer <that value>`:
+
+```sh
+curl -H "Authorization: Bearer $FYRQO_PROFILE_TOKEN" -o app.heapsnapshot 'https://app.example/_fyrqo/profile?heap'
+```
+
+Requests to the endpoint are not counted in the metrics.
+
+### Tracing (OpenTelemetry)
+
+`server.telemetry` records a server span for every request and sends the spans and the metrics above to an
+OpenTelemetry collector, as OTLP/HTTP JSON, from both the TS server and the Rust binary. No SDK to install:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  server: { telemetry: { endpoint: 'http://otel-collector:4318', serviceName: 'shop' } },
+})
+```
+
+- A request with a valid W3C `traceparent` continues that trace; one without starts a new one, recorded at
+  `telemetry.sample` (1 by default, every trace). A continued trace keeps its caller's sampling decision.
+- Spans carry `http.request.method`, `url.path`, `url.scheme`, `server.address`, `http.response.status_code`,
+  `client.address` and `user_agent.original`; a 5xx marks the span as an error. Query strings are not recorded.
+- Access log lines and [audit events](/docs/sessions#audit-events) gain `traceId` (logs also `spanId`), so a log line
+  leads to its trace and back.
+- In TS, `platform.trace.traceparent` is the header to send on your own calls to other services, so they join the
+  trace.
+- The standard variables win over the config: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and
+  `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config).
+- Spans are sent in batches every `telemetry.interval` ms (5000) and when the server shuts down. At most 2048
+  wait while the collector is away; the oldest go first, so memory stays bounded.
+- The Rust binary sends over plain HTTP, to a collector next to it (a sidecar or node agent), which forwards to a
+  vendor over TLS. An `https://` endpoint stops its start with that explanation. The TS server sends with `fetch`,
+  so `https://` works there too.
+
 ### An adapter of your own
 
 An adapter is the `adapter` of `fyrqo.config.ts`: a `name` and a `build` step that turns the build (`ctx.serverEntry`, the static files in `ctx.clientDir`, the prerendered pages) into what a host deploys. Its type comes from `fyrqo/config`, the helpers the built-in adapters use from `fyrqo/adapters/utils`:

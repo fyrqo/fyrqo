@@ -7,6 +7,15 @@
  * date-time), minimum, maximum, exclusiveMinimum, exclusiveMaximum, items, minItems, maxItems,
  * properties, required, additionalProperties, anyOf, default.
  */
+import {
+  SCHEMA_FORMAT_DATE,
+  SCHEMA_FORMAT_DATE_TIME,
+  SCHEMA_FORMAT_EMAIL,
+  SCHEMA_FORMAT_URI,
+  SCHEMA_FORMAT_UUID,
+  SCHEMA_NUMERIC,
+  SCHEMA_PATTERN_CACHE,
+} from '#config/defaults'
 
 export interface Issue {
   /** JSON Pointer to the value, e.g. `/body/tags/0`. */
@@ -21,21 +30,28 @@ export interface Result {
 
 type Schema = { [key: string]: unknown }
 
+/** The formats checked, from the rules both runtimes share (`#config/defaults`). */
 const FORMATS: Record<string, RegExp> = {
-  // Rust's `[^\s@]+@[^\s@]+\.[^\s@]+$`, rewritten: both runs could take the dots, which is quadratic on `a@....…` here
-  // (Rust's regex crate is linear). The same set: a dot that is neither the domain's first nor its last character.
-  email: /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/,
-  uuid: /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
-  uri: /^[a-zA-Z][a-zA-Z0-9+.-]*:\S*$/,
-  date: /^\d{4}-\d{2}-\d{2}$/,
-  'date-time': /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/,
+  email: new RegExp(SCHEMA_FORMAT_EMAIL),
+  uuid: new RegExp(SCHEMA_FORMAT_UUID),
+  uri: new RegExp(SCHEMA_FORMAT_URI),
+  date: new RegExp(SCHEMA_FORMAT_DATE),
+  'date-time': new RegExp(SCHEMA_FORMAT_DATE_TIME),
 }
 
-/**
- * Numbers in query strings and path params: decimal only, the same rule as Rust. `\d+(?:\.\d*)?` where Rust has
- * `\d+\.?\d*`: here that splits a run of digits every way, quadratic on `000…0x` (Rust's regex crate is linear).
- */
-const NUMERIC = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+/** Compiled `pattern`s, kept for reuse up to a bound: a schema's patterns are compiled once, not per request. */
+const patterns = new Map<string, RegExp>()
+function patternOf(source: string): RegExp {
+  let re = patterns.get(source)
+  if (!re) {
+    re = new RegExp(source, 'u')
+    if (patterns.size < SCHEMA_PATTERN_CACHE) patterns.set(source, re)
+  }
+  return re
+}
+
+/** Numbers in query strings and path params: decimal only, the same rule as Rust. */
+const NUMERIC = new RegExp(SCHEMA_NUMERIC)
 
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -103,7 +119,7 @@ function check(
       issues.push({ path, message: `At least ${plural(s.minLength, 'character')}` })
     if (typeof s.maxLength === 'number' && len > s.maxLength)
       issues.push({ path, message: `At most ${plural(s.maxLength, 'character')}` })
-    if (typeof s.pattern === 'string' && !new RegExp(s.pattern, 'u').test(v))
+    if (typeof s.pattern === 'string' && !patternOf(s.pattern).test(v))
       issues.push({ path, message: `Does not match ${s.pattern}` })
     const f = typeof s.format === 'string' ? FORMATS[s.format] : undefined
     if (f && !f.test(v)) issues.push({ path, message: `Invalid ${s.format}` })

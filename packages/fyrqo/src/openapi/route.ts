@@ -3,25 +3,44 @@
  * an RFC 9457 `application/problem+json` 400 before the handler runs. The same spec feeds the
  * OpenAPI document and the typed client.
  */
-import type { RequestContext } from '#router'
-import { type Infer, type ObjectSchema, type Schema, s } from './schema.ts'
-import { type Issue, validate } from './validate.ts'
 
-type AnyObject = ObjectSchema<Record<string, Schema<unknown>>>
+import { problemJson, statusTitle } from '#config/http'
+import type { RequestContext } from '#router'
+import { s } from './schema.ts'
+import { type InferSource, type Resolved, resolveSchema, type SchemaSource } from './source.ts'
+import type { Issue } from './validate.ts'
 
 export interface ResponseSpec {
   description?: string
-  schema?: Schema<unknown>
+  schema?: SchemaSource
   /** Default: `application/json` (`application/problem+json` for the `Problem` schema). */
   contentType?: string
 }
 
-type Responses = Partial<Record<number | 'default', Schema<unknown> | ResponseSpec>>
+export type Responses = Partial<Record<number | 'default', SchemaSource | ResponseSpec>>
+
+/**
+ * A `responses` entry is a `ResponseSpec` when it has `schema` or `contentType`, or nothing but a `description`;
+ * anything else is a schema (a JSON Schema object may have a `description` of its own).
+ */
+const isResponseSpec = (value: SchemaSource | ResponseSpec): value is ResponseSpec => {
+  const keys = Object.keys(value)
+  return (
+    'schema' in value || 'contentType' in value || (keys.length === 1 && keys[0] === 'description')
+  )
+}
+
+/** A `responses` entry as a `ResponseSpec`, whichever form it was written in. */
+export function responseSpec(value: SchemaSource | ResponseSpec): ResponseSpec {
+  if (isResponseSpec(value)) return value
+  const schema: SchemaSource = value
+  return { schema }
+}
 
 export interface RouteSpec<
-  P extends AnyObject | undefined = undefined,
-  Q extends AnyObject | undefined = undefined,
-  B extends Schema<unknown> | undefined = undefined,
+  P extends SchemaSource | undefined = undefined,
+  Q extends SchemaSource | undefined = undefined,
+  B extends SchemaSource | undefined = undefined,
   Rs extends Responses = Responses,
 > {
   summary?: string
@@ -40,28 +59,39 @@ export interface RouteSpec<
 
 type Ok = 200 | 201 | 202 | 203 | 204 | 206
 /** The body type of a spec's 2xx response, `undefined` when it names none. */
-type OkBody<Rs> = [keyof Rs & Ok] extends [never]
+export type OkBody<Rs> = [keyof Rs & Ok] extends [never]
   ? undefined
   : {
-      [K in keyof Rs & Ok]: Rs[K] extends Schema<infer T>
-        ? T
-        : Rs[K] extends { schema: Schema<infer T> }
-          ? T
-          : unknown
+      [K in keyof Rs & Ok]: Rs[K] extends { schema: infer S }
+        ? InferSource<S>
+        : Rs[K] extends ResponseSpec
+          ? unknown
+          : InferSource<Rs[K]>
     }[keyof Rs & Ok]
 
+/** Each declared response's body, by status (`{ 200: User; 404: Problem }`). */
+export type ResponseTypes<Rs> = {
+  [K in keyof Rs]: Rs[K] extends { schema: infer S }
+    ? InferSource<S>
+    : Rs[K] extends ResponseSpec
+      ? unknown
+      : InferSource<Rs[K]>
+}
+
 /** What the typed client reads from a `route()` endpoint. Types only. */
-export interface RouteTypes<P, Q, B, R> {
+export interface RouteTypes<P, Q, B, R, Rs = Record<never, never>> {
   params: In<P>
   query: In<Q>
-  body: B extends Schema<unknown> ? Infer<B> : undefined
+  body: Body<B>
   /** The 2xx schema of `responses`, else what the handler's `json()` returns. */
   response: R
+  /** Every declared response's body, by status. */
+  responses: Rs
 }
 
 /** A `route()` endpoint with its input and response types (for the typed client). */
-export interface TypedRouteHandler<P, Q, B, R> extends RouteHandler {
-  readonly '~types'?: RouteTypes<P, Q, B, R>
+export interface TypedRouteHandler<P, Q, B, R, Rs = Record<never, never>> extends RouteHandler {
+  readonly '~types'?: RouteTypes<P, Q, B, R, Rs>
 }
 
 /** The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`. */
@@ -70,36 +100,23 @@ export type ResponseData<T> = Awaited<T> extends { readonly '~data'?: () => infe
 /** What a schema parses to (keys with a default always set), `{}` without one. */
 type In<S> = S extends { readonly '~output': infer O }
   ? O
-  : S extends Schema<unknown>
-    ? Infer<S>
-    : Record<string, never>
+  : [S] extends [undefined]
+    ? Record<string, never>
+    : InferSource<S>
+
+/** The body a schema parses to, `undefined` without one. */
+type Body<B> = [B] extends [undefined] ? undefined : InferSource<B>
 
 export interface RouteInput<P, Q, B> {
   params: In<P>
   query: In<Q>
-  body: B extends Schema<unknown> ? Infer<B> : undefined
+  body: Body<B>
 }
 
 /** What an endpoint built with `route()` carries for the document generator. */
 export interface RouteHandler {
   (ctx: RequestContext): Promise<Response>
-  openapi: RouteSpec<AnyObject | undefined, AnyObject | undefined, Schema<unknown> | undefined>
-}
-
-const TITLES: Record<number, string> = {
-  400: 'Bad Request',
-  401: 'Unauthorized',
-  403: 'Forbidden',
-  404: 'Not Found',
-  405: 'Method Not Allowed',
-  409: 'Conflict',
-  410: 'Gone',
-  413: 'Content Too Large',
-  415: 'Unsupported Media Type',
-  422: 'Unprocessable Content',
-  429: 'Too Many Requests',
-  500: 'Internal Server Error',
-  503: 'Service Unavailable',
+  openapi: RouteSpec<SchemaSource | undefined, SchemaSource | undefined, SchemaSource | undefined>
 }
 
 export interface ProblemDetails {
@@ -114,14 +131,11 @@ export interface ProblemDetails {
 export function problem(status: number, details: ProblemDetails = {}): Response {
   const body = {
     type: details.type ?? 'about:blank',
-    title: details.title ?? TITLES[status] ?? 'Error',
+    title: details.title ?? statusTitle(status),
     status,
     ...details,
   }
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/problem+json' },
-  })
+  return problemJson(body, status)
 }
 
 /** The RFC 9457 body, for `responses: { 400: Problem }`. */
@@ -173,12 +187,22 @@ async function readBody(
 const isArrayProp = (schema: Record<string, unknown>): boolean =>
   schema.type === 'array' || (Array.isArray(schema.type) && schema.type.includes('array'))
 
-/** The query values a schema declares: arrays where it wants one, else the first value. */
+/**
+ * The query values a schema declares: arrays where it wants one, else the first value. Without a JSON Schema (a
+ * library's validation-only schema), every key: an array when it repeats.
+ */
 function rawQuery(
-  schema: Record<string, unknown>,
+  schema: Record<string, unknown> | undefined,
   params: URLSearchParams,
 ): Record<string, unknown> {
   const raw: Record<string, unknown> = {}
+  if (!schema) {
+    for (const k of new Set(params.keys())) {
+      const all = params.getAll(k)
+      raw[k] = all.length > 1 ? all : all[0]
+    }
+    return raw
+  }
   const props = (schema.properties ?? {}) as Record<string, Record<string, unknown>>
   for (const [k, p] of Object.entries(props)) {
     const all = params.getAll(k)
@@ -188,20 +212,16 @@ function rawQuery(
   return raw
 }
 
-const searchSchemas = new WeakMap<object, Record<string, unknown>>()
-
-/** The JSON Schema of a route module's `search` export (an `s.object(…)`, or JSON Schema). */
-export function searchSchema(search: unknown): Record<string, unknown> {
+/** A route module's `search` export, resolved: any schema source (RFC 0021). */
+function searchSource(search: unknown): Resolved {
   if (typeof search !== 'object' || search === null)
     throw new TypeError('`search` must be a schema')
-  let json = searchSchemas.get(search)
-  if (!json) {
-    const s = search as { toJsonSchema?: () => Record<string, unknown> }
-    json =
-      typeof s.toJsonSchema === 'function' ? s.toJsonSchema() : (search as Record<string, unknown>)
-    searchSchemas.set(search, json)
-  }
-  return json
+  return resolveSchema(search)
+}
+
+/** The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. */
+export function searchSchema(search: unknown): Record<string, unknown> {
+  return searchSource(search).json ?? {}
 }
 
 /**
@@ -209,27 +229,80 @@ export function searchSchema(search: unknown): Record<string, unknown> {
  * values: with `strict`, a 400 problem response (like `route()`); otherwise the bad keys are
  * dropped and their defaults applied. The Rust runtime does the same (`fyrqo::schema`).
  */
-export function parseSearch(
+export async function parseSearch(
   search: unknown,
   params: URLSearchParams,
   strict = false,
-): { value: Record<string, unknown> } | { response: Response } {
-  const schema = searchSchema(search)
-  const raw = rawQuery(schema, params)
-  let r = validate(schema, raw, '/search', true)
+): Promise<{ value: Record<string, unknown> } | { response: Response }> {
+  const source = searchSource(search)
+  const raw = rawQuery(source.json, params)
+  let r = await source.check(raw, '/search', true)
   if (r.issues.length > 0 && !strict) {
     for (const issue of r.issues) {
       const key = issue.path.split('/')[2]
       if (key !== undefined) delete raw[key.replaceAll('~1', '/').replaceAll('~0', '~')]
     }
-    r = validate(schema, raw, '/search', true)
+    r = await source.check(raw, '/search', true)
   }
   if (r.issues.length > 0) return { response: invalid(r.issues) }
   return { value: r.value as Record<string, unknown> }
 }
 
+interface Sources {
+  params?: Resolved | undefined
+  query?: Resolved | undefined
+  body?: Resolved | undefined
+}
+
+/** A route's validated input, and what was wrong with it. */
+interface Read {
+  input: { params: unknown; query: unknown; body: unknown }
+  issues: Issue[]
+}
+
+/** `f(r)`: now when `r` is a value, once it settles when a promise. A synchronous validator costs no microtask. */
+function then<T, U>(r: T | Promise<T>, f: (v: T) => U | Promise<U>): U | Promise<U> {
+  return r instanceof Promise ? r.then(f) : f(r)
+}
+
+/**
+ * Validates params, query and body against a route's schemas, of any source. Synchronous when every check is (the
+ * common case, and a request with no body): a promise only for a body or an asynchronous library schema.
+ */
+function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read> {
+  const issues: Issue[] = []
+  const input = { params: ctx.params as unknown, query: {} as unknown, body: undefined as unknown }
+  const into =
+    (key: keyof Read['input']) =>
+    (r: { value: unknown; issues: Issue[] }): void => {
+      input[key] = r.value
+      for (const issue of r.issues) issues.push(issue)
+    }
+  const { params, query, body } = sources
+  const readBodyNow = (): void | Promise<void> =>
+    body &&
+    readBody(ctx.request).then((b) => {
+      if (b.issue) issues.push({ path: '/body', message: b.issue })
+      else if (b.value === undefined) {
+        if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
+      } else return then(body.check(b.value, '/body', b.strings), into('body'))
+    })
+  return then(
+    params && then(params.check({ ...ctx.params }, '/params', true), into('params')),
+    () =>
+      then(
+        query &&
+          then(
+            query.check(rawQuery(query.json, ctx.url.searchParams), '/query', true),
+            into('query'),
+          ),
+        () => then(readBodyNow(), () => ({ input, issues })),
+      ),
+  )
+}
+
 /** Validates params, query and body against a route's JSON Schemas (also used for docs tests). */
-export async function readInput(
+export function readInput(
   ctx: RequestContext,
   schemas: {
     params?: Record<string, unknown>
@@ -238,44 +311,33 @@ export async function readInput(
     bodyOptional?: boolean
   },
 ): Promise<{ input: { params: unknown; query: unknown; body: unknown }; issues: Issue[] }> {
-  const issues: Issue[] = []
-  const input = { params: ctx.params as unknown, query: {} as unknown, body: undefined as unknown }
-  if (schemas.params) {
-    const r = validate(schemas.params, { ...ctx.params }, '/params', true)
-    input.params = r.value
-    issues.push(...r.issues)
-  }
-  if (schemas.query) {
-    const raw = rawQuery(schemas.query, ctx.url.searchParams)
-    const r = validate(schemas.query, raw, '/query', true)
-    input.query = r.value
-    issues.push(...r.issues)
-  }
-  if (schemas.body) {
-    const b = await readBody(ctx.request)
-    if (b.issue) issues.push({ path: '/body', message: b.issue })
-    else if (b.value === undefined) {
-      if (!schemas.bodyOptional) issues.push({ path: '/body', message: 'Required' })
-    } else {
-      const r = validate(schemas.body, b.value, '/body', b.strings)
-      input.body = r.value
-      issues.push(...r.issues)
-    }
-  }
-  return { input, issues }
+  const json = (schema: Record<string, unknown> | undefined): Resolved | undefined =>
+    schema && resolveSchema(schema)
+  const body = json(schemas.body)
+  // A promise, as it has always been: callers outside the request path may `.then` it.
+  return Promise.resolve(
+    readSources(ctx, {
+      params: json(schemas.params),
+      query: json(schemas.query),
+      body: body && { ...body, optional: () => schemas.bodyOptional === true },
+    }),
+  )
 }
 
-/** The JSON Schemas a route validates with (written to `api.json` for the Rust runtime). */
+/** The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without. */
 export function routeSchemas(spec: RouteHandler['openapi']): {
   params?: Record<string, unknown>
   query?: Record<string, unknown>
   body?: Record<string, unknown>
   bodyOptional?: boolean
 } {
+  const json = (source: SchemaSource): Record<string, unknown> => resolveSchema(source).json ?? {}
   return {
-    ...(spec.params ? { params: spec.params.toJsonSchema() } : {}),
-    ...(spec.query ? { query: spec.query.toJsonSchema() } : {}),
-    ...(spec.body ? { body: spec.body.toJsonSchema(), bodyOptional: spec.body.isOptional } : {}),
+    ...(spec.params ? { params: json(spec.params) } : {}),
+    ...(spec.query ? { query: json(spec.query) } : {}),
+    ...(spec.body
+      ? { body: json(spec.body), bodyOptional: resolveSchema(spec.body).optional() }
+      : {}),
   }
 }
 
@@ -284,19 +346,31 @@ export function routeSchemas(spec: RouteHandler['openapi']): {
  * `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
  */
 export function route<
-  P extends AnyObject | undefined = undefined,
-  Q extends AnyObject | undefined = undefined,
-  B extends Schema<unknown> | undefined = undefined,
+  P extends SchemaSource | undefined = undefined,
+  Q extends SchemaSource | undefined = undefined,
+  B extends SchemaSource | undefined = undefined,
   Rs extends Responses = Record<never, never>,
   Res extends Response = Response,
 >(
   spec: RouteSpec<P, Q, B, Rs>,
   handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>,
-): TypedRouteHandler<P, Q, B, [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>> {
-  let schemas: ReturnType<typeof routeSchemas> | undefined
+): TypedRouteHandler<
+  P,
+  Q,
+  B,
+  [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>,
+  ResponseTypes<Rs>
+> {
+  // Resolved on the first request, then kept: no schema is rebuilt per request (RFC 0021).
+  let sources: Sources | undefined
   const fn = (async (ctx: RequestContext) => {
-    schemas ??= routeSchemas(spec as RouteHandler['openapi'])
-    const { input, issues } = await readInput(ctx, schemas)
+    sources ??= {
+      params: spec.params && resolveSchema(spec.params),
+      query: spec.query && resolveSchema(spec.query),
+      body: spec.body && resolveSchema(spec.body),
+    }
+    const read = readSources(ctx, sources)
+    const { input, issues } = read instanceof Promise ? await read : read
     if (issues.length > 0) return invalid(issues)
     return handler(ctx, input as RouteInput<P, Q, B>)
   }) as RouteHandler

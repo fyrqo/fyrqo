@@ -26,7 +26,7 @@ optional Rust runtime that serves the same HTML byte for byte. Tooling runs on B
 | `crates/*` | Rust: `fyrqo` (runtime), `fyrqo-macros` (`#[fyrqo::export]`), `fyrqo-server`, `fyrqo-worker` (Cloudflare), `fyrqo-tauri` |
 | `docs/guide` | **The user docs, single source of truth.** www.fyrqo.com copies them at build time |
 | `docs/ARCHITECTURE.md`, `docs/adr`, `docs/rfcs` | Package boundaries, decisions, proposals |
-| `examples/` | `basic`, `blog`, `rust-app`: used by e2e and parity tests |
+| `examples/` | `basic`, `blog`, `cloudflare`, `i18n`, `rust-app`: used by e2e and parity tests |
 | `e2e/`, `scripts/` | Browser/adapter/runtime tests; codegen, size, release and parity scripts |
 
 ## Commands
@@ -77,7 +77,8 @@ run them one at a time.
 - **Both runtimes**: a behaviour change lands in TS, Rust, docs and parity tests in one PR.
 - **Code**: strict TS (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`), no `any`
   (use `unknown` and narrow), no new casts or non-null assertions (`scripts/types.test.ts` counts them from the
-  syntax tree: a count that rises fails, and one that falls must be lowered there), named exports (defaults only
+  syntax tree: a count that rises fails, and one that falls must be lowered there; `scripts/maintainability.test.ts`
+  does the same for files over 800 lines, functions over 120 and duplicated blocks), named exports (defaults only
   for route modules and config files),
   ESM only, tree-shakeable. Server code stays web-standard (no Node or Bun APIs). No new runtime
   dependencies in `core`, `dom` or `server`. Comments explain why; public functions get a one-line JSDoc.

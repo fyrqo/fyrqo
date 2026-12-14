@@ -1,0 +1,170 @@
+/**
+ * Schemas from any source (RFC 0021): Fyrqo's `s.*`, any Standard Schema (Zod, Valibot, ArkType, Effect Schema),
+ * JSON Schema (TypeBox, a generated file, a plain object), or `type<T>()`. Each resolves once to what validation,
+ * the OpenAPI document and the Rust runtime need.
+ */
+import type { StandardIssue, StandardSchemaV1 } from '#config/standard-schema'
+import type { FromSchema } from './from-schema.ts'
+import { built, type Infer, type JsonSchema, type Schema } from './schema.ts'
+import { type Issue, validate } from './validate.ts'
+
+/** What a schema can be given as, wherever one goes. */
+export type SchemaSource = Schema<unknown> | StandardSchemaV1 | JsonSchemaSource
+
+/** A JSON Schema object: TypeBox's, a generated file's, or written by hand (`as const` for its type). */
+export interface JsonSchemaSource {
+  readonly [keyword: string]: unknown
+}
+
+/** The type a source accepts after parsing: `s.*` with its defaults, a Standard Schema's output, a JSON Schema's. */
+export type InferSource<S> =
+  S extends Schema<unknown>
+    ? Infer<S>
+    : S extends { readonly '~standard': { readonly types?: { readonly output: infer O } } }
+      ? O
+      : S extends JsonSchemaSource
+        ? FromSchema<S>
+        : unknown
+
+/** Where a source's JSON Schema came from; `none` when it has none (validation only). */
+export type JsonSchemaOrigin = 'fyrqo' | 'json-schema' | 'standard' | 'converter' | 'none'
+
+/** A source, resolved once: its JSON Schema (when it has one) and how it validates. */
+export interface Resolved {
+  json: JsonSchema | undefined
+  origin: JsonSchemaOrigin
+  /**
+   * Validates `value`; issue paths start with `at` (`/body`). `strings`: the values are form or query strings,
+   * coerced by the JSON Schema first (`"5"` to `5` where it wants a number) when there is one.
+   */
+  check(
+    value: unknown,
+    at: string,
+    strings: boolean,
+  ): { value: unknown; issues: Issue[] } | Promise<{ value: unknown; issues: Issue[] }>
+  /** Whether a missing value (`undefined`) is accepted: `.optional()`, or a library schema that takes it. */
+  optional(): boolean
+}
+
+/** `type<T>()`: a type with no validation, for trusted input (Kysely or plain SQL types). */
+export interface TypeOnly<T> extends StandardSchemaV1<T> {
+  readonly '~typeOnly': true
+}
+
+/** A type for `route()`, `search` and the rest, with no validation: the input is trusted, and documented as `{}`. */
+export function type<T>(): TypeOnly<T> {
+  return {
+    '~typeOnly': true,
+    '~standard': { version: 1, vendor: 'fyrqo', validate: (value) => ({ value: value as T }) },
+  }
+}
+
+/** Turns a schema of another library into JSON Schema (`api.toJsonSchema`); `undefined` when it can't. */
+export type JsonSchemaConverter = (schema: unknown) => JsonSchema | undefined
+
+let converter: JsonSchemaConverter | undefined
+
+/** Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. */
+export function useJsonSchemaConverter(fn: JsonSchemaConverter | undefined): void {
+  converter = fn
+  resolved = new WeakMap()
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+
+const isFyrqo = (v: unknown): v is Schema<unknown> =>
+  isObject(v) &&
+  typeof v.toJsonSchema === 'function' &&
+  isObject(v['~standard']) &&
+  v['~standard'].vendor === 'fyrqo'
+
+const isStandard = (v: unknown): v is StandardSchemaV1 =>
+  isObject(v) && isObject(v['~standard']) && typeof v['~standard'].validate === 'function'
+
+/**
+ * Standard JSON Schema (https://standardschema.dev): `~standard.jsonSchema.input({ target })`, where the library
+ * implements it (Zod 4, ArkType). The input side: what a request may send.
+ */
+function standardJson(v: StandardSchemaV1): JsonSchema | undefined {
+  const std: unknown = v['~standard']
+  const js = isObject(std) ? std.jsonSchema : undefined
+  const input = isObject(js) ? js.input : undefined
+  if (typeof input !== 'function') return undefined
+  try {
+    const out: unknown = Reflect.apply(input, js, [{ target: 'draft-2020-12' }])
+    return isObject(out) ? out : undefined
+  } catch {
+    // A rule with no JSON Schema form: the library validates, the document says nothing.
+    return undefined
+  }
+}
+
+/** JSON Pointer from a Standard Schema issue path. */
+function pointer(at: string, issue: StandardIssue): string {
+  const keys = (issue.path ?? []).map((p) => String(isObject(p) ? p.key : p))
+  return at + keys.map((k) => `/${k.replaceAll('~', '~0').replaceAll('/', '~1')}`).join('')
+}
+
+let resolved = new WeakMap<object, Resolved>()
+
+/** A source's JSON Schema and validator, worked out once per source. */
+export function resolveSchema(source: SchemaSource | object): Resolved {
+  const hit = resolved.get(source)
+  if (hit) return hit
+  const out = resolveUncached(source)
+  resolved.set(source, out)
+  return out
+}
+
+function resolveUncached(source: SchemaSource | object): Resolved {
+  if (isFyrqo(source)) {
+    const json = built(source)
+    return {
+      json,
+      origin: 'fyrqo',
+      check: (value, at, strings) => validate(json, value, at, strings),
+      optional: () => source.isOptional,
+    }
+  }
+  if (isStandard(source)) {
+    const typeOnly = Reflect.get(source, '~typeOnly') === true
+    const json = typeOnly ? undefined : (standardJson(source) ?? converter?.(source))
+    const origin: JsonSchemaOrigin =
+      json === undefined ? 'none' : standardJson(source) ? 'standard' : 'converter'
+    const library = async (
+      value: unknown,
+      at: string,
+    ): Promise<{ value: unknown; issues: Issue[] }> => {
+      const r = await source['~standard'].validate(value)
+      if (r.issues)
+        return {
+          value,
+          issues: r.issues.map((i) => ({ path: pointer(at, i), message: i.message })),
+        }
+      return { value: r.value, issues: [] }
+    }
+    return {
+      json,
+      origin,
+      // The library has the last word. Form and query strings are coerced by its JSON Schema first, when it has one,
+      // so `?page=2` reaches a `number` as one.
+      check: (value, at, strings) => {
+        if (!strings || !json) return library(value, at)
+        const coerced = validate(json, value, at, true)
+        return coerced.issues.length ? coerced : library(coerced.value, at)
+      },
+      // Asked once with `undefined`; a library that only answers asynchronously is taken as requiring a value.
+      optional: () => {
+        const r = source['~standard'].validate(undefined)
+        return !(r instanceof Promise) && !r.issues
+      },
+    }
+  }
+  const json: JsonSchema = { ...source }
+  return {
+    json,
+    origin: 'json-schema',
+    check: (value, at, strings) => validate(json, value, at, strings),
+    optional: () => false,
+  }
+}

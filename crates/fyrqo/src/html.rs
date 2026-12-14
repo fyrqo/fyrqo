@@ -131,6 +131,15 @@ pub fn tag(name: &str, attrs: &[(&str, &str)]) -> String {
     out
 }
 
+/// `html` (markup Fyrqo wrote, never the page's own) with `nonce` on each script.
+pub fn with_nonce<'a>(html: &'a str, nonce: Option<&str>) -> std::borrow::Cow<'a, str> {
+    // Without a nonce, the markup as it is: every page's head scripts go through here.
+    match nonce {
+        Some(n) => std::borrow::Cow::Owned(html.replace("<script", &format!("<script nonce=\"{n}\""))),
+        None => std::borrow::Cow::Borrowed(html),
+    }
+}
+
 /// Replaces a streamed region's fallback; identical to the TS runtime's `SWAP_SCRIPT`.
 pub const SWAP_SCRIPT: &str = "<script>customElements.get(\"fyrqo-swap\")||customElements.define(\"fyrqo-swap\",class extends HTMLElement{connectedCallback(){const t=this.previousElementSibling;if(t?.dataset.fq){document.getElementById(\"fq\"+t.dataset.fq)?.replaceWith(t.content);t.remove()}this.remove()}})</script>";
 
@@ -160,18 +169,15 @@ fn radix36(mut n: u64) -> String {
     String::from_utf8(digits).unwrap_or_default()
 }
 
-/// `If-None-Match` matches a tag (weak comparison).
-pub fn not_modified(header: Option<&str>, tag: &str) -> bool {
-    let Some(header) = header else { return false };
-    let bare = tag.strip_prefix("W/").unwrap_or(tag);
-    header.split(',').any(|t| {
-        let v = t.trim();
-        v == "*" || v.strip_prefix("W/").unwrap_or(v) == bare
-    })
-}
-
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn with_nonce_borrows_without_a_nonce() {
+        let html = "<script>a</script>";
+        assert!(matches!(super::with_nonce(html, None), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(super::with_nonce(html, Some("n")), "<script nonce=\"n\">a</script>");
+    }
+
     use super::*;
 
     #[test]
@@ -217,8 +223,5 @@ mod tests {
         // Values computed with packages/fyrqo/src/server/handler.ts `etag`.
         assert_eq!(etag(""), "W/\"0-ztntfp\"");
         assert_eq!(etag("hello"), "W/\"5-m3bicr\"");
-        assert!(not_modified(Some("\"x\", W/\"5-m3bicr\""), "W/\"5-m3bicr\""));
-        assert!(not_modified(Some("*"), "W/\"a\""));
-        assert!(!not_modified(None, "W/\"a\""));
     }
 }

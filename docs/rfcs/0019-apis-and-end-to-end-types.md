@@ -439,3 +439,8 @@ section includes one example repository per topology, each tested in CI.
 - **Generated service and client types** are files in `.fyrqo/types/` that extend the `Services` and `Clients`
   interfaces of `fyrqo/client`, the pattern `Routes` and `ApiPaths` use today. There is no virtual module:
   `import type { Services } from 'fyrqo/client'`.
+- **The type helpers** (`Params`, `Query`, `Body`, `ResponseOf`, `ErrorOf`, `RequestOf`) are exported by `fyrqo/client`
+  and take a route id, an OpenAPI path, a contract or a `route()` handler. `Query` and `Body` are the validated
+  shapes, as the typed client takes them today (a field with a default is present).
+- **`contract`, `implement`** are exported by `fyrqo/openapi`; `call` is a method of the typed client. A contract whose
+  method or path differs from its route's is a build error, on every build that has an `implement` in a route.

@@ -2,6 +2,8 @@
  * Static output of a translated site (RFC 0007 §6), as strings the build and adapters write: the
  * `prefix` root page and `sitemap.xml` with every locale's alternates.
  */
+
+import { escapeHtml } from '#config/text'
 import type { I18nOptions } from '#spec'
 import { linkOptions, localizeHref, splitPrefix } from './resolve.ts'
 
@@ -29,8 +31,8 @@ export function prefixRoot(i18n: I18nOptions, paths: readonly string[]): PrefixR
   }
 }
 
-const xml = (s: string): string =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+/** XML text and attributes escape as HTML's do. */
+const xml = escapeHtml
 
 /**
  * `sitemap.xml` of the prerendered pages, each with its `xhtml:link` alternates in every locale.

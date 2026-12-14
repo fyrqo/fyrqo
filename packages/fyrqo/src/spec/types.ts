@@ -44,6 +44,10 @@ export interface AppOptions {
   i18n?: I18nOptions
   /** Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages. */
   preferences?: PreferencesOptions
+  /** `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM). */
+  session?: SessionOptions
+  /** Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own. */
+  rateLimit?: Record<string, RateLimitRule>
   /** Set by `fyrqo dev`. */
   dev?: boolean
 }
@@ -91,6 +95,12 @@ export interface ClientManifest {
   loading?: string
   /** Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it). */
   i18n?: Record<string, Record<string, string>>
+  /** `security.sri`: URL → `sha384-…` of every script and stylesheet the build wrote, for `integrity` attributes. */
+  integrity?: Record<string, string>
+  /** `security.sri`: the import map with every script's integrity, so modules loaded by `import()` are checked too. */
+  importMap?: string
+  /** `app.beforePaint`: each module's minified script, in order, written into every page's `<head>` after Fyrqo's own preference and locale scripts. */
+  beforePaint?: string[]
 }
 
 export interface ClientNavigation {
@@ -219,6 +229,8 @@ export interface I18nOptions {
   domains?: Record<string, string>
   /** `query` routing: the parameter naming the locale. */
   queryParam: string
+  /** Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`. */
+  unlocalized?: string[]
   /** How a request whose URL names no locale is matched, in order. */
   detect: ('url' | 'cookie' | 'header')[]
   /** The cookie that keeps the reader's choice, or `false` for none. */
@@ -391,6 +403,18 @@ export interface Problem {
   errors?: Issue[]
 }
 
+export type RateLimitKey = 'ip' | 'session' | 'global'
+
+/** A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`. */
+export interface RateLimitRule {
+  /** Requests allowed per window. */
+  limit: number
+  /** The window, in seconds. */
+  window: number
+  /** Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together). */
+  key?: RateLimitKey
+}
+
 /** Realtime channels: heartbeat, message size limit, transports. */
 export interface RealtimeOptions {
   /** Milliseconds between SSE keep-alive comments. */
@@ -422,7 +446,7 @@ export interface ServeOptions {
     | {
         header?: string
       }
-  /** A health endpoint for load balancers: 200 while serving, 503 while draining. Off by default. */
+  /** Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default. */
   health?:
     | boolean
     | {
@@ -432,6 +456,46 @@ export interface ServeOptions {
       }
     | {
         path?: string
+        readyPath?: string
+      }
+  /** Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default. */
+  metrics?:
+    | boolean
+    | {
+        dev?: boolean
+        preview?: boolean
+        production?: boolean
+      }
+    | {
+        path?: string
+        buckets?: number[]
+      }
+  /** Memory readings of the running server at an endpoint, and heap profiles on request (`?heap`). Off by default. */
+  profile?:
+    | boolean
+    | {
+        dev?: boolean
+        preview?: boolean
+        production?: boolean
+      }
+    | {
+        path?: string
+        heap?: boolean
+      }
+  /** OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default. */
+  telemetry?:
+    | boolean
+    | {
+        dev?: boolean
+        preview?: boolean
+        production?: boolean
+      }
+    | {
+        endpoint?: string
+        serviceName?: string
+        headers?: Record<string, string>
+        interval?: number
+        sample?: number
       }
   /** Access logs. Off by default. */
   logs?:
@@ -443,6 +507,7 @@ export interface ServeOptions {
       }
     | {
         format?: 'json' | 'text'
+        redact?: string[]
       }
   /** Graceful shutdown on signals: stop accepting, finish in-flight requests, exit. */
   shutdown?: ShutdownOptions
@@ -477,6 +542,20 @@ export type ServerFrame =
   | {
       t: 'pong'
     }
+
+/** `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM). */
+export interface SessionOptions {
+  /** The session cookie's name. Default `__Host-fyrqo-session` (without `__Host-` in `fyrqo dev`). */
+  cookie?: string
+  /** Seconds a session lasts from when it starts (absolute timeout). Default 86 400. */
+  maxAge?: number
+  /** Seconds without a request after which a session ends (idle timeout). Default 1 800. */
+  idle?: number
+  /** The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate. 32+ characters each. Default `SESSION_SECRET`. */
+  secretEnv?: string
+  /** Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can. */
+  store?: 'cookie' | 'kv'
+}
 
 /** Graceful shutdown on signals: stop accepting, finish in-flight requests, exit. */
 export interface ShutdownOptions {

@@ -7,6 +7,8 @@ Commands:
   preview   Serve the production build locally
   add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
             images, icons, og, cloudflare, tauri (each runs the install command its docs give)
+  doctor    Check the project's setup (versions, config, generated types, secrets in git) and say how to fix it
+  info      Versions, runtime, adapter, OS and features in use, for a bug report (no secrets)
   sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings)
   i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,
             CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries

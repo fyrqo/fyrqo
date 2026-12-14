@@ -3,6 +3,9 @@ import { error, json, type RequestContext } from 'fyrqo/server'
 const SCHEMA = 'CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)'
 
 /** Notes in SQLite (`ctx.db`) with a view counter (`ctx.kv`): the same code on both runtimes. */
+/** A retried POST with the same `Idempotency-Key` adds no second note. */
+export const idempotent = {}
+
 export async function GET(ctx: RequestContext) {
   await ctx.db.run(SCHEMA)
   const notes = await ctx.db.query('SELECT id, text FROM notes ORDER BY id')

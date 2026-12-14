@@ -1,6 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeIfChanged } from '#config/fs'
 import { routesRs, routeTypes, scanRoutes } from '#router/scan'
+
+export { writeIfChanged }
 
 const IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'avif', 'gif', 'svg']
 
@@ -19,14 +22,6 @@ ${IMAGE_EXTENSIONS.map(
 `,
 ).join('')}`
 
-/** Writes a file unless it already has this content, so the TS server only re-checks on change. */
-export function writeIfChanged(file: string, text: string): boolean {
-  if (existsSync(file) && readFileSync(file, 'utf8') === text) return false
-  mkdirSync(join(file, '..'), { recursive: true })
-  writeFileSync(file, text)
-  return true
-}
-
 /** Writes the app's generated declarations that do not depend on Rust or OpenAPI. */
 export function writeAppTypes(workDir: string): void {
   writeIfChanged(join(workDir, 'types', 'assets.d.ts'), ASSETS_DTS)
@@ -42,10 +37,11 @@ export async function writeRouteTypes(
   routesDir: string,
   channels: { name: string; file: string }[],
   rust = false,
+  apiBase?: string,
 ): Promise<{ routes: number; written: boolean }> {
   const outDir = join(workDir, 'types')
   const scan = existsSync(routesDir)
-    ? await scanRoutes(routesDir)
+    ? await scanRoutes(routesDir, { apiBase })
     : { routes: [], fallbacks: [], loading: [] }
   const text = routeTypes(scan, { routesDir, outDir, channels })
   if (rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))

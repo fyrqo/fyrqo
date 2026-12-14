@@ -1,0 +1,117 @@
+//! HTTP rules the app and the production server both apply: cookies, `Vary`, `If-None-Match`, request ids and
+//! status titles. One copy each here, as `packages/fyrqo/src/config/http.ts` is for the TypeScript runtime;
+//! `scripts/http-parity.test.ts` checks the status titles of both agree.
+
+/// Whether `name` can be a cookie's name (an RFC 9110 token).
+pub fn is_cookie_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
+/// One cookie of a `Cookie` header, decoded. The first of two with one name wins (browsers send the most specific
+/// path first); a value that is not valid percent-encoding is kept as it is.
+pub fn read_cookie(header: Option<&str>, name: &str) -> Option<String> {
+    header.unwrap_or("").split(';').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        let k = k.trim();
+        if k.is_empty() || k != name || !is_cookie_name(k) {
+            return None;
+        }
+        let v = v.trim();
+        let v = v.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(v);
+        Some(crate::router::decode_uri_component(v).unwrap_or_else(|_| v.to_string()))
+    })
+}
+
+/// RFC 9110 §13.1.2: whether `If-None-Match` matches an ETag (weak comparison, as for GET and HEAD).
+pub fn none_match(header: Option<&str>, tag: &str) -> bool {
+    let Some(header) = header else { return false };
+    let bare = tag.strip_prefix("W/").unwrap_or(tag);
+    header.split(',').any(|t| {
+        let v = t.trim();
+        v == "*" || v.strip_prefix("W/").unwrap_or(v) == bare
+    })
+}
+
+/// `vary` with `field` added, or `None` when it is already there (or `*`, which varies on everything).
+pub fn vary_with(vary: Option<&str>, field: &str) -> Option<String> {
+    let listed = vary.unwrap_or("").split(',').map(str::trim);
+    if listed.clone().any(|v| v == "*" || v.eq_ignore_ascii_case(field)) {
+        return None;
+    }
+    Some(match vary {
+        Some(v) if !v.is_empty() => format!("{v}, {field}"),
+        _ => field.to_string(),
+    })
+}
+
+/// Whether a request id the client sent may be used: 1 to 128 letters, digits and `_.:-`.
+pub fn is_request_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+}
+
+/// RFC 9110 reason phrases, for problem titles and the OpenAPI document's response descriptions.
+pub const STATUS_TITLES: &[(u16, &str)] = &[
+    (200, "OK"),
+    (201, "Created"),
+    (202, "Accepted"),
+    (204, "No Content"),
+    (301, "Moved Permanently"),
+    (302, "Found"),
+    (303, "See Other"),
+    (304, "Not Modified"),
+    (307, "Temporary Redirect"),
+    (308, "Permanent Redirect"),
+    (400, "Bad Request"),
+    (401, "Unauthorized"),
+    (403, "Forbidden"),
+    (404, "Not Found"),
+    (405, "Method Not Allowed"),
+    (408, "Request Timeout"),
+    (409, "Conflict"),
+    (410, "Gone"),
+    (413, "Content Too Large"),
+    (415, "Unsupported Media Type"),
+    (422, "Unprocessable Content"),
+    (426, "Upgrade Required"),
+    (429, "Too Many Requests"),
+    (500, "Internal Server Error"),
+    (502, "Bad Gateway"),
+    (503, "Service Unavailable"),
+    (504, "Gateway Timeout"),
+];
+
+/// A status's title for an RFC 9457 problem: its reason phrase, or `Error`.
+pub fn status_title(status: u16) -> &'static str {
+    STATUS_TITLES.iter().find(|(s, _)| *s == status).map_or("Error", |(_, t)| t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookies_first_wins_quoted_and_raw_on_bad_encoding() {
+        let h = Some(r#"a=1; b="x%20y"; a=2; c=%E0%A4%A; bad name=1"#);
+        assert_eq!(read_cookie(h, "a").as_deref(), Some("1"));
+        assert_eq!(read_cookie(h, "b").as_deref(), Some("x y"));
+        assert_eq!(read_cookie(h, "c").as_deref(), Some("%E0%A4%A"));
+        assert_eq!(read_cookie(h, "bad name"), None);
+        assert_eq!(read_cookie(None, "a"), None);
+    }
+
+    #[test]
+    fn vary_etag_and_ids() {
+        assert_eq!(vary_with(None, "Accept").as_deref(), Some("Accept"));
+        assert_eq!(vary_with(Some("Origin"), "accept").as_deref(), Some("Origin, accept"));
+        assert_eq!(vary_with(Some("origin, Accept"), "accept"), None);
+        assert_eq!(vary_with(Some("*"), "accept"), None);
+        assert!(none_match(Some(r#"W/"a", "b""#), r#""a""#));
+        assert!(none_match(Some("*"), r#"W/"x""#));
+        assert!(!none_match(Some(r#""b""#), r#"W/"a""#));
+        assert!(!none_match(None, r#""a""#));
+        assert!(is_request_id("req_1.a:b-c"));
+        assert!(!is_request_id("") && !is_request_id("a b") && !is_request_id(&"a".repeat(129)));
+        assert_eq!(status_title(422), "Unprocessable Content");
+        assert_eq!(status_title(299), "Error");
+    }
+}

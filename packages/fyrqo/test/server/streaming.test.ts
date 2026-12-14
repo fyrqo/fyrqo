@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { STATE_KEY } from '#config/keys'
 import { Await, currentScope, ErrorBoundary, Suspense } from '#core'
 import type { LayoutModule, PageModule } from '#router'
 import { createHandler, defer } from '../../src/server/index.ts'
@@ -13,7 +14,6 @@ import {
   renderToString,
   renderToStringAsync,
   SSRNode,
-  STATE_KEY,
 } from '../../src/server/runtime.ts'
 
 const rctx = (): RenderContext => ({ resolveIsland: () => undefined, islands: [], dev: false })
@@ -294,7 +294,7 @@ describe('streaming responses', () => {
       '<template data-fq="1"><ul><li>a</li><li>b</li></ul></template><fyrqo-swap></fyrqo-swap>',
     )
     expect(rest).toContain(
-      '<script type="application/json" data-fyrqo-state>{"report":{"count":2}}</script>',
+      '<script type="application/json" data-fyrqo-state>[{"report":1},{"count":2},2]</script>',
     )
     expect(rest.endsWith('</body></html>')).toBe(true)
     // No island on the page: no code for islands (RFC 0020).

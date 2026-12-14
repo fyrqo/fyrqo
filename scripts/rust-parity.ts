@@ -43,6 +43,8 @@ if (crates.some((c) => c.exports.length > 0)) {
   process.env.FYRQO_ADDON = addon
 }
 
+// The session keys both runtimes read (`app.session` in examples/basic): a cookie one seals, the other opens.
+process.env.SESSION_SECRET ??= 'parity-session-key-0123456789abcdef'
 const { handler } = (await import(join(dist, 'server', 'entry.js'))) as {
   handler: (r: Request) => Promise<Response>
 }
@@ -113,6 +115,25 @@ const basicCases: Case[] = [
   // ctx.db / ctx.kv / try-catch: the same sequence on both runtimes.
   { path: '/api/notes' },
   { path: '/api/notes', method: 'POST', headers: json, body: '{"text":" first "}' },
+  // The same key again: the first answer, no second note; another body with it: 422.
+  {
+    path: '/api/notes',
+    method: 'POST',
+    headers: { ...json, 'idempotency-key': '"note-1"' },
+    body: '{"text":"once"}',
+  },
+  {
+    path: '/api/notes',
+    method: 'POST',
+    headers: { ...json, 'idempotency-key': '"note-1"' },
+    body: '{"text":"once"}',
+  },
+  {
+    path: '/api/notes',
+    method: 'POST',
+    headers: { ...json, 'idempotency-key': '"note-1"' },
+    body: '{"text":"twice"}',
+  },
   { path: '/api/notes', method: 'POST', headers: json, body: 'not json' },
   { path: '/api/notes', method: 'POST', headers: json, body: '{"text":""}' },
   { path: '/api/notes' },
@@ -211,6 +232,8 @@ const normalize = (s: string): string =>
   s
     .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, '<time>')
     .replace(/Edition \d+/g, 'Edition N')
+    // A new id per request (`ctx.requestId`), in an error page's props.
+    .replace(/(requestId(?:"|&quot;):(?:"|&quot;))[\w.:-]+/g, '$1<id>')
 
 /** A streamed page: the shell, then regions in the order they finished. */
 const regions = (s: string): string => {
@@ -305,6 +328,7 @@ console.error = logError
 
 await buildFiles()
 if (basic) await basicOnly()
+if (basic) await sessions()
 if (translated) await i18nOnly()
 
 /**
@@ -334,6 +358,74 @@ async function buildFiles(): Promise<void> {
   }
   console.log(
     `${problems.length ? '✗' : '✓'} ${urls.length} build files under ${config.assetsPrefix}, served by Rust and cached for good${problems.length ? `\n  ${problems.join('\n  ')}` : ''}`,
+  )
+  if (problems.length) failed++
+}
+
+/**
+ * `ctx.cookies`, `ctx.session` and guards: each runtime opens the session cookie the other sealed, and both answer
+ * the same with it, without it, and after sign-out.
+ */
+async function sessions(): Promise<void> {
+  const ts = (path: string, init: RequestInit = {}) =>
+    handler(new Request(`http://localhost${path}`, init))
+  const rs = (path: string, init: RequestInit = {}) =>
+    fetch(`${origin}${path}`, {
+      ...init,
+      headers: { ...Object.fromEntries(new Headers(init.headers)), host: 'localhost' },
+      redirect: 'manual',
+    })
+  const problems: string[] = []
+  const signIn = {
+    method: 'POST',
+    headers: json,
+    body: '{"name":"Ada","role":"admin"}',
+  }
+  const [a, b] = [await ts('/api/account', signIn), await rs('/api/account', signIn)]
+  /** The cookie lines without their values: names and attributes must match; values are random. */
+  const shape = (r: Response) => r.headers.getSetCookie().map((c) => c.replace(/=[^;]*/, '=…'))
+  if (JSON.stringify(shape(a)) !== JSON.stringify(shape(b)))
+    problems.push(`sign-in cookies: ${shape(a)} ≠ ${shape(b)}`)
+  const [ja, jb] = [await a.text(), await b.text()]
+  if (ja !== jb) problems.push(`sign-in: ${ja} ≠ ${jb}`)
+  const session = (r: Response) =>
+    r.headers
+      .getSetCookie()
+      .find((c) => c.startsWith('__Host-fyrqo-session='))
+      ?.split(';')[0] ?? ''
+  const fromTs = session(a)
+  const fromRust = session(b)
+  if (!fromTs || !fromRust) problems.push('no session cookie')
+  const cases: [string, string, string][] = [
+    ['GET', '/api/account', ''],
+    ['GET', '/api/account/admin', ''],
+    ['GET', '/api/account/private', ''],
+    ['GET', '/api/account', fromRust],
+    ['GET', '/api/account/admin', fromRust],
+    ['GET', '/api/account/private', `${fromRust}; theme=dark`],
+    ['DELETE', '/api/account', fromRust],
+  ]
+  for (const [method, path, cookie] of cases) {
+    const init = { method, headers: cookie ? { cookie } : {} }
+    // The Rust-sealed cookie to TypeScript, and the TypeScript-sealed one to Rust.
+    const x = await ts(path, init)
+    const y = await rs(
+      path,
+      cookie ? { ...init, headers: { cookie: cookie.replace(fromRust, fromTs) } } : init,
+    )
+    const [bx, by] = [await x.text(), await y.text()]
+    const label = `${method} ${path}${cookie ? ' (signed in)' : ''}`
+    if (x.status !== y.status) problems.push(`${label}: status ${x.status} ≠ ${y.status}`)
+    if (x.headers.get('location') !== y.headers.get('location'))
+      problems.push(
+        `${label}: location ${x.headers.get('location')} ≠ ${y.headers.get('location')}`,
+      )
+    if (bx !== by) problems.push(`${label}: ${bx.slice(0, 120)} ≠ ${by.slice(0, 120)}`)
+    if (JSON.stringify(shape(x)) !== JSON.stringify(shape(y)))
+      problems.push(`${label}: cookies ${shape(x)} ≠ ${shape(y)}`)
+  }
+  console.log(
+    `${problems.length ? '✗' : '✓'} sessions and guards: cookies sealed by one runtime open in the other${problems.length ? `\n  ${problems.join('\n  ')}` : ''}`,
   )
   if (problems.length) failed++
 }
@@ -491,6 +583,18 @@ async function basicOnly(): Promise<void> {
     console.log(`  frames: ${JSON.stringify(wsFrames)}`)
     failed++
   }
+}
+
+// The soak (RFC 0017): the binary's memory settles under the same requests the TS server's soak sends.
+if (basic) {
+  const { growth, MAX_SOAK_GROWTH, SOAK, soak } = await import('./soak.ts')
+  const readings = await soak(origin, proc.pid)
+  const grew = growth(readings)
+  const settled = grew < MAX_SOAK_GROWTH
+  console.log(
+    `${settled ? '✓' : '✗'} soak: ${SOAK.requests} requests, resident memory ${(grew / 1024 / 1024).toFixed(1)} MB more at the end (at most ${MAX_SOAK_GROWTH / 1024 / 1024})`,
+  )
+  if (!settled) failed++
 }
 
 proc.kill()

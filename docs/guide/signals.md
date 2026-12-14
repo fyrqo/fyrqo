@@ -26,8 +26,8 @@ batch(() => {
 
 | API | What it does |
 | --- | --- |
-| `signal(v)` | Writable value: `.value`, `.peek()`, `.update(fn)` |
-| `computed(fn)` | Derived, lazy, cached value |
+| `signal(v, { equals })` | Writable value: `.value`, `.peek()`, `.update(fn)` |
+| `computed(fn, { equals })` | Derived, lazy, cached value |
 | `effect(fn)` | Runs now and after every change; returns a disposer. Register teardown with `onCleanup` |
 | `batch(fn)` | Groups writes; effects run once, at the end |
 | `untrack(fn)` | Reads without subscribing |
@@ -42,6 +42,107 @@ Fyrqo uses a push-pull algorithm. A write marks the direct dependants *dirty* an
 
 - In a diamond (`a → b, c → d`), `d` runs once, never with half-updated inputs.
 - If a computed value comes out the same (`count % 2` is still `1`), nothing downstream runs.
+
+## When a value counts as changed
+
+A write that is equal to the value already there tells no one. Equal means `Object.is` by default, so `NaN` equals
+`NaN` and `-0` doesn't equal `0`. `equals` changes that:
+
+```ts
+import { shallow } from 'fyrqo/store'
+
+const list = signal([1], { equals: false }) // every write tells, for a value changed in place
+list.value.push(2)
+list.value = list.value
+
+const tags = signal(['a'], { equals: shallow }) // a copy with the same items is the same
+const user = signal(u, { equals: (a, b) => a.id === b.id })
+const page = computed(() => ({ n: Math.floor(index.value / 10) }), { equals: (a, b) => a.n === b.n })
+```
+
+`shallow` compares own keys or array items with `Object.is`; `deep` compares objects, arrays, dates, maps and sets
+all the way down. Both come from `fyrqo/store`, so pages that don't compare by value don't load them. A computed's
+`equals` is never called with its first value.
+
+### Keeping what didn't change: `reconcile`
+
+Data that arrives from outside (a fetch, a message) is a new object even when nothing in it changed, so every row that
+reads it would render again. `reconcile(old, next)` gives back `next` with every part that equals the old value
+replaced by the old object: equal data is the very same reference and updates nothing; one changed item gives a new
+list in which only that item is new, so only its row renders.
+
+```ts
+import { reconcile } from 'fyrqo/store'
+
+orders.value = reconcile(orders.peek(), await (await fetch('/api/orders')).json())
+```
+
+Array items are matched by `id` when every item has one (a reordered list keeps its objects), by position otherwise;
+`{ key: 'slug' }` names another field. Items that share a key are matched by position, with a warning in
+development. It looks into arrays, plain objects and dates; anything else (a class instance) is taken as it comes.
+
+Stores do this for you with what arrives from outside: the server's snapshot, the saved copy and other tabs' changes.
+So does `resource()` with each result. Pass `reconcile: false` to a store or a resource to write data as it comes, or
+`reconcile: { key: 'slug' }` to match items by another field.
+
+## Nested data
+
+Two styles, chosen per value. Both make the smallest change, so only what reads the changed part updates.
+
+### Plain signals: drafts and update helpers
+
+`draft` turns a function that changes its argument into one that gives the next value, copy-on-write: what it
+didn't touch is shared with the old value, and the old value is never changed (a frozen one works too).
+
+```ts
+import { draft, merge, move, remove, setIn, upsert } from 'fyrqo/store'
+
+user.update(draft((d) => {
+  d.address.city = 'Paris'
+  d.tags.push('new')
+}))
+setIn(user, ['address', 'city'], 'Paris')            // one value at a path; a wrong key or type is a type error
+merge(user, { address: { zip: 'W1' } })              // deep: undefined leaves a part, null sets it
+merge(settings, patch, { arrays: 'concat' })         // 'replace' (default) | 'concat' | 'byKey'
+upsert(todos, { id: 2, title: 'Docs', done: true }) // replace the items with that id, or add it
+remove(todos, (t) => t.done)                         // or by id: remove(todos, 2)
+move(todos, 0, 3)                                    // reorder (indexes clamped to the list)
+```
+
+- A draft can return a new value instead, but not change the draft and return one (that throws). Writing what is
+  already there changes nothing, so the same value comes back and nothing updates.
+- Dates, maps and sets in a draft are copies: change them as usual. A map's values are drafts too.
+- `merge` makes a missing object, copies only what differs (it ends with `reconcile`), and with
+  `arrays: 'byKey'` merges items by `id` (or `key`). An array over an object, or the reverse, takes the partial's
+  value, with a warning in development. For a partial update of one item, `merge(todos, [patch], { arrays: 'byKey' })`.
+- Each helper is one write. Your own strategy is just a function: `signal.update((v) => myMerge(v, patch))`.
+
+### `reactive`: write it as plain JavaScript
+
+```ts
+import { reactive } from 'fyrqo/store'
+
+const user = reactive({ name: 'Ada', address: { city: 'London' }, tags: ['a'] })
+user.address.city = 'Paris' // only what reads user.address.city updates
+user.tags.push('b')         // what reads the length or the items
+```
+
+Each property is its own signal, made on its first read. Arrays track their items and length, and their methods
+are one write each; `Map` and `Set` track by key and by size. `set(user, value)` writes a whole value in, property
+by property, so with `reconcile` only what changed updates: `set(user, reconcile(toRaw(user), next))`. `toRaw` gives
+the object behind it. A store field can be a `reactive` object: it is saved, restored and synced whole.
+
+### `linked`: a value that starts again when its source changes
+
+```ts
+import { linked } from 'fyrqo/store'
+
+const selected = linked<Item[], Item | undefined>(
+  () => visible.value,
+  (items, previous) => items.find((i) => i.id === previous?.value?.id) ?? items[0],
+)
+selected.value = items[2] // sticks until `visible` changes; then `compute` runs again, given the previous value
+```
 
 ## onMount
 

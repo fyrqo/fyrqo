@@ -1,0 +1,654 @@
+{
+  "$comment": "Every planned feature and whether it is built. A feature is done when it is committed to main: record the commit and its date. scripts/tracker.test.ts checks this file. `rfcs` says in a sentence what each RFC adds; scripts/gen-roadmap.ts writes the roadmap page's table and feature list from this file.",
+  "rfcs": {
+    "dev": {
+      "title": "The dev server",
+      "adds": "`fyrqo dev` updates pages in place on every change (morph, CSS-only swaps), keeps memory flat across rebuilds and rebuilds only what a change affects"
+    },
+    "0009": {
+      "adds": "Each page loads only the CSS it uses: the build splits the app's styles by page and inlines or links what that page needs"
+    },
+    "0014": {
+      "adds": "Your own small scripts that run before the first paint, stores reflected to `<html>` with no script to write, and whether the server's or the browser's data shows first"
+    },
+    "0015": {
+      "adds": "`*.server.ts`, `src/server/` and `fyrqo/server-only` can't reach the browser (the build fails); only `FYRQO_PUBLIC_` environment variables do"
+    },
+    "0016": {
+      "adds": "The same stores in the browser and on the server (request, session or app scope), updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo"
+    },
+    "0017": {
+      "adds": "Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes"
+    },
+    "0018": {
+      "adds": "Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy"
+    },
+    "0019": {
+      "adds": "One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client"
+    },
+    "0020": {
+      "adds": "Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export"
+    },
+    "0021": {
+      "adds": "Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes"
+    },
+    "0022": {
+      "adds": "`bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects"
+    },
+    "0023": {
+      "adds": "`ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host"
+    },
+    "0024": {
+      "adds": "`fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types"
+    },
+    "0025": {
+      "adds": "`fetch()` in loaders, actions and endpoints on both runtimes, as the Fetch standard describes it for servers, with pooled connections, HTTP/2 and limits"
+    },
+    "0026": {
+      "adds": "Every core used on both runtimes (worker threads in Rust, worker processes in TypeScript), 10% of the machine left free by default, and a `503` instead of a freeze when full"
+    },
+    "0027": {
+      "adds": "Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX"
+    },
+    "0028": {
+      "title": "The API framework and its transports",
+      "adds": "Fyrqo's own API framework, inside the one fyrqo package, chosen as app or API only by `bun create fyrqo` and `fyrqo init`, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect"
+    },
+    "0029": {
+      "title": "Profiling and maintainability",
+      "adds": "Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code"
+    }
+  },
+  "features": [
+    {
+      "rfc": "dev",
+      "id": "dev-live",
+      "feature": "fyrqo dev updates pages in place (morph), CSS-only swaps, watches every build input incl. linked packages",
+      "status": "todo"
+    },
+    {
+      "rfc": "dev",
+      "id": "dev-memory",
+      "feature": "fyrqo dev memory stays flat across rebuilds (soak test)",
+      "status": "todo"
+    },
+    {
+      "rfc": "dev",
+      "id": "dev-incremental",
+      "feature": "fyrqo dev rebuilds only what a change affects",
+      "status": "todo"
+    },
+    {
+      "rfc": "0009",
+      "id": "page-css",
+      "feature": "per-page CSS: a page loads only the CSS it uses",
+      "status": "todo"
+    },
+    {
+      "rfc": "0014",
+      "id": "before-paint",
+      "feature": "beforePaint() modules, build checks, both runtimes write the scripts, parity",
+      "status": "todo"
+    },
+    {
+      "rfc": "0014",
+      "id": "persist-reflect",
+      "feature": "persist.reflect and bootValue in defineStore, e2e first-frame check",
+      "status": "todo"
+    },
+    {
+      "rfc": "0015",
+      "id": "server-only",
+      "feature": "server-only marker and client-build import check",
+      "status": "done",
+      "commit": "f5c4355",
+      "date": "2026-12-11"
+    },
+    {
+      "rfc": "0015",
+      "id": "public-env",
+      "feature": "public env prefix inlining, browser-build error for other names, secret scan",
+      "status": "done",
+      "commit": "f5c4355",
+      "date": "2026-12-11"
+    },
+    {
+      "rfc": "0015",
+      "id": "props-size-warning",
+      "feature": "dev warning for large island props",
+      "status": "done",
+      "commit": "f5c4355",
+      "date": "2026-12-11"
+    },
+    {
+      "rfc": "0016",
+      "id": "equals",
+      "feature": "signal equals option",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "reconcile",
+      "feature": "reconcile and its automatic use (server state, storage, cross-tab, resources)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "keyed-for",
+      "feature": "keyed For",
+      "status": "done",
+      "commit": "7d4a6bc",
+      "date": "2026-12-12"
+    },
+    {
+      "rfc": "0016",
+      "id": "resource-complete",
+      "feature": "resource: source, abort, key cache, staleTime, keepPrevious, retry, refetchOn, invalidate, status; mutation",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "reactive-drafts",
+      "feature": "reactive, linked, signal.update drafts, setIn, merge, upsert, remove, move",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "serializer",
+      "feature": "typed serializer, TS and Rust, spec, parity",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "store-lifecycle",
+      "feature": "store $revert, $commit, $dirty, $changes, guard, history, $subscribe, select, keyed instances, $dispose, schema, maxAge",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "store-access",
+      "feature": "readonly, writable: false, routes, provideStore",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "server-scopes",
+      "feature": "store scopes request, session, app and browser, handoff, $queue, server persist",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "store-sync-adapter",
+      "feature": "app store sync across server instances through an adapter (pub/sub, Durable Objects, ctx.kv)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0016",
+      "id": "stores-rust",
+      "feature": "stores in the Rust runtime: store modules compiled to Rust, with the same scopes and handoff",
+      "status": "todo"
+    },
+    {
+      "rfc": "0017",
+      "id": "bounds",
+      "feature": "bounds audit of every growable structure, with a test",
+      "status": "todo"
+    },
+    {
+      "rfc": "0017",
+      "id": "unused-costs-nothing",
+      "feature": "size tests: unused features add no bytes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0017",
+      "id": "leak-tests",
+      "feature": "client and server leak/soak tests",
+      "status": "todo"
+    },
+    {
+      "rfc": "0017",
+      "id": "benchmarks",
+      "feature": "reactivity and interaction benchmarks vs main, bench.ts in CI, benchmarks/README.md by CI",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "cookies",
+      "feature": "ctx.cookies with secure defaults, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "sessions",
+      "feature": "ctx.session in an encrypted cookie: timeouts, key rotation, regenerate, destroy, authAge, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "session-stores",
+      "feature": "session stores: ctx.kv and a custom SessionStore interface",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "guards",
+      "feature": "export const guard in pages, layouts and endpoints, typed ctx.locals.user, step-up",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "csp-nonce",
+      "feature": "security.cspNonce: a nonce per request on Fyrqo scripts and ctx.nonce, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "sri",
+      "feature": "Subresource Integrity on build scripts and stylesheets, import map integrity for import()",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "trusted-types",
+      "feature": "Trusted Types: Fyrqo's HTML sinks through a fyrqo policy",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "strict-preset",
+      "feature": "strict security preset: everything on at once, the starter uses it",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "request-ids",
+      "feature": "ctx.requestId, request id on error pages, handleError on every server path, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "hidden-sourcemaps",
+      "feature": "sourcemap: 'hidden', maps out of the served files",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "request-logs",
+      "feature": "structured request logs with redaction on both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "rate-limits",
+      "feature": "rate limits by path and per route, ctx.kv counts, 429 with IETF RateLimit fields, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "idempotency",
+      "feature": "idempotency keys for actions and endpoints",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "metrics-readiness",
+      "feature": "Prometheus metrics (requests, durations, in flight, ISR), readiness check and the init hook, both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "otel",
+      "feature": "OpenTelemetry: trace context (traceparent) in logs and audit events, OTLP export of spans and metrics",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "audit-events",
+      "feature": "audit events",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "supply-chain",
+      "feature": "SBOM, build attestations, reproducible-build check",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "a11y",
+      "feature": "axe in e2e, accessibility and privacy pages",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "ops-guides",
+      "feature": "container, Kubernetes and air-gapped guides",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "pci",
+      "feature": "script inventory and change reporting",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "support-policy",
+      "feature": "support policy and SECURITY.md targets",
+      "status": "todo"
+    },
+    {
+      "rfc": "0018",
+      "id": "auth-recipes",
+      "feature": "authentication recipes with tested examples",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "api-base",
+      "feature": "i18n unlocalized paths from the build, api.base",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "type-helpers",
+      "feature": "Params, Query, Body, ResponseOf, ErrorOf, RequestOf, LoaderData, ActionData; contract, implement, api.call, typed forms",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "hooks",
+      "feature": "before/after hooks (global, layout, route, method), typed locals, background, ctx.defer",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "route-rules",
+      "feature": "route rules, typed cache, server response cache with stores and tags, fyrqo routes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "typed-errors",
+      "feature": "typed errors, dev response validation, client timeout, retry and hooks",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "openapi-clients",
+      "feature": "clients from OpenAPI documents, fyrqo api diff",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "services",
+      "feature": "services: config, build, dev, isolation check, generated types",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "uploads-streams",
+      "feature": "uploads (s.file), Range downloads, pagination, typed streams",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "security-versions",
+      "feature": "security schemes, versions and deprecation headers",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "webhooks",
+      "feature": "webhooks",
+      "status": "todo"
+    },
+    {
+      "rfc": "0019",
+      "id": "contract-package",
+      "feature": "contract package, api.implements, fyrqo api verify",
+      "status": "todo"
+    },
+    {
+      "rfc": "0020",
+      "id": "ratchet",
+      "feature": "type-escape ratchet and defaults classification with the Fixed by design table",
+      "status": "done",
+      "commit": "52ce7f7",
+      "date": "2026-12-11"
+    },
+    {
+      "rfc": "0020",
+      "id": "options",
+      "feature": "options for every default that should have one, renamed-conventions fixture",
+      "status": "done",
+      "commit": "3ad822c",
+      "date": "2026-12-11"
+    },
+    {
+      "rfc": "0020",
+      "id": "no-js",
+      "feature": "no-JS fixture",
+      "status": "done",
+      "commit": "bf31e3c",
+      "date": "2026-12-11"
+    },
+    {
+      "rfc": "0020",
+      "id": "zero-escapes",
+      "feature": "typed AST adapter and DOM guards: as unknown as to 0",
+      "status": "todo"
+    },
+    {
+      "rfc": "0020",
+      "id": "type-tests",
+      "feature": "type tests for every public export",
+      "status": "todo"
+    },
+    {
+      "rfc": "0021",
+      "id": "any-schema",
+      "feature": "s.* caches JSON Schema; any Standard Schema or JSON Schema in route(), search, actions",
+      "status": "todo"
+    },
+    {
+      "rfc": "0021",
+      "id": "aot-validators",
+      "feature": "ahead-of-time validator compiler, TS then Rust, parity",
+      "status": "todo"
+    },
+    {
+      "rfc": "0021",
+      "id": "types-generate",
+      "feature": "types.generate and recipes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0022",
+      "id": "template-parts",
+      "feature": "template parts, questions and flags, kinds, layouts, schema choices",
+      "status": "todo"
+    },
+    {
+      "rfc": "0022",
+      "id": "init-add-generate",
+      "feature": "fyrqo init, fyrqo add <feature>, fyrqo generate",
+      "status": "todo"
+    },
+    {
+      "rfc": "0022",
+      "id": "doctor-info",
+      "feature": "fyrqo doctor and fyrqo info",
+      "status": "todo"
+    },
+    {
+      "rfc": "0022",
+      "id": "presets-matrix",
+      "feature": "custom templates and presets, CI matrix of generated projects",
+      "status": "todo"
+    },
+    {
+      "rfc": "0023",
+      "id": "custom-drivers",
+      "feature": "custom data drivers, named stores, conformance suite, typed ctx.db, transaction/batch/dialect",
+      "status": "todo"
+    },
+    {
+      "rfc": "0023",
+      "id": "rust-drivers",
+      "feature": "Rust driver traits and config for custom drivers (interfaces only)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0023",
+      "id": "jobs",
+      "feature": "ctx.jobs on every host: memory and Database drivers, retries, dead letters",
+      "status": "todo"
+    },
+    {
+      "rfc": "0023",
+      "id": "schedules",
+      "feature": "schedules with a cross-instance lock, host cron config",
+      "status": "todo"
+    },
+    {
+      "rfc": "0023",
+      "id": "job-drivers",
+      "feature": "Cloudflare Queues job driver (the host's queue) and fyrqo jobs",
+      "status": "todo"
+    },
+    {
+      "rfc": "0024",
+      "id": "create-context",
+      "feature": "fyrqo/test createContext",
+      "status": "todo"
+    },
+    {
+      "rfc": "0024",
+      "id": "test-client",
+      "feature": "fyrqo/test testClient (in-process app)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0024",
+      "id": "render",
+      "feature": "fyrqo/test render, user, html, hydrate",
+      "status": "todo"
+    },
+    {
+      "rfc": "0024",
+      "id": "test-store",
+      "feature": "fyrqo/test testStore",
+      "status": "todo"
+    },
+    {
+      "rfc": "0024",
+      "id": "clock-mocks",
+      "feature": "fyrqo/test clock, job helpers, mockFetch",
+      "status": "todo"
+    },
+    {
+      "rfc": "0024",
+      "id": "rust-test-client",
+      "feature": "testClient on the Rust runtime",
+      "status": "todo"
+    },
+    {
+      "rfc": "0025",
+      "id": "outbound-http",
+      "feature": "Platform::fetch native and Workers, limits in defaults.ts, emitter, TS limits, benchmark, parity",
+      "status": "todo"
+    },
+    {
+      "rfc": "0026",
+      "id": "capacity-bench",
+      "feature": "server capacity benchmark for both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0026",
+      "id": "rust-workers",
+      "feature": "Rust workers, CPU measurement, admission queue, 503 under overload",
+      "status": "todo"
+    },
+    {
+      "rfc": "0026",
+      "id": "ts-workers",
+      "feature": "TS supervisor and workers for Bun, Node, Deno",
+      "status": "todo"
+    },
+    {
+      "rfc": "0027",
+      "id": "custom-elements",
+      "feature": "custom elements support (RFC draft)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "api-only",
+      "feature": "API-only builds without the page side (TS and Rust), the API area rules, and the app-or-API question in create and init",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "tls",
+      "feature": "TLS on the Rust server (rustls, ALPN, certificate reload)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "http3",
+      "feature": "HTTP/3 over QUIC",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "grpc-connect",
+      "feature": "gRPC and Connect from contracts, with a binary codec and generated .proto",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "webtransport",
+      "feature": "WebTransport",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "transport-fuzz-bench",
+      "feature": "fuzz targets for every decoder; latency and memory benchmarks per transport",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "preflight-trends",
+      "feature": "preflight history: per-unit time and peak memory, regressions and flaky tests reported; --bench",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "maintainability-ratchets",
+      "feature": "ratchets on file length, function length and duplicated code (TS and Rust)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "server-timing",
+      "feature": "Server-Timing phases on both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "cpu-profile",
+      "feature": "CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) and slow-request logs",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "split-large-files",
+      "feature": "split the largest files (handler, schema, build, compiler/i18n) without behaviour change",
+      "status": "todo"
+    }
+  ]
+}

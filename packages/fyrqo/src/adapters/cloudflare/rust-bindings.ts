@@ -4,9 +4,11 @@
  * `.fyrqo/cloudflare/bindings.json` (name → kind), which the TS → Rust compiler reads to map
  * `platform.env.X` calls.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { CLOUDFLARE_ASSETS_BINDING } from '#config/defaults'
+import { writeIfChanged } from '#config/fs'
+import { record, records } from '#config/guards'
 import { type AppConfig, type WranglerConfig, WranglerConfigError } from './config.ts'
 
 /** A binding's kind, as `bindings.json` records it. */
@@ -67,14 +69,6 @@ const RUST: Record<
   secret: { method: 'secret', type: 'Secret', what: 'Secret' },
 }
 
-const records = (v: unknown): Record<string, unknown>[] =>
-  Array.isArray(v)
-    ? v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
-    : []
-const record = (v: unknown): Record<string, unknown> | undefined =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : undefined
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
 /** Keys of a dotenv file (`.dev.vars`, `.env`). */
@@ -193,12 +187,6 @@ ${body}}
 /** `bindings.json`: name → kind, for the compiler. */
 export const bindingsJson = (bindings: Binding[]): string =>
   `${JSON.stringify(Object.fromEntries(bindings.map((b) => [b.name, b.kind])), null, 2)}\n`
-
-const writeIfChanged = (file: string, text: string): void => {
-  if (existsSync(file) && readFileSync(file, 'utf8') === text) return
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, text)
-}
 
 /** Writes `rust/bindings.rs` and `cloudflare/bindings.json` in the work folder for the app's config. */
 export function writeRustBindings(

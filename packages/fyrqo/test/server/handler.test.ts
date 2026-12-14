@@ -5,7 +5,7 @@ import { compile } from '#compiler'
 import type { JSX } from '#core'
 import type { LayoutModule, PageModule } from '#router'
 import type { App } from '../../src/server/index.ts'
-import { createHandler, error, json, redirect } from '../../src/server/index.ts'
+import { createHandler, error, inlineScriptBodies, json, redirect } from '../../src/server/index.ts'
 import { c, esc, raw, SSRNode, ssrAttr, ssrSpread } from '../../src/server/runtime.ts'
 
 let seq = 0
@@ -140,6 +140,49 @@ describe('handler', () => {
       /<fyrqo-island [^>]*data-s="load"[^>]*><button><!--\[-->3<!--\]--><\/button><\/fyrqo-island>/,
     )
     expect(html).not.toContain('client:load')
+  })
+
+  test('security.sri: the import map before any module, integrity on the build files', async () => {
+    const mod = await load<{ default: () => JSX.Element }>(
+      `import { signal } from 'fyrqo'
+       export default function Page() {
+         const n = signal(1)
+         return <button onClick={() => n.value++}>{n.value}</button>
+       }`,
+      'src/routes/+page.tsx',
+    )
+    const importMap = '{"integrity":{"/_fyrqo/page-abc.js":"sha384-AAA"}}'
+    const sriManifest = {
+      ...manifest,
+      css: { href: '/_fyrqo/app.css' },
+      islands: { 'src/routes/+page.tsx': '/_fyrqo/page-abc.js' },
+      integrity: { '/_fyrqo/page-abc.js': 'sha384-AAA', '/_fyrqo/app.css': 'sha384-BBB' },
+      importMap,
+    }
+    const handle = createHandler({
+      routes: [
+        {
+          id: '/',
+          pattern: '/',
+          page: { default: mod.default as PageModule['default'] },
+          layouts: [],
+        },
+        { id: '/plain', pattern: '/plain', page: { default: () => 'text' }, layouts: [] },
+      ],
+      manifest: sriManifest,
+    })
+    const html = await (await handle(get('/'))).text()
+    const map = `<script type="importmap">${importMap}</script>`
+    expect(html.indexOf(map)).toBeGreaterThan(0)
+    expect(html.indexOf(map)).toBeLessThan(html.indexOf('modulepreload'))
+    expect(html).toContain(
+      '<link rel="modulepreload" href="/_fyrqo/page-abc.js" integrity="sha384-AAA">',
+    )
+    expect(html).toContain('<link rel="stylesheet" href="/_fyrqo/app.css" integrity="sha384-BBB">')
+    const plain = await (await handle(get('/plain'))).text()
+    expect(plain).not.toContain('importmap')
+    // The CSP lists the import map's hash with the other inline scripts.
+    expect(inlineScriptBodies(sriManifest)).toContain(importMap)
   })
 
   test('routes params, endpoints, actions, redirects and errors', async () => {

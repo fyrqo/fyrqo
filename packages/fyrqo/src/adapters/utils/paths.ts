@@ -1,5 +1,6 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
+import { within } from '#config/fs'
 
 /** A file or folder a recursive removal must leave alone, with the name to report it by. */
 export interface Kept {
@@ -38,11 +39,7 @@ export function physicalPath(path: string): string {
   }
 }
 
-/** Whether `child` is `parent` or inside it, as the paths are written. */
-export function within(parent: string, child: string): boolean {
-  const rel = relative(resolve(parent), resolve(child))
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
-}
+export { within }
 
 /** The first of `kept` that removing `dest` would take with it, judged by where each really is. */
 export function taken(dest: string, kept: readonly Kept[]): Kept | undefined {

@@ -8,6 +8,8 @@
  *
  * Web-standard code only: the Durable Object types are declared here, not imported.
  */
+
+import { CHANNEL_LOCALS_HEADER } from '#config/defaults'
 import type { Platform } from '#router'
 import type { RealtimeOptions } from '#spec'
 import { CHANNEL_PREFIX, problemOf, type ServerFrame } from './protocol.ts'
@@ -22,7 +24,7 @@ import {
 } from './server.ts'
 
 /** `ctx.locals` of the request that opened a channel, from the fetch Worker (it ran the hooks). */
-export const LOCALS_HEADER = 'x-fyrqo-channel-locals'
+export const LOCALS_HEADER = CHANNEL_LOCALS_HEADER
 
 /** Cloudflare's limit for one WebSocket's attachment (`serializeAttachment`). */
 export const ATTACHMENT_MAX_BYTES = 16 * 1024

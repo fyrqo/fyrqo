@@ -96,12 +96,18 @@ export type SearchInput<R extends string> = [SearchSchema<R>] extends [undefined
 /** A value `href` can put in a query string. */
 export type SearchValue = string | number | boolean
 
-/** Loader data of a route module: what its `loader` resolves to, `undefined` without one. */
-export type LoaderData<Mod> = Mod extends { loader: (...a: never[]) => infer T }
+/** Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to. */
+export type LoaderData<Mod> = Mod extends `/${string}`
+  ? ModuleLoaderData<PageOf<Mod>>
+  : ModuleLoaderData<Mod>
+type ModuleLoaderData<Mod> = Mod extends { loader: (...a: never[]) => infer T }
   ? Awaited<T>
   : undefined
-/** The result of a route module's `action`, minus the `Response`s it may return. */
-export type ActionData<Mod> = Mod extends { action: (...a: never[]) => infer T }
+/** The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. */
+export type ActionData<Mod> = Mod extends `/${string}`
+  ? ModuleActionData<PageOf<Mod>>
+  : ModuleActionData<Mod>
+type ModuleActionData<Mod> = Mod extends { action: (...a: never[]) => infer T }
   ? Exclude<Awaited<T>, Response>
   : never
 
@@ -118,6 +124,65 @@ export interface UnknownRoute<R> {
   url: URL
 }
 
+/** Options of a cookie set with `ctx.cookies.set`. */
+export interface CookieOptions {
+  /** Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. */
+  maxAge?: number
+  expires?: Date
+  /** Default `/`. */
+  path?: string
+  domain?: string
+  /** Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. */
+  secure?: boolean
+  /** Default `true`: scripts can't read it. */
+  httpOnly?: boolean
+  /** Default `'lax'`. `'none'` needs `secure`. */
+  sameSite?: 'strict' | 'lax' | 'none'
+  partitioned?: boolean
+  priority?: 'low' | 'medium' | 'high'
+}
+
+/** `ctx.cookies`: the request's cookies, and the ones the response sets. */
+export interface Cookies {
+  /** A cookie the request sent, decoded. */
+  get(name: string): string | undefined
+  /** Every cookie the request sent. */
+  getAll(): Record<string, string>
+  /** Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. */
+  set(name: string, value: string, options?: CookieOptions): void
+  /** Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. */
+  delete(name: string, options?: Pick<CookieOptions, 'path' | 'domain'>): void
+}
+
+/**
+ * What sessions hold, by key: extend it to type `ctx.session`
+ * (`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: extended by apps through declaration merging
+export interface SessionData {}
+
+/** A session's values: the typed keys of `SessionData`, and any other key as `unknown`. */
+export type SessionValues = SessionData & Record<string, unknown>
+
+/** `ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie. */
+export interface Session {
+  /** A random id for this session, new after `regenerate()`. For logs and audit, never as a secret. */
+  readonly id: string
+  /** True when the request brought no valid session. */
+  readonly isNew: boolean
+  get<K extends keyof SessionValues & string>(key: K): SessionValues[K] | undefined
+  has(key: string): boolean
+  /** Values must be JSON. */
+  set<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void
+  delete(key: string): void
+  /** A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). */
+  regenerate(): Promise<void>
+  /** Ends the session: its data is cleared and the cookie expired. */
+  destroy(): void
+  /** Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. */
+  authAge(): number | undefined
+}
+
 interface ContextBase<P, S> {
   request: Request
   url: URL
@@ -129,8 +194,21 @@ interface ContextBase<P, S> {
   search: S
   /** Host bindings from the adapter: Cloudflare `env`, Vercel context, and so on (typed by `fyrqo sync`). */
   platform: Platform
-  /** Per-request storage shared by loaders, actions and endpoints. */
-  locals: Record<string, unknown>
+  /**
+   * This request's id: the host's (`serve`'s `requestId`), else a valid `X-Request-Id`, else the trace id of
+   * `traceparent`, else a new one. For logs and error reports; error pages show it.
+   */
+  requestId: string
+  /**
+   * Writes an audit event: who (`ctx.locals.user`), what, when, the request id and the address, plus `details`. It
+   * goes to `audit` in `src/hooks.ts`, else one JSON line on the console. Fyrqo writes its own: `session.regenerated`,
+   * `session.destroyed`, `guard.denied`, `csrf.refused`, `rate.limited`.
+   */
+  audit: (event: string, details?: Record<string, unknown>) => void
+  /** This request's CSP nonce (`security.cspNonce`): for the app's own scripts, `<script nonce={ctx.nonce}>`. */
+  nonce?: string
+  /** Per-request storage shared by hooks, guards, loaders, actions and endpoints. Typed through `Locals`. */
+  locals: Locals
   /** Adds a header to the response. */
   setHeader: (name: string, value: string) => void
   /** Key-value storage (`data.kv`; in memory by default). The same on the Rust runtime. */
@@ -141,6 +219,10 @@ interface ContextBase<P, S> {
   files: FileStore
   /** The request's locale (`i18n`, RFC 0007): from the URL, else the reader's choice. Without `i18n`, `lang`. */
   locale: Locale
+  /** The request's cookies, and the ones the response sets. */
+  cookies: Cookies
+  /** The visitor's session (`app.session`). Without it configured, using it throws. */
+  session: Session
 }
 
 /**
@@ -231,8 +313,59 @@ export type LayoutProps<R = unknown, P extends Params = Params> =
       : UnknownRoute<R> & { children: JSX.Element }
     : DataLayoutProps<R, P>
 
+/**
+ * `ctx.locals`. Add what the app keeps there through declaration merging:
+ * `declare module 'fyrqo/router' { interface Locals { user?: User } }`.
+ */
+export interface Locals {
+  [key: string]: unknown
+}
+
+/** What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. */
+export interface AuditEvent {
+  /** What happened: `order.refunded`, `session.destroyed`… */
+  event: string
+  /** When, as an ISO date. */
+  at: string
+  requestId: string
+  /** The client's address, when known. */
+  ip: string | null
+  /** Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. */
+  user: string | number | null
+  details: Record<string, unknown>
+  /** With `server.telemetry` on: the request's trace, to find the event from a trace and back. */
+  traceId?: string
+}
+
+/**
+ * `export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
+ * covers every route below it, outermost first). `false` answers 403; a thrown `redirect()` or `error()` answers
+ * with that; anything else lets the request through.
+ */
+export type Guard = (ctx: RequestContext) => unknown
+
+/** `export const rateLimit` in a page or endpoint: `limit` requests per `window` seconds, per `key`. */
+export interface RateLimit {
+  limit: number
+  window: number
+  /** `ip` (the default), `session` (`ctx.session.id`) or `global`. */
+  key?: 'ip' | 'session' | 'global'
+}
+
+/** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer instead of running again. */
+export interface Idempotent {
+  /** Seconds the first answer is kept. Default one day. */
+  ttl?: number
+}
+
 export interface PageModule {
   default: (props: DataPageProps<never>) => JSX.Element
+  /** Limits requests to this page; past the limit, a 429 before anything runs. */
+  rateLimit?: RateLimit
+  /** The action runs once per `Idempotency-Key`: a repeat gets the first answer. */
+  idempotent?: Idempotent
+  /** Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. */
+  guard?: Guard
   loader?: (ctx: RequestContext) => unknown
   action?: (ctx: RequestContext) => unknown
   head?: HeadData | ((ctx: RequestContext & { data: unknown }) => HeadData)
@@ -269,6 +402,8 @@ export interface ErrorProps<P extends Params = Params> {
   url: URL
   /** The stack of an unexpected error. Dev server only. */
   stack?: string
+  /** The request's id (`ctx.requestId`), so a visitor can quote it to support. */
+  requestId?: string
 }
 
 export interface ErrorModule {
@@ -296,6 +431,8 @@ export interface Fallback {
 
 export interface LayoutModule {
   default: (props: DataLayoutProps<never>) => JSX.Element
+  /** Covers every page and endpoint below this layout, before their own guards. */
+  guard?: Guard
   loader?: (ctx: RequestContext) => unknown
   head?: PageModule['head']
 }
@@ -310,6 +447,12 @@ export interface EndpointModule {
   PATCH?: EndpointHandler
   DELETE?: EndpointHandler
   OPTIONS?: EndpointHandler
+  /** Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. */
+  guard?: Guard
+  /** Limits requests to this endpoint; past the limit, a 429 before anything runs. */
+  rateLimit?: RateLimit
+  /** Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. */
+  idempotent?: Idempotent
   /** The query string's schema, parsed into `ctx.search`. */
   search?: unknown
 }

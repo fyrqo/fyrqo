@@ -43,7 +43,13 @@ where
             }
         });
         let request = http::Request::from_parts(parts, Body::stream(stream));
-        let platform = Arc::new(ServerPlatform { env: self.env.clone(), tasks: self.tasks.clone(), client: None });
+        let platform = Arc::new(ServerPlatform {
+            env: self.env.clone(),
+            tasks: self.tasks.clone(),
+            client: None,
+            request_id: None,
+            trace_id: None,
+        });
         let fut = self.app.fetch(request, platform);
         Box::pin(async move { Ok(fut.await) })
     }

@@ -42,11 +42,28 @@ export interface ScanResult {
 }
 
 const FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts|jsx|js)$/
-const urlPattern = (dir: string): string =>
+/** A route folder's URL pattern: route groups (`(app)`) add nothing to the URL. */
+export const urlPattern = (dir: string): string =>
   `/${(dir ? dir.split('/') : []).filter((p) => !/^\(.*\)$/.test(p)).join('/')}`
 
+/** How routes are mounted. */
+export interface ScanOptions {
+  /**
+   * `api.base`: every endpoint (`+server`) is served under this prefix, its folder unchanged (`/v1`: the endpoint
+   * of `src/routes/users` answers `/v1/users`). A page in the same folder stays at the folder's URL.
+   */
+  apiBase?: string | undefined
+}
+
+/** `api.base` as a path prefix: `v1/` → `/v1`; empty or `/` → none. */
+export function basePrefix(base: string | undefined): string {
+  const trimmed = (base ?? '').replace(/^\/+|\/+$/g, '')
+  return trimmed ? `/${trimmed}` : ''
+}
+
 /** Scans a routes directory using `+page`, `+layout`, `+server` and `+404` files. */
-export async function scanRoutes(dir: string): Promise<ScanResult> {
+export async function scanRoutes(dir: string, options: ScanOptions = {}): Promise<ScanResult> {
+  const base = basePrefix(options.apiBase)
   const files: string[] = []
   for await (const f of new Bun.Glob('**/+*.{tsx,ts,jsx,js}').scan({ cwd: dir })) {
     if (FILE.test(f)) files.push(f.split('\\').join('/'))
@@ -106,16 +123,26 @@ export async function scanRoutes(dir: string): Promise<ScanResult> {
     return target
   }
   const routes: RouteFile[] = []
-  for (const [routeDir, entry] of pages) {
-    const route: RouteFile = {
-      id: routeDir || '/',
-      pattern: urlPattern(routeDir),
-      ...entry,
-      layouts: entry.page ? layoutChain(routeDir) : [],
+  for (const [routeDir, both] of pages) {
+    const pattern = urlPattern(routeDir)
+    // With `api.base`, a folder's endpoint moves under it and its page stays: two routes.
+    const mounted = base && both.endpoint ? `${base}${pattern === '/' ? '' : pattern}` : pattern
+    const split = mounted !== pattern && both.page !== undefined
+    const entries: [string, { page?: string; endpoint?: string }][] = []
+    if (split && both.page !== undefined && both.endpoint !== undefined)
+      entries.push([pattern, { page: both.page }], [mounted, { endpoint: both.endpoint }])
+    else entries.push([mounted, both])
+    for (const [at, entry] of entries) {
+      const route: RouteFile = {
+        id: routeDir || '/',
+        pattern: at,
+        ...entry,
+        layouts: entry.page ? layoutChain(routeDir) : [],
+      }
+      const nearestLoading = nearest(loading, routeDir)
+      if (nearestLoading && entry.page) route.loading = nearestLoading.file
+      routes.push(withBoundaries(route, routeDir))
     }
-    const nearestLoading = nearest(loading, routeDir)
-    if (nearestLoading && entry.page) route.loading = nearestLoading.file
-    routes.push(withBoundaries(route, routeDir))
   }
   // Deepest URL first (groups don't count), so the most specific folder wins.
   const depth = (pattern: string): number => pattern.split('/').filter(Boolean).length
@@ -145,3 +172,25 @@ export {
   routeTypes,
   rustRouteName,
 } from './typegen.ts'
+
+/**
+ * The URL prefixes that hold endpoints only (no page): an API's, wherever its folder is (`/api`, `/v1`). Links
+ * never localize them (RFC 0019 §1): nothing in Fyrqo assumes `/api`.
+ */
+export function endpointPrefixes(
+  routes: readonly { pattern: string; page?: unknown; endpoint?: unknown }[],
+): string[] {
+  const pages = new Set<string>()
+  const endpoints = new Set<string>()
+  for (const r of routes) {
+    const first = r.pattern.split('/')[1] ?? ''
+    // The root, or a dynamic first segment (`/[slug]`), can't be a prefix: it would match every path.
+    if (first === '' || first.startsWith('[')) continue
+    if (r.page) pages.add(first)
+    else if (r.endpoint) endpoints.add(first)
+  }
+  return [...endpoints]
+    .filter((s) => !pages.has(s))
+    .map((s) => `/${s}`)
+    .sort()
+}

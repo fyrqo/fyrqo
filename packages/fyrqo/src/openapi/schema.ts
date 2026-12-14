@@ -3,22 +3,25 @@
  * implements Standard Schema v1. Validation runs on the JSON Schema itself (`validate.ts`),
  * with the same algorithm and messages as the Rust runtime.
  */
+import type { StandardSchemaV1 } from '#config/standard-schema'
 import { type Issue, validate } from './validate.ts'
+
+export type { StandardSchemaV1 }
 
 export type JsonSchema = { [key: string]: unknown }
 
-/** Standard Schema v1 (https://standardschema.dev). */
-export interface StandardSchemaV1<Input = unknown, Output = Input> {
-  readonly '~standard': {
-    readonly version: 1
-    readonly vendor: string
-    readonly validate: (
-      value: unknown,
-    ) =>
-      | { value: Output; issues?: undefined }
-      | { issues: ReadonlyArray<{ message: string; path?: ReadonlyArray<PropertyKey> }> }
-    readonly types?: { readonly input: Input; readonly output: Output }
+/**
+ * Each schema's JSON Schema (inline, no `$ref`s), built on first use. Schemas never change once made (every method returns a copy), so it
+ * is never stale; a WeakMap, so a copy never inherits its original's.
+ */
+const builtJson = new WeakMap<object, JsonSchema>()
+export const built = (schema: Schema<unknown>): JsonSchema => {
+  let json = builtJson.get(schema)
+  if (!json) {
+    json = schema.toJsonSchema()
+    builtJson.set(schema, json)
   }
+  return json
 }
 
 /** Turns a schema into JSON Schema: inline, or hoisting named schemas through `ref`. */
@@ -90,7 +93,7 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
 
   /** Validates and returns the value (defaults filled in), or throws a `SchemaError`. */
   parse(value: unknown): T {
-    const r = validate(this.toJsonSchema(), value)
+    const r = validate(built(this), value)
     if (r.issues.length > 0) throw new SchemaError(r.issues)
     return r.value as T
   }
@@ -100,7 +103,7 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
       version: 1,
       vendor: 'fyrqo',
       validate: (value) => {
-        const r = validate(this.toJsonSchema(), value)
+        const r = validate(built(this), value)
         if (r.issues.length === 0) return { value: r.value as T }
         return {
           issues: r.issues.map((i) => ({

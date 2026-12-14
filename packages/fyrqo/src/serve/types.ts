@@ -1,4 +1,4 @@
-import type { Env } from '#config'
+import type { Env, TraceContext } from '#config'
 import type * as Spec from '#spec'
 
 /** A WinterTC (Ecma-429) fetch handler: what Cloudflare, Deno and Bun call, and what Fyrqo apps export. */
@@ -10,10 +10,15 @@ export interface FetchApp {
   ): Response | Promise<Response>
 }
 
+/** What an app may run once before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it. */
+export interface Starts {
+  init?(env: Record<string, unknown>): unknown
+}
+
 /** A plain handler is accepted too: `(request, platform) => Response`. */
 export type AppLike =
-  | FetchApp
-  | ((request: Request, platform: Platform) => Response | Promise<Response>)
+  | (FetchApp & Starts)
+  | (((request: Request, platform: Platform) => Response | Promise<Response>) & Starts)
 
 /** The WinterTC execution context, as Cloudflare defines it. */
 export interface ExecutionContext {
@@ -33,6 +38,8 @@ export interface Platform {
   clientAddress: string | undefined
   /** This request's id, when `requestId` is enabled. */
   requestId: string | undefined
+  /** The request's trace, when `telemetry` is on: `trace.traceparent` goes on calls to other services. */
+  trace?: TraceContext | undefined
   /** `bun`, `node`, `deno`, or `fetch` (no host: you call the server's `fetch` yourself). */
   host: string
   /** Upgrades the request to a WebSocket (Bun, Deno, Node). */
@@ -56,13 +63,25 @@ export interface LogEntry {
   status: number
   ms: number
   ip: string | undefined
+  /** Which server wrote it: `js` here, `rust` from `fyrqo-server`. */
+  runtime: 'js' | 'rust'
+  /** With `telemetry` on: the request's trace and its server span, to find the log line from a trace. */
+  traceId?: string
+  spanId?: string
 }
 
 export interface ServeOptions extends Omit<Spec.ServeOptions, 'compression' | 'logs' | 'env'> {
   /** Compression of text responses. On by default. */
   compression?: CompressionOptions | false
   /** Access logs. Off by default. */
-  logs?: Env<boolean> | { format?: 'json' | 'text'; write?: (entry: LogEntry) => void }
+  logs?:
+    | Env<boolean>
+    | {
+        format?: 'json' | 'text'
+        /** More query parameters whose values are never written (`token`, `code`, `password`… already are). */
+        redact?: string[]
+        write?: (entry: LogEntry) => void
+      }
   /** Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`. */
   env?: Record<string, unknown>
 }

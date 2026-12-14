@@ -2,20 +2,25 @@
 //! Every Fyrqo default, identical to the TypeScript runtime's. Each one is an option.
 
 pub const API_DOCS_ENABLED: bool = false;
+pub const API_DOCS_GROUPS: &str = "tags";
 pub const API_DOCS_PATH: &str = "/docs/api";
 pub const API_DOCS_STATIC_OUT: &str = "api-docs/index.html";
 pub const API_DOCS_TRY_IT: bool = true;
 pub const APPLE_TOUCH_ICON_SIZE: u64 = 180;
 pub const APPLE_TOUCH_PADDING: u64 = 0;
 pub const ASSETS_PREFIX: &str = "/_fyrqo/";
+pub const BEFORE_PAINT_MAX_BYTES: u64 = 4_096;
 pub const BODY_LIMIT: u64 = 10_485_760;
 pub const BROTLI_QUALITY: u64 = 5;
 pub const BROTLI_QUALITY_STATIC: u64 = 11;
 pub const BUDGET_CLIENT_JS: u64 = 30;
 pub const BUDGET_CSS: u64 = 20;
+pub const CACHE_BUILTIN: &str = "no-cache";
 pub const CACHE_IMMUTABLE: &str = "public, max-age=31536000, immutable";
 pub const CACHE_PAGE: &str = "no-cache";
 pub const CACHE_REVALIDATE: &str = "public, max-age=0, must-revalidate";
+pub const CACHE_STATE_HEADER: &str = "x-fyrqo-cache";
+pub const CHANNEL_LOCALS_HEADER: &str = "x-fyrqo-channel-locals";
 pub const CHANNEL_PREFIX: &str = "/_fyrqo/ch/";
 pub const CHANNEL_TOKEN_BYTES: u64 = 32;
 pub const CHANNEL_TOKEN_HEADER: &str = "x-fyrqo-channel-token";
@@ -42,7 +47,9 @@ pub const COMPRESSIBLE: &str = "^(text/|application/(javascript|json|xml|rss\\+x
 pub const CONTENT_TYPE_OPTIONS: &str = "nosniff";
 pub const CORS_MAX_AGE: u64 = 600;
 pub const CORS_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+pub const CORS_PROBE_HEADER: &str = "x-fyrqo-probe";
 pub const CROSS_ORIGIN_OPENER_POLICY: &str = "same-origin";
+pub const CROSS_ORIGIN_RESOURCE_POLICY: &str = "same-origin";
 pub const CSP_DIRECTIVES: &[&str] = &[
     "default-src 'self'",
     "script-src 'self'",
@@ -55,8 +62,10 @@ pub const CSP_DIRECTIVES: &[&str] = &[
     "form-action 'self'",
     "frame-ancestors 'self'",
 ];
+pub const CSP_NONCE_SOURCE: &str = "'nonce-{fyrqo}'";
 pub const CSS_ASSET_INLINE_LIMIT: u64 = 2_048;
 pub const DATA_FILES_DIR: &str = ".data/files";
+pub const DEV_PATH_PREFIX: &str = "/_fyrqo/dev/";
 pub const DEV_PORT: u64 = 3_977;
 pub const ENV_HOST: &str = "HOST";
 pub const ENV_MODE: &str = "FYRQO_MODE";
@@ -68,6 +77,7 @@ pub const ENV_SCAN_MIN_LENGTH: u64 = 8;
 pub const ENV_STAGE: &str = "FYRQO_ENV";
 pub const ENV_WORK_DIR: &str = "FYRQO_WORK_DIR";
 pub const ETAG: bool = true;
+pub const EXPORT_WRAPPER_PREFIX: &str = "__fyrqo_export_";
 pub const FAVICON_SIZES: &[u64] = &[16, 32, 48];
 pub const FONT_PRELOADS: u64 = 3;
 pub const FRAME_OPTIONS: &str = "SAMEORIGIN";
@@ -99,10 +109,11 @@ pub const I18N_RTL: &[&str] =
 pub const I18N_SHIP: &str = "all";
 pub const I18N_SWITCH: &str = "swap";
 pub const I18N_TRANSLATE_PATHS: bool = false;
-pub const I18N_UNLOCALIZED: &[&str] = &["/api", "/_fyrqo"];
+pub const I18N_UNLOCALIZED: &[&str] = &["/_fyrqo"];
 pub const ICON_BACKGROUND: &str = "#ffffff";
 pub const ICON_MIN_SOURCE: u64 = 512;
 pub const ICONS_PREFIX: &str = "/icons/";
+pub const IDEMPOTENCY_TTL: u64 = 86_400;
 pub const IMAGE_AUTO_PRIORITY: &str = "first";
 pub const IMAGE_AVIF_SPEED: u64 = 6;
 pub const IMAGE_CACHE_MAX_AGE_DAYS: u64 = 30;
@@ -132,11 +143,34 @@ pub const ISR_MAX_ENTRIES: u64 = 500;
 pub const ISR_MAX_HOSTS: u64 = 256;
 pub const ISR_SERVE_STALE: bool = true;
 pub const ISR_STALE_WHILE_REVALIDATE: u64 = 86_400;
+pub const ISR_STATES: &[&str] = &["HIT", "STALE", "MISS"];
+pub const ISR_STORE_DRIVER: &str = "memory";
 pub const JS_EXTENSIONS: &[&str] = &[".js", ".jsx", ".mjs", ".cjs"];
 pub const KEEP_ALIVE_TIMEOUT: u64 = 5;
+pub const KV_DRIVER: &str = "memory";
 pub const LANG: &str = "en";
+pub const LOG_REDACT: &[&str] = &[
+    "token",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "code",
+    "password",
+    "secret",
+    "key",
+    "api_key",
+    "apikey",
+    "signature",
+    "sig",
+    "auth",
+];
+pub const LOG_REDACTED: &str = "[redacted]";
 pub const MASKABLE_PADDING: f64 = 0.1;
+pub const METRICS_BUCKETS: &[f64] = &[0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0];
+pub const METRICS_PATH: &str = "/_fyrqo/metrics";
+pub const METRICS_TOKEN_ENV: &str = "FYRQO_METRICS_TOKEN";
 pub const MODE: &str = "app";
+pub const NAV_HEADER: &str = "x-fyrqo-nav";
 pub const NAV_PREFETCH: &str = "hover";
 pub const NAV_PREFETCH_MAX_BYTES: u64 = 8_000_000;
 pub const NAV_PREFETCH_MAX_ENTRIES: u64 = 32;
@@ -144,6 +178,7 @@ pub const NAV_PREFETCH_TTL: u64 = 30_000;
 pub const NAV_SHOW_AFTER: u64 = 120;
 pub const NAV_STEP_TIMEOUT: u64 = 1_000;
 pub const NAV_VIEW_TRANSITION: bool = true;
+pub const NAVIGATION: &str = "document";
 pub const OG_DIR: &str = "og";
 pub const OG_HEIGHT: u64 = 630;
 pub const OG_TEMPLATE: &str = "src/og.tsx";
@@ -151,6 +186,13 @@ pub const OG_WIDTH: u64 = 1_200;
 pub const OPENAPI_ENABLED: bool = false;
 pub const OPENAPI_PATH: &str = "/openapi.json";
 pub const OPENAPI_SERVE: bool = true;
+pub const OTEL_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+pub const OTEL_HEADERS_ENV: &str = "OTEL_EXPORTER_OTLP_HEADERS";
+pub const OTEL_SERVICE_NAME_ENV: &str = "OTEL_SERVICE_NAME";
+pub const OTLP_BATCH: u64 = 512;
+pub const OTLP_ENDPOINT: &str = "http://localhost:4318";
+pub const OTLP_INTERVAL: u64 = 5_000;
+pub const OTLP_QUEUE: u64 = 2_048;
 pub const OUT_DIR: &str = "dist";
 pub const PERMISSIONS_POLICY: &[&str] = &["camera=()", "microphone=()", "geolocation=()", "payment=()", "usb=()"];
 pub const PORT_ATTEMPTS: u64 = 20;
@@ -159,6 +201,9 @@ pub const PREFERENCES_COOKIE: &str = "fyrqo-prefs";
 pub const PREFERENCES_GUARD_TIMEOUT: u64 = 300;
 pub const PREFERENCES_MAX_AGE: u64 = 31_536_000;
 pub const PREFERENCES_STORAGE_KEY: &str = "fyrqo-prefs";
+pub const PRERENDER_HEADER: &str = "x-fyrqo-prerender";
+pub const PROFILE_PATH: &str = "/_fyrqo/profile";
+pub const PROFILE_TOKEN_ENV: &str = "FYRQO_PROFILE_TOKEN";
 pub const PUBLIC_DIR: &str = "public";
 pub const PWA_DISPLAY: &str = "standalone";
 pub const PWA_ICON_SIZES: &[u64] = &[192, 512];
@@ -166,6 +211,8 @@ pub const PWA_MANIFEST_PATH: &str = "/manifest.webmanifest";
 pub const PWA_OFFLINE: bool = true;
 pub const PWA_SCOPE: &str = "/";
 pub const PWA_START_URL: &str = "/";
+pub const RATE_LIMIT_KEY: &str = "ip";
+pub const READY_PATH: &str = "/_fyrqo/ready";
 pub const REALTIME_HEARTBEAT: u64 = 25_000;
 pub const REALTIME_MAX_MESSAGE_BYTES: u64 = 65_536;
 pub const REALTIME_MAX_QUEUED_BYTES: u64 = 1_048_576;
@@ -175,6 +222,12 @@ pub const REFERRER_POLICY: &str = "strict-origin-when-cross-origin";
 pub const RENDER_TIMEOUT: u64 = 10_000;
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
 pub const REQUEST_TIMEOUT: u64 = 60_000;
+pub const RESOURCE_GC_TIME: u64 = 300_000;
+pub const RESOURCE_MAX_ENTRIES: u64 = 100;
+pub const RESOURCE_RETRY: u64 = 0;
+pub const RESOURCE_RETRY_DELAY: u64 = 250;
+pub const RESOURCE_RETRY_MAX_DELAY: u64 = 30_000;
+pub const RESOURCE_STALE_TIME: u64 = 0;
 pub const ROUTE_ID_CHECK: &str = "error";
 pub const ROUTE_TYPES: bool = true;
 pub const ROUTES_DIR: &str = "routes";
@@ -186,23 +239,49 @@ pub const RUST_RELEASE: bool = true;
 pub const RUST_TARGET_DIR: &str = "~/.cache/fyrqo/cargo-target";
 pub const RUST_WORKER_CRATE: &str = "0.9";
 pub const RUST_WORKER_FEATURES: &[&str] = &["http", "d1", "queue"];
+pub const SCHEMA_FORMAT_DATE: &str = "^\\d{4}-\\d{2}-\\d{2}$";
+pub const SCHEMA_FORMAT_DATE_TIME: &str = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$";
+pub const SCHEMA_FORMAT_EMAIL: &str = "^[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff@]+@[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff@][^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff@.]*\\.[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff@]+$";
+pub const SCHEMA_FORMAT_URI: &str = "^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]*$";
+pub const SCHEMA_FORMAT_UUID: &str = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+pub const SCHEMA_NUMERIC: &str = "^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$";
+pub const SCHEMA_PATTERN_CACHE: u64 = 256;
 pub const SERVER_HOST: &str = "0.0.0.0";
 pub const SERVER_ONLY_DIR: &str = "server";
 pub const SERVER_PORT: u64 = 3_000;
 pub const SERVICE_WORKER_CACHE: &str = "fyrqo-";
 pub const SERVICE_WORKER_PATH: &str = "/sw.js";
+pub const SESSION_COOKIE: &str = "__Host-fyrqo-session";
+pub const SESSION_IDLE: u64 = 1_800;
+pub const SESSION_KV_PREFIX: &str = "fyrqo:session:";
+pub const SESSION_MAX_AGE: u64 = 86_400;
+pub const SESSION_SECRET_ENV: &str = "SESSION_SECRET";
+pub const SESSION_STORE: &str = "cookie";
 pub const SHUTDOWN_SIGNALS: &[&str] = &["SIGTERM", "SIGINT"];
 pub const SHUTDOWN_TIMEOUT: u64 = 10_000;
+pub const SOURCEMAP: bool = false;
+pub const SOURCEMAP_DIR: &str = "sourcemaps";
 pub const SPECULATION_EAGERNESS: &str = "moderate";
+pub const SQLITE_PATH: &str = ":memory:";
 pub const SRC_DIR: &str = "src";
+pub const STATIC_DOTFILES: bool = false;
 pub const STATIC_ETAG: bool = true;
+pub const STATIC_HTML_EXTENSION: bool = true;
 pub const STATIC_LAST_MODIFIED: bool = true;
+pub const STATIC_RANGES: bool = true;
 pub const STORE_DEBOUNCE: u64 = 0;
+pub const STORE_GUARD_MESSAGE: &str = "Leave this page? Changes you made will not be saved.";
+pub const STORE_HISTORY_GROUP_MS: u64 = 300;
+pub const STORE_HISTORY_LIMIT: u64 = 50;
 pub const STORE_VERSION: u64 = 1;
+pub const STRICT_CSP_DIRECTIVES: &[&str] =
+    &["base-uri 'none'", "require-trusted-types-for 'script'", "trusted-types fyrqo"];
 pub const STRICT_OPTIONS: &[&str] = &["strict", "exactOptionalPropertyTypes"];
 pub const TAURI_ICNS_SIZES: &[u64] = &[16, 32, 64, 128, 256, 512, 1024];
 pub const TAURI_ICO_SIZES: &[u64] = &[16, 24, 32, 48, 64, 256];
 pub const TAURI_ICON_SIZES: &[u64] = &[32, 128, 256, 512];
+pub const TELEMETRY_SAMPLE: u64 = 1;
+pub const TELEMETRY_SERVICE_NAME: &str = "fyrqo-app";
 pub const TSCONFIG: &str = "tsconfig.json";
 pub const VERCEL_STATIC_HEADERS: &[&str] = &[
     "accept-ranges",

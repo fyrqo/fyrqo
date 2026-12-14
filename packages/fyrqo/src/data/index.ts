@@ -6,6 +6,9 @@
  * `kvCache` keeps ISR pages in Workers KV.
  */
 
+import { DATA_FILES_DIR, KV_DRIVER, SQLITE_PATH } from '#config/defaults'
+import type { DataOptions, DriverOptions } from '#spec'
+
 /** JSON values, with an optional time to live in seconds. */
 export interface KvStore {
   get<T = unknown>(key: string): Promise<T | null>
@@ -58,9 +61,6 @@ export interface FileStore {
   /** Keys starting with `prefix`, sorted. */
   list(prefix?: string): Promise<string[]>
 }
-
-import { DATA_FILES_DIR } from '#config/defaults'
-import type { DataOptions, DriverOptions } from '#spec'
 
 export type { DataOptions, DriverOptions }
 
@@ -400,7 +400,7 @@ async function connect(path: string): Promise<Connection> {
 }
 
 /** A SQLite database (`:memory:` for a temporary one). Opened on first use. */
-export function sqlite(path = ':memory:'): Database {
+export function sqlite(path = SQLITE_PATH): Database {
   let conn: Promise<Connection> | undefined
   const db = (): Promise<Connection> => {
     conn ??= connect(path)
@@ -422,7 +422,7 @@ export function sqlite(path = ':memory:'): Database {
 }
 
 /** KV in a SQLite table (`fyrqo_kv`), so values survive restarts. */
-export function sqliteKv(path = ':memory:'): KvStore {
+export function sqliteKv(path = SQLITE_PATH): KvStore {
   const db = sqlite(path)
   let ready: Promise<unknown> | undefined
   const init = (): Promise<unknown> => {
@@ -481,7 +481,7 @@ export function createData(
   options: DataOptions = {},
   bindings: Bindings = () => undefined,
 ): { kv: KvStore; db: Database; files: FileStore } {
-  const kvDriver = options.kv?.driver ?? 'memory'
+  const kvDriver = options.kv?.driver ?? KV_DRIVER
   if (kvDriver !== 'memory' && kvDriver !== 'sqlite' && kvDriver !== 'cloudflare-kv')
     throw new Error(`data.kv: unknown driver "${kvDriver}"`)
   const dbDriver = options.db?.driver

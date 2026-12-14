@@ -6,7 +6,8 @@
  * installs itself (RFC 0013); `fyrqo add cloudflare` also sets the app up for Cloudflare Workers.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { join, relative } from 'node:path'
+import { workerName } from '#adapters/cloudflare/config'
 import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults'
 import depsMap from '#config/deps-map.json' with { type: 'json' }
 import {
@@ -81,23 +82,6 @@ export function wranglerStarter(name: string): string {
   // "d1_databases": [{ "binding": "DB", "database_name": "main", "database_id": "…" }]
 }
 `
-}
-
-/** A Worker name from the app's package name or folder (as the adapter derives it). */
-function workerName(root: string): string {
-  let name = basename(root)
-  try {
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name?: unknown }
-    if (typeof pkg.name === 'string' && pkg.name) name = pkg.name.replace(/^@[^/]+\//, '')
-  } catch {
-    // No package.json: the folder name.
-  }
-  const clean = name
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
-  return clean || 'fyrqo-app'
 }
 
 /** Keys of a Wrangler config Fyrqo writes itself: the build refuses them in the app's config. */

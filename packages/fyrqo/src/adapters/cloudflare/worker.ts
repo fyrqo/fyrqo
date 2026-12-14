@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { CLOUDFLARE_CHANNELS_CLASS, SRC_DIR, WORKER_ENTRY } from '#config/defaults'
+import { records } from '#config/guards'
 import { type WranglerConfig, WranglerConfigError } from './config.ts'
 
 /** The Worker handlers `src/worker.ts` may export besides Fyrqo's `fetch`. */
@@ -167,11 +168,6 @@ export function platformWorkerEntry(
     '',
   ].join('\n')
 }
-
-const records = (v: unknown): Record<string, unknown>[] =>
-  Array.isArray(v)
-    ? v.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null)
-    : []
 
 /**
  * Checks the generated config against `src/worker.ts`: a Durable Object or Workflow binding of

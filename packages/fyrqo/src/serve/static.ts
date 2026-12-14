@@ -4,12 +4,18 @@ import {
   CACHE_IMMUTABLE,
   CACHE_REVALIDATE,
   INDEX_FILE,
+  STATIC_DOTFILES,
   STATIC_ETAG,
+  STATIC_HTML_EXTENSION,
   STATIC_LAST_MODIFIED,
+  STATIC_RANGES,
 } from '#config/defaults'
 import { applyHeaderRules, securityRule } from '#config/headers'
+import { noneMatch } from '#config/http'
 import type { Files } from './files.ts'
 import type { StaticOptions } from './types.ts'
+
+export { noneMatch }
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -69,15 +75,6 @@ export function ifRangeHolds(value: string, tag: string, mtimeMs: number): boole
   return !Number.isNaN(date) && Math.floor(date / 1000) === Math.floor(mtimeMs / 1000)
 }
 
-/** RFC 9110 §13.1.2: weak comparison of `If-None-Match` against an ETag. */
-export function noneMatch(header: string, tag: string): boolean {
-  const bare = tag.replace(/^W\//, '')
-  return header
-    .split(',')
-    .map((t) => t.trim())
-    .some((t) => t === '*' || t.replace(/^W\//, '') === bare)
-}
-
 /** RFC 9110 §14.1.2: a single `bytes=` range; `null` = serve the whole file, `'invalid'` = 416. */
 export function parseRange(
   header: string,
@@ -119,14 +116,14 @@ export async function serveStatic(
   // A NUL byte can't be in a file name (and makes file APIs throw); `\` is a separator on Windows.
   if (pathname.includes('\0') || pathname.includes('\\')) return null
   if (pathname.endsWith('/') && pathname !== '/') return null
-  if (!options.dotfiles && /\/\./.test(pathname)) return null
+  if (!(options.dotfiles ?? STATIC_DOTFILES) && /\/\./.test(pathname)) return null
   const index = options.index ?? INDEX_FILE
   const candidates =
     pathname === '/'
       ? index
         ? [`/${index}`]
         : []
-      : extension(pathname) || options.htmlExtension === false
+      : extension(pathname) || !(options.htmlExtension ?? STATIC_HTML_EXTENSION)
         ? [pathname]
         : [`${pathname}.html`, pathname]
   // No folder (a partial `serve.json` the host did not complete): no files to serve.
@@ -178,7 +175,7 @@ function respond(
       : ims !== null && Math.floor(info.mtimeMs / 1000) <= Math.floor(Date.parse(ims) / 1000)
   if (unchanged) return new Response(null, { status: 304, headers })
 
-  const ranges = options.ranges !== false
+  const ranges = options.ranges ?? STATIC_RANGES
   if (ranges) headers.set('accept-ranges', 'bytes')
   // Ranges are for GET only (RFC 9110 §14.2): HEAD describes the whole file.
   const rangeHeader = ranges && request.method === 'GET' ? request.headers.get('range') : null

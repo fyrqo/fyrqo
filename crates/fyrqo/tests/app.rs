@@ -31,6 +31,7 @@ fn app(options: AppOptions) -> App {
         }),
         load: None,
         head: None,
+        guard: None,
     })];
     let mut form = Route::new("/form");
     form.page = Some(page(|props| format!("form:{}", props.get("form").get("ok").to_js_string())));
@@ -1170,4 +1171,358 @@ fn a_page_under_its_own_policy_rules_gets_its_own_build_marker() {
     assert_eq!(build("/"), "b42");
     assert_eq!(build("/docs/a"), "b42");
     assert_eq!(build("/admin/users"), "b42#1,3");
+}
+
+fn cookie_session_app() -> App {
+    app_with_session(fyrqo::spec::SessionOptions::default())
+}
+
+fn app_with_session(session: fyrqo::spec::SessionOptions) -> App {
+    use fyrqo::app::{EndpointModule, handler_fn, load_fn};
+    let mut login = Route::new("/login");
+    let mut e = EndpointModule::default();
+    e.handlers.insert(
+        "POST".to_string(),
+        handler_fn(|ctx: Arc<fyrqo::Ctx>| async move {
+            ctx.session_regenerate()?;
+            ctx.session_set("user", &Value::str("ada"))?;
+            ctx.set_cookie("seen", "1", &Value::Undefined);
+            Ok(json(&HashMap::from([("ok", true)])))
+        }),
+    );
+    login.endpoint = Some(e);
+    let mut me = Route::new("/me");
+    let mut e = EndpointModule {
+        guard: Some(load_fn(|ctx: Arc<fyrqo::Ctx>| async move { ctx.session_has("user") })),
+        ..Default::default()
+    };
+    e.handlers.insert(
+        "GET".to_string(),
+        handler_fn(|ctx: Arc<fyrqo::Ctx>| async move {
+            Ok(json(&HashMap::from([("user", ctx.session_get("user")?.to_js_string())])))
+        }),
+    );
+    me.endpoint = Some(e);
+    let mut out = Route::new("/logout");
+    let mut e = EndpointModule::default();
+    e.handlers.insert(
+        "POST".to_string(),
+        handler_fn(|ctx: Arc<fyrqo::Ctx>| async move {
+            ctx.session_destroy()?;
+            Ok(json(&HashMap::from([("ok", true)])))
+        }),
+    );
+    out.endpoint = Some(e);
+    let options = AppOptions { session: Some(session), ..Default::default() };
+    App::builder().route(login).route(me).route(out).options(options).kv(KV.clone()).build().unwrap()
+}
+
+#[test]
+fn sessions_carry_between_requests_and_guards_refuse_without_one() {
+    let app = cookie_session_app();
+    let keys = platform(&[("SESSION_SECRET", "k-0123456789abcdef-0123456789abcdef")]);
+    let (status, headers, _) =
+        send_on(&app, req("POST", "/login", &[("content-type", "application/json")], "{}"), keys.clone());
+    assert_eq!(status, 200);
+    let cookies: Vec<&str> = headers.get_all("set-cookie").iter().map(|v| v.to_str().unwrap()).collect();
+    assert_eq!(cookies[0], "seen=1; Path=/; Secure; HttpOnly; SameSite=Lax");
+    assert!(cookies[1].starts_with("__Host-fyrqo-session=v1."), "{cookies:?}");
+    assert!(cookies[1].ends_with("; Max-Age=86400; Path=/; Secure; HttpOnly; SameSite=Lax"));
+    let session = cookies[1].split(';').next().unwrap();
+    // The guard: no session, 403; with the cookie, through to the handler.
+    assert_eq!(send_on(&app, req("GET", "/me", &[], ""), keys.clone()).0, 403);
+    let (status, _, body) = send_on(&app, req("GET", "/me", &[("cookie", session)], ""), keys.clone());
+    assert_eq!((status, body.as_str()), (200, r#"{"user":"ada"}"#));
+    // A cookie sealed with another key is no session.
+    let other = platform(&[("SESSION_SECRET", "z-0123456789abcdef-0123456789abcdef")]);
+    assert_eq!(send_on(&app, req("GET", "/me", &[("cookie", session)], ""), other).0, 403);
+    // Without keys in production: a request that uses the session fails; the error says what to set.
+    let (status, _, body) = send_on(&app, req("GET", "/me", &[], ""), platform(&[]));
+    assert_eq!(status, 500);
+    assert!(!body.contains("SESSION_SECRET") || body.contains("set SESSION_SECRET"));
+}
+
+#[test]
+fn csp_nonces_are_fresh_per_request_and_only_on_fyrqo_scripts() {
+    let options: AppOptions = serde_json::from_value(serde_json::json!({
+        "navigation": "client",
+        "head": "<script src=\"https://cdn.example/a.js\"></script>",
+        "headers": [{ "path": "/*", "set": {
+            "Content-Security-Policy": "script-src 'self' 'sha256-x' 'nonce-{fyrqo}'"
+        } }]
+    }))
+    .unwrap();
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": {}, "loader": "", "router": "/_fyrqo/fyrqo-router-x.js", "build": "b1"
+    }))
+    .unwrap();
+    let mut r = Route::new("/");
+    // The page's own markup, even a script in it, never gets the nonce.
+    r.page = Some(page(|_| "<script>evil()</script>".into()));
+    let a = App::builder().options(options).manifest(manifest).route(r).build().unwrap();
+    let nonce = |body: &str, h: &fyrqo::http::HeaderMap| {
+        let csp = h["content-security-policy"].to_str().unwrap().to_string();
+        let at = csp.find("'nonce-").expect("a nonce") + 7;
+        let n = csp[at..csp[at..].find('\'').unwrap() + at].to_string();
+        assert!(body.contains(&format!("<script nonce=\"{n}\" type=\"module\" src=\"/_fyrqo/fyrqo-router-x.js\">")));
+        assert!(body.contains(&format!("<script nonce=\"{n}\" src=\"https://cdn.example/a.js\">")));
+        assert!(body.contains("<script>evil()</script>"));
+        n
+    };
+    let (_, h1, b1) = send(&a, req("GET", "/", &[HTML], ""));
+    let (_, h2, b2) = send(&a, req("GET", "/", &[HTML], ""));
+    let (n1, n2) = (nonce(&b1, &h1), nonce(&b2, &h2));
+    assert_ne!(n1, n2);
+    assert!(n1.len() >= 22);
+}
+
+#[test]
+fn rate_limits_answer_429_before_the_handler() {
+    use fyrqo::app::{EndpointModule, handler_fn};
+    let mut r = Route::new("/api/login");
+    let mut e = EndpointModule {
+        rate_limit: Some(fyrqo::spec::RateLimitRule { limit: 1, window: 60, key: None }),
+        ..Default::default()
+    };
+    e.handlers.insert("POST".to_string(), handler_fn(|_ctx| async move { Ok(json(&HashMap::from([("ok", true)]))) }));
+    r.endpoint = Some(e);
+    let options: AppOptions =
+        serde_json::from_value(serde_json::json!({ "rateLimit": { "/api/*": { "limit": 5, "window": 60 } } })).unwrap();
+    let a = App::builder().options(options).route(r).build().unwrap();
+    let (status, h, _) = send(&a, req("POST", "/api/login", &[], ""));
+    assert_eq!(status, 200);
+    let policies: Vec<&str> = h.get_all("ratelimit-policy").iter().map(|v| v.to_str().unwrap()).collect();
+    assert_eq!(policies, ["\"/api/*\";q=5;w=60", "\"/api/login\";q=1;w=60"]);
+    let (status, h, body) = send(&a, req("POST", "/api/login", &[], ""));
+    assert_eq!((status, body.as_str()), (429, "Too Many Requests"));
+    assert_eq!(h["cache-control"], "no-store");
+    assert!(h["retry-after"].to_str().unwrap().parse::<u64>().unwrap() <= 60);
+}
+
+#[test]
+fn an_idempotency_key_replays_the_first_answer() {
+    use fyrqo::app::{EndpointModule, handler_fn};
+    let runs = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counter = runs.clone();
+    let mut r = Route::new("/api/pay");
+    let mut e = EndpointModule { idempotent: Some(60), ..Default::default() };
+    e.handlers.insert(
+        "POST".to_string(),
+        handler_fn(move |ctx| {
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            async move {
+                let body: serde_json::Value = ctx.json().await?;
+                Ok(json(&serde_json::json!({ "paid": body["amount"], "run": n })))
+            }
+        }),
+    );
+    r.endpoint = Some(e);
+    let a = App::builder().route(r).build().unwrap();
+    let pay = |body: &str, key: &str| {
+        send(&a, req("POST", "/api/pay", &[("content-type", "application/json"), ("idempotency-key", key)], body))
+    };
+    let (s1, _, b1) = pay(r#"{"amount":5}"#, "\"k1\"");
+    let (s2, h2, b2) = pay(r#"{"amount":5}"#, "\"k1\"");
+    assert_eq!((s1, b1.as_str()), (200, r#"{"paid":5,"run":1}"#));
+    assert_eq!((s2, b2.as_str()), (200, r#"{"paid":5,"run":1}"#));
+    assert!(h2["content-type"].to_str().unwrap().contains("application/json"));
+    assert_eq!(pay(r#"{"amount":6}"#, "\"k1\"").0, 422);
+    assert_eq!(pay(r#"{"amount":5}"#, "bad key").0, 400);
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
+fn unexpected_errors_reach_on_error_with_the_request_id() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let sink = seen.clone();
+    let a = App::builder()
+        .api(Method::GET, "/boom", |_ctx| async move { Err::<Response, _>(fyrqo::other("database down")) })
+        .api(Method::GET, "/gone", |_ctx| async move { Err::<Response, _>(fyrqo::error(410, "Gone")) })
+        .on_error(fyrqo::app::error_fn(move |v| {
+            sink.lock().unwrap().push(v);
+            async { Ok(Value::Undefined) }
+        }))
+        .build()
+        .unwrap();
+    assert_eq!(send(&a, req("GET", "/boom", &[("x-request-id", "r-9")], "")).0, 500);
+    assert_eq!(send(&a, req("GET", "/gone", &[], "")).0, 410);
+    let tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    assert_eq!(send(&a, req("GET", "/boom", &[("traceparent", tp)], "")).0, 500);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].get("ctx").get("requestId").to_js_string(), "r-9");
+    assert_eq!(seen[0].get("error").get("message").to_js_string(), "database down");
+    assert_eq!(seen[0].get("status").to_js_string(), "500");
+    assert_eq!(seen[0].get("where").to_js_string(), "request");
+    assert_eq!(seen[1].get("ctx").get("requestId").to_js_string(), "4bf92f3577b34da6a3ce929d0e0e4736");
+}
+
+#[test]
+fn audit_events_carry_who_and_the_request_and_fyrqo_writes_its_own() {
+    use fyrqo::app::{EndpointModule, handler_fn, load_fn};
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let sink = seen.clone();
+    let mut refund = Route::new("/refund");
+    let mut e = EndpointModule::default();
+    e.handlers.insert(
+        "POST".to_string(),
+        handler_fn(|ctx: Arc<fyrqo::Ctx>| async move {
+            ctx.set_local("user", Value::object([("id", Value::from(7u32))]));
+            ctx.audit("order.refunded", Value::object([("order", Value::str("o-1"))]));
+            Ok(json(&HashMap::from([("ok", true)])))
+        }),
+    );
+    refund.endpoint = Some(e);
+    let mut admin = Route::new("/admin");
+    let mut e = EndpointModule {
+        guard: Some(load_fn(|_ctx: Arc<fyrqo::Ctx>| async move { Ok(Value::Bool(false)) })),
+        ..Default::default()
+    };
+    e.handlers.insert("GET".to_string(), handler_fn(|_ctx: Arc<fyrqo::Ctx>| async move { Ok(fyrqo::text("no", 200)) }));
+    admin.endpoint = Some(e);
+    let a = App::builder()
+        .route(refund)
+        .route(admin)
+        .audit(fyrqo::app::error_fn(move |v| {
+            sink.lock().unwrap().push(v);
+            async { Ok(Value::Undefined) }
+        }))
+        .build()
+        .unwrap();
+    let json_post = [("x-request-id", "r-1"), ("content-type", "application/json")];
+    assert_eq!(send(&a, req("POST", "/refund", &json_post, "{}")).0, 200);
+    assert_eq!(send(&a, req("GET", "/admin", &[], "")).0, 403);
+    let form = [("origin", "https://evil.example"), ("content-type", "application/x-www-form-urlencoded")];
+    assert_eq!(send(&a, req("POST", "/refund", &form, "a=1")).0, 403);
+    let seen = seen.lock().unwrap();
+    let events: Vec<String> = seen.iter().map(|e| e.get("event").to_js_string()).collect();
+    assert_eq!(events, ["order.refunded", "guard.denied", "csrf.refused"]);
+    assert_eq!(seen[0].get("requestId").to_js_string(), "r-1");
+    assert_eq!(seen[0].get("user").to_js_string(), "7");
+    assert_eq!(seen[0].get("details").get("order").to_js_string(), "o-1");
+    assert!(seen[0].get("at").to_js_string().ends_with('Z'));
+    assert_eq!(seen[1].get("details").get("route").to_js_string(), "/admin");
+    assert_eq!(seen[2].get("details").get("path").to_js_string(), "/refund");
+}
+
+/// `security.sri`: the import map before any module, `integrity` on the stylesheet and preloads; none on a page
+/// without modules.
+#[test]
+fn sri_puts_the_import_map_first_and_integrity_on_the_build_files() {
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": { "/like.tsx": "/_fyrqo/like.js" },
+        "loader": "",
+        "css": { "href": "/_fyrqo/app.css" },
+        "integrity": { "/_fyrqo/like.js": "sha384-AAA", "/_fyrqo/app.css": "sha384-BBB" },
+        "importMap": "{\"integrity\":{\"/_fyrqo/like.js\":\"sha384-AAA\"}}"
+    }))
+    .unwrap();
+    let mut with_island = Route::new("/");
+    with_island.page = Some(PageModule::new(Arc::new(|r: fyrqo::Render, _props: Value| {
+        Box::pin(async move {
+            let props = Value::object([("client:load", Value::from(true))]);
+            r.island("/like.tsx", "Like", props, |_r| async { Ok(Value::html("<button>1</button>")) }, None).await
+        })
+    })));
+    let mut plain = Route::new("/plain");
+    plain.page = Some(PageModule::new(Arc::new(|_r: fyrqo::Render, _props: Value| {
+        Box::pin(async { Ok(Value::html("<p>text</p>")) })
+    })));
+    let a = App::builder().manifest(manifest).route(with_island).route(plain).build().unwrap();
+    let (_, _, body) = send(&a, req("GET", "/", &[HTML], ""));
+    let map = "<script type=\"importmap\">{\"integrity\":{\"/_fyrqo/like.js\":\"sha384-AAA\"}}</script>";
+    let at = body.find(map).expect(&body);
+    assert!(at < body.find("modulepreload").unwrap(), "{body}");
+    assert!(body.contains("<link rel=\"stylesheet\" href=\"/_fyrqo/app.css\" integrity=\"sha384-BBB\">"), "{body}");
+    assert!(body.contains("<link rel=\"modulepreload\" href=\"/_fyrqo/like.js\" integrity=\"sha384-AAA\">"), "{body}");
+    let (_, _, body) = send(&a, req("GET", "/plain", &[HTML], ""));
+    assert!(!body.contains("importmap"), "{body}");
+    assert!(body.contains("integrity=\"sha384-BBB\""), "{body}");
+}
+
+/// `app.beforePaint` (RFC 0014): the build's scripts in order, after the viewport and before any stylesheet, with
+/// the request's nonce on the tag only.
+#[test]
+fn before_paint_scripts_go_first_in_every_page_with_the_nonce_on_the_tag() {
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": {}, "loader": "", "css": { "href": "/_fyrqo/app.css" },
+        "beforePaint": ["document.documentElement.dataset.a=\"<script x\"", "b()"]
+    }))
+    .unwrap();
+    let options: AppOptions = serde_json::from_value(serde_json::json!({
+        "headers": [{ "path": "/*", "set": { "Content-Security-Policy": "script-src 'nonce-{fyrqo}'" } }]
+    }))
+    .unwrap();
+    let mut r = Route::new("/");
+    r.page = Some(page(|_| "<p>hi</p>".into()));
+    let plain = App::builder().manifest(manifest.clone()).route(r.clone()).build().unwrap();
+    let (_, _, body) = send(&plain, req("GET", "/", &[HTML], ""));
+    let a = body.find("<script>document.documentElement.dataset.a=\"<script x\"</script>").expect(&body);
+    let b = body.find("<script>b()</script>").expect(&body);
+    assert!(body.find("name=\"viewport\"").unwrap() < a && a < b, "{body}");
+    assert!(b < body.find("rel=\"stylesheet\"").unwrap(), "{body}");
+    let nonced = App::builder().options(options).manifest(manifest).route(r).build().unwrap();
+    let (_, h, body) = send(&nonced, req("GET", "/", &[HTML], ""));
+    let csp = h["content-security-policy"].to_str().unwrap().to_string();
+    let n = csp.trim_start_matches("script-src 'nonce-").trim_end_matches('\'');
+    assert!(
+        body.contains(&format!("<script nonce=\"{n}\">document.documentElement.dataset.a=\"<script x\"</script>")),
+        "{body}"
+    );
+}
+
+static KV: std::sync::LazyLock<Arc<dyn fyrqo::data::KvStore>> =
+    std::sync::LazyLock::new(|| Arc::new(fyrqo::data::MemoryKv::default()));
+
+#[test]
+fn a_kv_session_keeps_only_its_id_in_the_cookie_and_ends_when_its_key_is_gone() {
+    let session: fyrqo::spec::SessionOptions = serde_json::from_value(serde_json::json!({ "store": "kv" })).unwrap();
+    let app = app_with_session(session);
+    let keys = platform(&[("SESSION_SECRET", "k-0123456789abcdef-0123456789abcdef")]);
+    let login = |app: &App| {
+        let (_, headers, _) =
+            send_on(app, req("POST", "/login", &[("content-type", "application/json")], "{}"), keys.clone());
+        headers
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap().to_string())
+            .find(|c| c.starts_with("__Host-fyrqo-session="))
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let me = |cookie: &str| send_on(&app, req("GET", "/me", &[("cookie", cookie)], ""), keys.clone());
+    let cookie = login(&app);
+    let (status, _, body) = me(&cookie);
+    assert_eq!((status, body.as_str()), (200, "{\"user\":\"ada\"}"));
+    // The cookie opens to the id and no data; the data is in the store under that id.
+    let sealed = fyrqo::router::decode_uri_component(cookie.split_once('=').unwrap().1).unwrap();
+    let opened =
+        fyrqo::session::open(&sealed, &["k-0123456789abcdef-0123456789abcdef".to_string()], "__Host-fyrqo-session")
+            .unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&opened).unwrap();
+    assert_eq!(payload["d"], serde_json::json!({}));
+    assert_eq!(payload["s"], 1);
+    let key = fyrqo::session::store_key(payload["i"].as_str().unwrap());
+    assert_eq!(block_on(KV.get(&key)).unwrap().get("user").to_js_string(), "ada");
+    // Deleting the key ends it: the guard refuses.
+    block_on(KV.delete(&key)).unwrap();
+    assert_eq!(me(&cookie).0, 403);
+    // Signing out deletes the key.
+    let cookie = login(&app);
+    let opened = fyrqo::session::open(
+        &fyrqo::router::decode_uri_component(cookie.split_once('=').unwrap().1).unwrap(),
+        &["k-0123456789abcdef-0123456789abcdef".to_string()],
+        "__Host-fyrqo-session",
+    )
+    .unwrap();
+    let id = serde_json::from_str::<serde_json::Value>(&opened).unwrap()["i"].as_str().unwrap().to_string();
+    send_on(
+        &app,
+        req("POST", "/logout", &[("cookie", &cookie), ("content-type", "application/json")], "{}"),
+        keys.clone(),
+    );
+    assert!(matches!(block_on(KV.get(&fyrqo::session::store_key(&id))).unwrap(), Value::Null | Value::Undefined));
 }

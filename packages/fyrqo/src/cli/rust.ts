@@ -72,11 +72,30 @@ export function fyrqoDep(name: string, crates: string | undefined): string {
     : JSON.stringify(`=${CRATE_VERSION}`)
 }
 
+/**
+ * `fyrqo-server`'s cargo features for this app: `memory-profile` (dhat as the allocator) only when the app asks for
+ * heap profiles (`server.profile: { heap: true }`); every other build is without it.
+ */
+export function serverFeatures(server: { profile?: unknown }): string[] {
+  const p = server.profile
+  return typeof p === 'object' && p !== null && Reflect.get(p, 'heap') === true
+    ? ['memory-profile']
+    : []
+}
+
+/** A dependency line with cargo features added: `{ path = … }` or a version requirement, as `fyrqoDep` wrote it. */
+function withFeatures(dep: string, features: readonly string[]): string {
+  if (!features.length) return dep
+  const list = `features = ${JSON.stringify(features)}`
+  return dep.startsWith('{') ? dep.replace(/ }$/, `, ${list} }`) : `{ version = ${dep}, ${list} }`
+}
+
 /** The generated crate's manifest (with the app's own crates for `rust:` imports). */
 export function cargoToml(
   binary: string,
   crates: string | undefined,
   user: CrateInfo[] = [],
+  features: readonly string[] = [],
 ): string {
   const dep = (name: string): string => fyrqoDep(name, crates)
   const userDeps = user
@@ -95,7 +114,7 @@ path = "src/main.rs"
 
 [dependencies]
 fyrqo = ${dep('fyrqo')}
-fyrqo-server = ${dep('fyrqo-server')}
+fyrqo-server = ${withFeatures(dep('fyrqo-server'), features)}
 ${userDeps}
 [workspace]
 ${patchSection(dep('fyrqo'), user.length)}`
@@ -162,8 +181,9 @@ export function cloudflareBindings(workDir: string): Record<string, string> | un
 /** Where the app keeps its routes, middleware and channels, for the Rust compiler. */
 const conventions = (
   config: ResolvedConfig,
-): { routesDir: string; hooksFile: string; channelsDir: string } => ({
+): { routesDir: string; hooksFile: string; channelsDir: string; apiBase: string | undefined } => ({
   routesDir: config.routesDir,
+  apiBase: config.api.base,
   hooksFile: `${config.hooksFile}.ts`,
   channelsDir: config.channelsDir,
 })
@@ -211,7 +231,12 @@ export async function writeRustCrate(
   mkdirSync(join(dir, 'src'), { recursive: true })
   writeFileSync(
     join(dir, 'Cargo.toml'),
-    cargoToml(config.rust.binary, localCrates(config.rust.fyrqo), crates),
+    cargoToml(
+      config.rust.binary,
+      localCrates(config.rust.fyrqo),
+      crates,
+      serverFeatures(config.server),
+    ),
   )
   writeFileSync(join(dir, 'src', 'main.rs'), MAIN_RS)
   writeFileSync(join(dir, 'src', 'app.rs'), app.code)

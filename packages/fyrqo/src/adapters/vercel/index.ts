@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { type AdapterContext, bundle, headerRoutes, remotePattern } from '#adapters/utils'
 import { unremovable } from '#adapters/utils/rules'
 import { VERCEL_STATIC_HEADERS } from '#config/defaults'
+import { fileFor } from '#router'
 
 export interface VercelAdapterOptions {
   /** Edge regions, e.g. `['iad1']`. Default: Vercel's default. */
@@ -18,9 +19,7 @@ export default function (request, context) {
 
 /** The URLs the CDN serves from `dir`: every file by its path, a prerendered page by the page's (`/about`). */
 function staticUrls(dir: string, prerendered: readonly string[]): string[] {
-  const pages = new Map(
-    prerendered.map((p) => [p === '/' ? 'index.html' : `${p.slice(1)}.html`, p]),
-  )
+  const pages = new Map(prerendered.map((p) => [fileFor(p), p]))
   return readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) =>

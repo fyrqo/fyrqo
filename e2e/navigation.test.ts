@@ -200,3 +200,34 @@ test('leaving a page with islands for one without and coming back starts the loa
   expect(errors).toEqual([])
   await page.close()
 })
+
+test('a page with client navigation goes into the back/forward cache and comes back from it', async () => {
+  // Playwright turns the cache off by default; this browser keeps Chrome's.
+  const cached = await chromium.launch({
+    executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
+    ignoreDefaultArgs: ['--disable-back-forward-cache'],
+  })
+  try {
+    const page = await cached.newPage()
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Page.enable')
+    const evicted: unknown[] = []
+    cdp.on('Page.backForwardCacheNotUsed', (e) => evicted.push(e.notRestoredExplanations))
+    await page.goto(`${origin}/`)
+    await page.evaluate(() => {
+      window.addEventListener('pageshow', (e) => Reflect.set(window, 'e2eRestored', e.persisted))
+      scrollTo(0, 40)
+    })
+    // Off to another site and back, as Lighthouse checks it: the router must not write history as the page is
+    // put away (`pagehide`), which makes Chrome evict it.
+    await cdp.send('Page.navigate', { url: 'chrome://terms' })
+    await page.waitForURL('chrome://terms/')
+    await page.goBack({ waitUntil: 'commit' })
+    // Restored: `pageshow` says so. Evicted: the page loads again, without the listener.
+    await page.waitForFunction(() => document.readyState === 'complete')
+    expect(evicted).toEqual([])
+    expect(await page.evaluate(() => Reflect.get(window, 'e2eRestored'))).toBe(true)
+  } finally {
+    await cached.close()
+  }
+}, 30_000)

@@ -1,15 +1,20 @@
 export * from '#core'
 export type {
   ActionData,
+  AuditEvent,
+  CookieOptions,
+  Cookies,
   EndpointHandler,
   EndpointId,
   ErrorProps,
+  Guard,
   HeadData,
   HrefArgs,
   HrefOptions,
   LayoutId,
   LayoutProps,
   LoaderData,
+  Locals,
   PageId,
   PageProps,
   Params,
@@ -19,5 +24,7 @@ export type {
   RouteParams,
   SearchInput,
   SearchParams,
+  Session,
+  SessionData,
 } from '#router'
 export { href } from '#router'

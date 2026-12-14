@@ -32,7 +32,7 @@ Two things an app's server needs on every host, with nothing fixed by the framew
 ```ts
 // fyrqo.config.ts
 import { postgres } from '@acme/fyrqo-postgres' // any package, or the app's own file
-import { s3 } from 'fyrqo/data/s3'
+import { s3 } from 'my-s3-driver' // the app's own, or a package's
 
 data: {
   kv: { driver: 'cloudflare-kv', binding: 'KV' },      // built-in, by name (as today)
@@ -54,8 +54,6 @@ data: {
 
   `ctx.db` stays a thin SQL interface. Apps that use an ORM give the ORM its own connection, or wrap `ctx.db`.
 - **Built-in additions:**
-  - an S3-compatible `files` driver (AWS, R2 over S3, MinIO), using `fetch` and SigV4 with no SDK;
-  - Redis/Valkey for `kv`, through an optional peer dependency.
 - **Typed.** `ctx.db` has the type of the driver configured, through declaration merging written by `fyrqo sync`.
   A driver's extra methods are available without casts.
 - **One model for everything that stores.** Sessions, rate limits, the response cache, idempotency keys, jobs and
@@ -92,7 +90,6 @@ await ctx.jobs.send('send-receipt', { orderId }, { delay: '5m', key: orderId }) 
   - memory (development and tests; lost on restart, and it says so);
   - SQLite or any `Database` (a jobs table, safe for several workers);
   - Cloudflare Queues;
-  - Redis/Valkey;
   - the app's own.
 - **Where jobs run:**
   - by default, in the server process;
@@ -142,13 +139,21 @@ there and Fyrqo's jobs can coexist on different queues.
 ## Implementation plan
 
 1. Custom drivers accepted in `data`, named extra stores, the exported conformance suite, typed `ctx.db`.
-2. `transaction`, `batch` and `dialect` on `Database`. The S3 and Redis/Valkey drivers.
+2. `transaction`, `batch` and `dialect` on `Database`.
 3. Rust traits and the config form for Rust drivers.
 4. Jobs: memory and `Database` drivers, retries, the dead-letter list, `--jobs only`.
 5. Schedules with the cross-instance lock, and host cron config.
-6. Cloudflare Queues and Redis drivers for jobs, and `fyrqo jobs`.
+6. The Cloudflare Queues driver for jobs (the host's own queue), and `fyrqo jobs`.
 
 Step 1 lands in 0.9, because RFCs 0016, 0018 and 0019 build on the store model. Jobs land in 0.12.
+
+## Decided
+
+- **Fyrqo ships driver interfaces, not drivers for other products** (maintainer, 2026-12-14). The S3 and
+  Redis/Valkey drivers, and Redis for jobs, sessions and rate limits, are out: storage products are their own
+  projects' work (and Qirava's). Fyrqo keeps the interfaces (`KvStore`, `Database`, `FileStore`, `SessionStore`,
+  the job queue, and their Rust traits), the conformance suite a driver proves itself with, the built-in memory and
+  SQLite drivers, and the host's own bindings (Cloudflare KV, D1, R2, Queues).
 
 ## Unresolved questions
 

@@ -136,6 +136,18 @@
           "$ref": "#/$defs/PreferencesOptions",
           "description": "Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages."
         },
+        "session": {
+          "$ref": "#/$defs/SessionOptions",
+          "description": "`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM)."
+        },
+        "rateLimit": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RateLimitRule",
+            "description": "A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`."
+          },
+          "description": "Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own."
+        },
         "dev": {
           "type": "boolean",
           "default": false,
@@ -253,6 +265,26 @@
           },
           "default": {},
           "description": "Island module id → locale → the island's catalog chunk (only islands with text, only locales that translate it)."
+        },
+        "integrity": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "`security.sri`: URL → `sha384-…` of every script and stylesheet the build wrote, for `integrity` attributes."
+        },
+        "importMap": {
+          "type": "string",
+          "description": "`security.sri`: the import map with every script's integrity, so modules loaded by `import()` are checked too."
+        },
+        "beforePaint": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "`app.beforePaint`: each module's minified script, in order, written into every page's `<head>` after Fyrqo's own preference and locale scripts."
         }
       },
       "required": ["islands", "loader"],
@@ -576,6 +608,14 @@
         "queryParam": {
           "type": "string",
           "description": "`query` routing: the parameter naming the locale."
+        },
+        "unlocalized": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Path prefixes links never localize: the folders that hold endpoints only (found by the build), and `i18n.unlocalized`."
         },
         "detect": {
           "type": "array",
@@ -1019,6 +1059,33 @@
       "required": ["type", "title", "status"],
       "description": "An RFC 9457 problem body (`application/problem+json`)."
     },
+    "RateLimitKey": {
+      "type": "string",
+      "enum": ["ip", "session", "global"]
+    },
+    "RateLimitRule": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Requests allowed per window."
+        },
+        "window": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The window, in seconds."
+        },
+        "key": {
+          "$ref": "#/$defs/RateLimitKey",
+          "description": "Who a count is for: `ip` (the client's address, the default), `session` (`ctx.session.id`), or `global` (everyone together)."
+        }
+      },
+      "required": ["limit", "window"],
+      "description": "A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`."
+    },
     "RealtimeOptions": {
       "type": "object",
       "properties": {
@@ -1138,11 +1205,143 @@
               "properties": {
                 "path": {
                   "type": "string"
+                },
+                "readyPath": {
+                  "type": "string"
                 }
               }
             }
           ],
-          "description": "A health endpoint for load balancers: 200 while serving, 503 while draining. Off by default."
+          "description": "Liveness and readiness endpoints: health is 200 while serving and 503 while draining; ready is 503 until `init` in `src/hooks.ts` has finished. Off by default."
+        },
+        "metrics": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "dev": {
+                      "type": "boolean"
+                    },
+                    "preview": {
+                      "type": "boolean"
+                    },
+                    "production": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "buckets": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          ],
+          "description": "Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default."
+        },
+        "profile": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "dev": {
+                      "type": "boolean"
+                    },
+                    "preview": {
+                      "type": "boolean"
+                    },
+                    "production": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "heap": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ],
+          "description": "Memory readings of the running server at an endpoint, and heap profiles on request (`?heap`). Off by default."
+        },
+        "telemetry": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "dev": {
+                      "type": "boolean"
+                    },
+                    "preview": {
+                      "type": "boolean"
+                    },
+                    "production": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "endpoint": {
+                  "type": "string"
+                },
+                "serviceName": {
+                  "type": "string"
+                },
+                "headers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "interval": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "sample": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            }
+          ],
+          "description": "OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default."
         },
         "logs": {
           "anyOf": [
@@ -1173,6 +1372,12 @@
                 "format": {
                   "type": "string",
                   "enum": ["json", "text"]
+                },
+                "redact": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               }
             }
@@ -1274,6 +1479,37 @@
         }
       ],
       "description": "Server → client realtime frame."
+    },
+    "SessionOptions": {
+      "type": "object",
+      "properties": {
+        "cookie": {
+          "type": "string",
+          "description": "The session cookie's name. Default `__Host-fyrqo-session` (without `__Host-` in `fyrqo dev`)."
+        },
+        "maxAge": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds a session lasts from when it starts (absolute timeout). Default 86 400."
+        },
+        "idle": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds without a request after which a session ends (idle timeout). Default 1 800."
+        },
+        "secretEnv": {
+          "type": "string",
+          "description": "The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate. 32+ characters each. Default `SESSION_SECRET`."
+        },
+        "store": {
+          "type": "string",
+          "enum": ["cookie", "kv"],
+          "description": "Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can."
+        }
+      },
+      "description": "`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM)."
     },
     "ShutdownOptions": {
       "type": "object",

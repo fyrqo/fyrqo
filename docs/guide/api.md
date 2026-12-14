@@ -26,7 +26,7 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `computed` | Creates a lazily evaluated, cached derived value. |
 | `createContext` | Creates a context with a default value used when no provider is found. |
 | `createRoot` | Creates a detached ownership scope. |
-| `currentScope` | The active render scope (server only), or `null` in the browser. |
+| `currentScope` | The active request or render scope (server only), or `null` in the browser. |
 | `effect` | Runs `fn` now and again whenever a signal it read changes. |
 | `ErrorBoundary` | Renders `fallback` instead of `children` when they throw. |
 | `For` | Renders `children` for each item of `each`. |
@@ -42,6 +42,7 @@ Signals, components and the types of route modules. See [Signals](/docs/signals)
 | `provide` | Runs `fn` in a new scope where `ctx` resolves to `value`. |
 | `runInScope` | Runs `fn` with `s` as the active scope. |
 | `runWithOwner` | Runs `fn` with `owner` as the active owner. |
+| `setScopeLookup` | Server only. |
 | `settled` | Tracks a promise's outcome so it can be read synchronously. |
 | `Show` | Renders `children` when `when` is truthy, otherwise `fallback`. |
 | `Signal` | A writable reactive value. |
@@ -72,7 +73,7 @@ function batch<T>(fn: () => T): T
 Creates a lazily evaluated, cached derived value.
 
 ```ts
-function computed<T>(fn: (prev: T | undefined) => T): ReadonlySignal<T>
+function computed<T>(fn: (prev: T | undefined) => T, options?: SignalOptions<T>): ReadonlySignal<T>
 ```
 
 #### `createContext`
@@ -93,7 +94,7 @@ function createRoot<T>(fn: (dispose: () => void) => T, owner?: Owner | null): T
 
 #### `currentScope`
 
-The active render scope (server only), or `null` in the browser.
+The active request or render scope (server only), or `null` in the browser.
 
 ```ts
 function currentScope(): Scope | null
@@ -240,6 +241,14 @@ Runs `fn` with `owner` as the active owner.
 function runWithOwner<T>(owner: Owner | null, fn: () => T): T
 ```
 
+#### `setScopeLookup`
+
+Server only: how `currentScope` finds the request's scope after an `await`.
+
+```ts
+function setScopeLookup(fn: () => Scope | undefined): void
+```
+
 #### `settled`
 
 Tracks a promise's outcome so it can be read synchronously: `pending` until it settles.
@@ -265,7 +274,8 @@ A writable reactive value.
 class Signal<T> implements Source {
     observers: Set<Computation<unknown>>;
     private _value;
-    constructor(value: T);
+    private readonly eq;
+    constructor(value: T, equals?: Equals<T>);
     get value(): T;
     set value(next: T);
     /** Reads without subscribing. */
@@ -282,7 +292,7 @@ class Signal<T> implements Source {
 Creates a writable signal.
 
 ```ts
-function signal<T>(value: T): Signal<T>
+function signal<T>(value: T, options?: SignalOptions<T>): Signal<T>
 ```
 
 #### `SSR_HOOKS`
@@ -334,22 +344,28 @@ function useContext<T>(ctx: Context<T>): T
 
 | Type | What it is |
 | --- | --- |
-| `ActionData` | The result of a route module's `action`, minus the `Response`s it may return. |
+| `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
+| `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `AwaitProps` |  |
 | `Component` | A function component. |
 | `Context` |  |
+| `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
+| `Cookies` | `ctx.cookies`. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
+| `Equals` | When a new value counts as the old one, so nothing is told. |
 | `ErrorBoundaryProps` |  |
 | `ErrorProps` | Props of a `+error` or `+404` page. |
 | `ForProps` |  |
+| `Guard` | `export const guard` in a page, layout or endpoint. |
 | `HeadData` |  |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
 | `KeyedForProps` | `For` with a `key`. |
 | `LayoutId` | Ids of layouts (`+layout` files). |
 | `LayoutProps` | Props of a layout. |
-| `LoaderData` | Loader data of a route module. |
+| `LoaderData` | Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module. |
+| `Locals` | `ctx.locals`. |
 | `PageId` | Ids of routes with a `+page`. |
 | `PageProps` | Props of a page. |
 | `Params` |  |
@@ -362,19 +378,34 @@ function useContext<T>(ctx: Context<T>): T
 | `Scope` | A render scope. |
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
+| `Session` | `ctx.session` (`app.session` in the config). |
+| `SessionData` | What sessions hold, by key. |
 | `Settled` | A promise's outcome, once known. |
 | `ShowProps` |  |
+| `SignalOptions` | Options of `signal` and `computed`. |
 | `SuspenseProps` |  |
 
 #### `ActionData`
 
-The result of a route module's `action`, minus the `Response`s it may return.
+The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return.
 
 ```ts
-type ActionData<Mod> = Mod extends {
-    action: (...a: never[]) => infer T;
-} ? Exclude<Awaited<T>, Response> : never
+type ActionData<Mod> = Mod extends `/${string}` ? ModuleActionData<PageOf<Mod>> : ModuleActionData<Mod>
 ```
+
+#### `AuditEvent`
+
+What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `event` | `string` | What happened: `order.refunded`, `session.destroyed`… |
+| `at` | `string` | When, as an ISO date. |
+| `requestId` | `string` |  |
+| `ip` | `string \| null` | The client's address, when known. |
+| `user` | `string \| number \| null` | Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. |
+| `details` | `Record<string, unknown>` |  |
+| `traceId?` | `string` | With `server.telemetry` on: the request's trace, to find the event from a trace and back. |
 
 #### `AwaitProps`
 
@@ -400,6 +431,33 @@ type Component<P = Record<string, never>> = (props: P) => JSX.Element
 | `id` | `symbol` |  |
 | `defaultValue` | `T` |  |
 
+#### `CookieOptions`
+
+Options of a cookie set with `ctx.cookies.set`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `maxAge?` | `number` | Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. |
+| `expires?` | `Date` |  |
+| `path?` | `string` | Default `/`. |
+| `domain?` | `string` |  |
+| `secure?` | `boolean` | Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. |
+| `httpOnly?` | `boolean` | Default `true`: scripts can't read it. |
+| `sameSite?` | `'strict' \| 'lax' \| 'none'` | Default `'lax'`. `'none'` needs `secure`. |
+| `partitioned?` | `boolean` |  |
+| `priority?` | `'low' \| 'medium' \| 'high'` |  |
+
+#### `Cookies`
+
+`ctx.cookies`: the request's cookies, and the ones the response sets.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `get` | `(name: string): string \| undefined` | A cookie the request sent, decoded. |
+| `getAll` | `(): Record<string, string>` | Every cookie the request sent. |
+| `set` | `(name: string, value: string, options?: CookieOptions): void` | Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. |
+| `delete` | `(name: string, options?: Pick<CookieOptions, 'path' \| 'domain'>): void` | Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. |
+
 #### `EndpointHandler`
 
 An endpoint function: `EndpointHandler<'/api/users/[id]'>` types `ctx.params` and `ctx.search`.
@@ -420,6 +478,15 @@ type EndpointId = {
 }[RouteId]
 ```
 
+#### `Equals`
+
+When a new value counts as the old one, so nothing is told: `Object.is` by default, `false` to tell every time
+(a value changed in place), or a comparison (`shallow` and `deep` from `fyrqo/store`).
+
+```ts
+type Equals<T> = false | ((a: T, b: T) => boolean)
+```
+
 #### `ErrorBoundaryProps`
 
 | Member | Type | What it is |
@@ -438,6 +505,7 @@ Props of a `+error` or `+404` page.
 | `params` | `P` |  |
 | `url` | `URL` |  |
 | `stack?` | `string` | The stack of an unexpected error. Dev server only. |
+| `requestId?` | `string` | The request's id (`ctx.requestId`), so a visitor can quote it to support. |
 
 #### `ForProps`
 
@@ -446,6 +514,16 @@ Props of a `+error` or `+404` page.
 | `each` | `readonly T[] \| null \| undefined` |  |
 | `fallback?` | `JSX.Element` |  |
 | `children` | `(item: T, index: number) => U` | Called once per item, with the item and its position **when its row was created**: a row is kept when the list is reordered, so the number is not its current position. Use `key` for that. |
+
+#### `Guard`
+
+`export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
+covers every route below it, outermost first). `false` answers 403; a thrown `redirect()` or `error()` answers
+with that; anything else lets the request through.
+
+```ts
+type Guard = (ctx: RequestContext) => unknown
+```
 
 #### `HeadData`
 
@@ -505,12 +583,21 @@ type LayoutProps<R = unknown, P extends Params = Params> = IsId<R> extends true 
 
 #### `LoaderData`
 
-Loader data of a route module: what its `loader` resolves to, `undefined` without one.
+Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to.
 
 ```ts
-type LoaderData<Mod> = Mod extends {
-    loader: (...a: never[]) => infer T;
-} ? Awaited<T> : undefined
+type LoaderData<Mod> = Mod extends `/${string}` ? ModuleLoaderData<PageOf<Mod>> : ModuleLoaderData<Mod>
+```
+
+#### `Locals`
+
+`ctx.locals`. Add what the app keeps there through declaration merging:
+`declare module 'fyrqo/router' { interface Locals { user?: User } }`.
+
+```ts
+interface Locals {
+    [key: string]: unknown;
+}
 ```
 
 #### `PageId`
@@ -619,6 +706,32 @@ page's when it exports one, else the endpoint's), `{}` without one.
 type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Record<string, never> : SchemaTypes<SearchSchema<R>, 'output'>
 ```
 
+#### `Session`
+
+`ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` | A random id for this session, new after `regenerate()`. For logs and audit, never as a secret. |
+| `isNew` | `boolean` | True when the request brought no valid session. |
+| `get` | `<K extends keyof SessionValues & string>(key: K): SessionValues[K] \| undefined` |  |
+| `has` | `(key: string): boolean` |  |
+| `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
+| `delete` | `(key: string): void` |  |
+| `regenerate` | `(): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `destroy` | `(): void` | Ends the session: its data is cleared and the cookie expired. |
+| `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
+
+#### `SessionData`
+
+What sessions hold, by key: extend it to type `ctx.session`
+(`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+
+```ts
+interface SessionData {
+}
+```
+
 #### `Settled`
 
 A promise's outcome, once known.
@@ -643,6 +756,14 @@ type Settled<T> = {
 | `fallback?` | `JSX.Element` |  |
 | `children` | `JSX.Element \| ((value: NonNullable<T>) => JSX.Element)` | JSX, or a function of the truthy value: called again when `when` changes to another truthy value. |
 
+#### `SignalOptions`
+
+Options of `signal` and `computed`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `equals?` | `Equals<T>` |  |
+
 #### `SuspenseProps`
 
 | Member | Type | What it is |
@@ -662,16 +783,45 @@ Stores, persisted values and async data. See [State management](/docs/state-mana
 
 | Export | What it does |
 | --- | --- |
+| `bootValue` | What a before-paint script handed over with `set(name, value)` (`fyrqo/before-paint`), or `undefined`. |
 | `declaredPreferences` | The preferences declared so far, in declaration order. |
+| `deep` | Plain objects, arrays, dates, maps and sets compared all the way down. |
 | `defineStore` | Defines a global store. |
+| `draft` | Turns a function that changes a draft into one that gives the next value. |
+| `history` | Undo and redo for the store it is given to. |
 | `indexedDBStorage` | IndexedDB key-value storage (database `fyrqo`, object store `kv`). |
+| `invalidate` | Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use. |
+| `linked` | A writable value that is `compute(source)` again each time `source` changes, and what was written in between. |
 | `memoryStorage` | In-memory storage (also the fallback when browser storage is unavailable). |
+| `merge` | Deep-merges a partial into the value. |
+| `move` | Moves the item at `from` to `to` (both clamped to the list). |
+| `mutation` | A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own change, even with others on the page), and the resources it makes stale. |
 | `persisted` | A single persisted value shared across the page (and tabs, with `sync`). |
 | `preference` | A reader preference (text size, density, motion…). |
-| `resource` | Async data with loading/error state. |
+| `provideStore` | Runs `fn` (the components below) with an instance of `def` of their own. |
+| `reactive` | Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a changed property updates. |
+| `readonly` | The same signal, typed read-only. |
+| `reconcile` | `next`, sharing what is equal to `old`. |
+| `remove` | Removes the items a test picks, or the items with a key. |
+| `resource` | Async data with its state. |
 | `searchParam` | A string signal mirrored to a URL query parameter (`?name=value`), using `history.replaceState`. |
+| `select` | A computed of a store that updates only when its result changes (`equals` decides, `Object.is` by default). |
+| `set` | Writes `value` into a reactive object property by property. |
+| `setIn` | Sets the value at a path, copying only the objects on it (and making the missing ones). |
+| `shallow` | Own keys, or array items, compared with `Object.is`. |
+| `toRaw` | The object behind a reactive one (the value itself otherwise). |
+| `upsert` | Replaces the items with `item`'s key by it (its fields over theirs), or adds it when none has that key. |
 | `useStore` | Returns the store instance. |
 | `webStorage` | `localStorage` / `sessionStorage`, JSON-encoded. |
+
+#### `bootValue`
+
+What a before-paint script handed over with `set(name, value)` (`fyrqo/before-paint`), or `undefined`: a store's
+setup can start from the browser's state, so its island renders it the first time.
+
+```ts
+function bootValue(name: string): unknown
+```
 
 #### `declaredPreferences`
 
@@ -681,12 +831,44 @@ The preferences declared so far, in declaration order.
 function declaredPreferences(): PreferenceDeclaration[]
 ```
 
+#### `deep`
+
+Plain objects, arrays, dates, maps and sets compared all the way down.
+
+```ts
+function deep<T>(a: T, b: T): boolean
+```
+
 #### `defineStore`
 
 Defines a global store. Call `useStore(definition)` anywhere to get its instance.
 
 ```ts
-function defineStore<T extends object>(id: string, setup: () => T, options?: StoreOptions<T>): StoreDefinition<T>
+function defineStore<T extends object>(id: string, setup: () => T, options: StoreOptions<NoInfer<T>> & {
+    writable: false;
+}): StoreDefinition<T, false>
+```
+
+#### `draft`
+
+Turns a function that changes a draft into one that gives the next value: what it didn't touch is shared with
+the previous value, and nothing changed gives the previous value back. It may return a new value instead, but
+not change the draft and return one.
+
+```ts
+user.update(draft((d) => { d.address.city = 'Paris' }))
+```
+
+```ts
+function draft<T>(recipe: (draft: T) => T | undefined): (value: T) => T
+```
+
+#### `history`
+
+Undo and redo for the store it is given to: `$undo()`, `$redo()`, `$canUndo`, `$canRedo`, `$batch(fn)`.
+
+```ts
+function history<K extends string = string>(options?: HistoryOptions<K>): StoreHistory
 ```
 
 #### `indexedDBStorage`
@@ -697,12 +879,74 @@ IndexedDB key-value storage (database `fyrqo`, object store `kv`). Values are st
 function indexedDBStorage(dbName?: string): StorageDriver
 ```
 
+#### `invalidate`
+
+Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use.
+
+```ts
+await invalidate(['product'])
+```
+
+```ts
+function invalidate(filter: KeyFilter): Promise<void>
+```
+
+#### `linked`
+
+A writable value that is `compute(source)` again each time `source` changes, and what was written in between.
+
+```ts
+const selected = linked(() => visible.value, (items, prev) => items.find((i) => i.id === prev?.value.id) ?? items[0])
+```
+
+```ts
+function linked<S, T>(source: () => S, compute: (source: S, previous: Previous<S, T> | undefined) => T): Linked<T>
+```
+
 #### `memoryStorage`
 
 In-memory storage (also the fallback when browser storage is unavailable).
 
 ```ts
 function memoryStorage(): StorageDriver
+```
+
+#### `merge`
+
+Deep-merges a partial into the value: `undefined` leaves a part as it is, `null` sets it, a missing object is
+made. Only what differs is copied.
+
+```ts
+merge(user, { address: { zip: 'W1' } })
+```
+
+```ts
+function merge<T>(target: Writable<T>, patch: DeepPartial<T>, options?: MergeOptions): void
+```
+
+#### `move`
+
+Moves the item at `from` to `to` (both clamped to the list).
+
+```ts
+move(todos, 0, 3)
+```
+
+```ts
+function move<U>(target: Writable<U[]>, from: number, to: number): void
+```
+
+#### `mutation`
+
+A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
+change, even with others on the page), and the resources it makes stale.
+
+```ts
+const save = mutation((todo: Todo) => api.save(todo), { optimistic: (t) => todos.update(...), invalidate: [['todos']] })
+```
+
+```ts
+function mutation<I, R>(write: (input: I) => Promise<R>, options?: MutationOptions<I, R>): Mutation<I, R>
 ```
 
 #### `persisted`
@@ -734,13 +978,71 @@ textSize.value = 'large'
 function preference<V extends string>(name: string, options: PreferenceOptions<V>): Signal<V>
 ```
 
-#### `resource`
+#### `provideStore`
 
-Async data with loading/error state. In the browser it starts fetching immediately; during server
-rendering it stays at `initial` (load server data with a route `loader` instead).
+Runs `fn` (the components below) with an instance of `def` of their own: `useStore(def)` inside gets it, the
+nearest provider winning. With `key`, it's that keyed instance (handed off and saved as one); without, it lives
+with this provider only: it starts from `setup`, isn't saved, and ends with it. Context reaches the components
+of one island (and the whole page on the server), not another island.
 
 ```ts
-function resource<T>(fetcher: () => Promise<T>, options?: ResourceOptions<T>): Resource<T>
+function provideStore<T extends object, R>(def: StoreDefinition<T, boolean>, fn: () => R, options?: UseStoreOptions): R
+```
+
+#### `reactive`
+
+Nested state that reads and writes as plain JavaScript; each property is its own signal, so only what read a
+changed property updates. A store field can be one (it is saved and restored whole).
+
+```ts
+const user = reactive({ name: 'Ada', address: { city: 'London' } })
+user.address.city = 'Paris'
+```
+
+```ts
+function reactive<T extends object>(value: T): T
+```
+
+#### `readonly`
+
+The same signal, typed read-only: what a store returns for a field only its functions change. Free at run time.
+
+```ts
+const readonly: <T>(signal: ReadonlySignal<T>) => ReadonlySignal<T>
+```
+
+#### `reconcile`
+
+`next`, sharing what is equal to `old`.
+
+```ts
+function reconcile<T>(old: unknown, next: T, options?: ReconcileOptions): T
+```
+
+#### `remove`
+
+Removes the items a test picks, or the items with a key.
+
+```ts
+remove(todos, (t) => t.done)
+remove(todos, 2)
+```
+
+```ts
+function remove<U>(target: Writable<U[]>, which: ((item: U, index: number) => boolean) | string | number, options?: KeyOptions): void
+```
+
+#### `resource`
+
+Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
+value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
+
+```ts
+const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
+```
+
+```ts
+function resource<T>(fetcher: (ctx: FetchContext) => Promise<T>, options?: ResourceOptions<T>): Resource<T>
 ```
 
 #### `searchParam`
@@ -750,6 +1052,70 @@ Back/forward and client navigation update it. On the server it holds `initial`.
 
 ```ts
 function searchParam(name: string, initial?: string): Signal<string>
+```
+
+#### `select`
+
+A computed of a store that updates only when its result changes (`equals` decides, `Object.is` by default).
+
+```ts
+function select<T extends object, R>(store: Store<T>, fn: (store: Store<T>) => R, options?: SignalOptions<R>): ReadonlySignal<R>
+```
+
+#### `set`
+
+Writes `value` into a reactive object property by property: what is equal stays, so with `reconcile` only what
+changed updates. Array items with the same `id` (or at the same place, without ids) are written into; others are
+replaced.
+
+```ts
+set(user, reconcile(toRaw(user), next))
+```
+
+```ts
+function set(target: object, value: unknown): void
+```
+
+#### `setIn`
+
+Sets the value at a path, copying only the objects on it (and making the missing ones). The path and the value
+are type-checked against the signal's type.
+
+```ts
+setIn(user, ['address', 'city'], 'Paris')
+```
+
+```ts
+function setIn<T, const P extends Path<T>>(target: Writable<T>, path: P, value: At<T, P>): void
+```
+
+#### `shallow`
+
+Own keys, or array items, compared with `Object.is`: a copy with the same contents is equal.
+
+```ts
+function shallow<T>(a: T, b: T): boolean
+```
+
+#### `toRaw`
+
+The object behind a reactive one (the value itself otherwise).
+
+```ts
+function toRaw<T>(value: T): T
+```
+
+#### `upsert`
+
+Replaces the items with `item`'s key by it (its fields over theirs), or adds it when none has that key. For a
+partial update by key, `merge(list, [patch], { arrays: 'byKey' })`.
+
+```ts
+upsert(todos, { id: 2, title: 'Write docs', done: true })
+```
+
+```ts
+function upsert<U extends object>(target: Writable<U[]>, item: U, options?: KeyOptions): void
 ```
 
 #### `useStore`
@@ -762,8 +1128,10 @@ Returns the store instance:
 - elsewhere on the server (outside a render): a fresh instance, so nothing leaks between requests.
 ```
 
+With `key`, an instance of its own per key, in each of these.
+
 ```ts
-function useStore<T extends object>(def: StoreDefinition<T>): Store<T>
+function useStore<T extends object>(def: StoreDefinition<T, false>, options?: UseStoreOptions): ReadonlyStore<T>
 ```
 
 #### `webStorage`
@@ -778,17 +1146,170 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 
 | Type | What it is |
 | --- | --- |
+| `At` | The type of the value at `P` in `T`. |
+| `Change` | A field that differs from the baseline, by path (`email`, `address.city`). |
+| `Changes` |  |
+| `DeepPartial` | Every part of `T` optional, deeply. |
+| `FetchContext` | What a fetcher gets. |
+| `HistoryControls` | What `history()` gives a store. |
+| `HistoryHost` | What a store gives the `history()` it is created with. |
+| `HistoryOptions` |  |
+| `KeyFilter` | The entries `invalidate` marks stale. |
+| `KeyOptions` | Options of `upsert` and `remove` by key. |
+| `Linked` | A `linked` value. |
+| `MergeOptions` | Options of `merge`. |
+| `Mutation` | What `mutation` returns. |
+| `MutationOptions` | Options of `mutation`. |
+| `Path` | Every path into `T`. |
 | `PersistOptions` |  |
 | `PreferenceDeclaration` | A preference as the build and both runtimes see it. |
 | `PreferenceOptions` |  |
+| `Previous` | What `compute` is given besides the source's value. |
+| `ReadonlyStore` | A store defined with `writable. |
+| `ReconcileOptions` | Options of `reconcile`. |
+| `RefetchOn` | When a resource fetches again on its own, if its data is stale. |
 | `Resource` | What `resource` returns. |
+| `ResourceKey` | A cache key. |
 | `ResourceOptions` | Options of `resource`. |
+| `ResourceStatus` | Where a resource is. |
+| `RetryOptions` | Retries of a failed fetch. |
 | `StorageDriver` | Storage drivers. |
 | `StorageKind` |  |
 | `Store` |  |
 | `StoreDefinition` |  |
+| `StoreHistory` | Undo and redo for a store (`history()`); loaded only by apps that use it. |
 | `StoreMeta` |  |
 | `StoreOptions` |  |
+| `UseStoreOptions` |  |
+| `Writable` | A value that can be read and written. |
+
+#### `At`
+
+The type of the value at `P` in `T`.
+
+```ts
+type At<T, P> = P extends [infer K, ...infer R] ? T extends readonly (infer U)[] ? R extends [] ? U : At<NonNullable<U>, R> : K extends keyof T ? R extends [] ? T[K] : At<NonNullable<T[K]>, R> : never : T
+```
+
+#### `Change`
+
+A field that differs from the baseline, by path (`email`, `address.city`): what it was and what it is.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `from` | `unknown` |  |
+| `to` | `unknown` |  |
+
+#### `DeepPartial`
+
+Every part of `T` optional, deeply: what `merge` takes.
+
+```ts
+type DeepPartial<T> = T extends readonly (infer U)[] ? readonly DeepPartial<U>[] : T extends Date | Map<unknown, unknown> | Set<unknown> | ((...args: never[]) => unknown) ? T : T extends object ? {
+    [K in keyof T]?: DeepPartial<T[K]> | undefined;
+} : T
+```
+
+#### `FetchContext`
+
+What a fetcher gets: a signal that aborts when its answer is no longer wanted.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `signal` | `AbortSignal` |  |
+
+#### `HistoryControls`
+
+What `history()` gives a store.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `undo` | `(): void` |  |
+| `redo` | `(): void` |  |
+| `canUndo` | `ReadonlySignal<boolean>` |  |
+| `canRedo` | `ReadonlySignal<boolean>` |  |
+| `batch` | `<R>(fn: () => R): R` |  |
+
+#### `HistoryHost`
+
+What a store gives the `history()` it is created with.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `fields` | `Fields` |  |
+| `patch` | `(data: Data): void` | Writes these fields, as one batch. |
+
+#### `HistoryOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `limit?` | `number` | The most steps kept; the oldest goes first. |
+| `fields?` | `K[]` | Only these fields are undone and redone (default: all). |
+| `groupMs?` | `number` | Changes this close together (ms) are one step, as typing a word is. |
+
+#### `KeyFilter`
+
+The entries `invalidate` marks stale: a key (or the start of one), or a test of each key.
+
+```ts
+type KeyFilter = ResourceKey | ((key: readonly unknown[]) => boolean)
+```
+
+#### `KeyOptions`
+
+Options of `upsert` and `remove` by key.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `key?` | `string` | The field that identifies an item. Default `'id'`. |
+
+#### `Linked`
+
+A `linked` value: read and written like a signal.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `value` | `T` |  |
+| `update` | `(fn: (value: T) => T): void` | Sets the value from the current one. |
+
+#### `MergeOptions`
+
+Options of `merge`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `arrays?` | `'replace' \| 'concat' \| 'byKey'` | Arrays in the partial: `replace` the old one (default), `concat` to it, or merge items `byKey`. |
+| `key?` | `string` | The field that identifies an item for `arrays: 'byKey'`. Default `'id'`. |
+
+#### `Mutation`
+
+What `mutation` returns.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `run` | `(input: I): Promise<R \| undefined>` | Runs the write: its result, or `undefined` when it failed (the error is in `error`). |
+| `pending` | `ReadonlySignal<boolean>` | Whether a write is running. |
+| `error` | `ReadonlySignal<unknown>` | What the last write threw; `undefined` while one runs and after one that worked. |
+| `data` | `ReadonlySignal<R \| undefined>` | The last write's result. |
+
+#### `MutationOptions`
+
+Options of `mutation`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
+| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
+
+#### `Path`
+
+Every path into `T`: object keys and array indexes, up to eight deep.
+
+```ts
+type Path<T, D extends number = 8> = [D] extends [never] ? never : T extends readonly (infer U)[] ? [number] | [number, ...Path<NonNullable<U>, Depth[D]>] : T extends Date | Map<unknown, unknown> | Set<unknown> | ((...args: never[]) => unknown) ? never : T extends object ? {
+    [K in keyof T & string]-?: [K] | [K, ...Path<NonNullable<T[K]>, Depth[D]>];
+}[keyof T & string] : never
+```
 
 #### `PersistOptions`
 
@@ -803,6 +1324,9 @@ function webStorage(kind: 'local' | 'session'): StorageDriver
 | `sync?` | `boolean` | Keep other tabs in sync (BroadcastChannel). Default `true`. |
 | `debounce?` | `number` | Delay writes by this many ms to coalesce bursts. Default 0 (next tick). |
 | `enabled?` | `boolean \| (() => boolean)` | Whether saving is allowed right now, e.g. `() => consent.value.preferences`. Checked on every write: while it's `false` nothing is read or written. Turning it off removes the saved copy; a store that starts off leaves it alone, and merges what changed meanwhile with it once allowed. Default `true`. |
+| `maxAge?` | `number` | Drops a saved copy older than this (ms), counted from when it was written. One written "in the future" (the clock was changed) counts as expired too, and so does one saved before write times were kept. |
+| `reflect?` | `{ [K in keyof T & string]?: ReflectTarget; }` | Fields mirrored onto `<html>` (RFC 0014): `{ mode: 'data-mode' }`, `{ mode: { attribute: 'data-mode', omit: ['system'] } }` (those values leave it off), or `{ width: { property: '--sidebar-width' } }`. The build writes a before-paint script that sets them from the saved copy, so the first frame is right; the store keeps them in step after. Only `local` and `session` storage, which can be read before the paint. |
+| `source?` | `'storage' \| 'server' \| ((server: Data \| undefined, saved: Data \| undefined) => Data)` | Who owns the state, which decides what the browser starts from (RFC 0014): |
 
 #### `PreferenceDeclaration`
 
@@ -823,6 +1347,41 @@ A preference as the build and both runtimes see it.
 | `default` | `NoInfer<V>` |  |
 | `attribute?` | `string` | The `<html>` attribute it is rendered as. Default `data-` and the name in kebab case. |
 
+#### `Previous`
+
+What `compute` is given besides the source's value: the source and value before it changed.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `source` | `S` |  |
+| `value` | `T` |  |
+
+#### `ReadonlyStore`
+
+A store defined with `writable: false`: only its own functions change it.
+
+```ts
+type ReadonlyStore<T extends object> = T & Omit<StoreMeta<keyof T & string>, '$patch' | '$reset' | '$revert'>
+```
+
+#### `ReconcileOptions`
+
+Options of `reconcile`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `key?` | `string` | The field that identifies an array item, so a reordered list keeps its objects. Default `'id'`, used only when the items have one; items without it are matched by position. |
+
+#### `RefetchOn`
+
+When a resource fetches again on its own, if its data is stale.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `focus?` | `boolean` | When the page is shown again (another tab or window was in front). |
+| `reconnect?` | `boolean` | When the browser is back online. |
+| `interval?` | `number` | Every this many ms while the page is shown; `0` never. |
+
 #### `Resource`
 
 What `resource` returns.
@@ -832,7 +1391,17 @@ What `resource` returns.
 | `data` | `ReadonlySignal<T \| undefined>` | The last value fetched: `initial` (or `undefined`) until the first one arrives. |
 | `error` | `ReadonlySignal<unknown>` | What the last fetch threw; `undefined` while one runs and after one that worked. |
 | `loading` | `ReadonlySignal<boolean>` | Whether a fetch is running. |
-| `refetch` | `(): Promise<void>` | Fetches again; resolves when done. |
+| `status` | `ReadonlySignal<ResourceStatus>` | Where the resource is (`idle`, `loading`, `refreshing`, `success`, `error`). |
+| `updatedAt` | `ReadonlySignal<number>` | When `data` last arrived (`Date.now()`), `0` before it has. |
+| `refetch` | `(): Promise<void>` | Fetches again, even when fresh; resolves when done. |
+
+#### `ResourceKey`
+
+A cache key: a string, or an array whose first items can be matched as a prefix (`['product']`).
+
+```ts
+type ResourceKey = string | readonly unknown[]
+```
 
 #### `ResourceOptions`
 
@@ -841,8 +1410,33 @@ Options of `resource`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
-| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
-| `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
+| `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
+| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry. |
+| `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
+| `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
+| `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
+| `gcTime?` | `number` | How long a shared entry nothing uses is kept (ms). Default 5 minutes. |
+| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. |
+| `keepPrevious?` | `boolean` | Keep showing the last data while the next source's first fetch runs. Default `false`. |
+| `retry?` | `number \| RetryOptions` | Try a failed fetch again: a count, or a count and the wait before each. Default `0`. |
+| `refetchOn?` | `RefetchOn` | Fetch again when the page is shown, when back online, or on an interval. Default: none. |
+
+#### `ResourceStatus`
+
+Where a resource is: nothing to fetch, a first fetch, a fetch over data it has, done, or failed.
+
+```ts
+type ResourceStatus = 'idle' | 'loading' | 'refreshing' | 'success' | 'error'
+```
+
+#### `RetryOptions`
+
+Retries of a failed fetch.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `count?` | `number` | How many times to try again. |
+| `delay?` | `(attempt: number) => number` | The wait before retry `attempt` (from 0), in ms. Default: 250 ms, doubled each time, at most 30 s. |
 
 #### `StorageDriver`
 
@@ -862,23 +1456,216 @@ mode); a store reports a custom driver's, thrown or rejected, to the page's `err
 | `id` | `string` |  |
 | `setup` | `() => T` |  |
 | `options` | `StoreOptions<T>` |  |
+| `~writable?` | `W` | Type only: whether `$patch`, `$reset` and `$revert` are on the store (`writable`). |
+
+#### `StoreHistory`
+
+Undo and redo for a store (`history()`); loaded only by apps that use it.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `attach` | `(host: HistoryHost): HistoryControls` |  |
 
 #### `StoreMeta`
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `$id` | `string` |  |
+| `$id` | `string` | The store's id, and `:<key>` for a keyed instance. |
 | `$ready` | `Promise<void>` | Resolves once persisted data has been loaded, or its read failed (immediately when not persisted). |
 | `$hydrated` | `ReadonlySignal<boolean>` | True after persisted data has been applied. |
 | `$snapshot` | `(): Data` | Plain values of every writable signal field. |
 | `$patch` | `(data: Data): void` | Sets several fields at once (one batch). |
-| `$reset` | `(): void` | Restores the values the store was created with. |
+| `$reset` | `(fields?: K[]): void` | Back to the values the store was created with (`setup`'s): all fields, or these. |
+| `$revert` | `(fields?: K[]): void` | Back to the baseline (the data the store started from, or the last `$commit`): all fields, or these. |
+| `$commit` | `(): void` | The current state becomes the baseline: nothing is dirty. |
+| `$dirty` | `ReadonlySignal<boolean>` | Whether anything differs from the baseline, compared all the way down. |
+| `$isDirty` | `(field: K): boolean` |  |
+| `$changes` | `(): Changes` | What differs from the baseline, by path. |
+| `$subscribe` | `(fn: (state: Data, changes: Changes) => void, options?: { fields?: K[]; }): () => void` | Calls `fn` after each change (all fields, or these), outside components; returns the unsubscribe. |
+| `$dispose` | `(): void` | Ends this instance: its effects, saving and cross-tab sync stop, and later writes are dropped. |
+| `$undo` | `(): void` | With `history()`: one step back, or forward again. |
+| `$redo` | `(): void` |  |
+| `$canUndo` | `ReadonlySignal<boolean>` |  |
+| `$canRedo` | `ReadonlySignal<boolean>` |  |
+| `$batch` | `<R>(fn: () => R): R` | Runs `fn` as one batch, and one undo step. |
+| `$queue` | `<R>(step: () => R \| Promise<R>): Promise<R>` | Runs async read-modify-write steps on this instance one at a time, in the order queued (for `app` and `session` stores that requests share). A step that throws rejects its own promise; the next still runs. |
 
 #### `StoreOptions`
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `persist?` | `PersistOptions<T> \| true` |  |
+| `reconcile?` | `boolean \| ReconcileOptions` | Data from outside (the server's snapshot, the saved copy, other tabs) keeps the objects that didn't change, so equal data updates nothing (RFC 0016). `key` names the field that identifies array items (default `'id'`); `false` writes the data as it comes. Default `true`. |
+| `schema?` | `StandardSchemaV1` | Checks data arriving from outside (the server's snapshot, the saved copy, other tabs) with any Standard Schema (`s.object(…)`, Zod, Valibot, ArkType…). What it rejects is dropped, and shown in development; what it accepts is what it parsed to. |
+| `guard?` | `'dirty' \| { message: string \| (() => string); }` | `'dirty'`: while the store differs from its baseline, leaving the page asks first (a client navigation, a reload, closing the tab). `{ message }` words the question a client navigation asks. |
+| `history?` | `StoreHistory` | Undo and redo: `history()`, with its options. Without it `$undo` and `$redo` do nothing. |
+| `writable?` | `boolean` | `false`: only the store's own functions change it. `$patch`, `$reset` and `$revert` leave its type (pair it with `readonly(signal)` for its fields). Saving, other tabs and the server's data still apply. Default `true`. |
+| `routes?` | `string[]` | The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it elsewhere is an error. |
+| `scope?` | `'request' \| 'session' \| 'app' \| 'browser'` | Which instance `useStore` gets on the server (RFC 0016). In the browser every scope is the page's one instance. |
+| `handoff?` | `boolean \| (keyof T & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
+
+#### `UseStoreOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `key?` | `string` | An instance of its own for this key (two editors, a list of widgets); without it, the one shared instance. |
+
+#### `Writable`
+
+A value that can be read and written: a `signal`, a `linked` value.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `value` | `T` |  |
+| `peek` | `(): T` |  |
+
+<!-- api:end -->
+
+## `fyrqo/before-paint`
+
+What a before-paint module reads and sets before the first paint. See [Before the first paint](/docs/persistence#before-the-first-paint).
+
+<!-- api:start fyrqo/before-paint (generated by scripts/gen-api-docs.ts) -->
+
+### Exports of `fyrqo/before-paint`
+
+| Export | What it does |
+| --- | --- |
+| `beforePaint` | A before-paint module's default export. |
+| `cookie` | A cookie's value, or `null`. |
+| `json` | The value stored under `key` parsed as JSON, or `null` when missing or invalid. |
+| `local` | The string in `localStorage` under `key`, or `null`; never throws. |
+| `media` | Whether a media query matches. |
+| `ready` | Runs `fn` once the document is parsed, before islands start (deferred and module scripts run after this). |
+| `reflect` | Puts `value` on `el` as `persist.reflect` does. |
+| `root` | `document.documentElement`. |
+| `session` | The string in `sessionStorage` under `key`, or `null`; never throws. |
+| `set` | Hands a JSON value to the page's runtime. |
+| `store` | The saved data of `defineStore(id, …, { persist })`, or `null`. |
+
+#### `beforePaint`
+
+A before-paint module's default export: `export default beforePaint(() => { … })`. The build runs it in `<head>`;
+an exception skips only this script (and is shown in development).
+
+```ts
+function beforePaint(fn: () => void): () => void
+```
+
+#### `cookie`
+
+A cookie's value, or `null`.
+
+```ts
+function cookie(name: string): string | null
+```
+
+#### `json`
+
+The value stored under `key` parsed as JSON, or `null` when missing or invalid.
+
+```ts
+function json(key: string, storage?: 'local' | 'session'): unknown
+```
+
+#### `local`
+
+The string in `localStorage` under `key`, or `null`; never throws.
+
+```ts
+const local: (key: string) => string | null
+```
+
+#### `media`
+
+Whether a media query matches: `media('(prefers-color-scheme: dark)')`.
+
+```ts
+const media: (query: string) => boolean
+```
+
+#### `ready`
+
+Runs `fn` once the document is parsed, before islands start (deferred and module scripts run after this). Once
+per page load: after a client navigation, listen to `fyrqo:navigate-end` to run again.
+
+```ts
+function ready(fn: () => void): void
+```
+
+#### `reflect`
+
+Puts `value` on `el` as `persist.reflect` does: `true` is an empty attribute; `null`, `undefined`, `false` and an
+omitted value remove it. A property gets the value as text.
+
+```ts
+function reflect(el: HTMLElement, to: ReflectTarget, value: unknown): void
+```
+
+#### `root`
+
+`document.documentElement`: where attributes and CSS variables go.
+
+```ts
+const root: () => HTMLElement
+```
+
+#### `session`
+
+The string in `sessionStorage` under `key`, or `null`; never throws.
+
+```ts
+const session: (key: string) => string | null
+```
+
+#### `set`
+
+Hands a JSON value to the page's runtime: `bootValue(name)` from `fyrqo/store` reads it.
+
+```ts
+function set(name: string, value: unknown): void
+```
+
+#### `store`
+
+The saved data of `defineStore(id, …, { persist })`, or `null`: none, unreadable, expired or of another version.
+Pass the store's `persist` options that differ from the defaults.
+
+```ts
+function store(id: string, options?: SavedStore): Record<string, unknown> | null
+```
+
+### Types of `fyrqo/before-paint`
+
+| Type | What it is |
+| --- | --- |
+| `ReflectTarget` | Where `reflect` puts a value. |
+| `SavedStore` | Where a persisted store is saved, as its `persist` options say. |
+
+#### `ReflectTarget`
+
+Where `reflect` puts a value: an attribute (`'data-mode'`, or `{ attribute, omit }` with values that leave it off)
+or a CSS custom property (`{ property: '--sidebar-width' }`).
+
+```ts
+type ReflectTarget = string | {
+    attribute: string;
+    omit?: readonly unknown[];
+} | {
+    property: string;
+}
+```
+
+#### `SavedStore`
+
+Where a persisted store is saved, as its `persist` options say.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `storage?` | `'local' \| 'session'` | `persist.storage`: `'local'` (default) or `'session'`; asynchronous storage can't be read before the paint. |
+| `key?` | `string` | `persist.key`. Default `fyrqo:<id>`. |
+| `version?` | `number` | `persist.version`: a copy of another version is ignored. |
+| `maxAge?` | `number` | `persist.maxAge`: an older copy is ignored. |
 
 <!-- api:end -->
 
@@ -1161,18 +1948,29 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 
 | Type | What it is |
 | --- | --- |
+| `AuditSink` | `audit` in `src/hooks.ts`. |
 | `CacheEntry` | A cached page. |
 | `CacheStore` | Where cached pages live. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
-| `Handle` | Middleware, exported as `handle` from `src/hooks.ts`. |
+| `Handle` |  |
+| `HandleError` | `handleError` in `src/hooks.ts`. |
 | `HookContext` | What `handle` in `src/hooks.ts` receives. |
+| `Init` | `init` in `src/hooks.ts`. |
 | `Platform` | What the host passes with each request. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `RouteId` | Every route id. |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
+
+#### `AuditSink`
+
+`audit` in `src/hooks.ts`: where `ctx.audit` events go (your audit log, kept apart from the normal logs).
+
+```ts
+type AuditSink = (event: AuditEvent) => unknown
+```
 
 #### `CacheEntry`
 
@@ -1217,25 +2015,21 @@ type EndpointId = {
 }[RouteId]
 ```
 
-#### `Handle`
+#### `HandleError`
 
-Middleware, exported as `handle` from `src/hooks.ts`. Runs for every request (pages,
-endpoints, errors): set `ctx.locals`, check auth, redirect, or change the response.
-
-```ts
-export const handle: Handle = async ({ ctx, resolve }) => {
-  ctx.locals.user = await userFrom(ctx.request)
-  const response = await resolve(ctx)
-  response.headers.set('x-frame-options', 'DENY')
-  return response
-}
-```
+`handleError` in `src/hooks.ts`: told of every unexpected error on the server (loaders, actions, endpoints,
+rendering, streaming, regeneration, error pages), to report it (Sentry, your own system). What it returns is not
+used, and an error it throws is logged, never shown.
 
 ```ts
-type Handle = (input: {
+type HandleError = (input: {
+    error: unknown;
     ctx: HookContext;
-    resolve: (ctx: HookContext) => Promise<Response>;
-}) => Response | Promise<Response>
+    /** The status the visitor gets (500 for most; 200 when a streamed region or a regeneration failed). */
+    status: number;
+    /** Where it happened. */
+    where: 'request' | 'stream' | 'regenerate' | 'error-page';
+}) => unknown
 ```
 
 #### `HookContext`
@@ -1244,6 +2038,17 @@ What `handle` in `src/hooks.ts` receives: the request, before routing.
 
 ```ts
 type HookContext = Omit<RequestContext, 'params' | 'search'>
+```
+
+#### `Init`
+
+`init` in `src/hooks.ts`: runs once before the first request is answered (connections, caches, checks). The
+server's readiness check is 503 until it has finished; one that throws keeps the instance out of rotation.
+
+```ts
+type Init = (input: {
+    env: Record<string, unknown>;
+}) => unknown
 ```
 
 #### `Platform`
@@ -1483,6 +2288,8 @@ What `types` and `devPlatform` receive.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
+| `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
+| `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
 | `docs?` | `Omit<ApiDocsOptions, 'tryIt'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
 
 #### `BackendOptions`
@@ -1535,7 +2342,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
 | `data?` | `DataOptions` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
-| `app?` | `Omit<AppOptions, 'dev' \| 'mode' \| 'cors' \| 'data' \| 'headers'>` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`. |
+| `app?` | `Omit<AppOptions, 'dev' \| 'mode' \| 'cors' \| 'data' \| 'headers'> & { /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
 | `headers?` | `HeadersConfig` | Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`. An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`. |
 | `icon?` | `string \| IconConfig` | The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page. |
 | `og?` | `boolean \| OgOptions` | Link preview images for every prerendered page, and their `og:` / `twitter:` tags. `true` for the built-in card. |
@@ -1559,6 +2366,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `cssAssetInlineLimit?` | `number` | Fonts and images referenced from CSS under this many bytes stay inline as data URLs. |
 | `fontPreloads?` | `number` | Latin font files preloaded from CSS. |
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
+| `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 6 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
@@ -1574,6 +2382,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `routing?` | `'prefix' \| 'prefix-except-source' \| 'domain' \| 'query' \| 'none'` |  |
 | `domains?` | `Record<string, string>` | `domain` routing: host → locale. |
 | `queryParam?` | `string` |  |
+| `unlocalized?` | `string[]` | Path prefixes links never localize, besides the folders that hold endpoints only (found by the build) and Fyrqo's own `/_fyrqo`: `['/files']`. |
 | `detect?` | `('url' \| 'cookie' \| 'header')[]` |  |
 | `cookie?` | `{ name?: string; maxAge?: number; } \| false` |  |
 | `authored?` | `string[]` | Locales written by people, never machine-translated. |
@@ -1602,6 +2411,8 @@ A running dev platform (see `Adapter.devPlatform`).
 | `openapiPath` | `string \| null` | Serve the document at this path. |
 | `output` | `string \| null` |  |
 | `docs` | `(ApiDocsOptions & { path: string; staticOut: string \| null; }) \| null` |  |
+| `toJsonSchema` | `JsonSchemaConverter \| null` | `api.toJsonSchema`. |
+| `base` | `string \| undefined` | `api.base`, when set. |
 
 #### `ResolvedConfig`
 
@@ -1618,6 +2429,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `api` | `ResolvedApi` |  |
 | `rust` | `Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string; }` |  |
 | `app` | `Omit<AppOptions, 'dev'>` |  |
+| `beforePaint` | `{ modules: string[]; maxBytes: number; }` | `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. |
 | `headers` | `HeadersConfig` |  |
 | `security` | `SecurityConfig` |  |
 | `icon?` | `ResolvedIcon` |  |
@@ -1641,6 +2453,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `cssAssetInlineLimit` | `number` |  |
 | `fontPreloads` | `number` |  |
 | `budgets` | `Required<Budgets>` |  |
+| `sourcemap` | `boolean \| 'hidden'` |  |
 | `port` | `number` |  |
 | `portAttempts` | `number` |  |
 
@@ -1655,6 +2468,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `routing` | `NonNullable<I18nConfig['routing']>` |  |
 | `domains` | `Record<string, string>` |  |
 | `queryParam` | `string` |  |
+| `unlocalized` | `string[]` |  |
 | `detect` | `('url' \| 'cookie' \| 'header')[]` |  |
 | `cookie` | `{ name: string; maxAge: number; } \| false` |  |
 | `authored` | `string[]` |  |
@@ -1786,9 +2600,16 @@ function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Clien
 | --- | --- |
 | `ApiPaths` | Filled in by the generated `.fyrqo/types/api.d.ts`. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
+| `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
 | `ClientOptions` |  |
+| `ErrorOf` | The error answers an operation declares. |
+| `HttpMethod` | The methods an endpoint answers. |
 | `Operation` |  |
+| `Params` | A route's params (the same for every method), or a contract's. |
+| `Query` | The validated query of an operation. |
+| `RequestOf` | Everything a call sends. |
+| `ResponseOf` | The body of a response. |
 | `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
 
 #### `ApiPaths`
@@ -1809,6 +2630,14 @@ interface ApiSchemas {
 }
 ```
 
+#### `Body`
+
+The validated body of an operation, `undefined` without one.
+
+```ts
+type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
+```
+
 #### `ClientOptions`
 
 | Member | Type | What it is |
@@ -1816,6 +2645,27 @@ interface ApiSchemas {
 | `baseUrl?` | `string` | Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. |
 | `headers?` | `HeadersInit` |  |
 | `fetch?` | `typeof fetch` |  |
+
+#### `ErrorOf`
+
+The error answers an operation declares: `{ status: 404; problem: NotFound } | …`.
+
+```ts
+type ErrorOf<E, M extends HttpMethod = 'GET'> = {
+    [S in keyof Responses<Op<E, M>>]: `${S & (number | string)}` extends `2${string}` ? never : {
+        status: S;
+        problem: Responses<Op<E, M>>[S];
+    };
+}[keyof Responses<Op<E, M>>]
+```
+
+#### `HttpMethod`
+
+The methods an endpoint answers.
+
+```ts
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+```
 
 #### `Operation`
 
@@ -1825,6 +2675,42 @@ interface ApiSchemas {
 | `query?` | `Record<string, unknown>` |  |
 | `body?` | `unknown` |  |
 | `response` | `unknown` |  |
+
+#### `Params`
+
+A route's params (the same for every method), or a contract's.
+
+```ts
+type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, M>, 'params', Record<string, never>>
+```
+
+#### `Query`
+
+The validated query of an operation.
+
+```ts
+type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<string, never>>
+```
+
+#### `RequestOf`
+
+Everything a call sends.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `params` | `Params<E, M>` |  |
+| `query` | `Query<E, M>` |  |
+| `body` | `Body<E, M>` |  |
+| `headers` | `Headers` |  |
+
+#### `ResponseOf`
+
+The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`,
+`ResponseOf<'/api/users', 'POST', 201>`).
+
+```ts
+type ResponseOf<E, A extends HttpMethod | number = 'GET', S extends number = never> = A extends number ? StatusBody<Op<E, 'GET'>, A> : A extends HttpMethod ? [S] extends [never] ? Field<Op<E, A>, 'response', unknown> : StatusBody<Op<E, A>, S> : never
+```
 
 #### `RoutePaths`
 
@@ -1852,7 +2738,10 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `apiDts` | `.fyrqo/types/api.d.ts`. |
 | `ApiError` | A non-2xx answer; `problem` is the RFC 9457 body when the server sent one. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
+| `contract` | Declares an endpoint's contract. |
+| `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
 | `createClient` | Creates the typed client. |
+| `implement` | The server side of a contract. |
 | `invalid` | The 400 every validated route can answer with (same bytes on the Rust runtime). |
 | `ObjectSchema` | The schema `s.object()` returns. |
 | `OPENAPI_VERSION` | The OpenAPI version of the document `fyrqo/openapi` writes. |
@@ -1863,13 +2752,17 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `Problem` | The RFC 9457 body, for `responses. |
 | `problem` | An RFC 9457 problem response. |
 | `readInput` | Validates params, query and body against a route's JSON Schemas (also used for docs tests). |
+| `resolveSchema` | A source's JSON Schema and validator, worked out once per source. |
 | `route` | An endpoint with typed, validated input. |
-| `routeSchemas` | The JSON Schemas a route validates with (written to `api.json` for the Rust runtime). |
+| `routeSchemas` | The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without. |
 | `s` | The schema builders. |
 | `Schema` | A value's shape. |
 | `SchemaError` | What `parse` throws. |
+| `schemaGaps` | The inputs whose schema has no JSON Schema form (`"POST /x body"`). |
 | `schemaToTs` | A JSON Schema as a TS type; `$ref`s point at `ApiSchemas`. |
-| `searchSchema` | The JSON Schema of a route module's `search` export (an `s.object(…)`, or JSON Schema). |
+| `searchSchema` | The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. |
+| `type` | A type for `route()`, `search` and the rest, with no validation. |
+| `useJsonSchemaConverter` | Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. |
 | `validate` | Validates `value`; returns it with defaults filled in, plus any issues. |
 
 #### `apiDts`
@@ -1916,12 +2809,43 @@ query (arrays repeat the key).
 function buildUrl(base: string, path: string, params?: Record<string, unknown>, query?: Record<string, unknown>): string
 ```
 
+#### `contract`
+
+Declares an endpoint's contract. It holds only schemas, so it is safe to import anywhere.
+
+```ts
+function contract<const M extends HttpMethod, const Path extends string, P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>>(spec: RouteSpec<P, Q, B, Rs> & {
+    method: M;
+    path: Path;
+}): Contract<M, Path, P, Q, B, Rs>
+```
+
+#### `contractMismatches`
+
+Endpoints whose `implement(contract, …)` names another method or path than their route's
+(`"GET /api/users/[id]: the contract says POST /api/user/{id}"`): a build error.
+
+```ts
+function contractMismatches(routes: RouteDef[]): string[]
+```
+
 #### `createClient`
 
 Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths.
 
 ```ts
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+```
+
+#### `implement`
+
+The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
+(a `json()` of another type is a type error). The build checks the contract's method and path are the route's.
+
+```ts
+function implement<M extends HttpMethod, Path extends string, P extends SchemaSource | undefined, Q extends SchemaSource | undefined, B extends SchemaSource | undefined, Rs extends Responses>(c: Contract<M, Path, P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
+    readonly contract: Contract<M, Path, P, Q, B, Rs>;
+}
 ```
 
 #### `invalid`
@@ -1988,11 +2912,11 @@ values: with `strict`, a 400 problem response (like `route()`); otherwise the ba
 dropped and their defaults applied. The Rust runtime does the same (`fyrqo::schema`).
 
 ```ts
-function parseSearch(search: unknown, params: URLSearchParams, strict?: boolean): {
+function parseSearch(search: unknown, params: URLSearchParams, strict?: boolean): Promise<{
     value: Record<string, unknown>;
 } | {
     response: Response;
-}
+}>
 ```
 
 #### `Problem`
@@ -2000,14 +2924,14 @@ function parseSearch(search: unknown, params: URLSearchParams, strict?: boolean)
 The RFC 9457 body, for `responses: { 400: Problem }`.
 
 ```ts
-const Problem: ObjectSchema<{
+const Problem: import("./schema.ts").ObjectSchema<{
     type: import("./schema.ts").StringSchema<string>;
     title: import("./schema.ts").StringSchema<string>;
     status: import("./schema.ts").NumberSchema;
-    detail: Schema<string | undefined> & {
+    detail: import("./schema.ts").Schema<string | undefined> & {
         isOptional: true;
     };
-    errors: Schema<{
+    errors: import("./schema.ts").Schema<{
         message: string;
         path: string;
     }[] | undefined> & {
@@ -2044,18 +2968,28 @@ function readInput(ctx: RequestContext, schemas: {
 }>
 ```
 
+#### `resolveSchema`
+
+A source's JSON Schema and validator, worked out once per source.
+
+```ts
+function resolveSchema(source: SchemaSource | object): Resolved
+```
+
 #### `route`
 
 An endpoint with typed, validated input:
 `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
 
 ```ts
-function route<P extends AnyObject | undefined = undefined, Q extends AnyObject | undefined = undefined, B extends Schema<unknown> | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response>(spec: RouteSpec<P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>>
+function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response>(spec: RouteSpec<P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [
+    OkBody<Rs>
+] extends [undefined] ? ResponseData<Res> : OkBody<Rs>, ResponseTypes<Rs>>
 ```
 
 #### `routeSchemas`
 
-The JSON Schemas a route validates with (written to `api.json` for the Rust runtime).
+The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without.
 
 ```ts
 function routeSchemas(spec: RouteHandler['openapi']): {
@@ -2140,6 +3074,16 @@ class SchemaError extends Error {
 }
 ```
 
+#### `schemaGaps`
+
+The inputs whose schema has no JSON Schema form (`"POST /x body"`): a library's validation-only rule or
+`type<T>()`. The Rust runtime can't validate them, so a portable build fails on them (`portable: false` keeps
+them, validated by their library on the TS runtime); the document shows them as `{}`.
+
+```ts
+function schemaGaps(routes: RouteDef[]): string[]
+```
+
 #### `schemaToTs`
 
 A JSON Schema as a TS type; `$ref`s point at `ApiSchemas`.
@@ -2150,10 +3094,26 @@ function schemaToTs(s: Json | undefined, indent?: string): string
 
 #### `searchSchema`
 
-The JSON Schema of a route module's `search` export (an `s.object(…)`, or JSON Schema).
+The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form.
 
 ```ts
 function searchSchema(search: unknown): Record<string, unknown>
+```
+
+#### `type`
+
+A type for `route()`, `search` and the rest, with no validation: the input is trusted, and documented as `{}`.
+
+```ts
+function type<T>(): TypeOnly<T>
+```
+
+#### `useJsonSchemaConverter`
+
+Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema.
+
+```ts
+function useJsonSchemaConverter(fn: JsonSchemaConverter | undefined): void
 ```
 
 #### `validate`
@@ -2169,23 +3129,45 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 
 | Type | What it is |
 | --- | --- |
+| `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
 | `ClientOptions` |  |
+| `Contract` | An endpoint's contract. |
+| `ErrorOf` | The error answers an operation declares. |
+| `FromSchema` | The TS type a JSON Schema describes. |
+| `HttpMethod` | The methods an endpoint answers. |
 | `Infer` |  |
-| `Issue` | JSON Schema 2020-12 validation for the keywords `s.*` emits (and common hand-written ones). |
+| `InferSource` | The type a source accepts after parsing. |
+| `Issue` |  |
 | `JsonSchema` |  |
+| `JsonSchemaConverter` | Turns a schema of another library into JSON Schema (`api.toJsonSchema`); `undefined` when it can't. |
+| `JsonSchemaSource` | A JSON Schema object. |
 | `ObjectOutput` | What an object parses to. |
 | `OpenApiOptions` |  |
+| `Params` | A route's params (the same for every method), or a contract's. |
 | `ProblemDetails` |  |
+| `Query` | The validated query of an operation. |
+| `RequestOf` | Everything a call sends. |
 | `ResponseData` | The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`. |
+| `ResponseOf` | The body of a response. |
+| `ResponseTypes` | Each declared response's body, by status (`{ 200. |
 | `RouteHandler` | What an endpoint built with `route()` carries for the document generator. |
 | `RouteInput` |  |
 | `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
 | `RouteSpec` |  |
 | `RouteTypes` | What the typed client reads from a `route()` endpoint. |
+| `SchemaSource` | What a schema can be given as, wherever one goes. |
 | `SecurityScheme` |  |
-| `StandardSchemaV1` | Standard Schema v1 (https://standardschema.dev). |
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
+| `TypeOnly` | `type<T>()`. |
+
+#### `Body`
+
+The validated body of an operation, `undefined` without one.
+
+```ts
+type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
+```
 
 #### `ClientOptions`
 
@@ -2195,20 +3177,95 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `headers?` | `HeadersInit` |  |
 | `fetch?` | `typeof fetch` |  |
 
+#### `Contract`
+
+An endpoint's contract: `contract({ method, path, …schemas })`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `method` | `M` |  |
+| `path` | `Path` | A route id (`/api/users/[id]`) or OpenAPI path (`/api/users/{id}`). |
+| `~types?` | `RouteTypes<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>>` | Types only: what a call sends and gets back. |
+
+#### `ErrorOf`
+
+The error answers an operation declares: `{ status: 404; problem: NotFound } | …`.
+
+```ts
+type ErrorOf<E, M extends HttpMethod = 'GET'> = {
+    [S in keyof Responses<Op<E, M>>]: `${S & (number | string)}` extends `2${string}` ? never : {
+        status: S;
+        problem: Responses<Op<E, M>>[S];
+    };
+}[keyof Responses<Op<E, M>>]
+```
+
+#### `FromSchema`
+
+The TS type a JSON Schema describes.
+
+```ts
+type FromSchema<S> = S extends {
+    readonly static: infer T;
+} ? T : S extends {
+    readonly const: infer C;
+} ? C : S extends {
+    readonly enum: readonly (infer E)[];
+} ? E : S extends {
+    readonly anyOf: readonly (infer A)[];
+} ? FromSchema<A> : S extends {
+    readonly oneOf: readonly (infer A)[];
+} ? FromSchema<A> : S extends {
+    readonly allOf: infer A extends readonly unknown[];
+} ? Simplify<UnionToIntersection<FromSchema<A[number]>>> : S extends Json ? Typed<S> : unknown
+```
+
+#### `HttpMethod`
+
+The methods an endpoint answers.
+
+```ts
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+```
+
+#### `InferSource`
+
+The type a source accepts after parsing: `s.*` with its defaults, a Standard Schema's output, a JSON Schema's.
+
+```ts
+type InferSource<S> = S extends Schema<unknown> ? Infer<S> : S extends {
+    readonly '~standard': {
+        readonly types?: {
+            readonly output: infer O;
+        };
+    };
+} ? O : S extends JsonSchemaSource ? FromSchema<S> : unknown
+```
+
 #### `Issue`
-
-JSON Schema 2020-12 validation for the keywords `s.*` emits (and common hand-written ones).
-The Rust runtime (`fyrqo::schema`) implements the same rules with the same messages, so an
-invalid request gets the same problem response on both.
-
-Supported: type, enum, const, minLength, maxLength, pattern, format (email, uuid, uri, date,
-date-time), minimum, maximum, exclusiveMinimum, exclusiveMaximum, items, minItems, maxItems,
-properties, required, additionalProperties, anyOf, default.
 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `path` | `string` | JSON Pointer to the value, e.g. `/body/tags/0`. |
 | `message` | `string` |  |
+
+#### `JsonSchemaConverter`
+
+Turns a schema of another library into JSON Schema (`api.toJsonSchema`); `undefined` when it can't.
+
+```ts
+type JsonSchemaConverter = (schema: unknown) => JsonSchema | undefined
+```
+
+#### `JsonSchemaSource`
+
+A JSON Schema object: TypeBox's, a generated file's, or written by hand (`as const` for its type).
+
+```ts
+interface JsonSchemaSource {
+    readonly [keyword: string]: unknown;
+}
+```
 
 #### `ObjectOutput`
 
@@ -2232,6 +3289,14 @@ type ObjectOutput<S extends Shape> = Simplify<{
 | `include?` | `string[]` | Path globs (`/api/*`) or tag names to include; default: every endpoint. |
 | `exclude?` | `string[]` | Path globs or tag names to leave out. |
 
+#### `Params`
+
+A route's params (the same for every method), or a contract's.
+
+```ts
+type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, M>, 'params', Record<string, never>>
+```
+
 #### `ProblemDetails`
 
 | Member | Type | What it is |
@@ -2240,6 +3305,25 @@ type ObjectOutput<S extends Shape> = Simplify<{
 | `title?` | `string` |  |
 | `detail?` | `string` |  |
 | `instance?` | `string` |  |
+
+#### `Query`
+
+The validated query of an operation.
+
+```ts
+type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<string, never>>
+```
+
+#### `RequestOf`
+
+Everything a call sends.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `params` | `Params<E, M>` |  |
+| `query` | `Query<E, M>` |  |
+| `body` | `Body<E, M>` |  |
+| `headers` | `Headers` |  |
 
 #### `ResponseData`
 
@@ -2251,13 +3335,34 @@ type ResponseData<T> = Awaited<T> extends {
 } ? D : unknown
 ```
 
+#### `ResponseOf`
+
+The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`,
+`ResponseOf<'/api/users', 'POST', 201>`).
+
+```ts
+type ResponseOf<E, A extends HttpMethod | number = 'GET', S extends number = never> = A extends number ? StatusBody<Op<E, 'GET'>, A> : A extends HttpMethod ? [S] extends [never] ? Field<Op<E, A>, 'response', unknown> : StatusBody<Op<E, A>, S> : never
+```
+
+#### `ResponseTypes`
+
+Each declared response's body, by status (`{ 200: User; 404: Problem }`).
+
+```ts
+type ResponseTypes<Rs> = {
+    [K in keyof Rs]: Rs[K] extends {
+        schema: infer S;
+    } ? InferSource<S> : Rs[K] extends ResponseSpec ? unknown : InferSource<Rs[K]>;
+}
+```
+
 #### `RouteHandler`
 
 What an endpoint built with `route()` carries for the document generator.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `openapi` | `RouteSpec<AnyObject \| undefined, AnyObject \| undefined, Schema<unknown> \| undefined>` |  |
+| `openapi` | `RouteSpec<SchemaSource \| undefined, SchemaSource \| undefined, SchemaSource \| undefined>` |  |
 
 #### `RouteInput`
 
@@ -2265,7 +3370,7 @@ What an endpoint built with `route()` carries for the document generator.
 | --- | --- | --- |
 | `params` | `In<P>` |  |
 | `query` | `In<Q>` |  |
-| `body` | `B extends Schema<unknown> ? Infer<B> : undefined` |  |
+| `body` | `Body<B>` |  |
 
 #### `RoutePaths`
 
@@ -2301,8 +3406,17 @@ What the typed client reads from a `route()` endpoint. Types only.
 | --- | --- | --- |
 | `params` | `In<P>` |  |
 | `query` | `In<Q>` |  |
-| `body` | `B extends Schema<unknown> ? Infer<B> : undefined` |  |
+| `body` | `Body<B>` |  |
 | `response` | `R` | The 2xx schema of `responses`, else what the handler's `json()` returns. |
+| `responses` | `Rs` | Every declared response's body, by status. |
+
+#### `SchemaSource`
+
+What a schema can be given as, wherever one goes.
+
+```ts
+type SchemaSource = Schema<unknown> | StandardSchemaV1 | JsonSchemaSource
+```
 
 #### `SecurityScheme`
 
@@ -2315,21 +3429,21 @@ What the typed client reads from a `route()` endpoint. Types only.
 | `in?` | `'query' \| 'header' \| 'cookie'` |  |
 | `description?` | `string` |  |
 
-#### `StandardSchemaV1`
-
-Standard Schema v1 (https://standardschema.dev).
-
-| Member | Type | What it is |
-| --- | --- | --- |
-| `~standard` | `{ readonly version: 1; readonly vendor: string; readonly validate: (value: unknown) => { value: Output; issues?: undefined; } \| { issues: ReadonlyArray<{ message: string; path?: ReadonlyArray<PropertyKey>; }>; }; readonly types?: { readonly input: Input; readonly output: Output; }; }` |  |
-
 #### `TypedRouteHandler`
 
 A `route()` endpoint with its input and response types (for the typed client).
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `~types?` | `RouteTypes<P, Q, B, R>` |  |
+| `~types?` | `RouteTypes<P, Q, B, R, Rs>` |  |
+
+#### `TypeOnly`
+
+`type<T>()`: a type with no validation, for trusted input (Kysely or plain SQL types).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `~typeOnly` | `true` |  |
 
 <!-- api:end -->
 
@@ -2526,7 +3640,6 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 
 | Export | What it does |
 | --- | --- |
-| `I18N_KEY` | Key of the request's `I18nState` in the render scope. |
 | `l` | A link in the current locale, or in `target` (`<a hreflang>`). |
 | `locale` | The current locale. |
 | `locales` | Every locale with its own name, in config order. |
@@ -2535,14 +3648,6 @@ Translation and localized routes. See [Internationalization](/docs/i18n).
 | `select` | A choice by value (`select(gender, { female. |
 | `setLocale` | Switches to `code` without a reload. |
 | `t` | A message as a string (attributes, string literals), in the current locale (compiled). |
-
-#### `I18N_KEY`
-
-Key of the request's `I18nState` in the render scope.
-
-```ts
-const I18N_KEY: unique symbol
-```
 
 #### `l`
 
@@ -2655,6 +3760,7 @@ What the build defines in server and client bundles: the `i18n` options the runt
 | `detect` | `('url' \| 'cookie' \| 'header')[]` |  |
 | `cookie` | `I18nCookie \| false` |  |
 | `switch` | `'swap' \| 'reload'` |  |
+| `unlocalized` | `string[]` | Path prefixes links never localize (the app's API folders). |
 
 #### `I18nState`
 
@@ -2746,6 +3852,306 @@ Where translations made at runtime are kept until `fyrqo i18n pull` merges them 
 | `get` | `(locale: string, key: string): Promise<string \| string[] \| null>` |  |
 | `set` | `(locale: string, key: string, value: string \| string[]): Promise<void>` |  |
 | `pending` | `(locale: string): Promise<string[]>` | Message keys waiting for a worker, oldest first. |
+
+<!-- api:end -->
+
+## `fyrqo/test`
+
+Helpers to test an app: components and islands, server HTML, stores, loaders and actions, the whole app
+in-process, time and fetch. See [Testing](/docs/testing).
+
+<!-- api:start fyrqo/test (generated by scripts/gen-api-docs.ts) -->
+
+### Exports of `fyrqo/test`
+
+| Export | What it does |
+| --- | --- |
+| `cleanup` | Unmounts everything `render` mounted (for an `afterEach`). |
+| `clock` | The time code under test sees (`Date.now()`, `new Date()`). |
+| `createContext` | A request context to call a `loader`, `action`, endpoint or hook directly. |
+| `duration` | Milliseconds in `'90s'`, `'15m'`, `'1h'`, `'2d'`, `'250ms'` or a number of milliseconds. |
+| `html` | The HTML the server renders for the export `name` of `file` with `props`, the module compiled as the server build compiles it. |
+| `hydrate` | Renders the export `name` of `file` on the server, puts the HTML in the DOM, then hydrates it with the browser build of the same module, as a page does. |
+| `loadApp` | Builds the app at `root` (development build, in a temporary folder) and returns its handler, for `testClient(await loadApp())`. |
+| `memoryFiles` | Files kept in memory, for tests (`ctx.files`). |
+| `memorySession` | A session in memory, for tests. |
+| `mockFetch` | Answers `fetch` calls from a table, for `resource` and for server code that calls other services. |
+| `render` | Renders a component in the test's DOM (`fyrqo/test/dom`). |
+| `testClient` | Calls the app in-process, through real routing, hooks, validation and rules, with no port. |
+| `testStore` | A fresh instance of a store, as the browser creates it. |
+| `user` | What a person does, each step settled (effects run) before it returns. |
+| `within` | Queries over the elements inside `root`. |
+
+#### `cleanup`
+
+Unmounts everything `render` mounted (for an `afterEach`).
+
+```ts
+function cleanup(): void
+```
+
+#### `clock`
+
+The time code under test sees (`Date.now()`, `new Date()`): move it to test expiry, `maxAge`, `staleTime` and
+windows without waiting. Timers are not affected.
+
+```ts
+const clock: {
+    /** Moves time forward. */
+    advance(by: number | string): void;
+    /** Sets the current time. */
+    set(to: Date | number | string): void;
+    /** Back to the real time. */
+    restore(): void;
+}
+```
+
+#### `createContext`
+
+A request context to call a `loader`, `action`, endpoint or hook directly:
+`await loader(createContext({ params: { slug: 'hello' } }))`. Storage is in memory unless given.
+
+```ts
+function createContext(options?: ContextOptions<Record<string, never>>): TestContext<Record<string, never>>
+```
+
+#### `duration`
+
+Milliseconds in `'90s'`, `'15m'`, `'1h'`, `'2d'`, `'250ms'` or a number of milliseconds.
+
+```ts
+function duration(value: number | string): number
+```
+
+#### `html`
+
+The HTML the server renders for the export `name` of `file` with `props`, the module compiled as the server
+build compiles it. For an island, what is inside its `<fyrqo-island>`.
+
+```ts
+function html(file: string, name: string, props?: Record<string, unknown>): Promise<string>
+```
+
+#### `hydrate`
+
+Renders the export `name` of `file` on the server, puts the HTML in the DOM, then hydrates it with the browser
+build of the same module, as a page does: a mismatch between the two shows here.
+
+```ts
+function hydrate(file: string, name: string, props?: Record<string, unknown>): Promise<Rendered>
+```
+
+#### `loadApp`
+
+Builds the app at `root` (development build, in a temporary folder) and returns its handler, for
+`testClient(await loadApp())`. Default: the working directory.
+
+```ts
+function loadApp(root?: string): Promise<(request: Request) => Promise<Response>>
+```
+
+#### `memoryFiles`
+
+Files kept in memory, for tests (`ctx.files`).
+
+```ts
+function memoryFiles(): FileStore
+```
+
+#### `memorySession`
+
+A session in memory, for tests: what it holds is `values`, and `regenerate` and `destroy` act on it.
+
+```ts
+function memorySession(values?: Partial<SessionValues>): Session
+```
+
+#### `mockFetch`
+
+Answers `fetch` calls from a table, for `resource` and for server code that calls other services:
+`mockFetch({ 'GET /api/user': { name: 'Ann' }, 'https://api.example.com/*': (r) => new Response('ok') })`.
+A key is a method and URL, or a URL (any method); a URL may end in `*`. Relative URLs match the path. A request
+no key matches fails with a 501 that names it, so a missing mock is never a silent network call.
+
+```ts
+function mockFetch(routes: Record<string, MockAnswer>): MockedFetch
+```
+
+#### `render`
+
+Renders a component in the test's DOM (`fyrqo/test/dom`): `render(<Counter start={2} />)`. Its signals are
+live: change one, or `user.click` a button, and the DOM follows.
+
+```ts
+function render(ui: Value | (() => Value)): Rendered
+```
+
+#### `testClient`
+
+Calls the app in-process, through real routing, hooks, validation and rules, with no port. Typed like
+`createClient`: `await testClient(app).GET('/api/posts/{id}', { params: { id: 1 } })`.
+
+```ts
+function testClient<P = ApiPaths & RoutePaths>(app: App, options?: TestClientOptions): TestClient<P>
+```
+
+#### `testStore`
+
+A fresh instance of a store, as the browser creates it: nothing is shared with other tests or other calls.
+`const cart = testStore(cartStore, { initial: { items: [] } })`.
+
+```ts
+function testStore<T extends object>(def: StoreDefinition<T, boolean>, options?: TestStoreOptions): Store<T>
+```
+
+#### `user`
+
+What a person does, each step settled (effects run) before it returns.
+
+```ts
+const user: {
+    click(el: Element): Promise<void>;
+    /** Types `text` into a field, one `input` event per character, then `change`. */
+    type(el: Element, text: string): Promise<void>;
+    /** Clears a field. */
+    clear(el: Element): Promise<void>;
+    /** Chooses an option of a `<select>` by value. */
+    select(el: Element, value: string): Promise<void>;
+    /** Presses a key on the focused element (or `el`). */
+    keyboard(key: string, el?: Element | null): Promise<void>;
+    /** Submits a form (with `submitter`, the button that sent it). */
+    submit(form: HTMLFormElement, submitter?: HTMLElement): Promise<void>;
+}
+```
+
+#### `within`
+
+Queries over the elements inside `root`.
+
+```ts
+function within(root: Element): Queries
+```
+
+### Types of `fyrqo/test`
+
+| Type | What it is |
+| --- | --- |
+| `App` | Anything that answers a request. |
+| `ContextOptions` |  |
+| `MockAnswer` | An answer. |
+| `MockedFetch` |  |
+| `Queries` |  |
+| `Rendered` | A rendered component, with queries over what it rendered. |
+| `TestClient` | The in-process client, plus the raw `fetch` and the cookie jar. |
+| `TestClientOptions` |  |
+| `TestContext` | A request context for a test, with what the code under test set on the response. |
+| `TestStoreOptions` |  |
+
+#### `App`
+
+Anything that answers a request: an app's `handler`, a service, `{ fetch }`.
+
+```ts
+type App = ((request: Request) => Response | Promise<Response>) | {
+    fetch: (request: Request) => Response | Promise<Response>;
+}
+```
+
+#### `ContextOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `url?` | `string \| URL` | Default `http://localhost/`. A path is taken relative to it. |
+| `method?` | `string` | Default `GET`, or `POST` with a `body`. |
+| `headers?` | `HeadersInit` |  |
+| `body?` | `BodyInit \| Record<string, unknown> \| unknown[]` | A plain object is sent as JSON; `FormData`, `URLSearchParams` and strings as they are. |
+| `cookies?` | `Record<string, string>` | Cookies sent with the request. |
+| `params?` | `P` |  |
+| `search?` | `Record<string, unknown>` |  |
+| `locals?` | `Record<string, unknown>` |  |
+| `platform?` | `Platform` |  |
+| `kv?` | `KvStore` | Default: in memory, fresh for each context. |
+| `db?` | `Database` | Default: a temporary SQLite database, fresh for each context. |
+| `files?` | `FileStore` | Default: in memory, fresh for each context. |
+| `locale?` | `string` |  |
+| `session?` | `Partial<SessionValues>` | What `ctx.session` holds. A session is always there in tests, configured or not. |
+
+#### `MockAnswer`
+
+An answer: a `Response`, JSON (any other value), or a function of the request that gives either.
+
+```ts
+type MockAnswer = Response | unknown | ((request: Request) => Response | unknown | Promise<Response | unknown>)
+```
+
+#### `MockedFetch`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `calls` | `Request[]` | Every request made while the mock was on, in order. |
+| `restore` | `(): void` | Puts the real `fetch` back. |
+
+#### `Queries`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `getByText` | `(text: string \| RegExp): HTMLElement` | The one element whose text is `text` (or matches it); throws when there is none or several. |
+| `queryAllByText` | `(text: string \| RegExp): HTMLElement[]` | Every element whose own text is `text`. |
+| `getByRole` | `(role: string, options?: { name?: string \| RegExp; }): HTMLElement` | The one element with the role (explicit, or implied by the tag) and accessible name; throws otherwise. |
+| `queryAllByRole` | `(role: string, options?: { name?: string \| RegExp; }): HTMLElement[]` | Every element with the role and name. |
+
+#### `Rendered`
+
+A rendered component, with queries over what it rendered.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `container` | `HTMLElement` | The element the component was rendered into (attached to `document.body`). |
+| `unmount` | `(): void` | Removes it and disposes its effects. |
+
+#### `TestClient`
+
+The in-process client, plus the raw `fetch` and the cookie jar.
+
+```ts
+type TestClient<P> = Client<P> & {
+    /** A plain request to the app (a path, or a `Request`), through the cookie jar. */
+    fetch(input: string | Request, init?: RequestInit): Promise<Response>;
+    /** The cookies the app has set so far. */
+    cookies: Map<string, string>;
+}
+```
+
+#### `TestClientOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `cookies?` | `boolean` | Keep cookies the app sets and send them back, like a browser. Default `true`. |
+| `followRedirects?` | `boolean` | Follow redirects. Default `false`: a test usually checks the redirect itself. |
+
+#### `TestContext`
+
+A request context for a test, with what the code under test set on the response.
+
+```ts
+type TestContext<P extends Params = Params> = RequestContext<P> & {
+    /** The headers `setHeader` added. */
+    responseHeaders: Headers;
+    /** What `ctx.audit` wrote, in order. */
+    audits: {
+        event: string;
+        details: Record<string, unknown>;
+    }[];
+}
+```
+
+#### `TestStoreOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `initial?` | `Record<string, unknown>` | Field values to start from (after `setup`, as if the visitor had set them). |
+| `server?` | `Record<string, unknown>` | A server snapshot, as a page would carry it (`{ [storeId]: { field: value } }` is built from this). |
+| `storage?` | `StorageDriver` | For a persisted store: where it reads and writes. Default: fresh memory storage. |
 
 <!-- api:end -->
 
@@ -3110,8 +4516,11 @@ function searchString(search?: Record<string, unknown>): string
 
 | Type | What it is |
 | --- | --- |
-| `ActionData` | The result of a route module's `action`, minus the `Response`s it may return. |
+| `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
+| `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `Boundary` | An error page plus the layouts that wrap it. |
+| `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
+| `Cookies` | `ctx.cookies`. |
 | `DataLayoutProps` | Props of a layout typed by hand. |
 | `DataPageProps` | Props of a page typed by hand. |
 | `EndpointHandler` | An endpoint function. |
@@ -3120,6 +4529,7 @@ function searchString(search?: Record<string, unknown>): string
 | `ErrorModule` |  |
 | `ErrorProps` | Props of a `+error` or `+404` page. |
 | `Fallback` | Error pages for URLs that match no route, chosen by URL prefix (deepest first). |
+| `Guard` | `export const guard` in a page, layout or endpoint. |
 | `HeadData` |  |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
@@ -3127,10 +4537,11 @@ function searchString(search?: Record<string, unknown>): string
 | `LayoutModule` |  |
 | `LayoutProps` | Props of a layout. |
 | `Layouts` | Layouts by folder id. |
-| `LoaderData` | Loader data of a route module. |
+| `LoaderData` | Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module. |
 | `LoadingModule` | `+loading.tsx`. |
 | `Locale` | A locale of the app (`'en' \| 'es'`), or any string before `fyrqo sync` (or without `i18n`). |
 | `Locales` | The app's locales (`i18n.locales`). |
+| `Locals` | `ctx.locals`. |
 | `Match` |  |
 | `PageId` | Ids of routes with a `+page`. |
 | `PageModule` |  |
@@ -3147,17 +4558,32 @@ function searchString(search?: Record<string, unknown>): string
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SearchValue` | A value `href` can put in a query string. |
+| `Session` | `ctx.session` (`app.session` in the config). |
+| `SessionData` | What sessions hold, by key. |
+| `SessionValues` | A session's values. |
 | `UnknownRoute` | A literal that names no route or layout. |
 
 #### `ActionData`
 
-The result of a route module's `action`, minus the `Response`s it may return.
+The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return.
 
 ```ts
-type ActionData<Mod> = Mod extends {
-    action: (...a: never[]) => infer T;
-} ? Exclude<Awaited<T>, Response> : never
+type ActionData<Mod> = Mod extends `/${string}` ? ModuleActionData<PageOf<Mod>> : ModuleActionData<Mod>
 ```
+
+#### `AuditEvent`
+
+What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `event` | `string` | What happened: `order.refunded`, `session.destroyed`… |
+| `at` | `string` | When, as an ISO date. |
+| `requestId` | `string` |  |
+| `ip` | `string \| null` | The client's address, when known. |
+| `user` | `string \| number \| null` | Who: `ctx.locals.user`'s `id` (or the value itself when it's a string or number), else `null`. |
+| `details` | `Record<string, unknown>` |  |
+| `traceId?` | `string` | With `server.telemetry` on: the request's trace, to find the event from a trace and back. |
 
 #### `Boundary`
 
@@ -3167,6 +4593,33 @@ An error page plus the layouts that wrap it.
 | --- | --- | --- |
 | `page` | `ErrorModule` |  |
 | `layouts` | `LayoutModule[]` |  |
+
+#### `CookieOptions`
+
+Options of a cookie set with `ctx.cookies.set`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `maxAge?` | `number` | Seconds until it expires. Without it (and `expires`), it lasts as long as the browser session. |
+| `expires?` | `Date` |  |
+| `path?` | `string` | Default `/`. |
+| `domain?` | `string` |  |
+| `secure?` | `boolean` | Default `true`. Browsers accept `Secure` cookies on `http://localhost` too. |
+| `httpOnly?` | `boolean` | Default `true`: scripts can't read it. |
+| `sameSite?` | `'strict' \| 'lax' \| 'none'` | Default `'lax'`. `'none'` needs `secure`. |
+| `partitioned?` | `boolean` |  |
+| `priority?` | `'low' \| 'medium' \| 'high'` |  |
+
+#### `Cookies`
+
+`ctx.cookies`: the request's cookies, and the ones the response sets.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `get` | `(name: string): string \| undefined` | A cookie the request sent, decoded. |
+| `getAll` | `(): Record<string, string>` | Every cookie the request sent. |
+| `set` | `(name: string, value: string, options?: CookieOptions): void` | Sets a cookie on the response: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless an option says otherwise. |
+| `delete` | `(name: string, options?: Pick<CookieOptions, 'path' \| 'domain'>): void` | Expires a cookie in the browser. `path` and `domain` must be the ones it was set with. |
 
 #### `DataLayoutProps`
 
@@ -3218,6 +4671,9 @@ type EndpointId = {
 | `PATCH?` | `EndpointHandler` |  |
 | `DELETE?` | `EndpointHandler` |  |
 | `OPTIONS?` | `EndpointHandler` |  |
+| `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
+| `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. |
+| `idempotent?` | `Idempotent` | Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. |
 | `search?` | `unknown` | The query string's schema, parsed into `ctx.search`. |
 
 #### `ErrorModule`
@@ -3238,6 +4694,7 @@ Props of a `+error` or `+404` page.
 | `params` | `P` |  |
 | `url` | `URL` |  |
 | `stack?` | `string` | The stack of an unexpected error. Dev server only. |
+| `requestId?` | `string` | The request's id (`ctx.requestId`), so a visitor can quote it to support. |
 
 #### `Fallback`
 
@@ -3248,6 +4705,16 @@ Error pages for URLs that match no route, chosen by URL prefix (deepest first).
 | `pattern` | `string` |  |
 | `error?` | `Boundary` |  |
 | `notFound?` | `Boundary` |  |
+
+#### `Guard`
+
+`export const guard` in a page, layout or endpoint: runs before its loaders, actions and handlers (a layout's
+covers every route below it, outermost first). `false` answers 403; a thrown `redirect()` or `error()` answers
+with that; anything else lets the request through.
+
+```ts
+type Guard = (ctx: RequestContext) => unknown
+```
 
 #### `HeadData`
 
@@ -3288,6 +4755,7 @@ type LayoutId = keyof Layouts & string
 | Member | Type | What it is |
 | --- | --- | --- |
 | `default` | `(props: DataLayoutProps<never>) => JSX.Element` |  |
+| `guard?` | `Guard` | Covers every page and endpoint below this layout, before their own guards. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `PageModule['head']` |  |
 
@@ -3313,12 +4781,10 @@ interface Layouts {
 
 #### `LoaderData`
 
-Loader data of a route module: what its `loader` resolves to, `undefined` without one.
+Loader data of a route (`LoaderData<'/blog/[slug]'>`) or a route module: what its `loader` resolves to.
 
 ```ts
-type LoaderData<Mod> = Mod extends {
-    loader: (...a: never[]) => infer T;
-} ? Awaited<T> : undefined
+type LoaderData<Mod> = Mod extends `/${string}` ? ModuleLoaderData<PageOf<Mod>> : ModuleLoaderData<Mod>
 ```
 
 #### `LoadingModule`
@@ -3346,6 +4812,17 @@ interface Locales {
 }
 ```
 
+#### `Locals`
+
+`ctx.locals`. Add what the app keeps there through declaration merging:
+`declare module 'fyrqo/router' { interface Locals { user?: User } }`.
+
+```ts
+interface Locals {
+    [key: string]: unknown;
+}
+```
+
 #### `Match`
 
 | Member | Type | What it is |
@@ -3370,6 +4847,9 @@ type PageId = {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `default` | `(props: DataPageProps<never>) => JSX.Element` |  |
+| `rateLimit?` | `RateLimit` | Limits requests to this page; past the limit, a 429 before anything runs. |
+| `idempotent?` | `Idempotent` | The action runs once per `Idempotency-Key`: a repeat gets the first answer. |
+| `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `action?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `HeadData \| ((ctx: RequestContext & { data: unknown; }) => HeadData)` |  |
@@ -3503,6 +4983,40 @@ A value `href` can put in a query string.
 
 ```ts
 type SearchValue = string | number | boolean
+```
+
+#### `Session`
+
+`ctx.session` (`app.session` in the config): data kept for a visitor in an encrypted, signed cookie.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` | A random id for this session, new after `regenerate()`. For logs and audit, never as a secret. |
+| `isNew` | `boolean` | True when the request brought no valid session. |
+| `get` | `<K extends keyof SessionValues & string>(key: K): SessionValues[K] \| undefined` |  |
+| `has` | `(key: string): boolean` |  |
+| `set` | `<K extends keyof SessionValues & string>(key: K, value: SessionValues[K]): void` | Values must be JSON. |
+| `delete` | `(key: string): void` |  |
+| `regenerate` | `(): Promise<void>` | A new id with the same data, and the sign-in time set: call it after sign-in (against session fixation). |
+| `destroy` | `(): void` | Ends the session: its data is cleared and the cookie expired. |
+| `authAge` | `(): number \| undefined` | Seconds since the last `regenerate()` (the sign-in), for step-up checks; `undefined` if never. |
+
+#### `SessionData`
+
+What sessions hold, by key: extend it to type `ctx.session`
+(`declare module 'fyrqo/router' { interface SessionData { userId: string } }`). Other keys read as `unknown`.
+
+```ts
+interface SessionData {
+}
+```
+
+#### `SessionValues`
+
+A session's values: the typed keys of `SessionData`, and any other key as `unknown`.
+
+```ts
+type SessionValues = SessionData & Record<string, unknown>
 ```
 
 #### `UnknownRoute`

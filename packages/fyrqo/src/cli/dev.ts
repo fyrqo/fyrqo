@@ -1,8 +1,9 @@
-import { type FSWatcher, rmSync, watch } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
-import { isUpgraded, serveStatic } from '#serve'
-import { bunFiles, bunUpgrader, bunWebSocket } from '#serve/bun'
+import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
+import { bunFiles, bunMemory, bunUpgrader, bunWebSocket } from '#serve/bun'
 import type { ClientManifest } from '#server'
 import { build } from './build.ts'
 import {
@@ -12,7 +13,7 @@ import {
   type ResolvedConfig,
 } from './config.ts'
 import { findCrates } from './crates.ts'
-import { devClient, RELOAD_PATH } from './dev-client.ts'
+import { type DevChange, devClient, MORPH_PATH, RELOAD_PATH } from './dev-client.ts'
 import { resolveHeaderRules } from './headers.ts'
 import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
@@ -32,6 +33,51 @@ export function isAppChange(workDir: string, dir: string, file: string | null): 
   return inWork.startsWith('..') || isAbsolute(inWork)
 }
 
+const inside = (root: string, file: string): boolean => {
+  const rel = relative(root, file)
+  return rel === '' || !(rel.startsWith('..') || isAbsolute(rel))
+}
+
+/**
+ * The files a build read that the dev server's folder watchers do not cover, by folder: a linked package
+ * (`file:`, `link:`, a workspace), content imported from outside `src/`. Installed packages are left out:
+ * they change only with an install.
+ */
+export function inputWatches(
+  inputs: readonly string[],
+  roots: readonly string[],
+): Map<string, Set<string>> {
+  const real = (f: string): string | null => {
+    try {
+      return realpathSync(f)
+    } catch {
+      return null
+    }
+  }
+  const covered = roots.flatMap((r) => real(r) ?? [])
+  const out = new Map<string, Set<string>>()
+  for (const input of inputs) {
+    const file = real(input)
+    if (!file || file.split(sep).includes('node_modules')) continue
+    if (covered.some((r) => inside(r, file))) continue
+    const dir = dirname(file)
+    const names = out.get(dir) ?? new Set<string>()
+    names.add(basename(file))
+    out.set(dir, names)
+  }
+  return out
+}
+
+/**
+ * What open pages do after a rebuild for `files`: swap the stylesheets when only CSS changed, otherwise
+ * update the page in place (islands whose code is the same keep their state). A config change reloads.
+ */
+export function changeKind(files: readonly (string | null)[]): DevChange {
+  if (files.some((f) => f !== null && /(^|[\\/])fyrqo\.config\.[jt]s$/.test(f))) return 'reload'
+  if (files.length > 0 && files.every((f) => f?.endsWith('.css'))) return 'css'
+  return 'update'
+}
+
 /** Starts the dev server: rebuilds on change and live-reloads open pages. */
 export async function dev(
   root: string,
@@ -48,6 +94,8 @@ export async function dev(
   let devHeaders: Required<HeaderRule>[] | undefined
   let buildError: string | null = null
   let generation = 0
+  /** What the last good build read: files outside the watched folders get watchers of their own. */
+  let inputs: string[] = []
   // Each dev server builds into its own folder, so several can run side by side with `fyrqo build`.
   const devRoot = join(config.workDir, 'dev')
   const session = join(devRoot, String(process.pid))
@@ -171,6 +219,7 @@ export async function dev(
       devHeaders = await resolveHeaderRules(config, manifest as ClientManifest, devOptions, 'dev')
       handler = createApp(manifest, { ...devOptions, headers: devHeaders })
       clientDir = result.clientDir
+      inputs = result.inputs
       buildError = rustError ?? (await checkPortable(config, process.env, true))
       // Modules are loaded; the previous generation's files are no longer needed.
       rmSync(join(session, String(generation - 1)), { recursive: true, force: true })
@@ -184,6 +233,20 @@ export async function dev(
 
   await rebuild()
 
+  /** The page morph (the client router's), for in-place updates: built once, on the first request. */
+  let morphModule: Promise<string> | undefined
+  const buildMorph = async (): Promise<string> => {
+    const out = await Bun.build({
+      entrypoints: [Bun.resolveSync('#dom/morph', import.meta.dir)],
+      target: 'browser',
+      format: 'esm',
+      throw: false,
+    })
+    return (await out.outputs[0]?.text()) ?? ''
+  }
+
+  // `server.profile` on in `dev` (`true`, or `{ dev: true }`): the dev process's memory, and heap snapshots.
+  const profile = profileOf(config.server.profile, 'dev', process.env[PROFILE_TOKEN_ENV])
   const wanted = port ?? config.port
   const listening = listen(
     (p) =>
@@ -192,10 +255,21 @@ export async function dev(
         async fetch(request, srv) {
           const url = new URL(request.url)
           // The platform's dev endpoints (Cloudflare: `/_fyrqo/dev/scheduled` runs a cron).
-          if (url.pathname.startsWith('/_fyrqo/dev/')) {
+          if (url.pathname.startsWith(DEV_PATH_PREFIX)) {
             await platformChain
             const route = platform?.routes?.[url.pathname]
             if (route) return route(request)
+          }
+          if (profile && url.pathname === profile.path)
+            return profileResponse(request, url, profile, bunMemory, 'bun')
+          if (url.pathname === MORPH_PATH) {
+            morphModule ??= buildMorph()
+            return new Response(await morphModule, {
+              headers: {
+                'content-type': 'text/javascript; charset=utf-8',
+                'cache-control': 'no-store',
+              },
+            })
           }
           if (url.pathname === RELOAD_PATH) {
             return srv.upgrade(request, { data: undefined })
@@ -258,10 +332,43 @@ export async function dev(
   reloadPages = () => server.publish('reload', JSON.stringify({ type: 'reload' }))
 
   let timer: ReturnType<typeof setTimeout> | undefined
+  /** Files changed since the last rebuild (absolute; `null`: the watcher did not say which). */
+  const changed = new Set<string | null>()
+  const inputWatchers = new Map<string, FSWatcher>()
+  const inputNames = new Map<string, Set<string>>()
+  const watchInputs = (): void => {
+    const wanted = inputWatches(inputs, [config.srcDir, config.publicDir, config.workDir])
+    for (const [dir, w] of inputWatchers)
+      if (!wanted.has(dir)) {
+        w.close()
+        inputWatchers.delete(dir)
+      }
+    inputNames.clear()
+    for (const [dir, names] of wanted) {
+      inputNames.set(dir, names)
+      if (inputWatchers.has(dir)) continue
+      try {
+        inputWatchers.set(
+          dir,
+          watch(dir, (_event, file) => {
+            if (file && inputNames.get(dir)?.has(basename(file)))
+              schedule(join(dir, basename(file)))
+          }),
+        )
+      } catch {
+        // Not watchable: changes need a restart.
+      }
+    }
+  }
+  watchInputs()
   const schedule = (file: string | null): void => {
+    changed.add(file)
     clearTimeout(timer)
     timer = setTimeout(async () => {
-      if (file && /fyrqo\.config\.[jt]s$/.test(file)) {
+      const files = [...changed]
+      changed.clear()
+      const kind = changeKind(files)
+      if (kind === 'reload') {
         config = await loadConfig(root, 'dev', overrides)
         images.close()
         images = new ImagePipeline(config.images, config.publicDir)
@@ -269,16 +376,17 @@ export async function dev(
         restartPlatform()
       }
       await rebuild()
+      watchInputs()
       server.publish(
         'reload',
-        JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: 'reload' }),
+        JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: kind }),
       )
     }, 40)
   }
   for (const dir of [config.srcDir, config.publicDir]) {
     try {
       watch(dir, { recursive: true }, (_event, file) => {
-        if (isAppChange(config.workDir, dir, file)) schedule(file)
+        if (isAppChange(config.workDir, dir, file)) schedule(file ? join(dir, file) : null)
       })
     } catch {
       // Directory missing: nothing to watch.
@@ -290,7 +398,7 @@ export async function dev(
       watch(c.dir, { recursive: true }, (_event, file) => {
         if (file && /(\.rs|Cargo\.toml)$/.test(file) && !file.startsWith('target')) {
           rustDirty = true
-          schedule(file)
+          schedule(join(c.dir, file))
         }
       })
     } catch {
@@ -298,7 +406,7 @@ export async function dev(
     }
   }
   watch(root, (_event, file) => {
-    if (file && /^fyrqo\.config\.[jt]s$/.test(file)) schedule(file)
+    if (file && /^fyrqo\.config\.[jt]s$/.test(file)) schedule(join(root, file))
   })
 
   console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev server ready at \x1b[36m${server.url}\x1b[0m\n`)

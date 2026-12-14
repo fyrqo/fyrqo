@@ -2,7 +2,6 @@
 //! `/[[lang]]/about`, rest `/docs/[...path]`; static segments beat params beat rest params.
 
 use indexmap::IndexMap;
-use regex_lite::Regex;
 use std::cmp::Ordering;
 
 /// Route params in pattern order.
@@ -10,7 +9,7 @@ pub type Params = IndexMap<String, String>;
 
 #[derive(Debug)]
 struct Compiled {
-    regex: Regex,
+    parts: Vec<Part>,
     keys: Vec<String>,
     score: Vec<f64>,
     /// For each key, its segment's index in `score`.
@@ -18,19 +17,103 @@ struct Compiled {
     optional: Vec<String>,
 }
 
-/// A segment pattern kind.
-fn segment(seg: &str) -> (Option<&str>, f64, &'static str) {
+/// A segment pattern kind: its param, score and part. The TS router compiles the same parts to a regex
+/// (`/([^/]+)`, `(?:/([^/]+))?`, `(?:/(.*))?`); here they are matched directly (`match_parts`).
+fn segment(seg: &str) -> (Option<&str>, f64, Part) {
     let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
     if let Some(k) = seg.strip_prefix("[...").and_then(|s| s.strip_suffix(']')).filter(|k| word(k)) {
-        return (Some(k), 1.0, "(?:/(.*))?");
+        return (Some(k), 1.0, Part::Rest);
     }
     if let Some(k) = seg.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")).filter(|k| word(k)) {
-        return (Some(k), 1.5, "(?:/([^/]+))?");
+        return (Some(k), 1.5, Part::Optional);
     }
     if let Some(k) = seg.strip_prefix('[').and_then(|s| s.strip_suffix(']')).filter(|k| word(k)) {
-        return (Some(k), 2.0, "/([^/]+)");
+        return (Some(k), 2.0, Part::Param);
     }
-    (None, 3.0, "")
+    (None, 3.0, Part::Static(seg.to_string()))
+}
+
+/// One segment of a route pattern.
+#[derive(Debug, Clone, PartialEq)]
+enum Part {
+    /// `/about`: this text, exactly.
+    Static(String),
+    /// `/[slug]`: one segment that is not empty.
+    Param,
+    /// `/[[lang]]`: one segment, or none.
+    Optional,
+    /// `/[...path]`: the rest of the path (it may be empty, or have slashes), or none.
+    Rest,
+}
+
+/// Where each param's text is in the path (`None`: its optional or rest segment was left out).
+type Spans = Vec<Option<(usize, usize)>>;
+
+/// How a match may end: at the end of the path (a route), or at a segment boundary (a folder prefix).
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Path,
+    Boundary,
+}
+
+/// A JavaScript line terminator, which `.` in the TS router's `(.*)` doesn't match.
+fn is_line_end(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+/// The first match the TS router's regex would find: the same order of tries (a segment is taken before it is left
+/// out, a longer rest before a shorter), without a regex. Each part starts with `/`, so a param takes its whole
+/// segment and only optional and rest parts ever try twice.
+fn match_parts(parts: &[Part], path: &str, at: usize, end: End, spans: &mut Spans) -> bool {
+    let Some((part, more)) = parts.split_first() else {
+        let left = &path[at..];
+        return match end {
+            End::Path => left.is_empty() || left == "/",
+            End::Boundary => left.is_empty() || left.starts_with('/'),
+        };
+    };
+    let Some(after) = path[at..].strip_prefix('/') else {
+        return matches!(part, Part::Optional | Part::Rest) && skip(more, path, at, end, spans);
+    };
+    let from = at + 1;
+    match part {
+        Part::Static(text) => {
+            after.starts_with(text.as_str()) && match_parts(more, path, from + text.len(), end, spans)
+        }
+        Part::Param | Part::Optional => {
+            let len = after.find('/').unwrap_or(after.len());
+            let taken = len > 0 && {
+                spans.push(Some((from, from + len)));
+                match_parts(more, path, from + len, end, spans) || {
+                    spans.pop();
+                    false
+                }
+            };
+            taken || (*part == Part::Optional && skip(more, path, at, end, spans))
+        }
+        Part::Rest => {
+            let max = after.find(is_line_end).unwrap_or(after.len());
+            // Longest first, as `.*` backtracks; each length ends on a character boundary.
+            let lengths = after[..max].char_indices().map(|(i, _)| i).chain([max]).rev();
+            for len in lengths {
+                spans.push(Some((from, from + len)));
+                if match_parts(more, path, from + len, end, spans) {
+                    return true;
+                }
+                spans.pop();
+            }
+            skip(more, path, at, end, spans)
+        }
+    }
+}
+
+/// Leaves an optional or rest part out, and matches the rest.
+fn skip(more: &[Part], path: &str, at: usize, end: End, spans: &mut Spans) -> bool {
+    spans.push(None);
+    match_parts(more, path, at, end, spans) || {
+        spans.pop();
+        false
+    }
 }
 
 fn compile(pattern: &str) -> Compiled {
@@ -38,27 +121,33 @@ fn compile(pattern: &str) -> Compiled {
     let mut score = Vec::new();
     let mut optional = Vec::new();
     let mut slots = Vec::new();
-    let mut source = String::from("^");
+    let mut parts = Vec::new();
     for seg in pattern.split('/').filter(|s| !s.is_empty()) {
-        match segment(seg) {
-            (Some(key), s, re) => {
-                slots.push(score.len());
-                keys.push(key.to_string());
-                if (s - 1.5).abs() < f64::EPSILON {
-                    optional.push(key.to_string());
-                }
-                score.push(s);
-                source.push_str(re);
-            }
-            (None, s, _) => {
-                score.push(s);
-                source.push('/');
-                source.push_str(&regex_lite::escape(seg));
+        let (key, s, part) = segment(seg);
+        if let Some(key) = key {
+            slots.push(score.len());
+            keys.push(key.to_string());
+            if part == Part::Optional {
+                optional.push(key.to_string());
             }
         }
+        score.push(s);
+        parts.push(part);
     }
-    source.push_str("/?$");
-    Compiled { regex: Regex::new(&source).expect("route pattern"), keys, score, slots, optional }
+    Compiled { parts, keys, score, slots, optional }
+}
+
+impl Compiled {
+    /// Where each param is in `path`, if the route matches it (to its end, or to a segment boundary).
+    fn spans(&self, path: &str, end: End) -> Option<Spans> {
+        let mut spans = Vec::with_capacity(self.keys.len());
+        match_parts(&self.parts, path, 0, end, &mut spans).then_some(spans)
+    }
+}
+
+/// A param's text: `None` when its segment was left out.
+fn text(path: &str, span: Option<(usize, usize)>) -> Option<&str> {
+    span.map(|(from, to)| &path[from..to])
 }
 
 fn compare(a: &[f64], b: &[f64]) -> Ordering {
@@ -128,9 +217,9 @@ impl<T> Matcher<T> {
 
     /// The best route for `pathname` and its decoded params.
     pub fn find(&self, pathname: &str) -> Result<Option<(&T, Params)>, MalformedUri> {
-        let filled = |m: &regex_lite::Captures<'_>, i: usize| m.get(i + 1).is_some_and(|v| !v.as_str().is_empty());
+        let filled = |m: &Spans, i: usize| m[i].is_some_and(|(from, to)| to > from);
         for (at, (c, value)) in self.routes.iter().enumerate() {
-            let Some(m) = c.regex.captures(pathname) else { continue };
+            let Some(m) = c.spans(pathname, End::Path) else { continue };
             // An optional or rest segment that matched nothing: the route without it (`/catalog`
             // for `/catalog/[...path]`) is an exact match for this URL, and wins when it exists.
             let empty: Vec<usize> =
@@ -142,24 +231,24 @@ impl<T> Matcher<T> {
                     if compare(&d.score, &exact) != Ordering::Equal {
                         continue;
                     }
-                    if let Some(n) = d.regex.captures(pathname).filter(|n| (0..d.slots.len()).all(|i| filled(n, i))) {
-                        return Ok(Some((other, params(d, &n)?)));
+                    if let Some(n) = d.spans(pathname, End::Path).filter(|n| (0..d.slots.len()).all(|i| filled(n, i))) {
+                        return Ok(Some((other, params(d, pathname, &n)?)));
                     }
                 }
             }
-            return Ok(Some((value, params(c, &m)?)));
+            return Ok(Some((value, params(c, pathname, &m)?)));
         }
         Ok(None)
     }
 }
 
 /// The decoded params of a match.
-fn params(c: &Compiled, m: &regex_lite::Captures<'_>) -> Result<Params, MalformedUri> {
+fn params(c: &Compiled, path: &str, m: &Spans) -> Result<Params, MalformedUri> {
     let mut params = Params::new();
     for (i, key) in c.keys.iter().enumerate() {
-        match m.get(i + 1) {
+        match text(path, m[i]) {
             Some(v) => {
-                params.insert(key.clone(), decode_uri_component(v.as_str())?);
+                params.insert(key.clone(), decode_uri_component(v)?);
             }
             // A missing optional segment is left out; a missing rest param is ''.
             None if !c.optional.contains(key) => {
@@ -283,16 +372,14 @@ pub fn route_path(pattern: &str, params: &[(&str, Option<&str>)]) -> String {
 }
 
 /// "This pathname is inside the folder with this pattern."
-pub struct PrefixMatcher(Regex);
+pub struct PrefixMatcher(Compiled);
 
 impl PrefixMatcher {
     pub fn new(pattern: &str) -> Self {
-        let source = compile(pattern).regex.as_str().to_string();
-        let source = source.strip_suffix("/?$").map_or(source.clone(), |s| format!("{s}(?:/|$)"));
-        PrefixMatcher(Regex::new(&source).expect("prefix pattern"))
+        PrefixMatcher(compile(pattern))
     }
     pub fn test(&self, pathname: &str) -> bool {
-        self.0.is_match(pathname)
+        self.0.spans(pathname, End::Boundary).is_some()
     }
 }
 

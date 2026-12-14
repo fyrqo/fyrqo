@@ -1,0 +1,53 @@
+import { expect, test } from 'bun:test'
+import { compare, failed, REPORT, SUITES, table } from './bench-compare.ts'
+
+const suite = { fail: 0.15 }
+
+test('a measure is judged by the ratio of its medians over the rounds', () => {
+  const rows = compare(
+    {
+      same: [10, 10.2, 99],
+      worse: [10 * (1 + REPORT) + 0.1, 10.6, 10.7],
+      fails: [11.6, 12, 12],
+      better: [8, 8, 8],
+    },
+    { same: [10, 10, 10], worse: [10, 10, 10], fails: [10, 10, 10], better: [10, 10, 10] },
+    suite,
+  )
+  // One slow round (99) does not move a median.
+  expect(Object.fromEntries(rows.map((r) => [r.name, r.verdict]))).toEqual({
+    same: 'same',
+    worse: 'worse',
+    fails: 'fails',
+    better: 'better',
+  })
+  expect(failed(rows)).toBe(true)
+  expect(failed(rows.filter((r) => r.verdict !== 'fails'))).toBe(false)
+})
+
+test('a measure only the head has is new; one it no longer has fails', () => {
+  const rows = compare({ added: [1] }, { removed: [1] }, suite)
+  expect(rows.map((r) => [r.name, r.verdict])).toEqual([
+    ['added', 'new'],
+    ['removed', 'missing'],
+  ])
+  expect(failed(rows)).toBe(true)
+  expect(failed(compare({ added: [1] }, {}, suite))).toBe(false)
+})
+
+test('the server suite fails on throughput and memory, and only reports p99 and start-up', () => {
+  const server = SUITES.server
+  if (!server) throw new Error('no server suite')
+  const rows = compare(
+    { 'rust /news br: ms per request': [2], 'rust /news br: p99 ms': [9], 'rust: start ms': [9] },
+    { 'rust /news br: ms per request': [1], 'rust /news br: p99 ms': [1], 'rust: start ms': [1] },
+    server,
+  )
+  expect(rows.map((r) => r.verdict)).toEqual(['fails', 'worse', 'worse'])
+})
+
+test('the table shows both values and the ratio', () => {
+  const out = table(compare({ a: [11] }, { a: [10] }, suite), 'main')
+  expect(out).toContain('| Measure | main | this | Ratio | |')
+  expect(out).toContain('| a | 10.000 | 11.000 | 1.10 | worse |')
+})

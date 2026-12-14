@@ -7,6 +7,8 @@
  * Crawlers (a known bot, or no `Accept-Language`) are never redirected by header.
  */
 import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '#config/defaults'
+import { readCookie } from '#config/http'
+import { fileFor } from '#router'
 import type { I18nCookie, I18nRouting } from '#spec'
 import { type LinkOptions, splitPrefix } from './link.ts'
 
@@ -20,6 +22,8 @@ export interface ResolveOptions {
   routing: I18nRouting
   domains?: Record<string, string>
   queryParam: string
+  /** Path prefixes links never localize (the app's API folders, found by the build). */
+  unlocalized?: readonly string[]
   detect: readonly ('url' | 'cookie' | 'header')[]
   cookie: I18nCookie | false
   /** User agents never redirected by `Accept-Language` (lowercase substrings). Default: `I18N_CRAWLERS`. */
@@ -60,6 +64,7 @@ export function linkOptions(o: ResolveOptions): LinkOptions {
     routing: o.routing,
     domains: o.domains ?? {},
     queryParam: o.queryParam,
+    unlocalized: o.unlocalized ?? [],
   }
 }
 
@@ -98,19 +103,7 @@ export function bestFit(header: string, codes: readonly string[]): string | unde
   return undefined
 }
 
-/** A cookie's value from a `Cookie` header. */
-export function readCookie(header: string | null | undefined, name: string): string | undefined {
-  for (const part of (header ?? '').split(';')) {
-    const eq = part.indexOf('=')
-    if (eq < 0 || part.slice(0, eq).trim() !== name) continue
-    try {
-      return decodeURIComponent(part.slice(eq + 1).trim())
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
-}
+export { readCookie }
 
 /** The request's locale and the path its routes are matched against. */
 export function resolveLocale(o: ResolveOptions, req: LocaleRequest): LocaleResolution {
@@ -175,8 +168,6 @@ export interface StaticPage {
   /** Request headers that pick the locale (`none` routing). */
   headers?: Record<string, string>
 }
-
-const fileFor = (path: string): string => (path === '/' ? 'index.html' : `${path.slice(1)}.html`)
 
 /**
  * The files a prerendered page is written to, one per locale (RFC 0007 §6): `/es/pricing.html`

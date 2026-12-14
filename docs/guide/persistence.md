@@ -144,6 +144,8 @@ defineStore('settings', setup, { persist: { storage: remote } })
 
 When a driver fails, by throwing or with a promise that rejects, the store keeps working in memory and reports the error to the page's `error` event (`reportError`, where an error tracker sees it), never as an unhandled rejection:
 
+- **Expiry:** `maxAge` (ms) drops a saved copy older than that, counted from when it was written: for drafts and caches. A copy written "in the future" (the clock moved back) counts as expired, and so does one saved before write times were kept.
+- **What is saved** is the store's fields in the [serialized form](/docs/state-management#server-browser-handoff): a `Date`, `Map` or `Set` field comes back as one. A field that can't be saved (a function) is reported through the page's `error` event, naming the store and the field. Copies saved by an earlier Fyrqo, in plain JSON, still read.
 - **A failed read** leaves the store at its defaults (and `$ready` resolves). Nothing is written over the copy it could not read: the next change reads again first, and once a read works, the changes made meanwhile are merged with the saved copy and saved.
 - **A failed write or removal** leaves the value on screen. The next change writes again, with every field, the one whose write failed included. Writes stay in order: a failed one doesn't hold back the next.
 
@@ -192,11 +194,151 @@ export function TextSize() {
 ```
 
 - **The server renders it.** The value is kept in one small cookie (`fyrqo-prefs`, set only when the reader changes something), which the server reads: `<html data-text-size="large">` is in the first byte of the page, on both runtimes. Only the declared values are accepted; anything else is the default.
-- **Prerendered pages** get a tiny head script that sets the attributes from `localStorage` before the first paint.
+- **Prerendered pages** get a tiny head script that sets the attributes from `localStorage` before the first paint (see [before the first paint](#before-the-first-paint) for state of your own).
 - **Every open tab** follows a change at once.
 - `attribute` names the `<html>` attribute (default `data-` and the name in kebab case). `preferences.cookie` and `preferences.maxAge` in the config rename the cookie and set how long it is kept; `preferences.storageKey` renames the `localStorage` key (`fyrqo-prefs`), which two apps on one origin each need their own of.
 
 The [language](/docs/i18n) works the same way. Fyrqo defines no colour theme preference of its own: a UI library declares its settings with `preference()`.
+
+## Before the first paint
+
+Whatever a page shows from state only the browser has (a saved store, a media query, a cookie the server never sees) flashes: the HTML draws the default, then the right state arrives once JavaScript runs. Two tools put that state on the page before the first frame, on prerendered and server-rendered pages alike.
+
+**A persisted store's fields, with no code:** `persist.reflect` names the fields to mirror onto `<html>`.
+
+```ts
+export const prefs = defineStore('prefs', () => ({ mode: signal<'light' | 'dark' | 'system'>('system'), width: signal(240) }), {
+  persist: {
+    reflect: {
+      mode: { attribute: 'data-mode', omit: ['system'] }, // `system` leaves it off: CSS follows the device
+      width: { property: '--sidebar-width' },
+    },
+  },
+})
+```
+
+```css
+html[data-mode='dark'] { color-scheme: dark; }
+aside { inline-size: var(--sidebar-width, 240px); }
+```
+
+The build writes a small script that reads the saved copy and sets them, and the store keeps them in step after. `true` is an empty attribute, `false`, `null` and an omitted value remove it. Only `local` and `session` storage can be read before the paint; any other is a build error.
+
+**Anything else:** a before-paint module, listed in the config.
+
+```ts
+// src/before-paint.ts
+import { beforePaint, media, ready, root, store } from 'fyrqo/before-paint'
+
+export default beforePaint(() => {
+  const mode = store('prefs')?.mode
+  root().dataset.mode = mode === 'light' || mode === 'dark' ? mode : media('(prefers-color-scheme: dark)') ? 'dark' : 'light'
+  // Once the document is parsed, before islands start: mark the saved choice in static markup.
+  ready(() => {
+    for (const b of document.querySelectorAll('[data-mode-option]'))
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-mode-option') === (mode ?? 'system')))
+  })
+})
+```
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ app: { beforePaint: ['./src/before-paint.ts', 'some-ui-library/before-paint'] } })
+```
+
+- The build bundles each module into one minified inline script with nothing left to load, after Fyrqo's own preference and locale scripts (so a module can read their attributes) and before any stylesheet, on every page both runtimes serve.
+- These scripts block rendering: one over 4096 bytes once minified fails the build (`app.beforePaintMaxBytes` changes it), and so does an `import()` left to load. Each helper is its own export, so a script carries only the ones it uses: one that sets an attribute from a media query is a few dozen bytes, and `store()` brings the reader of typed saved data, about 2 KB minified (under 1 KB compressed with the page).
+- An exception skips only that script, and development shows it in the console.
+- [Content Security Policy](/docs/security) hashes cover them, and with nonces each tag gets the request's nonce.
+- A module runs once per page load. After a [client navigation](/docs/navigation) the `<html>` attributes stay; a module that must run again listens to `fyrqo:navigate-end`.
+- `set(name, value)` hands a value to the page's runtime: `bootValue(name)` from `fyrqo/store` reads it, so a store's `setup` can start from it and its island renders it the first time.
+
+For anything visible before islands start (a pressed state, an open panel, a layout), use an `<html>` attribute and CSS: JavaScript state can't be in a prerendered file.
+
+### Whose state a store starts from: `persist.source`
+
+A persisted store applies the server's snapshot, then its saved copy, so the device wins. That's right for a theme or a draft, and wrong for a cart or a profile kept in the database: the copy from the last visit would cover what the server just rendered. `persist.source` says who owns it:
+
+| `source` | The browser starts from | For |
+| --- | --- | --- |
+| `'storage'` (default) | The saved copy, else the server's snapshot | Theme, layout, dismissed banners, unsent drafts |
+| `'server'` | The server's snapshot when the page has one, which replaces the saved copy; without one (a prerendered page, offline) the saved copy | Cart, profile, anything in the database |
+| `(server, saved) => data` | What it returns, given both (`undefined` when one is missing); what it returns is saved | Newest-wins across devices, a guest cart merged into a signed-in one |
+
+In development, when the saved copy changes fields the server rendered, the console names the store and the fields: islands showing them change after they start.
+
+<!-- api:start fyrqo/before-paint: beforePaint, store, SavedStore, reflect, ReflectTarget, ready, set (generated by scripts/gen-api-docs.ts) -->
+
+### `beforePaint`
+
+A before-paint module's default export: `export default beforePaint(() => { … })`. The build runs it in `<head>`;
+an exception skips only this script (and is shown in development).
+
+```ts
+function beforePaint(fn: () => void): () => void
+```
+
+### `store`
+
+The saved data of `defineStore(id, …, { persist })`, or `null`: none, unreadable, expired or of another version.
+Pass the store's `persist` options that differ from the defaults.
+
+```ts
+function store(id: string, options?: SavedStore): Record<string, unknown> | null
+```
+
+### `SavedStore`
+
+Where a persisted store is saved, as its `persist` options say.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `storage?` | `'local' \| 'session'` | `persist.storage`: `'local'` (default) or `'session'`; asynchronous storage can't be read before the paint. |
+| `key?` | `string` | `persist.key`. Default `fyrqo:<id>`. |
+| `version?` | `number` | `persist.version`: a copy of another version is ignored. |
+| `maxAge?` | `number` | `persist.maxAge`: an older copy is ignored. |
+
+### `reflect`
+
+Puts `value` on `el` as `persist.reflect` does: `true` is an empty attribute; `null`, `undefined`, `false` and an
+omitted value remove it. A property gets the value as text.
+
+```ts
+function reflect(el: HTMLElement, to: ReflectTarget, value: unknown): void
+```
+
+### `ReflectTarget`
+
+Where `reflect` puts a value: an attribute (`'data-mode'`, or `{ attribute, omit }` with values that leave it off)
+or a CSS custom property (`{ property: '--sidebar-width' }`).
+
+```ts
+type ReflectTarget = string | {
+    attribute: string;
+    omit?: readonly unknown[];
+} | {
+    property: string;
+}
+```
+
+### `ready`
+
+Runs `fn` once the document is parsed, before islands start (deferred and module scripts run after this). Once
+per page load: after a client navigation, listen to `fyrqo:navigate-end` to run again.
+
+```ts
+function ready(fn: () => void): void
+```
+
+### `set`
+
+Hands a JSON value to the page's runtime: `bootValue(name)` from `fyrqo/store` reads it.
+
+```ts
+function set(name: string, value: unknown): void
+```
+
+<!-- api:end -->
 
 ## URL state: `searchParam`
 
@@ -219,20 +361,114 @@ const releases = resource(() => fetch('/api/releases').then((r) => r.json()), {
   cacheKey: 'releases', // show the last result instantly, then revalidate
 })
 
-releases.loading.value // boolean
-releases.data.value    // T | undefined
-releases.error.value   // unknown
+releases.data.value      // T | undefined
+releases.status.value    // 'idle' | 'loading' | 'refreshing' | 'success' | 'error'
+releases.loading.value   // true while a fetch runs (loading or refreshing)
+releases.error.value     // what the last fetch threw
+releases.updatedAt.value // when data last arrived (Date.now()), 0 before
 await releases.refetch()
 ```
 
-Resources with the same `cacheKey` on a page are one data set: two islands that each call `resource(..., { cacheKey: 'releases' })` share `data`, `loading` and `error`, and the fetch started last, by either of them, is the one whose answer (or error) is shown. An older fetch that answers later is dropped, so a slow first request can't replace the newer result, on screen or in the cache. Without a `cacheKey`, each resource is on its own.
+In the browser a resource fetches at once. During server rendering it shows `initial` and fetches nothing: load
+server data with a route [`loader`](/docs/data-loading), and pass it as `initial`.
+
+### From a source
+
+Give a source first, and the fetcher gets its value and an `AbortSignal`:
+
+```ts
+const product = resource(
+  () => (id.value ? id.value : null), // tracked; null, false or undefined: nothing to fetch ('idle')
+  (id, { signal }) => fetch(`/api/products/${id}`, { signal }).then((r) => r.json()),
+  { keepPrevious: true }, // keep showing the last product while the next one loads
+)
+```
+
+When the source's value changes, the old request is aborted and its answer dropped, and the new one is fetched.
+A resource whose island goes away mid-fetch aborts it too, and writes nothing after.
+
+### One request for every reader: `key`
+
+Resources with the same `key` share one entry: its data, its state and the request in flight. Two islands that
+show the same product make one request:
+
+```ts
+resource(() => id.value, getProduct, {
+  key: (id) => ['product', id],
+  staleTime: 30_000, // fresh for 30 s: no request on use, focus or reconnect until then
+})
+```
+
+Keys are arrays (or a string). Objects in them match whatever the order of their fields. A stale entry is shown
+while it is fetched again (`refreshing`); a fresh one is not fetched. `initial` with a `staleTime` counts as fresh,
+so a page that has the data from its loader makes no request on start.
+
+The cache is bounded: an entry nothing uses is freed after `gcTime` (default 5 minutes), and past `maxEntries`
+unused entries (default 100) the least recently used goes first.
+
+Results under one key must be of one type: they are one data set.
+
+### Retries and refetching
+
+```ts
+resource(() => id.value, getProduct, {
+  retry: { count: 3, delay: (attempt) => 2 ** attempt * 250 }, // or retry: 3
+  refetchOn: { focus: true, reconnect: true, interval: 60_000 },
+})
+```
+
+Retries wait 250 ms, doubled each time up to 30 s, unless you give `delay`; an abort stops them. `refetchOn`
+fetches stale data again when the page is shown again, when the browser is back online, or on an interval while the
+page is shown. A refetch while a request runs joins it.
+
+### Making data stale: `invalidate`
+
+```ts
+import { invalidate } from 'fyrqo/store'
+
+await invalidate(['product'])                  // every key that starts with 'product'
+await invalidate((key) => key[1] === 42)       // every key that passes
+```
+
+Entries in use are fetched again (the promise resolves when they're done); the rest are marked stale and fetched
+by their next reader.
+
+### `cacheKey`: the last result across visits
+
+`cacheKey` keeps the last result in session storage (`storage` changes where), so a revisit renders it at once
+while it is fetched again. Without a `key`, resources with the same `cacheKey` on a page are one data set: two
+islands that each call `resource(..., { cacheKey: 'releases' })` share `data`, `loading` and `error`, and the fetch
+started last, by either of them, is the one whose answer (or error) is shown. An older fetch that answers later is
+dropped, so a slow first request can't replace the newer result, on screen or in the cache. Without either, each
+resource is on its own.
+
+## Writes: `mutation`
+
+```ts
+import { mutation } from 'fyrqo/store'
+
+const save = mutation((todo: Todo) => api.save(todo), {
+  optimistic: (todo) => todos.update((list) => list.map((t) => (t.id === todo.id ? todo : t))),
+  invalidate: [['todos']], // or (result, todo) => [['todos'], ['todo', todo.id]]
+})
+
+await save.run(todo) // the result, or undefined when it failed
+save.pending.value   // true while a write runs
+save.error.value     // what the last write threw
+save.data.value      // the last write's result
+```
+
+`optimistic` changes the page at once. When the write fails, its change is undone, and only its change: another
+write's optimistic change made since stays (it is applied again over the undone state), and data the server sent in
+the meantime is not replaced. When the write works, the resources under `invalidate` are fetched again. On the
+server a mutation only runs its write.
 
 ## API
 
 The storage drivers and the helpers of this page, from `fyrqo/store`. Every export of it is in the
 [API reference](/docs/api).
 
-<!-- api:start fyrqo/store: persisted, searchParam, resource, ResourceOptions, Resource, webStorage, indexedDBStorage, memoryStorage, StorageDriver (generated by scripts/gen-api-docs.ts) -->
+<!-- api:start fyrqo/store: persisted, searchParam, resource, ResourceOptions, Resource, invalidate, mutation, MutationOptions, Mutation, webStorage, indexedDBStorage, memoryStorage, StorageDriver (generated by scripts/gen-api-docs.ts) -->
 
 ### `persisted`
 
@@ -257,11 +493,15 @@ function searchParam(name: string, initial?: string): Signal<string>
 
 ### `resource`
 
-Async data with loading/error state. In the browser it starts fetching immediately; during server
-rendering it stays at `initial` (load server data with a route `loader` instead).
+Async data with its state. In the browser it fetches at once (or when `source` gives a value, and again when the
+value changes, aborting the old request); during server rendering it stays at `initial` and fetches nothing.
 
 ```ts
-function resource<T>(fetcher: () => Promise<T>, options?: ResourceOptions<T>): Resource<T>
+const product = resource(() => id.value, (id, { signal }) => api(`/products/${id}`, { signal }), { key: (id) => ['product', id] })
+```
+
+```ts
+function resource<T>(fetcher: (ctx: FetchContext) => Promise<T>, options?: ResourceOptions<T>): Resource<T>
 ```
 
 ### `ResourceOptions`
@@ -271,8 +511,16 @@ Options of `resource`.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `initial?` | `T` | The value of `data` before the first fetch ends, and during server rendering. |
-| `cacheKey?` | `string` | Cache the last result under this key so revisits render instantly (stale-while-revalidate). Resources with one key on a page are one data set: they share `data`, `loading` and `error`, and the latest fetch any of them started is the one that sets them, so an older answer arriving later can't replace a newer one. |
-| `storage?` | `StorageKind \| StorageDriver` | Where the cached result is kept. Used with `cacheKey`. Default `'session'`. |
+| `key?` | `ResourceKey \| ((source: S) => ResourceKey)` | Resources with one key share one entry: its data, its state and the request in flight. With a source, a function of the source's value. Results under one key must be of one type. |
+| `cacheKey?` | `string` | Keep the last result in storage under this key, so revisits render it at once while it is fetched again. Without `key`, resources with one `cacheKey` share their entry. |
+| `storage?` | `StorageKind \| StorageDriver` | Where the `cacheKey` copy is kept. Default `'session'`. |
+| `reconcile?` | `boolean \| ReconcileOptions` | A result keeps the objects of the last one that didn't change, so an equal answer updates nothing. `key` names the field that identifies array items (default `'id'`); `false` sets results as they come. |
+| `staleTime?` | `number` | How long a result is fresh (ms): no fetch on use, focus or reconnect until then. Default `0`. |
+| `gcTime?` | `number` | How long a shared entry nothing uses is kept (ms). Default 5 minutes. |
+| `maxEntries?` | `number` | The most shared entries kept that nothing uses; past it, the least recently used goes. Default 100. |
+| `keepPrevious?` | `boolean` | Keep showing the last data while the next source's first fetch runs. Default `false`. |
+| `retry?` | `number \| RetryOptions` | Try a failed fetch again: a count, or a count and the wait before each. Default `0`. |
+| `refetchOn?` | `RefetchOn` | Fetch again when the page is shown, when back online, or on an interval. Default: none. |
 
 ### `Resource`
 
@@ -283,7 +531,54 @@ What `resource` returns.
 | `data` | `ReadonlySignal<T \| undefined>` | The last value fetched: `initial` (or `undefined`) until the first one arrives. |
 | `error` | `ReadonlySignal<unknown>` | What the last fetch threw; `undefined` while one runs and after one that worked. |
 | `loading` | `ReadonlySignal<boolean>` | Whether a fetch is running. |
-| `refetch` | `(): Promise<void>` | Fetches again; resolves when done. |
+| `status` | `ReadonlySignal<ResourceStatus>` | Where the resource is (`idle`, `loading`, `refreshing`, `success`, `error`). |
+| `updatedAt` | `ReadonlySignal<number>` | When `data` last arrived (`Date.now()`), `0` before it has. |
+| `refetch` | `(): Promise<void>` | Fetches again, even when fresh; resolves when done. |
+
+### `invalidate`
+
+Marks the shared entries whose key starts with `filter` (or passes it) stale, and fetches again the ones in use.
+
+```ts
+await invalidate(['product'])
+```
+
+```ts
+function invalidate(filter: KeyFilter): Promise<void>
+```
+
+### `mutation`
+
+A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
+change, even with others on the page), and the resources it makes stale.
+
+```ts
+const save = mutation((todo: Todo) => api.save(todo), { optimistic: (t) => todos.update(...), invalidate: [['todos']] })
+```
+
+```ts
+function mutation<I, R>(write: (input: I) => Promise<R>, options?: MutationOptions<I, R>): Mutation<I, R>
+```
+
+### `MutationOptions`
+
+Options of `mutation`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `optimistic?` | `(input: I) => void` | Changes the page at once, as if the write had worked; undone on its own when it fails. |
+| `invalidate?` | `readonly KeyFilter[] \| ((result: R, input: I) => readonly KeyFilter[])` | The resource keys to mark stale and fetch again when the write worked. |
+
+### `Mutation`
+
+What `mutation` returns.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `run` | `(input: I): Promise<R \| undefined>` | Runs the write: its result, or `undefined` when it failed (the error is in `error`). |
+| `pending` | `ReadonlySignal<boolean>` | Whether a write is running. |
+| `error` | `ReadonlySignal<unknown>` | What the last write threw; `undefined` while one runs and after one that worked. |
+| `data` | `ReadonlySignal<R \| undefined>` | The last write's result. |
 
 ### `webStorage`
 

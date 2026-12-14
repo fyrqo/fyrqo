@@ -3,6 +3,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ISLAND_IDLE_TIMEOUT } from '#config/defaults'
+import { type Signal, signal } from '#core'
+import { growth, MAX_GROWTH } from '../core/leak.ts'
 
 /*
  * The island loader on a machine that is never idle: `requestIdleCallback` never calls back, and
@@ -184,4 +186,63 @@ test('the loader given to the page a second time leaves a live island with its o
   island.dispatchEvent(new Event('pointerover', { bubbles: true }))
   await settle()
   expect(mounts(island)).toBe(1)
+})
+
+test('islands mounted, then taken out of the page, are disposed and leave nothing (RFC 0017)', async () => {
+  // An island whose component has an effect and a listener bound to a signal that lives on.
+  const shared = signal(0)
+  let ran = 0
+  const g = globalThis as { __leak?: { shared: Signal<number>; ran: () => void } }
+  g.__leak = { shared, ran: () => ran++ }
+  const leaky = join(dir, 'leak-island.ts')
+  await Bun.write(
+    leaky,
+    `import { effect } from ${JSON.stringify(join(import.meta.dir, '../../src/core/index.ts'))}
+import { render } from ${JSON.stringify(join(import.meta.dir, '../../src/dom/runtime.ts'))}
+export const __fi_Leak = () => {
+  const { shared, ran } = globalThis.__leak
+  const button = document.createElement('button')
+  button.addEventListener('click', () => shared.value++)
+  effect(() => {
+    ran()
+    button.textContent = String(shared.value)
+  })
+  return button
+}
+export const __fh = render
+export const __fr = render
+`,
+  )
+  try {
+    // What happy-dom keeps of an element put into the document and taken out (about 44 bytes, with no Fyrqo code
+    // at all), with the same waits: not what is measured here.
+    const own = await growth(async () => {
+      const plain = document.createElement('x-plain')
+      plain.append(document.createElement('button'))
+      document.body.append(plain)
+      await Bun.sleep(0)
+      plain.remove()
+      await Promise.resolve()
+    })
+    let mounted = 0
+    const bytes = await growth(async () => {
+      const island = document.createElement('fyrqo-island')
+      Object.assign(island.dataset, { c: leaky, e: 'Leak', p: '{}', s: 'load' })
+      document.body.append(island)
+      // Its module is loaded once; each island mounts a turn after it is connected.
+      await Bun.sleep(0)
+      if (island.firstElementChild) mounted++
+      island.remove()
+      // Disposed a microtask after it left (it may only be moving).
+      await Promise.resolve()
+    })
+    expect(mounted).toBeGreaterThan(0)
+    expect(bytes - own).toBeLessThan(MAX_GROWTH)
+    // No island's effect is left: changing the signal runs none.
+    ran = 0
+    shared.value++
+    expect(ran).toBe(0)
+  } finally {
+    delete g.__leak
+  }
 })
