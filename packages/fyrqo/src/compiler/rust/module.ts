@@ -17,6 +17,18 @@ import {
   unwrapTs,
 } from './emit.ts'
 import { PortableError } from './errors.ts'
+import {
+  describesApi,
+  type HookRef,
+  hookRefs,
+  hookRole,
+  idempotentOf,
+  isFnNode,
+  literalOf,
+  rateLimitOf,
+  routeHandler,
+  routeHooks,
+} from './options.ts'
 
 /** What a source module is, from its file name. */
 export type ModuleKind =
@@ -29,6 +41,8 @@ export type ModuleKind =
   | 'hooks'
   | 'channel'
   | 'module'
+
+export type { HookRef } from './options.ts'
 
 export interface ModuleScan {
   file: string
@@ -59,6 +73,12 @@ export interface ModuleScan {
     rateLimit?: { limit: number; window: number; key?: string }
     /** `export const idempotent = { ttl }`: the literal `ttl`, or `null` for the default. */
     idempotent?: number | null
+    /** `export const before = [auth, background(log)]`: the hooks, by local name (RFC 0019 §6). */
+    before?: HookRef[]
+    /** `export const after = [headers, background(audit)]`. */
+    after?: HookRef[]
+    /** `export const POST = route({ before, after, … }, …)`: a method's own hooks, by exported local name. */
+    methods?: Record<string, { before?: HookRef[]; after?: HookRef[] }>
   }
 }
 
@@ -76,36 +96,6 @@ export interface Decl {
 }
 
 const ROUTE_FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts)$/
-
-function describesApi(init: Node | null | undefined, scope: Scope): boolean {
-  let n = init ? unwrapTs(init) : undefined
-  while (n) {
-    if (n.type === 'Identifier') {
-      const b = scope.get(n.name)
-      return b?.kind === 'builtin' && b.name.startsWith('openapi.')
-    }
-    n =
-      n.type === 'CallExpression'
-        ? unwrapTs(n.callee)
-        : n.type === 'MemberExpression'
-          ? unwrapTs(n.object)
-          : undefined
-  }
-  return false
-}
-
-/**
- * `route(spec, handler)` and `implement(contract, handler)` → the handler (the spec becomes `operations.json` at
- * build time).
- */
-function routeHandler(init: Node | null): Node | undefined {
-  if (init?.type !== 'CallExpression') return undefined
-  const callee = unwrapTs(init.callee)
-  if (callee.type !== 'Identifier' || (callee.name !== 'route' && callee.name !== 'implement'))
-    return undefined
-  const fn = init.arguments[1] ? unwrapTs(init.arguments[1]) : undefined
-  return fn && isFnNode(fn) ? fn : undefined
-}
 
 /** `runtime({ ts: …, rust: 'crate::path' })` → the Rust path. */
 function runtimePair(init: Node | null): string | undefined {
@@ -160,66 +150,6 @@ export const rustModName = (id: string): string =>
     .replace(/[^A-Za-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .toLowerCase()}`
-
-const isFnNode = (n: Node | null | undefined): n is Node =>
-  !!n && (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression')
-
-const literalOf = (n: Node | null | undefined): unknown => {
-  if (!n) return undefined
-  const e = unwrapTs(n)
-  if (e.type === 'Literal') return e.value
-  if (e.type === 'UnaryExpression' && e.operator === '-' && e.argument.type === 'Literal')
-    return -e.argument.value
-  return undefined
-}
-
-/** `export const rateLimit`'s object literal: numbers for `limit` and `window`, a string for `key`. */
-function rateLimitOf(n: Node | null | undefined, file: string, source: string) {
-  const e = n ? unwrapTs(n) : undefined
-  const fail = (): never => {
-    throw new PortableError(
-      'Write `rateLimit` as a literal: `{ limit: 5, window: 60, key: "ip" }`.',
-      file,
-      source,
-      e?.start ?? 0,
-    )
-  }
-  if (e?.type !== 'ObjectExpression') return fail()
-  const out: Record<string, unknown> = {}
-  const props: Node[] = e.properties
-  for (const p of props) {
-    if (p.type !== 'Property' || p.computed || p.key.type !== 'Identifier') return fail()
-    out[p.key.name] = literalOf(p.value)
-  }
-  const { limit, window, key } = out
-  if (typeof limit !== 'number' || typeof window !== 'number') return fail()
-  if (key !== undefined && key !== 'ip' && key !== 'session' && key !== 'global') return fail()
-  return { limit, window, ...(typeof key === 'string' ? { key } : {}) }
-}
-
-/** `export const idempotent`'s object literal: `{}` or `{ ttl: <seconds> }`. */
-function idempotentOf(n: Node | null | undefined, file: string, source: string): number | null {
-  const e = n ? unwrapTs(n) : undefined
-  const fail = (): never => {
-    throw new PortableError(
-      'Write `idempotent` as a literal: `{}` or `{ ttl: 3600 }`.',
-      file,
-      source,
-      e?.start ?? 0,
-    )
-  }
-  if (e?.type !== 'ObjectExpression') return fail()
-  let ttl: number | null = null
-  const props: Node[] = e.properties
-  for (const p of props) {
-    if (p.type !== 'Property' || p.computed || p.key.type !== 'Identifier' || p.key.name !== 'ttl')
-      return fail()
-    const v = literalOf(p.value)
-    if (typeof v !== 'number') return fail()
-    ttl = v
-  }
-  return ttl
-}
 
 export function scanModule(
   file: string,
@@ -277,6 +207,9 @@ export function scanModule(
         const init = v.init ? unwrapTs(v.init) : null
         const routed = d.kind === 'const' && kind === 'endpoint' ? routeHandler(init) : undefined
         if (routed) {
+          const hooks = routeHooks(init, file, source)
+          if (hooks.before || hooks.after)
+            scan.options.methods = { ...scan.options.methods, [name]: hooks }
           scan.locals.set(name, {
             name,
             kind: 'fn',
@@ -317,6 +250,8 @@ export function scanModule(
             // The schema itself reaches the Rust runtime through operations.json.
             if (name === 'search') scan.options.search = true
             if (name === 'rateLimit') scan.options.rateLimit = rateLimitOf(init, file, source)
+            if ((name === 'before' || name === 'after') && kind !== 'channel' && kind !== 'module')
+              scan.options[name] = hookRefs(init, name, file, source)
             if (name === 'idempotent') scan.options.idempotent = idempotentOf(init, file, source)
           }
         }
@@ -600,6 +535,29 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       continue
     }
     const rustName = declRust(d)
+    // `export const before = [...]` / `after`: wired by the app, not a value.
+    if (
+      d.kind === 'const' &&
+      ((d.name === 'before' && scan.options.before) || (d.name === 'after' && scan.options.after))
+    ) {
+      for (const h of scan.options[d.name === 'before' ? 'before' : 'after'] ?? [])
+        if (scan.locals.get(h.name)?.kind !== 'fn')
+          throw new PortableError(
+            `\`${h.name}\` in \`${d.name}\` must be a function declared in this module to be portable.`,
+            scan.file,
+            scan.source,
+            d.node.start,
+          )
+      continue
+    }
+    for (const h of Object.values(scan.options.methods?.[d.name] ?? {}).flat())
+      if (scan.locals.get(h.name)?.kind !== 'fn')
+        throw new PortableError(
+          `\`${h.name}\` in \`${d.name}\`'s hooks must be a function declared in this module to be portable.`,
+          scan.file,
+          scan.source,
+          d.node.start,
+        )
     // Schemas (`const User = s.object(…)`) only describe routes: nothing to run.
     if (d.kind === 'const' && describesApi(d.init, scope)) continue
     // Preferences are the reader's: read from the render context, nothing to run here.
@@ -668,7 +626,16 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       exported && scan.kind === 'endpoint' && /^(GET|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(exported)
     const hook = exported === 'handle' && scan.kind === 'hooks'
     const channelFn = exported && scan.kind === 'channel'
-    if (channelFn) {
+    const role = hookRole(scan.options, d.name)
+    if (role === 'before') {
+      out.push(
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before> { ${handler(ctx, fn, scope, 'before')} }`,
+      )
+    } else if (role === 'after') {
+      out.push(
+        `pub async fn ${rustName}(ctx: std::sync::Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response> { ${handler(ctx, fn, scope, 'after')} }`,
+      )
+    } else if (channelFn) {
       // Channel handlers: `(conn)` for join/leave, `(conn, data)` for events and calls.
       const em = new Emitter(ctx, { async: true, ret: [{ kind: 'fn' }], island: false })
       const inner = scope.child()
@@ -727,23 +694,51 @@ function component(ctx: EmitContext, fn: Node, scope: Scope, island: boolean): s
   return `${binds} ${fnBody(em, fn, inner)}`
 }
 
-/** Loaders, actions and endpoints take `ctx`; hooks take `{ ctx, resolve }`. */
+/** Loaders, actions and endpoints take `ctx`; `handle` takes `{ ctx, resolve }`; `after` hooks `{ ctx, response }`. */
 function handler(
   ctx: EmitContext,
   fn: Node,
   scope: Scope,
-  kind: 'data' | 'response' | 'hook',
+  kind: 'data' | 'response' | 'hook' | 'before' | 'after',
 ): string {
   const em = new Emitter(ctx, {
     async: true,
-    ret: [{ kind: kind === 'data' ? 'fn' : 'endpoint' }],
+    ret: [{ kind: kind === 'data' ? 'fn' : kind === 'before' ? 'before' : 'endpoint' }],
     island: false,
   })
   const inner = scope.child()
   inner.set('\0ctx', { kind: 'ctx', rust: 'ctx' })
   const p = fn.params[0] as Node | undefined
   let binds = ''
-  if (p) {
+  /** In an `after` hook: the response it was given, which it returns when it returns nothing else. */
+  let given = 'response'
+  if (p && kind === 'after') {
+    const pat = p.type === 'TSParameterProperty' ? p.parameter : p
+    if (pat.type !== 'ObjectPattern')
+      throw new PortableError(
+        'Write an `after` hook as `({ ctx, response }) => …` to be portable.',
+        ctx.file,
+        ctx.source,
+        pat.start,
+      )
+    const props: Node[] = pat.properties
+    for (const prop of props) {
+      const key = prop.key?.name
+      const local = prop.value?.type === 'Identifier' ? prop.value.name : undefined
+      if (key === 'ctx' && local) inner.set(local, { kind: 'ctx', rust: 'ctx' })
+      else if (key === 'response' && local) {
+        given = `res_${local}`
+        inner.set(local, { kind: 'response', rust: given })
+        binds += `let mut ${given} = response;`
+      } else
+        throw new PortableError(
+          'An `after` hook receives `{ ctx, response }`.',
+          ctx.file,
+          ctx.source,
+          prop.start,
+        )
+    }
+  } else if (p) {
     const pat = p.type === 'TSParameterProperty' ? p.parameter : p
     if (kind === 'hook') {
       if (pat.type !== 'ObjectPattern')
@@ -769,9 +764,9 @@ function handler(
     } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', rust: 'ctx' })
     else binds = em.bindPattern(pat, 'ctx.to_value()', inner)
   }
-  // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input.
+  // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` gets it too).
   const input = fn.params[1] as Node | undefined
-  if (input && kind === 'response')
+  if (input && (kind === 'response' || kind === 'before'))
     binds += em.bindPattern(
       input.type === 'TSParameterProperty' ? input.parameter : input,
       'ctx.input()',
@@ -779,12 +774,22 @@ function handler(
     )
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {
     if (kind === 'data') return `${binds} Ok(${em.expr(fn.body, inner)})`
+    if (kind === 'before')
+      return em.isResponse(fn.body, inner)
+        ? `${binds} Ok(fyrqo::app::Before::Answer(${em.response(fn.body, inner)}))`
+        : `${binds} Ok(fyrqo::app::Before::Next(${em.expr(fn.body, inner)}))`
+    // An `after` arrow without a block returns what its expression is only when that is a response.
+    if (kind === 'after') return `${binds} { let _ = ${em.expr(fn.body, inner)}; } Ok(${given})`
     return `${binds} Ok(${em.response(fn.body, inner)})`
   }
   const tail =
     kind === 'data'
       ? 'Ok(fyrqo::Value::Undefined)'
-      : 'Err(fyrqo::other("The handler returned no response"))'
+      : kind === 'before'
+        ? 'Ok(fyrqo::app::Before::Next(fyrqo::Value::Undefined))'
+        : kind === 'after'
+          ? `Ok(${given})`
+          : 'Err(fyrqo::other("The handler returned no response"))'
   return `${binds} ${em.block(fn.body.body, inner)}\n#[allow(unreachable_code)] ${tail}`
 }
 

@@ -54,6 +54,15 @@ shared_fn!(/// `audit` from hooks: gets each `ctx.audit` event, `{ event, at, re
     AuditFn = Fn(Value) -> BoxFuture<'static, Result<Value>>);
 shared_fn!(/// `init` from hooks: runs once, with `{ env }`, before the first request is answered.
     InitFn = Fn(Value) -> BoxFuture<'static, Result<Value>>);
+/// What a `before` hook gives: go on (with `{ locals }` to add to the request's), or the answer itself.
+pub enum Before {
+    Next(Value),
+    Answer(Response),
+}
+shared_fn!(/// A `before` hook (RFC 0019 §6): after the guards, before the handler.
+    BeforeFn = Fn(Arc<Ctx>) -> BoxFuture<'static, Result<Before>>);
+shared_fn!(/// An `after` hook (RFC 0019 §6): gets the response and gives back the one to send.
+    AfterFn = Fn(Arc<Ctx>, Response) -> BoxFuture<'static, Result<Response>>);
 shared_fn!(
     /// Reports a failure while a response streams.
     StreamErrorFn = Fn(String)
@@ -65,6 +74,10 @@ pub struct PageModule {
     pub render: RenderFn,
     /// `export const guard`: runs before the loaders and the action.
     pub guard: Option<LoadFn>,
+    /// `export const before`: after the guards, in order; `{ locals }` they return is added to `ctx.locals`.
+    pub before: Vec<BeforeFn>,
+    /// `export const after`: on the response, last first.
+    pub after: Vec<AfterFn>,
     /// `export const rateLimit`.
     pub rate_limit: Option<crate::spec::RateLimitRule>,
     /// `export const idempotent = { ttl }`: the action runs once per `Idempotency-Key`; seconds a first answer is kept.
@@ -88,6 +101,8 @@ impl PageModule {
         PageModule {
             render,
             guard: None,
+            before: Vec::new(),
+            after: Vec::new(),
             rate_limit: None,
             idempotent: None,
             load: None,
@@ -111,6 +126,10 @@ pub struct LayoutModule {
     pub head: Option<HeadFn>,
     /// `export const guard`: covers every page and endpoint below this layout.
     pub guard: Option<LoadFn>,
+    /// `export const before`: for every route below this layout, after the global ones.
+    pub before: Vec<BeforeFn>,
+    /// `export const after`: for every route below this layout, before the global ones.
+    pub after: Vec<AfterFn>,
 }
 
 /// An error page (`+error` / `+404`) with its layouts.
@@ -126,6 +145,10 @@ pub struct EndpointModule {
     pub handlers: IndexMap<String, HandlerFn>,
     /// `export const guard`: runs before every method's handler.
     pub guard: Option<LoadFn>,
+    /// `export const before`: after the guards, before every method's handler.
+    pub before: Vec<BeforeFn>,
+    /// `export const after`: on every method's response.
+    pub after: Vec<AfterFn>,
     /// `export const rateLimit`.
     pub rate_limit: Option<crate::spec::RateLimitRule>,
     /// `export const idempotent = { ttl }`: unsafe methods run once per `Idempotency-Key`.
@@ -210,6 +233,9 @@ impl HeadData {
 struct Inner {
     matcher: Matcher<Arc<Route>>,
     hooks: Option<HookFn>,
+    /// `before` and `after` from `src/hooks.ts`: around every route.
+    before: Vec<BeforeFn>,
+    after: Vec<AfterFn>,
     /// `handleError` from `src/hooks.ts`.
     on_error: Option<ErrorFn>,
     /// `audit` from `src/hooks.ts`.
@@ -256,6 +282,8 @@ pub struct App {
 pub struct AppBuilder {
     routes: Vec<Route>,
     hooks: Option<HookFn>,
+    before: Vec<BeforeFn>,
+    after: Vec<AfterFn>,
     on_error: Option<ErrorFn>,
     audit: Option<AuditFn>,
     init: Option<InitFn>,
@@ -283,6 +311,92 @@ where
     Arc::new(move |ctx| {
         let f = f.clone();
         Box::pin(async move { f(ctx).await.map(|t| to_value(&t)) })
+    })
+}
+
+/// An [`AfterFn`] from an async `after` hook.
+pub fn after_fn<F, Fut>(f: F) -> AfterFn
+where
+    F: Fn(Arc<Ctx>, Response) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+    Fut: Future<Output = Result<Response>> + MaybeSend + 'static,
+{
+    Arc::new(move |ctx, r| Box::pin(f(ctx, r)))
+}
+
+/// A [`BeforeFn`] from an async `before` hook.
+pub fn before_fn<F, Fut>(f: F) -> BeforeFn
+where
+    F: Fn(Arc<Ctx>) -> Fut + MaybeSend + crate::MaybeSync + 'static,
+    Fut: Future<Output = Result<Before>> + MaybeSend + 'static,
+{
+    Arc::new(move |ctx| Box::pin(f(ctx)))
+}
+
+/// `background(hook)` in `before`: the hook runs after the response (`ctx.defer`), never delaying it, so neither
+/// its `locals` nor an answer it gives count.
+pub fn background_before(f: BeforeFn) -> BeforeFn {
+    Arc::new(move |ctx: Arc<Ctx>| {
+        let f = f.clone();
+        Box::pin(async move {
+            let hook_ctx = ctx.clone();
+            // Called inside the deferred task: nothing of the hook runs before the answer.
+            ctx.defer(Box::pin(async move { f(hook_ctx).await.map(|_| Value::Undefined) })).await;
+            Ok(Before::Next(Value::Undefined))
+        })
+    })
+}
+
+/// Runs `before` hooks in order. `{ locals }` one gives is added to `ctx.locals`; an answer one gives is the
+/// response, and the hooks after it and the handler don't run.
+async fn run_befores(hooks: &[BeforeFn], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
+    for hook in hooks {
+        match hook(ctx.clone()).await? {
+            Before::Answer(r) => return Ok(Some(r)),
+            Before::Next(v) => {
+                if let Value::Object(add) = v.get("locals")
+                    && let Ok(mut locals) = ctx.locals.lock()
+                {
+                    locals.extend(add.iter().map(|(k, v)| (k.clone(), v.clone())));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// A method's handler with its own hooks (`route({ before, after }, …)`): after validation, `before` in order (an
+/// answer stops there), the handler, then `after` last first.
+pub fn with_hooks(handler: HandlerFn, before: Vec<BeforeFn>, after: Vec<AfterFn>) -> HandlerFn {
+    let hooks = Arc::new((before, after));
+    Arc::new(move |ctx: Arc<Ctx>| {
+        let (handler, hooks) = (handler.clone(), hooks.clone());
+        Box::pin(async move {
+            let mut r = match run_befores(&hooks.0, &ctx).await? {
+                Some(r) => r,
+                None => handler(ctx.clone()).await?,
+            };
+            for hook in hooks.1.iter().rev() {
+                r = hook(ctx.clone(), r).await?;
+            }
+            Ok(r)
+        })
+    })
+}
+
+/// `background(hook)` in `after`: the hook runs after the response has been sent, with its status and headers
+/// (not its body, which is on its way to the client); the response goes on unchanged.
+pub fn background_after(f: AfterFn) -> AfterFn {
+    Arc::new(move |ctx: Arc<Ctx>, r: Response| {
+        let f = f.clone();
+        Box::pin(async move {
+            let mut head = Response::new(crate::Body::Empty);
+            *head.status_mut() = r.status();
+            *head.headers_mut() = r.headers().clone();
+            let hook_ctx = ctx.clone();
+            // Called inside the deferred task: nothing of the hook runs before the answer.
+            ctx.defer(Box::pin(async move { f(hook_ctx, head).await.map(|_| Value::Undefined) })).await;
+            Ok(r)
+        })
     })
 }
 
@@ -471,6 +585,16 @@ impl AppBuilder {
         self.hooks = Some(f);
         self
     }
+    /// `before` in `src/hooks.ts`: runs for every route, before the layouts' and the route's own.
+    pub fn before(mut self, f: BeforeFn) -> Self {
+        self.before.push(f);
+        self
+    }
+    /// `after` in `src/hooks.ts`: runs on every route's response, after the route's and the layouts' own.
+    pub fn after(mut self, f: AfterFn) -> Self {
+        self.after.push(f);
+        self
+    }
     /// `handleError` in `src/hooks.ts`: told of every unexpected error, with `{ error, ctx, status, where }`.
     pub fn on_error(mut self, f: ErrorFn) -> Self {
         self.on_error = Some(f);
@@ -565,6 +689,8 @@ impl AppBuilder {
             inner: Arc::new(Inner {
                 matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),
                 hooks: self.hooks,
+                before: self.before,
+                after: self.after,
                 on_error: self.on_error,
                 audit: self.audit,
                 init: self.init,
@@ -942,6 +1068,7 @@ impl App {
         ctx.db = inner.db.clone();
         ctx.files = inner.files.clone();
         ctx.audit_sink = inner.audit.clone();
+        ctx.on_error = inner.on_error.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
         let session = match &inner.options.session {
             Some(o) => match crate::session::config(o, inner.dev(), &*ctx.platform) {
@@ -1060,36 +1187,8 @@ impl Inner {
 
     /// Logs an unexpected error and tells `handleError` (in the background), which can't change the answer.
     fn report(&self, message: &str, ctx: &Ctx, place: &'static str, status: u16, label: &str) {
-        eprintln!("[fyrqo] {label} (request {}): {message}", ctx.request_id());
-        let Some(hook) = self.on_error.clone() else { return };
-        let url = Value::object([
-            ("href", Value::str(ctx.url.href())),
-            ("pathname", Value::str(ctx.url.pathname.as_str())),
-            ("search", Value::str(ctx.url.search.as_str())),
-        ]);
-        let input = Value::object([
-            ("error", Value::object([("name", Value::str("Error")), ("message", Value::str(message))])),
-            (
-                "ctx",
-                Value::object([
-                    ("requestId", Value::str(ctx.request_id())),
-                    ("url", url),
-                    ("request", Value::object([("method", Value::str(ctx.method.as_str()))])),
-                    ("params", Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
-                ]),
-            ),
-            ("status", Value::from(status)),
-            ("where", Value::str(place)),
-        ]);
-        // Called now (it sees the request as it was); what it awaits runs in the background.
-        let task = hook(input);
-        ctx.platform.wait_until(Box::pin(async move {
-            if let Err(e) = task.await {
-                eprintln!("[fyrqo] handleError failed: {e}");
-            }
-        }));
+        report_error(self.on_error.as_ref(), message, ctx, place, status, label);
     }
-
     fn mode(&self, platform: &dyn Platform) -> &'static str {
         match platform.env(d::ENV_MODE).as_deref() {
             Some("app") => return "app",
@@ -1203,10 +1302,30 @@ impl Inner {
         };
         let route = route.clone();
         let ctx = base.with_params(params);
-        match self.serve_route(&route, &ctx, api).await {
+        let response = match self.serve_route(&route, &ctx, api).await {
             Ok(r) => r,
             Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
+        };
+        // `after` hooks, on any answer (error pages too): the route's, the layouts' innermost first, the global ones.
+        let own = Leaf::of(&route, wants_page(&route, &ctx, api)).after;
+        let after: Vec<&AfterFn> =
+            self.after.iter().chain(route.layouts.iter().flat_map(|l| l.after.iter())).chain(own).collect();
+        let mut r = response;
+        for hook in after.into_iter().rev() {
+            r = match hook(ctx.clone(), r).await {
+                Ok(next) => next,
+                Err(e) => return self.from_thrown(e, &ctx, Some(&route)).await,
+            };
         }
+        r
+    }
+
+    /// `before` hooks: global, layouts outermost first, the route's.
+    async fn run_before(&self, route: &Route, own: &[BeforeFn], ctx: &Arc<Ctx>) -> Result<Option<Response>> {
+        // The `Arc`s, not borrows across the awaits: the future stays `Send` for any route.
+        let hooks: Vec<BeforeFn> =
+            self.before.iter().chain(route.layouts.iter().flat_map(|l| l.before.iter())).chain(own).cloned().collect();
+        run_befores(&hooks, ctx).await
     }
 
     async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, api: bool) -> Result<Response> {
@@ -1221,7 +1340,7 @@ impl Inner {
             }
         }
         let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
-        let wants_page = !api && route.page.is_some() && get && wants_html(&ctx.headers);
+        let wants_page = wants_page(route, ctx, api);
         // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
         let negotiated = !api && get && route.page.is_some() && route.endpoint.is_some();
         let answer = |r: Response| if negotiated { vary_on(r, "Accept") } else { r };
@@ -1237,13 +1356,7 @@ impl Inner {
             }
             return Ok(answer(r));
         }
-        let (leaf, own_limit, idempotent) = match route.endpoint.as_ref().filter(|_| !wants_page) {
-            Some(e) => (e.guard.as_ref(), e.rate_limit.as_ref(), e.idempotent),
-            None => route
-                .page
-                .as_ref()
-                .map_or((None, None, None), |p| (p.guard.as_ref(), p.rate_limit.as_ref(), p.idempotent)),
-        };
+        let Leaf { guard: leaf, rate_limit: own_limit, idempotent, before, .. } = Leaf::of(route, wants_page);
         // `export const idempotent`: a repeated `Idempotency-Key` gets the first answer.
         let scope = || {
             let who = ctx.known_session_id().or_else(|| ctx.platform.client_address()).unwrap_or_default();
@@ -1279,6 +1392,9 @@ impl Inner {
                 );
                 return Err(Error::Http { status: 403, message: "Forbidden".to_string() });
             }
+        }
+        if let Some(r) = self.run_before(route, before, ctx).await? {
+            return Ok(answer(r));
         }
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
             if is_form(&ctx.method, &ctx.headers) && cross_site(ctx, &self.trusted) {
@@ -2013,4 +2129,80 @@ pub(crate) fn request_id_of(headers: &HeaderMap, platform: &dyn Platform) -> Str
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+/// Logs an unexpected error and tells `handleError` (in the background), which can't change the answer.
+pub(crate) fn report_error(
+    on_error: Option<&ErrorFn>,
+    message: &str,
+    ctx: &Ctx,
+    place: &'static str,
+    status: u16,
+    label: &str,
+) {
+    eprintln!("[fyrqo] {label} (request {}): {message}", ctx.request_id());
+    let Some(hook) = on_error.cloned() else { return };
+    let url = Value::object([
+        ("href", Value::str(ctx.url.href())),
+        ("pathname", Value::str(ctx.url.pathname.as_str())),
+        ("search", Value::str(ctx.url.search.as_str())),
+    ]);
+    let input = Value::object([
+        ("error", Value::object([("name", Value::str("Error")), ("message", Value::str(message))])),
+        (
+            "ctx",
+            Value::object([
+                ("requestId", Value::str(ctx.request_id())),
+                ("url", url),
+                ("request", Value::object([("method", Value::str(ctx.method.as_str()))])),
+                ("params", Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
+            ]),
+        ),
+        ("status", Value::from(status)),
+        ("where", Value::str(place)),
+    ]);
+    // Called now (it sees the request as it was); what it awaits runs in the background.
+    let task = hook(input);
+    ctx.platform.wait_until(Box::pin(async move {
+        if let Err(e) = task.await {
+            eprintln!("[fyrqo] handleError failed: {e}");
+        }
+    }));
+}
+
+/// Whether a request gets the route's page rather than its endpoint: a GET or HEAD that asks for HTML.
+fn wants_page(route: &Route, ctx: &Ctx, api: bool) -> bool {
+    let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
+    !api && route.page.is_some() && get && wants_html(&ctx.headers)
+}
+
+/// What the module that answers (the page, or the endpoint) adds around its handler.
+struct Leaf<'a> {
+    guard: Option<&'a LoadFn>,
+    rate_limit: Option<&'a crate::spec::RateLimitRule>,
+    idempotent: Option<u64>,
+    before: &'a [BeforeFn],
+    after: &'a [AfterFn],
+}
+
+impl<'a> Leaf<'a> {
+    fn of(route: &'a Route, page: bool) -> Self {
+        match (route.endpoint.as_ref().filter(|_| !page), route.page.as_ref()) {
+            (Some(e), _) => Leaf {
+                guard: e.guard.as_ref(),
+                rate_limit: e.rate_limit.as_ref(),
+                idempotent: e.idempotent,
+                before: &e.before,
+                after: &e.after,
+            },
+            (None, Some(p)) => Leaf {
+                guard: p.guard.as_ref(),
+                rate_limit: p.rate_limit.as_ref(),
+                idempotent: p.idempotent,
+                before: &p.before,
+                after: &p.after,
+            },
+            (None, None) => Leaf { guard: None, rate_limit: None, idempotent: None, before: &[], after: &[] },
+        }
+    }
 }

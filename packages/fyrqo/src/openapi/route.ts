@@ -5,7 +5,7 @@
  */
 
 import { problemJson, statusTitle } from '#config/http'
-import type { RequestContext } from '#router'
+import { type After, type BeforeResult, type RequestContext, runAfter, runBefore } from '#router'
 import { s } from './schema.ts'
 import { type InferSource, type Resolved, resolveSchema, type SchemaSource } from './source.ts'
 import type { Issue } from './validate.ts'
@@ -55,6 +55,14 @@ export interface RouteSpec<
   body?: B
   /** Response schemas by status code (or `default`). */
   responses?: Rs
+  /** Run after validation, before the handler, with the typed input (RFC 0019 §6). */
+  before?: readonly ((
+    ctx: RequestContext,
+    input: RouteInput<P, Q, B>,
+    // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing goes on.
+  ) => BeforeResult | void | Promise<BeforeResult | void>)[]
+  /** Run on the handler's response, last first. */
+  after?: readonly After[]
 }
 
 type Ok = 200 | 201 | 202 | 203 | 204 | 206
@@ -372,7 +380,16 @@ export function route<
     const read = readSources(ctx, sources)
     const { input, issues } = read instanceof Promise ? await read : read
     if (issues.length > 0) return invalid(issues)
-    return handler(ctx, input as RouteInput<P, Q, B>)
+    const typed = input as RouteInput<P, Q, B>
+    const before = spec.before
+    const early = before
+      ? await runBefore(
+          before.map((hook) => (c: RequestContext) => hook(c, typed)),
+          ctx,
+        )
+      : undefined
+    const response = early ?? (await handler(ctx, typed))
+    return spec.after ? runAfter(spec.after, ctx, response) : response
   }) as RouteHandler
   fn.openapi = spec as unknown as RouteHandler['openapi']
   return fn

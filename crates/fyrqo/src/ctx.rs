@@ -52,6 +52,8 @@ pub struct Ctx {
     pub(crate) request_id: Arc<std::sync::OnceLock<Box<str>>>,
     /// `audit` from hooks: where `ctx.audit` events go; without it, one JSON line on stdout.
     pub(crate) audit_sink: Option<crate::app::AuditFn>,
+    /// `handleError` from hooks: where a failure of deferred work (`ctx.defer`) is reported.
+    pub(crate) on_error: Option<crate::app::ErrorFn>,
 }
 
 impl Ctx {
@@ -81,6 +83,7 @@ impl Ctx {
             nonce: None,
             request_id: Arc::default(),
             audit_sink: None,
+            on_error: None,
         }
     }
 
@@ -111,6 +114,7 @@ impl Ctx {
             nonce: self.nonce.clone(),
             request_id: self.request_id.clone(),
             audit_sink: self.audit_sink.clone(),
+            on_error: self.on_error.clone(),
         })
     }
 
@@ -279,6 +283,32 @@ impl Ctx {
                 }));
             }
             None => println!("{}", Value::object([("audit", entry)]).to_json().unwrap_or_default()),
+        }
+    }
+
+    /// `ctx.defer(task)`: runs `task` after the response has been sent, never delaying it (the host keeps it
+    /// alive; servers finish it before a graceful stop). A failure goes to `handleError` (`where: "background"`).
+    /// Past `BACKGROUND_MAX_TASKS` at once, it is awaited here instead: back-pressure, not an unbounded queue.
+    pub async fn defer(self: &Arc<Self>, task: crate::BoxFuture<'static, Result<Value>>) {
+        let ctx = self.clone();
+        let run = async move {
+            if let Err(e) = task.await {
+                crate::app::report_error(
+                    ctx.on_error.as_ref(),
+                    &e.to_string(),
+                    &ctx,
+                    "background",
+                    200,
+                    "deferred work failed",
+                );
+            }
+            DEFERRED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        };
+        let max = usize::try_from(crate::defaults::BACKGROUND_MAX_TASKS).unwrap_or(usize::MAX);
+        if DEFERRED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= max {
+            run.await;
+        } else {
+            self.platform.wait_until(Box::pin(run));
         }
     }
 
@@ -487,3 +517,6 @@ impl Ctx {
         ])
     }
 }
+
+/// Deferred work (`ctx.defer`) running at once, in this process.
+static DEFERRED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

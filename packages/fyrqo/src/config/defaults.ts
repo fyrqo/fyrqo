@@ -628,3 +628,9 @@ export const KV_DRIVER = 'memory' as const
 export const ISR_STORE_DRIVER = 'memory' as const
 /** The SQLite file of the `sqlite` drivers: an in-memory database, gone at exit. */
 export const SQLITE_PATH = ':memory:'
+
+/**
+ * Deferred work (`ctx.defer`, `background()`) running at once, per server instance. Past it, a response waits for
+ * its own deferred work before it is sent: back-pressure, not an unbounded queue (RFC 0017).
+ */
+export const BACKGROUND_MAX_TASKS = 1024

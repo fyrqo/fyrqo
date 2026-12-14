@@ -209,6 +209,11 @@ interface ContextBase<P, S> {
   nonce?: string
   /** Per-request storage shared by hooks, guards, loaders, actions and endpoints. Typed through `Locals`. */
   locals: Locals
+  /**
+   * Runs `task` after the response has been sent, never delaying it (`ctx.defer(sendReceipt(order))`). The host
+   * keeps the work alive (`waitUntil`); servers finish it before a graceful stop; a failure goes to `handleError`.
+   */
+  defer: (task: PromiseLike<unknown> | (() => unknown)) => void
   /** Adds a header to the response. */
   setHeader: (name: string, value: string) => void
   /** Key-value storage (`data.kv`; in memory by default). The same on the Rust runtime. */
@@ -344,6 +349,27 @@ export interface AuditEvent {
  */
 export type Guard = (ctx: RequestContext) => unknown
 
+/** What a `before` hook returns: nothing to go on, a `Response` to answer with, or `{ locals }` to add. */
+export type BeforeResult = undefined | Response | { locals: Partial<Locals> }
+
+/**
+ * A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page or an endpoint): runs after
+ * routing and the guards, before the handler. It goes on (returns nothing), answers (returns a `Response`), stops
+ * (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+ */
+// biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing goes on.
+export type Before = (ctx: RequestContext) => BeforeResult | void | Promise<BeforeResult | void>
+
+/**
+ * An `after` hook: gets the response (the handler's, a `before`'s or an error page) and may return another.
+ * They run in the opposite order to the `before` hooks: the route's first, `src/hooks.ts`'s last.
+ */
+export type After = (input: {
+  ctx: RequestContext
+  response: Response
+  // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing keeps the response.
+}) => Response | undefined | void | Promise<Response | undefined | void>
+
 /** `export const rateLimit` in a page or endpoint: `limit` requests per `window` seconds, per `key`. */
 export interface RateLimit {
   limit: number
@@ -368,6 +394,10 @@ export interface PageModule {
   guard?: Guard
   loader?: (ctx: RequestContext) => unknown
   action?: (ctx: RequestContext) => unknown
+  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  before?: readonly Before[]
+  /** Run on the response, last first. */
+  after?: readonly After[]
   head?: HeadData | ((ctx: RequestContext & { data: unknown }) => HeadData)
   /**
    * Render this page once, at build time, and serve the file (adapter-static prerenders every
@@ -435,6 +465,10 @@ export interface LayoutModule {
   guard?: Guard
   loader?: (ctx: RequestContext) => unknown
   head?: PageModule['head']
+  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  before?: readonly Before[]
+  /** Run on the response, last first. */
+  after?: readonly After[]
 }
 
 /** An endpoint function: `EndpointHandler<'/api/users/[id]'>` types `ctx.params` and `ctx.search`. */
@@ -449,6 +483,10 @@ export interface EndpointModule {
   OPTIONS?: EndpointHandler
   /** Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. */
   guard?: Guard
+  /** Run in order after the guards, before the handler (RFC 0019 §6). */
+  before?: readonly Before[]
+  /** Run on the response, last first. */
+  after?: readonly After[]
   /** Limits requests to this endpoint; past the limit, a 429 before anything runs. */
   rateLimit?: RateLimit
   /** Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. */

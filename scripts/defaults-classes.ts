@@ -37,6 +37,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Half of what most collectors accept in one request by default; a smaller batch only adds requests.',
   ),
   OTLP_QUEUE: fixed('Bounds the memory spans can take while the collector is away (RFC 0017).'),
+  BACKGROUND_MAX_TASKS: fixed(
+    'Bounds the memory deferred work can take (RFC 0017); past it a response waits for its own deferred work, so nothing is dropped.',
+  ),
   // Set where they are used
   RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
   CLOUDFLARE_TARGET: option('`cloudflare({ target })`'),

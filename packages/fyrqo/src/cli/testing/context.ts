@@ -105,6 +105,8 @@ export type TestContext<P extends Params = Params> = RequestContext<P> & {
   responseHeaders: Headers
   /** What `ctx.audit` wrote, in order. */
   audits: { event: string; details: Record<string, unknown> }[]
+  /** What the code under test handed to `ctx.defer`: `await Promise.all(ctx.deferred)` to let it finish. */
+  deferred: Promise<unknown>[]
 }
 
 const isBody = (b: unknown): b is BodyInit =>
@@ -151,6 +153,7 @@ export function createContext(options: ContextOptions = {}): TestContext {
   })
   const responseHeaders = new Headers()
   const audits: TestContext['audits'] = []
+  const deferred: Promise<unknown>[] = []
   const ctx: TestContext = {
     request,
     url,
@@ -159,6 +162,10 @@ export function createContext(options: ContextOptions = {}): TestContext {
     platform: options.platform ?? {},
     locals: options.locals ?? {},
     setHeader: (name: string, value: string) => responseHeaders.set(name, value),
+    defer: (task) => {
+      deferred.push(Promise.resolve().then(typeof task === 'function' ? task : () => task))
+    },
+    deferred,
     kv: options.kv ?? memoryKv(),
     db: options.db ?? sqlite(SQLITE_PATH),
     files: options.files ?? memoryFiles(),

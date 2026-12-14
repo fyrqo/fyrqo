@@ -444,3 +444,12 @@ section includes one example repository per topology, each tested in CI.
   shapes, as the typed client takes them today (a field with a default is present).
 - **`contract`, `implement`** are exported by `fyrqo/openapi`; `call` is a method of the typed client. A contract whose
   method or path differs from its route's is a build error, on every build that has an `implement` in a route.
+- **Hooks (§6):** `before` and `after` in `src/hooks.ts`, layouts, pages and endpoints, and in a `route()` spec for one
+  method, on both runtimes. Order: guards and rate limits, global, layouts outermost first, the route's, validation, the
+  method's, the handler, then the `after` hooks last first, on every answer (error pages too). A `before` goes on,
+  adds `{ locals }`, answers with a response, or throws. `background(hook)` and `ctx.defer(task)` run after the
+  response, at most `BACKGROUND_MAX_TASKS` at once per process (past it a response waits for its own), failures to
+  `handleError` with `where: 'background'`. A contract holds schemas only: hooks belong to the route that implements
+  it. In the Rust build a hook is a function declared in the file and named in the list.
+- **Hooks, not yet:** typed `locals` from what `before` hooks return (`.fyrqo` types), `ctx.route.id`, hooks for
+  channel connections, and `#[fyrqo::before]`/`#[fyrqo::after]` for Rust crates.

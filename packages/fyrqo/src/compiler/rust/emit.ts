@@ -75,6 +75,7 @@ type Ret =
   | { kind: 'endpoint' } // `return Ok(response)`
   | { kind: 'label'; label: string } // inside a callback: `break 'l v`
   | { kind: 'try'; response: boolean } // inside `try`: `return Ok(Some(v))`
+  | { kind: 'before' } // a `before` hook: `return Ok(Before::Answer(response))` or `Ok(Before::Next(v))`
 
 export interface FnState {
   async: boolean
@@ -305,6 +306,48 @@ export class Emitter {
 
   uid(prefix: string): string {
     return `${prefix}${this.n++}`
+  }
+
+  /**
+   * `ctx.defer(task)`: `task` (an async arrow, or an expression such as a call) runs after the response, in a task
+   * of its own (`Ctx::defer`). What it uses of the handler is cloned into it, so the handler goes on using it.
+   */
+  private deferCall(e: Node, c: string, scope: Scope): string {
+    if (!this.fn.async) this.fail(e, '`ctx.defer` is portable in async functions.')
+    this.arity(e, 1, 'ctx.defer')
+    const arg = e.arguments[0] ? unwrapTs(e.arguments[0]) : undefined
+    if (!arg) return this.fail(e, '`ctx.defer` takes the work to run.')
+    const fnArg = arg.type === 'ArrowFunctionExpression' || arg.type === 'FunctionExpression'
+    const params: Node[] = fnArg ? arg.params : []
+    if (params.length > 0) this.fail(arg, 'The function given to `ctx.defer` takes no parameters.')
+    const em = new Emitter(this.ctx, { async: true, ret: [{ kind: 'fn' }], island: false })
+    const inner = scope.child()
+    const body = fnArg
+      ? arg.body.type === 'BlockStatement' || arg.body.type === 'FunctionBody'
+        ? `${em.block(arg.body.body, inner)}\n#[allow(unreachable_code)] Ok(fyrqo::Value::Undefined)`
+        : `Ok(${em.expr(arg.body, inner)})`
+      : `Ok(${em.expr(arg, inner)})`
+    // The locals the task reads, cloned in: `async move` takes them, and the handler may still need its own.
+    const names = new Set<string>()
+    const walk = (n: unknown): void => {
+      if (Array.isArray(n)) for (const x of n) walk(x)
+      else if (typeof n === 'object' && n !== null) {
+        if (Reflect.get(n, 'type') === 'Identifier') {
+          const name: unknown = Reflect.get(n, 'name')
+          if (typeof name === 'string') names.add(name)
+        }
+        for (const [k, v] of Object.entries(n)) if (k !== 'parent') walk(v)
+      }
+    }
+    walk(arg)
+    const clones = [...names]
+      .map((name) => scope.get(name))
+      .flatMap((b) => (b && (b.kind === 'value' || b.kind === 'ctx') ? [b.rust] : []))
+      // Only the handler's own variables: a module constant is a call, read again inside the task.
+      .filter((r, i, all) => all.indexOf(r) === i && r !== c && /^[A-Za-z_]\w*$/.test(r))
+      .map((r) => `let ${r} = ${r}.clone();`)
+      .join(' ')
+    return `{ let __task = { let ${c} = ${c}.clone(); ${clones} Box::pin(async move { ${body} }) }; ${c}.defer(__task).await; fyrqo::Value::Undefined }`
   }
 
   private await(code: string): string {
@@ -721,6 +764,7 @@ export class Emitter {
       const obj = unwrapTs(callee.object)
       // `ctx.audit(event, details)`: a statement, `undefined` as a value.
       const holder = obj.type === 'Identifier' ? scope.get(obj.name) : undefined
+      if (method === 'defer' && holder?.kind === 'ctx') return this.deferCall(e, holder.rust, scope)
       if (method === 'audit' && holder?.kind === 'ctx') {
         const c = holder.rust
         const [event, details] = this.args(e, scope)
@@ -1645,6 +1689,7 @@ export class Emitter {
     const r = this.fn.ret[this.fn.ret.length - 1] as Ret
     if (r.kind === 'label') return `break '${r.label} ${v};`
     if (r.kind === 'try') return `return Ok(Some(${v}));`
+    if (r.kind === 'before') return `return Ok(fyrqo::app::Before::Next(${v}));`
     return `return Ok(${v});`
   }
 
@@ -1749,6 +1794,13 @@ export class Emitter {
           })
           .join('\n')
       case 'ReturnStatement': {
+        // A `before` hook answers with a response, or goes on with what it returns (`{ locals }`).
+        if (
+          this.fn.ret[this.fn.ret.length - 1]?.kind === 'before' &&
+          s.argument &&
+          this.isResponse(s.argument, scope)
+        )
+          return `return Ok(fyrqo::app::Before::Answer(${this.response(s.argument, scope)}));`
         if (this.returnsResponse()) {
           if (!s.argument)
             this.fail(s, 'Endpoints return a Response: `json(data)`, `new Response(body)`...')
@@ -1976,6 +2028,19 @@ export class Emitter {
     const op = ops[e.operator as string]
     if (!op) this.fail(e, `\`${e.operator}\` is not portable.`)
     return `${b.rust} = fyrqo::js::${op}(&${b.rust}, &${v});`
+  }
+
+  /** Whether `node` is a response `response()` compiles (`json()`, `problem()`, `new Response()`, one bound). */
+  isResponse(node: Node, scope: Scope): boolean {
+    const e = unwrapTs(node)
+    if (e.type === 'AwaitExpression') return this.isResponse(e.argument, scope)
+    const callee =
+      e.type === 'CallExpression' || e.type === 'NewExpression' ? unwrapTs(e.callee) : undefined
+    if (callee?.type !== 'Identifier')
+      return e.type === 'Identifier' && scope.get(e.name)?.kind === 'response'
+    if (e.type === 'NewExpression') return callee.name === 'Response'
+    const b = scope.get(callee.name)
+    return b?.kind === 'builtin' && (b.name === 'json' || b.name === 'problem')
   }
 
   /** An endpoint's return value: `json(data, init?)`, `new Response(body, init?)`, `redirect(url)`. */

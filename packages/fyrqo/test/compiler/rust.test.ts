@@ -979,3 +979,47 @@ test("split('') stops the build, and a separator the build can't see is checked 
     'fyrqo::js::split(&v_s.clone(), &fyrqo::Value::str(","), &fyrqo::Value::Number(1.0))?',
   )
 })
+
+test('before and after hooks: wired on the app, layouts and routes, background ones deferred', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
+  const files: Record<string, string> = {
+    'src/routes/+layout.tsx':
+      "async function tag(ctx) { return { locals: { area: 'all' } } }\nexport const before = [tag]\nexport default function L(props) { return <main>{props.children}</main> }",
+    'src/routes/+page.tsx': 'export default function H() { return <h1>Home</h1> }',
+    'src/routes/api/+server.ts':
+      "import { background, json } from 'fyrqo/server'\nasync function log({ ctx, response }) { ctx.audit('seen', {}) }\nasync function stamp({ response }) { response.headers.set('x-a', '1') }\nexport const after = [stamp, background(log)]\nexport async function GET(ctx) { ctx.defer(async () => { ctx.audit('later', {}) }); return json({ ok: true }) }",
+    'src/hooks.ts':
+      "async function who(ctx) { return { locals: { app: 'x' } } }\nexport const before = [who]",
+  }
+  for (const [f, s] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    writeFileSync(join(root, f), s)
+  }
+  const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  expect(app.code).toContain('b = b.before(fyrqo::app::before_fn(m_src_hooks::f_who));')
+  expect(app.code).toContain(
+    'before: vec![fyrqo::app::before_fn(m_src_routes_layout::f_tag)], after: vec![]',
+  )
+  expect(app.code).toContain(
+    'e.after = vec![fyrqo::app::after_fn(m_src_routes_api_server::f_stamp), fyrqo::app::background_after(fyrqo::app::after_fn(m_src_routes_api_server::f_log))];',
+  )
+  const api = app.code
+  expect(api).toContain(
+    'pub async fn f_stamp(ctx: std::sync::Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response>',
+  )
+  expect(api).toContain('Ok(res_response)')
+  expect(api).toContain('.defer(__task).await')
+  // The lists are wiring, not values: no `k_after()`.
+  expect(api).not.toContain('k_after')
+})
+
+test('a hook list that names anything but functions of the module is not portable', () => {
+  fails(
+    'export const before = [() => ({})]\nexport default function P() { return <p /> }',
+    /Name each hook in `before`/,
+  )
+  fails(
+    'const auth = 1\nexport const before = [auth]\nexport default function P() { return <p /> }',
+    /`auth` in `before` must be a function declared in this module/,
+  )
+})

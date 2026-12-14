@@ -11,7 +11,7 @@ import { nodeAdapter } from 'fyrqo/adapters/node'
 import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { prerenderPages } from '../packages/fyrqo/src/cli/prerender.ts'
-import { growth, MAX_SOAK_GROWTH, SOAK, soak } from '../scripts/soak.ts'
+import { SOAK, settles, describe as soakReadings, type Verdict } from '../scripts/soak.ts'
 
 const root = join(import.meta.dir, '..', 'examples', 'basic')
 const outDir = join(root, '.fyrqo', 'soak-test')
@@ -35,7 +35,7 @@ async function built(
 }
 
 /** Starts `command` on a free port, waits until it answers, and runs the soak against it. */
-async function soaked(command: string[]): Promise<number[]> {
+async function soaked(command: string[]): Promise<Verdict> {
   const port = 41_000 + Math.floor(Math.random() * 9_000)
   const proc = Bun.spawn(command, {
     env: {
@@ -57,11 +57,10 @@ async function soaked(command: string[]): Promise<number[]> {
         await Bun.sleep(50)
       }
     }
-    const readings = await soak(origin, proc.pid)
+    const verdict = await settles(origin, proc.pid)
     // Shown when the check fails: the readings, in MB, tell a climb from noise.
-    if (growth(readings) >= MAX_SOAK_GROWTH)
-      console.error(command[0], readings.map((r) => (r / 2 ** 20).toFixed(0)).join(' '))
-    return readings
+    if (!verdict.settled) console.error(command[0], soakReadings(verdict))
+    return verdict
   } finally {
     proc.kill()
     await proc.exited
@@ -76,9 +75,9 @@ afterAll(() => rmSync(outDir, { recursive: true, force: true }))
 
 describe('server soak (RFC 0017)', () => {
   test(`Bun: ${SOAK.requests} requests, one in ${SOAK.abortEvery} aborted mid-stream, and memory settles`, async () => {
-    const readings = await soaked(['bun', join(outDir, 'bun', 'index.js')])
-    expect(readings.length).toBeGreaterThan(10)
-    expect(growth(readings)).toBeLessThan(MAX_SOAK_GROWTH)
+    const verdict = await soaked(['bun', join(outDir, 'bun', 'index.js')])
+    expect(verdict.rounds[0]?.length ?? 0).toBeGreaterThan(10)
+    expect(verdict.settled).toBe(true)
   }, 600_000)
 
   // CI has Node; a machine without it runs the Bun half.
@@ -86,9 +85,9 @@ describe('server soak (RFC 0017)', () => {
   test.skipIf(node === null && !process.env.CI)(
     `Node: ${SOAK.requests} requests, one in ${SOAK.abortEvery} aborted mid-stream, and memory settles`,
     async () => {
-      const readings = await soaked([node ?? 'node', join(outDir, 'node-app', 'node', 'index.js')])
-      expect(readings.length).toBeGreaterThan(10)
-      expect(growth(readings)).toBeLessThan(MAX_SOAK_GROWTH)
+      const verdict = await soaked([node ?? 'node', join(outDir, 'node-app', 'node', 'index.js')])
+      expect(verdict.rounds[0]?.length ?? 0).toBeGreaterThan(10)
+      expect(verdict.settled).toBe(true)
     },
     600_000,
   )

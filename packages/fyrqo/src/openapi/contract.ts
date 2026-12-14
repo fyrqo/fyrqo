@@ -40,7 +40,10 @@ export function contract<
   Q extends SchemaSource | undefined = undefined,
   B extends SchemaSource | undefined = undefined,
   Rs extends Responses = Record<never, never>,
->(spec: RouteSpec<P, Q, B, Rs> & { method: M; path: Path }): Contract<M, Path, P, Q, B, Rs> {
+>(
+  // Schemas only: hooks belong to the route that implements it (`route({ before, after })`), not to its callers.
+  spec: Omit<RouteSpec<P, Q, B, Rs>, 'before' | 'after'> & { method: M; path: Path },
+): Contract<M, Path, P, Q, B, Rs> {
   return spec
 }
 
