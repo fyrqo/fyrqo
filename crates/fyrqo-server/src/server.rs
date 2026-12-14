@@ -152,7 +152,7 @@ pub struct Server {
     pub(crate) telemetry: Option<Telemetry>,
     state: std::sync::atomic::AtomicU8,
     /// The client every request's `fetch` shares (RFC 0025).
-    outbound: Arc<crate::outbound::Client>,
+    pub(crate) outbound: Arc<crate::outbound::Client>,
     logs: Option<LogWriter>,
     /// Where slow-request lines go (`profile.slow`): stderr by default.
     slow_log: crate::observe::SlowWriter,
