@@ -37,6 +37,7 @@ export {
   drain,
   enqueueTick,
   type Runner,
+  runDue,
   type Schedule,
   schedules,
   startRunner,
@@ -50,6 +51,7 @@ export {
   type JobsRuntime,
   type JobsRuntimeOptions,
   type RunOutcome,
+  type RunResult,
 } from './runtime.ts'
 export { SQL } from './sql.ts'
 export { knownZone, offsetIn, zoneOffset, zoneTable } from './zone.ts'

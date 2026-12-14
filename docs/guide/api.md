@@ -4300,6 +4300,7 @@ in-process, time and fetch. See [Testing](/docs/testing).
 | `memorySession` | A session in memory, for tests. |
 | `mockFetch` | Answers `fetch` calls from a table, for `resource` and for server code that calls other services. |
 | `render` | Renders a component in the test's DOM (`fyrqo/test/dom`). |
+| `runJobs` | Runs the jobs that are due now, as a server's runner would have by now. |
 | `testClient` | Calls the app in-process, through real routing, hooks, validation and rules, with no port. |
 | `testStore` | A fresh instance of a store, as the browser creates it. |
 | `user` | What a person does, each step settled (effects run) before it returns. |
@@ -4411,6 +4412,19 @@ live: change one, or `user.click` a button, and the DOM follows.
 function render(ui: Value | (() => Value)): Rendered
 ```
 
+#### `runJobs`
+
+Runs the jobs that are due now, as a server's runner would have by now: a delayed job once `clock` has passed its
+delay, a retry once its backoff has passed, and each schedule whose tick came since the last call (its latest tick,
+once). Repeats until nothing is due (what a job sends runs too, when it is due). Resolves with the runs, in order.
+
+`runJobs(app)` runs the jobs of an app from `loadApp`, `runJobs(ctx)` those of a context from
+`createContext({ jobs })`; with no argument, those of every app `loadApp` loaded and that is not closed.
+
+```ts
+function runJobs(target?: HasJobs): Promise<JobRun[]>
+```
+
 #### `testClient`
 
 Calls the app in-process, through real routing, hooks, validation and rules, with no port. Typed like
@@ -4462,7 +4476,10 @@ function within(root: Element): Queries
 | Type | What it is |
 | --- | --- |
 | `App` | Anything that answers a request. |
+| `ContextJobs` | `ctx.jobs` of `createContext`. |
 | `ContextOptions` |  |
+| `HasJobs` | What a test passes to `runJobs`. |
+| `JobRun` | One run `runJobs()` made, and how it went. |
 | `LoadAppOptions` |  |
 | `LoadedApp` | The app `loadApp` built. |
 | `MockAnswer` | An answer. |
@@ -4471,6 +4488,8 @@ function within(root: Element): Queries
 | `MockRoutes` | The table `mockFetch` answers from. |
 | `Queries` |  |
 | `Rendered` | A rendered component, with queries over what it rendered. |
+| `SentJob` | A job the code under test sent. |
+| `SentJobs` | What a test reads of the jobs sent. |
 | `TestClient` | The in-process client, plus the raw `fetch`, the cookie jar and `as()`. |
 | `TestClientOptions` |  |
 | `TestContext` | A request context for a test, with what the code under test set on the response. |
@@ -4490,6 +4509,14 @@ type App = (((request: Request) => Response | Promise<Response>) | {
 }
 ```
 
+#### `ContextJobs`
+
+`ctx.jobs` of `createContext`: the jobs the test gave, a `Jobs` of its own, or none.
+
+```ts
+type ContextJobs = Jobs | Record<string, Job>
+```
+
 #### `ContextOptions`
 
 | Member | Type | What it is |
@@ -4506,9 +4533,25 @@ type App = (((request: Request) => Response | Promise<Response>) | {
 | `kv?` | `KvStore` | Default: in memory, fresh for each context. |
 | `db?` | `Database` | Default: a temporary SQLite database, fresh for each context. |
 | `files?` | `FileStore` | Default: in memory, fresh for each context. |
-| `jobs?` | `Jobs` | `ctx.jobs`. Default: one that records each `send` in `sent`, and runs nothing. |
+| `jobs?` | `ContextJobs` | The app's jobs, by name (`{ 'send-receipt': sendReceipt }`, each module's default export): sends are checked by their schemas and queued in memory, and `runJobs(ctx)` runs them with this context's stores. Or a `Jobs` of your own. Default: each send is recorded, and nothing runs. `ctx.jobs.sent()` lists the sends either way. |
 | `locale?` | `string` |  |
 | `session?` | `Partial<SessionValues>` | What `ctx.session` holds. A session is always there in tests, configured or not. |
+
+#### `HasJobs`
+
+What a test passes to `runJobs`: a context from `createContext`, or an app from `loadApp`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `jobs` | `SentJobs` |  |
+
+#### `JobRun`
+
+One run `runJobs()` made, and how it went: `done`, `retry` (queued again after its backoff) or `failed`.
+
+```ts
+type JobRun = RunResult
+```
 
 #### `LoadAppOptions`
 
@@ -4526,6 +4569,7 @@ The app `loadApp` built: its handler, the runtime that answers, and how to stop 
 | --- | --- | --- |
 | `runtime` | `'ts' \| 'rust'` | Which server answers: the TS handler in this process, or the built Rust binary. |
 | `session?` | `TestSession` | The app's session settings, when it has `app.session`. |
+| `jobs` | `SentJobs` | The app's jobs (`src/jobs`): `sent()` lists what it sent. Nothing runs by itself: `runJobs(app)` (or `runJobs()`) runs what is due. |
 | `close` | `(): Promise<void>` | Stops the Rust server and removes the build. |
 
 #### `MockAnswer`
@@ -4581,6 +4625,28 @@ A rendered component, with queries over what it rendered.
 | `container` | `HTMLElement` | The element the component was rendered into (attached to `document.body`). |
 | `unmount` | `(): void` | Removes it and disposes its effects. |
 
+#### `SentJob`
+
+A job the code under test sent.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` |  |
+| `name` | `string` | The job's name (`src/jobs/<name>.ts`). |
+| `payload` | `unknown` | The payload, as the job's schema parsed it. |
+| `runAt` | `number` | When it is due (ms since the epoch): when it was sent, plus its `delay`. |
+| `key?` | `string` |  |
+| `requestId?` | `string` | The request that sent it. |
+
+#### `SentJobs`
+
+What a test reads of the jobs sent: `ctx.jobs` of `createContext`, `app.jobs` of `loadApp`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `sent` | `(): Promise<SentJob[]>` | The jobs sent so far (since the last `clear()`), in order. A send with the `key` of a job that is still waiting queues nothing, and is not listed again. |
+| `clear` | `(): Promise<void>` | Forgets what was sent so far. Queued jobs stay queued. |
+
 #### `TestClient`
 
 The in-process client, plus the raw `fetch`, the cookie jar and `as()`.
@@ -4612,7 +4678,9 @@ type TestClient<P> = Client<P> & {
 A request context for a test, with what the code under test set on the response.
 
 ```ts
-type TestContext<P extends Params = Params> = RequestContext<P> & {
+type TestContext<P extends Params = Params> = Omit<RequestContext<P>, 'jobs'> & {
+    /** `ctx.jobs`, plus `sent()`: what the code under test sent, in order. */
+    jobs: RequestContext<P>['jobs'] & SentJobs;
     /** The headers `setHeader` added. */
     responseHeaders: Headers;
     /** What `ctx.audit` wrote, in order. */
@@ -4622,13 +4690,6 @@ type TestContext<P extends Params = Params> = RequestContext<P> & {
     }[];
     /** What the code under test handed to `ctx.defer`: `await Promise.all(ctx.deferred)` to let it finish. */
     deferred: Promise<unknown>[];
-    /** What the code under test sent with `ctx.jobs.send`, in order (with the default `jobs`). */
-    sent: {
-        id: string;
-        name: string;
-        payload: unknown;
-        options: SendOptions;
-    }[];
 }
 ```
 

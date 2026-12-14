@@ -1,9 +1,9 @@
 import { SQLITE_PATH } from '#config/defaults'
 import type { Database, FileStore, KvStore, StoredFile } from '#data'
 import { memoryKv, sqlite } from '#data'
-import type { Jobs, SendOptions } from '#jobs'
 import type { Locale, Params, Platform, RequestContext, Session, SessionValues } from '#router'
 import { createCookies } from '#server/cookies'
+import { type ContextJobs, contextJobs, registerJobs, type SentJobs } from './jobs.ts'
 
 /** Files kept in memory, for tests (`ctx.files`). */
 export function memoryFiles(): FileStore {
@@ -63,8 +63,12 @@ export interface ContextOptions<P extends Params = Params> {
   db?: Database
   /** Default: in memory, fresh for each context. */
   files?: FileStore
-  /** `ctx.jobs`. Default: one that records each `send` in `sent`, and runs nothing. */
-  jobs?: Jobs
+  /**
+   * The app's jobs, by name (`{ 'send-receipt': sendReceipt }`, each module's default export): sends are checked by
+   * their schemas and queued in memory, and `runJobs(ctx)` runs them with this context's stores. Or a `Jobs` of your
+   * own. Default: each send is recorded, and nothing runs. `ctx.jobs.sent()` lists the sends either way.
+   */
+  jobs?: ContextJobs
   locale?: string
   /** What `ctx.session` holds. A session is always there in tests, configured or not. */
   session?: Partial<SessionValues>
@@ -102,29 +106,16 @@ export function memorySession(values: Partial<SessionValues> = {}): Session {
   }
 }
 
-/** `ctx.jobs` of a test: each `send` is recorded in `sent`; nothing runs. */
-function recordingJobs(sent: TestContext['sent']): Jobs {
-  return {
-    async send(name: string, payload?: unknown, options: SendOptions = {}) {
-      const id = crypto.randomUUID()
-      sent.push({ id, name, payload, options })
-      return id
-    },
-    failed: async () => [],
-    retry: async () => false,
-  }
-}
-
 /** A request context for a test, with what the code under test set on the response. */
-export type TestContext<P extends Params = Params> = RequestContext<P> & {
+export type TestContext<P extends Params = Params> = Omit<RequestContext<P>, 'jobs'> & {
+  /** `ctx.jobs`, plus `sent()`: what the code under test sent, in order. */
+  jobs: RequestContext<P>['jobs'] & SentJobs
   /** The headers `setHeader` added. */
   responseHeaders: Headers
   /** What `ctx.audit` wrote, in order. */
   audits: { event: string; details: Record<string, unknown> }[]
   /** What the code under test handed to `ctx.defer`: `await Promise.all(ctx.deferred)` to let it finish. */
   deferred: Promise<unknown>[]
-  /** What the code under test sent with `ctx.jobs.send`, in order (with the default `jobs`). */
-  sent: { id: string; name: string; payload: unknown; options: SendOptions }[]
 }
 
 const isBody = (b: unknown): b is BodyInit =>
@@ -172,27 +163,31 @@ export function createContext(options: ContextOptions = {}): TestContext {
   const responseHeaders = new Headers()
   const audits: TestContext['audits'] = []
   const deferred: Promise<unknown>[] = []
-  const sent: TestContext['sent'] = []
+  const platform = options.platform ?? {}
+  const data = {
+    kv: options.kv ?? memoryKv(),
+    db: options.db ?? sqlite(SQLITE_PATH),
+    files: options.files ?? memoryFiles(),
+  }
+  const requestId = crypto.randomUUID()
+  const jobs = contextJobs({ jobs: options.jobs, data, platform, requestId })
   const ctx: TestContext = {
     request,
     url,
     params: options.params ?? {},
     search: options.search ?? {},
-    platform: options.platform ?? {},
+    platform,
     locals: options.locals ?? {},
     setHeader: (name: string, value: string) => responseHeaders.set(name, value),
     defer: (task) => {
       deferred.push(Promise.resolve().then(typeof task === 'function' ? task : () => task))
     },
     deferred,
-    kv: options.kv ?? memoryKv(),
-    db: options.db ?? sqlite(SQLITE_PATH),
-    files: options.files ?? memoryFiles(),
-    jobs: options.jobs ?? recordingJobs(sent),
-    sent,
+    ...data,
+    jobs: jobs.jobs,
     locale: options.locale ?? 'en',
     cookies: createCookies(request, responseHeaders),
-    requestId: crypto.randomUUID(),
+    requestId,
     session: memorySession(options.session),
     responseHeaders,
     audits,
@@ -200,6 +195,7 @@ export function createContext(options: ContextOptions = {}): TestContext {
       audits.push({ event, details })
     },
   }
+  registerJobs(ctx, jobs.run)
   return ctx
 }
 

@@ -108,25 +108,7 @@ fn now_iso() -> String {
     )
 }
 
-/// `path?query` with the values of the named query parameters (lowercase) replaced; the rest is kept byte for byte.
-pub fn redact_query(target: &str, names: &[String]) -> String {
-    let Some((path, query)) = target.split_once('?') else { return target.to_string() };
-    if names.is_empty() {
-        return target.to_string();
-    }
-    let parts: Vec<String> = query
-        .split('&')
-        .map(|part| match part.split_once('=') {
-            Some((raw, _)) => {
-                let spaced = raw.replace('+', " ");
-                let name = fyrqo::router::decode_uri_component(&spaced).unwrap_or(spaced).to_lowercase();
-                if names.contains(&name) { format!("{raw}={}", d::LOG_REDACTED) } else { part.to_string() }
-            }
-            None => part.to_string(),
-        })
-        .collect();
-    format!("{path}?{}", parts.join("&"))
-}
+pub use crate::observe::redact_query;
 
 pub struct Server {
     pub(crate) app: Arc<dyn Fetch>,
@@ -162,6 +144,9 @@ pub struct Server {
     inflight: AtomicUsize,
     pub(crate) tasks: TaskTracker,
     idle: tokio::sync::Notify,
+    /// `FYRQO_TEST_KEY`: the test kit started this server, and its hooks answer this key.
+    #[cfg(feature = "test")]
+    pub(crate) test_key: Option<String>,
 }
 
 /// `telemetry` as the server runs it.
@@ -284,6 +269,8 @@ impl Server {
             }) as LogWriter
         });
         Server {
+            #[cfg(feature = "test")]
+            test_key: crate::test_hooks::start(&options, &app),
             app,
             env: Arc::new(options.env.clone()),
             limit: options.limits.body_bytes.unwrap_or(d::BODY_LIMIT),
@@ -614,6 +601,10 @@ impl Server {
         if bad_host {
             return (fyrqo::text("Bad Request: invalid Host header", 400), id, ip, log_path);
         }
+        #[cfg(feature = "test")]
+        if crate::test_hooks::claims(self, &path, &parts.headers) {
+            return (crate::test_hooks::answer(self, &parts.method, &path, body).await, id, ip, log_path);
+        }
         if let Some(hp) = &self.health_path
             && path == *hp
             && (parts.method == http::Method::GET || parts.method == http::Method::HEAD)
@@ -733,21 +724,5 @@ impl Server {
             return (too_large(self.limit), id, ip, log_path);
         }
         (response, id, ip, log_path)
-    }
-}
-
-#[cfg(test)]
-mod log_tests {
-    use super::redact_query;
-
-    #[test]
-    fn secrets_in_the_query_are_redacted_in_any_case() {
-        let names: Vec<String> =
-            fyrqo::defaults::LOG_REDACT.iter().map(|n| n.to_string()).chain(["email".to_string()]).collect();
-        assert_eq!(
-            redact_query("/cb?code=abc&state=s1&Access_Token=t&email=a%40b&page=2&flag", &names),
-            "/cb?code=[redacted]&state=s1&Access_Token=[redacted]&email=[redacted]&page=2&flag"
-        );
-        assert_eq!(redact_query("/plain", &names), "/plain");
     }
 }

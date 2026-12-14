@@ -136,12 +136,8 @@ async fn cycle(jobs: &Jobs, now: f64, next: &mut [Option<i64>]) -> crate::Result
         if due > at {
             continue;
         }
-        let mut last = due;
-        while let Some(k) = s.next(last).filter(|k| *k <= at) {
-            last = k;
-        }
         *slot = s.next(at);
-        jobs.enqueue_tick(&s.name, last, now).await?;
+        jobs.enqueue_tick(&s.name, s.latest(due, at), now).await?;
     }
     Ok(())
 }

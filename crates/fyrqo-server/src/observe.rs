@@ -127,3 +127,39 @@ mod tests {
         );
     }
 }
+
+/// `path?query` with the values of the named query parameters (lowercase) replaced; the rest is kept byte for byte.
+pub fn redact_query(target: &str, names: &[String]) -> String {
+    let Some((path, query)) = target.split_once('?') else { return target.to_string() };
+    if names.is_empty() {
+        return target.to_string();
+    }
+    let parts: Vec<String> = query
+        .split('&')
+        .map(|part| match part.split_once('=') {
+            Some((raw, _)) => {
+                let spaced = raw.replace('+', " ");
+                let name = fyrqo::router::decode_uri_component(&spaced).unwrap_or(spaced).to_lowercase();
+                if names.contains(&name) { format!("{raw}={}", d::LOG_REDACTED) } else { part.to_string() }
+            }
+            None => part.to_string(),
+        })
+        .collect();
+    format!("{path}?{}", parts.join("&"))
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::redact_query;
+
+    #[test]
+    fn secrets_in_the_query_are_redacted_in_any_case() {
+        let names: Vec<String> =
+            fyrqo::defaults::LOG_REDACT.iter().map(|n| n.to_string()).chain(["email".to_string()]).collect();
+        assert_eq!(
+            redact_query("/cb?code=abc&state=s1&Access_Token=t&email=a%40b&page=2&flag", &names),
+            "/cb?code=[redacted]&state=s1&Access_Token=[redacted]&email=[redacted]&page=2&flag"
+        );
+        assert_eq!(redact_query("/plain", &names), "/plain");
+    }
+}

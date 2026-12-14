@@ -39,6 +39,8 @@ pub mod spec;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 pub mod start;
+#[cfg(feature = "test")]
+pub mod test_hooks;
 #[cfg(feature = "tls")]
 pub mod tls;
 

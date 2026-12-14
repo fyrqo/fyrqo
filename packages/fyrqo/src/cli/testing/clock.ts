@@ -23,6 +23,9 @@ function install(): void {
   })
 }
 
+/** Milliseconds `clock` has moved the time by: the Rust server under test is told it (`loadApp`). */
+export const clockOffset = (): number => offset
+
 /**
  * The time code under test sees (`Date.now()`, `new Date()`): move it to test expiry, `maxAge`, `staleTime` and
  * windows without waiting. Timers are not affected.

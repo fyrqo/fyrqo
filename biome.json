@@ -51,7 +51,8 @@
         "packages/create-fyrqo/template/**",
         "**/*.config.ts",
         "**/routes/**",
-        "e2e/fixtures/before-paint/**"
+        "e2e/fixtures/before-paint/**",
+        "e2e/fixtures/*/src/jobs/**"
       ],
       "linter": {
         "rules": {

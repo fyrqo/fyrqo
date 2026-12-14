@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { TEST_START_TIMEOUT } from '#config/defaults'
+import { TEST_KEY_ENV, TEST_START_TIMEOUT } from '#config/defaults'
 import { base64url } from '#config/text'
 import { serveStatic } from '#serve'
 import { bunFiles } from '#serve/bun'
@@ -9,6 +9,8 @@ import { sessionConfig } from '#server/session'
 import { build } from '../build.ts'
 import { loadConfig, type ResolvedConfig } from '../config.ts'
 import { buildRust } from '../rust.ts'
+import { isJobsHost, registerJobs, type SentJobs, testRuntime } from './jobs.ts'
+import { rustHooks } from './rust-hooks.ts'
 
 /** How a test signs a visitor in (`testClient(app).as(values)`): the app's session cookie and its key. */
 export interface TestSession {
@@ -27,6 +29,11 @@ export interface LoadedApp {
   readonly runtime: 'ts' | 'rust'
   /** The app's session settings, when it has `app.session`. */
   readonly session?: TestSession
+  /**
+   * The app's jobs (`src/jobs`): `sent()` lists what it sent. Nothing runs by itself: `runJobs(app)` (or `runJobs()`)
+   * runs what is due.
+   */
+  readonly jobs: SentJobs
   /** Stops the Rust server and removes the build. */
   close(): Promise<void>
   /** `await using app = await loadApp()` closes it at the end of the scope. */
@@ -106,29 +113,50 @@ export async function loadApp(
     // Public files first, as every host serves them, then the app.
     const app = async (request: Request): Promise<Response> =>
       (await serveStatic(request, files, bunFiles)) ?? handler(request)
-    const close = async (): Promise<void> => rmSync(outDir, { recursive: true, force: true })
-    return Object.assign(app, {
+    // What the app sends waits for `runJobs`, in place of running in the background of the request.
+    const host: unknown = Reflect.get(handler, 'jobs')
+    const jobs = isJobsHost(host) ? testRuntime(host.runtime, undefined) : noJobs()
+    let unregister = (): void => {}
+    const close = async (): Promise<void> => {
+      unregister()
+      rmSync(outDir, { recursive: true, force: true })
+    }
+    const loaded = Object.assign(app, {
       runtime,
       ...meta,
+      jobs: jobs.jobs,
       close,
       [Symbol.asyncDispose]: close,
     })
+    unregister = registerJobs(loaded, jobs.run, true)
+    return loaded
   } catch (error) {
     rmSync(outDir, { recursive: true, force: true })
     throw error
   }
 }
 
-/** Builds the Rust server, starts it on a free port, and forwards requests to it. */
+/** The jobs of an app that has none: nothing is sent, nothing runs. */
+const noJobs = (): { jobs: SentJobs; run: () => Promise<[]> } => ({
+  jobs: { sent: async () => [], clear: async () => {} },
+  run: async () => [],
+})
+
+/**
+ * Builds the Rust server (with its test hooks: the `test` cargo feature), starts it on a free port, and forwards
+ * requests to it.
+ */
 async function startRust(
   config: ResolvedConfig,
   outDir: string,
   meta: { session?: TestSession },
   timeout: number,
 ): Promise<LoadedApp> {
-  const { binary } = await buildRust(config, () => {})
+  const { binary } = await buildRust(config, () => {}, ['test'])
+  // The hooks answer this key only: made for this run, known to this process.
+  const key = base64url(crypto.getRandomValues(new Uint8Array(32)))
   const proc = Bun.spawn([binary, '--port', '0', '--host', '127.0.0.1'], {
-    env: { ...process.env, FYRQO_DIST: outDir },
+    env: { ...process.env, FYRQO_DIST: outDir, [TEST_KEY_ENV]: key },
     stdout: 'pipe',
     stderr: 'inherit',
   })
@@ -137,7 +165,9 @@ async function startRust(
   }
   // A test run that ends without `close()` doesn't leave the server behind.
   process.once('exit', stop)
+  let unregister = (): void => {}
   const close = async (): Promise<void> => {
+    unregister()
     process.off('exit', stop)
     proc.kill()
     await proc.exited
@@ -152,19 +182,25 @@ async function startRust(
   }
   // The real `fetch`, taken now: a `mockFetch` in a test must not catch the requests to the app.
   const send = globalThis.fetch
-  const app = (request: Request): Promise<Response> => {
+  const hooks = rustHooks(origin, key, send)
+  const app = async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     const forwarded = new Request(new URL(url.pathname + url.search, origin), request)
     // The app sees the host the test asked for, as the in-process handler does (origin checks, absolute URLs).
     forwarded.headers.set('host', url.host)
+    // The server's time is the test's: `clock` moves both.
+    await hooks.sync()
     return send(forwarded, { redirect: 'manual' })
   }
-  return Object.assign(app, {
+  const loaded = Object.assign(app, {
     runtime: 'rust' as const,
     ...meta,
+    jobs: hooks.jobs,
     close,
     [Symbol.asyncDispose]: close,
   })
+  unregister = registerJobs(loaded, hooks.run, true)
+  return loaded
 }
 
 /**

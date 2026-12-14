@@ -53,6 +53,9 @@ sqlite = ["dep:rusqlite"]
 memory-profile = ["dep:dhat"]
 ## HTTPS and HTTP/3 (`server.tls`): rustls, quinn and h3. `fyrqo build` turns it on when the config sets `server.tls`.
 tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "dep:h3", "dep:h3-quinn"]
+## What `fyrqo/test` reaches on a server it builds for a test run (`loadApp(root, { runtime: 'rust' })`): the jobs
+## sent and run, and the test's clock. Only that build turns it on; `fyrqo build` never does.
+test = []
 
 [dev-dependencies]
 rcgen.workspace = true

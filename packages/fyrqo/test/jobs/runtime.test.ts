@@ -16,6 +16,7 @@ import {
   memoryQueue,
   type QueueMessage,
   resolveJob,
+  runDue,
   startRunner,
   tick,
 } from '#jobs'
@@ -97,13 +98,13 @@ describe('a run', () => {
       }),
     })
     await rt.client({ env: { A: 1 } }, 'req-9').send('mail', { to: 'x' })
-    expect(await drain(rt, { env: { A: 1 } })).toBe(1)
+    expect(await drain(rt, { env: { A: 1 } })).toMatchObject([{ name: 'mail', outcome: 'done' }])
     expect(got).toEqual({ to: 'x' })
     expect(seen?.requestId).toBe('req-9')
     expect(seen?.job).toMatchObject({ name: 'mail', attempt: 1, attempts: 3 })
     expect(seen?.platform).toEqual({ env: { A: 1 } })
     expect(events.map((e) => e.event)).toEqual(['queued', 'done'])
-    expect(await drain(rt, {})).toBe(0)
+    expect(await drain(rt, {})).toEqual([])
   })
   test('a failure is retried, then becomes a dead letter reported once', async () => {
     const reports: { error: unknown; ctx: JobContext }[] = []
@@ -175,6 +176,25 @@ describe('schedules', () => {
     expect(
       await queue.claim('daily', 5, Date.parse('2026-03-03T00:00:00Z'), Infinity),
     ).toHaveLength(2)
+  })
+  test('runDue: the ticks since `since` (the latest once), then what is due, with how each run went', async () => {
+    const sent: string[] = []
+    const { rt } = runtime({
+      daily: job({ schedule: '0 2 * * *', run() {} }),
+      mail: job({ run() {} }),
+    })
+    rt.onSend((_platform, job) => {
+      if (job) sent.push(job.name)
+    })
+    await rt.client({}).send('mail')
+    const since = Date.now() - 3 * 86_400_000
+    const runs = await runDue(rt, {}, since, Date.now())
+    expect(runs.map((r) => [r.name, r.outcome, r.attempt])).toEqual([
+      ['daily', 'done', 1],
+      ['mail', 'done', 1],
+    ])
+    expect(sent).toEqual(['mail']) // the tick is no send
+    expect(await runDue(rt, {}, Date.now(), Date.now())).toEqual([])
   })
   test('the runner runs what is sent, and stops gracefully', async () => {
     const ran: unknown[] = []

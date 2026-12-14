@@ -9,13 +9,16 @@ import {
   loadApp,
   mockFetch,
   render,
+  runJobs,
   testClient,
   testStore,
   user,
 } from 'fyrqo/test'
 import { cartStore } from './src/cart.ts'
 import { Counter } from './src/components/Counter.tsx'
+import welcome from './src/jobs/welcome.ts'
 import { loader } from './src/routes/+page.tsx'
+import { POST as signup } from './src/routes/api/signup/+server.ts'
 
 afterEach(cleanup)
 
@@ -85,4 +88,37 @@ test('clock and mockFetch', async () => {
   } finally {
     mock.restore()
   }
+})
+
+test('jobs: what the app sent waits, and runs once the clock says it is due', async () => {
+  await using built = await loadApp(import.meta.dir)
+  const app = testClient(built)
+  await app.fetch('/api/signup', { method: 'POST', body: JSON.stringify({ email: 'ann@example.com' }) })
+  expect(await built.jobs.sent()).toMatchObject([
+    { name: 'welcome', payload: { email: 'ann@example.com' } },
+  ])
+  expect(await runJobs(built)).toEqual([]) // sent with a delay of ten minutes
+  try {
+    clock.advance('10m')
+    expect(await runJobs(built)).toMatchObject([{ name: 'welcome', outcome: 'done' }])
+    clock.set('2030-01-01T02:00:30Z') // past the nightly schedule's tick
+    expect(await runJobs(built)).toMatchObject([{ name: 'nightly', outcome: 'done' }])
+  } finally {
+    clock.restore()
+  }
+  const status = await app.fetch('/api/signup?email=ann@example.com')
+  expect(await status.json()).toEqual({ welcomed: true, nightly: 1 })
+})
+
+test('jobs in a context: ctx.jobs.sent(), and runJobs(ctx) with its stores', async () => {
+  const ctx = createContext({ body: { email: 'bob@example.com' }, jobs: { welcome } })
+  await signup(ctx)
+  expect(await ctx.jobs.sent()).toMatchObject([{ name: 'welcome', payload: { email: 'bob@example.com' } }])
+  clock.advance('10m')
+  try {
+    await runJobs(ctx)
+  } finally {
+    clock.restore()
+  }
+  expect(await ctx.kv.get('welcomed:bob@example.com')).toBe(true)
 })

@@ -1,6 +1,7 @@
 /**
  * `fyrqo/test` used the way an app uses it: an app folder with `preload = ["fyrqo/test/dom"]` runs its own
- * tests (rendering an island, its server HTML, a loader, a store, the whole app in-process, time and fetch).
+ * tests (rendering an island, its server HTML, a loader, a store, the whole app in-process, its jobs, time and
+ * fetch).
  */
 import { expect, test } from 'bun:test'
 import { cpSync, mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs'
@@ -23,7 +24,7 @@ test('an app runs its tests with fyrqo/test', async () => {
     ])
     const code = await proc.exited
     if (code !== 0) console.error(out, err)
-    expect(err).toContain('7 pass')
+    expect(err).toContain('9 pass')
     expect(code).toBe(0)
   } finally {
     rmSync(app, { recursive: true, force: true })

@@ -81,6 +81,17 @@ export interface JobsRuntimeOptions {
 /** The outcome of one run: done, queued again, or a dead letter. */
 export type RunOutcome = 'done' | 'retry' | 'failed'
 
+/** One run and how it went (`runJobs()` of `fyrqo/test` lists them). */
+export interface RunResult {
+  id: string
+  name: string
+  /** The run's number, from 1. */
+  attempt: number
+  outcome: RunOutcome
+  /** What it threw, when it failed. */
+  error?: string
+}
+
 export interface JobsRuntime {
   /** Each job's options, resolved. */
   readonly specs: Readonly<Record<string, JobSpec>>
@@ -90,13 +101,16 @@ export interface JobsRuntime {
   /** `ctx.jobs` for a request (its id goes on what it sends) or a job; `wake` runs after each send. */
   client(platform: unknown, requestId?: string): Jobs
   /** Runs one claimed job and records what happened (done, retry, dead letter). */
-  run(job: JobRecord, platform: unknown): Promise<RunOutcome>
+  run(job: JobRecord, platform: unknown): Promise<RunResult>
   /** Runs one job's code with its context and timeout: `undefined` when it succeeded, else what it threw. */
   execute(job: JobRecord, platform: unknown): Promise<{ error: unknown } | undefined>
   /** A job claimed until: now, plus its timeout and a margin. */
   leaseUntil(name: string, now: number): number
-  /** After each send: the runner (or the host's drain) looks for due jobs. */
-  onSend(wake: ((platform: unknown) => void) | undefined): void
+  /**
+   * After each send (with the job it queued) and retry: the runner (or the host's drain) looks for due jobs, or
+   * `fyrqo/test` records what was sent.
+   */
+  onSend(wake: ((platform: unknown, job?: JobRecord) => void) | undefined): void
   log(event: JobEvent): void
 }
 
@@ -147,7 +161,7 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     typeof o.options?.driver === 'object' ? 'custom' : (o.options?.driver ?? JOBS_DRIVER)
   const maxBytes = o.options?.maxPayloadBytes ?? JOBS_MAX_PAYLOAD_BYTES
   const log = o.log ?? defaultLog(o.dev ?? false)
-  let wake: ((platform: unknown) => void) | undefined
+  let wake: ((platform: unknown, job?: JobRecord) => void) | undefined
 
   const send = async (
     platform: unknown,
@@ -168,7 +182,7 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
         runAt: job.runAt,
         ...(requestId ? { requestId } : {}),
       })
-      wake?.(platform)
+      wake?.(platform, job)
     }
     return id
   }
@@ -211,7 +225,7 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
     return timed(() => def.run(ctx, job.payload), spec.timeout, controller)
   }
 
-  const run = async (job: JobRecord, platform: unknown): Promise<RunOutcome> => {
+  const run = async (job: JobRecord, platform: unknown): Promise<RunResult> => {
     const started = Date.now()
     const failure = await execute(job, platform)
     const now = Date.now()
@@ -222,10 +236,11 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
       ms: now - started,
       ...(job.requestId ? { requestId: job.requestId } : {}),
     }
+    const result = { id: job.id, name: job.name, attempt: job.attempts }
     if (failure === undefined) {
       await queue.complete(job.id)
       log({ event: 'done', ...base })
-      return 'done'
+      return { ...result, outcome: 'done' }
     }
     const error = text(failure.error)
     const spec = specs[job.name]
@@ -233,13 +248,13 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
       const runAt = now + backoffDelay(spec, job.attempts)
       await queue.fail(job, error, runAt, now)
       log({ event: 'retry', ...base, runAt, error })
-      return 'retry'
+      return { ...result, outcome: 'retry', error }
     }
     await queue.fail(job, error, null, now)
     log({ event: 'failed', ...base, error })
     const ctx = contexts.get(job)
     if (ctx && o.report) o.report(failure.error, ctx)
-    return 'failed'
+    return { ...result, outcome: 'failed', error }
   }
 
   return {
