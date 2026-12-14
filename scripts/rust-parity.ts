@@ -585,6 +585,18 @@ async function basicOnly(): Promise<void> {
   }
 }
 
+// The soak (RFC 0017): the binary's memory settles under the same requests the TS server's soak sends.
+if (basic) {
+  const { growth, MAX_SOAK_GROWTH, SOAK, soak } = await import('./soak.ts')
+  const readings = await soak(origin, proc.pid)
+  const grew = growth(readings)
+  const settled = grew < MAX_SOAK_GROWTH
+  console.log(
+    `${settled ? '✓' : '✗'} soak: ${SOAK.requests} requests, resident memory ${(grew / 1024 / 1024).toFixed(1)} MB more at the end (at most ${MAX_SOAK_GROWTH / 1024 / 1024})`,
+  )
+  if (!settled) failed++
+}
+
 proc.kill()
 console.log(failed ? `\n${failed} difference(s)` : '\nTS and Rust output match')
 process.exit(failed ? 1 : 0)

@@ -142,3 +142,39 @@ Nothing changes for apps. Contributors get failing checks with the numbers when 
 ## Decided
 
 - **Thresholds** start at 15% (reactivity) and 10% (server), and are tuned after a week of runs on GitHub runners.
+- **The bounds audit is an inventory with a check** (`scripts/bounds.ts`, `scripts/bounds.test.ts`). Every
+  module-level `Map`, `Set`, array or object that code adds to, the collections a module-level object holds as
+  fields, and every `static` collection behind a lock in the crates, is listed with what bounds it: a `limit` (exports
+  of `defaults.ts`, which must exist and be used in that file), `keys` from a set the app fixes, or `emptied` as what
+  it is for ends. Weak collections and constants need no entry. The first audit found no unbounded one.
+- **"Unused costs nothing"** builds an island as the app build does, unminified, and reads which framework modules
+  the bundle holds from the comments Bun heads each one with (`test/cli/unused.test.ts`).
+- **Leak tests** run 10,000 create-and-dispose cycles and allow 16 bytes per cycle once collected; each suite first
+  shows that a cycle keeping one object goes over. Effects, computeds, keyed stores, resources in flight, rendered
+  trees, islands and realtime subscriptions (the hub's sessions and rooms) run in `bun test`; happy-dom keeps about 44
+  bytes of every node put into a document, so an island case subtracts that. Client navigation runs in Chromium
+  (`e2e/leaks.test.ts`, the heap over DevTools after a forced collection): happy-dom keeps about 21 KB of every
+  document it parses. That test found the island loader run again on every visit to a page with islands, each run kept
+  by Chromium for the page's life (about 1 KB per navigation): navigation now runs an inline module once per text.
+- **The server soak** (`scripts/soak.ts`) sends 40,000 requests, 32 at a time, to examples/basic (pages, an ISR page,
+  a stream, an API, a 404), and every 50th is a stream the client leaves after its first part. It reads the server's
+  resident memory (`/proc`) 30 times after 10,000 requests of warm-up (Node's memory climbs for its first 6,000 or so
+  as V8 sizes its heap), and the median of the last third may be at most 24 MB above that of the first: about 20,000
+  requests apart, that is a leak of 1.2 KB a request; smaller ones are the unit tests' to find. It runs on Bun and
+  Node in `e2e/soak.test.ts` and on the Rust binary in `scripts/rust-parity.ts`. It found the Node host keeping a
+  stream the visitor had left while it waited for the next part, with its brotli compressor (about 200 KB of native
+  memory each): the host now cancels the body when the connection closes.
+- **The reactivity benchmark** (`benchmarks/reactivity.ts`) runs in happy-dom; each case is set up, run and torn down
+  in one timed run, and the table cases check the rows they drew. `scripts/bench-compare.ts` checks the base out as a
+  worktree inside the repo, runs this checkout's cases against both runtimes in turn for five rounds, and compares the
+  medians: more than 15% slower fails, more than 5% either way is reported, and a case the base cannot run is new.
+  CI's `bench` job runs it on every PR against its base, with the table in the job summary rather than a comment
+  (the workflow only reads).
+- **Interaction speed** (`e2e/interaction.test.ts`, the app in `e2e/fixtures/interaction`) runs in Chromium with
+  its CPU slowed four times. Clicks and keys are timed by Event Timing, from the input to the next paint as INP is:
+  toggling 1,000 keyed rows within 200 ms (where INP stops being "good"), a key typed into an input that filters 500
+  items within 100 ms. A client navigation with a morph is timed from the click to `fyrqo:navigate-end`, its median of
+  six within 300 ms.
+- **`benchmarks/README.md` holds no numbers.** It says what each benchmark measures, how to run it and which job
+  checks it. A timing written into the repo is out of date at the next change and differs per runner; the checks
+  compare runs on one machine, and the numbers are in their jobs' summaries.

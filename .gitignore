@@ -14,3 +14,6 @@ coverage
 # Rust
 target
 .preflight
+
+# scripts/bench-compare.ts checks the base out here while it runs.
+.bench/

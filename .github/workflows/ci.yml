@@ -54,6 +54,22 @@ jobs:
       - run: bun run test:coverage
       - run: bun run size
 
+  # RFC 0017: the runtime against the PR's base on the same runner, as ratios. The table is in the job summary.
+  bench:
+    name: Reactivity against the base
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.ts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/bench-compare.ts --base "${{ github.event.pull_request.base.sha }}"
+
   e2e:
     name: Browser and adapter e2e
     needs: changes

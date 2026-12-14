@@ -1,0 +1,68 @@
+/**
+ * What bounds each collection the framework keeps for the life of a page or a server (RFC 0017): every module-level
+ * `Map`, `Set`, array or object that code adds to, in every area an app runs (everything in `packages/fyrqo/src` but
+ * the CLI and the compiler, which run at build time), and every `static` collection behind a lock or a cell in the
+ * crates' `src`. A collection is one of:
+ *
+ * - `limit`: capped by these exports of `packages/fyrqo/src/config/defaults.ts` (an app changes them through the
+ *   option each is the default of; the crates read the same values from the generated `defaults.rs`);
+ * - `keys`: one entry per key from a set the app's code or config fixes (a store id, a channel, a locale), so it is
+ *   as large as the app, never as its traffic;
+ * - `emptied`: each entry leaves when what it is for ends (a render, a dev server).
+ *
+ * `WeakMap`s and `WeakSet`s need no entry, nor does a collection nothing adds to after it is made. `scripts/bounds.test.ts`
+ * fails on a collection with no entry here, and on an entry with no collection.
+ */
+export type Bound = { limit: readonly string[] } | { keys: string } | { emptied: string }
+
+const limit = (...names: string[]): Bound => ({ limit: names })
+const keys = (why: string): Bound => ({ keys: why })
+const emptied = (why: string): Bound => ({ emptied: why })
+
+/**
+ * By `<file under packages/fyrqo/src>:<name>` (`<name>.<field>` for a collection a module-level object holds), or
+ * `crates/<crate>/src/<file>:<NAME>`.
+ */
+export const BOUNDS: Record<string, Bound> = {
+  'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
+  'core/reactive.ts:queue': emptied('The effects a batch scheduled, run and dropped when it ends.'),
+  'dom/morph.ts:tied': emptied('The moved elements of one morph, dropped when it ends.'),
+  'adapters/cloudflare/dev.ts:running': keys(
+    'One worker per app root `fyrqo dev` serves, and dropped when it stops.',
+  ),
+  'dom/morph.ts:modules': keys(
+    "The texts of the inline module scripts of the app's pages (the island loader, and any a page has).",
+  ),
+  'dom/navigation.ts:g[KEY].layers': emptied(
+    'The overlays open on the page (a dialog, a drawer), each with its history entry; one leaves as it closes.',
+  ),
+  'dom/navigation.ts:g[KEY].held': emptied(
+    "History entries an overlay waits to add while a step back is still on its way; they're added when it lands.",
+  ),
+  'dom/router.ts:prefetched': limit('NAV_PREFETCH_MAX_ENTRIES', 'NAV_PREFETCH_MAX_BYTES'),
+  'dom/runtime.ts:registered': keys('The custom element names the app defines.'),
+  'openapi/validate.ts:patterns': limit('SCHEMA_PATTERN_CACHE'),
+  'realtime/server.ts:hubs': keys(
+    "One hub per channel module (`src/channels/`); a hub's rooms are dropped when their last connection leaves.",
+  ),
+  'server/cache.ts:hosts': limit('ISR_MAX_HOSTS'),
+  'server/cache.ts:locales': keys("The app's locales (`i18n.locales`)."),
+  'server/cache.ts:rendering': keys(
+    'One map per app; each map holds a page only while it renders, so it is as large as the renders at once.',
+  ),
+  'server/cache.ts:stores': keys(
+    "One page cache per app the process serves (an app's `isr.store`).",
+  ),
+  'server/session.ts:keys': keys(
+    'One key per session secret the app is given (the current one and those rotated out).',
+  ),
+  'store/drivers.ts:shared': keys(
+    'One driver per kind of browser storage (local, session, IndexedDB).',
+  ),
+  'store/helpers.ts:persistedDefs': keys('One store per `persisted()` key in the code.'),
+  'store/resource.ts:layers': emptied(
+    'The optimistic updates still waiting for their mutation; each leaves when it settles or is undone.',
+  ),
+  'store/resource.ts:cache': limit('RESOURCE_MAX_ENTRIES', 'RESOURCE_GC_TIME'),
+  'store/store.ts:warned': keys('Development only: the `app` stores warned about once, by id.'),
+}
