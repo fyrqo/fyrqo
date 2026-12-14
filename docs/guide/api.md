@@ -2416,6 +2416,7 @@ What `types` and `devPlatform` receive.
 | `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
 | `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
 | `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
+| `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in `preview` and production builds (which then carry none of it). |
 | `docs?` | `Omit<ApiDocsOptions, 'tryIt'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
 
 #### `BackendOptions`
@@ -2540,6 +2541,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `docs` | `(ApiDocsOptions & { path: string; staticOut: string \| null; }) \| null` |  |
 | `toJsonSchema` | `JsonSchemaConverter \| null` | `api.toJsonSchema`. |
 | `base` | `string \| undefined` | `api.base`, when set. |
+| `validateResponses` | `boolean` | `api.validateResponses` for this stage. |
 
 #### `ResolvedConfig`
 
@@ -2675,35 +2677,40 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 
 | Export | What it does |
 | --- | --- |
-| `ApiError` | A non-2xx answer; `problem` is the RFC 9457 body when the server sent one. |
+| `ApiError` | A call's answer that is not 2xx. |
+| `backoff` | Exponential backoff with full jitter, for `createClient({ retry. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `createClient` | Creates the typed client. |
+| `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract or a `route()` handler). |
 
 #### `ApiError`
 
-A non-2xx answer; `problem` is the RFC 9457 body when the server sent one.
+A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
+`null`). `isApiError<typeof getUser>(e)` types `problem` by `status`.
 
 ```ts
-class ApiError extends Error {
-    readonly status: number;
-    readonly problem: {
-        title?: string;
-        detail?: string;
-        errors?: {
-            path: string;
-            message: string;
-        }[];
-    } | null;
+class ApiError<F extends {
+    status: number;
+    problem: unknown;
+} = {
+    status: number;
+    problem: ProblemBody | null;
+}> extends Error {
+    readonly status: F['status'];
+    readonly problem: F['problem'];
     readonly response: Response;
-    constructor(status: number, problem: {
-        title?: string;
-        detail?: string;
-        errors?: {
-            path: string;
-            message: string;
-        }[];
-    } | null, response: Response);
+    constructor(status: F['status'], problem: F['problem'], response: Response);
 }
+```
+
+#### `backoff`
+
+Exponential backoff with full jitter, for `createClient({ retry: backoff() })` or one call's `retry`. It retries
+idempotent methods (any method with an `Idempotency-Key`) after a network failure, a timeout or a retryable status,
+and waits what `Retry-After` asks when the answer has one.
+
+```ts
+function backoff(options?: BackoffOptions): RetryPolicy
 ```
 
 #### `buildUrl`
@@ -2717,29 +2724,62 @@ function buildUrl(base: string, path: string, params?: Record<string, unknown>, 
 
 #### `createClient`
 
-Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths.
+Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths. `timeout`, `retry` and the
+hooks apply to every call; a call's own `timeout` and `retry` win.
 
 ```ts
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+```
+
+#### `isApiError`
+
+Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI
+path, a contract or a `route()` handler): `if (isApiError<typeof getUser>(e) && e.status === 404) e.problem`.
+
+```ts
+function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): error is [E] extends [never] ? ApiError : ApiErrorOf<E, M>
 ```
 
 ### Types of `fyrqo/client`
 
 | Type | What it is |
 | --- | --- |
+| `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it). |
 | `ApiPaths` | Filled in by the generated `.fyrqo/types/api.d.ts`. |
+| `ApiResult` | What a call with `throw. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
+| `BackoffOptions` |  |
 | `Body` | The validated body of an operation, `undefined` without one. |
+| `CallOptions` | What one call may add, whatever the endpoint. |
 | `Client` |  |
 | `ClientOptions` |  |
+| `ClientRequest` | One try of a call, as the hooks see it. |
+| `ErrorHook` | Runs once when a call fails, after its retries. |
 | `ErrorOf` | The error answers an operation declares. |
+| `ErrorStatus` | Every status a call can fail with, 300 to 599. |
+| `Failure` | How a call to operation `O` can fail. |
 | `HttpMethod` | The methods an endpoint answers. |
 | `Operation` |  |
 | `Params` | A route's params (the same for every method), or a contract's. |
+| `ProblemBody` | An RFC 9457 problem as any server may send it. |
 | `Query` | The validated query of an operation. |
+| `RequestHook` | Runs before each try (auth tokens, tracing headers). |
 | `RequestOf` | Everything a call sends. |
+| `ResponseHook` | Runs on each answer before it is read; returning a `Response` replaces it. |
 | `ResponseOf` | The body of a response. |
+| `Result` | What a call with `throw. |
+| `RetryContext` | What a retry policy is told about a try that failed. |
+| `RetryPolicy` | Milliseconds to wait before the next try, or `undefined` to stop and fail with what the last try got. |
 | `RoutePaths` | The app's endpoints by route id, typed from their modules; when the OpenAPI document describes the same path, its schema-derived types win. |
+| `SuccessStatus` | Every 2xx status. |
+
+#### `ApiErrorOf`
+
+The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it).
+
+```ts
+type ApiErrorOf<E, M extends HttpMethod = 'GET'> = Thrown<Op<E, M>>
+```
 
 #### `ApiPaths`
 
@@ -2748,6 +2788,14 @@ Filled in by the generated `.fyrqo/types/api.d.ts`.
 ```ts
 interface ApiPaths {
 }
+```
+
+#### `ApiResult`
+
+What a call with `throw: false` resolves to: `{ ok: true; data } | { ok: false; status: 404; problem } | …`.
+
+```ts
+type ApiResult<E, M extends HttpMethod = 'GET'> = Result<Op<E, M>, Field<Op<E, M>, 'response', unknown>>
 ```
 
 #### `ApiSchemas`
@@ -2759,6 +2807,17 @@ interface ApiSchemas {
 }
 ```
 
+#### `BackoffOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `limit?` | `number` | Retries after the first try. Default `CLIENT_RETRY_LIMIT` (2). |
+| `methods?` | `readonly string[]` | Methods retried without an `Idempotency-Key` header (with one, any method is). Default: the idempotent ones, `GET`, `HEAD`, `OPTIONS`, `PUT` and `DELETE` (RFC 9110 §9.2.2). |
+| `statuses?` | `readonly number[]` | Statuses retried. Default 408, 425, 429, 500, 502, 503 and 504. |
+| `delay?` | `number` | The ceiling of the first wait (ms), doubled for each retry after; each wait is random below it. Default 300. |
+| `maxDelay?` | `number` | The highest ceiling (ms). Default 10 000. |
+| `maxRetryAfter?` | `number` | The longest `Retry-After` (ms) waited for; a server that asks for longer gets no retry. Default 60 000. |
+
 #### `Body`
 
 The validated body of an operation, `undefined` without one.
@@ -2767,6 +2826,17 @@ The validated body of an operation, `undefined` without one.
 type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
 ```
 
+#### `CallOptions`
+
+What one call may add, whatever the endpoint: these override the client's own.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `headers?` | `HeadersInit` |  |
+| `signal?` | `AbortSignal` | Aborts the call (with the retries and the waits between them). |
+| `timeout?` | `number` | Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). |
+| `retry?` | `RetryPolicy \| false` | When to try again (`backoff()`), or `false` for this call never to. |
+
 #### `ClientOptions`
 
 | Member | Type | What it is |
@@ -2774,6 +2844,29 @@ type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
 | `baseUrl?` | `string` | Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. |
 | `headers?` | `HeadersInit` |  |
 | `fetch?` | `typeof fetch` |  |
+| `timeout?` | `number` | Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). Default: none. |
+| `retry?` | `RetryPolicy` | When to try a failed call again: `backoff()`, or a policy of your own. Default: never. |
+| `onRequest?` | `RequestHook \| readonly RequestHook[]` | Before each try, in order: set a token or a tracing header on `request.init.headers`. |
+| `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
+| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. |
+
+#### `ClientRequest`
+
+One try of a call, as the hooks see it: a hook may change `url` or `init` (`init.headers.set(…)`).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `url` | `string` | The full URL, params and query filled in. |
+| `init` | `RequestInit & { method: string; headers: Headers; }` | What goes to `fetch`. |
+| `attempt` | `number` | 0 for the first try, 1 for the first retry, and so on. |
+
+#### `ErrorHook`
+
+Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error.
+
+```ts
+type ErrorHook = (error: unknown, request: ClientRequest) => unknown
+```
 
 #### `ErrorOf`
 
@@ -2786,6 +2879,31 @@ type ErrorOf<E, M extends HttpMethod = 'GET'> = {
         problem: Responses<Op<E, M>>[S];
     };
 }[keyof Responses<Op<E, M>>]
+```
+
+#### `ErrorStatus`
+
+Every status a call can fail with, 300 to 599: a finite union, so `status === 404` narrows.
+
+```ts
+type ErrorStatus = Num<`${3 | 4 | 5}${Digit}${Digit}`>
+```
+
+#### `Failure`
+
+How a call to operation `O` can fail: `{ status, problem }` for each error status it declares, with that status'
+body, and for every other status the problem any server may send (`null` when the body isn't JSON).
+
+```ts
+type Failure<O> = {
+    [S in keyof Declared<O>]: S extends ErrorStatus ? {
+        status: S;
+        problem: Declared<O>[S];
+    } : never;
+}[keyof Declared<O>] | {
+    status: Exclude<ErrorStatus, keyof Declared<O>>;
+    problem: ProblemBody | null;
+}
 ```
 
 #### `HttpMethod`
@@ -2813,12 +2931,33 @@ A route's params (the same for every method), or a contract's.
 type Params<E, M extends HttpMethod = 'GET'> = E extends keyof Routes & string ? RouteParams<E> : Field<Op<E, M>, 'params', Record<string, never>>
 ```
 
+#### `ProblemBody`
+
+An RFC 9457 problem as any server may send it: what `problem` holds for a status the endpoint doesn't declare.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `type?` | `string` |  |
+| `title?` | `string` |  |
+| `status?` | `number` |  |
+| `detail?` | `string` |  |
+| `instance?` | `string` |  |
+| `errors?` | `{ path: string; message: string; }[]` | Fyrqo's validation issues: a JSON Pointer and a message each. |
+
 #### `Query`
 
 The validated query of an operation.
 
 ```ts
 type Query<E, M extends HttpMethod = 'GET'> = Field<Op<E, M>, 'query', Record<string, never>>
+```
+
+#### `RequestHook`
+
+Runs before each try (auth tokens, tracing headers).
+
+```ts
+type RequestHook = (request: ClientRequest) => unknown
 ```
 
 #### `RequestOf`
@@ -2832,6 +2971,14 @@ Everything a call sends.
 | `body` | `Body<E, M>` |  |
 | `headers` | `Headers` |  |
 
+#### `ResponseHook`
+
+Runs on each answer before it is read; returning a `Response` replaces it.
+
+```ts
+type ResponseHook = (response: Response, request: ClientRequest) => Response | void | Promise<Response | void>
+```
+
 #### `ResponseOf`
 
 The body of a response: the 2xx one by default, or one status' (`ResponseOf<typeof createUser, 201>`,
@@ -2839,6 +2986,42 @@ The body of a response: the 2xx one by default, or one status' (`ResponseOf<type
 
 ```ts
 type ResponseOf<E, A extends HttpMethod | number = 'GET', S extends number = never> = A extends number ? StatusBody<Op<E, 'GET'>, A> : A extends HttpMethod ? [S] extends [never] ? Field<Op<E, A>, 'response', unknown> : StatusBody<Op<E, A>, S> : never
+```
+
+#### `Result`
+
+What a call with `throw: false` resolves to: `{ ok: true, data }`, or `{ ok: false, status, problem }`.
+
+```ts
+type Result<O, D> = {
+    ok: true;
+    status: SuccessStatus;
+    data: D;
+    response: Response;
+} | (Failure<O> extends infer F ? F extends unknown ? F & {
+    ok: false;
+    response: Response;
+} : never : never)
+```
+
+#### `RetryContext`
+
+What a retry policy is told about a try that failed.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `attempt` | `number` | Tries made so far: 1 after the first. |
+| `method` | `string` | The request's method, upper case. |
+| `headers` | `Headers` | The request's headers: an `Idempotency-Key` makes any method safe to send again. |
+| `response` | `Response \| undefined` | The answer, when there was one (a status that is not 2xx). |
+| `error` | `unknown` | What `fetch` threw, when there was no answer (a network failure, a `TimeoutError`). |
+
+#### `RetryPolicy`
+
+Milliseconds to wait before the next try, or `undefined` to stop and fail with what the last try got.
+
+```ts
+type RetryPolicy = (failure: RetryContext) => number | undefined
 ```
 
 #### `RoutePaths`
@@ -2850,6 +3033,14 @@ describes the same path, its schema-derived types win.
 type RoutePaths = {
     [R in EndpointId]: OpenApiPath<R> extends keyof ApiPaths ? ApiPaths[OpenApiPath<R>] : EndpointOps<R>;
 }
+```
+
+#### `SuccessStatus`
+
+Every 2xx status.
+
+```ts
+type SuccessStatus = Num<`2${Digit}${Digit}`>
 ```
 
 <!-- api:end -->
@@ -2865,8 +3056,9 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | Export | What it does |
 | --- | --- |
 | `apiDts` | `.fyrqo/types/api.d.ts`. |
-| `ApiError` | A non-2xx answer; `problem` is the RFC 9457 body when the server sent one. |
+| `ApiError` | A call's answer that is not 2xx. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
+| `checkResponse` | Checks `response` against the schema the endpoint `handler` declares for its status. |
 | `contract` | Declares an endpoint's contract. |
 | `contractMismatches` | Endpoints whose `implement(contract, …)` names another method or path than their route's (`"GET /api/users/[id]. |
 | `createClient` | Creates the typed client. |
@@ -2883,7 +3075,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `readInput` | Validates params, query and body against a route's JSON Schemas (also used for docs tests). |
 | `resolveSchema` | A source's JSON Schema and validator, worked out once per source. |
 | `route` | An endpoint with typed, validated input. |
-| `routeSchemas` | The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without. |
+| `routeSchemas` | The JSON Schemas a route validates with (written to `operations.json` for the Rust runtime); `{}` for a source without. |
 | `s` | The schema builders. |
 | `Schema` | A value's shape. |
 | `SchemaError` | What `parse` throws. |
@@ -2904,28 +3096,21 @@ function apiDts(doc: Json, module?: string): string
 
 #### `ApiError`
 
-A non-2xx answer; `problem` is the RFC 9457 body when the server sent one.
+A call's answer that is not 2xx: its `status`, and `problem`, the RFC 9457 body when the server sent JSON (else
+`null`). `isApiError<typeof getUser>(e)` types `problem` by `status`.
 
 ```ts
-class ApiError extends Error {
-    readonly status: number;
-    readonly problem: {
-        title?: string;
-        detail?: string;
-        errors?: {
-            path: string;
-            message: string;
-        }[];
-    } | null;
+class ApiError<F extends {
+    status: number;
+    problem: unknown;
+} = {
+    status: number;
+    problem: ProblemBody | null;
+}> extends Error {
+    readonly status: F['status'];
+    readonly problem: F['problem'];
     readonly response: Response;
-    constructor(status: number, problem: {
-        title?: string;
-        detail?: string;
-        errors?: {
-            path: string;
-            message: string;
-        }[];
-    } | null, response: Response);
+    constructor(status: F['status'], problem: F['problem'], response: Response);
 }
 ```
 
@@ -2936,6 +3121,16 @@ query (arrays repeat the key).
 
 ```ts
 function buildUrl(base: string, path: string, params?: Record<string, unknown>, query?: Record<string, unknown>): string
+```
+
+#### `checkResponse`
+
+Checks `response` against the schema the endpoint `handler` declares for its status. A JSON body that doesn't
+match becomes a 500 problem naming the operation (`GET /api/users/[id]`), with each field that is wrong in
+`errors`, and is logged; any other answer is returned as it is.
+
+```ts
+function checkResponse(handler: unknown, operation: string, response: Response): Promise<Response>
 ```
 
 #### `contract`
@@ -2960,7 +3155,8 @@ function contractMismatches(routes: RouteDef[]): string[]
 
 #### `createClient`
 
-Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths.
+Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths. `timeout`, `retry` and the
+hooks apply to every call; a call's own `timeout` and `retry` win.
 
 ```ts
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
@@ -3028,10 +3224,11 @@ function openapiPath(pattern: string): string
 
 #### `operationSchemas`
 
-Validation schemas per operation (`"GET /api/users/[id]"`), for the Rust runtime.
+Validation schemas per operation (`"GET /api/users/[id]"`), for the Rust runtime. `responses`: with the response
+schemas, when responses are checked (`api.validateResponses`).
 
 ```ts
-function operationSchemas(routes: RouteDef[]): Record<string, ReturnType<typeof routeSchemas>>
+function operationSchemas(routes: RouteDef[], responses?: boolean): Record<string, ReturnType<typeof routeSchemas>>
 ```
 
 #### `parseSearch`
@@ -3118,14 +3315,16 @@ function route<P extends SchemaSource | undefined = undefined, Q extends SchemaS
 
 #### `routeSchemas`
 
-The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without.
+The JSON Schemas a route validates with (written to `operations.json` for the Rust runtime); `{}` for a source
+without. `responses`: also its responses' schemas by status, for response validation (`api.validateResponses`).
 
 ```ts
-function routeSchemas(spec: RouteHandler['openapi']): {
+function routeSchemas(spec: RouteHandler['openapi'], responses?: boolean): {
     params?: Record<string, unknown>;
     query?: Record<string, unknown>;
     body?: Record<string, unknown>;
     bodyOptional?: boolean;
+    responses?: Record<string, Record<string, unknown>>;
 }
 ```
 
@@ -3260,6 +3459,8 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 
 | Type | What it is |
 | --- | --- |
+| `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it). |
+| `ApiResult` | What a call with `throw. |
 | `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
 | `ClientOptions` |  |
@@ -3292,6 +3493,22 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
 | `TypeOnly` | `type<T>()`. |
 
+#### `ApiErrorOf`
+
+The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it).
+
+```ts
+type ApiErrorOf<E, M extends HttpMethod = 'GET'> = Thrown<Op<E, M>>
+```
+
+#### `ApiResult`
+
+What a call with `throw: false` resolves to: `{ ok: true; data } | { ok: false; status: 404; problem } | …`.
+
+```ts
+type ApiResult<E, M extends HttpMethod = 'GET'> = Result<Op<E, M>, Field<Op<E, M>, 'response', unknown>>
+```
+
 #### `Body`
 
 The validated body of an operation, `undefined` without one.
@@ -3307,6 +3524,11 @@ type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
 | `baseUrl?` | `string` | Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. |
 | `headers?` | `HeadersInit` |  |
 | `fetch?` | `typeof fetch` |  |
+| `timeout?` | `number` | Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). Default: none. |
+| `retry?` | `RetryPolicy` | When to try a failed call again: `backoff()`, or a policy of your own. Default: never. |
+| `onRequest?` | `RequestHook \| readonly RequestHook[]` | Before each try, in order: set a token or a tracing header on `request.init.headers`. |
+| `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
+| `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. |
 
 #### `Contract`
 

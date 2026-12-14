@@ -75,6 +75,18 @@ test('testClient as(): a visitor signed in through the session cookie the app re
   expect(me.authAge).toBeLessThan(5)
 })
 
+test('response validation: on in dev and tests, off in a production build', async () => {
+  await using dev = await loadApp(import.meta.dir)
+  const res = await testClient(dev).fetch('/api/count')
+  expect(res.status).toBe(500)
+  expect(await res.json()).toMatchObject({
+    detail: 'The 200 response of GET /api/count does not match its schema.',
+    errors: [{ path: '/n', message: 'Expected number' }],
+  })
+  await using production = await loadApp(import.meta.dir, { dev: false })
+  expect(await (await testClient(production).fetch('/api/count')).json()).toEqual({ n: 'one' })
+})
+
 test('clock and mockFetch', async () => {
   const start = Date.now()
   clock.advance('2h')

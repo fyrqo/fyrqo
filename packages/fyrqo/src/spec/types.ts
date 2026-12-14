@@ -454,13 +454,15 @@ export interface LimitOptions {
   keepAliveTimeout?: number
 }
 
-/** The input schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation). */
+/** The schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation). */
 export interface Operation {
   params?: JsonSchema
   query?: JsonSchema
   body?: JsonSchema
   /** The body may be missing. */
   bodyOptional?: boolean
+  /** Status (or `default`) → schema of the response body, when responses are checked (`api.validateResponses`). */
+  responses?: Record<string, JsonSchema>
 }
 
 export interface PathRule {

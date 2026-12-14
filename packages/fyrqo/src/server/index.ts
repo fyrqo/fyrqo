@@ -16,6 +16,7 @@ export type {
   HookContext,
   Hooks,
   Init,
+  ResponseChecker,
   SearchParser,
   TypedResponse,
 } from './handler.ts'

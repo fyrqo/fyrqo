@@ -1,3 +1,4 @@
+export { checkResponse } from './check-response.ts'
 export {
   ApiError,
   buildUrl,
@@ -23,6 +24,8 @@ export {
 } from './document.ts'
 export type { FromSchema } from './from-schema.ts'
 export type {
+  ApiErrorOf,
+  ApiResult,
   Body,
   ErrorOf,
   HttpMethod,

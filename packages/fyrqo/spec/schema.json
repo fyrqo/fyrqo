@@ -1198,9 +1198,16 @@
           "type": "boolean",
           "default": false,
           "description": "The body may be missing."
+        },
+        "responses": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonSchema"
+          },
+          "description": "Status (or `default`) → schema of the response body, when responses are checked (`api.validateResponses`)."
         }
       },
-      "description": "The input schemas of one `route()`: an entry of `operations.json` (`\"GET /api/users/[id]\"` → operation)."
+      "description": "The schemas of one `route()`: an entry of `operations.json` (`\"GET /api/users/[id]\"` → operation)."
     },
     "PathRule": {
       "type": "object",

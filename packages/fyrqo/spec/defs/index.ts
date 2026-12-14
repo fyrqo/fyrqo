@@ -996,10 +996,16 @@ const Operation = s
     query: JsonSchema.optional(),
     body: JsonSchema.optional(),
     bodyOptional: s.boolean().default(false).describe('The body may be missing.'),
+    responses: s
+      .record(JsonSchema)
+      .optional()
+      .describe(
+        'Status (or `default`) → schema of the response body, when responses are checked (`api.validateResponses`).',
+      ),
   })
   .named('Operation')
   .describe(
-    'The input schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).',
+    'The schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).',
   )
 
 const ContractSchemas = s

@@ -195,15 +195,19 @@ export function openapiDocument(
   return doc
 }
 
-/** Validation schemas per operation (`"GET /api/users/[id]"`), for the Rust runtime. */
+/**
+ * Validation schemas per operation (`"GET /api/users/[id]"`), for the Rust runtime. `responses`: with the response
+ * schemas, when responses are checked (`api.validateResponses`).
+ */
 export function operationSchemas(
   routes: RouteDef[],
+  responses = false,
 ): Record<string, ReturnType<typeof routeSchemas>> {
   const out: Record<string, ReturnType<typeof routeSchemas>> = {}
   for (const r of routes) {
     for (const method of METHODS) {
       const fn = r.endpoint?.[method] as Partial<RouteHandler> | undefined
-      if (fn?.openapi) out[`${method} ${r.pattern}`] = routeSchemas(fn.openapi)
+      if (fn?.openapi) out[`${method} ${r.pattern}`] = routeSchemas(fn.openapi, responses)
     }
     // A route's `search` schema (the page's, else the endpoint's): `ctx.search` on both runtimes.
     const search = r.page?.search ?? r.endpoint?.search

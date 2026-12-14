@@ -110,6 +110,9 @@ const me = await app.get('/api/me') // typed like createClient
 - `loadApp(root)` builds the app (a development build in a temporary folder) and returns its handler. Public
   files are served as a host serves them. `close()` removes the build; `await using` calls it for you.
 - `testClient(handler)` calls it with real routing, hooks, guards, validation and rules, and no port.
+- A development build checks each endpoint's answer against its declared `responses`
+  ([response validation](/docs/openapi#response-validation)): a handler that returns the wrong shape fails the test
+  with a `500` problem naming the operation and the field.
 - It keeps cookies like a browser (`cookies: false` turns that off) and follows redirects with
   `followRedirects: true`.
 - It also takes any `(request) => Response` or `{ fetch }`, such as a service or a hand-built handler.

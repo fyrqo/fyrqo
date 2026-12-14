@@ -1,0 +1,5 @@
+---
+'fyrqo': minor
+---
+
+Typed errors, response validation and a sturdier client (RFC 0019). The typed client's errors are typed by the statuses an endpoint declares in `responses`: `isApiError<typeof getUser>(e)` narrows `e.problem` by `e.status`, and `throw: false` resolves to `{ ok: true, data } | { ok: false, status, problem }` instead of throwing (`ApiResult`, `ApiErrorOf`). In `fyrqo dev` and tests, each endpoint's answer is checked against its declared schema, and a mismatch becomes a 500 problem naming the operation and the fields, with the same bytes on both runtimes; `api.validateResponses` turns it on or off per stage, and production builds carry none of it. `createClient` and each call take `timeout` (per try, `AbortSignal.timeout` semantics, combined with the call's `signal`), `retry` with `backoff()` (idempotent methods or an `Idempotency-Key`, exponential backoff with full jitter, `Retry-After` honoured), and `onRequest`, `onResponse` and `onError` hooks. An empty answer body now reads as `undefined` instead of `''`. See [Typed errors](https://www.fyrqo.com/docs/openapi#typed-errors).

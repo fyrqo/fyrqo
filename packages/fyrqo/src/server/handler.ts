@@ -145,6 +145,16 @@ export interface AppOptions extends Omit<Spec.AppOptions, 'cache' | 'jobs' | 'se
   session?: SessionSettings
 }
 
+/**
+ * Checks an endpoint's answer against the schema its `route()` declares for the status (`checkResponse` from
+ * `@fyrqo/openapi`). The generated server entry passes it in `fyrqo dev`, tests and with `api.validateResponses`.
+ */
+export type ResponseChecker = (
+  handler: unknown,
+  operation: string,
+  response: Response,
+) => Response | Promise<Response>
+
 /** What `handle` in `src/hooks.ts` receives: the request, before routing. */
 export type HookContext = Omit<RequestContext, 'params' | 'search'>
 
@@ -237,6 +247,8 @@ export interface App {
   channels?: Record<string, ChannelModule>
   /** Parses `search` schemas of route modules into `ctx.search`. */
   parseSearch?: SearchParser
+  /** Checks endpoint answers against their declared schemas (`api.validateResponses`). */
+  checkResponse?: ResponseChecker
   /** Locale resolution and links (`@fyrqo/i18n/resolve`), when the app has `i18n`. */
   i18n?: I18nRuntime
   /** Copies the build rendered of routes with `prerender` and `revalidate`, by path: the cache starts with them. */
@@ -993,9 +1005,16 @@ export function createHandler(app: App): Handler {
         endpoint: true,
         render: () => {
           const request = new Request(url)
-          return callEndpoint(endpoint, shared(ctx, request, new Headers()))
+          return checkedAnswer(
+            app,
+            route,
+            endpoint,
+            shared(ctx, request, new Headers()),
+            callEndpoint,
+          )
         },
-        alone: async () => withHeaders(await answerEndpoint(endpoint, ctx), requestHeaders),
+        alone: async () =>
+          withHeaders(await checkedAnswer(app, route, endpoint, ctx), requestHeaders),
       }
     const page = route.page
     if (!page) return undefined
@@ -1650,7 +1669,9 @@ export function createHandler(app: App): Handler {
           const endpoint = route.endpoint
           const fromCache = cachedRoute(route, ctx, headers, endpoint)
           if (fromCache) return answer(await cached.serve(fromCache, ctx))
-          return answer(withHeaders(await once(() => answerEndpoint(endpoint, ctx)), headers))
+          return answer(
+            withHeaders(await once(() => checkedAnswer(app, route, endpoint, ctx)), headers),
+          )
         }
         const fromCache = cachedRoute(route, ctx, headers, undefined)
         if (fromCache) return answer(await cached.serve(fromCache, ctx))
@@ -1799,6 +1820,21 @@ async function answerEndpoint(mod: EndpointModule, ctx: RequestContext): Promise
     copy.headers.set('cache-control', cache)
     return copy
   }
+}
+
+/** An endpoint's answer, checked against the schema it declares when the app checks responses (in dev, say). */
+async function checkedAnswer(
+  app: App,
+  route: RouteDef,
+  mod: EndpointModule,
+  ctx: RequestContext,
+  call = answerEndpoint,
+): Promise<Response> {
+  const response = await call(mod, ctx)
+  const method = ctx.request.method
+  return app.checkResponse && method !== 'HEAD'
+    ? app.checkResponse(Reflect.get(mod, method), `${method} ${route.pattern}`, response)
+    : response
 }
 
 async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {

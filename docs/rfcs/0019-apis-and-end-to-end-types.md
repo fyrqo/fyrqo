@@ -463,3 +463,20 @@ section includes one example repository per topology, each tested in CI.
   it. In the Rust build a hook is a function declared in the file and named in the list.
 - **Hooks, not yet:** typed `locals` from what `before` hooks return (`.fyrqo` types), `ctx.route.id`, hooks for
   channel connections, and `#[fyrqo::before]`/`#[fyrqo::after]` for Rust crates.
+- **Typed errors (§5):** `ApiError` stays what a failed call throws. `isApiError<E, M>(e)` types it for an endpoint
+  named as `ErrorOf` takes one, and `throw: false` resolves to `{ ok: true, status, data, response } | { ok: false,
+  status, problem, response }` (`ApiResult<E, M>`). Statuses are the finite union `ErrorStatus` (300 to 599), so the
+  declared ones narrow to their own body and every other one to the plain problem (`ProblemBody | null`). Network
+  failures and timeouts still reject with `throw: false`.
+- **Response validation (§5):** `api.validateResponses` (per stage; on in `dev`, which tests' `loadApp` uses, off in
+  `preview` and production). Only then does the server entry import `checkResponse` and `operations.json` carry the
+  response schemas, so a production build has none of it. A JSON body (`application/json`, `+json`) that breaks the
+  schema of its status (or `default`) becomes a `500` problem, `detail` naming the status and the operation
+  (`GET /api/users/[id]`) and `errors` the fields, logged as well; the same bytes on both runtimes. Undeclared
+  statuses, other media types and `HEAD` pass.
+- **Client (§5):** `timeout` bounds each try (`AbortSignal.timeout`, combined with the call's `signal` through
+  `AbortSignal.any`). `retry` is a policy, `(failure) => ms | undefined`; `backoff()` is the built-in one, a module
+  of its own so apps that don't retry carry none of it (idempotent methods or an `Idempotency-Key`, network
+  failures, timeouts and 408/425/429/500/502/503/504, full jitter, `Retry-After` up to a bound, limits in
+  `defaults.ts`). Hooks are `onRequest` (each try), `onResponse` (may replace the answer) and `onError` (once per
+  failed call), each a function or a list.

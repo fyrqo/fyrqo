@@ -422,6 +422,49 @@ pub fn invalid(issues: &[Issue]) -> crate::Response {
     problem(400, "Bad Request", Some("The request is invalid."), Some(issues))
 }
 
+/// `application/json` and the `+json` types (`application/problem+json`): the bodies response validation checks,
+/// as `isJsonType` in `@fyrqo/openapi`.
+pub fn is_json_type(content_type: Option<&str>) -> bool {
+    let t = content_type.unwrap_or_default().split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    t == "application/json" || (t.starts_with("application/") && t.ends_with("+json"))
+}
+
+/// The detail of a response that breaks its schema: the text of `responseMismatch` in `@fyrqo/openapi`.
+pub fn response_mismatch(operation: &str, status: u16) -> String {
+    format!("The {status} response of {operation} does not match its schema.")
+}
+
+/// Response validation (`api.validateResponses`), as `checkResponse` in `@fyrqo/openapi`: an endpoint's JSON answer is
+/// checked against the schema its operation declares for the status (else for `default`). One that doesn't match
+/// becomes a 500 problem naming the operation (`GET /api/users/[id]`) and each wrong field, with the same bytes as
+/// the TS runtime's, and is logged; any other answer comes back as it was.
+pub async fn check_response(op: &Operation, operation: &str, response: crate::Response) -> crate::Response {
+    let status = response.status().as_u16();
+    let Some(schema) = op.responses.as_ref().and_then(|r| r.get(&status.to_string()).or_else(|| r.get("default")))
+    else {
+        return response;
+    };
+    let content_type = response.headers().get(http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok());
+    if !is_json_type(content_type) {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let bytes = body.bytes(None).await.ok();
+    let parsed = bytes.as_ref().and_then(|b| serde_json::from_slice::<Json>(crate::body::without_bom(b)).ok());
+    let issues = match parsed {
+        Some(json) => validate(schema, &Value::from(json), "", false).1,
+        None => vec![Issue { path: String::new(), message: "Invalid JSON".into() }],
+    };
+    if issues.is_empty() {
+        return http::Response::from_parts(parts, crate::Body::Full(bytes.unwrap_or_default()));
+    }
+    let detail = response_mismatch(operation, status);
+    let lines: Vec<String> =
+        issues.iter().map(|i| format!("  {}: {}", if i.path.is_empty() { "/" } else { &i.path }, i.message)).collect();
+    eprintln!("[fyrqo] {detail}\n{}", lines.join("\n"));
+    problem(500, crate::http_rules::status_title(500), Some(&detail), Some(&issues))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

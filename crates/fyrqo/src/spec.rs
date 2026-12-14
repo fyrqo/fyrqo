@@ -749,7 +749,7 @@ pub struct JobSpec {
     pub timezone: Option<String>,
 }
 
-/// The input schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).
+/// The schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct Operation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -761,6 +761,9 @@ pub struct Operation {
     /// The body may be missing.
     #[serde(rename = "bodyOptional", default)]
     pub body_optional: bool,
+    /// Status (or `default`) → schema of the response body, when responses are checked (`api.validateResponses`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responses: Option<IndexMap<String, serde_json::Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]

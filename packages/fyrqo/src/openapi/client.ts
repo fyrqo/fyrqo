@@ -13,6 +13,8 @@ import {
   type SearchInput,
   searchString,
 } from '#router'
+import { ApiError, type Result } from './errors.ts'
+import type { RetryPolicy } from './retry.ts'
 
 /** Filled in by the generated `.fyrqo/types/api.d.ts`. */
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
@@ -90,44 +92,74 @@ type PathsWith<P, M extends Method> = {
 }[keyof P] &
   string
 type OpOf<P, K extends keyof P, M extends Method> = P[K] extends Record<M, infer O> ? O : never
-type Args<O> = (O extends { params: infer X } ? { params: X } : { params?: undefined }) &
+
+/** What one call may add, whatever the endpoint: these override the client's own. */
+export interface CallOptions {
+  headers?: HeadersInit
+  /** Aborts the call (with the retries and the waits between them). */
+  signal?: AbortSignal
+  /** Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). */
+  timeout?: number
+  /** When to try again (`backoff()`), or `false` for this call never to. */
+  retry?: RetryPolicy | false
+}
+type Input<O> = (O extends { params: infer X } ? { params: X } : { params?: undefined }) &
   (O extends { query: infer X } ? { query?: X } : { query?: undefined }) &
-  (O extends { body: infer X } ? { body: X } : { body?: undefined }) & {
-    headers?: HeadersInit
-    signal?: AbortSignal
-  }
+  (O extends { body: infer X } ? { body: X } : { body?: undefined }) &
+  CallOptions
+/** A call that throws `ApiError` for an answer that isn't 2xx (the default). */
+type Args<O> = Input<O> & { throw?: true }
+/** A call that resolves to `{ ok, … }` whatever the status. */
+type ResultArgs<O> = Input<O> & { throw: false }
+type ArgList<O> = O extends { params: unknown } | { body: unknown }
+  ? [args: Args<O>]
+  : [args?: Args<O>]
 type Res<O> = O extends { response: infer R } ? R : unknown
+
+/** One try of a call, as the hooks see it: a hook may change `url` or `init` (`init.headers.set(…)`). */
+export interface ClientRequest {
+  /** The full URL, params and query filled in. */
+  url: string
+  /** What goes to `fetch`. */
+  init: RequestInit & { method: string; headers: Headers }
+  /** 0 for the first try, 1 for the first retry, and so on. */
+  attempt: number
+}
+
+/** Runs before each try (auth tokens, tracing headers). */
+export type RequestHook = (request: ClientRequest) => unknown
+/** Runs on each answer before it is read; returning a `Response` replaces it. */
+export type ResponseHook = (
+  response: Response,
+  request: ClientRequest,
+  // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing keeps the response.
+) => Response | void | Promise<Response | void>
+/** Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error. */
+export type ErrorHook = (error: unknown, request: ClientRequest) => unknown
 
 export interface ClientOptions {
   /** Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. */
   baseUrl?: string
   headers?: HeadersInit
   fetch?: typeof fetch
-}
-
-/** A non-2xx answer; `problem` is the RFC 9457 body when the server sent one. */
-export class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    readonly problem: {
-      title?: string
-      detail?: string
-      errors?: { path: string; message: string }[]
-    } | null,
-    readonly response: Response,
-  ) {
-    super(problem?.detail ?? problem?.title ?? `HTTP ${status}`)
-    this.name = 'ApiError'
-  }
+  /** Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). Default: none. */
+  timeout?: number
+  /** When to try a failed call again: `backoff()`, or a policy of your own. Default: never. */
+  retry?: RetryPolicy
+  /** Before each try, in order: set a token or a tracing header on `request.init.headers`. */
+  onRequest?: RequestHook | readonly RequestHook[]
+  /** On each answer, in order, before it is read: a hook may return another `Response`. */
+  onResponse?: ResponseHook | readonly ResponseHook[]
+  /** Once per failed call, after its retries. */
+  onError?: ErrorHook | readonly ErrorHook[]
 }
 
 /** Untyped calls (no `ApiPaths` yet, or `createClient<any>()`). */
-type Loose = {
+type Loose = CallOptions & {
   params?: Record<string, unknown>
   query?: Record<string, unknown>
   body?: unknown
-  headers?: HeadersInit
-  signal?: AbortSignal
+  throw?: boolean
 }
 
 /** The client as it runs: each method sends what it is given and returns what the server sent. */
@@ -144,24 +176,27 @@ interface Callable {
 type CallOp<C> = C extends { readonly '~types'?: infer T } ? CallArgs<NonNullable<T>> : never
 
 /** `call(contract, args)`: the contract's method and path, typed by its schemas. */
-type Call = <C extends Callable>(
-  contract: C,
-  ...args: CallOp<C> extends { params: unknown } | { body: unknown }
-    ? [args: Args<CallOp<C>>]
-    : [args?: Args<CallOp<C>>]
-) => Promise<Res<CallOp<C>>>
+interface Call {
+  <C extends Callable>(
+    contract: C,
+    args: ResultArgs<CallOp<C>>,
+  ): Promise<Result<CallOp<C>, Res<CallOp<C>>>>
+  <C extends Callable>(contract: C, ...args: ArgList<CallOp<C>>): Promise<Res<CallOp<C>>>
+}
+
+/** One method of the client (`get`, `post`…): typed by the path's operation. */
+interface Verb<P, M extends Method> {
+  <K extends PathsWith<P, M>>(
+    path: K,
+    args: ResultArgs<OpOf<P, K, M>>,
+  ): Promise<Result<OpOf<P, K, M>, Res<OpOf<P, K, M>>>>
+  <K extends PathsWith<P, M>>(path: K, ...args: ArgList<OpOf<P, K, M>>): Promise<Res<OpOf<P, K, M>>>
+}
 
 export type Client<P> = 0 extends 1 & P
   ? // biome-ignore lint/suspicious/noExplicitAny: untyped calls return what the server sent.
     { [M in Method]: (path: string, args?: Loose) => Promise<any> } & { call: Call }
-  : {
-      [M in Method]: <K extends PathsWith<P, M>>(
-        path: K,
-        ...args: OpOf<P, K, M> extends { params: unknown } | { body: unknown }
-          ? [args: Args<OpOf<P, K, M>>]
-          : [args?: Args<OpOf<P, K, M>>]
-      ) => Promise<Res<OpOf<P, K, M>>>
-    } & { call: Call }
+  : { [M in Method]: Verb<P, M> } & { call: Call }
 
 /**
  * Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the
@@ -187,48 +222,125 @@ export function buildUrl(
   return `${base.replace(/\/$/, '')}${filled}${searchString(query)}`
 }
 
-/** Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths. */
+/** A body: JSON when the answer says so, else text; `undefined` when there is none. */
+async function read(response: Response): Promise<unknown> {
+  const text = await response.text()
+  if (text === '') return undefined
+  return (response.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) : text
+}
+
+/** Waits `ms`, or fails with the signal's reason as soon as the caller aborts. */
+const sleep = (ms: number, signal: AbortSignal | undefined): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const stop = (): void => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', stop, { once: true })
+  })
+
+/**
+ * Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths. `timeout`, `retry` and the
+ * hooks apply to every call; a call's own `timeout` and `retry` win.
+ */
 export function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
 // One request per method, whatever the path: the types of `P` describe what the server answers, which the client
 // can only send and hand back. What runs is the untyped client; the signature above is the typed view of it.
 export function createClient<P>(options: ClientOptions = {}): Client<P> | UntypedClient {
   const f = options.fetch ?? globalThis.fetch.bind(globalThis)
   const base = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
+  const onRequest = options.onRequest ? [options.onRequest].flat() : []
+  const onResponse = options.onResponse ? [options.onResponse].flat() : []
+  const onError = options.onError ? [options.onError].flat() : []
   const call =
     (method: string) =>
-    async (
-      path: string,
-      args: {
-        params?: Record<string, unknown>
-        query?: Record<string, unknown>
-        body?: unknown
-        headers?: HeadersInit
-        signal?: AbortSignal
-      } = {},
-    ) => {
+    async (path: string, args: Loose = {}): Promise<unknown> => {
       const headers = new Headers(options.headers)
       for (const [k, v] of new Headers(args.headers)) headers.set(k, v)
       headers.set('accept', 'application/json')
-      const init: RequestInit = { method: method.toUpperCase(), headers }
-      if (args.signal) init.signal = args.signal
-      if (args.body !== undefined) {
-        headers.set('content-type', 'application/json')
-        init.body = JSON.stringify(args.body)
+      const body = args.body === undefined ? undefined : JSON.stringify(args.body)
+      if (body !== undefined) headers.set('content-type', 'application/json')
+      const url = buildUrl(base, path, args.params, args.query)
+      const { signal: caller, timeout = options.timeout, retry = options.retry } = args
+      for (let attempt = 0; ; attempt++) {
+        const timer = timeout === undefined ? undefined : AbortSignal.timeout(timeout)
+        const signal = caller && timer ? AbortSignal.any([caller, timer]) : (caller ?? timer)
+        const request: ClientRequest = {
+          url,
+          init: { method, headers: new Headers(headers) },
+          attempt,
+        }
+        if (body !== undefined) request.init.body = body
+        if (signal) request.init.signal = signal
+        for (const hook of onRequest) await hook(request)
+        let response: Response | undefined
+        let failure: unknown
+        try {
+          response = await f(request.url, request.init)
+          for (const hook of onResponse) response = (await hook(response, request)) ?? response
+        } catch (e) {
+          response = undefined
+          failure = e
+        }
+        const wait =
+          retry && !caller?.aborted && !response?.ok
+            ? retry({
+                attempt: attempt + 1,
+                method,
+                headers: request.init.headers,
+                response,
+                error: failure,
+              })
+            : undefined
+        if (wait !== undefined) {
+          // The answer is dropped: free its connection.
+          response?.body?.cancel().catch(() => {})
+          await sleep(wait, caller)
+          continue
+        }
+        if (response)
+          try {
+            const data = await read(response)
+            if (response.ok)
+              return args.throw === false
+                ? { ok: true, status: response.status, data, response }
+                : data
+            failure = new ApiError<{ status: number; problem: unknown }>(
+              response.status,
+              typeof data === 'object' ? data : null,
+              response,
+            )
+          } catch (e) {
+            failure = e
+          }
+        for (const hook of onError) await hook(failure, request)
+        if (args.throw === false && failure instanceof ApiError)
+          return { ok: false, status: failure.status, problem: failure.problem, response }
+        throw failure
       }
-      const res = await f(buildUrl(base, path, args.params, args.query), init)
-      const type = res.headers.get('content-type') ?? ''
-      const data = type.includes('json') ? await res.json() : await res.text()
-      if (!res.ok) throw new ApiError(res.status, typeof data === 'object' ? data : null, res)
-      return data
     }
   return {
-    get: call('get'),
-    post: call('post'),
-    put: call('put'),
-    patch: call('patch'),
-    delete: call('delete'),
+    get: call('GET'),
+    post: call('POST'),
+    put: call('PUT'),
+    patch: call('PATCH'),
+    delete: call('DELETE'),
     call: (c: Callable, args?: Loose) => call(c.method)(c.path, args),
   }
 }
 
+export {
+  ApiError,
+  type ErrorStatus,
+  type Failure,
+  isApiError,
+  type ProblemBody,
+  type Result,
+  type SuccessStatus,
+} from './errors.ts'
 export type * from './helpers.ts'
+export { type BackoffOptions, backoff, type RetryContext, type RetryPolicy } from './retry.ts'
