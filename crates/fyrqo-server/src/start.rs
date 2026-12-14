@@ -123,17 +123,19 @@ pub fn serve_options(dist: &Path) -> std::io::Result<ServeOptions> {
     serde_json::from_value(v).map_err(|e| invalid("serve.json", e))
 }
 
+/// The platform of build-time rendering: no `env` bindings, and its own HTTP client for the pages' `fetch`.
+fn build_platform() -> ServerPlatform {
+    ServerPlatform::background(
+        Arc::new(HashMap::new()),
+        tokio_util::task::TaskTracker::new(),
+        Arc::new(crate::outbound::Client::new(None)),
+    )
+}
+
 /// Renders `paths` to HTML files in `client_dir` (`/about` → `about.html`), once per locale
 /// with `i18n` (`/es/about.html`…); returns the root-relative paths of the files written.
 pub async fn prerender(app: &fyrqo::App, paths: &[&str], client_dir: &Path) -> std::io::Result<Vec<String>> {
-    let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
-        env: Arc::new(HashMap::new()),
-        tasks: tokio_util::task::TaskTracker::new(),
-        client: None,
-        request_id: None,
-        trace_id: None,
-        observe: fyrqo::timing::Observe::default(),
-    });
+    let platform: Arc<dyn Platform> = Arc::new(build_platform());
     let mut done = Vec::new();
     for path in paths {
         for page in app.static_pages(path) {
@@ -177,14 +179,7 @@ pub struct RenderJob {
 /// Renders `jobs` to files under `out` (static site generation): complete HTML, streamed
 /// regions included.
 pub async fn render(app: &fyrqo::App, jobs: &[RenderJob], out: &Path) -> std::io::Result<usize> {
-    let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
-        env: Arc::new(HashMap::new()),
-        tasks: tokio_util::task::TaskTracker::new(),
-        client: None,
-        request_id: None,
-        trace_id: None,
-        observe: fyrqo::timing::Observe::default(),
-    });
+    let platform: Arc<dyn Platform> = Arc::new(build_platform());
     for job in jobs {
         // An absolute URL: a locale's domain (`i18n` with `domain` routing).
         let url = if job.path.starts_with("http") { job.path.clone() } else { format!("http://localhost{}", job.path) };

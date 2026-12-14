@@ -102,6 +102,7 @@ import {
 import { idempotently } from './idempotency.ts'
 import { type AppJobs, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
+import { configureFetch } from './outbound.ts'
 import { field, platformEnv } from './platform.ts'
 import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
@@ -788,6 +789,8 @@ const wantsHtml = (request: Request): boolean =>
 /** Creates the request handler for an app: a plain `(Request) => Response`, runnable anywhere. */
 export function createHandler(app: App): Handler {
   const match = createMatcher(app.routes)
+  // `server.fetch`: the limits of the app's own `fetch` calls (`./outbound.ts`).
+  configureFetch(app.options?.fetch)
   const dev = app.options?.dev ?? false
   const cors = app.options?.cors || null
   // Without rules from the build (an app made by hand), the default security headers.

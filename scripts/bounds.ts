@@ -56,6 +56,9 @@ export const BOUNDS: Record<string, Bound> = {
   ),
   'server/cache.ts:hosts': limit('CACHE_MAX_HOSTS'),
   'server/cache.ts:locales': keys("The app's locales (`i18n.locales`)."),
+  'server/outbound.ts:origins': emptied(
+    'The origins `fetch` calls are in flight to or waiting for; one leaves when its last call ends.',
+  ),
   'server/session.ts:unusable': keys(
     'Why sessions have no usable keys: the few messages `sessionKeys` gives (none set, too short), per variable name.',
   ),

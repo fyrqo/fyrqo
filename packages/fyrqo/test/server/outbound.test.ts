@@ -1,0 +1,203 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { gzipSync } from 'node:zlib'
+import { allowedHost, configureFetch, fetch } from '../../src/server/outbound.ts'
+
+// The upstream: what each path answers. The messages checked here are the Rust runtime's
+// (`crates/fyrqo-server/tests/outbound.rs`), word for word.
+const upstream = Bun.serve({
+  port: 0,
+  hostname: '127.0.0.1',
+  async fetch(req) {
+    const url = new URL(req.url)
+    if (url.pathname === '/json')
+      return Response.json(
+        { a: 1 },
+        {
+          headers: [
+            ['x-many', 'one'],
+            ['x-many', 'two'],
+          ],
+        },
+      )
+    if (url.pathname === '/echo')
+      return Response.json({
+        method: req.method,
+        authorization: req.headers.get('authorization'),
+        cookie: req.headers.get('cookie'),
+        type: req.headers.get('content-type'),
+        agent: req.headers.get('user-agent'),
+        body: await req.text(),
+      })
+    if (url.pathname === '/slow') {
+      await Bun.sleep(Number(url.search.slice(1) || 2000))
+      return new Response('late')
+    }
+    if (url.pathname === '/big') return new Response('x'.repeat(2000))
+    if (url.pathname === '/gzip')
+      return new Response(gzipSync('y'.repeat(4000)), { headers: { 'content-encoding': 'gzip' } })
+    if (url.pathname === '/to') {
+      const [status, to] = url.search.slice(1).split(/&(.*)/s)
+      return new Response(null, { status: Number(status), headers: { location: to ?? '/' } })
+    }
+    if (url.pathname === '/loop')
+      return new Response(null, { status: 302, headers: { location: '/loop' } })
+    if (url.pathname === '/count') {
+      await Bun.sleep(200)
+      return new Response('ok')
+    }
+    return new Response('not found', { status: 404 })
+  },
+})
+const base = `http://127.0.0.1:${upstream.port}`
+
+afterEach(() => configureFetch(undefined))
+afterAll(() => upstream.stop(true))
+
+const thrown = async (call: Promise<unknown>): Promise<{ name: string; message: string }> => {
+  try {
+    await call
+  } catch (e) {
+    if (e instanceof Error) return { name: e.name, message: e.message }
+  }
+  throw new Error('expected an error')
+}
+
+test('status, headers and JSON', async () => {
+  const res = await fetch(`${base}/json`)
+  expect([res.ok, res.status, res.statusText]).toEqual([true, 200, 'OK'])
+  expect(res.headers.get('X-Many')).toBe('one, two')
+  expect(res.headers.get('x-none')).toBeNull()
+  expect(((await res.json()) as { a: number }).a).toBe(1)
+  expect(await thrown(res.text())).toEqual({
+    name: 'TypeError',
+    message: 'fetch: the body has already been read',
+  })
+  const missing = await fetch(`${base}/nothing`)
+  expect([missing.ok, missing.status]).toEqual([false, 404])
+  expect(await missing.text()).toBe('not found')
+})
+
+test('the request carries method, headers, body and the defaults', async () => {
+  const res = await fetch(`${base}/echo`, {
+    method: 'post',
+    headers: { authorization: 'Bearer t', connection: 'close' },
+    body: 'hello',
+  })
+  expect(await res.json()).toEqual({
+    method: 'POST',
+    authorization: 'Bearer t',
+    cookie: null,
+    type: 'text/plain;charset=UTF-8',
+    agent: 'fyrqo',
+    body: 'hello',
+  })
+  expect((await thrown(fetch('http://127.0.0.1:1/', { body: 'x' }))).message).toBe(
+    'fetch: a GET request cannot have a body',
+  )
+  expect((await thrown(fetch('http://127.0.0.1:1/', { method: 'TRACE' }))).message).toBe(
+    'fetch: TRACE is not allowed',
+  )
+  expect((await thrown(fetch('/relative'))).message).toBe('fetch: /relative is not a valid URL')
+  expect((await thrown(fetch('file:///etc/passwd'))).message).toBe(
+    'fetch: file: URLs are not supported in server code',
+  )
+})
+
+test('redirects follow the Fetch standard', async () => {
+  const post = (body: string): RequestInit => ({
+    method: 'POST',
+    headers: { authorization: 'Bearer t', cookie: 'c=1' },
+    body,
+  })
+  type Seen = { method: string; body: string; type: string | null; authorization: string | null }
+  // 303: a GET without the body; same origin, credentials kept.
+  let res = await fetch(`${base}/to?303&/echo`, post('b'))
+  expect(res.redirected).toBe(true)
+  let seen = (await res.json()) as Seen
+  expect([seen.method, seen.body, seen.type, seen.authorization]).toEqual([
+    'GET',
+    '',
+    null,
+    'Bearer t',
+  ])
+  // 307: method and body kept.
+  seen = (await (await fetch(`${base}/to?307&/echo`, post('b'))).json()) as Seen
+  expect([seen.method, seen.body]).toEqual(['POST', 'b'])
+  // Another origin (localhost, not 127.0.0.1): credentials dropped.
+  const other = `http://localhost:${upstream.port}/echo`
+  res = await fetch(`${base}/to?307&${other}`, post('b'))
+  expect(await res.json()).toMatchObject({ authorization: null, cookie: null, body: 'b' })
+  configureFetch({ redirects: 3 })
+  expect(await thrown(fetch(`${base}/loop`))).toEqual({
+    name: 'TypeError',
+    message: 'fetch: more than 3 redirects (server.fetch.redirects)',
+  })
+  configureFetch({ allow: ['127.0.0.1'] })
+  expect((await thrown(fetch(`${base}/to?302&${other}`))).message).toBe(
+    `fetch: localhost:${upstream.port} is not in server.fetch.allow`,
+  )
+})
+
+test('limits: time, size and failures', async () => {
+  configureFetch({ timeoutMs: 200 })
+  const started = performance.now()
+  expect(await thrown(fetch(`${base}/slow`))).toEqual({
+    name: 'TimeoutError',
+    message: 'fetch: no answer within 200 ms (server.fetch.timeoutMs)',
+  })
+  expect(performance.now() - started).toBeLessThan(1500)
+  configureFetch(undefined)
+  expect(await thrown(fetch(`${base}/slow`, { signal: AbortSignal.timeout(100) }))).toEqual({
+    name: 'TimeoutError',
+    message: 'The operation timed out.',
+  })
+  configureFetch({ responseBytes: 1000 })
+  expect((await thrown((await fetch(`${base}/big`)).text())).message).toBe(
+    'fetch: the response is over 1000 bytes (server.fetch.responseBytes)',
+  )
+  expect((await thrown((await fetch(`${base}/gzip`)).text())).message).toContain('over 1000 bytes')
+  configureFetch(undefined)
+  expect(await (await fetch(`${base}/gzip`)).text()).toBe('y'.repeat(4000))
+  // Nothing listening: `TypeError: fetch failed`, the reason as the cause.
+  const closed = Bun.serve({ port: 0, fetch: () => new Response() })
+  const port = closed.port
+  closed.stop(true)
+  try {
+    await fetch(`http://127.0.0.1:${port}/`)
+    throw new Error('expected an error')
+  } catch (e) {
+    expect(e).toBeInstanceOf(TypeError)
+    expect((e as TypeError).message).toBe('fetch failed')
+    expect((e as TypeError).cause).toBeDefined()
+  }
+})
+
+test('calls run at once; connectionsPerHost makes them wait their turn', async () => {
+  let started = performance.now()
+  const all = await Promise.all(
+    Array.from({ length: 8 }, async () => (await fetch(`${base}/count`)).text()),
+  )
+  expect(all).toEqual(Array(8).fill('ok'))
+  expect(performance.now() - started).toBeLessThan(1000)
+  configureFetch({ connectionsPerHost: 1 })
+  started = performance.now()
+  await Promise.all([
+    fetch(`${base}/count`).then((r) => r.text()),
+    fetch(`${base}/count`).then((r) => r.text()),
+  ])
+  expect(performance.now() - started).toBeGreaterThanOrEqual(390)
+  // Answers waiting, unread, for their siblings hold no turn: no deadlock.
+  const unread = await Promise.all([fetch(`${base}/count`), fetch(`${base}/count`)])
+  expect(unread.map((r) => r.status)).toEqual([200, 200])
+})
+
+test('allow: a host, a host and port, or a domain and its subdomains', () => {
+  const u = (s: string): URL => new URL(s)
+  expect(allowedHost(u('https://api.example.com/x'), undefined)).toBe(true)
+  expect(allowedHost(u('https://api.example.com/x'), ['api.example.com'])).toBe(true)
+  expect(allowedHost(u('http://localhost:8080/'), ['localhost:8080'])).toBe(true)
+  expect(allowedHost(u('http://localhost:8081/'), ['localhost:8080'])).toBe(false)
+  expect(allowedHost(u('https://a.b.example.com/'), ['*.example.com'])).toBe(true)
+  expect(allowedHost(u('https://example.com/'), ['*.example.com'])).toBe(false)
+  expect(allowedHost(u('https://evilexample.com/'), ['*.example.com'])).toBe(false)
+})

@@ -771,6 +771,32 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
       cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'tls', '--test', 'tls'],
       roots: ['crate:fyrqo-server'],
     }
+  // The HTTP client behind `fetch` (RFC 0025), tested over HTTPS and HTTP/2 too: `tls` makes the certificates.
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out.fetch = {
+      kind: 'step',
+      job: 'rust',
+      cmd: [
+        'cargo',
+        'clippy',
+        '-p',
+        'fyrqo-server',
+        '--features',
+        'fetch,tls',
+        '--all-targets',
+        '--',
+        '-D',
+        'warnings',
+      ],
+      roots: ['crate:fyrqo-server'],
+    }
+  if (crateList.some((c) => c.name === 'fyrqo-server'))
+    out['fetch-test'] = {
+      kind: 'step',
+      job: 'rust',
+      cmd: ['cargo', 'test', '-p', 'fyrqo-server', '--features', 'fetch,tls', '--test', 'outbound'],
+      roots: ['crate:fyrqo-server'],
+    }
   const wasm = 'wasm32-unknown-unknown'
   if (crateList.some((c) => c.name === 'fyrqo'))
     out.wasm32 = {

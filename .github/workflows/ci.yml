@@ -163,6 +163,9 @@ jobs:
       - run: cargo test -p fyrqo-server --features memory-profile --test ops
       - run: cargo clippy -p fyrqo-server --features tls --all-targets -- -D warnings
       - run: cargo test -p fyrqo-server --features tls --test tls
+      # The HTTP client behind `fetch` (RFC 0025), with HTTPS and HTTP/2 through `tls`'s certificates.
+      - run: cargo clippy -p fyrqo-server --features fetch,tls --all-targets -- -D warnings
+      - run: cargo test -p fyrqo-server --features fetch,tls --test outbound
       - run: cargo build -p fyrqo --target wasm32-unknown-unknown
       - run: cargo clippy -p fyrqo-worker --target wasm32-unknown-unknown -- -D warnings
       - run: cargo publish --workspace --dry-run

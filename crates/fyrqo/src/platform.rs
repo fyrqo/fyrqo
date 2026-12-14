@@ -23,6 +23,17 @@ pub trait Platform: MaybeSend + MaybeSync {
     fn now_ms(&self) -> f64;
     /// Resolves after `ms` milliseconds (render timeouts).
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()>;
+    /// Sends one request of a `fetch` call (RFC 0025): no redirect followed, the body left for the code to read.
+    /// [`crate::fetch`] does the rest (redirects, limits, the deadline), the same on every host. `Err`: why the
+    /// exchange failed (a refused connection, a TLS error), which the code sees as `TypeError: fetch failed`. A host
+    /// without an HTTP client says so (the default).
+    fn fetch(
+        &self,
+        request: crate::fetch::Request,
+    ) -> BoxFuture<'static, std::result::Result<crate::fetch::Exchange, String>> {
+        let _ = request;
+        Box::pin(async { Err(crate::fetch::NO_CLIENT.to_string()) })
+    }
     /// The client's address, when the host knows it.
     fn client_address(&self) -> Option<String> {
         None

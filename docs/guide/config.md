@@ -134,6 +134,14 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.limits.headersTimeout` | `number` | `30000` | Milliseconds to receive the headers. |
 | `server.limits.requestTimeout` | `number` | `60000` | Milliseconds to receive the whole request. |
 | `server.limits.keepAliveTimeout` | `number` | `5` | Seconds an idle connection stays open. |
+| `server.fetch` | `object` | — | `fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes. |
+| `server.fetch.timeoutMs` | `number` | `10000` | Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner. |
+| `server.fetch.responseBytes` | `number` | `5242880` | Bytes `text()` and `json()` read into memory, after decompression; past it they throw. |
+| `server.fetch.redirects` | `number` | `5` | Redirects one call follows; one more makes it throw. |
+| `server.fetch.connectionsPerHost` | `number` | `64` | Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. Not on Cloudflare, which sets its own. |
+| `server.fetch.idlePerHost` | `number` | `16` | Idle connections to one origin kept for reuse. Rust server; Bun, Node and Deno keep their own pools. |
+| `server.fetch.idleMs` | `number` | `90000` | Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools. |
+| `server.fetch.allow` | `string[]` | — | Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input. |
 | `server.trustProxy` | `boolean \| number` | `false` | Trust `Forwarded` / `X-Forwarded-*`: `true`, or the number of proxies. |
 | `server.requestId` | `boolean \| object` | `false` | Request ids. Off by default. |
 | `server.requestId.header` | `string` | `"x-request-id"` | Header name. |
@@ -446,6 +454,8 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `STORE_HISTORY_LIMIT` | `50` | `limit` in `history()` |
 | `STORE_HISTORY_GROUP_MS` | `300` | `groupMs` in `history()` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `assetsPrefix` (encoded images are in its `img/` folder) |
+| `FETCH_USER_AGENT` | `"fyrqo"` | a call's own `User-Agent` header (`fetch(url, { headers })`) |
+| `FETCH_ACCEPT_ENCODING` | `"gzip, deflate, br"` | a call's own `Accept-Encoding` header (`fetch(url, { headers })`) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 | `JOB_ATTEMPTS` | `3` | `job({ retry: { attempts } })` |
 | `JOB_BACKOFF` | `"exponential"` | `job({ retry: { backoff } })` |

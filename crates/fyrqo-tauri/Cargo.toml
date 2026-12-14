@@ -22,5 +22,11 @@ futures-util.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 
+[features]
+default = ["fetch"]
+## `fetch` in the app's compiled TS (RFC 0025): `fyrqo-server`'s client. A Tauri app's manifest is its own, so it is
+## on unless the app turns it off.
+fetch = ["fyrqo-server/fetch"]
+
 [dev-dependencies]
 tokio.workspace = true

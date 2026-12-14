@@ -43,12 +43,45 @@ src/routes/+page.tsx:4:10: Date arithmetic is not portable: use `fyrqo/fmt` help
 
 Islands (browser code) are never restricted.
 
-**Outbound HTTP.** `fetch()` in a loader, an action or an endpoint is not portable yet: the Rust runtime has no HTTP client of its own, so the build stops at the call. Two things work today:
+## Outbound HTTP
 
-- make the request in a [`rust:` function](#calling-rust-from-ts), with the HTTP crate you choose, and `await` it from the loader;
-- or set `portable: false` in `fyrqo.config.ts`. The app then runs on the TS runtime only, where `fetch` is the platform's.
+`fetch` in a loader, an action, an endpoint or a hook works on both runtimes, as the [Fetch standard](https://fetch.spec.whatwg.org/) describes it for servers (WinterTC's server profile, which Bun, Node, Deno and Workers follow): redirects are followed, there is no cookie jar and no CORS, a body is read once, and the call ends with its `signal`.
 
-An island's `fetch` runs in the browser and is not affected.
+```ts title="src/routes/blog/[slug]/+page.tsx"
+export async function loader(ctx: RequestContext) {
+  const res = await fetch(`${ctx.platform.env.CMS_URL}/posts/${ctx.params.slug}`, {
+    headers: { authorization: `Bearer ${ctx.platform.env.CMS_TOKEN}` },
+    signal: ctx.request.signal,
+  })
+  if (!res.ok) throw error(res.status === 404 ? 404 : 502)
+  return { post: await res.json() }
+}
+```
+
+What compiles to Rust:
+
+- **the call:** `await fetch(url, { method, headers, body, signal })`, the options an object literal, `headers` one too, `body` text (`JSON.stringify(data)`, a string). `signal` is the request's (`ctx.request.signal`: the call ends when the visitor goes away) or `AbortSignal.timeout(ms)`.
+- **the response:** `ok`, `status`, `statusText`, `headers.get(name)` (every value of the name, joined with `, `), `await res.text()` and `await res.json()`.
+- **several at once:** `const [a, b] = await Promise.all([fetch(x), fetch(y)])` sends them together. `Promise.all` takes any awaited calls written in the array (`ctx.kv.get(k)`, an async function of yours).
+
+Anything else stops the build and says what to write instead: a `Request` or `URL` object, `FormData` and binary bodies, a `Headers` object, `res.body`, `arrayBuffer()`, `blob()`, `clone()`, `redirect: 'manual'`, `.then()` on the call. Binary bodies and the other cases go through a [`rust:` function](#calling-rust-from-ts). An island's `fetch` runs in the browser and is not affected.
+
+**Limits.** Every call has the limits of [`server.fetch`](/docs/config), on both runtimes, with the same errors:
+
+| Option | Default | What it bounds |
+| --- | --- | --- |
+| `timeoutMs` | 10 000 | the whole call, redirects and reading the body included: a `TimeoutError` |
+| `responseBytes` | 5 MB | what `text()` and `json()` read, counted after decompression |
+| `redirects` | 5 | redirects followed |
+| `connectionsPerHost` | 64 | calls to one origin waiting for an answer; the next ones wait their turn, inside their timeout |
+| `idlePerHost`, `idleMs` | 16, 90 s | idle connections the Rust server keeps for reuse (Bun, Node and Deno keep their own pools) |
+| `allow` | any host | hosts calls may reach: `api.example.com`, `localhost:8080`, `*.example.com`. Each redirect is checked too |
+
+A refused connection or a TLS failure is `TypeError: fetch failed`, its reason in `cause`; a limit is a `TypeError` that names the option. On a redirect to another origin `Authorization`, `Proxy-Authorization` and `Cookie` are dropped. A call to a private or loopback address is not refused: set `allow` in an app that builds URLs from what visitors send.
+
+**Throughput.** The Rust server has one client per process, shared by every request: connections are kept per origin and reused, so a call to an API the app called a moment ago skips the TCP and TLS handshakes, and HTTP/2 is used where the other side offers it (ALPN), so calls to one origin share a connection. Certificates are checked against Mozilla's root store, bundled, so a binary in a scratch container works the same. On Cloudflare the Worker sends through `worker::Fetch`, Cloudflare's own client (`connectionsPerHost` and the pool settings don't apply there). `fyrqo build` puts the client in the binary only when the app calls `fetch`.
+
+In the TS runtime the call is the platform's `fetch` with these limits added: the build points the free `fetch` of your server modules at it. Tests that replace the global (`mockFetch` from `fyrqo/testing`) still answer.
 
 ## Calling Rust from TS
 

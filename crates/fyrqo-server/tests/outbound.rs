@@ -1,0 +1,375 @@
+//! `fetch` in compiled TS on the native server (RFC 0025): the pooled client, against a local upstream (itself a
+//! `fyrqo-server`). The messages are the TS runtime's (`packages/fyrqo/test/server/outbound.test.ts`), word for word.
+//! Built with `fetch` and `tls` (for the HTTPS upstream).
+#![cfg(all(feature = "fetch", feature = "tls"))]
+
+use bytes::Bytes;
+use fyrqo::fetch::{Limits, fetch_on};
+use fyrqo::{Platform, Request, Value};
+use fyrqo_server::outbound::Client;
+use fyrqo_server::{FetchFn, Running, ServeOptions, ServerPlatform};
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+fn local() -> Vec<String> {
+    ["--port", "0", "--host", "127.0.0.1"].map(String::from).to_vec()
+}
+
+fn header(req: &Request, name: &str) -> Value {
+    req.headers().get(name).map_or(Value::Null, |v| Value::str(v.to_str().unwrap_or("")))
+}
+
+/// The upstream: what each path answers.
+async fn upstream(req: Request) -> fyrqo::Response {
+    let path = req.uri().path().to_string();
+    let query = req.uri().query().unwrap_or("").to_string();
+    let version = format!("{:?}", req.version());
+    match path.as_str() {
+        "/json" => {
+            let mut res = fyrqo::json(&serde_json::json!({ "a": 1, "version": version }));
+            res.headers_mut().append("x-many", "one".parse().unwrap());
+            res.headers_mut().append("x-many", "two".parse().unwrap());
+            res
+        }
+        "/echo" => {
+            let method = req.method().to_string();
+            let seen = Value::object(vec![
+                ("method", Value::str(method)),
+                ("authorization", header(&req, "authorization")),
+                ("cookie", header(&req, "cookie")),
+                ("type", header(&req, "content-type")),
+                ("agent", header(&req, "user-agent")),
+                ("accept", header(&req, "accept")),
+            ]);
+            let bytes = req.into_body().bytes(None).await.unwrap_or_default();
+            let body = String::from_utf8_lossy(&bytes).into_owned();
+            let mut seen = serde_json::to_value(&seen).unwrap();
+            seen["body"] = serde_json::Value::String(body);
+            fyrqo::json(&seen)
+        }
+        "/slow" => {
+            tokio::time::sleep(Duration::from_millis(query.parse().unwrap_or(2000))).await;
+            fyrqo::text("late", 200)
+        }
+        "/big" => fyrqo::text("x".repeat(2000), 200),
+        "/gzip" => {
+            let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            gz.write_all("y".repeat(4000).as_bytes()).unwrap();
+            let mut res = http::Response::new(fyrqo::Body::from(gz.finish().unwrap()));
+            res.headers_mut().insert("content-encoding", "gzip".parse().unwrap());
+            res
+        }
+        "/to" => {
+            // `/to?303&<url>`: a redirect with this status to this URL.
+            let (status, to) = query.split_once('&').unwrap();
+            fyrqo::response::redirect(to, status.parse().unwrap())
+        }
+        "/loop" => fyrqo::response::redirect("/loop", 302),
+        _ => fyrqo::text("not found", 404),
+    }
+}
+
+async fn serve(options: &str) -> Running {
+    let app = Arc::new(FetchFn(|req: Request, _p: Arc<dyn Platform>| upstream(req)));
+    fyrqo_server::serve(app, ServeOptions::from_json(options).unwrap(), local()).await.unwrap()
+}
+
+async fn plain() -> (Running, String) {
+    let running = serve(r#"{ "shutdown": { "signals": false }, "compress": false }"#).await;
+    let base = format!("http://127.0.0.1:{}", running.addr.port());
+    (running, base)
+}
+
+fn platform(client: Client) -> (Arc<dyn Platform>, Arc<Client>) {
+    let client = Arc::new(client);
+    let p = ServerPlatform::background(Arc::new(HashMap::new()), tokio_util::task::TaskTracker::new(), client.clone());
+    (Arc::new(p), client)
+}
+
+/** A value as JSON, to compare. */
+fn j(v: &Value) -> serde_json::Value {
+    serde_json::to_value(v).unwrap()
+}
+
+fn s(v: &str) -> Value {
+    Value::str(v)
+}
+
+fn thrown(e: fyrqo::Error) -> (String, String) {
+    match e {
+        fyrqo::Error::Thrown { name, message, .. } => (name.to_string(), message),
+        other => panic!("not a thrown error: {other:?}"),
+    }
+}
+
+async fn call(p: &Arc<dyn Platform>, limits: &Limits, url: &str, init: Value) -> fyrqo::Result<Value> {
+    fetch_on(p.clone(), limits, &s(url), &init, &Value::Undefined).await
+}
+
+#[tokio::test]
+async fn status_headers_and_json() {
+    let (running, base) = plain().await;
+    let (p, client) = platform(Client::new(None));
+    let limits = Limits::default();
+    let res = call(&p, &limits, &format!("{base}/json"), Value::Undefined).await.unwrap();
+    assert_eq!(j(&res.get("ok")), serde_json::json!(true));
+    assert_eq!(res.get("status").to_number(), 200.0);
+    assert_eq!(res.get("statusText").to_js_string(), "OK");
+    assert_eq!(fyrqo::fetch::header(&res, &s("X-Many")).unwrap().to_js_string(), "one, two");
+    assert!(matches!(fyrqo::fetch::header(&res, &s("x-none")).unwrap(), Value::Null));
+    let body = fyrqo::fetch::json(&res).await.unwrap();
+    assert_eq!(body.get("a").to_number(), 1.0);
+    assert_eq!(body.get("version").to_js_string(), "HTTP/1.1");
+    // The body is read once.
+    let (name, message) = thrown(fyrqo::fetch::text(&res).await.unwrap_err());
+    assert_eq!((name.as_str(), message.as_str()), ("TypeError", "fetch: the body has already been read"));
+    let missing = call(&p, &limits, &format!("{base}/nothing"), Value::Undefined).await.unwrap();
+    assert_eq!((j(&missing.get("ok")), missing.get("status").to_number()), (serde_json::json!(false), 404.0));
+    drop((res, missing));
+    // Every turn given back once the bodies are read or dropped.
+    assert_eq!(client.origins(), 0);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn the_request_carries_method_headers_body_and_defaults() {
+    let (running, base) = plain().await;
+    let (p, _) = platform(Client::new(None));
+    let init = Value::object(vec![
+        ("method", s("post")),
+        ("headers", Value::object(vec![("authorization", s("Bearer t")), ("connection", s("close"))])),
+        ("body", s("hello")),
+    ]);
+    let res = call(&p, &Limits::default(), &format!("{base}/echo"), init).await.unwrap();
+    let seen = fyrqo::fetch::json(&res).await.unwrap();
+    assert_eq!(seen.get("method").to_js_string(), "POST");
+    assert_eq!(seen.get("authorization").to_js_string(), "Bearer t");
+    assert_eq!(seen.get("type").to_js_string(), "text/plain;charset=UTF-8");
+    assert_eq!(seen.get("agent").to_js_string(), fyrqo::defaults::FETCH_USER_AGENT);
+    assert_eq!(seen.get("accept").to_js_string(), "*/*");
+    assert_eq!(seen.get("body").to_js_string(), "hello");
+    let limits = Limits::default();
+    let refused = |init: Value| call(&p, &limits, "http://127.0.0.1:1/", init);
+    let get_body = Value::object(vec![("body", s("x"))]);
+    assert_eq!(thrown(refused(get_body).await.unwrap_err()).1, "fetch: a GET request cannot have a body");
+    let trace = Value::object(vec![("method", s("TRACE"))]);
+    assert_eq!(thrown(refused(trace).await.unwrap_err()).1, "fetch: TRACE is not allowed");
+    let (_, bad) = thrown(call(&p, &Limits::default(), "/relative", Value::Undefined).await.unwrap_err());
+    assert_eq!(bad, "fetch: /relative is not a valid URL");
+    let (_, file) = thrown(call(&p, &Limits::default(), "file:///etc/passwd", Value::Undefined).await.unwrap_err());
+    assert_eq!(file, "fetch: file: URLs are not supported in server code");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn redirects_follow_the_fetch_standard() {
+    let (running, base) = plain().await;
+    let port = running.addr.port();
+    let (p, _) = platform(Client::new(None));
+    let limits = Limits::default();
+    let post = |body: &str| {
+        Value::object(vec![
+            ("method", s("POST")),
+            ("headers", Value::object(vec![("authorization", s("Bearer t")), ("cookie", s("c=1"))])),
+            ("body", s(body)),
+        ])
+    };
+    // 303: a GET without the body.
+    let res = call(&p, &limits, &format!("{base}/to?303&/echo"), post("b")).await.unwrap();
+    assert_eq!(res.get("status").to_number(), 200.0);
+    let seen = fyrqo::fetch::json(&res).await.unwrap();
+    assert_eq!((seen.get("method").to_js_string(), seen.get("body").to_js_string()), ("GET".into(), String::new()));
+    assert!(matches!(seen.get("type"), Value::Null));
+    // Same origin: credentials kept.
+    assert_eq!(seen.get("authorization").to_js_string(), "Bearer t");
+    // 307: method and body kept.
+    let res = call(&p, &limits, &format!("{base}/to?307&/echo"), post("b")).await.unwrap();
+    let seen = fyrqo::fetch::json(&res).await.unwrap();
+    assert_eq!((seen.get("method").to_js_string(), seen.get("body").to_js_string()), ("POST".into(), "b".into()));
+    // Another origin (localhost, not 127.0.0.1): credentials dropped.
+    let other = format!("http://localhost:{port}/echo");
+    let res = call(&p, &limits, &format!("{base}/to?307&{other}"), post("b")).await.unwrap();
+    let seen = fyrqo::fetch::json(&res).await.unwrap();
+    assert_eq!(
+        (j(&seen.get("authorization")), j(&seen.get("cookie"))),
+        (serde_json::Value::Null, serde_json::Value::Null)
+    );
+    assert_eq!(seen.get("body").to_js_string(), "b");
+    // A loop: past the limit.
+    let few = Limits { redirects: 3, ..Limits::default() };
+    let (name, message) = thrown(call(&p, &few, &format!("{base}/loop"), Value::Undefined).await.unwrap_err());
+    assert_eq!(
+        (name.as_str(), message.as_str()),
+        ("TypeError", "fetch: more than 3 redirects (server.fetch.redirects)")
+    );
+    // Each hop is checked against the allow list.
+    let only = Limits { allow: Some(vec!["127.0.0.1".into()]), ..Limits::default() };
+    let (_, message) = thrown(call(&p, &only, &format!("{base}/to?302&{other}"), Value::Undefined).await.unwrap_err());
+    assert_eq!(message, format!("fetch: localhost:{port} is not in server.fetch.allow"));
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn limits_time_size_and_failures() {
+    let (running, base) = plain().await;
+    let (p, client) = platform(Client::new(None));
+    let quick = Limits { timeout_ms: 200, ..Limits::default() };
+    let started = Instant::now();
+    let (name, message) = thrown(call(&p, &quick, &format!("{base}/slow"), Value::Undefined).await.unwrap_err());
+    assert!(started.elapsed() < Duration::from_millis(1500));
+    assert_eq!(
+        (name.as_str(), message.as_str()),
+        ("TimeoutError", "fetch: no answer within 200 ms (server.fetch.timeoutMs)")
+    );
+    // `AbortSignal.timeout(ms)` before the call's own: the platform's message.
+    let e =
+        fetch_on(p.clone(), &Limits::default(), &s(&format!("{base}/slow")), &Value::Undefined, &Value::Number(100.0))
+            .await
+            .unwrap_err();
+    assert_eq!(thrown(e), ("TimeoutError".into(), "The operation timed out.".into()));
+    // The body counts against the cap, decoded.
+    let small = Limits { response_bytes: 1000, ..Limits::default() };
+    let res = call(&p, &small, &format!("{base}/big"), Value::Undefined).await.unwrap();
+    let (_, message) = thrown(fyrqo::fetch::text(&res).await.unwrap_err());
+    assert_eq!(message, "fetch: the response is over 1000 bytes (server.fetch.responseBytes)");
+    let res = call(&p, &small, &format!("{base}/gzip"), Value::Undefined).await.unwrap();
+    assert!(thrown(fyrqo::fetch::text(&res).await.unwrap_err()).1.contains("over 1000 bytes"));
+    let res = call(&p, &Limits::default(), &format!("{base}/gzip"), Value::Undefined).await.unwrap();
+    assert_eq!(fyrqo::fetch::text(&res).await.unwrap().to_js_string(), "y".repeat(4000));
+    // Nothing listening: `TypeError: fetch failed`, the reason as the cause.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    match call(&p, &Limits::default(), &format!("http://127.0.0.1:{closed}/"), Value::Undefined).await.unwrap_err() {
+        fyrqo::Error::Thrown { name, message, cause } => {
+            assert_eq!((name, message.as_str()), ("TypeError", "fetch failed"));
+            assert!(cause.is_some_and(|c| !c.is_empty()));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(client.origins(), 0);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn calls_run_at_once_and_share_connections() {
+    // An upstream that counts its connections.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counter = accepted.clone();
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            counter.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let service = hyper::service::service_fn(|_req| async {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    Ok::<_, std::convert::Infallible>(http::Response::new(http_body_util::Full::new(Bytes::from("ok"))))
+                });
+                let io = hyper_util::rt::TokioIo::new(tcp);
+                let _ = hyper::server::conn::http1::Builder::new().serve_connection(io, service).await;
+            });
+        }
+    });
+    let (p, _) = platform(Client::new(None));
+    let limits = Limits::default();
+    let url = format!("http://127.0.0.1:{port}/");
+    let started = Instant::now();
+    let calls: Vec<fyrqo::BoxFuture<'_, fyrqo::Result<Value>>> = (0..8)
+        .map(|_| {
+            let (p, limits, url) = (p.clone(), limits.clone(), url.clone());
+            Box::pin(async move {
+                let res = fetch_on(p, &limits, &Value::str(url), &Value::Undefined, &Value::Undefined).await?;
+                fyrqo::fetch::text(&res).await
+            }) as fyrqo::BoxFuture<'_, fyrqo::Result<Value>>
+        })
+        .collect();
+    let all = fyrqo::js::all(calls).await.unwrap();
+    // Eight calls of 200 ms, at once.
+    assert!(started.elapsed() < Duration::from_millis(1000), "{:?}", started.elapsed());
+    assert_eq!(all.length().to_number(), 8.0);
+    let opened = accepted.load(Ordering::SeqCst);
+    // Then one after another: the pool's idle connections, no new ones.
+    for _ in 0..4 {
+        let res = call(&p, &limits, &url, Value::Undefined).await.unwrap();
+        fyrqo::fetch::text(&res).await.unwrap();
+    }
+    assert_eq!(accepted.load(Ordering::SeqCst), opened);
+
+    // `connectionsPerHost: 1`: the calls wait their turn, inside their deadline.
+    let options = fyrqo::spec::FetchOptions { connections_per_host: Some(1), ..Default::default() };
+    let (one, _) = platform(Client::new(Some(&options)));
+    let started = Instant::now();
+    let a = call(&one, &limits, &url, Value::Undefined);
+    let b = call(&one, &limits, &url, Value::Undefined);
+    let (a, b) = futures_util::future::join(
+        async {
+            let r = a.await.unwrap();
+            fyrqo::fetch::text(&r).await.unwrap()
+        },
+        async {
+            let r = b.await.unwrap();
+            fyrqo::fetch::text(&r).await.unwrap()
+        },
+    )
+    .await;
+    assert_eq!((a.to_js_string(), b.to_js_string()), ("ok".into(), "ok".into()));
+    assert!(started.elapsed() >= Duration::from_millis(400), "{:?}", started.elapsed());
+    // Answers waiting, unread, for their siblings hold no turn: no deadlock.
+    let quick = Limits { timeout_ms: 2000, ..Limits::default() };
+    let (a, b) = futures_util::future::join(
+        call(&one, &quick, &url, Value::Undefined),
+        call(&one, &quick, &url, Value::Undefined),
+    )
+    .await;
+    assert_eq!((a.unwrap().get("status").to_number(), b.unwrap().get("status").to_number()), (200.0, 200.0));
+}
+
+#[tokio::test]
+async fn https_with_http2() {
+    let dir = std::env::temp_dir().join(format!("fyrqo-outbound-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let made = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+    let (cert, key) = (dir.join("c.pem"), dir.join("k.pem"));
+    std::fs::write(&cert, made.cert.pem()).unwrap();
+    std::fs::write(&key, made.signing_key.serialize_pem()).unwrap();
+    let running = serve(&format!(
+        r#"{{ "tls": {{ "cert": {:?}, "key": {:?} }}, "shutdown": {{ "signals": false }} }}"#,
+        cert.to_str().unwrap(),
+        key.to_str().unwrap()
+    ))
+    .await;
+    let url = format!("https://localhost:{}/json", running.addr.port());
+    // Mozilla's roots don't know this certificate: a TLS failure.
+    let (p, _) = platform(Client::new(None));
+    let e = call(&p, &Limits::default(), &url, Value::Undefined).await.unwrap_err();
+    assert_eq!(thrown(e).1, "fetch failed");
+    // Trusted: HTTP/2, chosen by ALPN, and no reason phrase.
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(made.cert.der().clone()).unwrap();
+    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let (p, _) = platform(Client::with_tls(None, tls));
+    let res = call(&p, &Limits::default(), &url, Value::Undefined).await.unwrap();
+    assert_eq!(res.get("statusText").to_js_string(), "");
+    let body = fyrqo::fetch::json(&res).await.unwrap();
+    assert_eq!(body.get("version").to_js_string(), "HTTP/2.0");
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_host_without_a_client_says_so() {
+    let p: Arc<dyn Platform> = Arc::new(fyrqo::platform::TestPlatform::default());
+    let (name, message) = thrown(
+        fetch_on(p, &Limits::default(), &s("http://127.0.0.1:1/"), &Value::Undefined, &Value::Undefined)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(name, "TypeError");
+    assert!(message.starts_with("fetch: this host has no HTTP client"), "{message}");
+}

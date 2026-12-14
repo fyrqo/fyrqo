@@ -123,6 +123,9 @@ pub struct ServeOptions {
     pub compression: Option<fyrqo::spec::Toggle<CompressionOptions>>,
     #[serde(default)]
     pub limits: LimitOptions,
+    /// `fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<fyrqo::spec::FetchOptions>,
     /// Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default.
     #[serde(rename = "trustProxy", default, skip_serializing_if = "Option::is_none")]
     pub trust_proxy: Option<serde_json::Value>,

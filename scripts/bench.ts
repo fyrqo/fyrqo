@@ -4,7 +4,7 @@
  * the TS entry), so they serve identical pages.
  *
  *   bun scripts/bench.ts [exampleDir] [--seconds 5] [--connections 16] [--encoding br,identity] [--no-build]
- *                        [--root <checkout>] [--json]
+ *                        [--root <checkout>] [--json] [--outbound [ms]]
  *
  * `--root` builds and serves with another checkout's framework (its example, CLI and server), which
  * `scripts/bench-compare.ts --suite server` compares with this one. `--json` prints each measure, lower is better:
@@ -13,6 +13,10 @@
  * Both servers run with the app's own `serve.json` (compression included), as in production, and each path is
  * measured per `Accept-Encoding` in `--encoding`. The client keeps responses compressed, so decompressing them
  * takes no CPU from the servers.
+ *
+ * `--outbound` measures `fetch` in server code instead (RFC 0025, examples/basic's `/api/upstream`): a loader that
+ * makes one call and one that makes eight at once, against a local upstream that answers after `ms` (default 20),
+ * and how many connections each server opened to it (the pool reuses them: a handful, not one per call).
  *
  * Numbers depend on the machine; compare the two columns, not across machines. The load
  * generator runs in this process, so it takes the same share of CPU from both servers, and on
@@ -26,7 +30,16 @@ const flag = (name: string, def: number): number => {
   const i = args.indexOf(`--${name}`)
   return i >= 0 ? Number(args[i + 1]) : def
 }
-const valued = new Set(['--seconds', '--connections', '--encoding', '--root'])
+const outboundAt = args.indexOf('--outbound')
+const outboundDelay =
+  outboundAt >= 0 && /^\d+$/.test(args[outboundAt + 1] ?? '') ? Number(args[outboundAt + 1]) : 20
+const valued = new Set([
+  '--seconds',
+  '--connections',
+  '--encoding',
+  '--root',
+  ...(outboundAt >= 0 && outboundDelay !== 20 ? ['--outbound'] : []),
+])
 const rootAt = args.indexOf('--root')
 const repo = resolve(rootAt >= 0 ? (args[rootAt + 1] ?? '') : join(import.meta.dir, '..'))
 const dir = resolve(
@@ -37,7 +50,9 @@ const json = args.includes('--json')
 const seconds = flag('seconds', 5)
 const connections = flag('connections', 16)
 const encodingAt = args.indexOf('--encoding')
-const encodings = (encodingAt >= 0 ? (args[encodingAt + 1] ?? '') : 'br,identity')
+const encodings = (
+  encodingAt >= 0 ? (args[encodingAt + 1] ?? '') : outboundAt >= 0 ? 'identity' : 'br,identity'
+)
   .split(',')
   .filter(Boolean)
 const cli = join(repo, 'packages', 'fyrqo', 'bin', 'fyrqo.ts')
@@ -75,13 +90,40 @@ if (crates.some((c) => c.exports.length > 0)) {
   env.FYRQO_ADDON = addon
 }
 
+/** `--outbound`: the upstream, in its own process, counting the connections it is opened. */
+const UPSTREAM = `
+const delay = Number(process.argv.at(-1))
+const ports = new Set()
+const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(req, s) {
+  if (new URL(req.url).pathname === '/connections') return Response.json(ports.size)
+  ports.add(s.requestIP(req)?.port)
+  await Bun.sleep(delay)
+  return Response.json({ items: [1, 2, 3] })
+} })
+console.log(server.port)
+`
+let upstream: Bun.Subprocess<'ignore', 'pipe', 'inherit'> | undefined
+if (outboundAt >= 0) {
+  upstream = Bun.spawn(['bun', '-e', UPSTREAM, String(outboundDelay)], {
+    stdout: 'pipe',
+    stderr: 'inherit',
+  })
+  // Its first line is its port; the process goes on serving.
+  const first = await upstream.stdout.getReader().read()
+  env.UPSTREAM_URL = `http://127.0.0.1:${new TextDecoder().decode(first.value).trim()}`
+}
+/** Connections the upstream has been opened so far. */
+const upstreamConnections = async (): Promise<number> =>
+  Number(await (await fetch(`${env.UPSTREAM_URL}/connections`)).text())
+
 const TS_SERVER = `
 const [dist, port] = process.argv.slice(-2)
 const { handler } = await import(dist + '/server/entry.js')
 const { serve } = await import(${JSON.stringify(join(repo, 'packages/fyrqo/src/serve/index.ts'))})
 // The options fyrqo-server reads too: the same compression, headers and static files.
 const options = JSON.parse(await Bun.file(dist + '/server/serve.json').text())
-await serve(handler, { ...options, workers: 1, port: Number(port), host: '127.0.0.1', static: { ...options.static, dir: dist + '/client' } })
+// The process's variables as \`env\`, as the adapters give them (\`UPSTREAM_URL\` for --outbound).
+await serve(handler, { ...options, env: { ...process.env, ...options.env }, workers: 1, port: Number(port), host: '127.0.0.1', static: { ...options.static, dir: dist + '/client' } })
 `
 
 interface Server {
@@ -110,9 +152,12 @@ const servers: Server[] = [
 ]
 
 const basic = dir.endsWith(join('examples', 'basic'))
-const paths = basic
-  ? ['/', '/news', '/api/users/1b4e28ba-2fa1-11d2-883f-0016d3cca427']
-  : ['/', '/greet/Ada', '/api/hello?name=Ada']
+const paths =
+  outboundAt >= 0
+    ? ['/api/upstream?path=/json', '/api/upstream?path=/eight']
+    : basic
+      ? ['/', '/news', '/api/users/1b4e28ba-2fa1-11d2-883f-0016d3cca427']
+      : ['/', '/greet/Ada', '/api/hello?name=Ada']
 
 /** Peak resident memory (Linux), in MB. */
 function peakRss(pid: number): number | undefined {
@@ -177,7 +222,11 @@ for (const server of servers) {
   try {
     for (const [path, encoding] of paths.flatMap((p) => encodings.map((e) => [p, e] as const))) {
       await load(`${origin}${path}`, encoding) // warm-up (JIT, caches), not counted
+      const opened = upstream ? await upstreamConnections() : 0
       const r = await load(`${origin}${path}`, encoding)
+      const reused = upstream
+        ? `, ${(await upstreamConnections()) - opened} new upstream connections`
+        : ''
       // A comparison of servers that fail is no comparison: errors end it.
       if (json && r.errors > 0) throw new Error(`${server.name} ${path}: ${r.errors} errors`)
       measures[`${server.name} ${path} ${encoding}: ms per request`] = 1000 / Math.max(1, r.rps)
@@ -189,7 +238,7 @@ for (const server of servers) {
         'req/s': String(r.rps),
         'p50 ms': r.p50.toFixed(2),
         'p99 ms': r.p99.toFixed(2),
-        errors: String(r.errors),
+        errors: `${r.errors}${reused}`,
       })
     }
     measures[`${server.name}: start ms`] = startMs
@@ -210,6 +259,7 @@ for (const server of servers) {
   }
 }
 
+upstream?.kill()
 if (json) {
   console.log(JSON.stringify(measures))
   process.exit(0)

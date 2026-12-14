@@ -31,6 +31,8 @@ pub enum Value {
     Promise(Promise),
     /// An uploaded file: what `form.get(name)` gives for a file part of `await ctx.request.formData()`.
     File(Arc<File>),
+    /// What `await fetch(…)` gives: a response whose body is still to read.
+    Response(Arc<crate::fetch::Response>),
 }
 
 /// A `File` of a posted form: its name, type and size, and its text (`await file.text()`).
@@ -103,9 +105,13 @@ impl Value {
     pub fn type_of(&self) -> &'static str {
         match self {
             Value::Undefined => "undefined",
-            Value::Null | Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
-                "object"
-            }
+            Value::Null
+            | Value::Array(_)
+            | Value::Object(_)
+            | Value::Html(_)
+            | Value::Promise(_)
+            | Value::File(_)
+            | Value::Response(_) => "object",
             Value::Bool(_) => "boolean",
             Value::Number(_) => "number",
             Value::String(_) => "string",
@@ -131,9 +137,12 @@ impl Value {
             Value::Bool(b) => f64::from(u8::from(*b)),
             Value::Number(n) => *n,
             Value::String(s) => string_to_number(s),
-            Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
-                string_to_number(&self.to_js_string())
-            }
+            Value::Array(_)
+            | Value::Object(_)
+            | Value::Html(_)
+            | Value::Promise(_)
+            | Value::File(_)
+            | Value::Response(_) => string_to_number(&self.to_js_string()),
         }
     }
 
@@ -153,6 +162,7 @@ impl Value {
             Value::Object(_) => "[object Object]".into(),
             Value::Promise(_) => "[object Promise]".into(),
             Value::File(_) => "[object File]".into(),
+            Value::Response(_) => "[object Response]".into(),
         }
     }
 
@@ -185,6 +195,7 @@ impl Value {
                 "lastModified" => Value::Number(f.last_modified),
                 _ => Value::Undefined,
             },
+            Value::Response(r) => r.get(key),
             _ => Value::Undefined,
         }
     }
@@ -258,7 +269,9 @@ impl Value {
                     .collect(),
             ),
             // A File has no enumerable property of its own: `{}`, as `JSON.stringify(file)` gives.
-            Value::Promise(_) | Value::File(_) => serde_json::Value::Object(serde_json::Map::new()),
+            Value::Promise(_) | Value::File(_) | Value::Response(_) => {
+                serde_json::Value::Object(serde_json::Map::new())
+            }
         }
     }
 }
@@ -435,7 +448,7 @@ fn write_json(out: &mut String, v: &Value) {
             }
             out.push(']');
         }
-        Value::Promise(_) | Value::File(_) => out.push_str("{}"),
+        Value::Promise(_) | Value::File(_) | Value::Response(_) => out.push_str("{}"),
         Value::Object(o) => {
             out.push('{');
             let mut first = true;
@@ -470,9 +483,12 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
 
 fn primitive(v: &Value) -> Value {
     match v {
-        Value::Array(_) | Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
-            Value::str(v.to_js_string())
-        }
+        Value::Array(_)
+        | Value::Object(_)
+        | Value::Html(_)
+        | Value::Promise(_)
+        | Value::File(_)
+        | Value::Response(_) => Value::str(v.to_js_string()),
         other => other.clone(),
     }
 }
@@ -518,6 +534,7 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
         (Value::Array(x), Value::Array(y)) => Arc::ptr_eq(x, y),
         (Value::Object(x), Value::Object(y)) => Arc::ptr_eq(x, y),
         (Value::File(x), Value::File(y)) => Arc::ptr_eq(x, y),
+        (Value::Response(x), Value::Response(y)) => Arc::ptr_eq(x, y),
         _ => false,
     }
 }
@@ -1138,7 +1155,7 @@ impl Serialize for Value {
                 }
                 map.end()
             }
-            Value::Promise(_) | Value::File(_) => s.serialize_map(Some(0))?.end(),
+            Value::Promise(_) | Value::File(_) | Value::Response(_) => s.serialize_map(Some(0))?.end(),
         }
     }
 }
@@ -1161,7 +1178,7 @@ pub fn iterable(v: &Value) -> crate::Result<Value> {
         Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) => {
             Err(crate::other(format!("TypeError: {} is not iterable", v.to_js_string())))
         }
-        Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) => {
+        Value::Object(_) | Value::Html(_) | Value::Promise(_) | Value::File(_) | Value::Response(_) => {
             Err(crate::other("TypeError: an object is not iterable (loop over Object.keys, values or entries)"))
         }
     }
@@ -1532,6 +1549,11 @@ pub fn iso_string(ms: f64) -> String {
     format!("{year}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{milli:03}Z")
 }
 
+/// `await Promise.all([…])`: the calls run at once, and the first to fail fails the whole, as in JavaScript.
+pub async fn all(calls: Vec<crate::BoxFuture<'_, crate::Result<Value>>>) -> crate::Result<Value> {
+    futures_util::future::try_join_all(calls).await.map(Value::array)
+}
+
 /// `await sleep(ms, value)` from `fyrqo/server`.
 pub async fn sleep(ms: &Value, value: Value) -> crate::Result<Value> {
     let n = ms.to_number();
@@ -1553,6 +1575,9 @@ pub fn caught(e: &crate::Error) -> Value {
         ]),
         crate::Error::Response(r) => {
             Value::object([("name", Value::str("Response")), ("status", Value::from(r.status().as_u16()))])
+        }
+        crate::Error::Thrown { name, message, .. } => {
+            Value::object([("name", Value::str(*name)), ("message", Value::str(message.as_str()))])
         }
         other => Value::object([("name", Value::str("Error")), ("message", Value::str(other.to_string()))]),
     }

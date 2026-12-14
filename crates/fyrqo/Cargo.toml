@@ -21,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 regex-lite.workspace = true
+url.workspace = true
 ryu-js.workspace = true
 fyrqo-macros.workspace = true
 aes-gcm.workspace = true

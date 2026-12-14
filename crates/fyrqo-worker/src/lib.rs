@@ -40,6 +40,7 @@ use std::time::Duration;
 pub use worker;
 
 mod channels;
+mod outbound;
 pub use channels::{ChannelsObject, room_object_name};
 mod jobs;
 /// Includes `.fyrqo/rust/bindings.rs`, the typed bindings `fyrqo sync` writes from `wrangler.jsonc`.
@@ -120,6 +121,9 @@ impl Platform for WorkerPlatform {
     }
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
         Box::pin(worker::Delay::from(Duration::from_millis(ms)))
+    }
+    fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
+        Box::pin(outbound::send(request))
     }
     fn client_address(&self) -> Option<String> {
         self.client.clone()

@@ -717,6 +717,8 @@ impl AppBuilder {
     }
 
     pub fn build(self) -> std::result::Result<App, String> {
+        // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
+        crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
         if let Some(c) = self.options.cors_options() {
             c.check()?;
         }
@@ -2094,6 +2096,13 @@ impl Inner {
                     let label = route.map_or_else(|| ctx.url.pathname.clone(), |r| format!("route {}", r.id));
                     self.report(&m, ctx, "request", 500, &label);
                     (500, if self.dev() { m } else { "Something went wrong".into() }, false)
+                }
+                Error::Thrown { name, message, cause } => {
+                    let label = route.map_or_else(|| ctx.url.pathname.clone(), |r| format!("route {}", r.id));
+                    let logged =
+                        cause.map_or_else(|| format!("{name}: {message}"), |c| format!("{name}: {message} ({c})"));
+                    self.report(&logged, ctx, "request", 500, &label);
+                    (500, if self.dev() { message } else { "Something went wrong".into() }, false)
                 }
             };
             if !wants_html(&ctx.headers) || !self.pages_served(&*ctx.platform) {

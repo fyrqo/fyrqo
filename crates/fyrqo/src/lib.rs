@@ -18,6 +18,7 @@ pub mod ctx;
 pub mod data;
 pub mod defaults;
 pub mod error;
+pub mod fetch;
 pub mod fmt;
 pub mod headers;
 pub mod html;

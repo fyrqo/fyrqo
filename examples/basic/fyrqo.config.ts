@@ -16,6 +16,7 @@ export default defineConfig({
   data: { db: { driver: 'sqlite' } },
   // Memory readings, and `Server-Timing` for requests with FYRQO_PROFILE_TOKEN: scripts/rust-parity.ts compares the
   // phase names of both runtimes with it.
-  server: { profile: true },
+  // `fetch` in server code (/api/upstream): a smaller body cap than the default, which the parity script reaches.
+  server: { profile: true, fetch: { responseBytes: 100_000 } },
   budgets: { clientJs: 6 },
 })

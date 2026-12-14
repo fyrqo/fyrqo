@@ -81,6 +81,10 @@ export const CLASSES: Record<string, DefaultClass> = {
   STORE_HISTORY_LIMIT: option('`limit` in `history()`'),
   STORE_HISTORY_GROUP_MS: option('`groupMs` in `history()`'),
   IMAGE_PREFIX: option('`assetsPrefix` (encoded images are in its `img/` folder)'),
+  FETCH_USER_AGENT: option("a call's own `User-Agent` header (`fetch(url, { headers })`)"),
+  FETCH_ACCEPT_ENCODING: option(
+    "a call's own `Accept-Encoding` header (`fetch(url, { headers })`)",
+  ),
   I18N_CHUNK_PREFIX: option('`assetsPrefix` (catalog chunks are in its `i18n/` folder)'),
 
   // Fixed by design

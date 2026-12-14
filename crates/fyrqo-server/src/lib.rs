@@ -27,6 +27,10 @@ pub mod metrics;
 pub mod observe;
 pub mod options;
 pub mod otlp;
+pub mod outbound;
+#[cfg(feature = "fetch")]
+mod outbound_body;
+pub mod platform;
 pub mod profile;
 pub mod proxy;
 pub mod server;

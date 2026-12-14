@@ -163,7 +163,7 @@ test('local fyrqo crates are patched in for the app crates that ask crates.io', 
   expect(toml).toContain('[patch.crates-io]\nfyrqo = { path = "/c/fyrqo" }')
 })
 
-test('the heap profiler and TLS are in the Rust binary only when the config asks for them', async () => {
+test('the heap profiler, TLS and the HTTP client are in the Rust binary only when the app asks for them', async () => {
   const { CRATE_VERSION, cargoToml, serverFeatures } = await import('../../src/cli/rust.ts')
   for (const profile of [undefined, false, true, { dev: true }, { path: '/p' }, { heap: false }])
     expect(serverFeatures({ profile })).toEqual([])
@@ -174,6 +174,9 @@ test('the heap profiler and TLS are in the Rust binary only when the config asks
     'memory-profile',
     'tls',
   ])
+  // The HTTP client only in a binary whose compiled code calls `fetch`.
+  expect(serverFeatures({}, 'let x = fyrqo::fetch::fetch(&u, &i, &s).await?;')).toEqual(['fetch'])
+  expect(serverFeatures({}, 'fyrqo::fetch::text(&r)')).toEqual([])
   const server = (toml: string) => toml.split('\n').find((l) => l.startsWith('fyrqo-server ='))
   expect(server(cargoToml('app', '/c'))).toBe('fyrqo-server = { path = "/c/fyrqo-server" }')
   expect(server(cargoToml('app', '/c', [], ['memory-profile']))).toBe(
