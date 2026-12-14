@@ -102,6 +102,36 @@ supports. Building an app for a target that lacks something the app uses stops t
 feature, because output that silently behaves differently is not acceptable. The route lists (`backend.routes`,
 RFC 0028) let a project serve the rest from that target and those routes from another.
 
+### A build is three choices: routes, runtime, adapter
+
+What a build is gets chosen when it is built or deployed, not written into the app, so the same project can go out
+as one server, or as several builds that each serve part of it (a Cloudflare Worker in TS for some routes, a
+server in Rust or Go for others), without a change to its files. A build serves whatever its routes answer: HTML,
+JSON, a stream, or a response it fetched from elsewhere. Fyrqo puts nothing between builds; how they reach each
+other (an endpoint that forwards with `fetch`, a gateway, DNS) is the project's design, written with what it already
+has: hooks, endpoints and the typed client, which is typed from the whole project and so the same for every build.
+
+- **Routes:** `--include` / `--exclude` (or `FYRQO_ROUTES`, or `backend.routes` in the config), as today.
+- **Adapter (the host):** `--adapter <name>` (or `FYRQO_ADAPTER`) picks the host: `bun`, `node`, `deno`,
+  `cloudflare`, `vercel`, `netlify`, `aws-lambda`, `static`, `rust`. The config's `adapter` stays the default when
+  neither is given, and its options (a Worker's entry, a Vercel region) apply when the flag names the same host; a
+  host the config doesn't set up builds with that adapter's defaults.
+- **Runtime (the language):** `--runtime <name>` (or `FYRQO_RUNTIME`); without either, `ts`. Several at once
+  (`--runtime rust --runtime go`) write each to its own folder under `dist/`.
+  - `fyrqo dev` runs TS, as today, and checks the server code against **every supported language**, so a project
+    finds out what isn't portable while writing it, not at deploy time. `portable: false` means "TS only": the
+    checks are off, and a build for another language lists what it can't compile.
+  - The config has no option for the language. `backend.runtime`, today a default the flag overrides, is
+    deprecated: still read, with a warning naming `--runtime` and `FYRQO_RUNTIME`, and removed in 1.0. Settings that
+    belong to one language (`backend.crate` for Rust) stay in the config, used when that language is built.
+
+For example, one project, two builds:
+
+```sh
+fyrqo build --adapter cloudflare --runtime ts   --include /api/edge --include /ws
+fyrqo build --adapter rust       --runtime rust --include /api/account
+```
+
 ### Dependencies across languages
 
 npm packages can't be compiled to another language; the portable subset already excludes them from server code.
@@ -146,13 +176,17 @@ Wasm on edge hosts, linked natively in the Rust build). For more targets:
 
 ## Adoption
 
-Not breaking. `runtime: 'ts' | 'rust'` gains values as targets arrive; existing projects don't change. The IR is
-internal until an emitter outside this repository needs it, which would take its own RFC.
+Not breaking. `--runtime` and `FYRQO_RUNTIME` gain values as languages arrive. A config that sets `backend.runtime`
+keeps working with a deprecation warning until 1.0; the fix is to pass the same value as `--runtime` in the build or
+deploy command. The IR is internal until an emitter outside this repository needs it, which would take its own RFC.
 
 ## Unresolved questions
 
-- Is the option still called `runtime`, or does `target` say it better once there are more than two? (A rename
-  keeps `runtime` as an alias.)
-- Should the IR's JSON form be published early so the community can write emitters, or kept internal until two
-  targets use it?
 - Which language after Go? Candidates by demand: Kotlin/Java (JVM shops), C#, Zig, Goose.
+
+Decided (2026-12-14):
+
+- The language is a build and deploy argument (`--runtime`, `FYRQO_RUNTIME`), not a config option; the flag keeps
+  its name, since "which runtime serves this build" is what it says (see "A build is three choices").
+- The IR stays internal until two languages (Rust and Go) are built on it; then its JSON form is published, so
+  others can write emitters in their own repositories.

@@ -656,6 +656,12 @@
     },
     {
       "rfc": "0030",
+      "id": "runtime-as-argument",
+      "feature": "a build is chosen by its arguments: `--adapter` / `FYRQO_ADAPTER` (new) beside `--runtime` and the route lists; `backend.runtime` deprecated with a warning, removed in 1.0; dev checks portability against every supported language",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
       "id": "ir-rust-emitter",
       "feature": "the Rust emitter rebuilt on a language-neutral IR, with no output change",
       "status": "todo"
