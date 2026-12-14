@@ -21,6 +21,8 @@ export type {
   HandleError,
   HookContext,
   Init,
+  SessionSettings,
+  SessionStore,
   TypedResponse,
 } from '#server'
 export {
@@ -28,7 +30,9 @@ export {
   error,
   HttpError,
   json,
+  kvSessionStore,
   memoryCache,
+  memorySessionStore,
   notFound,
   redirect,
   revalidatePath,

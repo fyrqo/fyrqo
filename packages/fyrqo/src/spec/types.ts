@@ -684,7 +684,7 @@ export interface SessionOptions {
   idle?: number
   /** The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate. 32+ characters each. Default `SESSION_SECRET`. */
   secretEnv?: string
-  /** Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can. */
+  /** Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can. An app's own `SessionStore` is given where the handler is made, in place of this. */
   store?: 'cookie' | 'kv'
 }
 

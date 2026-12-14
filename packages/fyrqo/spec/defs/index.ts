@@ -165,7 +165,7 @@ const SessionOptions = s
       .enum(['cookie', 'kv'])
       .optional()
       .describe(
-        "Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can.",
+        "Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can. An app's own `SessionStore` is given where the handler is made, in place of this.",
       ),
   })
   .named('SessionOptions')

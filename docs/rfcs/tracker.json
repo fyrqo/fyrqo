@@ -270,7 +270,9 @@
       "rfc": "0018",
       "id": "session-stores",
       "feature": "a custom SessionStore interface for sessions, beyond ctx.kv",
-      "status": "todo"
+      "status": "done",
+      "commit": "f2d4f8b",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0018",

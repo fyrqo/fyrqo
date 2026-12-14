@@ -96,6 +96,14 @@ describe('loadConfig', () => {
     )
     expect((await loadConfig(ok)).app.cache?.maxEntries).toBe(9)
   })
+  test('a SessionStore object in the config is refused: as JSON it would put sessions in the cookie', async () => {
+    const store = project(
+      `export default { app: { session: { store: { get() {}, set() {}, delete() {} } } } }`,
+    )
+    await expect(loadConfig(store)).rejects.toThrow('createApp(manifest, { ...options, session:')
+    const named = project(`export default { app: { session: { store: 'kv' } } }`)
+    expect((await loadConfig(named)).app.session?.store).toBe('kv')
+  })
   test('an outDir the build would empty with the project in it is refused', async () => {
     for (const [outDir, why] of [
       ['.', 'is the project folder or contains it'],

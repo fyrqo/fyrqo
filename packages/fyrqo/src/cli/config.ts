@@ -5,7 +5,7 @@ import type { ApiDocsOptions } from '#api-docs'
 import { assertValid, type Env, readEnv, resolveEnv, type Stage } from '#config'
 import * as d from '#config/defaults'
 import { SQLITE_PATH } from '#config/defaults'
-import { hasMethods } from '#config/guards'
+import { hasMethods, isRecord } from '#config/guards'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions } from '#data'
@@ -834,6 +834,26 @@ function movedCacheOptions(app: unknown, file: string): void {
     )
 }
 
+/**
+ * A `SessionStore` object as `app.session.store` is refused: the options reach the built server as JSON, where the
+ * object would lose its methods, and sessions meant to be kept (and ended) on the server must not land in the cookie
+ * instead. An error, not a warning: it is the security of every session.
+ */
+function sessionStoreObject(app: unknown, file: string): void {
+  const session: unknown = isRecord(app) ? app.session : undefined
+  const store: unknown = isRecord(session) ? session.store : undefined
+  if (typeof store === 'object' && store !== null)
+    throw new Error(
+      `[fyrqo] ${file}: \`app.session.store\` takes 'cookie' or 'kv' here: a SessionStore object can't reach the built server (its options are JSON). Pass it where the handler is made: createApp(manifest, { ...options, session: { ...options.session, store } }, seed).`,
+    )
+}
+
+/** The checks on `app` that `assertValid`'s schema can't make. */
+function appChecks(app: unknown, file: string): void {
+  movedCacheOptions(app, file)
+  sessionStoreObject(app, file)
+}
+
 /** Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. */
 export async function loadConfig(
   root: string,
@@ -850,7 +870,7 @@ export async function loadConfig(
         throw new Error(
           `[fyrqo] ${name}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
         )
-      movedCacheOptions(config.app, name)
+      appChecks(config.app, name)
       assertValid(config, configSpec, name)
       break
     }

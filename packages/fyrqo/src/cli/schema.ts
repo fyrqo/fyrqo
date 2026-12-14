@@ -165,7 +165,7 @@ export const appSpec: Spec = {
         store: {
           type: 'enum',
           values: ['cookie', 'kv'],
-          doc: "Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can.",
+          doc: "Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can. A `SessionStore` of your own goes where the handler is made (`createApp`, TS runtime; `App::builder().session_store(…)` in Rust).",
           default: d.SESSION_STORE,
         },
       },

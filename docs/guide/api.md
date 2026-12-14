@@ -1836,7 +1836,9 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `href` | A link to a route, checked by the compiler. |
 | `HttpError` | Throw from a loader, action or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
+| `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id. |
 | `memoryCache` | An in-memory store holding up to `max` responses, least recently used dropped first. |
+| `memorySessionStore` | Sessions in this process's memory, for tests and one-instance servers. |
 | `notFound` | Creates a 404 `HttpError` to throw. |
 | `redirect` | Creates a redirect `Response` to throw or return. |
 | `revalidatePath` | Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next request renders it fresh. |
@@ -1889,12 +1891,28 @@ Creates a JSON `Response`; its body's type reaches the typed API client.
 function json<T>(data: T, init?: ResponseInit): TypedResponse<T>
 ```
 
+#### `kvSessionStore`
+
+A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id: what `store: 'kv'` uses.
+
+```ts
+function kvSessionStore(kv: KvStore, prefix?: string): SessionStore
+```
+
 #### `memoryCache`
 
 An in-memory store holding up to `max` responses, least recently used dropped first.
 
 ```ts
 function memoryCache(max?: number): CacheStore
+```
+
+#### `memorySessionStore`
+
+Sessions in this process's memory, for tests and one-instance servers: they end when it restarts.
+
+```ts
+function memorySessionStore(): SessionStore
 ```
 
 #### `notFound`
@@ -1978,6 +1996,8 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `RouteId` | Every route id. |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
+| `SessionSettings` | `app.session` as a handler made in code takes it. |
+| `SessionStore` | Where sessions' data lives when it is not in the cookie. |
 | `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
 
 #### `AuditSink`
@@ -2174,6 +2194,29 @@ page's when it exports one, else the endpoint's), `{}` without one.
 ```ts
 type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Record<string, never> : SchemaTypes<SearchSchema<R>, 'output'>
 ```
+
+#### `SessionSettings`
+
+`app.session` as a handler made in code takes it: `store` may be the app's own `SessionStore` (TS runtime).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `store?` | `SessionOptions['store'] \| SessionStore` | `cookie` (default), `kv` (in `ctx.kv`), or a `SessionStore` of the app's own. |
+
+#### `SessionStore`
+
+Where sessions' data lives when it is not in the cookie: `app.session.store` takes any object with these methods
+(RFC 0018; Fyrqo ships the interface and `kvSessionStore`, not drivers for other products).
+
+The id is 128 random bits Fyrqo draws, never one a client chose: the cookie that carries it is encrypted with the
+app's keys. A store that throws fails the request (a 500), so a session is never trusted, or reported ended, when
+the store could not say.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `get` | `(id: string): Promise<SessionValues \| null>` | The data of session `id`, or `null` when there is none: never stored, ended, or past its `ttl`. |
+| `set` | `(id: string, data: SessionValues, options: { ttl: number; }): Promise<void>` | Keeps `data` as the data of session `id` for `ttl` seconds from now (at least 1), replacing what was there. |
+| `delete` | `(id: string): Promise<void>` | Ends session `id`: the next `get` of it answers `null`. |
 
 #### `TypedResponse`
 

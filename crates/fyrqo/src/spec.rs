@@ -912,12 +912,12 @@ pub struct SessionOptions {
     /// The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate. 32+ characters each. Default `SESSION_SECRET`.
     #[serde(rename = "secretEnv", default, skip_serializing_if = "Option::is_none")]
     pub secret_env: Option<String>,
-    /// Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can.
+    /// Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can. An app's own `SessionStore` is given where the handler is made, in place of this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<SessionOptionsStore>,
 }
 
-/// Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can.
+/// Where the data is: `cookie` (default), encrypted in the cookie; `kv`, in `ctx.kv` under the session's id, with only the id in the cookie, so a session can be ended on the server and hold more than a cookie can. An app's own `SessionStore` is given where the handler is made, in place of this.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 pub enum SessionOptionsStore {
     #[serde(rename = "cookie")]

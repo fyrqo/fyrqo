@@ -119,14 +119,21 @@ import {
   SSRNode,
   SWAP_SCRIPT,
 } from './runtime.ts'
-import { type LoadedSession, noSession, requestSession, sessionConfig } from './session.ts'
+import {
+  type LoadedSession,
+  noSession,
+  requestSession,
+  type SessionSettings,
+  sessionConfig,
+  sessionStoreOf,
+} from './session.ts'
 import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
 // the Rust types). Only what can't be JSON (an app's own cache store) is added here.
 export type { Builtin, ClientManifest, ClientNavigation } from '#spec'
 
-export interface AppOptions extends Omit<Spec.AppOptions, 'cache' | 'jobs'> {
+export interface AppOptions extends Omit<Spec.AppOptions, 'cache' | 'jobs' | 'session'> {
   /**
    * The response cache of routes with `revalidate`: `store` is a driver (`memory`, `cloudflare-kv`) or, on the TS
    * runtime, the app's own `CacheStore`; `maxEntries`, `maxHosts`.
@@ -134,6 +141,8 @@ export interface AppOptions extends Omit<Spec.AppOptions, 'cache' | 'jobs'> {
   cache?: Omit<Spec.CacheOptions, 'store'> & { store?: Spec.CacheStoreOptions | CacheStore }
   /** Background jobs (`src/jobs`): the driver by name or, on the TS runtime, the app's own `JobQueue`. */
   jobs?: JobsConfig
+  /** `ctx.session`: `store` is `cookie`, `kv` or, on the TS runtime, the app's own `SessionStore`. */
+  session?: SessionSettings
 }
 
 /** What `handle` in `src/hooks.ts` receives: the request, before routing. */
@@ -881,6 +890,7 @@ export function createHandler(app: App): Handler {
     dev,
   })
   const sessions = app.options?.session ? sessionConfig(app.options.session, dev) : undefined
+  const sessionStore = sessions ? sessionStoreOf(sessions, kv) : undefined
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
   const trusted = [
@@ -1379,7 +1389,7 @@ export function createHandler(app: App): Handler {
           platform,
           dev,
           audit,
-          kv,
+          sessionStore,
         )
       : undefined
     const loaded = reading instanceof Promise ? await reading : reading

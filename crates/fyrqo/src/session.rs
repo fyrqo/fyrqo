@@ -3,6 +3,9 @@
 //! `v1.` + base64url(12-byte IV ‖ AES-256-GCM ciphertext of the JSON payload), the key HKDF-SHA256 of a secret
 //! (salt `fyrqo/session`, info `aes-256-gcm`), the cookie's name as additional data. The first secret encrypts;
 //! any secret decrypts.
+//!
+//! With a session store (`store: 'kv'`, or the app's own [`SessionStore`] given to `App::builder().session_store`),
+//! the data lives there under the session's id and the cookie holds the same envelope with no data (`"s":1`).
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -117,8 +120,8 @@ pub struct SessionConfig {
     pub max_age: u64,
     pub idle: u64,
     pub secrets: Vec<String>,
-    /// `store: 'kv'`: the data in `ctx.kv`, only the id in the cookie.
-    pub store_kv: bool,
+    /// The data is in a [`SessionStore`] (`store: 'kv'`, or the app's own), only the id in the cookie.
+    pub stored: bool,
 }
 
 static DEV_SECRET: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -164,7 +167,7 @@ pub fn config(
         max_age: options.max_age.unwrap_or(d::SESSION_MAX_AGE),
         idle: options.idle.unwrap_or(d::SESSION_IDLE),
         secrets,
-        store_kv: options.store.as_ref().map_or(d::SESSION_STORE, |s| s.as_str()) == "kv",
+        stored: options.store.as_ref().map_or(d::SESSION_STORE, |s| s.as_str()) == "kv",
     })
 }
 
@@ -186,18 +189,126 @@ pub struct State {
     gone: Vec<String>,
 }
 
-/// What a commit writes: the `Set-Cookie` line, and for `store: 'kv'` the store's changes.
+/// A session's values, by key.
+pub type SessionData = serde_json::Map<String, serde_json::Value>;
+
+/// What a commit writes: the `Set-Cookie` line, and with a store the store's changes.
 #[derive(Debug, Default)]
 pub struct Commit {
     pub cookie: Option<String>,
-    /// The key, the data and its time to live (seconds).
-    pub set: Option<(String, serde_json::Value, u64)>,
+    /// The session's id, its data and how long the store keeps it (seconds, at least 1).
+    pub set: Option<(String, SessionData, u64)>,
+    /// The ids whose data goes: replaced by `regenerate`, or ended by `destroy`.
     pub delete: Vec<String>,
 }
 
-/// The `ctx.kv` key of a stored session's data.
-pub fn store_key(id: &str) -> String {
-    format!("{}{id}", crate::defaults::SESSION_KV_PREFIX)
+/// Where sessions' data lives when it is not in the cookie, as the TypeScript `SessionStore`: `store: 'kv'` uses
+/// [`KvSessionStore`] over `ctx.kv`, and `App::builder().session_store(…)` takes any other. Fyrqo ships the trait,
+/// not drivers for other products (RFC 0023).
+///
+/// The id is 128 random bits Fyrqo draws, never one a client chose: the cookie that carries it is encrypted with the
+/// app's keys. A store that fails fails the request (a 500), so a session is never trusted, or reported ended, when
+/// the store could not say.
+pub trait SessionStore: crate::MaybeSend + crate::MaybeSync {
+    /// The data of session `id`, or `None` when there is none: never stored, ended, or past its time to live.
+    fn get<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<Option<SessionData>>>;
+    /// Keeps `data` as the data of session `id` for `ttl` seconds from now (at least 1), replacing what was there.
+    fn set<'a>(&'a self, id: &'a str, data: &'a SessionData, ttl: u64) -> crate::BoxFuture<'a, crate::Result<()>>;
+    /// Ends session `id`: the next `get` of it answers `None`.
+    fn delete<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<()>>;
+}
+
+/// A [`SessionStore`] over a [`crate::data::KvStore`], each session's data under a prefix and its id
+/// (`fyrqo:session:<id>` by default): what `store: 'kv'` uses with `ctx.kv`.
+pub struct KvSessionStore {
+    kv: Arc<dyn crate::data::KvStore>,
+    prefix: String,
+}
+
+impl KvSessionStore {
+    /// Sessions in `kv`, under `fyrqo:session:`.
+    pub fn new(kv: Arc<dyn crate::data::KvStore>) -> KvSessionStore {
+        KvSessionStore::with_prefix(kv, crate::defaults::SESSION_KV_PREFIX)
+    }
+    /// Sessions in `kv`, under `prefix`.
+    pub fn with_prefix(kv: Arc<dyn crate::data::KvStore>, prefix: &str) -> KvSessionStore {
+        KvSessionStore { kv, prefix: prefix.to_string() }
+    }
+    /// Sessions in this process's memory, for tests and one-instance servers: they end when it restarts.
+    pub fn memory() -> KvSessionStore {
+        KvSessionStore::new(Arc::new(crate::data::MemoryKv::new()))
+    }
+    fn key(&self, id: &str) -> String {
+        format!("{}{id}", self.prefix)
+    }
+}
+
+impl SessionStore for KvSessionStore {
+    fn get<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<Option<SessionData>>> {
+        Box::pin(async move {
+            Ok(match self.kv.get(&self.key(id)).await?.to_json_value() {
+                serde_json::Value::Object(map) => Some(map),
+                _ => None,
+            })
+        })
+    }
+    fn set<'a>(&'a self, id: &'a str, data: &'a SessionData, ttl: u64) -> crate::BoxFuture<'a, crate::Result<()>> {
+        Box::pin(async move {
+            let value = crate::js::Value::from(serde_json::Value::Object(data.clone()));
+            self.kv.set(&self.key(id), &value, Some(ttl as f64)).await
+        })
+    }
+    fn delete<'a>(&'a self, id: &'a str) -> crate::BoxFuture<'a, crate::Result<()>> {
+        Box::pin(async move { self.kv.delete(&self.key(id)).await })
+    }
+}
+
+/// A store's failure, said as one: the request fails, it does not go on without the session.
+fn failed(op: &str, e: &crate::Error) -> crate::Error {
+    eprintln!("[fyrqo] session store: {op} failed: {e}");
+    crate::Error::Other(format!("[fyrqo] session store: {op} failed"))
+}
+
+/// The request's session: from the cookie, and its data from `store` when there is one (none there: it was ended
+/// on the server). `Err` when the store failed.
+pub async fn load(
+    raw: Option<&str>,
+    cfg: &SessionConfig,
+    store: Option<&dyn SessionStore>,
+    now: i64,
+) -> crate::Result<State> {
+    let state = State::load(raw, cfg, now);
+    let Some(store) = store else { return Ok(state) };
+    if state.is_new {
+        return Ok(state);
+    }
+    // A cookie without `"s":1` (written before the store) carries data the store never held: it is not trusted.
+    let data = if state.stored { store.get(&state.id).await.map_err(|e| failed("get", &e))? } else { None };
+    Ok(match data {
+        Some(data) => State { data, ..state },
+        None => State::fresh(now, raw.is_some()),
+    })
+}
+
+/// Writes what the request changed: the replaced or ended ids out of the store first, then the data; the
+/// `Set-Cookie` line to send. `Err` when the store failed: the answer must not claim a sign-in the store didn't
+/// keep, or a sign-out that left the session alive in it.
+pub async fn save(
+    state: &std::sync::Mutex<State>,
+    cfg: &SessionConfig,
+    store: Option<&dyn SessionStore>,
+    now: i64,
+) -> crate::Result<Option<String>> {
+    let commit = state.lock().unwrap_or_else(PoisonError::into_inner).commit(cfg, now);
+    if let Some(store) = store {
+        for id in &commit.delete {
+            store.delete(id).await.map_err(|e| failed("delete", &e))?;
+        }
+        if let Some((id, data, ttl)) = &commit.set {
+            store.set(id, data, *ttl).await.map_err(|e| failed("set", &e))?;
+        }
+    }
+    Ok(commit.cookie)
 }
 
 fn new_id() -> String {
@@ -306,8 +417,8 @@ impl State {
     /// What to write when the session changed or must be kept alive: the cookie, and the store's changes.
     pub fn commit(&mut self, cfg: &SessionConfig, now: i64) -> Commit {
         let mut out = Commit::default();
-        if cfg.store_kv {
-            out.delete = self.gone.drain(..).map(|id| store_key(&id)).collect();
+        if cfg.stored {
+            out.delete = std::mem::take(&mut self.gone);
         }
         out.cookie = self.cookie(cfg, now, &mut out.set);
         out
@@ -317,7 +428,7 @@ impl State {
         &mut self,
         cfg: &SessionConfig,
         now: i64,
-        set: &mut Option<(String, serde_json::Value, u64)>,
+        set: &mut Option<(String, SessionData, u64)>,
     ) -> Option<String> {
         // The defaults of `cookie_line`: `Path=/; Secure; HttpOnly; SameSite=Lax`, as the TS runtime writes them.
         let line = |value: &str, max_age: i64| {
@@ -341,20 +452,20 @@ impl State {
         let left = (self.created + cfg.max_age as i64 - self.active).max(0);
         let mut payload = serde_json::Map::new();
         payload.insert("i".into(), self.id().to_string().into());
-        let data = serde_json::Value::Object(self.data.clone());
-        if cfg.store_kv {
-            // The store keeps the data as long as the session can live; the cookie carries only the id.
-            *set = Some((store_key(&self.id), data, (left as u64).min(cfg.idle)));
+        if cfg.stored {
+            // The store keeps the data as long as the session can live (a second at least: a TTL of 0 means
+            // "forever" to some stores); the cookie carries only the id.
+            *set = Some((self.id.clone(), self.data.clone(), (left as u64).min(cfg.idle).max(1)));
             payload.insert("d".into(), serde_json::Value::Object(serde_json::Map::new()));
         } else {
-            payload.insert("d".into(), data);
+            payload.insert("d".into(), serde_json::Value::Object(self.data.clone()));
         }
         payload.insert("c".into(), self.created.into());
         payload.insert("a".into(), self.active.into());
         if let Some(r) = self.regenerated {
             payload.insert("r".into(), r.into());
         }
-        if cfg.store_kv {
+        if cfg.stored {
             payload.insert("s".into(), 1.into());
         }
         let json = serde_json::Value::Object(payload).to_string();
@@ -526,7 +637,7 @@ mod tests {
             max_age: 100,
             idle: 40,
             secrets: vec!["k".repeat(32)],
-            store_kv: false,
+            stored: false,
         };
         let sealed = seal(r#"{"i":"x","d":{"a":1},"c":1000,"a":1000}"#, &cfg.secrets, "sid").expect("random");
         let live = State::load(Some(&sealed), &cfg, 1010);
