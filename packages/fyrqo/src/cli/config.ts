@@ -848,6 +848,12 @@ function sessionStoreObject(app: unknown, file: string): void {
     )
 }
 
+/** The checks on `app` that `assertValid`'s schema can't make. */
+function appChecks(app: unknown, file: string): void {
+  movedCacheOptions(app, file)
+  sessionStoreObject(app, file)
+}
+
 /** Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. */
 export async function loadConfig(
   root: string,
@@ -864,8 +870,7 @@ export async function loadConfig(
         throw new Error(
           `[fyrqo] ${name}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
         )
-      movedCacheOptions(config.app, name)
-      sessionStoreObject(config.app, name)
+      appChecks(config.app, name)
       assertValid(config, configSpec, name)
       break
     }
