@@ -132,10 +132,11 @@ pub fn tag(name: &str, attrs: &[(&str, &str)]) -> String {
 }
 
 /// `html` (markup Fyrqo wrote, never the page's own) with `nonce` on each script.
-pub fn with_nonce(html: &str, nonce: Option<&str>) -> String {
+pub fn with_nonce<'a>(html: &'a str, nonce: Option<&str>) -> std::borrow::Cow<'a, str> {
+    // Without a nonce, the markup as it is: every page's head scripts go through here.
     match nonce {
-        Some(n) => html.replace("<script", &format!("<script nonce=\"{n}\"")),
-        None => html.to_string(),
+        Some(n) => std::borrow::Cow::Owned(html.replace("<script", &format!("<script nonce=\"{n}\""))),
+        None => std::borrow::Cow::Borrowed(html),
     }
 }
 
@@ -170,6 +171,13 @@ fn radix36(mut n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn with_nonce_borrows_without_a_nonce() {
+        let html = "<script>a</script>";
+        assert!(matches!(super::with_nonce(html, None), std::borrow::Cow::Borrowed(_)));
+        assert_eq!(super::with_nonce(html, Some("n")), "<script nonce=\"n\">a</script>");
+    }
+
     use super::*;
 
     #[test]

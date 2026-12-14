@@ -220,6 +220,8 @@ struct Inner {
     fallbacks: Vec<(PrefixMatcher, Fallback)>,
     not_found: Option<PageModule>,
     manifest: Arc<ClientManifest>,
+    /// The island loader's `<script>`, `[in order, async]`: made once, not on every page that has islands.
+    loaders: [Arc<str>; 2],
     options: AppOptions,
     trusted: Vec<String>,
     store: Arc<dyn CacheStore>,
@@ -569,6 +571,7 @@ impl AppBuilder {
                 started: std::sync::OnceLock::new(),
                 fallbacks: fallbacks.into_iter().map(|f| (PrefixMatcher::new(&f.pattern), f)).collect(),
                 not_found: self.not_found,
+                loaders: [loader_script(&self.manifest, false).into(), loader_script(&self.manifest, true).into()],
                 manifest: Arc::new(self.manifest),
                 image_options: Arc::new(
                     self.options.images.as_ref().map(Value::from_serde).unwrap_or_else(crate::image::default_options),
@@ -846,7 +849,7 @@ fn document_start(
         Some(x) => x.html.clone(),
         None => format!(" lang=\"{}\"", escape(o.lang.as_deref().unwrap_or(d::LANG))),
     };
-    let swap = if streaming { with_nonce(SWAP_SCRIPT, nonce) } else { String::new() };
+    let swap = if streaming { with_nonce(SWAP_SCRIPT, nonce) } else { std::borrow::Cow::Borrowed("") };
     format!("<!doctype html><html{html}><head>{h}</head><body>{swap}")
 }
 
@@ -1485,11 +1488,8 @@ impl Inner {
         let headers = Self::out_headers(ctx);
         if pending.is_empty() {
             let nonce = ctx.nonce.as_deref();
-            let tail = if islands.is_empty() {
-                String::new()
-            } else {
-                with_nonce(&loader_script(&self.manifest, false), nonce)
-            };
+            let tail =
+                if islands.is_empty() { std::borrow::Cow::Borrowed("") } else { with_nonce(&self.loaders[0], nonce) };
             let doc = format!(
                 "{}{shell}{tail}</body></html>",
                 document_start(
@@ -1611,11 +1611,14 @@ impl Inner {
     ) -> Response {
         // The island loader goes out once, after the first HTML that holds an island: a page without one sends no
         // code for them. `async`: islands wake up without waiting for the rest of the stream.
-        let mut loader = Some(with_nonce(&loader_script(&self.manifest, true), nonce));
+        let mut loader = Some(match with_nonce(&self.loaders[1], nonce) {
+            std::borrow::Cow::Borrowed(_) => self.loaders[1].clone(),
+            std::borrow::Cow::Owned(script) => Arc::from(script),
+        });
         let first = format!(
             "{}{shell}{}",
             document_start(&self.options, &self.manifest, head, islands, true, extras, path, nonce),
-            if islands.is_empty() { String::new() } else { loader.take().unwrap_or_default() }
+            if islands.is_empty() { None } else { loader.take() }.as_deref().unwrap_or("")
         );
         let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();
         let wrap = move |platform: Arc<dyn Platform>,
@@ -1645,7 +1648,7 @@ impl Inner {
             platform: Arc<dyn Platform>,
             first: Option<String>,
             /// The island loader, until it is sent.
-            loader: Option<String>,
+            loader: Option<Arc<str>>,
             done: bool,
             on_error: StreamErrorFn,
         }
@@ -1671,7 +1674,7 @@ impl Inner {
                     return Some((
                         Ok(Bytes::from(format!(
                             "<template data-fq=\"{id}\">{h}</template><fyrqo-swap></fyrqo-swap>{}",
-                            wake.unwrap_or_default()
+                            wake.as_deref().unwrap_or("")
                         ))),
                         s,
                     ));
