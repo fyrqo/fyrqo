@@ -28,6 +28,7 @@ import {
   WORK_DIR,
   WORKER_ENTRY,
 } from '#config/defaults'
+import { builtJobs } from '#jobs'
 import {
   addChannelsObject,
   deployRedirect,
@@ -39,6 +40,7 @@ import {
   workerName,
 } from './config.ts'
 import { type DevPlatformContext, type DevPlatformHandle, startDevPlatform } from './dev.ts'
+import { addJobs, workerJobs } from './jobs.ts'
 import { writeRustBindings } from './rust-bindings.ts'
 import { devVarsFiles, type TypesContext, writeCloudflareTypes } from './types.ts'
 import {
@@ -271,7 +273,25 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
         throw new Error(
           `fyrqo/adapters/cloudflare: ${relative(ctx.root, workerFile)} exports ${CLOUDFLARE_CHANNELS_CLASS}, which is Fyrqo's channels class`,
         )
-      const entry = workerEntry(user, exports, channelsDo ? channelsClass() : '')
+      // Jobs (`src/jobs`): their crons and queue (Workers; Pages Functions run only fetch).
+      const jobs =
+        target === 'workers'
+          ? await workerJobs(ctx.serverEntry, app?.config ?? {}, workerName(ctx.root), () => {})
+          : undefined
+      if (
+        target === 'pages' &&
+        (await builtJobs(ctx.serverEntry).then((j) => Object.keys(j).length))
+      )
+        ctx.log(
+          "  note: Pages Functions run only fetch: jobs run after the request that sends them, and schedules don't tick (target 'workers' runs both)",
+        )
+      const jobsAdded = jobs ? addJobs(app?.config ?? {}, jobs).added : []
+      const entry = workerEntry(
+        user,
+        exports,
+        channelsDo ? channelsClass() : '',
+        jobs ? { crons: jobsAdded, ...(jobs.queue ? { queue: jobs.queue.name } : {}) } : undefined,
+      )
       rmSync(out, { recursive: true, force: true })
       const generated = join(out, 'wrangler.json')
       let merged: ReturnType<typeof mergeWranglerConfig>
@@ -316,6 +336,9 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
                 }
               : {}),
             channels: channelsDo,
+            ...(jobs
+              ? { jobs: { crons: jobsAdded, ...(jobs.queue ? { queue: jobs.queue.name } : {}) } }
+              : {}),
             ...maxGzip,
           })
           renameSync(join(out, '_worker.js'), worker)
@@ -343,6 +366,10 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
           merged = { config: added.config, notes: [...merged.notes, ...added.notes] }
         }
         checkWorkerConfig(merged.config, exports, source, relative(ctx.root, workerFile))
+        if (jobs) {
+          const added = addJobs(merged.config, jobs)
+          merged = { config: added.config, notes: [...merged.notes, ...added.notes] }
+        }
       }
       const config = app ? rebasePaths(merged.config, dirname(app.file), out) : merged.config
       mkdirSync(out, { recursive: true })

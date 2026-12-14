@@ -13,7 +13,7 @@ import { handler, serveOptions } from __SERVER_ENTRY__
 
 const dir = fileURLToPath(new URL('./client', import.meta.url))
 const server = serveDeno(handler, { ...serveOptions, static: { ...serveOptions.static, dir } }, Deno.args)
-console.log('fyrqo listening on ' + server.url)
+console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running jobs, no HTTP (--jobs only)')
 `
 
 /** Builds `dist/deno/server.js`. Run with `deno run --allow-net --allow-read --allow-env --allow-sys dist/deno/server.js`. */

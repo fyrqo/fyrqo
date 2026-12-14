@@ -13,7 +13,7 @@ import { handler, serveOptions } from __SERVER_ENTRY__
 
 const dir = fileURLToPath(new URL('./client', import.meta.url))
 const server = await serveNode(handler, { ...serveOptions, static: { ...serveOptions.static, dir } }, process.argv.slice(2))
-console.log('fyrqo listening on ' + server.url)
+console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running jobs, no HTTP (--jobs only)')
 `
 
 /** Builds `dist/node/index.js` + `dist/node/client`. Run with `node dist/node/index.js` (Node 20+). */

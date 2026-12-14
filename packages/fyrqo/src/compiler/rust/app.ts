@@ -4,7 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import { CHANNELS_DIR, HOOKS_FILE, ROUTES_DIR } from '#config/defaults'
+import { CHANNELS_DIR, HOOKS_FILE, JOBS_DIR, ROUTES_DIR } from '#config/defaults'
 import type { RouteLists } from '#config/paths'
 import { type BoundaryFile, scanRoutes } from '#router/scan'
 import { rustStr } from './emit.ts'
@@ -21,6 +21,8 @@ export interface RustAppOptions {
   hooksFile?: string
   /** The realtime channels' folder. Default: `channels` in `srcDir`. */
   channelsDir?: string
+  /** The jobs' folder. Default: `jobs` in `srcDir`. */
+  jobsDir?: string
   /** `api.base`: the prefix every endpoint is served under. */
   apiBase?: string | undefined
   /** `backend.routes`: the routes they leave out are not compiled. */
@@ -48,6 +50,15 @@ export interface RustApp {
 
 const EXTENSIONS = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
 
+/** A convention's modules (`src/channels`, `src/jobs`): `<name>.ts`, without declarations and tests, sorted. */
+function conventionFiles(dir: string): string[] {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
+    .filter((f) => /^[a-z0-9][\w-]*\.ts$/i.test(f) && !f.endsWith('.d.ts') && !f.includes('.test.'))
+    .sort()
+    .map((f) => join(dir, f))
+}
+
 function resolveFile(from: string, spec: string): string | undefined {
   const base = resolve(dirname(from), spec)
   for (const ext of EXTENSIONS) {
@@ -70,7 +81,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       file,
       id(file),
       options.transform ? options.transform(file, source) : source,
-      moduleKind(file, { hooks: hooksFile, channels: channelDir }),
+      moduleKind(file, { hooks: hooksFile, channels: channelDir, jobs: jobDir }),
     )
     modules.set(file, m)
     for (const imp of m.imports) {
@@ -83,6 +94,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   }
   const hooksFile = options.hooksFile ?? join(options.srcDir, `${HOOKS_FILE}.ts`)
   const channelDir = options.channelsDir ?? join(options.srcDir, CHANNELS_DIR)
+  const jobDir = options.jobsDir ?? join(options.srcDir, JOBS_DIR)
   for (const r of scan.routes) {
     if (r.page) load(r.page)
     if (r.endpoint) load(r.endpoint)
@@ -94,15 +106,11 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     for (const b of [f.error, f.notFound]) if (b) [b.file, ...b.layouts].forEach(load)
   if (existsSync(hooksFile)) load(hooksFile)
   // Realtime channels: src/channels/<name>.ts.
-  const channelFiles = existsSync(channelDir)
-    ? readdirSync(channelDir)
-        .filter(
-          (f) => /^[a-z0-9][\w-]*\.ts$/i.test(f) && !f.endsWith('.d.ts') && !f.includes('.test.'),
-        )
-        .sort()
-        .map((f) => join(channelDir, f))
-    : []
+  const channelFiles = conventionFiles(channelDir)
   for (const f of channelFiles) load(f)
+  // Jobs: src/jobs/<name>.ts.
+  const jobFiles = conventionFiles(jobDir)
+  for (const f of jobFiles) load(f)
 
   const clientOnlyIslands: string[] = []
   const rustExports = options.crates
@@ -337,6 +345,14 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       .map(([e, fn]) => `.handler(${rustStr(e)}, fyrqo::realtime::handler_fn(${fn}))`)
     return `  b = b.channel(fyrqo::realtime::Channel::new(${rustStr(name)})${handlers.join('')});\n`
   })
+  const jobs = jobFiles.map((f) => {
+    const run = exportFn(mod(f), 'default')
+    if (!run)
+      throw new Error(
+        `${f}: its default export must be a job: export default job({ run(ctx, payload) { … } })`,
+      )
+    return `  b = b.job(${rustStr(basename(f, '.ts'))}, fyrqo::jobs::job_fn(${run}));\n`
+  })
   const loading = scan.loading.map((l) => `    (${rustStr(l.pattern)}, ${renderOf(mod(l.file))})`)
 
   parts.push(`/// Every route, as \`fyrqo build\` found them in src/routes.
@@ -376,7 +392,7 @@ pub fn app() -> fyrqo::AppBuilder {
   for f in fallbacks() {
     b = b.fallback(f);
   }
-${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${globalHooks}${errorHook}${auditHook}${initHook}${channels.join('')}  b
+${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${globalHooks}${errorHook}${auditHook}${initHook}${channels.join('')}${jobs.join('')}  b
 }
 `)
   return {

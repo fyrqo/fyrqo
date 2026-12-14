@@ -1,0 +1,138 @@
+import { expect, test } from 'bun:test'
+import { jobsHost } from '#jobs'
+import { json } from '#server'
+import { job } from '../../src/jobs/job.ts'
+import { createHandler } from '../../src/server/handler.ts'
+
+const manifest = { islands: {}, loader: '' }
+
+/** A platform whose background tasks the test awaits. */
+function platform(env: Record<string, string> = {}): {
+  env: Record<string, string>
+  waitUntil(task: Promise<unknown>): void
+  settled(): Promise<unknown>
+} {
+  const tasks: Promise<unknown>[] = []
+  return {
+    env,
+    waitUntil: (task) => {
+      tasks.push(task)
+    },
+    settled: async () => {
+      // A task can start others (a run's retry): wait until none is added.
+      for (let n = 0; n !== tasks.length; ) {
+        n = tasks.length
+        await Promise.all(tasks)
+      }
+    },
+  }
+}
+
+test('ctx.jobs.send queues a job that runs after the response; a failed run reaches handleError', async () => {
+  const ran: unknown[] = []
+  const errors: { where: string; job?: unknown; status: number }[] = []
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/api',
+        pattern: '/api',
+        layouts: [],
+        endpoint: {
+          POST: async (ctx) => json({ id: await ctx.jobs.send('email', { to: 'a@b.c' }) }),
+          PUT: async (ctx) => json({ id: await ctx.jobs.send('flaky', {}) }),
+        },
+      },
+    ],
+    hooks: {
+      handleError: (input) => {
+        errors.push({
+          where: input.where,
+          status: input.status,
+          ...('job' in input ? { job: input.job } : {}),
+        })
+      },
+    },
+    jobs: {
+      modules: {
+        email: job({
+          run: (ctx, payload) => {
+            ran.push({ payload, attempt: ctx.job.attempt })
+          },
+        }),
+        flaky: job({
+          retry: { attempts: 1 },
+          run: () => {
+            throw new Error('down')
+          },
+        }),
+      },
+      host: jobsHost,
+    },
+  })
+  const p = platform()
+  const res = await handler(new Request('http://localhost/api', { method: 'POST' }), p)
+  const { id } = await res.json()
+  expect(typeof id).toBe('string')
+  await p.settled()
+  expect(ran).toEqual([{ payload: { to: 'a@b.c' }, attempt: 1 }])
+  await handler(new Request('http://localhost/api', { method: 'PUT' }), p)
+  await p.settled()
+  expect(errors).toHaveLength(1)
+  expect(errors[0]).toMatchObject({
+    where: 'job',
+    status: 500,
+    job: { name: 'flaky', attempt: 1, attempts: 1 },
+  })
+})
+
+test('an app without jobs: ctx.jobs.send rejects and says why', async () => {
+  const handler = createHandler({
+    manifest,
+    routes: [
+      {
+        id: '/api',
+        pattern: '/api',
+        layouts: [],
+        endpoint: {
+          GET: async (ctx) => {
+            const error = await ctx.jobs.send('x', {}).catch((e: Error) => e.message)
+            return json({ error, failed: await ctx.jobs.failed() })
+          },
+        },
+      },
+    ],
+  })
+  const body = await (await handler(new Request('http://localhost/api'))).json()
+  expect(body.error).toContain('this app has no jobs')
+  expect(body.failed).toEqual([])
+})
+
+test('the cron path ticks the schedules with the bearer secret, and is not there without one', async () => {
+  let runs = 0
+  const handler = createHandler({
+    manifest,
+    routes: [],
+    jobs: {
+      modules: {
+        every: job({
+          schedule: '* * * * *',
+          run: () => {
+            runs++
+          },
+        }),
+      },
+      host: jobsHost,
+    },
+  })
+  const url = 'http://localhost/_fyrqo/jobs/cron'
+  const none = await handler(new Request(url), platform())
+  expect(none.status).toBe(404)
+  const p = platform({ CRON_SECRET: 's3cret' })
+  const denied = await handler(new Request(url, { headers: { authorization: 'Bearer nope' } }), p)
+  expect(denied.status).toBe(401)
+  const ok = await handler(new Request(url, { headers: { authorization: 'Bearer s3cret' } }), p)
+  expect(ok.status).toBeLessThan(300)
+  await p.settled()
+  expect(runs).toBe(1)
+})

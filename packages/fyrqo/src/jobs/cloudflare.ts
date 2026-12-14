@@ -1,0 +1,176 @@
+/**
+ * The `cloudflare-queues` driver: jobs go to the Worker's own queue (its producer binding), and the queue's consumer
+ * (the generated `queue` handler) runs them. Cloudflare keeps the retries' delays; the dead letters and the schedule
+ * locks are kept in `store` (the `database` driver on `ctx.db` when `data.db` is set, else this isolate's memory).
+ */
+import { JOBS_KEY_PREFIX, JOBS_LOCK_TTL, JOBS_MAX_FAILED } from '#config/defaults'
+import type { KvStore } from '#data'
+import type { JobRecord } from '#spec'
+import type { JobQueue } from './queue.ts'
+import type { JobsRuntime } from './runtime.ts'
+
+/** A Queues producer binding (`env.FYRQO_JOBS_QUEUE`). */
+interface QueueBinding {
+  send(body: unknown, options?: { delaySeconds?: number; contentType?: string }): Promise<unknown>
+}
+
+/** One message of a batch, as Workers hands it to `queue()`. */
+export interface QueueMessage {
+  readonly id: string
+  readonly body: unknown
+  /** Deliveries so far, this one included (from 1). */
+  readonly attempts: number
+  ack(): void
+  retry(options?: { delaySeconds?: number }): void
+}
+
+/** What Workers passes to `queue(batch, env, ctx)`. */
+export interface QueueBatch {
+  readonly queue: string
+  readonly messages: readonly QueueMessage[]
+}
+
+/** The longest delay Cloudflare Queues takes, in seconds (12 hours). */
+const MAX_DELAY_SECONDS = 43_200
+
+const seconds = (ms: number): number =>
+  Math.min(MAX_DELAY_SECONDS, Math.max(0, Math.ceil(ms / 1000)))
+
+const isQueue = (v: unknown): v is QueueBinding =>
+  typeof v === 'object' && v !== null && typeof Reflect.get(v, 'send') === 'function'
+
+/** A message body that is a job record (what this driver sends). */
+function recordOf(body: unknown): JobRecord | undefined {
+  if (typeof body !== 'object' || body === null) return undefined
+  const id: unknown = Reflect.get(body, 'id')
+  const name: unknown = Reflect.get(body, 'name')
+  if (typeof id !== 'string' || typeof name !== 'string') return undefined
+  const num = (k: string): number => {
+    const v: unknown = Reflect.get(body, k)
+    return typeof v === 'number' ? v : 0
+  }
+  const job: JobRecord = {
+    id,
+    name,
+    attempts: num('attempts'),
+    runAt: num('runAt'),
+    createdAt: num('createdAt'),
+  }
+  const payload: unknown = Reflect.get(body, 'payload')
+  if (payload !== undefined) job.payload = payload
+  for (const k of ['key', 'requestId'] as const) {
+    const v: unknown = Reflect.get(body, k)
+    if (typeof v === 'string') job[k] = v
+  }
+  return job
+}
+
+/** The `cloudflare-queues` driver: a queue whose runs report to the batch's messages. */
+export interface CloudflareQueue extends JobQueue {
+  /** The message a job of the running batch came in, so its outcome acks or retries it. */
+  settle(id: string, message: QueueMessage, job: JobRecord): void
+}
+
+/** The `cloudflare-queues` driver over the producer binding `binding` of the Worker's `env`. */
+export function cloudflareQueue(options: {
+  bindings: () => Record<string, unknown> | undefined
+  binding: string
+  store: JobQueue
+  kv: KvStore
+}): CloudflareQueue {
+  const { store, kv } = options
+  /** The messages of the batch being run, by job id: how a run's outcome reaches its message. */
+  const inFlight = new Map<string, { message: QueueMessage; job: JobRecord }>()
+  const producer = (): QueueBinding => {
+    const b = options.bindings()?.[options.binding]
+    if (!isQueue(b))
+      throw new Error(
+        `[fyrqo] jobs.driver cloudflare-queues: no queue producer bound as "${options.binding}" (wrangler config: queues.producers, or jobs.binding)`,
+      )
+    return b
+  }
+  const unkey = async (job: JobRecord): Promise<void> => {
+    if (job.key !== undefined) await kv.delete(JOBS_KEY_PREFIX + job.key)
+  }
+  return {
+    settle(id, message, job) {
+      inFlight.set(id, { message, job })
+    },
+    async push(job) {
+      if (job.key !== undefined) {
+        // Queues has no lookup: the key's job is remembered in `ctx.kv` until it finishes (eventually consistent).
+        const held = await kv.get<string>(JOBS_KEY_PREFIX + job.key)
+        if (typeof held === 'string') return held
+        await kv.set(JOBS_KEY_PREFIX + job.key, job.id, { ttl: JOBS_LOCK_TTL / 1000 })
+      }
+      await producer().send(job, {
+        contentType: 'json',
+        delaySeconds: seconds(job.runAt - Date.now()),
+      })
+      return job.id
+    },
+    // Cloudflare pushes batches to the consumer: there is nothing to poll.
+    claim: async () => [],
+    async complete(id) {
+      const held = inFlight.get(id)
+      if (!held) return
+      inFlight.delete(id)
+      held.message.ack()
+      await unkey(held.job)
+    },
+    async fail(job, error, runAt, now) {
+      const held = inFlight.get(job.id)
+      inFlight.delete(job.id)
+      if (runAt !== null) {
+        held?.message.retry({ delaySeconds: seconds(runAt - now) })
+        return
+      }
+      const { key: _key, ...rest } = job
+      await store.push(rest)
+      await store.fail(rest, error, null, now)
+      held?.message.ack()
+      await unkey(job)
+    },
+    async release(jobs) {
+      for (const job of jobs) {
+        inFlight.get(job.id)?.message.retry()
+        inFlight.delete(job.id)
+      }
+    },
+    failed: (limit) => store.failed(limit),
+    async retry(id, now) {
+      const dead = (await store.failed(JOBS_MAX_FAILED)).find((j) => j.id === id)
+      if (!dead || !(await store.retry(id, now))) return false
+      await store.complete(id)
+      const { error: _error, failedAt: _failedAt, ...rest } = dead
+      await producer().send({ ...rest, attempts: 0, runAt: now }, { contentType: 'json' })
+      return true
+    },
+    lock: (key, now, until) => store.lock(key, now, until),
+  }
+}
+
+/**
+ * Runs a batch of the jobs queue (the Worker's `queue` handler): each message is a job, its attempt Cloudflare's
+ * count. A run that fails is retried by Cloudflare after the job's backoff; its last failure becomes a dead letter.
+ */
+export async function consume(
+  rt: JobsRuntime,
+  queue: CloudflareQueue,
+  batch: QueueBatch,
+  platform: unknown,
+): Promise<void> {
+  await Promise.all(
+    batch.messages.map(async (message) => {
+      const job = recordOf(message.body)
+      if (!job) {
+        console.error(`[fyrqo] jobs: message ${message.id} of ${batch.queue} is not a job; dropped`)
+        message.ack()
+        return
+      }
+      job.attempts = message.attempts
+      queue.settle(job.id, message, job)
+      await rt.run(job, platform)
+    }),
+  )
+}

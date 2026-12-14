@@ -51,6 +51,8 @@ export interface RouteTypesOptions {
   outDir: string
   /** `src/channels/<name>.ts`. */
   channels?: { name: string; file: string }[]
+  /** `src/jobs/<name>.ts`: `ctx.jobs.send()` is typed by them. */
+  jobs?: { name: string; file: string }[]
 }
 
 /** The text of `routes.d.ts`. */
@@ -77,7 +79,14 @@ export function routeTypes(scan: ScanResult, options: RouteTypesOptions): string
       layouts.set(id, `{ params: ${paramsType(pattern)}; module: ${mod(l)} }`)
     }
   }
-  let out = `// Written by fyrqo from src/routes${options.channels?.length ? ' and src/channels' : ''}. Do not edit.
+  const sources = [
+    'src/routes',
+    ...(options.channels?.length ? ['src/channels'] : []),
+    ...(options.jobs?.length ? ['src/jobs'] : []),
+  ]
+  const from =
+    sources.length > 1 ? `${sources.slice(0, -1).join(', ')} and ${sources.at(-1)}` : sources[0]
+  let out = `// Written by fyrqo from ${from}. Do not edit.
 export {}
 type M<T> = T
 
@@ -93,6 +102,11 @@ declare module 'fyrqo/router' {
   if (options.channels?.length) {
     out += "\ndeclare module 'fyrqo/realtime' {\n  interface Channels {\n"
     for (const c of options.channels) out += `    ${key(c.name)}: ${mod(c.file)}\n`
+    out += '  }\n}\n'
+  }
+  if (options.jobs?.length) {
+    out += "\ndeclare module 'fyrqo/jobs' {\n  interface JobRegistry {\n"
+    for (const j of options.jobs) out += `    ${key(j.name)}: ${mod(j.file)}\n`
     out += '  }\n}\n'
   }
   return out

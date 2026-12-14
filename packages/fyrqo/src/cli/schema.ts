@@ -496,6 +496,12 @@ export const serverSpec: Spec = {
       doc: 'Access logs. Off by default.',
       default: false,
     },
+    jobs: {
+      type: 'enum',
+      values: ['on', 'off', 'only'],
+      doc: 'Where jobs run in this server: `on` (next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it.',
+      default: d.JOBS_MODE,
+    },
     shutdown: {
       type: 'object',
       doc: 'Graceful shutdown.',
@@ -964,6 +970,30 @@ export const configSpec: Spec = {
             binding: str('R2 binding name (`r2`).'),
           },
         },
+      },
+    },
+    jobs: {
+      type: 'object',
+      doc: 'Background jobs and schedules (`src/jobs/<name>.ts`), the same on the TS and Rust runtimes.',
+      keys: {
+        dir: str('The folder of the jobs, in `srcDir`.', d.JOBS_DIR),
+        driver: {
+          type: 'enum',
+          values: ['memory', 'database', 'cloudflare-queues'],
+          doc: "Where queued jobs wait: `memory` (per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), `cloudflare-queues` (the Worker's own queue).",
+          default: d.JOBS_DRIVER,
+        },
+        binding: str(
+          '`cloudflare-queues`: the Workers binding of the queue producer.',
+          d.JOBS_QUEUE_BINDING,
+        ),
+        queue: str(
+          "`cloudflare-queues`: the queue's name, for the generated producer and consumer. Default: `<worker name>-jobs`.",
+        ),
+        poll: num('Milliseconds between two looks at the `database` queue.', d.JOBS_POLL),
+        maxQueued: num('Jobs the `memory` driver holds before `send()` throws.', d.JOBS_MAX_QUEUED),
+        maxFailed: num('Dead letters the `memory` driver keeps.', d.JOBS_MAX_FAILED),
+        maxPayloadBytes: num('The largest payload, as JSON, in bytes.', d.JOBS_MAX_PAYLOAD_BYTES),
       },
     },
     rust: {

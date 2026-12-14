@@ -2,6 +2,7 @@
 
 import type { JSX } from '#core'
 import type { Database, FileStore, KvStore } from '#data'
+import type { Jobs } from '#jobs'
 import type { CacheHeader, Prerender, Revalidate } from './render-options.ts'
 
 export type Params = Record<string, string>
@@ -224,6 +225,11 @@ interface ContextBase<P, S> {
   db: Database
   /** Files (`data.files`: R2 on Workers, a folder on servers). */
   files: FileStore
+  /**
+   * Background jobs (`src/jobs/<name>.ts`): `ctx.jobs.send(name, payload)` queues a run that must happen, retried
+   * with backoff, carrying this request's id. The same on both runtimes.
+   */
+  jobs: Jobs
   /** The request's locale (`i18n`, RFC 0007): from the URL, else the reader's choice. Without `i18n`, `lang`. */
   locale: Locale
   /** The request's cookies, and the ones the response sets. */

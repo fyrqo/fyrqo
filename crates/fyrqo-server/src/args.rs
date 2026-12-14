@@ -14,6 +14,8 @@ pub struct Args {
     pub exclude: Option<String>,
     /// `--workers`: worker threads (read before the runtime starts, by `capacity::runtime`).
     pub workers: Option<Workers>,
+    /// `--jobs on|off|only`: where the app's jobs run.
+    pub jobs: Option<crate::spec::JobsMode>,
 }
 
 /// Parses `--port 8080`, `--host=127.0.0.1`, `--include /api`, `--workers 4`; other arguments are ignored.
@@ -43,6 +45,12 @@ pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, Strin
                 return Err(
                     "[fyrqo] --mode is gone: --include <paths> or --exclude <paths> narrow the routes this server serves"
                         .to_string(),
+                );
+            }
+            "--jobs" => {
+                out.jobs = Some(
+                    crate::jobs::parse(&value()?)
+                        .ok_or_else(|| "[fyrqo] --jobs must be on, off or only".to_string())?,
                 );
             }
             "--workers" => {
@@ -93,13 +101,16 @@ mod tests {
                 host: Some("127.0.0.1".into()),
                 include: Some("/api".into()),
                 exclude: Some("/api/x".into()),
-                workers: None
+                workers: None,
+                jobs: None
             }
         );
         assert_eq!(parse_args(s(&["--workers=auto"])).unwrap().workers, Some(Workers::Auto));
         assert!(parse_args(s(&["--workers", "0"])).unwrap_err().contains("--workers must be"));
         assert_eq!(parse_args(s(&["--port", "x"])).unwrap_err(), "[fyrqo] invalid --port");
         assert!(parse_args(s(&["--mode", "api"])).unwrap_err().contains("--mode is gone"));
+        assert_eq!(parse_args(s(&["--jobs", "only"])).unwrap().jobs, Some(crate::spec::JobsMode::Only));
+        assert!(parse_args(s(&["--jobs=sometimes"])).unwrap_err().contains("--jobs must be"));
         assert_eq!(parse_args(s(&["--host"])).unwrap_err(), "[fyrqo] --host needs a value");
         let (o, port, host) = with_deploy_args(
             ServeOptions { port: Some(4000), ..Default::default() },

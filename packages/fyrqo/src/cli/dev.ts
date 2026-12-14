@@ -2,6 +2,7 @@ import { type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
+import type { JobsHost, Runner } from '#jobs'
 import { isUpgraded, profileOf, profileResponse, serveStatic } from '#serve'
 import { bunFiles, bunMemory, bunUpgrader, bunWebSocket } from '#serve/bun'
 import type { ClientManifest } from '#server'
@@ -20,7 +21,7 @@ import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { removeStaleSessions } from './sessions.ts'
 
-type Handler = (request: Request, platform?: unknown) => Promise<Response>
+type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & { jobs?: JobsHost }
 
 /**
  * Whether a change the watcher of `dir` reports is the app's. A file in `workDir` is Fyrqo's own:
@@ -89,6 +90,7 @@ export async function dev(
   // Kept across rebuilds: it encodes the files under `/_fyrqo/img/` (`img/` in `assetsPrefix`) when they are first requested.
   let images = new ImagePipeline(config.images, config.publicDir)
   let handler: Handler | null = null
+  let jobsRunner: Runner | undefined
   let clientDir = ''
   /** `security` and `headers` for dev: pages and files alike. */
   let devHeaders: Required<HeaderRule>[] | undefined
@@ -218,6 +220,10 @@ export async function dev(
       // The dev client is in `head`, so a CSP asked for in dev lists its hash too.
       devHeaders = await resolveHeaderRules(config, manifest as ClientManifest, devOptions, 'dev')
       handler = createApp(manifest, { ...devOptions, headers: devHeaders })
+      // Jobs (`src/jobs`): this build's runner takes over from the last one's (a memory queue starts empty).
+      await jobsRunner?.stop(0)
+      await firstPlatform
+      jobsRunner = handler.jobs?.start(platform?.platform ?? { env: {} })
       clientDir = result.clientDir
       inputs = result.inputs
       buildError = rustError ?? (await checkPortable(config, process.env, true))

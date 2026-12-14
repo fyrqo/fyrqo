@@ -47,6 +47,27 @@ impl Encoding {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum JobsMode {
+    #[serde(rename = "on")]
+    On,
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "only")]
+    Only,
+}
+
+impl JobsMode {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JobsMode::On => "on",
+            JobsMode::Off => "off",
+            JobsMode::Only => "only",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct Levels {
     /// For dynamic responses.
@@ -132,6 +153,9 @@ pub struct ServeOptions {
     /// Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`.
     #[serde(default)]
     pub env: HashMap<String, String>,
+    /// Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jobs: Option<JobsMode>,
     /// Environment variables the app cannot run without (`env.server` in `fyrqo.config.ts`, those marked `required`). The server refuses to start while one is unset or empty, and names every one that is.
     #[serde(rename = "requiredEnv", default)]
     pub required_env: Vec<String>,

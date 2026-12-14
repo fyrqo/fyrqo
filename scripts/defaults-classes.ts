@@ -194,6 +194,37 @@ export const CLASSES: Record<string, DefaultClass> = {
   // the options: a public option is not added by a bug fix.
   NAV_PREFETCH_MAX_ENTRIES: planned('`navigation.prefetchMaxEntries` (needs an RFC)'),
   NAV_PREFETCH_MAX_BYTES: planned('`navigation.prefetchMaxBytes` (needs an RFC)'),
+  // Jobs (RFC 0023)
+  JOB_ATTEMPTS: option('`job({ retry: { attempts } })`'),
+  JOB_BACKOFF: option('`job({ retry: { backoff } })`'),
+  JOB_MIN_DELAY: option('`job({ retry: { minDelay } })`'),
+  JOB_MAX_DELAY: option('`job({ retry: { maxDelay } })`'),
+  JOB_TIMEOUT: option('`job({ timeout })`'),
+  JOB_CONCURRENCY: option('`job({ concurrency })`'),
+  JOBS_FAILED_LIST: option('`ctx.jobs.failed(limit)`'),
+  ENV_JOBS: fixed(ENV_NAME),
+  JOBS_LEASE_MARGIN: fixed(
+    "Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job.",
+  ),
+  JOBS_TABLE: fixed(
+    "The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`.",
+  ),
+  JOBS_LOCK_TABLE: fixed(
+    "The `database` driver's lock table, for the same reason as its jobs table.",
+  ),
+  JOBS_LOCK_TTL: fixed(
+    'How long a schedule tick stays claimed: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow.',
+  ),
+  JOBS_KEY_PREFIX: fixed(
+    "The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's.",
+  ),
+  JOBS_CRON_PATH: fixed(
+    "One of Fyrqo's own paths (`/_fyrqo/…`): the build writes it into the host's cron config, so it must not move under it.",
+  ),
+  JOBS_CRON_SECRET_ENV: fixed('The variable Vercel sends as the bearer token of its cron calls.'),
+  JOBS_ZONE_YEARS: fixed(
+    "How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again.",
+  ),
   NAV_STEP_TIMEOUT: fixed(
     'How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds.',
   ),

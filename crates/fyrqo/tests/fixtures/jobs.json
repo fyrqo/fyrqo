@@ -1,0 +1,404 @@
+{
+  "from": "2026-01-01T00:00:00.000Z",
+  "zones": {
+    "Europe/London": [
+      [
+        1767225600000,
+        0
+      ],
+      [
+        1774746000000,
+        60
+      ],
+      [
+        1792890000000,
+        0
+      ],
+      [
+        1806195600000,
+        60
+      ],
+      [
+        1824944400000,
+        0
+      ],
+      [
+        1837645200000,
+        60
+      ],
+      [
+        1856394000000,
+        0
+      ]
+    ],
+    "America/New_York": [
+      [
+        1767225600000,
+        -300
+      ],
+      [
+        1772953200000,
+        -240
+      ],
+      [
+        1793512800000,
+        -300
+      ],
+      [
+        1805007600000,
+        -240
+      ],
+      [
+        1825567200000,
+        -300
+      ],
+      [
+        1836457200000,
+        -240
+      ],
+      [
+        1857016800000,
+        -300
+      ]
+    ],
+    "Asia/Kolkata": [
+      [
+        1767225600000,
+        330
+      ]
+    ],
+    "Australia/Lord_Howe": [
+      [
+        1767225600000,
+        660
+      ],
+      [
+        1775314800000,
+        630
+      ],
+      [
+        1791041400000,
+        660
+      ],
+      [
+        1806764400000,
+        630
+      ],
+      [
+        1822491000000,
+        660
+      ],
+      [
+        1838214000000,
+        630
+      ],
+      [
+        1853940600000,
+        660
+      ]
+    ]
+  },
+  "cron": [
+    {
+      "expression": "* * * * *",
+      "after": "2026-03-01T10:00:30Z",
+      "zone": null,
+      "next": "2026-03-01T10:01:00.000Z"
+    },
+    {
+      "expression": "*/15 * * * *",
+      "after": "2026-03-01T10:14:00Z",
+      "zone": null,
+      "next": "2026-03-01T10:15:00.000Z"
+    },
+    {
+      "expression": "0 2 * * *",
+      "after": "2026-03-01T02:00:00Z",
+      "zone": null,
+      "next": "2026-03-02T02:00:00.000Z"
+    },
+    {
+      "expression": "30 4 1,15 * *",
+      "after": "2026-03-02T00:00:00Z",
+      "zone": null,
+      "next": "2026-03-15T04:30:00.000Z"
+    },
+    {
+      "expression": "0 0 * * 1-5",
+      "after": "2026-03-06T12:00:00Z",
+      "zone": null,
+      "next": "2026-03-09T00:00:00.000Z"
+    },
+    {
+      "expression": "0 0 13 * 5",
+      "after": "2026-03-01T00:00:00Z",
+      "zone": null,
+      "next": "2026-03-06T00:00:00.000Z"
+    },
+    {
+      "expression": "0 12 * jan,jul sun",
+      "after": "2026-03-01T00:00:00Z",
+      "zone": null,
+      "next": "2026-07-05T12:00:00.000Z"
+    },
+    {
+      "expression": "0 0 29 2 *",
+      "after": "2026-03-01T00:00:00Z",
+      "zone": null,
+      "next": "2028-02-29T00:00:00.000Z"
+    },
+    {
+      "expression": "@daily",
+      "after": "2026-12-31T23:59:00Z",
+      "zone": null,
+      "next": "2027-01-01T00:00:00.000Z"
+    },
+    {
+      "expression": "@hourly",
+      "after": "2026-06-30T23:30:00Z",
+      "zone": null,
+      "next": "2026-07-01T00:00:00.000Z"
+    },
+    {
+      "expression": "@weekly",
+      "after": "2026-03-04T00:00:00Z",
+      "zone": null,
+      "next": "2026-03-08T00:00:00.000Z"
+    },
+    {
+      "expression": "@monthly",
+      "after": "2026-01-31T00:00:00Z",
+      "zone": null,
+      "next": "2026-02-01T00:00:00.000Z"
+    },
+    {
+      "expression": "@yearly",
+      "after": "2026-05-05T00:00:00Z",
+      "zone": null,
+      "next": "2027-01-01T00:00:00.000Z"
+    },
+    {
+      "expression": "0 0 * * 7",
+      "after": "2026-03-02T00:00:00Z",
+      "zone": null,
+      "next": "2026-03-08T00:00:00.000Z"
+    },
+    {
+      "expression": "5-50/20 9-17/4 * * *",
+      "after": "2026-03-01T17:51:00Z",
+      "zone": null,
+      "next": "2026-03-02T09:05:00.000Z"
+    },
+    {
+      "expression": "0 2 * * *",
+      "after": "2026-03-28T12:00:00Z",
+      "zone": "Europe/London",
+      "next": "2026-03-29T01:00:00.000Z"
+    },
+    {
+      "expression": "30 1 * * *",
+      "after": "2026-03-28T12:00:00Z",
+      "zone": "Europe/London",
+      "next": "2026-03-29T01:00:00.000Z"
+    },
+    {
+      "expression": "30 1 * * *",
+      "after": "2026-10-24T12:00:00Z",
+      "zone": "Europe/London",
+      "next": "2026-10-25T00:30:00.000Z"
+    },
+    {
+      "expression": "30 1 * * *",
+      "after": "2026-10-25T00:31:00Z",
+      "zone": "Europe/London",
+      "next": "2026-10-26T01:30:00.000Z"
+    },
+    {
+      "expression": "0 9 * * 1",
+      "after": "2026-03-01T00:00:00Z",
+      "zone": "America/New_York",
+      "next": "2026-03-02T14:00:00.000Z"
+    },
+    {
+      "expression": "30 2 * * *",
+      "after": "2026-03-07T12:00:00Z",
+      "zone": "America/New_York",
+      "next": "2026-03-08T07:00:00.000Z"
+    },
+    {
+      "expression": "30 1 * * *",
+      "after": "2026-11-01T05:00:00Z",
+      "zone": "America/New_York",
+      "next": "2026-11-01T05:30:00.000Z"
+    },
+    {
+      "expression": "0 * * * *",
+      "after": "2026-11-01T05:10:00Z",
+      "zone": "America/New_York",
+      "next": "2026-11-01T06:00:00.000Z"
+    },
+    {
+      "expression": "0 0 * * *",
+      "after": "2026-03-01T00:00:00Z",
+      "zone": "Asia/Kolkata",
+      "next": "2026-03-01T18:30:00.000Z"
+    },
+    {
+      "expression": "15 */2 * * *",
+      "after": "2026-03-01T00:00:00Z",
+      "zone": "Asia/Kolkata",
+      "next": "2026-03-01T00:45:00.000Z"
+    },
+    {
+      "expression": "0 2 * * *",
+      "after": "2026-04-04T00:00:00Z",
+      "zone": "Australia/Lord_Howe",
+      "next": "2026-04-04T15:30:00.000Z"
+    },
+    {
+      "expression": "0 2 * * *",
+      "after": "2026-10-03T00:00:00Z",
+      "zone": "Australia/Lord_Howe",
+      "next": "2026-10-03T15:30:00.000Z"
+    }
+  ],
+  "backoff": [
+    {
+      "backoff": "fixed",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 1,
+      "delay": 10000
+    },
+    {
+      "backoff": "fixed",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 2,
+      "delay": 10000
+    },
+    {
+      "backoff": "fixed",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 3,
+      "delay": 10000
+    },
+    {
+      "backoff": "fixed",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 10,
+      "delay": 10000
+    },
+    {
+      "backoff": "fixed",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 2000,
+      "delay": 10000
+    },
+    {
+      "backoff": "linear",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 1,
+      "delay": 10000
+    },
+    {
+      "backoff": "linear",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 2,
+      "delay": 20000
+    },
+    {
+      "backoff": "linear",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 3,
+      "delay": 30000
+    },
+    {
+      "backoff": "linear",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 10,
+      "delay": 100000
+    },
+    {
+      "backoff": "linear",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 2000,
+      "delay": 3600000
+    },
+    {
+      "backoff": "exponential",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 1,
+      "delay": 10000
+    },
+    {
+      "backoff": "exponential",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 2,
+      "delay": 20000
+    },
+    {
+      "backoff": "exponential",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 3,
+      "delay": 40000
+    },
+    {
+      "backoff": "exponential",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 10,
+      "delay": 3600000
+    },
+    {
+      "backoff": "exponential",
+      "minDelay": 10000,
+      "maxDelay": 3600000,
+      "failures": 2000,
+      "delay": 3600000
+    }
+  ],
+  "invalid": [
+    "",
+    "* * * *",
+    "60 * * * *",
+    "* 24 * * *",
+    "* * 0 * *",
+    "* * * 13 *",
+    "* * * * 8",
+    "*/0 * * * *",
+    "5-1 * * * *",
+    "@reboot",
+    "a * * * *",
+    "* * * * * *"
+  ],
+  "sql": {
+    "createJobs": "CREATE TABLE IF NOT EXISTS fyrqo_jobs (id TEXT PRIMARY KEY, name TEXT NOT NULL, payload TEXT, state TEXT NOT NULL, attempts BIGINT NOT NULL, run_at BIGINT NOT NULL, held_until BIGINT NOT NULL, job_key TEXT UNIQUE, request_id TEXT, error TEXT, created_at BIGINT NOT NULL, failed_at BIGINT)",
+    "createIndex": "CREATE INDEX IF NOT EXISTS fyrqo_jobs_due ON fyrqo_jobs (name, state, run_at)",
+    "createLocks": "CREATE TABLE IF NOT EXISTS fyrqo_job_locks (lock_key TEXT PRIMARY KEY, held_until BIGINT NOT NULL)",
+    "insert": "INSERT INTO fyrqo_jobs (id, name, payload, state, attempts, run_at, held_until, job_key, request_id, created_at) VALUES (?, ?, ?, 'queued', ?, ?, 0, ?, ?, ?) ON CONFLICT DO NOTHING",
+    "byKey": "SELECT id FROM fyrqo_jobs WHERE job_key = ?",
+    "due": "SELECT id FROM fyrqo_jobs WHERE name = ? AND state = 'queued' AND run_at <= ? AND held_until <= ? ORDER BY run_at LIMIT ?",
+    "take": "UPDATE fyrqo_jobs SET held_until = ?, attempts = attempts + 1 WHERE id = ? AND state = 'queued' AND held_until <= ?",
+    "read": "SELECT id, name, payload, attempts, run_at, created_at, job_key, request_id, error, failed_at FROM fyrqo_jobs WHERE id = ?",
+    "complete": "DELETE FROM fyrqo_jobs WHERE id = ?",
+    "again": "UPDATE fyrqo_jobs SET run_at = ?, held_until = 0, error = ? WHERE id = ?",
+    "dead": "UPDATE fyrqo_jobs SET state = 'failed', job_key = NULL, held_until = 0, error = ?, failed_at = ? WHERE id = ?",
+    "release": "UPDATE fyrqo_jobs SET held_until = 0, attempts = attempts - 1 WHERE id = ? AND attempts > 0",
+    "failed": "SELECT id, name, payload, attempts, run_at, created_at, job_key, request_id, error, failed_at FROM fyrqo_jobs WHERE state = 'failed' ORDER BY failed_at DESC LIMIT ?",
+    "retry": "UPDATE fyrqo_jobs SET state = 'queued', attempts = 0, run_at = ?, held_until = 0, error = NULL, failed_at = NULL WHERE id = ? AND state = 'failed'",
+    "unlock": "DELETE FROM fyrqo_job_locks WHERE held_until <= ?",
+    "lock": "INSERT INTO fyrqo_job_locks (lock_key, held_until) VALUES (?, ?) ON CONFLICT DO NOTHING"
+  }
+}

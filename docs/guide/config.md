@@ -156,6 +156,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. |
 | `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
 | `server.logs.redact` | `string[]` | — | More query parameters whose values are written as `[redacted]`, in any case. `token`, `code`, `password`, `secret`, `key`, `signature` and the like always are. |
+| `server.jobs` | `"on" \| "off" \| "only"` | `"on"` | Where jobs run in this server: `on` (next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it. |
 | `server.shutdown` | `object` | — | Graceful shutdown. |
 | `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
 | `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
@@ -255,6 +256,15 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `data.files.driver` | `"r2" \| "fs"` | — | Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers). |
 | `data.files.path` | `string` | `".data/files"` | Folder of the `fs` store, relative to the root. |
 | `data.files.binding` | `string` | — | R2 binding name (`r2`). |
+| `jobs` | `object` | — | Background jobs and schedules (`src/jobs/<name>.ts`), the same on the TS and Rust runtimes. |
+| `jobs.dir` | `string` | `"jobs"` | The folder of the jobs, in `srcDir`. |
+| `jobs.driver` | `"memory" \| "database" \| "cloudflare-queues"` | `"memory"` | Where queued jobs wait: `memory` (per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), `cloudflare-queues` (the Worker's own queue). |
+| `jobs.binding` | `string` | `"FYRQO_JOBS_QUEUE"` | `cloudflare-queues`: the Workers binding of the queue producer. |
+| `jobs.queue` | `string` | — | `cloudflare-queues`: the queue's name, for the generated producer and consumer. Default: `<worker name>-jobs`. |
+| `jobs.poll` | `number` | `1000` | Milliseconds between two looks at the `database` queue. |
+| `jobs.maxQueued` | `number` | `10000` | Jobs the `memory` driver holds before `send()` throws. |
+| `jobs.maxFailed` | `number` | `1000` | Dead letters the `memory` driver keeps. |
+| `jobs.maxPayloadBytes` | `number` | `65536` | The largest payload, as JSON, in bytes. |
 | `rust` | `object` | — | Building the Rust runtime (`--runtime rust`). |
 | `rust.targetDir` | `string` | `"~/.cache/fyrqo/cargo-target"` | Cargo target dir, shared by projects so crates compile once. |
 | `rust.jobs` | `number` | — | Parallel compile jobs. Default: half the CPU cores (keeps memory use low). |
@@ -437,6 +447,13 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `STORE_HISTORY_GROUP_MS` | `300` | `groupMs` in `history()` |
 | `IMAGE_PREFIX` | `"/_fyrqo/img/"` | `assetsPrefix` (encoded images are in its `img/` folder) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
+| `JOB_ATTEMPTS` | `3` | `job({ retry: { attempts } })` |
+| `JOB_BACKOFF` | `"exponential"` | `job({ retry: { backoff } })` |
+| `JOB_MIN_DELAY` | `10000` | `job({ retry: { minDelay } })` |
+| `JOB_MAX_DELAY` | `3600000` | `job({ retry: { maxDelay } })` |
+| `JOB_TIMEOUT` | `60000` | `job({ timeout })` |
+| `JOB_CONCURRENCY` | `1` | `job({ concurrency })` |
+| `JOBS_FAILED_LIST` | `100` | `ctx.jobs.failed(limit)` |
 
 ### Fixed by design
 
@@ -506,6 +523,15 @@ These can't be changed, and this is why.
 | `ICON_MIN_SOURCE` | `512` | The largest icon drawn is 512 pixels, and a smaller PNG source would be blurred. |
 | `I18N_PO_WIDTH` | `79` | The width gettext's own tools wrap at, so catalogs don't change when they rewrite them. |
 | `I18N_RTL` | `["ar","arc","ckb","dv","fa","ha-Arab","he","khw","ks","ps…` | A list of facts (languages written right to left) for runtimes without `Intl.Locale#getTextInfo`. |
+| `ENV_JOBS` | `"FYRQO_JOBS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
+| `JOBS_LEASE_MARGIN` | `30000` | Added to a job's own `timeout` before another instance may take it again: room for a slow queue, not a limit on the job. |
+| `JOBS_TABLE` | `"fyrqo_jobs"` | The `database` driver's table: every instance and both runtimes must find the same one. An app that wants another layout writes its own `JobQueue`. |
+| `JOBS_LOCK_TABLE` | `"fyrqo_job_locks"` | The `database` driver's lock table, for the same reason as its jobs table. |
+| `JOBS_LOCK_TTL` | `86400000` | How long a schedule tick stays claimed: longer than any instance takes to see a tick, so it runs once, and short enough that the table does not grow. |
+| `JOBS_KEY_PREFIX` | `"fyrqo:job-key:"` | The `ctx.kv` keys the `cloudflare-queues` driver keeps a job's `key` under: Fyrqo's own, apart from the app's. |
+| `JOBS_CRON_PATH` | `"/_fyrqo/jobs/cron"` | One of Fyrqo's own paths (`/_fyrqo/…`): the build writes it into the host's cron config, so it must not move under it. |
+| `JOBS_CRON_SECRET_ENV` | `"CRON_SECRET"` | The variable Vercel sends as the bearer token of its cron calls. |
+| `JOBS_ZONE_YEARS` | `30` | How far ahead the build writes a time zone's offsets for the Rust runtime; the next build writes them again. |
 | `NAV_STEP_TIMEOUT` | `1000` | How long the client router waits for a history step of its own that the browser never delivered. It only ends a wait that would otherwise never end; a browser delivers the step within a few milliseconds. |
 
 ### Not changeable yet

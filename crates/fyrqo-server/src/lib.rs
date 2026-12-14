@@ -22,6 +22,7 @@ pub mod files;
 #[cfg(feature = "tls")]
 pub mod h3;
 pub mod host;
+pub mod jobs;
 pub mod metrics;
 pub mod observe;
 pub mod options;
@@ -59,7 +60,7 @@ pub fn run(app: impl Fetch, options: ServeOptions) -> std::io::Result<()> {
     let rt = capacity::runtime(&options, &argv)?;
     rt.block_on(async move {
         let running = serve(std::sync::Arc::new(app), options, argv).await?;
-        println!("fyrqo listening on {}", running.url());
+        println!("{}", running.banner());
         running.wait().await;
         Ok(())
     })

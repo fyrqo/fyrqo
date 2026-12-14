@@ -45,6 +45,9 @@ export const BOUNDS: Record<string, Bound> = {
   'dom/router.ts:prefetched': limit('NAV_PREFETCH_MAX_ENTRIES', 'NAV_PREFETCH_MAX_BYTES'),
   'dom/runtime.ts:registered': keys('The custom element names the app defines.'),
   'openapi/validate.ts:patterns': limit('SCHEMA_PATTERN_CACHE'),
+  'jobs/zone.ts:formats': keys(
+    'One date formatter per time zone the schedules of `src/jobs` name.',
+  ),
   'realtime/server.ts:hubs': keys(
     "One hub per channel module (`src/channels/`); a hub's rooms are dropped when their last connection leaves.",
   ),

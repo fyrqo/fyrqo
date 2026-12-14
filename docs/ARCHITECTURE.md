@@ -67,7 +67,7 @@ the app (`src/config/packages.ts`, RFC 0013). The compiler and the build emit im
 | `#adapters/*`, `#targets/tauri` | the built `entry.js` contract | framework internals |
 | `#spec` | the JSON shapes both runtimes share (generated types only) | any runtime code |
 | `#serve` | WinterTC fetch handlers on Bun, Node, Deno | the framework (serves any handler) |
-| `#openapi`, `#realtime`, `#data` | their feature, `#spec` types | DOM (`realtime` client aside) |
+| `#openapi`, `#realtime`, `#data`, `#jobs` | their feature, `#spec` types (`#jobs`: `#data` stores, `#openapi` schemas) | DOM (`realtime` client aside) |
 | `#image` | `<Image>` markup from build-time data, core, `#spec` types | codecs (they are a CLI build dependency only) |
 | `#i18n` | compiled message lookups, locale resolution and links, core, `#spec` types | server internals (the handler receives `resolve` from the generated entry) |
 | crates `fyrqo`, `fyrqo-server`, `fyrqo-worker`, `fyrqo-tauri` | the same behaviour in Rust, `spec.rs` types | a JS engine |

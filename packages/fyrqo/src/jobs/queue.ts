@@ -1,0 +1,128 @@
+/**
+ * The job queue interface every driver implements (RFC 0023: Fyrqo ships interfaces and the built-in memory and
+ * database drivers; a queue product's driver is its own project's), and the memory driver.
+ */
+import { JOBS_MAX_FAILED, JOBS_MAX_QUEUED } from '#config/defaults'
+import type { JobRecord } from '#spec'
+
+export type { JobRecord } from '#spec'
+
+/**
+ * Where jobs wait. At least once: a job is claimed for a while (`lease`), and one whose worker never finished it is
+ * claimed again once that has passed. `claim` counts the attempt, so a job that kills its worker still runs out.
+ */
+export interface JobQueue {
+  /** Adds a job. With a `key`, the id of the waiting or running job with that key when there is one. */
+  push(job: JobRecord): Promise<string>
+  /** Takes up to `limit` jobs of `name` due at `now`, holding them until `until`; their `attempts` counts this run. */
+  claim(name: string, limit: number, now: number, until: number): Promise<JobRecord[]>
+  /** A run that succeeded: the job is gone. */
+  complete(id: string): Promise<void>
+  /** A run that failed at `now`: back in the queue at `runAt`, or (`null`) a dead letter. */
+  fail(job: JobRecord, error: string, runAt: number | null, now: number): Promise<void>
+  /** Claimed jobs this worker gives back unrun (a stop past its grace period): due now, the attempt not counted. */
+  release(jobs: readonly JobRecord[]): Promise<void>
+  /** The dead letters, newest first. */
+  failed(limit: number): Promise<JobRecord[]>
+  /** A dead letter queued again, due now, its attempts from zero. False when there is none with that id. */
+  retry(id: string, now: number): Promise<boolean>
+  /** Takes `key` until `until` (ms): true for the first caller only. One run per schedule tick across instances. */
+  lock(key: string, now: number, until: number): Promise<boolean>
+}
+
+/** Options of the memory driver. */
+export interface MemoryQueueOptions {
+  /** Jobs it holds; past it, `push` throws. Default 10 000. */
+  maxQueued?: number
+  /** Dead letters it keeps, newest first. Default 1000. */
+  maxFailed?: number
+}
+
+interface Held {
+  job: JobRecord
+  /** Claimed until (ms); 0 while waiting. */
+  until: number
+}
+
+/** Jobs in this process's memory: for development and tests, lost on restart. Bounded (RFC 0017). */
+export function memoryQueue(options: MemoryQueueOptions = {}): JobQueue {
+  const maxQueued = options.maxQueued ?? JOBS_MAX_QUEUED
+  const maxFailed = options.maxFailed ?? JOBS_MAX_FAILED
+  const jobs = new Map<string, Held>()
+  const keys = new Map<string, string>()
+  const dead: JobRecord[] = []
+  const locks = new Map<string, number>()
+  const unkey = (job: JobRecord): void => {
+    if (job.key !== undefined && keys.get(job.key) === job.id) keys.delete(job.key)
+  }
+  return {
+    async push(job) {
+      const held = job.key === undefined ? undefined : keys.get(job.key)
+      if (held !== undefined) return held
+      if (jobs.size >= maxQueued)
+        throw new Error(
+          `[fyrqo] jobs: the memory queue holds ${maxQueued} jobs (jobs.maxQueued); ${job.name} was not queued`,
+        )
+      jobs.set(job.id, { job: { ...job }, until: 0 })
+      if (job.key !== undefined) keys.set(job.key, job.id)
+      return job.id
+    },
+    async claim(name, limit, now, until) {
+      const due: Held[] = []
+      for (const h of jobs.values())
+        if (h.job.name === name && h.job.runAt <= now && h.until <= now) due.push(h)
+      due.sort((a, b) => a.job.runAt - b.job.runAt)
+      return due.slice(0, limit).map((h) => {
+        h.until = until
+        h.job.attempts += 1
+        return { ...h.job }
+      })
+    },
+    async complete(id) {
+      const h = jobs.get(id)
+      if (!h) return
+      jobs.delete(id)
+      unkey(h.job)
+    },
+    async fail(job, error, runAt, now) {
+      const h = jobs.get(job.id)
+      if (!h) return
+      if (runAt !== null) {
+        h.job = { ...h.job, error, runAt }
+        h.until = 0
+        return
+      }
+      jobs.delete(job.id)
+      unkey(h.job)
+      const { key: _key, ...rest } = h.job
+      dead.unshift({ ...rest, error, failedAt: now })
+      if (dead.length > maxFailed) dead.length = maxFailed
+    },
+    async release(released) {
+      for (const job of released) {
+        const h = jobs.get(job.id)
+        if (!h) continue
+        h.until = 0
+        h.job.attempts = Math.max(0, h.job.attempts - 1)
+      }
+    },
+    async failed(limit) {
+      return dead.slice(0, limit).map((j) => ({ ...j }))
+    },
+    async retry(id, now) {
+      const i = dead.findIndex((j) => j.id === id)
+      const job = dead[i]
+      if (!job) return false
+      dead.splice(i, 1)
+      const { error: _error, failedAt: _failedAt, ...rest } = job
+      jobs.set(id, { job: { ...rest, attempts: 0, runAt: now }, until: 0 })
+      return true
+    },
+    async lock(key, now, until) {
+      for (const [k, t] of locks) if (t <= now) locks.delete(k)
+      if (locks.has(key)) return false
+      locks.set(key, until)
+      return true
+    },
+  }
+}

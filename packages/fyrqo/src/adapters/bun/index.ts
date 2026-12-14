@@ -34,7 +34,7 @@ const server = serveBun(
   { ...serveOptions, static: { ...serveOptions.static, dir: import.meta.dir + '/client' } },
   process.argv.slice(2),
 )
-console.log('fyrqo listening on ' + server.url)
+console.log(server.port ? 'fyrqo listening on ' + server.url : 'fyrqo: running jobs, no HTTP (--jobs only)')
 `,
       )
       const result = await Bun.build({

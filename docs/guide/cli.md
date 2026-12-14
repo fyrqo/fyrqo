@@ -17,6 +17,10 @@ fyrqo <command> [options]
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
 | `fyrqo routes` | Lists every route (page, endpoint or both) and whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it; warns about a path that matches no route |
+| `fyrqo jobs` | Lists the [jobs](/docs/jobs) of the last build: their options, schedule and next run |
+| `fyrqo jobs failed` | The dead letters (`--limit <n>`, default 100), with the `database` driver: what every instance shares |
+| `fyrqo jobs retry <id>` | Queues a dead letter again, its attempts counted from zero |
+| `fyrqo jobs send <name> [json]` | Queues a run of a job, with a JSON payload, for a server's runner to pick up |
 | `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
 | `fyrqo info` | Prints the versions (Fyrqo, Bun, Node), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the public environment variables the config declares (`env.d.ts`), the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
@@ -37,6 +41,7 @@ fyrqo <command> [options]
 | `--exclude <paths>` | Leave out the routes under these paths (env `FYRQO_ROUTES_EXCLUDE`) |
 | `--port <n>` | Port for `dev` and `preview`. Default 3977 for dev and 3978 for preview |
 | `--workers <auto\|n>` | The built server (`bun dist/index.js`, `node dist/node/index.js`, `dist/server/app`): how many run requests in parallel (env `FYRQO_WORKERS`; default `server.workers`). See [Capacity](/docs/deployment#capacity) |
+| `--jobs <on\|off\|only>` | The built server: run the [jobs](/docs/jobs#where-jobs-run) next to HTTP (`on`), not at all (`off`, HTTP only), or alone with no HTTP (`only`) (env `FYRQO_JOBS`; default `server.jobs`) |
 | `--strict-port` | Fail if the port is taken, instead of moving to the next free one |
 | `--root <dir>` | Project root (default: current directory). Its [`.env` files](/docs/server-and-browser-code#env-files) are the ones read, not those of the folder the command is run from |
 | `--cf-env <name>` | Cloudflare: the Wrangler environment to build, sync or dev for (env `CLOUDFLARE_ENV`) |

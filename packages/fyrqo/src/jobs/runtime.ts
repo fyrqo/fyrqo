@@ -1,0 +1,354 @@
+/**
+ * The jobs of one app: `ctx.jobs` (send, the dead letters, retry), and how one queued run is carried out (its
+ * context, its timeout, its retry or dead letter). The runner (`runner.ts`) and the hosts' consumers call `run`.
+ */
+
+import {
+  JOBS_DRIVER,
+  JOBS_FAILED_LIST,
+  JOBS_LEASE_MARGIN,
+  JOBS_MAX_FAILED,
+  JOBS_MAX_PAYLOAD_BYTES,
+  JOBS_MAX_QUEUED,
+} from '#config/defaults'
+import { duration } from '#config/duration'
+import type { Database, FileStore, KvStore } from '#data'
+import { resolveSchema } from '#openapi'
+import { hostPlatform } from '#router'
+import type { JobDriver, JobRecord, JobSpec, JobsOptions } from '#spec'
+import { databaseQueue } from './database.ts'
+import {
+  backoffDelay,
+  type FailedJob,
+  type Job,
+  type JobContext,
+  type JobInfo,
+  type Jobs,
+  resolveJob,
+  type SendOptions,
+} from './job.ts'
+import { type JobQueue, memoryQueue } from './queue.ts'
+
+/** What happened to a job, for the logs (`fyrqo dev` prints each; servers write one JSON line per run). */
+export interface JobEvent {
+  event: 'queued' | 'done' | 'retry' | 'failed'
+  name: string
+  id: string
+  /** The run's number, from 1 (0 while queued). */
+  attempt: number
+  /** The request that sent it. */
+  requestId?: string
+  /** How long the run took, in milliseconds. */
+  ms?: number
+  /** When it runs (queued, retry). */
+  runAt?: number
+  error?: string
+}
+
+/** A payload its job's schema refuses: `issues` say where and why. */
+export class JobPayloadError extends Error {
+  override name = 'JobPayloadError'
+  readonly issues: { path: string; message: string }[]
+  constructor(job: string, issues: { path: string; message: string }[]) {
+    super(
+      `[fyrqo] ctx.jobs.send("${job}"): the payload is not valid: ${issues.map((i) => `${i.path || '/'} ${i.message}`).join('; ')}`,
+    )
+    this.issues = issues
+  }
+}
+
+/** `jobs` options, with the app's own queue in place of a driver name where the handler is made by hand. */
+export interface JobsConfig extends Omit<JobsOptions, 'driver'> {
+  driver?: JobDriver | JobQueue
+}
+
+export interface JobsRuntimeOptions {
+  /** The jobs, by name: each module's default export. */
+  jobs: Record<string, Job>
+  options?: JobsConfig | undefined
+  data: { kv: KvStore; db: Database; files: FileStore }
+  /** A queue for drivers this module doesn't make (`cloudflare-queues`, made by its host). */
+  queue?: JobQueue
+  /** Told of a job that became a dead letter (`handleError`). */
+  report?: (error: unknown, ctx: JobContext) => void
+  /** Where events go. Default: a line per event in dev, one JSON line per finished run otherwise. */
+  log?: (event: JobEvent) => void
+  dev?: boolean
+  /** Said once when options make no sense (and the default is used). */
+  warn?: (message: string) => void
+}
+
+/** The outcome of one run: done, queued again, or a dead letter. */
+export type RunOutcome = 'done' | 'retry' | 'failed'
+
+export interface JobsRuntime {
+  /** Each job's options, resolved. */
+  readonly specs: Readonly<Record<string, JobSpec>>
+  readonly queue: JobQueue
+  /** The driver's name (`memory`, `database`, `cloudflare-queues`), or `custom` for the app's own. */
+  readonly driver: string
+  /** `ctx.jobs` for a request (its id goes on what it sends) or a job; `wake` runs after each send. */
+  client(platform: unknown, requestId?: string): Jobs
+  /** Runs one claimed job and records what happened (done, retry, dead letter). */
+  run(job: JobRecord, platform: unknown): Promise<RunOutcome>
+  /** Runs one job's code with its context and timeout: `undefined` when it succeeded, else what it threw. */
+  execute(job: JobRecord, platform: unknown): Promise<{ error: unknown } | undefined>
+  /** A job claimed until: now, plus its timeout and a margin. */
+  leaseUntil(name: string, now: number): number
+  /** After each send: the runner (or the host's drain) looks for due jobs. */
+  onSend(wake: ((platform: unknown) => void) | undefined): void
+  log(event: JobEvent): void
+}
+
+/** The error's text, for logs and the dead letter. */
+const text = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/** The queue `options.driver` names, on `db` for `database`. */
+function queueOf(config: JobsConfig | undefined, db: Database, queue?: JobQueue): JobQueue {
+  const driver = config?.driver ?? JOBS_DRIVER
+  if (typeof driver === 'object') return driver
+  if (queue) return queue
+  if (driver === 'database') return databaseQueue(db)
+  return memoryQueue({
+    maxQueued: config?.maxQueued ?? JOBS_MAX_QUEUED,
+    maxFailed: config?.maxFailed ?? JOBS_MAX_FAILED,
+  })
+}
+
+/** The default log: readable lines in dev; one JSON line per finished run elsewhere (queued is quiet). */
+function defaultLog(dev: boolean): (e: JobEvent) => void {
+  if (!dev)
+    return (e) => {
+      if (e.event !== 'queued') console.log(JSON.stringify({ job: e }))
+    }
+  return (e) => {
+    const id = `${e.name}#${e.id.slice(0, 8)}`
+    if (e.event === 'queued') console.log(`[fyrqo] job ${id} queued`)
+    else if (e.event === 'done') console.log(`[fyrqo] job ${id} done in ${e.ms} ms`)
+    else if (e.event === 'retry')
+      console.warn(
+        `[fyrqo] job ${id} failed (attempt ${e.attempt}): ${e.error}; again in ${Math.round(((e.runAt ?? 0) - Date.now()) / 1000)} s`,
+      )
+    else console.error(`[fyrqo] job ${id} failed for good (attempt ${e.attempt}): ${e.error}`)
+  }
+}
+
+/** The bytes of a payload as JSON. */
+const jsonBytes = (value: unknown): number =>
+  value === undefined ? 0 : new TextEncoder().encode(JSON.stringify(value)).byteLength
+
+/** The jobs runtime of an app. */
+export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
+  const warn = o.warn ?? ((m: string) => console.warn(m))
+  const specs: Record<string, JobSpec> = {}
+  for (const [name, def] of Object.entries(o.jobs)) specs[name] = resolveJob(name, def, warn)
+  const queue = queueOf(o.options, o.data.db, o.queue)
+  const driver =
+    typeof o.options?.driver === 'object' ? 'custom' : (o.options?.driver ?? JOBS_DRIVER)
+  const maxBytes = o.options?.maxPayloadBytes ?? JOBS_MAX_PAYLOAD_BYTES
+  const log = o.log ?? defaultLog(o.dev ?? false)
+  let wake: ((platform: unknown) => void) | undefined
+
+  const send = async (
+    platform: unknown,
+    requestId: string | undefined,
+    name: string,
+    payload: unknown,
+    options: SendOptions = {},
+  ): Promise<string> => {
+    const value = await checkedPayload(o.jobs, name, payload, maxBytes)
+    const job = newRecord(name, value, options, requestId)
+    const id = await queue.push(job)
+    if (id === job.id) {
+      log({
+        event: 'queued',
+        name,
+        id,
+        attempt: 0,
+        runAt: job.runAt,
+        ...(requestId ? { requestId } : {}),
+      })
+      wake?.(platform)
+    }
+    return id
+  }
+
+  const client = (platform: unknown, requestId?: string): Jobs => ({
+    send: (name, ...args) => send(platform, requestId, name, args[0], args[1]),
+    failed: async (limit = JOBS_FAILED_LIST) => (await queue.failed(limit)).map(failedJob),
+    retry: async (id) => {
+      const ok = await queue.retry(id, Date.now())
+      if (ok) wake?.(platform)
+      return ok
+    },
+  })
+
+  const contextOf = (job: JobRecord, platform: unknown, signal: AbortSignal): JobContext => {
+    const requestId = job.requestId ?? job.id
+    return {
+      job: jobInfo(job, specs[job.name]),
+      requestId,
+      platform: hostPlatform(platform),
+      kv: o.data.kv,
+      db: o.data.db,
+      files: o.data.files,
+      jobs: client(platform, requestId),
+      signal,
+    }
+  }
+
+  const contexts = new WeakMap<JobRecord, JobContext>()
+  const execute = async (
+    job: JobRecord,
+    platform: unknown,
+  ): Promise<{ error: unknown } | undefined> => {
+    const def = o.jobs[job.name]
+    const spec = specs[job.name]
+    if (!def || !spec) return { error: new Error(`no job named "${job.name}" in this build`) }
+    const controller = new AbortController()
+    const ctx = contextOf(job, platform, controller.signal)
+    contexts.set(job, ctx)
+    return timed(() => def.run(ctx, job.payload), spec.timeout, controller)
+  }
+
+  const run = async (job: JobRecord, platform: unknown): Promise<RunOutcome> => {
+    const started = Date.now()
+    const failure = await execute(job, platform)
+    const now = Date.now()
+    const base = {
+      name: job.name,
+      id: job.id,
+      attempt: job.attempts,
+      ms: now - started,
+      ...(job.requestId ? { requestId: job.requestId } : {}),
+    }
+    if (failure === undefined) {
+      await queue.complete(job.id)
+      log({ event: 'done', ...base })
+      return 'done'
+    }
+    const error = text(failure.error)
+    const spec = specs[job.name]
+    if (spec && job.attempts < spec.attempts) {
+      const runAt = now + backoffDelay(spec, job.attempts)
+      await queue.fail(job, error, runAt, now)
+      log({ event: 'retry', ...base, runAt, error })
+      return 'retry'
+    }
+    await queue.fail(job, error, null, now)
+    log({ event: 'failed', ...base, error })
+    const ctx = contexts.get(job)
+    if (ctx && o.report) o.report(failure.error, ctx)
+    return 'failed'
+  }
+
+  return {
+    specs,
+    queue,
+    driver,
+    client,
+    run,
+    execute,
+    leaseUntil: (name, now) => now + (specs[name]?.timeout ?? 0) + JOBS_LEASE_MARGIN,
+    onSend(fn) {
+      wake = fn
+    },
+    log,
+  }
+}
+
+/** The run a job's code is in: this attempt (from 1) of at most its spec's. */
+function jobInfo(job: JobRecord, spec: JobSpec | undefined): JobInfo {
+  return {
+    id: job.id,
+    name: job.name,
+    attempt: Math.max(1, job.attempts),
+    attempts: spec?.attempts ?? 1,
+  }
+}
+
+/** The payload `send()` queues: checked by the job's schema (its parsed value), and not over `maxBytes` as JSON. */
+async function checkedPayload(
+  jobs: Record<string, Job>,
+  name: string,
+  payload: unknown,
+  maxBytes: number,
+): Promise<unknown> {
+  const def = jobs[name]
+  if (!def)
+    throw new Error(
+      `[fyrqo] ctx.jobs.send: no job named "${name}" (a module src/jobs/${name}.ts)${Object.keys(jobs).length ? `; there are ${Object.keys(jobs).join(', ')}` : ''}`,
+    )
+  let value = payload
+  if (def.payload !== undefined) {
+    const checked = await resolveSchema(def.payload).check(payload, '', false)
+    if (checked.issues.length) throw new JobPayloadError(name, checked.issues)
+    value = checked.value
+  }
+  const bytes = jsonBytes(value)
+  if (bytes > maxBytes)
+    throw new Error(
+      `[fyrqo] ctx.jobs.send("${name}"): the payload is ${bytes} bytes as JSON, over jobs.maxPayloadBytes (${maxBytes}): send an id and read the rest in the job`,
+    )
+  return value
+}
+
+/** A new job of `name`, due after `options.delay`. */
+function newRecord(
+  name: string,
+  value: unknown,
+  options: SendOptions,
+  requestId: string | undefined,
+): JobRecord {
+  const now = Date.now()
+  const delay = options.delay === undefined ? 0 : duration(options.delay, 'ctx.jobs.send: delay')
+  const job: JobRecord = {
+    id: crypto.randomUUID(),
+    name,
+    attempts: 0,
+    runAt: now + delay,
+    createdAt: now,
+  }
+  if (value !== undefined) job.payload = value
+  if (options.key !== undefined) job.key = options.key
+  if (requestId !== undefined) job.requestId = requestId
+  return job
+}
+
+/** A dead letter as `ctx.jobs.failed()` gives it. */
+function failedJob(j: JobRecord): FailedJob {
+  const out: FailedJob = {
+    id: j.id,
+    name: j.name,
+    payload: j.payload,
+    attempts: j.attempts,
+    error: j.error ?? '',
+    failedAt: j.failedAt ?? 0,
+  }
+  if (j.requestId !== undefined) out.requestId = j.requestId
+  return out
+}
+
+/** Runs `fn` for at most `ms`: past it, `controller` is aborted and the run fails. Resolves with what it threw. */
+async function timed(
+  fn: () => unknown,
+  ms: number,
+  controller: AbortController,
+): Promise<{ error: unknown } | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const e = new Error(`timed out after ${ms} ms`)
+      controller.abort(e)
+      reject(e)
+    }, ms)
+  })
+  try {
+    await Promise.race([Promise.resolve().then(fn), timeout])
+    return undefined
+  } catch (error) {
+    return { error }
+  } finally {
+    clearTimeout(timer)
+  }
+}

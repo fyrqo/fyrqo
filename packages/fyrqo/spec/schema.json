@@ -144,6 +144,10 @@
           "$ref": "#/$defs/SessionOptions",
           "description": "`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM)."
         },
+        "jobs": {
+          "$ref": "#/$defs/JobsOptions",
+          "description": "Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds."
+        },
         "rateLimit": {
           "type": "object",
           "additionalProperties": {
@@ -159,6 +163,10 @@
         }
       },
       "description": "`options.json`: the app options from `fyrqo.config.ts`, as both runtimes read them."
+    },
+    "Backoff": {
+      "type": "string",
+      "enum": ["exponential", "linear", "fixed"]
     },
     "Builtin": {
       "type": "object",
@@ -894,6 +902,182 @@
       },
       "required": ["path", "message"]
     },
+    "JobDriver": {
+      "type": "string",
+      "enum": ["memory", "database", "cloudflare-queues"],
+      "description": "`memory` (default: per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), or `cloudflare-queues` (the Worker's queue binding)."
+    },
+    "JobRecord": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "The job's name."
+        },
+        "payload": {
+          "description": "What `ctx.jobs.send()` was given (JSON); none for a scheduled run."
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runs started so far."
+        },
+        "runAt": {
+          "type": "number",
+          "description": "When it may run next (ms since the epoch)."
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "key": {
+          "type": "string",
+          "description": "`send(…, { key })`: one waiting or running job per key."
+        },
+        "requestId": {
+          "type": "string",
+          "description": "The request that sent it."
+        },
+        "error": {
+          "type": "string",
+          "description": "The last run's error."
+        },
+        "failedAt": {
+          "type": "number",
+          "description": "When it became a dead letter."
+        }
+      },
+      "required": ["id", "name", "attempts", "runAt", "createdAt"],
+      "description": "A queued job, as every driver keeps it and as a Cloudflare Queues message carries it: the same on both runtimes."
+    },
+    "JobsManifest": {
+      "type": "object",
+      "properties": {
+        "jobs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JobSpec"
+          },
+          "default": {},
+          "description": "The jobs, by name (the file name)."
+        },
+        "zones": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "default": {},
+          "description": "The schedules' time zones: `[[from, offset], …]`, the UTC offset in minutes from each instant (ms), for the Rust runtime, which has no time zone database."
+        }
+      },
+      "description": "`jobs.json`: the jobs the Rust runtime runs, as the TS build read them."
+    },
+    "JobsMode": {
+      "type": "string",
+      "enum": ["on", "off", "only"]
+    },
+    "JobsOptions": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/JobDriver",
+          "description": "Where queued jobs wait. Default `memory`."
+        },
+        "binding": {
+          "type": "string",
+          "description": "`cloudflare-queues`: the Workers binding of the queue producer. Default `FYRQO_JOBS_QUEUE`."
+        },
+        "queue": {
+          "type": "string",
+          "description": "`cloudflare-queues`: the queue's name, for the generated producer and consumer. Default `<worker name>-jobs`."
+        },
+        "poll": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds between two looks at the `database` queue for due jobs. Default 1000."
+        },
+        "maxQueued": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Jobs the `memory` driver holds; past it, `ctx.jobs.send()` throws. Default 10 000."
+        },
+        "maxFailed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Dead letters the `memory` driver keeps, newest first. Default 1000."
+        },
+        "maxPayloadBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The largest payload, as JSON, in bytes. Default 65 536."
+        }
+      },
+      "description": "Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds."
+    },
+    "JobSpec": {
+      "type": "object",
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/JsonSchema",
+          "description": "The payload's JSON Schema, when the job declares one."
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "description": "Runs at most, the first included."
+        },
+        "backoff": {
+          "$ref": "#/$defs/Backoff"
+        },
+        "minDelay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds before the first retry."
+        },
+        "maxDelay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The longest wait between two runs, in milliseconds."
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds one run may take."
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "description": "Runs at once, per process."
+        },
+        "schedule": {
+          "type": "string",
+          "description": "A cron expression (five fields, or `@daily`…)."
+        },
+        "timezone": {
+          "type": "string",
+          "description": "The schedule's IANA time zone. Default UTC."
+        }
+      },
+      "required": ["attempts", "backoff", "minDelay", "maxDelay", "timeout", "concurrency"],
+      "description": "One job of `src/jobs`, its options resolved."
+    },
     "JsonSchema": {
       "type": "object",
       "x-rust": "serde_json::Value",
@@ -1483,6 +1667,10 @@
           },
           "default": {},
           "description": "Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`."
+        },
+        "jobs": {
+          "$ref": "#/$defs/JobsMode",
+          "description": "Where jobs run in this server: `on` (default: next to HTTP), `off` (HTTP only), `only` (jobs and schedules, no HTTP). `--jobs` and `FYRQO_JOBS` override it."
         },
         "requiredEnv": {
           "type": "array",

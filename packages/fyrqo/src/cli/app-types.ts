@@ -38,12 +38,13 @@ export async function writeRouteTypes(
   channels: { name: string; file: string }[],
   rust = false,
   apiBase?: string,
+  jobs: { name: string; file: string }[] = [],
 ): Promise<{ routes: number; written: boolean }> {
   const outDir = join(workDir, 'types')
   const scan = existsSync(routesDir)
     ? await scanRoutes(routesDir, { apiBase })
     : { routes: [], fallbacks: [], loading: [] }
-  const text = routeTypes(scan, { routesDir, outDir, channels })
+  const text = routeTypes(scan, { routesDir, outDir, channels, jobs })
   if (rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))
   return { routes: scan.routes.length, written: writeIfChanged(join(outDir, 'routes.d.ts'), text) }
 }

@@ -1,0 +1,566 @@
+//! Background jobs and schedules (RFC 0023), as `packages/fyrqo/src/jobs` runs them: `ctx.jobs.send()` checks the
+//! payload against the job's schema and queues it; a run gets its timeout, is retried with backoff, and becomes a
+//! dead letter (told to `handleError`) once its attempts are spent; a schedule ticks once across instances (a lock
+//! per tick). The options and the zones' offsets come from the build (`jobs.json`); the queue is a driver: memory,
+//! any [`crate::data::Database`], or the host's (the Cloudflare queue of `fyrqo-worker`).
+
+pub mod cron;
+pub mod database;
+pub mod queue;
+mod runner;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+
+use futures_util::future::{Either, select};
+use indexmap::IndexMap;
+
+use crate::defaults as d;
+use crate::spec::{Backoff, JobDriver, JobRecord, JobSpec, JobsManifest, JobsOptions};
+use crate::{BoxFuture, Ctx, MaybeSend, MaybeSync, Platform, Result, Value};
+
+pub use database::DatabaseQueue;
+pub use queue::{JobQueue, MemoryQueue};
+pub use runner::{Runner, runner};
+
+#[cfg(not(target_arch = "wasm32"))]
+/// A job's `run`: `(ctx, payload)`.
+pub type JobFn = Arc<dyn Fn(Arc<Ctx>, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+/// A job's `run`: `(ctx, payload)`.
+pub type JobFn = Arc<dyn Fn(Arc<Ctx>, Value) -> BoxFuture<'static, Result<Value>>>;
+
+/// Wraps a job's `run` into a [`JobFn`].
+pub fn job_fn<F, Fut>(f: F) -> JobFn
+where
+    F: Fn(Arc<Ctx>, Value) -> Fut + MaybeSend + MaybeSync + 'static,
+    Fut: std::future::Future<Output = Result<Value>> + MaybeSend + 'static,
+{
+    Arc::new(move |ctx, payload| Box::pin(f(ctx, payload)))
+}
+
+/// `ctx.job` in a job's run.
+#[derive(Clone, Debug)]
+pub struct JobInfo {
+    pub id: String,
+    pub name: String,
+    /// This run's number, from 1.
+    pub attempt: u64,
+    /// Runs at most.
+    pub attempts: u32,
+}
+
+impl JobInfo {
+    pub fn to_value(&self) -> Value {
+        #[allow(clippy::cast_precision_loss)]
+        Value::object([
+            ("id", Value::str(self.id.as_str())),
+            ("name", Value::str(self.name.as_str())),
+            ("attempt", Value::Number(self.attempt as f64)),
+            ("attempts", Value::Number(f64::from(self.attempts))),
+        ])
+    }
+}
+
+/// What happened to a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Done,
+    Retry,
+    Failed,
+}
+
+/// Where sends go once queued: woken runner, a run in the background of the request, or nothing (`--jobs off`).
+const BACKGROUND: u8 = 0;
+const RUNNER: u8 = 1;
+const QUEUE_ONLY: u8 = 2;
+
+/// Milliseconds before the next run of a job that has failed `failures` times (from 1).
+pub fn backoff_delay(spec: &JobSpec, failures: u64) -> u64 {
+    let n = failures.max(1);
+    let grown = match spec.backoff {
+        Backoff::Fixed => spec.min_delay,
+        Backoff::Linear => spec.min_delay.saturating_mul(n),
+        Backoff::Exponential => {
+            let shift = u32::try_from(n - 1).unwrap_or(u32::MAX).min(63);
+            spec.min_delay.saturating_mul(1u64.checked_shl(shift).unwrap_or(u64::MAX))
+        }
+    };
+    grown.min(spec.max_delay)
+}
+
+/// A scheduled job: its expression and its zone's offsets.
+struct Schedule {
+    name: String,
+    cron: cron::Cron,
+    zone: Option<Vec<Vec<f64>>>,
+}
+
+impl Schedule {
+    fn next(&self, after: i64) -> Option<i64> {
+        match &self.zone {
+            Some(table) => cron::next_run(&self.cron, after, &cron::offset_in(table)),
+            None => cron::next_run(&self.cron, after, &cron::utc),
+        }
+    }
+}
+
+/// The stores a job's context gets.
+#[derive(Clone, Default)]
+pub struct Stores {
+    pub kv: Option<Arc<dyn crate::data::KvStore>>,
+    pub db: Option<Arc<dyn crate::data::Database>>,
+    pub files: Option<Arc<dyn crate::data::FileStore>>,
+}
+
+/// The jobs of an app.
+pub struct Jobs {
+    specs: IndexMap<String, JobSpec>,
+    handlers: HashMap<String, JobFn>,
+    queue: Arc<dyn JobQueue>,
+    schedules: Vec<Schedule>,
+    max_payload: usize,
+    poll: u64,
+    stores: Stores,
+    on_error: Option<crate::app::ErrorFn>,
+    dev: bool,
+    /// The driver's name (`memory`, `database`, `cloudflare-queues`, `custom`).
+    pub driver: String,
+    mode: AtomicU8,
+    /// The runner's wake-up, while it waits.
+    waker: Mutex<Option<futures_channel::oneshot::Sender<()>>>,
+}
+
+fn usize_of(n: Option<u64>, default: u64) -> usize {
+    usize::try_from(n.unwrap_or(default)).unwrap_or(usize::MAX)
+}
+
+impl Jobs {
+    /// The jobs of `manifest` (`jobs.json`) with their `run`s, on the queue `options.driver` names (`queue`: a
+    /// host's driver, for `cloudflare-queues`, or the app's own).
+    pub fn new(
+        manifest: JobsManifest,
+        handlers: HashMap<String, JobFn>,
+        options: Option<&JobsOptions>,
+        stores: Stores,
+        queue: Option<Arc<dyn JobQueue>>,
+    ) -> Jobs {
+        let driver = options.and_then(|o| o.driver);
+        let (queue, name): (Arc<dyn JobQueue>, String) = match (queue, driver, &stores.db) {
+            (Some(q), Some(JobDriver::CloudflareQueues), _) => (q, "cloudflare-queues".into()),
+            (Some(q), _, _) => (q, "custom".into()),
+            (None, Some(JobDriver::Database), Some(db)) => {
+                (Arc::new(DatabaseQueue::new(db.clone())), "database".into())
+            }
+            (None, driver, _) => {
+                if driver.is_some_and(|d| d != JobDriver::Memory) {
+                    eprintln!(
+                        "[fyrqo] jobs.driver {}: not available here (database needs data.db); the memory queue is used",
+                        driver.map_or("", JobDriver::as_str)
+                    );
+                }
+                let max_queued = usize_of(options.and_then(|o| o.max_queued), d::JOBS_MAX_QUEUED);
+                let max_failed = usize_of(options.and_then(|o| o.max_failed), d::JOBS_MAX_FAILED);
+                (Arc::new(MemoryQueue::new(max_queued, max_failed)), "memory".into())
+            }
+        };
+        let schedules = manifest
+            .jobs
+            .iter()
+            .filter_map(|(name, spec)| {
+                let expression = spec.schedule.as_deref()?;
+                let cron = cron::parse(expression)
+                    .map_err(|e| eprintln!("[fyrqo] job {name}: schedule \"{expression}\": {e}; it is not scheduled"))
+                    .ok()?;
+                let zone = spec.timezone.as_ref().and_then(|z| manifest.zones.get(z)).cloned();
+                Some(Schedule { name: name.clone(), cron, zone })
+            })
+            .collect();
+        Jobs {
+            specs: manifest.jobs,
+            handlers,
+            queue,
+            schedules,
+            max_payload: usize_of(options.and_then(|o| o.max_payload_bytes), d::JOBS_MAX_PAYLOAD_BYTES),
+            poll: options.and_then(|o| o.poll).unwrap_or(d::JOBS_POLL),
+            stores,
+            on_error: None,
+            dev: false,
+            driver: name,
+            mode: AtomicU8::new(BACKGROUND),
+            waker: Mutex::new(None),
+        }
+    }
+
+    /// `handleError` and whether this is a dev server (readable logs).
+    pub fn with_reporting(mut self, on_error: Option<crate::app::ErrorFn>, dev: bool) -> Jobs {
+        self.on_error = on_error;
+        self.dev = dev;
+        self
+    }
+
+    /// The jobs and their options, by name.
+    pub fn specs(&self) -> &IndexMap<String, JobSpec> {
+        &self.specs
+    }
+
+    /// Milliseconds between two looks at the queue (`jobs.poll`).
+    pub fn poll(&self) -> u64 {
+        self.poll
+    }
+
+    /// The queue.
+    pub fn queue(&self) -> &Arc<dyn JobQueue> {
+        &self.queue
+    }
+
+    /// A server that runs no jobs (`--jobs off`): what it sends waits in the queue for another process.
+    pub fn queue_only(&self) {
+        self.mode.store(QUEUE_ONLY, Ordering::Release);
+    }
+
+    fn wake(&self) {
+        if let Some(tx) = self.waker.lock().ok().and_then(|mut w| w.take()) {
+            let _ = tx.send(());
+        }
+    }
+
+    /// `ctx.jobs.send(name, payload, { delay, key })`: checks the payload, queues the job, and resolves with its id.
+    pub async fn send(
+        self: &Arc<Self>,
+        platform: &Arc<dyn Platform>,
+        request_id: Option<&str>,
+        name: &str,
+        payload: &Value,
+        options: &Value,
+    ) -> Result<String> {
+        let Some(spec) = self.specs.get(name) else {
+            let names: Vec<&str> = self.specs.keys().map(String::as_str).collect();
+            return Err(crate::other(format!(
+                "[fyrqo] ctx.jobs.send: no job named \"{name}\" (a module src/jobs/{name}.ts); there are {}",
+                names.join(", ")
+            )));
+        };
+        let value = match &spec.payload {
+            Some(schema) => {
+                let (value, issues) = crate::schema::validate(schema, payload, "", false);
+                if !issues.is_empty() {
+                    let text: Vec<String> = issues
+                        .iter()
+                        .map(|i| format!("{} {}", if i.path.is_empty() { "/" } else { &i.path }, i.message))
+                        .collect();
+                    return Err(crate::other(format!(
+                        "[fyrqo] ctx.jobs.send(\"{name}\"): the payload is not valid: {}",
+                        text.join("; ")
+                    )));
+                }
+                value
+            }
+            None => payload.clone(),
+        };
+        let json = if matches!(value, Value::Undefined) { None } else { Some(value.to_json_value()) };
+        let bytes = json.as_ref().map_or(0, |j| j.to_string().len());
+        if bytes > self.max_payload {
+            return Err(crate::other(format!(
+                "[fyrqo] ctx.jobs.send(\"{name}\"): the payload is {bytes} bytes as JSON, over jobs.maxPayloadBytes ({}): send an id and read the rest in the job",
+                self.max_payload
+            )));
+        }
+        let now = platform.now_ms().floor();
+        let delay = match options.get("delay") {
+            Value::Undefined | Value::Null => 0.0,
+            v => duration(&v)?,
+        };
+        let key = match options.get("key") {
+            Value::Undefined | Value::Null => None,
+            k => Some(k.to_js_string()),
+        };
+        let job = JobRecord {
+            id: crate::app::uuid(),
+            name: name.to_string(),
+            payload: json,
+            attempts: 0,
+            run_at: now + delay,
+            created_at: now,
+            key,
+            request_id: request_id.map(str::to_string),
+            error: None,
+            failed_at: None,
+        };
+        let id = self.queue.push(job.clone()).await?;
+        if id == job.id {
+            self.log("queued", &job, None, None);
+            match self.mode.load(Ordering::Acquire) {
+                RUNNER => self.wake(),
+                BACKGROUND if self.driver != "cloudflare-queues" => {
+                    // Where no runner lives (a Worker), what is due runs in the background of the request.
+                    let jobs = self.clone();
+                    let p = platform.clone();
+                    platform.wait_until(Box::pin(async move {
+                        jobs.drain(&p).await;
+                    }));
+                }
+                _ => {}
+            }
+        }
+        Ok(id)
+    }
+
+    /// The dead letters, newest first, as `ctx.jobs.failed()` gives them.
+    pub async fn failed(&self, limit: usize) -> Result<Value> {
+        let dead = self.queue.failed(limit).await?;
+        #[allow(clippy::cast_precision_loss)]
+        Ok(Value::array(
+            dead.into_iter()
+                .map(|j| {
+                    let mut fields = vec![
+                        ("id", Value::str(j.id)),
+                        ("name", Value::str(j.name)),
+                        ("payload", j.payload.map_or(Value::Undefined, Value::from)),
+                        ("attempts", Value::Number(j.attempts as f64)),
+                        ("error", Value::str(j.error.unwrap_or_default())),
+                        ("failedAt", Value::Number(j.failed_at.unwrap_or(0.0))),
+                    ];
+                    if let Some(r) = j.request_id {
+                        fields.push(("requestId", Value::str(r)));
+                    }
+                    Value::object(fields)
+                })
+                .collect(),
+        ))
+    }
+
+    /// `ctx.jobs.retry(id)`: a dead letter queued again.
+    pub async fn retry(&self, platform: &Arc<dyn Platform>, id: &str) -> Result<bool> {
+        let ok = self.queue.retry(id, platform.now_ms().floor()).await?;
+        if ok && self.mode.load(Ordering::Acquire) == RUNNER {
+            self.wake();
+        }
+        Ok(ok)
+    }
+
+    /// A job claimed until: now, plus its timeout and a margin.
+    #[allow(clippy::cast_precision_loss)]
+    fn lease_until(&self, name: &str, now: f64) -> f64 {
+        now + self.specs.get(name).map_or(0, |s| s.timeout) as f64 + d::JOBS_LEASE_MARGIN as f64
+    }
+
+    /// Runs one claimed job and records what happened (done, retry, dead letter).
+    pub async fn run(self: &Arc<Self>, job: JobRecord, platform: &Arc<dyn Platform>) -> Outcome {
+        let started = platform.now_ms();
+        let (failure, ctx) = self.execute(&job, platform).await;
+        let now = platform.now_ms().floor();
+        let took = Some(now - started.floor());
+        let Some(error) = failure else {
+            if let Err(e) = self.queue.complete(&job.id).await {
+                eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
+            }
+            self.log("done", &job, took, None);
+            return Outcome::Done;
+        };
+        let spec = self.specs.get(&job.name);
+        let retry = spec.filter(|s| job.attempts < u64::from(s.attempts));
+        #[allow(clippy::cast_precision_loss)]
+        let run_at = retry.map(|s| now + backoff_delay(s, job.attempts) as f64);
+        if let Err(e) = self.queue.fail(&job, &error, run_at, now).await {
+            eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
+        }
+        if run_at.is_some() {
+            self.log("retry", &job, took, Some(&error));
+            return Outcome::Retry;
+        }
+        self.log("failed", &job, took, Some(&error));
+        if let Some(ctx) = ctx {
+            self.report(&error, &ctx);
+        }
+        Outcome::Failed
+    }
+
+    /// Runs one job's code with its context and timeout: the error's text when it failed, and the context.
+    async fn execute(
+        self: &Arc<Self>,
+        job: &JobRecord,
+        platform: &Arc<dyn Platform>,
+    ) -> (Option<String>, Option<Arc<Ctx>>) {
+        let (Some(handler), Some(spec)) = (self.handlers.get(&job.name), self.specs.get(&job.name)) else {
+            return (Some(format!("no job named \"{}\" in this build", job.name)), None);
+        };
+        let ctx = Arc::new(self.context(job, spec, platform));
+        let payload = job.payload.clone().map_or(Value::Undefined, Value::from);
+        let run = handler(ctx.clone(), payload);
+        let failure = match select(run, platform.sleep(spec.timeout)).await {
+            Either::Left((Ok(_), _)) => None,
+            Either::Left((Err(e), _)) => Some(e.to_string()),
+            Either::Right(_) => Some(format!("timed out after {} ms", spec.timeout)),
+        };
+        (failure, Some(ctx))
+    }
+
+    /// A job's context: no request; the stores, `ctx.jobs`, `ctx.job`, and the id of the request that sent it.
+    fn context(self: &Arc<Self>, job: &JobRecord, spec: &JobSpec, platform: &Arc<dyn Platform>) -> Ctx {
+        let (parts, ()) = http::Request::new(()).into_parts();
+        let url = crate::Url::new("http", "localhost", &format!("/_fyrqo/jobs/{}", job.name));
+        let mut ctx = Ctx::new(parts, url, crate::Body::default(), platform.clone());
+        ctx.kv = self.stores.kv.clone();
+        ctx.db = self.stores.db.clone();
+        ctx.files = self.stores.files.clone();
+        ctx.jobs = Some(self.clone());
+        ctx.on_error = self.on_error.clone();
+        let id = job.request_id.clone().unwrap_or_else(|| job.id.clone());
+        let _ = ctx.request_id.set(id.into_boxed_str());
+        ctx.job = Some(JobInfo {
+            id: job.id.clone(),
+            name: job.name.clone(),
+            attempt: job.attempts.max(1),
+            attempts: spec.attempts,
+        });
+        ctx
+    }
+
+    /// Tells `handleError` of a dead letter: `{ error, ctx, status: 500, where: "job", job }`.
+    fn report(&self, message: &str, ctx: &Arc<Ctx>) {
+        let Some(hook) = self.on_error.clone() else { return };
+        let job = ctx.job.as_ref().map_or(Value::Undefined, JobInfo::to_value);
+        let input = Value::object([
+            ("error", Value::object([("name", Value::str("Error")), ("message", Value::str(message))])),
+            ("ctx", Value::object([("requestId", Value::str(ctx.request_id())), ("job", job.clone())])),
+            ("status", Value::Number(500.0)),
+            ("where", Value::str("job")),
+            ("job", job),
+        ]);
+        let task = hook(input);
+        ctx.platform.wait_until(Box::pin(async move {
+            if let Err(e) = task.await {
+                eprintln!("[fyrqo] handleError failed: {e}");
+            }
+        }));
+    }
+
+    /// One event of a job: a readable line in dev; one JSON line per finished run otherwise (queued is quiet).
+    fn log(&self, event: &str, job: &JobRecord, ms: Option<f64>, error: Option<&str>) {
+        let short = job.id.get(..8).unwrap_or(&job.id);
+        if self.dev {
+            match (event, error) {
+                ("queued", _) => println!("[fyrqo] job {}#{short} queued", job.name),
+                ("done", _) => println!("[fyrqo] job {}#{short} done in {} ms", job.name, ms.unwrap_or(0.0)),
+                (_, e) => eprintln!(
+                    "[fyrqo] job {}#{short} failed (attempt {}): {}",
+                    job.name,
+                    job.attempts,
+                    e.unwrap_or_default()
+                ),
+            }
+            return;
+        }
+        if event == "queued" {
+            return;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let mut fields = vec![
+            ("event", Value::str(event)),
+            ("name", Value::str(job.name.as_str())),
+            ("id", Value::str(job.id.as_str())),
+            ("attempt", Value::Number(job.attempts as f64)),
+        ];
+        if let Some(r) = &job.request_id {
+            fields.push(("requestId", Value::str(r.as_str())));
+        }
+        if let Some(ms) = ms {
+            fields.push(("ms", Value::Number(ms)));
+        }
+        if let Some(e) = error {
+            fields.push(("error", Value::str(e)));
+        }
+        println!("{}", Value::object([("job", Value::object(fields))]).to_json().unwrap_or_default());
+    }
+
+    /// Queues the run of `name` for its schedule's `tick` (ms), unless another instance did. True when this call did.
+    #[allow(clippy::cast_precision_loss)]
+    async fn enqueue_tick(&self, name: &str, tick: i64, now: f64) -> Result<bool> {
+        let until = tick as f64 + d::JOBS_LOCK_TTL as f64;
+        if !self.queue.lock(&format!("{name}@{tick}"), now, until).await? {
+            return Ok(false);
+        }
+        let job = JobRecord {
+            id: crate::app::uuid(),
+            name: name.to_string(),
+            run_at: tick as f64,
+            created_at: now,
+            ..JobRecord::default()
+        };
+        self.queue.push(job.clone()).await?;
+        self.log("queued", &job, None, None);
+        Ok(true)
+    }
+
+    /// A host's cron fired at `time` (ms): queues the schedules due that minute. Returns how many it queued.
+    #[allow(clippy::cast_possible_truncation)]
+    pub async fn tick(&self, time: f64) -> Result<usize> {
+        let minute = (time as i64).div_euclid(60_000) * 60_000;
+        let mut queued = 0;
+        for s in &self.schedules {
+            if s.next(minute - 60_000) == Some(minute) && self.enqueue_tick(&s.name, minute, time).await? {
+                queued += 1;
+            }
+        }
+        Ok(queued)
+    }
+
+    /// Runs every due job, each job's `concurrency` at a time, until none is left (passes are bounded): where no
+    /// runner lives, after a send and a host's cron. Returns how many runs it made.
+    pub async fn drain(self: &Arc<Self>, platform: &Arc<dyn Platform>) -> usize {
+        let mut ran = 0;
+        for _ in 0..100 {
+            let now = platform.now_ms().floor();
+            let mut runs = Vec::new();
+            for (name, spec) in &self.specs {
+                let limit = usize::try_from(spec.concurrency).unwrap_or(1);
+                match self.queue.claim(name, limit, now, self.lease_until(name, now)).await {
+                    Ok(jobs) => runs.extend(jobs.into_iter().map(|job| self.run(job, platform))),
+                    Err(e) => eprintln!("[fyrqo] jobs: the queue failed: {e}"),
+                }
+            }
+            if runs.is_empty() {
+                break;
+            }
+            ran += runs.len();
+            futures_util::future::join_all(runs).await;
+        }
+        ran
+    }
+
+    /// A host's cron: the ticks, then (where the queue is this runtime's) the runs.
+    pub async fn scheduled(self: &Arc<Self>, time: f64, platform: &Arc<dyn Platform>) {
+        if let Err(e) = self.tick(time).await {
+            eprintln!("[fyrqo] jobs: the schedule's tick failed: {e}");
+        }
+        if self.driver != "cloudflare-queues" {
+            self.drain(platform).await;
+        }
+    }
+}
+
+/// A delay option: milliseconds, or a duration (`"30s"`, `"5m"`).
+fn duration(v: &Value) -> Result<f64> {
+    let fail = || crate::other(format!("ctx.jobs.send: delay: not a duration: {}", v.to_js_string()));
+    if let Value::Number(n) = v {
+        return if n.is_finite() && *n >= 0.0 { Ok(*n) } else { Err(fail()) };
+    }
+    let text = v.to_js_string();
+    let t = text.trim();
+    let split = t.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(t.len());
+    let (n, unit) = t.split_at(split);
+    let unit_ms = match unit.trim() {
+        "ms" => 1.0,
+        "s" => 1000.0,
+        "m" => 60_000.0,
+        "h" => 3_600_000.0,
+        "d" => 86_400_000.0,
+        _ => f64::NAN,
+    };
+    match n.parse::<f64>() {
+        Ok(n) if unit_ms.is_finite() && !n.is_nan() && !t.starts_with('.') => Ok(n * unit_ms),
+        _ => Err(fail()),
+    }
+}

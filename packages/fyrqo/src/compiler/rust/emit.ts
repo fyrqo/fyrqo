@@ -575,6 +575,7 @@ export class Emitter {
     if (a === 'locals' && field) return `${c}.local(${rustStr(field)})`
     if (a === 'nonce' && path.length === 1) return `${c}.nonce()`
     if (a === 'requestId' && path.length === 1) return `fyrqo::Value::str(${c}.request_id())`
+    if (a === 'job' && field) return `${c}.to_value().get("job").get(${rustStr(field)})`
     if (a === 'session' && field === 'id') return `${c}.session_id()?`
     if (a === 'session' && field === 'isNew') return `${c}.session_is_new()?`
     if (a === 'request' && field === 'method') return `fyrqo::Value::str(${c}.method.as_str())`
@@ -1314,7 +1315,8 @@ export class Emitter {
           !store.computed &&
           (store.property.name === 'kv' ||
             store.property.name === 'db' ||
-            store.property.name === 'files')
+            store.property.name === 'files' ||
+            store.property.name === 'jobs')
         ) {
           const root = unwrapTs(store.object)
           const b = root.type === 'Identifier' ? scope.get(root.name) : undefined
@@ -1331,6 +1333,9 @@ export class Emitter {
               'files.put': `${b.rust}.files_put(&${a[0] ?? u}, &${a[1] ?? u}, &${a[2] ?? u})`,
               'files.delete': `${b.rust}.files_delete(&${a[0] ?? u})`,
               'files.list': `${b.rust}.files_list(&${a[0] ?? u})`,
+              'jobs.send': `${b.rust}.jobs_send(&${a[0] ?? u}, &${a[1] ?? u}, &${a[2] ?? u})`,
+              'jobs.failed': `${b.rust}.jobs_failed(&${a[0] ?? u})`,
+              'jobs.retry': `${b.rust}.jobs_retry(&${a[0] ?? u})`,
             }
             if (m === 'files.get')
               this.fail(
@@ -1339,7 +1344,10 @@ export class Emitter {
               )
             const call = Object.hasOwn(calls, m) ? calls[m] : undefined
             if (!call)
-              this.fail(callee.property, `\`ctx.${m}()\` is not part of the portable storage API.`)
+              this.fail(
+                callee.property,
+                `\`ctx.${m}()\` is not part of the portable ${store.property.name === 'jobs' ? 'jobs' : 'storage'} API.`,
+              )
             return `${call}.await?`
           }
         }
