@@ -1,6 +1,6 @@
 ---
 title: Testing
-description: Test components, islands, stores, loaders, actions and the whole app with fyrqo/test and bun test.
+description: Test components, islands, stores, loaders, actions, jobs and the whole app with fyrqo/test and bun test.
 section: Reference
 order: 4
 ---
@@ -8,7 +8,7 @@ order: 4
 # Testing
 
 `fyrqo/test` tests an app at every level with `bun test`: a component or island, its server HTML, a store, a
-loader or action, and the whole app, in-process or on the Rust server. It's test-only: importing it from the
+loader or action, a job, and the whole app, in-process or on the Rust server. It's test-only: importing it from the
 app's own modules fails the build, so test helpers never ship.
 
 ## Set up
@@ -176,6 +176,7 @@ expect(api.calls).toHaveLength(1)
 api.restore()
 ```
 
+- `clock` moves the time of the app under test: in this process, and on the Rust server `loadApp` started.
 - A request that no key matches gets a `501` that names it, so a missing mock never turns into a real network
   call.
 - Keys are a method and URL, or just a URL; a trailing `*` matches a prefix. A key without an origin matches any
@@ -184,3 +185,67 @@ api.restore()
   function answer gets them: `'GET /api/users/{id}': (request, { params }) => ({ id: params.id })`.
 - Keys that name one of the app's own operations (`'GET /api/users/{id}'`) are typed: the answer must be that
   operation's response. Other keys take any answer.
+
+## Jobs
+
+Nothing runs a [job](/docs/jobs) by itself in a test. What the app sends waits until the test runs it with
+`runJobs`, at the time `clock` says:
+
+```ts
+import { clock, loadApp, runJobs, testClient } from 'fyrqo/test'
+
+test('a sign-up sends the welcome mail ten minutes later', async () => {
+  await using built = await loadApp()
+  const app = testClient(built)
+  await app.fetch('/api/signup', { method: 'POST', body: JSON.stringify({ email: 'ann@example.com' }) })
+  expect(await built.jobs.sent()).toMatchObject([
+    { name: 'welcome', payload: { email: 'ann@example.com' } },
+  ])
+  expect(await runJobs(built)).toEqual([]) // sent with a delay of ten minutes
+  try {
+    clock.advance('10m')
+    expect(await runJobs(built)).toMatchObject([{ name: 'welcome', outcome: 'done' }])
+    clock.set('2030-01-01T02:00:30Z') // past the nightly schedule's tick
+    expect(await runJobs(built)).toMatchObject([{ name: 'nightly', outcome: 'done' }])
+  } finally {
+    clock.restore()
+  }
+})
+```
+
+- **`built.jobs.sent()`** lists what the app sent, in order: `id`, `name`, `payload` (as its schema parsed it),
+  `runAt` (when it is due), `key` and `requestId`. A send with the `key` of a job that is still waiting queues
+  nothing, and is not listed again. `built.jobs.clear()` forgets the list; queued jobs stay queued.
+- **`runJobs(built)`** does at once what a server's runner would have done by now. It runs every job that is due:
+  a delayed one once the clock has passed its `delay`, a retry once its backoff has passed, and each schedule whose
+  tick came since the last call (the latest tick, once, as a runner makes up missed ones). It repeats until nothing
+  is due, so a job that sends another runs that one too when it is due.
+- It resolves with the runs, in order: `id`, `name`, `attempt`, `outcome` (`done`, `retry` or `failed`) and
+  `error`. A run that fails its last attempt becomes a dead letter and reaches `handleError`, as in production.
+- `runJobs()` with no argument runs the jobs of every app `loadApp` loaded and that is not closed yet.
+- Jobs wait in the app's own queue (`jobs.driver`). The `memory` driver starts empty with each `loadApp`.
+- **Both runtimes.** On `loadApp(root, { runtime: 'rust' })` the same test runs against the Rust server:
+  `loadApp` builds it with its test hooks (only that build has them; `fyrqo build` never does), and `clock` moves
+  the server's time too, so `Date.now()` in the app, delays and schedules follow the test's clock on both.
+
+### In a context
+
+```ts
+import { clock, createContext, runJobs } from 'fyrqo/test'
+import welcome from '../src/jobs/welcome.ts'
+import { POST } from '../src/routes/api/signup/+server.ts'
+
+const ctx = createContext({ body: { email: 'bob@example.com' }, jobs: { welcome } })
+await POST(ctx)
+expect(await ctx.jobs.sent()).toMatchObject([{ name: 'welcome', payload: { email: 'bob@example.com' } }])
+clock.advance('10m')
+await runJobs(ctx) // with ctx.kv, ctx.db and ctx.files
+clock.restore()
+expect(await ctx.kv.get('welcomed:bob@example.com')).toBe(true)
+```
+
+- `jobs` takes the app's jobs by name, each module's default export. Sends are checked by their schemas, as the app
+  checks them, and queued in memory; `runJobs(ctx)` runs them with the context's stores.
+- Without `jobs`, `ctx.jobs` records each send and runs nothing: `ctx.jobs.sent()` still lists them. A `Jobs`
+  object of your own is used as it is, and its sends are listed too.
+- A job's `run` is a function too: call it with a context and a payload to test it alone.

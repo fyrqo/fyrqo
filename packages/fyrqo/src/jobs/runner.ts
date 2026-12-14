@@ -6,7 +6,7 @@
 import { JOBS_LOCK_TTL, JOBS_POLL } from '#config/defaults'
 import type { JobRecord } from '#spec'
 import { type Cron, nextRun, type OffsetAt, parseCron, utc } from './cron.ts'
-import type { JobsRuntime } from './runtime.ts'
+import type { JobsRuntime, RunResult } from './runtime.ts'
 import { zoneOffset } from './zone.ts'
 
 /** A scheduled job, ready to compute its ticks. */
@@ -61,21 +61,42 @@ export async function tick(rt: JobsRuntime, time: number): Promise<number> {
 
 /**
  * Runs every due job, each job's `concurrency` at a time, until none is left (passes are bounded): where no runner
- * lives (serverless hosts), after a send and a host's cron. Returns how many runs it made.
+ * lives (serverless hosts), after a send and a host's cron. Returns the runs it made, in the order they were claimed.
  */
-export async function drain(rt: JobsRuntime, platform: unknown, passes = 100): Promise<number> {
-  let ran = 0
+export async function drain(
+  rt: JobsRuntime,
+  platform: unknown,
+  passes = 100,
+): Promise<RunResult[]> {
+  const ran: RunResult[] = []
   for (let pass = 0; pass < passes; pass++) {
     const now = Date.now()
-    const runs: Promise<unknown>[] = []
+    const runs: Promise<RunResult>[] = []
     for (const [name, spec] of Object.entries(rt.specs))
       for (const job of await rt.queue.claim(name, spec.concurrency, now, rt.leaseUntil(name, now)))
         runs.push(rt.run(job, platform))
     if (runs.length === 0) break
-    ran += runs.length
-    await Promise.allSettled(runs)
+    for (const r of await Promise.allSettled(runs)) if (r.status === 'fulfilled') ran.push(r.value)
   }
   return ran
+}
+
+/**
+ * What a runner would have done between `since` and `now`, done at once (`runJobs()` of `fyrqo/test`): each schedule
+ * with a tick in that time queues its latest one (missed ticks run once, as the runner makes them up), then every due
+ * job runs, as `drain` runs them. The runs, in order.
+ */
+export async function runDue(
+  rt: JobsRuntime,
+  platform: unknown,
+  since: number,
+  now: number,
+): Promise<RunResult[]> {
+  for (const s of schedules(rt)) {
+    const due = nextRun(s.cron, since, s.offsetAt)
+    if (due !== undefined && due <= now) await enqueueTick(rt, s.name, latestDue(s, due, now), now)
+  }
+  return drain(rt, platform)
 }
 
 /** A running runner. */

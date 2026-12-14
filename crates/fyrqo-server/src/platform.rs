@@ -47,7 +47,13 @@ impl Platform for ServerPlatform {
         self.tasks.spawn(task);
     }
     fn now_ms(&self) -> f64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+        // Under `fyrqo/test`, the app's time is the test's: its `clock` moves both.
+        #[cfg(feature = "test")]
+        let now = now + crate::test_hooks::offset();
+        now
     }
     fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
         Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))

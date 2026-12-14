@@ -160,7 +160,7 @@ fn a_failing_job_is_retried_then_becomes_a_reported_dead_letter() {
         );
         assert!(jobs.send(&platform, None, "nope", &payload, &none).await.is_err());
         let id = jobs.send(&platform, Some("req-1"), "flaky", &payload, &none).await.unwrap();
-        assert_eq!(jobs.drain(&platform).await, 2);
+        assert_eq!(jobs.drain(&platform).await.len(), 2);
         assert_eq!(runs.lock().unwrap().len(), 2);
         assert_eq!(runs.lock().unwrap()[0].get("to").to_js_string(), "a@b.c");
         let failed = jobs.failed(10).await.unwrap();
@@ -194,7 +194,7 @@ fn a_schedule_ticks_once_across_instances() {
         assert_eq!(due.len(), 1);
         let jobs = Arc::new(a);
         let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
-        assert_eq!(jobs.run(due[0].clone(), &platform).await, Outcome::Done);
+        assert_eq!(jobs.run(due[0].clone(), &platform).await.outcome, Outcome::Done);
     });
 }
 
@@ -242,7 +242,7 @@ fn ctx_jobs_send_queues_a_run_with_the_request_id() {
         let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
         let res = app.fetch(request("POST", "/api/send", Some("x")), platform.clone()).await;
         assert_eq!(res.status(), 200);
-        assert_eq!(app.jobs().unwrap().drain(&platform).await, 1);
+        assert_eq!(app.jobs().unwrap().drain(&platform).await.len(), 1);
         let runs = runs.lock().unwrap();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].get("to").to_js_string(), "a@b.c");
@@ -263,5 +263,36 @@ fn the_cron_path_answers_only_with_the_secret() {
         let ok = app.fetch(request("GET", "/_fyrqo/jobs/cron", Some("Bearer s3cret")), with).await;
         assert_eq!(ok.status(), 204);
         assert_eq!(ok.headers().get("cache-control").unwrap(), "no-store");
+    });
+}
+
+#[test]
+fn under_test_sends_are_recorded_and_wait_and_run_due_catches_up_once() {
+    block_on(async {
+        let runs = Arc::new(Mutex::new(Vec::new()));
+        let app = app_with_jobs(runs.clone());
+        let jobs = app.jobs().unwrap();
+        jobs.record_sends();
+        let platform: Arc<dyn Platform> = Arc::new(TestPlatform::default());
+        let res = app.fetch(request("POST", "/api/send", None), platform.clone()).await;
+        assert_eq!(res.status(), 200);
+        let sent = jobs.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].name, "email");
+        assert_eq!(sent[0].payload, Some(serde_json::json!({ "to": "a@b.c" })));
+        assert!(runs.lock().unwrap().is_empty(), "nothing runs by itself");
+        // `every` ticks each minute: an hour since `since` queues its latest tick once, as a runner makes it up.
+        let now = platform.now_ms().floor();
+        let since = now as i64 - 3_600_000;
+        let ran = jobs.run_due(&platform, since, now).await.unwrap();
+        let mut names: Vec<&str> = ran.iter().map(|r| r.name.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["email", "every"]);
+        assert!(ran.iter().all(|r| r.outcome == Outcome::Done && r.attempt == 1 && r.error.is_none()));
+        assert_eq!(ran[0].to_json()["outcome"], "done");
+        assert_eq!(runs.lock().unwrap().len(), 1);
+        assert!(jobs.run_due(&platform, now as i64, now).await.unwrap().is_empty());
+        jobs.clear_sent();
+        assert!(jobs.sent().is_empty());
     });
 }

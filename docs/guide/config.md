@@ -472,6 +472,8 @@ These can't be changed, and this is why.
 
 | Default | Value | Why it is fixed |
 | --- | --- | --- |
+| `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
+| `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
 | `OTLP_BATCH` | `512` | Half of what most collectors accept in one request by default; a smaller batch only adds requests. |
 | `OTLP_QUEUE` | `2048` | Bounds the memory spans can take while the collector is away (RFC 0017). |
 | `BACKGROUND_MAX_TASKS` | `1024` | Bounds the memory deferred work can take (RFC 0017); past it a response waits for its own deferred work, so nothing is dropped. |

@@ -71,6 +71,45 @@ pub enum Outcome {
     Failed,
 }
 
+impl Outcome {
+    /// `done`, `retry` or `failed`, as the TS runtime names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Done => "done",
+            Outcome::Retry => "retry",
+            Outcome::Failed => "failed",
+        }
+    }
+}
+
+/// One run and how it went (`runJobs()` of `fyrqo/test` lists them).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunResult {
+    pub id: String,
+    pub name: String,
+    /// The run's number, from 1.
+    pub attempt: u64,
+    pub outcome: Outcome,
+    /// What it threw, when it failed.
+    pub error: Option<String>,
+}
+
+impl RunResult {
+    /// As JSON: `{ id, name, attempt, outcome, error? }`, the TS runtime's `RunResult`.
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut out = serde_json::json!({
+            "id": self.id,
+            "name": self.name,
+            "attempt": self.attempt,
+            "outcome": self.outcome.as_str(),
+        });
+        if let (Some(e), Some(o)) = (&self.error, out.as_object_mut()) {
+            o.insert("error".into(), serde_json::Value::String(e.clone()));
+        }
+        out
+    }
+}
+
 /// Where sends go once queued: woken runner, a run in the background of the request, or nothing (`--jobs off`).
 const BACKGROUND: u8 = 0;
 const RUNNER: u8 = 1;
@@ -104,6 +143,15 @@ impl Schedule {
             None => cron::next_run(&self.cron, after, &cron::utc),
         }
     }
+
+    /// The latest tick from `due` on that is not past `at`: ticks missed while the process was away run once.
+    fn latest(&self, due: i64, at: i64) -> i64 {
+        let mut last = due;
+        while let Some(k) = self.next(last).filter(|k| *k <= at) {
+            last = k;
+        }
+        last
+    }
 }
 
 /// The stores a job's context gets.
@@ -130,6 +178,8 @@ pub struct Jobs {
     mode: AtomicU8,
     /// The runner's wake-up, while it waits.
     waker: Mutex<Option<futures_channel::oneshot::Sender<()>>>,
+    /// What was sent, once [`Jobs::record_sends`] has been called (`fyrqo/test`).
+    sent: Mutex<Option<Vec<JobRecord>>>,
 }
 
 fn usize_of(n: Option<u64>, default: u64) -> usize {
@@ -190,6 +240,7 @@ impl Jobs {
             driver: name,
             mode: AtomicU8::new(BACKGROUND),
             waker: Mutex::new(None),
+            sent: Mutex::new(None),
         }
     }
 
@@ -218,6 +269,28 @@ impl Jobs {
     /// A server that runs no jobs (`--jobs off`): what it sends waits in the queue for another process.
     pub fn queue_only(&self) {
         self.mode.store(QUEUE_ONLY, Ordering::Release);
+    }
+
+    /// Under test (`fyrqo/test`): what is sent is recorded, and waits in the queue until [`Jobs::run_due`] runs it.
+    pub fn record_sends(&self) {
+        self.queue_only();
+        if let Ok(mut sent) = self.sent.lock() {
+            sent.get_or_insert_with(Vec::new);
+        }
+    }
+
+    /// The jobs sent since [`Jobs::record_sends`] (or the last [`Jobs::clear_sent`]), in order.
+    pub fn sent(&self) -> Vec<JobRecord> {
+        self.sent.lock().ok().and_then(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Forgets what was sent so far; queued jobs stay queued.
+    pub fn clear_sent(&self) {
+        if let Ok(mut sent) = self.sent.lock()
+            && let Some(list) = sent.as_mut()
+        {
+            list.clear();
+        }
     }
 
     fn wake(&self) {
@@ -291,6 +364,11 @@ impl Jobs {
         let id = self.queue.push(job.clone()).await?;
         if id == job.id {
             self.log("queued", &job, None, None);
+            if let Ok(mut sent) = self.sent.lock()
+                && let Some(list) = sent.as_mut()
+            {
+                list.push(job.clone());
+            }
             match self.mode.load(Ordering::Acquire) {
                 RUNNER => self.wake(),
                 BACKGROUND if self.driver != "cloudflare-queues" => {
@@ -347,17 +425,24 @@ impl Jobs {
     }
 
     /// Runs one claimed job and records what happened (done, retry, dead letter).
-    pub async fn run(self: &Arc<Self>, job: JobRecord, platform: &Arc<dyn Platform>) -> Outcome {
+    pub async fn run(self: &Arc<Self>, job: JobRecord, platform: &Arc<dyn Platform>) -> RunResult {
         let started = platform.now_ms();
         let (failure, ctx) = self.execute(&job, platform).await;
         let now = platform.now_ms().floor();
         let took = Some(now - started.floor());
+        let result = |outcome: Outcome, error: Option<&str>| RunResult {
+            id: job.id.clone(),
+            name: job.name.clone(),
+            attempt: job.attempts,
+            outcome,
+            error: error.map(str::to_string),
+        };
         let Some(error) = failure else {
             if let Err(e) = self.queue.complete(&job.id).await {
                 eprintln!("[fyrqo] job {}: the queue failed: {e}", job.name);
             }
             self.log("done", &job, took, None);
-            return Outcome::Done;
+            return result(Outcome::Done, None);
         };
         let spec = self.specs.get(&job.name);
         let retry = spec.filter(|s| job.attempts < u64::from(s.attempts));
@@ -368,13 +453,13 @@ impl Jobs {
         }
         if run_at.is_some() {
             self.log("retry", &job, took, Some(&error));
-            return Outcome::Retry;
+            return result(Outcome::Retry, Some(&error));
         }
         self.log("failed", &job, took, Some(&error));
         if let Some(ctx) = ctx {
             self.report(&error, &ctx);
         }
-        Outcome::Failed
+        result(Outcome::Failed, Some(&error))
     }
 
     /// Runs one job's code with its context and timeout: the error's text when it failed, and the context.
@@ -508,9 +593,9 @@ impl Jobs {
     }
 
     /// Runs every due job, each job's `concurrency` at a time, until none is left (passes are bounded): where no
-    /// runner lives, after a send and a host's cron. Returns how many runs it made.
-    pub async fn drain(self: &Arc<Self>, platform: &Arc<dyn Platform>) -> usize {
-        let mut ran = 0;
+    /// runner lives, after a send and a host's cron. Returns the runs it made, in the order they were claimed.
+    pub async fn drain(self: &Arc<Self>, platform: &Arc<dyn Platform>) -> Vec<RunResult> {
+        let mut ran = Vec::new();
         for _ in 0..100 {
             let now = platform.now_ms().floor();
             let mut runs = Vec::new();
@@ -524,10 +609,27 @@ impl Jobs {
             if runs.is_empty() {
                 break;
             }
-            ran += runs.len();
-            futures_util::future::join_all(runs).await;
+            ran.extend(futures_util::future::join_all(runs).await);
         }
         ran
+    }
+
+    /// What a runner would have done between `since` and `now`, done at once (`runJobs()` of `fyrqo/test`): each
+    /// schedule with a tick in that time queues its latest one (missed ticks run once, as the runner makes them up),
+    /// then every due job runs, as [`Jobs::drain`] runs them.
+    #[allow(clippy::cast_possible_truncation)]
+    pub async fn run_due(
+        self: &Arc<Self>,
+        platform: &Arc<dyn Platform>,
+        since: i64,
+        now: f64,
+    ) -> Result<Vec<RunResult>> {
+        let at = now as i64;
+        for s in &self.schedules {
+            let Some(due) = s.next(since).filter(|k| *k <= at) else { continue };
+            self.enqueue_tick(&s.name, s.latest(due, at), now).await?;
+        }
+        Ok(self.drain(platform).await)
     }
 
     /// A host's cron: the ticks, then (where the queue is this runtime's) the runs.

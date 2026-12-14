@@ -158,17 +158,21 @@ Jobs compile to Rust with the rest of the app (`--runtime rust`): `run` becomes 
 
 ## Testing
 
-`createContext()` from `fyrqo/test` records what a handler sends instead of queuing it:
+In a test nothing runs a job by itself: `ctx.jobs.sent()` (or `app.jobs.sent()` of `loadApp`) lists what was sent,
+and `runJobs()` runs what is due at the time `clock` says, schedules and retries included, on both runtimes
+([Testing](/docs/testing#jobs)):
 
 ```ts title="src/routes/api/orders/+server.test.ts"
 import { expect, test } from 'bun:test'
-import { createContext } from 'fyrqo/test'
+import { createContext, runJobs } from 'fyrqo/test'
+import sendReceipt from '../../../jobs/send-receipt.ts'
 import { POST } from './+server.ts'
 
-test('an order sends its receipt', async () => {
-  const ctx = createContext({ method: 'POST' })
+test('an order sends its receipt now, and a reminder in five minutes', async () => {
+  const ctx = createContext({ method: 'POST', jobs: { 'send-receipt': sendReceipt } })
   await POST(ctx)
-  expect(ctx.sent).toMatchObject([{ name: 'send-receipt' }])
+  expect((await ctx.jobs.sent()).map((j) => j.name)).toEqual(['send-receipt', 'send-receipt'])
+  await runJobs(ctx) // runs the first one, with ctx.db and ctx.kv; the delayed one waits for the clock
 })
 ```
 

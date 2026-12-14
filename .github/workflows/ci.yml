@@ -166,6 +166,9 @@ jobs:
       # The HTTP client behind `fetch` (RFC 0025), with HTTPS and HTTP/2 through `tls`'s certificates.
       - run: cargo clippy -p fyrqo-server --features fetch,tls --all-targets -- -D warnings
       - run: cargo test -p fyrqo-server --features fetch,tls --test outbound
+      # The test kit's hooks (`loadApp(root, { runtime: 'rust' })`), which only a test run's build has.
+      - run: cargo clippy -p fyrqo-server --features test --all-targets -- -D warnings
+      - run: cargo test -p fyrqo-server --features test --test test_hooks
       - run: cargo build -p fyrqo --target wasm32-unknown-unknown
       - run: cargo clippy -p fyrqo-worker --target wasm32-unknown-unknown -- -D warnings
       - run: cargo publish --workspace --dry-run

@@ -58,6 +58,11 @@ impl Jobs {
         if server.draining() {
             return;
         }
+        // Under `fyrqo/test`, no runner: what is sent waits for the test's `runJobs()` (`Server::new` set that up).
+        #[cfg(feature = "test")]
+        if server.test_key().is_some() {
+            return;
+        }
         if mode == JobsMode::Off {
             jobs.queue_only();
             if jobs.driver == "memory" {

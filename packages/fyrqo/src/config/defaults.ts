@@ -698,6 +698,13 @@ export const BACKGROUND_MAX_TASKS = 1024
 /** `fyrqo/test`'s `loadApp` with `runtime: 'rust'`: milliseconds the built server may take to listen. */
 export const TEST_START_TIMEOUT = 30_000
 
+/**
+ * `loadApp(root, { runtime: 'rust' })`: where the Rust server it builds (with the `test` cargo feature, never in
+ * `fyrqo build`) answers the test kit (the jobs sent and run, the clock), and the variable holding the key it asks for.
+ */
+export const TEST_HOOKS_PATH = '/_fyrqo/test'
+export const TEST_KEY_ENV = 'FYRQO_TEST_KEY'
+
 // Jobs and schedules (`src/jobs/*.ts`, RFC 0023)
 /** Background jobs, one module each, a folder in `srcDir` (`jobs.dir`). */
 export const JOBS_DIR = 'jobs'

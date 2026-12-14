@@ -214,11 +214,15 @@ function sourceTransform(
   }
 }
 
-/** Writes the crate to `rust.genDir`; returns its directory. */
+/**
+ * Writes the crate to `rust.genDir`; returns its directory. `features`: more of `fyrqo-server`'s, past the ones the
+ * config asks for (`test`, for `fyrqo/test`).
+ */
 export async function writeRustCrate(
   config: ResolvedConfig,
   log: (message: string) => void,
   env: BuildEnv = process.env,
+  features: readonly string[] = [],
 ): Promise<string> {
   const crates = findCrates(config.root, config.backend.crate)
   const bindings = cloudflareBindings(config.workDir)
@@ -238,24 +242,26 @@ export async function writeRustCrate(
   mkdirSync(join(dir, 'src'), { recursive: true })
   writeFileSync(
     join(dir, 'Cargo.toml'),
-    cargoToml(
-      config.rust.binary,
-      localCrates(config.rust.fyrqo),
-      crates,
-      serverFeatures(config.server, app.code),
-    ),
+    cargoToml(config.rust.binary, localCrates(config.rust.fyrqo), crates, [
+      ...serverFeatures(config.server, app.code),
+      ...features,
+    ]),
   )
   writeFileSync(join(dir, 'src', 'main.rs'), MAIN_RS)
   writeFileSync(join(dir, 'src', 'app.rs'), app.code)
   return dir
 }
 
-/** Builds the crate, copies the binary to `dist/server`, prerenders the `prerender` pages with it. */
+/**
+ * Builds the crate, copies the binary to `dist/server`, prerenders the `prerender` pages with it. `features`: more
+ * of `fyrqo-server`'s (`test`: the hooks `loadApp` uses; never in `fyrqo build`).
+ */
 export async function buildRust(
   config: ResolvedConfig,
   log: (message: string) => void,
+  features: readonly string[] = [],
 ): Promise<RustBuild> {
-  const dir = await writeRustCrate(config, log)
+  const dir = await writeRustCrate(config, log, process.env, features)
   const { targetDir, jobs, release, binary } = config.rust
   log(`rust: cargo build${release ? ' --release' : ''} (${jobs} jobs)`)
   const args = [cargoBin(), 'build', '--manifest-path', join(dir, 'Cargo.toml'), '-j', String(jobs)]

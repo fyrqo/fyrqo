@@ -2,11 +2,13 @@
  * End-to-end: `fyrqo/test`'s `testClient` on both runtimes (RFC 0024). `e2e/fixtures/test-client` is loaded with
  * `loadApp`, once in this process (`ts`, a production build like the Rust one) and once as the built Rust server
  * (`runtime: 'rust'`, cargo included), and the same tests run against each: what an app does to run its API tests
- * on both runtimes.
+ * on both runtimes. Jobs too: what the app sent waits for `runJobs`, and `clock` moves both servers' time.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { type LoadedApp, loadApp, testClient } from '../packages/fyrqo/src/cli/testing/client.ts'
+import { clock } from '../packages/fyrqo/src/cli/testing/clock.ts'
+import { runJobs } from '../packages/fyrqo/src/cli/testing/jobs.ts'
 
 /** The fixture's operations, as the generated route types give them in an app. */
 type Paths = {
@@ -73,6 +75,37 @@ for (const runtime of ['ts', 'rust'] as const) {
       })
       expect(home.status).toBe(200)
       expect(await home.text()).toContain('<h1>Home</h1>')
+    })
+
+    test('jobs: what the app sent waits for runJobs, at the time clock says', async () => {
+      const built = loaded(runtime)
+      await built.jobs.clear()
+      const app = testClient(built)
+      const res = await app.fetch('/api/welcome', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'http://localhost' },
+        body: JSON.stringify({ name: runtime }),
+      })
+      expect(res.status).toBe(200)
+      const { id } = await res.json()
+      expect(await built.jobs.sent()).toMatchObject([
+        { id, name: 'welcome', payload: { name: runtime } },
+      ])
+      expect(await runJobs(built)).toEqual([]) // sent five minutes ahead
+      try {
+        clock.advance('5m')
+        // The server reads the test's time: five minutes on, not the real time.
+        const { now } = await (await app.fetch('/api/welcome?name=nobody')).json()
+        expect(now).toBeGreaterThanOrEqual(Date.now() - 60_000)
+        expect(await runJobs(built)).toMatchObject([
+          { id, name: 'welcome', attempt: 1, outcome: 'done' },
+        ])
+      } finally {
+        clock.restore()
+      }
+      const status = await (await app.fetch(`/api/welcome?name=${runtime}`)).json()
+      expect(status.welcomed).toBeGreaterThan(0)
+      expect(await runJobs(built)).toEqual([])
     })
   })
 }

@@ -34,6 +34,12 @@ const OWN_PARTS =
 
 export const CLASSES: Record<string, DefaultClass> = {
   TEST_START_TIMEOUT: option("`loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test`"),
+  TEST_HOOKS_PATH: fixed(
+    "Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it.",
+  ),
+  TEST_KEY_ENV: fixed(
+    "Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it.",
+  ),
   OTLP_BATCH: fixed(
     'Half of what most collectors accept in one request by default; a smaller batch only adds requests.',
   ),
