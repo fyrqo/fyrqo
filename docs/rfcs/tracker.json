@@ -470,7 +470,9 @@
       "rfc": "0019",
       "id": "typed-errors",
       "feature": "typed errors, dev response validation, client timeout, retry and hooks",
-      "status": "todo"
+      "status": "done",
+      "commit": "1ebd4a8",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0019",
