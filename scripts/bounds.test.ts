@@ -41,7 +41,8 @@ function made(init: unknown): string | null {
  * object.
  */
 function grows(source: string, name: string): boolean {
-  const n = name.replace(/[$]/g, '\\$')
+  // Every regex metacharacter escaped, not only `$`: the name goes into a pattern as text.
+  const n = name.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
   return new RegExp(
     `\\b${n}\\.(set|add|push|unshift|splice)\\(|\\b${n}\\[[^\\]]+\\]\\s*=(?!=)`,
   ).test(source)

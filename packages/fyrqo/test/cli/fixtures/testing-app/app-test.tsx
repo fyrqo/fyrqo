@@ -30,8 +30,10 @@ test('render: signals are live, user steps settle', async () => {
 
 test('html and hydrate: the server HTML, adopted by the browser version', async () => {
   const file = join(import.meta.dir, 'src/components/Counter.tsx')
-  // Hydration markers (`<!--[-->`) are part of the server HTML.
-  expect((await html(file, 'Counter', { start: 5 })).replace(/<!--.*?-->/g, '')).toContain('Count: 5')
+  // Hydration markers (`<!--[-->`) are part of the server HTML; the text is read as the browser parses it.
+  const parsed = document.createElement('template')
+  parsed.innerHTML = await html(file, 'Counter', { start: 5 })
+  expect(parsed.content.textContent).toContain('Count: 5')
   const view = await hydrate(file, 'Counter', { start: 5 })
   await user.click(view.getByRole('button'))
   expect(view.getByText('Count: 6')).toBeTruthy()

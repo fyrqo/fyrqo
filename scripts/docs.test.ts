@@ -96,15 +96,22 @@ test('AGENTS.md names every example app', () => {
   expect(named).toEqual(apps)
 })
 
+/** Tags removed until none is left: one pass can leave one made of the pieces around another (`<<b>b>`). */
+function withoutTags(text: string): string {
+  let out = text
+  for (let before = ''; before !== out; ) {
+    before = out
+    out = out.replace(/<[^>]+>/g, '')
+  }
+  return out
+}
+
 /**
  * A heading's id as www.fyrqo.com makes it (`slugify` in the site's `build-content.ts`), from the heading's text:
  * links become their text, and code, emphasis and punctuation drop out.
  */
 const headingId = (text: string): string =>
-  text
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .toLowerCase()
-    .replace(/<[^>]+>/g, '')
+  withoutTags(text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').toLowerCase())
     .replace(/&[a-z]+;/g, '')
     .replace(/[^\w\s-]/g, '')
     .trim()
