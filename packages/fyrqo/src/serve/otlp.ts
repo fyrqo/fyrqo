@@ -121,7 +121,7 @@ export class Exporter {
               metrics: [
                 {
                   name: 'fyrqo.requests',
-                  description: 'Requests answered, by method and status.',
+                  description: 'Requests answered, by method, route and status.',
                   unit: '{request}',
                   sum: {
                     aggregationTemporality: 2,
@@ -131,6 +131,8 @@ export class Exporter {
                       asInt: String(r.n),
                       attributes: attributes({
                         'http.request.method': r.method,
+                        // OpenTelemetry's HTTP conventions: `http.route` only when a route matched.
+                        ...(r.route ? { 'http.route': r.route } : {}),
                         'http.response.status_code': r.status,
                       }),
                     })),

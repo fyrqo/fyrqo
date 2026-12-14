@@ -92,7 +92,9 @@ export const BUDGETS = {
   // 10.48 KB until stores on the server (see `store`): +292 B, 10,732 → 11,024 B.
   // 10.77 KB until the browser's state before the paint (see `store`): +325 B, 11,024 → 11,349 B.
   // 11.09 KB until one path rule for every option (see `store`): +81 B, 11,356 → 11,437 B.
-  'store-full': 11.17 * 1024,
+  // 11.17 KB until the defaults gained the server's route and timing headers: no store code changed and the minified
+  // size is the same (33,009 B), but the minifier swaps two names, which compresses 29 B worse: 11,413 → 11,442 B.
+  'store-full': 11.18 * 1024,
   // 4.25 KB until prefetched pages respected `no-store` and were evicted once expired, and pages
   // under their own security policies loaded as documents (audit, 0.8.1): +0.1 KB.
   // 4.35 KB until client navigation kept what the visitor did (2026-12-11, correctness fixes from the GPT audit):

@@ -23,6 +23,7 @@ pub mod files;
 pub mod h3;
 pub mod host;
 pub mod metrics;
+pub mod observe;
 pub mod options;
 pub mod otlp;
 pub mod profile;

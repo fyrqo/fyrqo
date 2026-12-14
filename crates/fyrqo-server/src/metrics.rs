@@ -1,5 +1,6 @@
 //! `server.metrics` (RFC 0018): request counts, a duration histogram and in-flight requests, in the Prometheus text
-//! format. Labels are bounded (a fixed set of methods, the status code). `fyrqo/serve` writes the same text.
+//! format. Labels are bounded (a fixed set of methods, the app's route patterns, the status code). `fyrqo/serve`
+//! writes the same text.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -8,6 +9,7 @@ const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OP
 
 #[derive(Default)]
 struct State {
+    /// `method status route` → requests (the route last: a pattern may hold a space).
     counts: BTreeMap<String, u64>,
     hist: Vec<u64>,
     sum: f64,
@@ -25,8 +27,8 @@ pub struct Snapshot {
     pub cumulative: Vec<u64>,
     pub sum: f64,
     pub total: u64,
-    /// `(method, status, count)`.
-    pub requests: Vec<(String, u16, u64)>,
+    /// `(method, route, status, count)`; the route is `""` when none matched.
+    pub requests: Vec<(String, String, u16, u64)>,
     /// `(state, count)`.
     pub isr: Vec<(&'static str, u64)>,
 }
@@ -43,6 +45,18 @@ impl Default for Metrics {
     }
 }
 
+/// A counts key's method, status and route.
+fn parts(key: &str) -> (&str, &str, &str) {
+    let (method, rest) = key.split_once(' ').unwrap_or((key, ""));
+    let (status, route) = rest.split_once(' ').unwrap_or((rest, ""));
+    (method, status, route)
+}
+
+/// A label value in the text format: backslashes, quotes and line breaks escaped.
+fn label(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+}
+
 /// A number as JavaScript writes it (`0.005`, `1`, `2.5`).
 fn js(n: f64) -> String {
     fyrqo::js::number_to_string(n)
@@ -54,14 +68,14 @@ impl Metrics {
         Metrics { buckets, state: Mutex::new(state) }
     }
 
-    /// Counts a finished request.
-    pub fn observe(&self, method: &str, status: u16, seconds: f64, cache: Option<&str>) {
+    /// Counts a finished request; `route` is the matched route's pattern, `""` when none matched.
+    pub fn observe(&self, method: &str, route: &str, status: u16, seconds: f64, cache: Option<&str>) {
         let method = if METHODS.contains(&method) { method } else { "OTHER" };
         let mut s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(i) = cache.and_then(|c| ISR_STATES.iter().position(|s| *s == c)) {
             s.isr[i] += 1;
         }
-        *s.counts.entry(format!("{method} {status}")).or_default() += 1;
+        *s.counts.entry(format!("{method} {status} {route}")).or_default() += 1;
         for (i, le) in self.buckets.iter().enumerate() {
             if seconds <= *le {
                 s.hist[i] += 1;
@@ -83,8 +97,8 @@ impl Metrics {
                 .counts
                 .iter()
                 .map(|(k, n)| {
-                    let (m, st) = k.split_once(' ').unwrap_or((k, "0"));
-                    (m.to_string(), st.parse().unwrap_or(0), *n)
+                    let (m, st, route) = parts(k);
+                    (m.to_string(), route.to_string(), st.parse().unwrap_or(0), *n)
                 })
                 .collect(),
             isr: ISR_STATES.iter().zip(s.isr).map(|(st, n)| (*st, n)).collect(),
@@ -95,11 +109,14 @@ impl Metrics {
     pub fn text(&self, inflight: usize) -> String {
         let s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = String::from(
-            "# HELP fyrqo_requests_total Requests answered, by method and status.\n# TYPE fyrqo_requests_total counter\n",
+            "# HELP fyrqo_requests_total Requests answered, by method, route and status.\n# TYPE fyrqo_requests_total counter\n",
         );
         for (key, n) in &s.counts {
-            let (method, status) = key.split_once(' ').unwrap_or((key, ""));
-            out.push_str(&format!("fyrqo_requests_total{{method=\"{method}\",status=\"{status}\"}} {n}\n"));
+            let (method, status, route) = parts(key);
+            out.push_str(&format!(
+                "fyrqo_requests_total{{method=\"{method}\",route=\"{}\",status=\"{status}\"}} {n}\n",
+                label(route)
+            ));
         }
         out.push_str("# HELP fyrqo_request_duration_seconds Time to answer a request.\n# TYPE fyrqo_request_duration_seconds histogram\n");
         for (i, le) in self.buckets.iter().enumerate() {

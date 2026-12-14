@@ -51,8 +51,8 @@ async fn a_full_queue_answers_503_with_retry_after_and_health_answers_at_once() 
     assert_eq!(text(first.await.unwrap()).await, "done");
     assert_eq!(text(second.await.unwrap()).await, "done");
     let metrics = text(s.fetch(get("/_fyrqo/metrics"), None).await).await;
-    assert!(metrics.contains(r#"fyrqo_requests_total{method="GET",status="503"} 1"#), "{metrics}");
-    assert!(metrics.contains(r#"fyrqo_requests_total{method="GET",status="200"} 2"#), "{metrics}");
+    assert!(metrics.contains(r#"fyrqo_requests_total{method="GET",route="",status="503"} 1"#), "{metrics}");
+    assert!(metrics.contains(r#"fyrqo_requests_total{method="GET",route="",status="200"} 2"#), "{metrics}");
 }
 
 #[test]

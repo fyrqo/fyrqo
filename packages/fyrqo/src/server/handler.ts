@@ -99,6 +99,7 @@ import {
   translateHead,
 } from './i18n.ts'
 import { idempotently } from './idempotency.ts'
+import { observe, observed, timed, withObserved } from './observe.ts'
 import { field, platformEnv } from './platform.ts'
 import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
@@ -962,7 +963,10 @@ export function createHandler(app: App): Handler {
     }
   }
 
-  /** Runs layout loaders (and the leaf's) in parallel, then renders the document. */
+  /**
+   * Runs layout loaders (and the leaf's) in parallel, then renders the document. `leafLoads`: the leaf has a loader
+   * of its own (an error page's data is its props), so that `load` is timed only when a loader ran.
+   */
   async function renderTree(
     leaf: { head?: unknown },
     layouts: LayoutModule[],
@@ -970,9 +974,27 @@ export function createHandler(app: App): Handler {
     headers: Headers,
     status: number,
     loadLeaf: () => unknown,
+    leafLoads: boolean,
     view: (data: unknown) => unknown,
   ): Promise<Response> {
-    const results = await Promise.all([...layouts.map((l) => l.loader?.(ctx)), loadLeaf()])
+    const loading = () => Promise.all([...layouts.map((l) => l.loader?.(ctx)), loadLeaf()])
+    const loads = leafLoads || layouts.some((l) => l.loader !== undefined)
+    const results = await (loads ? timed(ctx.request, 'load', loading) : loading())
+    return timed(ctx.request, 'render', () =>
+      renderDocument(leaf, layouts, ctx, headers, status, view, results),
+    )
+  }
+
+  /** The document of a page whose loaders have run (`results`: the layouts' data, then the leaf's). */
+  async function renderDocument(
+    leaf: { head?: unknown },
+    layouts: LayoutModule[],
+    ctx: RequestContext,
+    headers: Headers,
+    status: number,
+    view: (data: unknown) => unknown,
+    results: unknown[],
+  ): Promise<Response> {
     const head: HeadData = {}
     for (const [i, l] of layouts.entries()) resolveHead(l, ctx, results[i], head)
     const leafData = results[results.length - 1]
@@ -1119,6 +1141,7 @@ export function createHandler(app: App): Handler {
       headers,
       200,
       () => page.loader?.(ctx),
+      page.loader !== undefined,
       (data) => {
         // `search` only for pages with a schema: page islands serialize their props.
         const props = {
@@ -1200,7 +1223,16 @@ export function createHandler(app: App): Handler {
     const view = (): unknown => boundary.page.default({ ...props, 'client:load': true } as never)
     for (const layouts of [boundary.layouts, []]) {
       try {
-        return await renderTree(boundary.page, layouts, ctx, headers, status, () => props, view)
+        return await renderTree(
+          boundary.page,
+          layouts,
+          ctx,
+          headers,
+          status,
+          () => props,
+          false,
+          view,
+        )
       } catch (e) {
         report(e, ctx, 'error-page', status, 'error page failed to render')
         if (layouts.length === 0) break
@@ -1470,6 +1502,8 @@ export function createHandler(app: App): Handler {
     // so that a request nobody logs or reports draws none.
     const ctx: RequestContext = Object.assign(base, { params: found.params as Params, search: {} })
     const { route } = found
+    const record = observed(request)
+    if (record) record.route = route.pattern
     let leafAfter: readonly After[] | undefined
     const routed = async (): Promise<Response> => {
       try {
@@ -1525,7 +1559,10 @@ export function createHandler(app: App): Handler {
         if (guarded) return answer(withHeaders(guarded, headers))
         leafAfter = leaf?.after
         const before = hooksOf(app.hooks?.before, route.layouts, layoutBefore, leaf?.before)
-        const early = before.length > 0 ? await runBefore(before, ctx) : undefined
+        const early =
+          before.length > 0
+            ? await timed(request, 'hooks', () => runBefore(before, ctx))
+            : undefined
         if (early) return answer(withHeaders(early, headers))
         /** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer. */
         const once = (run: () => Promise<Response>): Promise<Response> =>
@@ -1567,7 +1604,7 @@ export function createHandler(app: App): Handler {
     const after = hooksOf(app.hooks?.after, route.layouts, layoutAfter, leafAfter)
     if (after.length === 0) return response
     try {
-      return await runAfter(after, ctx, response)
+      return await timed(request, 'hooks', () => runAfter(after, ctx, response))
     } catch (e) {
       return fromThrown(e, ctx, headers, route)
     }
@@ -1584,6 +1621,12 @@ export function createHandler(app: App): Handler {
   const respond: Handler = async (request, platform) => {
     // On hosts that never call `init` first (Workers, functions), the first request runs it.
     if (app.hooks?.init) await init(envOf(platform))
+    // A preflight is not a request of the app's: nothing to time or route, as on the Rust runtime.
+    const record = cors && isPreflight(request) ? undefined : observe(request, platform, dev)
+    const response = await answer(request, platform)
+    return record ? withObserved(response, record) : response
+  }
+  const answer = async (request: Request, platform: unknown): Promise<Response> => {
     try {
       if (cors && isPreflight(request)) return preflight(request, cors)
       const nonce = nonces ? newNonce() : undefined
@@ -1657,7 +1700,9 @@ function guard(
   const guards: Guard[] = []
   for (const l of route.layouts) if (l.guard) guards.push(l.guard)
   if (leaf?.guard) guards.push(leaf.guard)
-  return guards.length > 0 ? runGuards(route, ctx, guards) : undefined
+  return guards.length > 0
+    ? timed(ctx.request, 'guard', () => runGuards(route, ctx, guards))
+    : undefined
 }
 
 async function runGuards(
@@ -1694,7 +1739,7 @@ async function answerEndpoint(mod: EndpointModule, ctx: RequestContext): Promise
 async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
   const method = ctx.request.method as (typeof ENDPOINT_METHODS)[number] | 'HEAD'
   const fn = method === 'HEAD' ? mod.GET : mod[method]
-  if (fn) return fn(ctx)
+  if (fn) return timed(ctx.request, 'handler', async () => fn(ctx))
   const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
   return new Response('Method Not Allowed', { status: 405, headers: { allow } })
 }

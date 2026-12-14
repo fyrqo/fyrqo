@@ -154,9 +154,15 @@ impl Exporter {
         let requests: Vec<Value> = s
             .requests
             .iter()
-            .map(|(m, st, n)| {
+            .map(|(m, route, st, n)| {
+                let mut a = vec![("http.request.method", json!(m))];
+                // OpenTelemetry's HTTP conventions: `http.route` only when a route matched.
+                if !route.is_empty() {
+                    a.push(("http.route", json!(route)));
+                }
+                a.push(("http.response.status_code", json!(st)));
                 json!({ "startTimeUnixNano": start, "timeUnixNano": now, "asInt": n.to_string(),
-                    "attributes": attributes(&[("http.request.method", json!(m)), ("http.response.status_code", json!(st))]) })
+                    "attributes": attributes(&a) })
             })
             .collect();
         let isr: Vec<Value> = s
@@ -168,7 +174,7 @@ impl Exporter {
             })
             .collect();
         json!({ "resourceMetrics": [{ "resource": self.resource(), "scopeMetrics": [{ "scope": { "name": "fyrqo" }, "metrics": [
-            { "name": "fyrqo.requests", "description": "Requests answered, by method and status.", "unit": "{request}",
+            { "name": "fyrqo.requests", "description": "Requests answered, by method, route and status.", "unit": "{request}",
               "sum": { "aggregationTemporality": 2, "isMonotonic": true, "dataPoints": requests } },
             { "name": "fyrqo.request.duration", "description": "Time to answer a request.", "unit": "s",
               "histogram": { "aggregationTemporality": 2, "dataPoints": [{ "startTimeUnixNano": start, "timeUnixNano": now,

@@ -114,7 +114,7 @@ pub struct ServeOptions {
     /// Prometheus metrics: request counts by method and status, a duration histogram, requests in flight and ISR states. Off by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metrics: Option<serde_json::Value>,
-    /// Memory readings of the running server at an endpoint, and heap profiles on request (`?heap`). Off by default.
+    /// Memory readings of the running server at an endpoint, heap profiles on request (`?heap`), `Server-Timing` for requests with the profile token, and with `slow`, a log line for each request slower than that many milliseconds. Off by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<serde_json::Value>,
     /// OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default.

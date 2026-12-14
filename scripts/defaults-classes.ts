@@ -143,6 +143,11 @@ export const CLASSES: Record<string, DefaultClass> = {
   PRERENDER_HEADER: fixed(OWN_PARTS),
   CACHE_STATE_HEADER: fixed(OWN_PARTS),
   ISR_STATES: fixed(OWN_PARTS),
+  ROUTE_HEADER: fixed(OWN_PARTS),
+  TIMING_HEADER: fixed(OWN_PARTS),
+  SERVER_TIMING_PHASES: fixed(
+    "The names browsers and tools show for a request's phases; both runtimes write the same ones, in this order.",
+  ),
   CACHE_BUILTIN: fixed(
     'The documents change with each build: browsers ask again every time, and get a 304 when unchanged.',
   ),

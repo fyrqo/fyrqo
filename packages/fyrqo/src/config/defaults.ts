@@ -633,6 +633,22 @@ export const PRERENDER_HEADER = 'x-fyrqo-prerender'
 export const CACHE_STATE_HEADER = 'x-fyrqo-cache'
 /** What `CACHE_STATE_HEADER` says: served from the cache, served stale while refreshed behind, or rendered now. */
 export const ISR_STATES = ['HIT', 'STALE', 'MISS'] as const
+/**
+ * On a response to a Fyrqo server that asks for it: the matched route's pattern (`/blog/[slug]`), for the metrics,
+ * spans and logs. The server removes it: the routes' structure is not the client's business.
+ */
+export const ROUTE_HEADER = 'x-fyrqo-route'
+/** On a response to a Fyrqo server that asks for it: the request's phases, as `Server-Timing` entries. The server removes it. */
+export const TIMING_HEADER = 'x-fyrqo-timing'
+/** The `Server-Timing` entries of a request (RFC 0029), in the order both runtimes write them; `total` is last. */
+export const SERVER_TIMING_PHASES = [
+  'hooks',
+  'guard',
+  'load',
+  'render',
+  'handler',
+  'total',
+] as const
 /** On the client router's and the locale switch's page fetches: an in-place navigation, not a document load. */
 export const NAV_HEADER = 'x-fyrqo-nav'
 /** Set and removed again to learn whether a response's headers can still change (CORS on an immutable answer). */

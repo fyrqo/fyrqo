@@ -432,10 +432,14 @@ export const serverSpec: Spec = {
               doc: 'Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it.',
               default: false,
             },
+            slow: {
+              type: 'number',
+              doc: 'Milliseconds: a request slower than this is logged as one JSON line (`{"slow":{…}}`, on stderr) with its id, method, path, route, status, total time and phases. Off unless set; every request is then timed.',
+            },
           },
         },
       ],
-      doc: `Memory readings at an endpoint, and heap profiles on request (\`?heap\`). Off by default. With \`${d.PROFILE_TOKEN_ENV}\` set, the endpoint wants that bearer token; heap profiles hold the heap's contents, so outside \`dev\` they need it.`,
+      doc: `Memory readings at an endpoint, heap profiles on request (\`?heap\`), and \`Server-Timing\` with each request's phases. Off by default. With \`${d.PROFILE_TOKEN_ENV}\` set, the endpoint and \`Server-Timing\` want that bearer token (\`Authorization: Bearer …\` on the request); without it, outside \`dev\`, neither heap profiles nor \`Server-Timing\` are served, since they show the heap's contents and the app's inner timings.`,
       default: false,
     },
     telemetry: {

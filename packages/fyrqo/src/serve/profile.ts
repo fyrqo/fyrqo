@@ -27,6 +27,10 @@ export interface Profile {
   token: string
   /** Heap snapshots are served: with a token, or in `dev`. */
   heap: boolean
+  /** `Server-Timing` is sent: to requests with the token, or in `dev` when none is set. */
+  timing: boolean
+  /** `profile.slow`: requests slower than this many milliseconds are logged with their phases. */
+  slow?: number
 }
 
 const noStore = { 'cache-control': 'no-store' }

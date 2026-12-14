@@ -83,6 +83,9 @@ async fn a_span_per_request_with_the_metrics_and_the_trace_in_the_logs() {
     s.fetch(get("/cart?id=1", &[("traceparent", PARENT)]), None).await;
     s.fetch(get("/missing", &[]), None).await;
     assert!(logs.lock().unwrap()[0].contains(r#""traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":""#));
+    // The matched route's pattern, and none for a URL no route matched.
+    assert!(logs.lock().unwrap()[0].contains(r#""path":"/cart?id=1","route":"/cart","status":200"#));
+    assert!(!logs.lock().unwrap()[1].contains(r#""route""#));
     s.flush_telemetry().await;
     let sent = sent.lock().unwrap().clone();
     let traces = sent.iter().find(|(h, _)| h.starts_with("POST /v1/traces ")).expect("traces sent");
@@ -95,10 +98,19 @@ async fn a_span_per_request_with_the_metrics_and_the_trace_in_the_logs() {
         r#""parentSpanId":"00f067aa0ba902b7""#,
         r#"{"key":"url.path","value":{"stringValue":"/cart"}}"#,
         r#"{"key":"http.response.status_code","value":{"intValue":"404"}}"#,
+        // OpenTelemetry's HTTP conventions: `{method} {route}`, and the method alone when no route matched.
+        r#""name":"GET /cart""#,
+        r#"{"key":"http.route","value":{"stringValue":"/cart"}}"#,
+        r#""name":"GET","kind":2"#,
     ] {
         assert!(traces.1.contains(part), "{part} in {}", traces.1);
     }
-    for part in [r#""name":"fyrqo.requests""#, r#""name":"fyrqo.request.duration""#, r#""count":"2""#] {
+    for part in [
+        r#""name":"fyrqo.requests""#,
+        r#""name":"fyrqo.request.duration""#,
+        r#""count":"2""#,
+        r#"{"key":"http.route","value":{"stringValue":"/cart"}}"#,
+    ] {
         assert!(metrics.1.contains(part), "{part} in {}", metrics.1);
     }
 }

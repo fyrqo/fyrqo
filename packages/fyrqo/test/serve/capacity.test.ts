@@ -72,8 +72,8 @@ describe('admission (RFC 0026)', () => {
     expect(await (await first).text()).toBe('done')
     expect(await (await second).text()).toBe('done')
     const text = await (await s.fetch(new Request('http://x/_fyrqo/metrics'))).text()
-    expect(text).toContain('fyrqo_requests_total{method="GET",status="503"} 1')
-    expect(text).toContain('fyrqo_requests_total{method="GET",status="200"} 2')
+    expect(text).toContain('fyrqo_requests_total{method="GET",route="",status="503"} 1')
+    expect(text).toContain('fyrqo_requests_total{method="GET",route="",status="200"} 2')
   })
 
   test('the reserve is off without a CPU clock, or with reserve 0', async () => {

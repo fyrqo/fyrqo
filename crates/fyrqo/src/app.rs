@@ -13,6 +13,7 @@ use crate::options::{AppOptions, ClientManifest, Css};
 use crate::render::{IslandUse, Render};
 use crate::response::{Buffered, html, json_status, redirect, text};
 use crate::router::{Matcher, Params, PrefixMatcher};
+use crate::timing::Phase;
 use crate::{Body, BoxFuture, Ctx, Error, MaybeSend, Platform, Request, Response, Result, Url};
 use bytes::Bytes;
 use futures_util::future::{FutureExt, Shared};
@@ -1078,6 +1079,11 @@ impl App {
         let req_headers = parts.headers.clone();
         crate::platform::set_current(platform.clone());
         let mut ctx = Ctx::new(parts, url, body, platform);
+        // What the server in front asked to be told, or in dev `Server-Timing`: nothing made otherwise.
+        let observed =
+            crate::timing::Observed::new(ctx.platform.observe(), inner.dev(), || ctx.platform.now_ms()).map(Arc::new);
+        let clock = observed.as_ref().map(|_| ctx.platform.clone());
+        ctx.observed = observed.clone();
         // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
         match &inner.i18n {
             Some(i18n) => {
@@ -1171,10 +1177,16 @@ impl App {
         if let Some(n) = &nonce {
             crate::headers::apply_nonce(response.headers_mut(), n);
         }
-        match &cors {
+        let mut response = match &cors {
             Some(c) => with_cors(&req_headers, response, c),
             None => response,
+        };
+        if let (Some(o), Some(clock)) = (&observed, &clock)
+            && response.status() != StatusCode::SWITCHING_PROTOCOLS
+        {
+            o.write(response.headers_mut(), || clock.now_ms());
         }
+        response
     }
 
     /// Renders a URL to complete HTML (for prerendering / SSG), with the status.
@@ -1353,6 +1365,9 @@ impl Inner {
             return self.from_thrown(crate::not_found(), &base, None).await;
         };
         let route = route.clone();
+        if let Some(o) = &base.observed {
+            let _ = o.route.set(route.pattern.clone());
+        }
         let ctx = base.with_params(params);
         let response = match self.serve_route(&route, &ctx).await {
             Ok(r) => r,
@@ -1362,14 +1377,20 @@ impl Inner {
         let own = Leaf::of(&route, wants_page(&route, &ctx)).after;
         let after: Vec<&AfterFn> =
             self.after.iter().chain(route.layouts.iter().flat_map(|l| l.after.iter())).chain(own).collect();
-        let mut r = response;
-        for hook in after.into_iter().rev() {
-            r = match hook(ctx.clone(), r).await {
-                Ok(next) => next,
-                Err(e) => return self.from_thrown(e, &ctx, Some(&route)).await,
-            };
+        if after.is_empty() {
+            return response;
         }
-        r
+        let run = async {
+            let mut r = response;
+            for hook in after.into_iter().rev() {
+                r = hook(ctx.clone(), r).await?;
+            }
+            Ok::<_, Error>(r)
+        };
+        match ctx.timed(Phase::Hooks, run).await {
+            Ok(r) => r,
+            Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
+        }
     }
 
     /// `before` hooks: global, layouts outermost first, the route's.
@@ -1377,7 +1398,10 @@ impl Inner {
         // The `Arc`s, not borrows across the awaits: the future stays `Send` for any route.
         let hooks: Vec<BeforeFn> =
             self.before.iter().chain(route.layouts.iter().flat_map(|l| l.before.iter())).chain(own).cloned().collect();
-        run_befores(&hooks, ctx).await
+        if hooks.is_empty() {
+            return Ok(None);
+        }
+        ctx.timed(Phase::Hooks, run_befores(&hooks, ctx)).await
     }
 
     async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>) -> Result<Response> {
@@ -1436,14 +1460,9 @@ impl Inner {
             }
         }
         // The route's guards, outermost layout first: `false` is a 403, a thrown redirect or error answers.
-        for g in route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf) {
-            if matches!(g(ctx.clone()).await?, Value::Bool(false)) {
-                ctx.audit(
-                    "guard.denied",
-                    Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(403u16))]),
-                );
-                return Err(Error::Http { status: 403, message: "Forbidden".to_string() });
-            }
+        let guards: Vec<&LoadFn> = route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf).collect();
+        if !guards.is_empty() {
+            ctx.timed(Phase::Guard, self.run_guards(route, &guards, ctx)).await?;
         }
         if let Some(r) = self.run_before(route, before, ctx).await? {
             return Ok(answer(r));
@@ -1490,6 +1509,20 @@ impl Inner {
     /// Whether this request may be answered from the shared cache: not in dev, a GET or HEAD, not a build render,
     /// and not marked personal by the hooks (a cookie, `private`, `no-store`; decided before the lookup, so such a
     /// request gets a render of its own whatever copy the cache holds). The route's own `cache` is checked with it.
+    /// The guards in order: the first that answers `false` is a 403.
+    async fn run_guards(&self, route: &Route, guards: &[&LoadFn], ctx: &Arc<Ctx>) -> Result<()> {
+        for g in guards {
+            if matches!(g(ctx.clone()).await?, Value::Bool(false)) {
+                ctx.audit(
+                    "guard.denied",
+                    Value::object([("route", Value::str(route.id.as_str())), ("status", Value::from(403u16))]),
+                );
+                return Err(Error::Http { status: 403, message: "Forbidden".to_string() });
+            }
+        }
+        Ok(())
+    }
+
     fn may_cache(&self, get: bool, ctx: &Ctx) -> bool {
         !self.dev()
             && get
@@ -1509,7 +1542,7 @@ impl Inner {
             }
             let _ = ctx.input.set(input);
         }
-        let mut r = f(ctx.clone()).await?;
+        let mut r = ctx.timed(Phase::Handler, f(ctx.clone())).await?;
         if let Some(cache) = &endpoint.cache
             && !r.headers().contains_key(header::CACHE_CONTROL)
         {
@@ -1597,6 +1630,7 @@ impl Inner {
                     Some(f) => f(ctx2),
                     None => Box::pin(async { Ok(Value::Undefined) }),
                 },
+                page.load.is_some(),
                 view,
             )
             .await?;
@@ -1609,7 +1643,9 @@ impl Inner {
         Ok(response)
     }
 
-    /// Runs layout loaders and the leaf's in parallel, then renders the document.
+    /// Runs layout loaders and the leaf's in parallel, then renders the document. `leaf_loads`: the leaf has a
+    /// loader of its own (an error page's data is its props), so that `load` is timed only when a loader ran.
+    #[allow(clippy::too_many_arguments)]
     async fn render_tree<L, V>(
         self: &Arc<Self>,
         leaf_head: Option<HeadFn>,
@@ -1617,6 +1653,7 @@ impl Inner {
         ctx: &Arc<Ctx>,
         status: u16,
         load_leaf: L,
+        leaf_loads: bool,
         view: V,
     ) -> Result<Response>
     where
@@ -1633,9 +1670,31 @@ impl Inner {
         loads.push(load_leaf());
         let timeout = self.options.render_timeout.unwrap_or(d::RENDER_TIMEOUT);
         let deadline = ctx.platform.now_ms() + timeout as f64;
-        let results =
-            race(futures_util::future::join_all(loads), ctx.platform.sleep(timeout)).await.ok_or(Error::Timeout)?;
-        let results: Vec<Value> = results.into_iter().collect::<Result<_>>()?;
+        let loading = race(futures_util::future::join_all(loads), ctx.platform.sleep(timeout));
+        let results = if leaf_loads || layouts.iter().any(|l| l.load.is_some()) {
+            ctx.timed(Phase::Load, loading).await
+        } else {
+            loading.await
+        };
+        let results: Vec<Value> = results.ok_or(Error::Timeout)?.into_iter().collect::<Result<_>>()?;
+        ctx.timed(Phase::Render, self.render_document(leaf_head, layouts, ctx, status, view, results, deadline)).await
+    }
+
+    /// The document of a page whose loaders have run (`results`: the layouts' data, then the leaf's).
+    #[allow(clippy::too_many_arguments)]
+    async fn render_document<V>(
+        self: &Arc<Self>,
+        leaf_head: Option<HeadFn>,
+        layouts: &[Arc<LayoutModule>],
+        ctx: &Arc<Ctx>,
+        status: u16,
+        view: V,
+        results: Vec<Value>,
+        deadline: f64,
+    ) -> Result<Response>
+    where
+        V: FnOnce(Render, Value) -> BoxFuture<'static, Result<Value>>,
+    {
         let cv = ctx.to_value();
         let mut head = HeadData::default();
         for (i, l) in layouts.iter().enumerate() {
@@ -1938,6 +1997,7 @@ impl Inner {
                     ctx,
                     status,
                     move || Box::pin(async move { Ok(p1) }),
+                    false,
                     move |r, _| (page.render)(r, p2),
                 )
                 .await

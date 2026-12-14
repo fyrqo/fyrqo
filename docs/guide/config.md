@@ -143,9 +143,10 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. |
 | `server.metrics.path` | `string` | `"/_fyrqo/metrics"` | Path. |
 | `server.metrics.buckets` | `number[]` | `[0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10]` | Upper bounds of the duration histogram, in seconds. |
-| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, and heap profiles on request (`?heap`). Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint wants that bearer token; heap profiles hold the heap's contents, so outside `dev` they need it. |
+| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, heap profiles on request (`?heap`), and `Server-Timing` with each request's phases. Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint and `Server-Timing` want that bearer token (`Authorization: Bearer …` on the request); without it, outside `dev`, neither heap profiles nor `Server-Timing` are served, since they show the heap's contents and the app's inner timings. |
 | `server.profile.path` | `string` | `"/_fyrqo/profile"` | Path. |
 | `server.profile.heap` | `boolean` | `false` | Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it. |
+| `server.profile.slow` | `number` | — | Milliseconds: a request slower than this is logged as one JSON line (`{"slow":{…}}`, on stderr) with its id, method, path, route, status, total time and phases. Off unless set; every request is then timed. |
 | `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. |
 | `server.telemetry.endpoint` | `string` | `"http://localhost:4318"` | The collector's OTLP/HTTP address (spans to `/v1/traces`, metrics to `/v1/metrics`). `OTEL_EXPORTER_OTLP_ENDPOINT` overrides it. |
 | `server.telemetry.serviceName` | `string` | `"fyrqo-app"` | `service.name` on everything sent. `OTEL_SERVICE_NAME` overrides it. |
@@ -479,6 +480,9 @@ These can't be changed, and this is why.
 | `PRERENDER_HEADER` | `"x-fyrqo-prerender"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `CACHE_STATE_HEADER` | `"x-fyrqo-cache"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `ISR_STATES` | `["HIT","STALE","MISS"]` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `ROUTE_HEADER` | `"x-fyrqo-route"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `TIMING_HEADER` | `"x-fyrqo-timing"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
+| `SERVER_TIMING_PHASES` | `["hooks","guard","load","render","handler","total"]` | The names browsers and tools show for a request's phases; both runtimes write the same ones, in this order. |
 | `CACHE_BUILTIN` | `"no-cache"` | The documents change with each build: browsers ask again every time, and get a 304 when unchanged. |
 | `DEV_PATH_PREFIX` | `"/_fyrqo/dev/"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `EXPORT_WRAPPER_PREFIX` | `"__fyrqo_export_"` | A name between the `fyrqo-macros` crate and the build, which ship together. |

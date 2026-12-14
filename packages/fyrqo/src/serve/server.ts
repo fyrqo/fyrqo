@@ -23,12 +23,14 @@ import {
 } from '#config/defaults'
 import { isRequestId } from '#config/http'
 import { sameSecret } from '#config/text'
+import type { Observe } from '#config/timing'
 import { busy, Capacity, type CpuClock, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
 import { redactNames, redactQuery } from './log.ts'
 import { Metrics } from './metrics.ts'
+import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
 import { Exporter, nowNanos } from './otlp.ts'
 import { type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
@@ -70,6 +72,8 @@ export interface ServerInternals {
   cores?: number | undefined
   /** The admission state (tests set its limit by hand); made from `reserve` and `queue` by default. */
   capacity?: Capacity
+  /** Where slow-request lines go (`profile.slow`): one JSON line on stderr by default. */
+  slow?: (entry: SlowEntry) => void
 }
 
 class BodyTooLarge extends Error {}
@@ -97,10 +101,17 @@ export function profileOf(
   stage: Stage,
   tokenSet: unknown,
 ): Profile | null {
-  const on = feature<{ path?: string; heap?: boolean }>(option, stage)
+  const on = feature<{ path?: string; heap?: boolean; slow?: number }>(option, stage)
   if (!on) return null
   const token = typeof tokenSet === 'string' ? tokenSet : ''
-  return { path: on.path ?? PROFILE_PATH, token, heap: token !== '' || stage === 'dev' }
+  const open = token !== '' || stage === 'dev'
+  return {
+    path: on.path ?? PROFILE_PATH,
+    token,
+    heap: open,
+    timing: open,
+    ...(typeof on.slow === 'number' ? { slow: on.slow } : {}),
+  }
 }
 
 /** Normalizes a Fyrqo app, a WinterTC `{ fetch }` object or a plain handler into one call shape. */
@@ -163,6 +174,10 @@ export function createServer(
     write?: (e: LogEntry) => void
   }>(options.logs, stage)
   const redacted = redactNames(logs?.redact)
+  const slow = profile?.slow
+  const writeSlow = internals.slow ?? ((e: SlowEntry) => console.warn(JSON.stringify({ slow: e })))
+  // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
+  const wantsRoute = metrics !== null || telemetry !== null || logs !== null || slow !== undefined
   const write =
     logs?.write ??
     (logs?.format === 'text'
@@ -269,6 +284,7 @@ export function createServer(
     remote: string | undefined,
     upgrade: UpgradeWebSocket | undefined,
     trace: TraceContext | undefined,
+    observe: Observe | undefined,
   ): Promise<{ response: Response; id: string | undefined; ip: string | undefined }> {
     const url = new URL(request.url)
     let ip = remote
@@ -333,12 +349,12 @@ export function createServer(
     }
 
     // Past the internal endpoints, which answer at once: the reserve (RFC 0026).
-    if (!capacity) return { response: await run(request, id, ip, upgrade, trace), id, ip }
+    if (!capacity) return { response: await run(request, id, ip, upgrade, trace, observe), id, ip }
     let admitted = capacity.admit()
     if (typeof admitted !== 'boolean') admitted = await admitted
     if (!admitted) return { response: busy(), id, ip }
     try {
-      return { response: await run(request, id, ip, upgrade, trace), id, ip }
+      return { response: await run(request, id, ip, upgrade, trace, observe), id, ip }
     } finally {
       capacity.release()
     }
@@ -351,6 +367,7 @@ export function createServer(
     ip: string | undefined,
     upgrade: UpgradeWebSocket | undefined,
     trace: TraceContext | undefined,
+    observe: Observe | undefined,
   ): Promise<Response> {
     // Body size: refuse declared oversize bodies up front; count streamed ones as they are read.
     const declared = request.headers.get('content-length')
@@ -404,6 +421,7 @@ export function createServer(
       requestId: id,
       trace,
       host,
+      observe,
     }
     let response: Response
     try {
@@ -453,13 +471,26 @@ export function createServer(
             status: 400,
             headers: { 'content-type': 'text/plain; charset=utf-8' },
           })
+        // `Server-Timing` for this request; the phases are measured for it, and for every request with `slow`.
+        const timed = timingAllowed(profile, request)
+        const observe: Observe | undefined =
+          wantsRoute || timed
+            ? { route: wantsRoute, timing: timed || slow !== undefined }
+            : undefined
         const {
-          response: raw,
+          response: answered,
           id,
           ip,
-        } = await handle(request, connection?.remoteAddress, connection?.upgradeWebSocket, trace)
+        } = await handle(
+          request,
+          connection?.remoteAddress,
+          connection?.upgradeWebSocket,
+          trace,
+          observe,
+        )
         // An upgraded WebSocket: the host binding finishes the handshake with this object.
-        if (isUpgraded(raw)) return raw
+        if (isUpgraded(answered)) return answered
+        const { response: raw, route, entries } = told(answered)
         if (metrics) {
           const path = new URL(request.url).pathname
           // The checks themselves are not traffic.
@@ -471,6 +502,7 @@ export function createServer(
           )
             metrics.observe(
               request.method,
+              route,
               raw.status,
               (performance.now() - started) / 1000,
               raw.headers.get(CACHE_STATE_HEADER),
@@ -479,15 +511,19 @@ export function createServer(
         let response = compression ? await compression.compress(request, raw, immutablePrefix) : raw
         if (id || draining)
           response = withHeaders(response, id && idHeader ? [[idHeader, id]] : [], draining)
+        const ms = performance.now() - started
+        if (timed) response = withServerTiming(response, entries, ms)
         if (exporter && trace) {
           const url = new URL(request.url)
           exporter.record({
             trace,
-            name: request.method,
+            // OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched.
+            name: route ? `${request.method} ${route}` : request.method,
             start: startedAt,
             end: nowNanos(),
             attributes: {
               'http.request.method': request.method,
+              ...(route ? { 'http.route': route } : {}),
               'url.path': url.pathname,
               'url.scheme': url.protocol.slice(0, -1),
               'server.address': url.hostname,
@@ -500,19 +536,26 @@ export function createServer(
             error: raw.status >= 500,
           })
         }
-        if (logs) {
+        if (logs || (slow !== undefined && ms > slow)) {
           const url = new URL(request.url)
-          write({
-            time: new Date().toISOString(),
-            id,
-            method: request.method,
-            path: redactQuery(url.pathname + url.search, redacted),
-            status: response.status,
-            ms: Math.round((performance.now() - started) * 10) / 10,
-            ip,
-            runtime: 'js',
-            ...(trace ? { traceId: trace.traceId, spanId: trace.spanId } : {}),
-          })
+          const path = redactQuery(url.pathname + url.search, redacted)
+          if (logs)
+            write({
+              time: new Date().toISOString(),
+              id,
+              method: request.method,
+              path,
+              ...(route ? { route } : {}),
+              status: response.status,
+              ms: Math.round(ms * 10) / 10,
+              ip,
+              runtime: 'js',
+              ...(trace ? { traceId: trace.traceId, spanId: trace.spanId } : {}),
+            })
+          if (slow !== undefined && ms > slow) {
+            const facts = { id, method: request.method, path, status: response.status }
+            writeSlow(slowEntry(facts, route, entries, ms))
+          }
         }
         return response
       } finally {

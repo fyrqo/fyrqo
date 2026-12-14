@@ -164,12 +164,14 @@ replace them.
 `server.logs: true` writes one JSON line per request, from both the TS server and the Rust binary:
 
 ```json
-{"time":"2026-12-13T09:30:00.120Z","id":"4bf9…","method":"GET","path":"/cb?code=[redacted]&state=s1","status":302,"ms":4.1,"ip":"203.0.113.9","runtime":"js"}
+{"time":"2026-12-13T09:30:00.120Z","id":"4bf9…","method":"GET","path":"/cb?code=[redacted]&state=s1","route":"/cb","status":302,"ms":4.1,"ip":"203.0.113.9","runtime":"js"}
 ```
 
 Query parameters that carry secrets (`token`, `access_token`, `code`, `password`, `secret`, `key`, `signature`…) are
 written as `[redacted]`, in any case. `server.logs.redact` adds more names. Headers and bodies are never logged.
-`id` is the request id when `server.requestId` is on; `traceId` and `spanId` are there when `server.telemetry` is.
+`id` is the request id when `server.requestId` is on; `route` is the pattern of the route that answered, as its folder
+writes it (`/blog/[slug]`), and is left out when none matched; `traceId` and `spanId` are there when
+`server.telemetry` is.
 `format: 'text'` writes `GET /path 200 4.1ms` instead.
 
 ### Health, readiness and metrics
@@ -192,13 +194,14 @@ readinessProbe: { httpGet: { path: /_fyrqo/ready, port: 3000 } }
 
 | Metric | Type | Labels |
 | --- | --- | --- |
-| `fyrqo_requests_total` | counter | `method` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER), `status` |
+| `fyrqo_requests_total` | counter | `method` (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS or OTHER), `route`, `status` |
 | `fyrqo_request_duration_seconds` | histogram | buckets `server.metrics.buckets` |
 | `fyrqo_requests_in_flight` | gauge | |
 | `fyrqo_isr_total` | counter | `state` (HIT, STALE or MISS) |
 
-Labels are a fixed set, so memory stays flat whatever URLs are requested. Health checks and scrapes are not
-counted. The path is on the app's own port: let the proxy in front refuse it from outside, or set the environment
+`route` is the pattern of the route that answered (`/blog/[slug]`, the same string from both runtimes), and `""` for a
+URL no route matched (a 404, a static file). Labels come from fixed sets and your app's routes, never from the URLs
+requested, so memory stays flat whatever the traffic. Health checks and scrapes are not counted. The path is on the app's own port: let the proxy in front refuse it from outside, or set the environment
 variable `FYRQO_METRICS_TOKEN`, and the endpoint answers 404 unless the scrape sends
 `Authorization: Bearer <that value>`:
 
@@ -254,6 +257,50 @@ curl -H "Authorization: Bearer $FYRQO_PROFILE_TOKEN" -o app.heapsnapshot 'https:
 
 Requests to the endpoint are not counted in the metrics.
 
+### Server-Timing and slow requests
+
+Where a request spends its time shows in the browser's network panel (Timing tab), from a
+[`Server-Timing`](https://www.w3.org/TR/server-timing/) header with its phases, each with its duration in milliseconds:
+
+```
+Server-Timing: hooks;dur=0.4, guard;dur=0.2, load;desc="/blog/[slug]";dur=12.6, render;dur=3.1, total;dur=16.8
+```
+
+| Entry | What ran |
+| --- | --- |
+| `hooks` | the `before` and `after` hooks ([Middleware](/docs/middleware)) |
+| `guard` | the route's guards |
+| `load` | the loaders of the page and its layouts (in parallel); `desc` is the route |
+| `render` | the page's render, up to its first byte when it streams |
+| `handler` | an endpoint's method |
+| `total` | the whole request, as the server saw it |
+
+Only the phases that ran are there, always in this order, the same from the TS server and the Rust binary. An answer
+from the response cache has no `load`, `render` or `handler`. Entries your own code adds to `Server-Timing` (in
+`handle`, say) stay.
+
+- **`fyrqo dev`:** on every response.
+- **In production:** with `server.profile` on, only for a request that sends `Authorization: Bearer
+  <FYRQO_PROFILE_TOKEN>`; with no token set, never, since the phases tell how the app works inside. `curl -sI -H
+  "Authorization: Bearer $FYRQO_PROFILE_TOKEN" https://app.example/blog/hello` shows them. The browser sends no
+  such header by itself: add it with your browser's request override, or use curl.
+
+`profile.slow` logs every request slower than that many milliseconds as one JSON line on stderr, with the same
+redaction as the access log, whether or not `Server-Timing` was sent:
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ server: { profile: { slow: 500 } } })
+```
+
+```json
+{"slow":{"time":"2026-12-14T09:30:00.120Z","id":"4bf9…","method":"GET","path":"/search?q=fjord","route":"/search","status":200,"ms":812.4,"phases":{"guard":0.3,"load":790.2,"render":20.9},"runtime":"js"}}
+```
+
+It is off unless set: there is no default threshold. With it set, every request is timed (a few clock reads per
+phase); without it and without the token, nothing is measured. Slow-request logs come from the production servers
+(`fyrqo preview`, the TS server, the Rust binary), not from `fyrqo dev`.
+
 ### Tracing (OpenTelemetry)
 
 `server.telemetry` records a server span for every request and sends the spans and the metrics above to an
@@ -267,8 +314,11 @@ export default defineConfig({
 
 - A request with a valid W3C `traceparent` continues that trace; one without starts a new one, recorded at
   `telemetry.sample` (1 by default, every trace). A continued trace keeps its caller's sampling decision.
-- Spans carry `http.request.method`, `url.path`, `url.scheme`, `server.address`, `http.response.status_code`,
-  `client.address` and `user_agent.original`; a 5xx marks the span as an error. Query strings are not recorded.
+- Spans carry `http.request.method`, `http.route` (when a route matched), `url.path`, `url.scheme`,
+  `server.address`, `http.response.status_code`, `client.address` and `user_agent.original`; a 5xx marks the span as
+  an error. Query strings are not recorded. A span is named `GET /blog/[slug]` (the method and the route, as
+  OpenTelemetry's HTTP conventions name it), or `GET` when no route matched; the `fyrqo.requests` metric carries
+  `http.route` too.
 - Access log lines and [audit events](/docs/sessions#audit-events) gain `traceId` (logs also `spanId`), so a log line
   leads to its trace and back.
 - In TS, `platform.trace.traceparent` is the header to send on your own calls to other services, so they join the

@@ -846,11 +846,15 @@ const ServeOptions = s
     profile: s
       .union([
         Env(s.boolean()),
-        s.object({ path: s.string().optional(), heap: s.boolean().optional() }),
+        s.object({
+          path: s.string().optional(),
+          heap: s.boolean().optional(),
+          slow: nonNeg().optional(),
+        }),
       ])
       .optional()
       .describe(
-        'Memory readings of the running server at an endpoint, and heap profiles on request (`?heap`). Off by default.',
+        'Memory readings of the running server at an endpoint, heap profiles on request (`?heap`), `Server-Timing` for requests with the profile token, and with `slow`, a log line for each request slower than that many milliseconds. Off by default.',
       ),
     telemetry: s
       .union([

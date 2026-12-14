@@ -5,7 +5,11 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { CACHE_IMMUTABLE } from '../packages/fyrqo/src/config/defaults.ts'
+import {
+  CACHE_IMMUTABLE,
+  SERVER_TIMING_PHASES,
+  TIMING_HEADER,
+} from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
@@ -46,9 +50,10 @@ if (crates.some((c) => c.exports.length > 0)) {
 // The session keys both runtimes read (`app.session` in examples/basic): a cookie one seals, the other opens.
 process.env.SESSION_SECRET ??= 'parity-session-key-0123456789abcdef'
 const { handler } = (await import(join(dist, 'server', 'entry.js'))) as {
-  handler: (r: Request) => Promise<Response>
+  handler: (r: Request, platform?: unknown) => Promise<Response>
 }
 
+const PROFILE_TOKEN = 'parity-profile'
 const port = 40_000 + Math.floor(Math.random() * 10_000)
 const proc = Bun.spawn(
   [join(dist, 'server', 'app'), '--port', String(port), '--host', '127.0.0.1'],
@@ -60,6 +65,8 @@ const proc = Bun.spawn(
       // about 220 to 290 MB over 200,000 requests, on main as on this branch): with two, the binary stays at 126 to
       // 134 MB, so only a leak can fail the soak. How many arenas a server should run with is a capacity question.
       MALLOC_ARENA_MAX: '2',
+      // `server.profile` of examples/basic: `Server-Timing` goes to requests with this token (`serverTiming` below).
+      FYRQO_PROFILE_TOKEN: PROFILE_TOKEN,
     },
     stdout: 'pipe',
     stderr: 'inherit',
@@ -348,6 +355,7 @@ console.error = logError
 await buildFiles()
 if (basic) await basicOnly()
 if (basic) await sessions()
+if (basic) await serverTiming()
 if (translated) await i18nOnly()
 
 /**
@@ -465,6 +473,47 @@ async function i18nOnly(): Promise<void> {
     if (!same) failed++
   }
 }
+/**
+ * `Server-Timing` (RFC 0029): the phases each runtime measured for the same requests, by name (times differ by
+ * nature). The TS handler is asked as `fyrqo/serve` asks it; the binary answers a request with the profile token.
+ */
+async function serverTiming(): Promise<void> {
+  const ours = (value: string | null): string =>
+    (value ?? '')
+      .split(',')
+      .map((e) => e.split(';')[0]?.trim() ?? '')
+      .filter((n) => n !== 'total' && SERVER_TIMING_PHASES.some((p) => p === n))
+      .join(', ')
+  const problems: string[] = []
+  const paths = [
+    '/',
+    '/news',
+    '/search?q=a',
+    '/errors/private',
+    '/missing',
+    '/api/notes',
+    '/api/hooks',
+  ]
+  for (const path of paths) {
+    const ts = await handler(new Request(`http://localhost${path}`, { headers: html }), {
+      observe: { route: true, timing: true },
+    })
+    const rs = await fetch(`${origin}${path}`, {
+      headers: { ...html, host: 'localhost', authorization: `Bearer ${PROFILE_TOKEN}` },
+      redirect: 'manual',
+    })
+    await Promise.all([ts.arrayBuffer(), rs.arrayBuffer()])
+    const [a, b] = [ours(ts.headers.get(TIMING_HEADER)), ours(rs.headers.get('server-timing'))]
+    if (a !== b) problems.push(`${path}: ts [${a}] ≠ rust [${b}]`)
+    if (!(rs.headers.get('server-timing') ?? '').includes('total;dur='))
+      problems.push(`${path}: no total from the binary`)
+  }
+  console.log(
+    `${problems.length ? '✗' : '✓'} Server-Timing names of ${paths.length} requests${problems.length ? `\n  ${problems.join('\n  ')}` : ''}`,
+  )
+  if (problems.length) failed++
+}
+
 async function basicOnly(): Promise<void> {
   // The page the binary prerendered matches the TS render of it.
   const file = normalize(readFileSync(join(dist, 'client', 'about.html'), 'utf8'))

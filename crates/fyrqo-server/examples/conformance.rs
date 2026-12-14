@@ -60,6 +60,15 @@ async fn app(request: Request, platform: Arc<dyn Platform>) -> Response {
         "/whoami" => {
             fyrqo::json(&serde_json::json!({ "url": request.uri().to_string(), "ip": platform.client_address() }))
         }
+        // What a Fyrqo app tells the server it asks: its route, and its phases.
+        "/routed" => {
+            let mut r = fyrqo::text("routed", 200);
+            r.headers_mut().insert(fyrqo::defaults::ROUTE_HEADER, "/items/[id]".parse().unwrap());
+            if platform.observe().timing {
+                r.headers_mut().insert(fyrqo::defaults::TIMING_HEADER, "handler;dur=1".parse().unwrap());
+            }
+            r
+        }
         "/panic" => panic!("boom"),
         _ => fyrqo::text("Not found", 404),
     }
@@ -74,7 +83,10 @@ fn main() -> std::io::Result<()> {
             "requestId": true,
             "trustProxy": 1,
             "limits": { "bodyBytes": 1000 },
-            "shutdown": { "timeout": 3000 }
+            "shutdown": { "timeout": 3000 },
+            "metrics": true,
+            "profile": true,
+            "env": { "FYRQO_PROFILE_TOKEN": "conformance-profile" }
         })
         .to_string(),
     )

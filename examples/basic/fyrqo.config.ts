@@ -14,5 +14,8 @@ export default defineConfig({
   },
   // `ctx.db` for /api/notes: SQLite in memory (a file path keeps the data).
   data: { db: { driver: 'sqlite' } },
+  // Memory readings, and `Server-Timing` for requests with FYRQO_PROFILE_TOKEN: scripts/rust-parity.ts compares the
+  // phase names of both runtimes with it.
+  server: { profile: true },
   budgets: { clientJs: 6 },
 })

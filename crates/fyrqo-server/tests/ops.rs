@@ -102,8 +102,8 @@ async fn metrics_count_by_method_and_status_with_durations_and_isr_states() {
     let r = s.fetch(get("/_fyrqo/metrics", &[]), None).await;
     assert_eq!(r.headers()["content-type"], "text/plain; version=0.0.4; charset=utf-8");
     let t = text(r).await;
-    assert!(t.contains("fyrqo_requests_total{method=\"GET\",status=\"200\"} 2\n"), "{t}");
-    assert!(t.contains("fyrqo_requests_total{method=\"GET\",status=\"404\"} 1\n"), "{t}");
+    assert!(t.contains("fyrqo_requests_total{method=\"GET\",route=\"/page\",status=\"200\"} 2\n"), "{t}");
+    assert!(t.contains("fyrqo_requests_total{method=\"GET\",route=\"\",status=\"404\"} 1\n"), "{t}");
     assert!(t.contains("fyrqo_request_duration_seconds_bucket{le=\"+Inf\"} 3\n"), "{t}");
     assert!(t.contains("fyrqo_request_duration_seconds_bucket{le=\"10\"} 3\n"), "{t}");
     assert!(t.contains("fyrqo_request_duration_seconds_count 3\n"), "{t}");

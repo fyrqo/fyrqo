@@ -56,6 +56,9 @@ pub struct Ctx {
     pub(crate) audit_sink: Option<crate::app::AuditFn>,
     /// `handleError` from hooks: where a failure of deferred work (`ctx.defer`) is reported.
     pub(crate) on_error: Option<crate::app::ErrorFn>,
+    /// What this request tells the server in front (its route, its phases), when asked or in dev. Shared by the copies
+    /// made past routing.
+    pub(crate) observed: Option<Arc<crate::timing::Observed>>,
 }
 
 impl Ctx {
@@ -87,7 +90,17 @@ impl Ctx {
             request_id: Arc::default(),
             audit_sink: None,
             on_error: None,
+            observed: None,
         }
+    }
+
+    /// `f`, its time added to `phase` when the request is timed; with no timing, `f` alone, no clock read.
+    pub(crate) async fn timed<T>(&self, phase: crate::timing::Phase, f: impl std::future::Future<Output = T>) -> T {
+        let Some(timing) = self.observed.as_ref().and_then(|o| o.timing.as_ref()) else { return f.await };
+        let since = self.platform.now_ms();
+        let out = f.await;
+        timing.add(phase, self.platform.now_ms() - since);
+        out
     }
 
     /// The same request with route params (the context passed past routing).
@@ -119,6 +132,7 @@ impl Ctx {
             request_id: self.request_id.clone(),
             audit_sink: self.audit_sink.clone(),
             on_error: self.on_error.clone(),
+            observed: self.observed.clone(),
         })
     }
 

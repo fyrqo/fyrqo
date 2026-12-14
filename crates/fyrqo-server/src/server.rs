@@ -78,6 +78,8 @@ pub struct ServerPlatform {
     pub request_id: Option<String>,
     /// The request's trace id, with `telemetry` on.
     pub trace_id: Option<String>,
+    /// What the server wants told of this request (the matched route, the phases).
+    pub observe: fyrqo::timing::Observe,
 }
 
 impl Platform for ServerPlatform {
@@ -113,6 +115,9 @@ impl Platform for ServerPlatform {
     fn can_upgrade(&self) -> bool {
         true
     }
+    fn observe(&self) -> fyrqo::timing::Observe {
+        self.observe
+    }
 }
 
 /// One access log line.
@@ -122,6 +127,9 @@ pub struct LogEntry {
     pub id: Option<String>,
     pub method: String,
     pub path: String,
+    /// The matched route's pattern (`/blog/[slug]`), when one matched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
     pub status: u16,
     pub ms: f64,
     pub ip: Option<String>,
@@ -135,6 +143,13 @@ pub struct LogEntry {
 }
 
 type LogWriter = Arc<dyn Fn(&LogEntry) + Send + Sync>;
+
+/// Now in ISO 8601 with milliseconds, as `fyrqo/serve` writes it.
+fn now_iso() -> String {
+    fyrqo::js::iso_string(
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64),
+    )
+}
 
 /// `path?query` with the values of the named query parameters (lowercase) replaced; the rest is kept byte for byte.
 pub fn redact_query(target: &str, names: &[String]) -> String {
@@ -180,6 +195,8 @@ pub struct Server {
     pub(crate) telemetry: Option<Telemetry>,
     state: std::sync::atomic::AtomicU8,
     logs: Option<LogWriter>,
+    /// Where slow-request lines go (`profile.slow`): stderr by default.
+    slow_log: crate::observe::SlowWriter,
     /// Query parameters whose values the access log never writes, lowercased.
     redact: Vec<String>,
     draining: AtomicBool,
@@ -274,9 +291,12 @@ impl Server {
         });
         let profile = feature(options.profile.as_ref()).map(|o| {
             let token = setting(&options, d::PROFILE_TOKEN_ENV);
+            let open = token.is_some() || crate::options::stage() == "dev";
             crate::profile::Profile {
                 path: o.get("path").and_then(|v| v.as_str()).unwrap_or(d::PROFILE_PATH).to_string(),
-                heap: token.is_some() || crate::options::stage() == "dev",
+                heap: open,
+                timing: open,
+                slow: o.get("slow").and_then(serde_json::Value::as_f64),
                 token,
             }
         });
@@ -325,6 +345,7 @@ impl Server {
             telemetry,
             state: std::sync::atomic::AtomicU8::new(state),
             logs,
+            slow_log: crate::observe::stderr_writer(),
             redact,
             options,
             draining: AtomicBool::new(false),
@@ -337,6 +358,12 @@ impl Server {
     /// Replaces the log writer (tests, custom sinks).
     pub fn with_logs(mut self, write: impl Fn(&LogEntry) + Send + Sync + 'static) -> Server {
         self.logs = Some(Arc::new(write));
+        self
+    }
+
+    /// Replaces where slow-request lines go (tests, custom sinks).
+    pub fn with_slow_log(mut self, write: impl Fn(&crate::observe::SlowEntry) + Send + Sync + 'static) -> Server {
+        self.slow_log = Arc::new(write);
         self
     }
 
@@ -422,19 +449,29 @@ impl Server {
                 text(header::USER_AGENT),
             )
         });
+        // `Server-Timing` for this request; the phases are measured for it, and for every request with `slow`.
+        let timed = crate::observe::timing_allowed(self.profile.as_ref(), &req_headers);
+        let slow = self.profile.as_ref().and_then(|p| p.slow);
+        // The route is asked for only where it is used: nothing extra on a response nobody counts or logs.
+        let route_used = self.metrics.is_some() || self.telemetry.is_some() || self.logs.is_some() || slow.is_some();
+        let observe = fyrqo::timing::Observe { route: route_used, timing: timed || slow.is_some() };
         let (mut response, id, ip, path) =
-            self.handle(request, remote, trace.as_ref().map(|t| t.trace_id.clone())).await;
+            self.handle(request, remote, trace.as_ref().map(|t| t.trace_id.clone()), observe).await;
+        let (route, entries) = crate::observe::told(&mut response);
         if let (Some(t), Some(tr), Some((scheme, host, agent))) = (&self.telemetry, &trace, span_facts)
             && response.status() != http::StatusCode::SWITCHING_PROTOCOLS
         {
             let status = response.status().as_u16();
-            let mut attributes = vec![
-                ("http.request.method", serde_json::json!(method.as_str())),
+            let mut attributes = vec![("http.request.method", serde_json::json!(method.as_str()))];
+            if !route.is_empty() {
+                attributes.push(("http.route", serde_json::json!(route)));
+            }
+            attributes.extend([
                 ("url.path", serde_json::json!(path.split('?').next().unwrap_or(&path))),
                 ("url.scheme", serde_json::json!(scheme)),
                 ("server.address", serde_json::json!(host.rsplit_once(':').map_or(host.as_str(), |(h, _)| h))),
                 ("http.response.status_code", serde_json::json!(status)),
-            ];
+            ]);
             if let Some(ip) = &ip {
                 attributes.push(("client.address", serde_json::json!(ip)));
             }
@@ -443,7 +480,8 @@ impl Server {
             }
             let full = t.exporter.record(crate::otlp::ServerSpan {
                 trace: tr.clone(),
-                name: method.to_string(),
+                // OpenTelemetry's HTTP conventions: `{method} {route}` when a route matched.
+                name: if route.is_empty() { method.to_string() } else { format!("{method} {route}") },
                 start: span_start,
                 end: crate::otlp::now_nanos(),
                 attributes,
@@ -473,22 +511,30 @@ impl Server {
                 || Some(bare) == self.ready_path.as_deref();
             if !check && response.status() != http::StatusCode::SWITCHING_PROTOCOLS {
                 let cache = response.headers().get(fyrqo::defaults::CACHE_STATE_HEADER).and_then(|v| v.to_str().ok());
-                m.observe(method.as_str(), response.status().as_u16(), started.elapsed().as_secs_f64(), cache);
+                m.observe(method.as_str(), &route, response.status().as_u16(), started.elapsed().as_secs_f64(), cache);
             }
+        }
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        if timed {
+            crate::observe::add_server_timing(&mut response, &entries, ms);
+        }
+        let status = response.status().as_u16();
+        if let Some(limit) = slow
+            && ms > limit
+        {
+            let path = self.log_path(&path);
+            let e = crate::observe::SlowEntry::new(now_iso(), id.clone(), method.as_str(), path, &route, status);
+            (self.slow_log)(&e.with_times(&entries, ms));
         }
         if let Some(log) = &self.logs {
             log(&LogEntry {
-                // ISO 8601 with milliseconds, as `fyrqo/serve` writes it.
-                time: fyrqo::js::iso_string(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0.0, |d| d.as_millis() as f64),
-                ),
+                time: now_iso(),
                 id,
                 method: method.to_string(),
-                path: redact_query(&path, &self.redact),
-                status: response.status().as_u16(),
-                ms: (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0,
+                path: self.log_path(&path),
+                route: (!route.is_empty()).then_some(route),
+                status,
+                ms: (ms * 10.0).round() / 10.0,
                 ip,
                 runtime: "rust",
                 trace_id: trace.as_ref().map(|t| t.trace_id.clone()),
@@ -499,6 +545,11 @@ impl Server {
             self.idle.notify_waiters();
         }
         response
+    }
+
+    /// A request's path and query as the logs write it: the query's secrets redacted.
+    fn log_path(&self, path: &str) -> String {
+        redact_query(path, &self.redact)
     }
 
     /// The profile endpoint: readings as JSON, or with `?heap`, the heap profile since the last one. 404 without the
@@ -545,6 +596,7 @@ impl Server {
         request: Request,
         remote: Option<String>,
         trace_id: Option<String>,
+        observe: fyrqo::timing::Observe,
     ) -> (Response, Option<String>, Option<String>, String) {
         let (mut parts, body) = request.into_parts();
         let mut ip = remote.clone();
@@ -701,6 +753,7 @@ impl Server {
             client: ip.clone(),
             request_id: id.clone(),
             trace_id,
+            observe,
         });
         let request = http::Request::from_parts(parts, body);
         let response = match AssertUnwindSafe(self.app.fetch(request, platform)).catch_unwind().await {
