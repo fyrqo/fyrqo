@@ -104,3 +104,46 @@ export function growth(readings: readonly number[]): number {
   const third = Math.max(1, Math.floor(readings.length / 3))
   return median(readings.slice(-third)) - median(readings.slice(0, third))
 }
+
+/** A soak's verdict: the readings of each round, and how much memory grew in the one that decided. */
+export interface Verdict {
+  settled: boolean
+  /** Bytes: within the first round, or within the second when there was one. */
+  grew: number
+  rounds: number[][]
+}
+
+/**
+ * Whether memory settles: it grows less than `MAX_SOAK_GROWTH` over a soak, or, when it grows more, it grows less than
+ * that within a second soak of the same length. A leak grows by as much in every round (the bound catches 1.2 KB a
+ * request in each); an allocator still sizing its arenas settles, if slowly: the Rust binary on a busy machine read
+ * 257, 254, 277, 278, 279, 280, 279, 288, 285, 283 MB every 20,000 requests, with first rounds up to 31 MB.
+ */
+export async function settles(
+  origin: string,
+  pid: number,
+  options: SoakOptions = SOAK,
+): Promise<Verdict> {
+  const first = await soak(origin, pid, options)
+  const verdict = judge([first])
+  if (verdict.settled) return verdict
+  // The second round needs no warm-up: the first was one.
+  return judge([first, await soak(origin, pid, { ...options, warmUp: 0 })])
+}
+
+/** The verdict on a soak's rounds of readings (see `settles`): the second decides when there is one. */
+export function judge(rounds: readonly (readonly number[])[]): Verdict {
+  const [first = [], second] = rounds
+  const copy = rounds.map((r) => [...r])
+  if (!second) {
+    const grew = growth(first)
+    return { settled: grew < MAX_SOAK_GROWTH, grew, rounds: copy }
+  }
+  const again = growth(second)
+  return { settled: again < MAX_SOAK_GROWTH, grew: again, rounds: copy }
+}
+
+/** The readings in MB, a line per round: shown when a soak fails, they tell a climb from noise. */
+export function describe(verdict: Verdict): string {
+  return verdict.rounds.map((r) => r.map((b) => (b / 2 ** 20).toFixed(0)).join(' ')).join('\n')
+}

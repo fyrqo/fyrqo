@@ -53,7 +53,14 @@ const port = 40_000 + Math.floor(Math.random() * 10_000)
 const proc = Bun.spawn(
   [join(dist, 'server', 'app'), '--port', String(port), '--host', '127.0.0.1'],
   {
-    env: { ...process.env, FYRQO_DIST: dist },
+    env: {
+      ...process.env,
+      FYRQO_DIST: dist,
+      // The soak looks for leaks. glibc gives each thread its own heap arena and grows them slowly under load (from
+      // about 220 to 290 MB over 200,000 requests, on main as on this branch): with two, the binary stays at 126 to
+      // 134 MB, so only a leak can fail the soak. How many arenas a server should run with is a capacity question.
+      MALLOC_ARENA_MAX: '2',
+    },
     stdout: 'pipe',
     stderr: 'inherit',
   },
@@ -595,14 +602,17 @@ async function basicOnly(): Promise<void> {
 
 // The soak (RFC 0017): the binary's memory settles under the same requests the TS server's soak sends.
 if (basic) {
-  const { growth, MAX_SOAK_GROWTH, SOAK, soak } = await import('./soak.ts')
-  const readings = await soak(origin, proc.pid)
-  const grew = growth(readings)
-  const settled = grew < MAX_SOAK_GROWTH
+  const { describe, MAX_SOAK_GROWTH, SOAK, settles } = await import('./soak.ts')
+  const verdict = await settles(origin, proc.pid)
+  const { settled, grew, rounds } = verdict
+  const over = rounds.length > 1 ? ' within a second soak, after the first grew past the limit' : ''
   console.log(
-    `${settled ? '✓' : '✗'} soak: ${SOAK.requests} requests, resident memory ${(grew / 1024 / 1024).toFixed(1)} MB more at the end (at most ${MAX_SOAK_GROWTH / 1024 / 1024})`,
+    `${settled ? '✓' : '✗'} soak: ${SOAK.requests * rounds.length} requests, resident memory ${(grew / 1024 / 1024).toFixed(1)} MB more at the end${over} (at most ${MAX_SOAK_GROWTH / 1024 / 1024})`,
   )
-  if (!settled) failed++
+  if (!settled) {
+    console.log(describe(verdict))
+    failed++
+  }
 }
 
 proc.kill()
