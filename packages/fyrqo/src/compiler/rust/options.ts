@@ -2,6 +2,8 @@
  * What the Rust build reads from a module's exported options (`rateLimit`, `idempotent`, `before`, `after`, a
  * `route()` or `implement()` handler) without compiling them: literals and names only, or a `PortableError`.
  */
+
+import { cacheControlOf, cacheHeaderOf, type RevalidateOptions, revalidateOf } from '#router'
 import { type Node, type Scope, unwrapTs } from './emit.ts'
 import { PortableError } from './errors.ts'
 
@@ -96,6 +98,67 @@ export const literalOf = (n: Node | null | undefined): unknown => {
   if (e.type === 'UnaryExpression' && e.operator === '-' && e.argument.type === 'Literal')
     return -e.argument.value
   return undefined
+}
+
+/** A literal written out: a number, string or boolean, or an array or object of them; `undefined` otherwise. */
+export function literalValue(n: Node | null | undefined): unknown {
+  if (!n) return undefined
+  const e = unwrapTs(n)
+  if (e.type === 'ArrayExpression') {
+    const out: unknown[] = []
+    const items: (Node | null)[] = e.elements
+    for (const item of items) {
+      const v = literalValue(item)
+      if (v === undefined) return undefined
+      out.push(v)
+    }
+    return out
+  }
+  if (e.type === 'ObjectExpression') {
+    const out: Record<string, unknown> = {}
+    const props: Node[] = e.properties
+    for (const p of props) {
+      if (p.type !== 'Property' || p.computed || p.key.type !== 'Identifier') return undefined
+      const v = literalValue(p.value)
+      if (v === undefined) return undefined
+      out[p.key.name] = v
+    }
+    return out
+  }
+  return literalOf(e)
+}
+
+/** The render options of a page or endpoint (`prerender`, `revalidate`, `cache`), from their literals. */
+export function renderOptionOf(
+  name: 'prerender' | 'revalidate' | 'cache',
+  n: Node | null | undefined,
+  file: string,
+  source: string,
+): { prerender?: boolean; revalidate?: RevalidateOptions; cache?: string } {
+  const e = n ? unwrapTs(n) : undefined
+  const fail = (example: string): never => {
+    throw new PortableError(
+      `Write \`${name}\` as a literal: ${example}.`,
+      file,
+      source,
+      e?.start ?? 0,
+    )
+  }
+  if (name === 'prerender') {
+    // `{ entries }` runs at build time, in TypeScript: the Rust runtime only needs to know it's prerendered.
+    if (e?.type === 'ObjectExpression') return { prerender: true }
+    const v = literalOf(e)
+    return typeof v === 'boolean' ? { prerender: v } : fail('`true` or `{ entries }`')
+  }
+  const v = literalValue(e)
+  if (name === 'revalidate') {
+    const revalidate = revalidateOf(v)
+    return revalidate ? { revalidate } : fail('`60` or `{ after: 60, stale: 600, tags: ["news"] }`')
+  }
+  const cache = cacheControlOf(cacheHeaderOf(v))
+  return cache === undefined
+    ? fail("`'public, max-age=60'`, `false` or `{ public: true, maxAge: 60 }`")
+    : { cache }
 }
 
 /** `export const rateLimit`'s object literal: numbers for `limit` and `window`, a string for `key`. */

@@ -179,6 +179,26 @@ export function createServer(
 
   let draining = false
   let inflight = 0
+  /** The timers the app's response cache arms (`revalidate.every`): cleared when the server drains. */
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+  const timer = (ms: number, run: () => void): (() => void) => {
+    if (draining) return () => {}
+    const t = setTimeout(() => {
+      timers.delete(t)
+      run()
+    }, ms)
+    // Never what keeps the process running.
+    const handle: unknown = t
+    if (typeof handle === 'object' && handle !== null && 'unref' in handle) {
+      const unref = handle.unref
+      if (typeof unref === 'function') unref.call(handle)
+    }
+    timers.add(t)
+    return () => {
+      clearTimeout(t)
+      timers.delete(t)
+    }
+  }
   const setting = (name: string): string | undefined => {
     const v = env[name] ?? readEnv(name)
     return typeof v === 'string' && v !== '' ? v : undefined
@@ -379,6 +399,7 @@ export function createServer(
       env,
       ctx,
       waitUntil: (p) => ctx.waitUntil(p),
+      timer,
       clientAddress: ip,
       requestId: id,
       trace,
@@ -407,6 +428,8 @@ export function createServer(
     },
     drain() {
       draining = true
+      for (const t of timers) clearTimeout(t)
+      timers.clear()
     },
     idle() {
       return new Promise<void>((resolve) => {

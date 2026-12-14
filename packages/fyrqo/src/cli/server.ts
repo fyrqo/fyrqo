@@ -1,8 +1,13 @@
 export type {
+  CacheDirectives,
+  CacheHeader,
   EndpointHandler,
   EndpointId,
   Platform,
+  Prerender,
   RequestContext,
+  Revalidate,
+  RevalidateOptions,
   RouteId,
   RouteParams,
   SearchParams,
@@ -27,6 +32,7 @@ export {
   notFound,
   redirect,
   revalidatePath,
+  revalidateTag,
   runtime,
   sleep,
 } from '#server'

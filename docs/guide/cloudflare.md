@@ -1,13 +1,13 @@
 ---
 title: Cloudflare
-description: Deploy to Cloudflare Workers from your own wrangler.jsonc, with typed bindings, local bindings in dev, queues, crons, Durable Objects, channels on Durable Objects, R2 and a shared ISR cache, on both runtimes.
+description: Deploy to Cloudflare Workers from your own wrangler.jsonc, with typed bindings, local bindings in dev, queues, crons, Durable Objects, channels on Durable Objects, R2 and a shared response cache, on both runtimes.
 section: Deploy
 order: 7
 ---
 
 # Cloudflare
 
-Fyrqo deploys to Cloudflare Workers (with static assets) on either runtime. You keep a normal `wrangler.jsonc`; Fyrqo builds the Worker, types your bindings, runs them locally in dev, and puts channels, files and the ISR cache on Cloudflare's own services.
+Fyrqo deploys to Cloudflare Workers (with static assets) on either runtime. You keep a normal `wrangler.jsonc`; Fyrqo builds the Worker, types your bindings, runs them locally in dev, and puts channels, files and the response cache on Cloudflare's own services.
 
 ## Setup
 
@@ -116,9 +116,9 @@ In `fyrqo dev`, `src/worker.ts` runs in its own local Worker under `wrangler dev
 
 [Channels](/docs/realtime) run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding, the `FyrqoChannels` class and a `fyrqo-channels-v1` migration to the generated config. Sockets use the hibernation API, so a quiet room costs nothing, and `to(room)` and `broadcast` reach members in other isolates. The details, and what `presence` sees across objects, are on [Realtime](/docs/realtime). `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate that took the request instead.
 
-## Storage and the ISR cache
+## Storage and the response cache
 
-`ctx.kv`, `ctx.db` and `ctx.files` take a binding name, and work the same on both runtimes ([Storage](/docs/storage)). Keep ISR pages in Workers KV, so every isolate shares them ([Rendering](/docs/rendering)):
+`ctx.kv`, `ctx.db` and `ctx.files` take a binding name, and work the same on both runtimes ([Storage](/docs/storage)). Keep the cached copies of routes with `revalidate` in Workers KV, so every isolate shares them ([Rendering](/docs/rendering#where-the-cache-lives)):
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
@@ -128,11 +128,11 @@ export default defineConfig({
     db: { driver: 'd1', binding: 'DB' },
     files: { driver: 'r2', binding: 'FILES' },
   },
-  app: { isr: { store: { driver: 'cloudflare-kv', binding: 'KV' } } },
+  app: { cache: { store: { driver: 'cloudflare-kv', binding: 'KV' } } },
 })
 ```
 
-On the Rust runtime the ISR entries in KV have no TTL: their age is checked when they are read.
+On the Rust runtime the cached entries in KV have no TTL: their age is checked when they are read. Workers keep no timers between requests, so `revalidate: { every }` is refreshed by requests there (the build says so).
 
 ## The Rust runtime
 

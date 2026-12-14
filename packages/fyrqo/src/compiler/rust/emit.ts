@@ -1027,7 +1027,8 @@ export class Emitter {
         return `fyrqo::Value::str(fyrqo::router::href(&${args[0] ?? 'fyrqo::Value::Undefined'}, &${args[1] ?? 'fyrqo::Value::Undefined'}, &${args[2] ?? 'fyrqo::Value::Undefined'})?)`
       }
       case 'revalidatePath':
-        return this.fail(e, '`revalidatePath()` must be awaited: `await revalidatePath(path)`.')
+      case 'revalidateTag':
+        return this.fail(e, `\`${name}()\` must be awaited: \`await ${name}(…)\`.`)
       default:
         return this.fail(e, `\`${name}\` is not portable.`)
     }
@@ -1296,9 +1297,10 @@ export class Emitter {
       if (callee.type === 'Identifier') {
         const b = scope.get(callee.name)
         if (b?.kind === 'fn') return this.call(arg, scope)
-        if (b?.kind === 'builtin' && b.name === 'revalidatePath') {
+        if (b?.kind === 'builtin' && (b.name === 'revalidatePath' || b.name === 'revalidateTag')) {
           const c = this.ctxName(scope, e)
-          return `{ ${c}.revalidate_path(&${this.args(arg, scope)[0]}.to_js_string()).await; fyrqo::Value::Undefined }`
+          const method = b.name === 'revalidatePath' ? 'revalidate_path' : 'revalidate_tag'
+          return `{ ${c}.${method}(&${this.args(arg, scope)[0]}.to_js_string()).await; fyrqo::Value::Undefined }`
         }
         if (b?.kind === 'builtin' && b.name === 'sleep')
           return this.builtinCall('sleep', arg, scope)

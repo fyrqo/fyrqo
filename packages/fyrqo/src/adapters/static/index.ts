@@ -11,14 +11,14 @@ import { outputFolder } from '#adapters/utils/paths'
 import { PRERENDER_HEADER } from '#config/defaults'
 import { prefixRoot, sitemap, staticPages } from '#i18n/static'
 import type { RouteDef } from '#router'
-import { buildPath, fileFor } from '#router'
+import { buildPath, fileFor, prerenderEntries } from '#router'
 
 export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */
   dir?: string
   /** Origin used for prerender requests. Default `http://localhost`. */
   origin?: string
-  /** Extra paths to render, e.g. pages only reachable by params without `entries()`. */
+  /** Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. */
   paths?: string[]
 }
 
@@ -71,17 +71,18 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       for (const route of routes) {
         const dynamic = route.pattern.includes('[')
         const owner = route.pattern
-        if (route.page) {
-          if (!dynamic) jobs.push({ path: route.pattern, isPage: true, owner })
-          else if (route.page.entries) {
-            for (const params of await route.page.entries()) {
-              const path = buildPath(route.pattern, params)
-              jobs.push({ path, isPage: true, owner: `${owner} (${path})` })
-            }
-          } else ctx.log(`skipped ${route.pattern}: dynamic page without entries()`)
-        } else if (route.endpoint?.GET && !dynamic) {
-          jobs.push({ path: route.pattern, isPage: false, owner })
-        }
+        const isPage = route.page !== undefined
+        const mod = route.page ?? (route.endpoint?.GET ? route.endpoint : undefined)
+        if (!mod) continue
+        const entries = prerenderEntries(mod.prerender)
+        if (!dynamic) jobs.push({ path: route.pattern, isPage, owner })
+        else if (entries)
+          for (const params of await entries()) {
+            const path = buildPath(route.pattern, params)
+            jobs.push({ path, isPage, owner: `${owner} (${path})` })
+          }
+        else if (isPage)
+          ctx.log(`skipped ${route.pattern}: dynamic page without \`prerender = { entries }\``)
       }
       for (const path of options.paths ?? [])
         jobs.push({ path, isPage: true, owner: `paths: ${path}` })

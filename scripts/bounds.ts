@@ -48,14 +48,11 @@ export const BOUNDS: Record<string, Bound> = {
   'realtime/server.ts:hubs': keys(
     "One hub per channel module (`src/channels/`); a hub's rooms are dropped when their last connection leaves.",
   ),
-  'server/cache.ts:hosts': limit('ISR_MAX_HOSTS'),
+  'server/cache.ts:apps': keys(
+    'One response cache per app the process serves; its renders, tags and build copies are bounded by `app.cache.maxEntries` or leave when done.',
+  ),
+  'server/cache.ts:hosts': limit('CACHE_MAX_HOSTS'),
   'server/cache.ts:locales': keys("The app's locales (`i18n.locales`)."),
-  'server/cache.ts:rendering': keys(
-    'One map per app; each map holds a page only while it renders, so it is as large as the renders at once.',
-  ),
-  'server/cache.ts:stores': keys(
-    "One page cache per app the process serves (an app's `isr.store`).",
-  ),
   'server/session.ts:unusable': keys(
     'Why sessions have no usable keys: the few messages `sessionKeys` gives (none set, too short), per variable name.',
   ),

@@ -1,7 +1,7 @@
 //! # Fyrqo for Rust
 //!
 //! The Rust runtime of [Fyrqo](https://www.fyrqo.com): routing, loaders, actions, API routes,
-//! hooks, error pages, server rendering with streaming, islands and ISR — the same behaviour
+//! hooks, error pages, server rendering with streaming, islands and the response cache — the same behaviour
 //! and the same HTML as the TypeScript runtime, with no JavaScript engine.
 //!
 //! An app is a WinterTC-style fetch handler: [`App::fetch`] takes an `http::Request` and the
@@ -46,6 +46,7 @@ pub mod url;
 
 pub use app::{App, AppBuilder, Boundary, EndpointModule, Fallback, LayoutModule, Next, PageModule, Route};
 pub use body::Body;
+pub use cache::Revalidate;
 pub use ctx::Ctx;
 pub use error::{Error, Result, error, not_found, other, redirect};
 #[doc(hidden)]

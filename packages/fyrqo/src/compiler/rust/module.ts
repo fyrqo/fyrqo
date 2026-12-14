@@ -5,6 +5,7 @@
  */
 import { parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
+import type { RevalidateOptions } from '#router'
 import { findIslands } from '../islands.ts'
 import {
   type Binding,
@@ -26,6 +27,7 @@ import {
   isFnNode,
   literalOf,
   rateLimitOf,
+  renderOptionOf,
   routeHandler,
   routeHooks,
 } from './options.ts'
@@ -65,7 +67,9 @@ export interface ModuleScan {
   /** Literal route options: `prerender`, `revalidate`, `cache`; `search`: it exports a schema. */
   options: {
     prerender?: boolean
-    revalidate?: number
+    /** `export const revalidate`, as its object (`60` is `{ after: 60 }`). */
+    revalidate?: RevalidateOptions
+    /** `export const cache`, as the `Cache-Control` value. */
     cache?: string
     ssr?: boolean
     search?: boolean
@@ -239,12 +243,8 @@ export function scanModule(
             init,
           })
           if (exported && d.kind === 'const') {
-            if (name === 'prerender' && typeof literalOf(init) === 'boolean')
-              scan.options.prerender = literalOf(init) as boolean
-            if (name === 'revalidate' && typeof literalOf(init) === 'number')
-              scan.options.revalidate = literalOf(init) as number
-            if (name === 'cache' && typeof literalOf(init) === 'string')
-              scan.options.cache = literalOf(init) as string
+            if (name === 'prerender' || name === 'revalidate' || name === 'cache')
+              Object.assign(scan.options, renderOptionOf(name, init, file, source))
             if (name === 'ssr' && typeof literalOf(init) === 'boolean')
               scan.options.ssr = literalOf(init) as boolean
             // The schema itself reaches the Rust runtime through operations.json.
@@ -535,6 +535,9 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       continue
     }
     const rustName = declRust(d)
+    // `export const prerender`: read by the build (`{ entries }` runs in TypeScript there), not a value of the module.
+    if (d.kind === 'const' && d.name === 'prerender' && scan.exports.get(d.name) === d.name)
+      continue
     // `export const before = [...]` / `after`: wired by the app, not a value.
     if (
       d.kind === 'const' &&

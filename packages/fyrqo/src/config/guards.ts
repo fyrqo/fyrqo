@@ -11,6 +11,10 @@ export const isPlainObject = (v: unknown): v is Record<PropertyKey, unknown> => 
   return proto === Object.prototype || proto === null
 }
 
+/** Whether `v` is an object with each of these methods (a store passed where its options were expected). */
+export const hasMethods = (v: unknown, ...names: string[]): boolean =>
+  isRecord(v) && names.every((n) => typeof v[n] === 'function')
+
 /** `v` if it is an object with fields, else `undefined`. */
 export const record = (v: unknown): Record<string, unknown> | undefined =>
   isRecord(v) ? v : undefined

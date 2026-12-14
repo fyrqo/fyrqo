@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { PageModule, RouteDef } from '#router'
-import { ISR_MAX_HOSTS } from '../../src/config/defaults.ts'
+import { CACHE_MAX_HOSTS } from '../../src/config/defaults.ts'
 import type { CacheEntry, CacheStore } from '../../src/server/cache.ts'
 import { createHandler, memoryCache, revalidatePath } from '../../src/server/index.ts'
 import { SSRNode } from '../../src/server/runtime.ts'
@@ -12,7 +12,7 @@ const get = (path: string, method = 'GET'): Request =>
 function counterApp(
   page: Partial<PageModule> = {},
   dev = false,
-  isr: { serveStale?: boolean; staleWhileRevalidate?: number } = {},
+  revalidate: { stale?: number | false } = {},
 ) {
   let renders = 0
   const routes: RouteDef[] = [
@@ -32,7 +32,7 @@ function counterApp(
       },
     },
   ]
-  const handler = createHandler({ routes, manifest, options: { dev, isr } })
+  const handler = createHandler({ routes, manifest, options: { dev, revalidate } })
   return { handler, renders: () => renders }
 }
 
@@ -62,8 +62,8 @@ describe('incremental regeneration', () => {
     expect(renders()).toBe(2)
   })
 
-  test('serveStale: false renders past revalidate for the request itself, and asks CDNs for no stale copy', async () => {
-    const { handler, renders } = counterApp({}, false, { serveStale: false })
+  test('stale: false renders past after for the request itself, and asks CDNs for no stale copy', async () => {
+    const { handler, renders } = counterApp({}, false, { stale: false })
     const first = await handler(get('/news'))
     expect(first.headers.get('x-fyrqo-cache')).toBe('MISS')
     expect(first.headers.get('cache-control')).toBe('public, max-age=0, s-maxage=0.05')
@@ -75,8 +75,8 @@ describe('incremental regeneration', () => {
     expect(renders()).toBe(2)
   })
 
-  test('serveStale: false still renders once for requests that arrive together', async () => {
-    const { handler, renders } = counterApp({}, false, { serveStale: false })
+  test('stale: false still renders once for requests that arrive together', async () => {
+    const { handler, renders } = counterApp({}, false, { stale: false })
     await handler(get('/news'))
     await Bun.sleep(60)
     const bodies = await Promise.all(
@@ -86,8 +86,8 @@ describe('incremental regeneration', () => {
     expect(renders()).toBe(2)
   })
 
-  test('a copy older than revalidate + staleWhileRevalidate renders fresh, even in a store that keeps it', async () => {
-    const { handler, renders } = counterApp({}, false, { staleWhileRevalidate: 0.05 })
+  test('a copy older than after + stale renders fresh, even in a store that keeps it', async () => {
+    const { handler, renders } = counterApp({}, false, { stale: 0.05 })
     await handler(get('/news'))
     await Bun.sleep(120) // past 0.05 s fresh + 0.05 s stale
     const late = await handler(get('/news'))
@@ -184,7 +184,11 @@ describe('a render that began before revalidatePath', () => {
         },
       },
     ]
-    const handler = createHandler({ routes, manifest, options: cache ? { cache } : {} })
+    const handler = createHandler({
+      routes,
+      manifest,
+      options: cache ? { cache: { store: cache } } : {},
+    })
     return {
       /** Starts a request; resolves once its loader has read the edition (or it was answered). */
       async ask(path: string): Promise<{ response: Promise<Response>; loaders: number }> {
@@ -369,17 +373,17 @@ test('the hosts revalidatePath remembers are bounded, and the latest still reval
       page: { revalidate: 3600, default: () => new SSRNode('<p>home</p>') as never },
     },
   ]
-  const handler = createHandler({ routes, manifest, options: { cache } })
+  const handler = createHandler({ routes, manifest, options: { cache: { store: cache } } })
   const at = (host: string) =>
     handler(new Request(`http://${host}/home`, { headers: { accept: 'text/html' } }))
-  for (let i = 0; i < ISR_MAX_HOSTS + 50; i++) await at(`h${i}.example`)
-  const last = `h${ISR_MAX_HOSTS + 49}.example`
+  for (let i = 0; i < CACHE_MAX_HOSTS + 50; i++) await at(`h${i}.example`)
+  const last = `h${CACHE_MAX_HOSTS + 49}.example`
   expect((await at(last)).headers.get('x-fyrqo-cache')).toBe('HIT')
   await revalidatePath('/home')
   expect((await at(last)).headers.get('x-fyrqo-cache')).toBe('MISS')
 })
 
-test('`isr.maxHosts` sets how many hosts revalidatePath remembers', async () => {
+test('`cache.maxHosts` sets how many hosts revalidatePath remembers', async () => {
   const map = new Map<string, CacheEntry>()
   const cache: CacheStore = {
     get: (k) => map.get(k),
@@ -394,7 +398,11 @@ test('`isr.maxHosts` sets how many hosts revalidatePath remembers', async () => 
       page: { revalidate: 3600, default: () => new SSRNode('<p>few</p>') as never },
     },
   ]
-  const handler = createHandler({ routes, manifest, options: { cache, isr: { maxHosts: 2 } } })
+  const handler = createHandler({
+    routes,
+    manifest,
+    options: { cache: { store: cache, maxHosts: 2 } },
+  })
   const at = async (host: string) =>
     (
       await handler(new Request(`http://${host}/few`, { headers: { accept: 'text/html' } }))
@@ -461,7 +469,7 @@ test('memoryCache drops the least recently used page past its limit', () => {
   expect([...keys]).toEqual(['/a', '/c'])
 })
 
-test('isr.store cloudflare-kv: pages in Workers KV, shared between handlers, with a TTL', async () => {
+test('cache.store cloudflare-kv: pages in Workers KV, shared between handlers, with a TTL', async () => {
   const map = new Map<string, string>()
   const ttls: Record<string, number | undefined> = {}
   const ISR = {
@@ -489,14 +497,14 @@ test('isr.store cloudflare-kv: pages in Workers KV, shared between handlers, wit
       },
     },
   ]
-  const options = { isr: { store: { driver: 'cloudflare-kv' as const, binding: 'ISR' } } }
+  const options = { cache: { store: { driver: 'cloudflare-kv' as const, binding: 'ISR' } } }
   // Two handlers: two isolates of the same Worker.
   const a = createHandler({ routes, manifest, options })
   const b = createHandler({ routes, manifest, options })
   const platform = { env: { ISR } }
   const first = await a(get('/kv'), platform)
   expect(first.headers.get('x-fyrqo-cache')).toBe('MISS')
-  expect(ttls).toEqual({ 'isr:localhost/kv': 120 + 86_400 })
+  expect(ttls).toEqual({ 'cache:localhost/kv': 120 + 86_400 })
   const other = await b(get('/kv'), platform)
   expect(other.headers.get('x-fyrqo-cache')).toBe('HIT')
   expect(await body(other)).toBe('1')
@@ -505,19 +513,19 @@ test('isr.store cloudflare-kv: pages in Workers KV, shared between handlers, wit
   await revalidatePath('/kv')
   expect([...map.keys()]).toEqual([])
 
-  // `isr.store.prefix`: another app in the same namespace keeps its pages under its own prefix.
+  // `cache.store.prefix`: another app in the same namespace keeps its pages under its own prefix.
   const shop = createHandler({
     routes,
     manifest,
-    options: { isr: { store: { driver: 'cloudflare-kv', binding: 'ISR', prefix: 'shop:' } } },
+    options: { cache: { store: { driver: 'cloudflare-kv', binding: 'ISR', prefix: 'shop:' } } },
   })
   expect((await shop(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('MISS')
   expect((await a(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('MISS')
-  expect([...map.keys()].sort()).toEqual(['isr:localhost/kv', 'shop:localhost/kv'])
+  expect([...map.keys()].sort()).toEqual(['cache:localhost/kv', 'shop:localhost/kv'])
   expect((await shop(get('/kv'), platform)).headers.get('x-fyrqo-cache')).toBe('HIT')
   expect(() =>
-    createHandler({ routes, manifest, options: { isr: { store: { driver: 'd1' } } } }),
-  ).toThrow('isr.store: unsupported driver "d1"')
+    createHandler({ routes, manifest, options: { cache: { store: { driver: 'd1' } } } }),
+  ).toThrow('cache.store: unsupported driver "d1"')
 })
 
 /** A page under `revalidate` that shows who the hooks say is asking, behind hooks that read a session cookie. */

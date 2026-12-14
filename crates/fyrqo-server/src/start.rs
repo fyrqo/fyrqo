@@ -44,6 +44,11 @@ pub fn load(builder: AppBuilder, dist: &Path) -> std::io::Result<fyrqo::App> {
         let ops = serde_json::from_str(&read(dist, "operations.json")?).map_err(|e| invalid("operations.json", e))?;
         builder = builder.operations(ops);
     }
+    // The copies the build rendered of routes with `prerender` and `revalidate`: the cache starts with them.
+    if dist.join("server").join("seed.json").exists() {
+        let seed = serde_json::from_str(&read(dist, "seed.json")?).map_err(|e| invalid("seed.json", e))?;
+        builder = builder.seed(seed);
+    }
     builder.manifest(manifest).options(options).build().map_err(|e| invalid("app", e))
 }
 

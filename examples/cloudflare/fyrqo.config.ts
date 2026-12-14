@@ -12,5 +12,5 @@ export default defineConfig({
     db: { driver: 'd1', binding: 'DB' },
     files: { driver: 'r2', binding: 'FILES' },
   },
-  app: { isr: { store: { driver: 'cloudflare-kv', binding: 'KV' } } },
+  app: { cache: { store: { driver: 'cloudflare-kv', binding: 'KV' } } },
 })

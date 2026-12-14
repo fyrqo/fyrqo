@@ -7,8 +7,14 @@ use std::sync::Arc;
 pub trait Platform: MaybeSend + MaybeSync {
     /// An environment variable or platform binding (`FYRQO_ROUTES_INCLUDE`, a Cloudflare var...).
     fn env(&self, name: &str) -> Option<String>;
-    /// Keeps `task` running after the response is sent (ISR regeneration).
+    /// Keeps `task` running after the response is sent (a cached copy's refresh).
     fn wait_until(&self, task: BoxFuture<'static, ()>);
+    /// Runs `task` after `ms` milliseconds, in the background and not waited for at shutdown: the timed refresh of
+    /// `revalidate: { every }`. `false` (the default) on hosts that don't keep time between requests (serverless).
+    fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> bool {
+        let _ = (ms, task);
+        false
+    }
     /// Milliseconds since the Unix epoch.
     fn now_ms(&self) -> f64;
     /// Resolves after `ms` milliseconds (render timeouts).

@@ -36,6 +36,11 @@ export interface Platform {
   env: Record<string, unknown>
   ctx: ExecutionContext
   waitUntil: (promise: Promise<unknown>) => void
+  /**
+   * Runs `run` after `ms`, without keeping the process alive, and gives back how to cancel it: the timed refresh
+   * of `revalidate: { every }`. Cleared when the server drains. Serverless hosts have none.
+   */
+  timer: (ms: number, run: () => void) => () => void
   /** The client's address (through trusted proxies when `trustProxy` is set). */
   clientAddress: string | undefined
   /** This request's id, when `requestId` is enabled. */

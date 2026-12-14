@@ -14,8 +14,9 @@ const OPTIONS = [
   'CorsOptions',
   'DataOptions',
   'DriverOptions',
-  'IsrOptions',
-  'IsrStore',
+  'CacheOptions',
+  'CacheStoreOptions',
+  'RevalidateDefaults',
   'I18nOptions',
   'I18nRouting',
   'I18nCookie',
@@ -40,7 +41,7 @@ const OPTIONS = [
 const ONE_SIDED: Record<string, string> = {
   'ServeOptions.perProcess':
     'TS workers are processes, so it warns that in-memory state is split; Rust workers are threads of one process',
-  'IsrOptions.maxHosts':
+  'CacheOptions.maxHosts':
     'TS bounds the hosts it remembers for stores without keys(); the Rust stores list their keys',
   'IslandOptions.visibleMargin': 'the browser loader’s, inlined by the build',
   'IslandOptions.idleTimeout': 'the browser loader’s, inlined by the build',

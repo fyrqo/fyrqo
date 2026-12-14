@@ -2,8 +2,8 @@ import { parseTraceparent, readEnv } from '#config'
 import {
   BACKGROUND_MAX_TASKS,
   CACHE_BUILTIN,
+  CACHE_MAX_ENTRIES,
   CACHE_PAGE,
-  CACHE_STATE_HEADER,
   CHANNEL_PREFIX,
   CLOUDFLARE_CHANNELS_BINDING,
   ENV_ROUTES_EXCLUDE,
@@ -11,10 +11,6 @@ import {
   ETAG,
   INVALID_SEARCH,
   ISLAND_PRELOAD,
-  ISR_MAX_ENTRIES,
-  ISR_SERVE_STALE,
-  ISR_STALE_WHILE_REVALIDATE,
-  type ISR_STATES,
   LANG,
   PRERENDER_HEADER,
   REALTIME_HEARTBEAT,
@@ -23,6 +19,7 @@ import {
   REDIRECT_STATUS,
   RENDER_TIMEOUT,
   REQUEST_ID_HEADER,
+  REVALIDATE_STALE,
   SPECULATION_EAGERNESS,
   VIEWPORT,
 } from '#config/defaults'
@@ -73,16 +70,22 @@ import type {
   RequestContext,
   RouteDef,
 } from '#router'
-import { createMatcher, createPrefixMatcher, runAfter, runBefore } from '#router'
+import {
+  cacheControlOf,
+  createMatcher,
+  createPrefixMatcher,
+  revalidateRule,
+  runAfter,
+  runBefore,
+} from '#router'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation } from '#spec'
 import {
   type CacheEntry,
   type CacheStore,
-  cacheKey,
-  isrStore,
+  cacheStore,
+  isCacheStore,
   notShared,
-  registerStore,
   waitUntil,
 } from './cache.ts'
 import { cookieNamed, createCookies } from './cookies.ts'
@@ -98,6 +101,7 @@ import {
 import { idempotently } from './idempotency.ts'
 import { field, platformEnv } from './platform.ts'
 import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
+import { type CachedRoute, responseCache } from './response-cache.ts'
 import {
   collectState,
   escapeHtml,
@@ -115,12 +119,15 @@ import { type LoadedSession, noSession, requestSession, sessionConfig } from './
 import { isUpgrade } from './upgrade.ts'
 
 // The shapes the build writes and both runtimes read come from `@fyrqo/spec` (generated with
-// the Rust types). Only what can't be JSON (the ISR cache store) is added here.
+// the Rust types). Only what can't be JSON (an app's own cache store) is added here.
 export type { Builtin, ClientManifest, ClientNavigation } from '#spec'
 
-export interface AppOptions extends Spec.AppOptions {
-  /** Where pages with `revalidate` are cached. Default: in memory (`isr.maxEntries` pages per instance). TS runtime only. */
-  cache?: CacheStore
+export interface AppOptions extends Omit<Spec.AppOptions, 'cache'> {
+  /**
+   * The response cache of routes with `revalidate`: `store` is a driver (`memory`, `cloudflare-kv`) or, on the TS
+   * runtime, the app's own `CacheStore`; `maxEntries`, `maxHosts`.
+   */
+  cache?: Omit<Spec.CacheOptions, 'store'> & { store?: Spec.CacheStoreOptions | CacheStore }
 }
 
 /** What `handle` in `src/hooks.ts` receives: the request, before routing. */
@@ -206,6 +213,8 @@ export interface App {
   parseSearch?: SearchParser
   /** Locale resolution and links (`@fyrqo/i18n/resolve`), when the app has `i18n`. */
   i18n?: I18nRuntime
+  /** Copies the build rendered of routes with `prerender` and `revalidate`, by path: the cache starts with them. */
+  seed?: Record<string, CacheEntry>
 }
 
 export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
@@ -213,6 +222,15 @@ export type Handler = ((request: Request, platform?: unknown) => Promise<Respons
   init?(env?: Record<string, unknown>): Promise<void>
   /** Whether this deployment serves `path` (its route lists); servers ask it before a prerendered page. */
   served(path: string, platform?: unknown): boolean
+}
+
+/** The response cache's store from `app.cache`; a `CacheStore` given as `app.cache` itself is refused. */
+function storeOf(cache: AppOptions['cache'], bindings: () => Record<string, unknown> | undefined) {
+  if (isCacheStore(cache))
+    throw new Error(
+      '`app.cache` is `{ store, maxEntries, maxHosts }` now: pass your CacheStore as `cache.store`.',
+    )
+  return cacheStore(cache?.store, bindings, cache?.maxEntries ?? CACHE_MAX_ENTRIES)
 }
 
 type Resolution = ReturnType<I18nRuntime['resolveLocale']>
@@ -854,157 +872,94 @@ export function createHandler(app: App): Handler {
     test: createPrefixMatcher(f.pattern),
   }))
 
-  const store =
-    app.options?.cache ??
-    isrStore(
-      app.options?.isr?.store,
-      () => bindings,
-      app.options?.isr?.maxEntries ?? ISR_MAX_ENTRIES,
-    )
-  const swr = app.options?.isr?.staleWhileRevalidate ?? ISR_STALE_WHILE_REVALIDATE
-  const serveStale = app.options?.isr?.serveStale ?? ISR_SERVE_STALE
-  /** Seconds past `revalidate` a copy may still be served: none when stale copies aren't served. */
-  const staleFor = serveStale ? swr : 0
-  /**
-   * Pages regenerating right now: one render per page, however many requests arrive. `revalidatePath` takes a
-   * page's render out: it began before the change, so it is not stored, and the next request renders anew.
-   */
-  const regenerating = new Map<string, Promise<CacheEntry | null>>()
-  registerStore(store, regenerating)
-  /**
-   * The write to the store on its way for a page, with the delete that follows it when an invalidation came
-   * meanwhile. The next write of that page waits for it: an earlier render's late answer then cannot delete the
-   * newer copy, or land after it, whatever the store does first (make a write visible or acknowledge it).
-   */
-  const writing = new Map<string, Promise<void>>()
+  const cached = responseCache({
+    store: storeOf(app.options?.cache, () => bindings),
+    maxEntries: app.options?.cache?.maxEntries ?? CACHE_MAX_ENTRIES,
+    maxHosts: app.options?.cache?.maxHosts,
+    translated: i18n !== null,
+    seed: app.seed,
+    report: (e, ctx, key) => report(e, ctx, 'regenerate', 200, `regenerating ${key} failed`),
+    buffered,
+  })
+  const defaultStale = app.options?.revalidate?.stale ?? REVALIDATE_STALE
 
-  /** Renders a page to a cache entry, or `null` if it must not be cached. */
-  async function regenerate(
-    key: string,
-    route: RouteDef,
-    ctx: RequestContext,
-    seconds: number,
-  ): Promise<CacheEntry | null> {
-    let running = regenerating.get(key)
-    if (!running) {
-      running = (async () => {
-        const headers = new Headers()
-        // Complete HTML (no streaming): it's stored and replayed.
-        const request = new Request(ctx.request.url, {
-          headers: { accept: 'text/html', [PRERENDER_HEADER]: '1' },
-        })
-        // The copy is for everyone, so nothing of the visitor who caused it gets in: the request has no
-        // cookie or other header of theirs, and `locals` is empty (the hooks filled it for that visitor).
-        // What remains is what the cache key names: the URL, its params and typed query, and the locale.
-        const res = await renderPage(
-          route.page as PageModule,
-          route.layouts,
-          {
-            // Not the visitor's nonce either: the copy serves requests with nonces of their own.
-            ...withoutNonce(ctx),
-            request,
-            locals: {},
-            setHeader: (k, v) => headers.set(k, v),
-            cookies: createCookies(request, headers),
-            session: noSession,
-          },
-          headers,
-          route.loading,
-        )
-        // Only successful, non-personal pages are shared between visitors: no cookie, and no
-        // `private` or `no-store` from the page or its loaders.
-        if (
-          res.status !== 200 ||
-          res.headers.has('set-cookie') ||
-          notShared(res.headers.get('cache-control'))
-        )
-          return null
-        const entry: CacheEntry = {
-          body: await res.text(),
-          status: res.status,
-          headers: [...res.headers].filter(([k]) => k !== 'cache-control'),
-          time: Date.now(),
-        }
-        // Invalidated while it rendered: its visitors asked before the change and get this copy, the cache
-        // does not. Checked in the same step as the write, so no invalidation fits between the two.
-        if (regenerating.get(key) !== running) return entry
-        const before = writing.get(key)
-        const write = (async () => {
-          // An earlier render's write, invalidated while the store answered: its delete goes first.
-          if (before) {
-            await before
-            if (regenerating.get(key) !== running) return
-          }
-          // Kept while it can still be served: fresh, then (with `serveStale`) stale while it regenerates.
-          await store.set(key, entry, { ttl: seconds + staleFor })
-          // Invalidated while a store that answers later was writing: what it dropped does not come back.
-          if (regenerating.get(key) !== running) await store.delete(key)
-        })()
-        // The next write waits for this one whether it worked or not; this render's own visitor sees its error.
-        const done = write.then(
-          () => {},
-          () => {},
-        )
-        writing.set(key, done)
-        try {
-          await write
-        } finally {
-          if (writing.get(key) === done) writing.delete(key)
-        }
-        return entry
-      })().finally(() => {
-        // Not the render a later request started for the same page after an invalidation.
-        if (regenerating.get(key) === running) regenerating.delete(key)
-      })
-      regenerating.set(key, running)
+  /**
+   * `ctx` for a shared copy: the copy is for everyone, so nothing of the visitor who caused it gets in. The request
+   * has no cookie or other header of theirs, and `locals` is empty (the hooks filled it for that visitor). What
+   * remains is what the cache key names: the URL, its params and typed query, and the locale.
+   */
+  function shared(ctx: RequestContext, request: Request, headers: Headers): RequestContext {
+    return {
+      // Not the visitor's nonce either: the copy serves requests with nonces of their own.
+      ...withoutNonce(ctx),
+      request,
+      locals: {},
+      setHeader: (k, v) => headers.set(k, v),
+      cookies: createCookies(request, headers),
+      session: noSession,
     }
-    return running
   }
 
   /**
-   * Serves a `revalidate` page from the cache: HIT while fresh; past `revalidate`, STALE (served at once, refreshed
-   * behind) within `staleWhileRevalidate` when `serveStale`, else MISS (rendered fresh for this request, one render
-   * however many requests wait). Stores that don't expire keep old copies: their age decides, not the store.
+   * The cache entry of a page or GET endpoint with `revalidate`, when this request may be answered from it: not in
+   * dev, not a build render, not marked personal by the route's `cache` or by what the hooks set (a cookie,
+   * `private`, `no-store`; decided before the lookup).
    */
-  async function fromCache(
+  function cachedRoute(
     route: RouteDef,
     ctx: RequestContext,
-    seconds: number,
     requestHeaders: Headers,
-  ): Promise<Response> {
-    // The host is part of the key: a request with a forged `Host` header can't fill the cache
-    // with a page whose links point elsewhere and have it served to everyone.
-    // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
-    const key = cacheKey(ctx.url, i18n ? ctx.locale : undefined, app.options?.isr?.maxHosts)
-    const page = route.page as PageModule
-    const send = (entry: CacheEntry, state: (typeof ISR_STATES)[number]): Response => {
-      const headers = new Headers(entry.headers)
-      headers.set(CACHE_STATE_HEADER, state)
-      headers.set('age', String(Math.floor((Date.now() - entry.time) / 1000)))
-      // CDNs (Vercel, Netlify, Cloudflare...) keep a copy at the edge with the same rules.
-      headers.set(
-        'cache-control',
-        page.cache ??
-          (serveStale
-            ? `public, max-age=0, s-maxage=${seconds}, stale-while-revalidate=${swr}`
-            : `public, max-age=0, s-maxage=${seconds}`),
-      )
-      return buffered(entry.body, { status: entry.status, headers })
+    endpoint: EndpointModule | undefined,
+  ): CachedRoute | undefined {
+    const leaf = endpoint ?? route.page
+    const rule = revalidateRule(leaf?.revalidate, defaultStale)
+    const cacheControl = cacheControlOf(leaf?.cache)
+    const method = ctx.request.method
+    if (
+      !rule ||
+      !leaf ||
+      dev ||
+      (method !== 'GET' && method !== 'HEAD') ||
+      ctx.request.headers.get(PRERENDER_HEADER) === '1' ||
+      notShared(cacheControl) ||
+      requestHeaders.has('set-cookie') ||
+      notShared(requestHeaders.get('cache-control'))
+    )
+      return undefined
+    const url = ctx.request.url
+    if (endpoint)
+      return {
+        rule,
+        cacheControl,
+        endpoint: true,
+        render: () => {
+          const request = new Request(url)
+          return callEndpoint(endpoint, shared(ctx, request, new Headers()))
+        },
+        alone: async () => withHeaders(await answerEndpoint(endpoint, ctx), requestHeaders),
+      }
+    const page = route.page
+    if (!page) return undefined
+    return {
+      rule,
+      cacheControl,
+      endpoint: false,
+      render: () => {
+        const headers = new Headers()
+        // Complete HTML (no streaming): it's stored and replayed.
+        const request = new Request(url, {
+          headers: { accept: 'text/html', [PRERENDER_HEADER]: '1' },
+        })
+        return renderPage(
+          page,
+          route.layouts,
+          shared(ctx, request, headers),
+          headers,
+          route.loading,
+        )
+      },
+      alone: () => renderPage(page, route.layouts, ctx, requestHeaders, route.loading),
     }
-    const entry = await store.get(key)
-    const age = entry ? Date.now() - entry.time : Number.POSITIVE_INFINITY
-    if (entry && age < seconds * 1000) return send(entry, 'HIT')
-    if (entry && age < (seconds + staleFor) * 1000) {
-      const task = regenerate(key, route, ctx, seconds).catch((e) =>
-        report(e, ctx, 'regenerate', 200, `regenerating ${key} failed`),
-      )
-      waitUntil(ctx.platform, task)
-      return send(entry, 'STALE')
-    }
-    const fresh = await regenerate(key, route, ctx, seconds)
-    if (fresh) return send(fresh, 'MISS')
-    // Not cacheable (an error, or a cookie was set): render it normally for this visitor.
-    return renderPage(page, route.layouts, ctx, requestHeaders, route.loading)
   }
 
   /** Runs layout loaders (and the leaf's) in parallel, then renders the document. */
@@ -1197,7 +1152,7 @@ export function createHandler(app: App): Handler {
       },
     )
     if (!response.headers.has('cache-control')) {
-      response.headers.set('cache-control', page.cache ?? CACHE_PAGE)
+      response.headers.set('cache-control', cacheControlOf(page.cache) ?? CACHE_PAGE)
       // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
       defaulted.set(response, new Set(['cache-control']))
     }
@@ -1592,22 +1547,12 @@ export function createHandler(app: App): Handler {
           }
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
-          return answer(withHeaders(await once(() => callEndpoint(endpoint, ctx)), headers))
+          const fromCache = cachedRoute(route, ctx, headers, endpoint)
+          if (fromCache) return answer(await cached.serve(fromCache, ctx))
+          return answer(withHeaders(await once(() => answerEndpoint(endpoint, ctx)), headers))
         }
-        const revalidate = route.page?.revalidate
-        if (
-          route.page &&
-          revalidate !== undefined &&
-          !dev &&
-          (request.method === 'GET' || request.method === 'HEAD') &&
-          request.headers.get(PRERENDER_HEADER) !== '1' &&
-          !notShared(route.page.cache) &&
-          // Decided before the lookup: hooks that marked this request's answer personal (a cookie, `private`,
-          // `no-store`) get a render of its own, whatever copy the cache holds.
-          !headers.has('set-cookie') &&
-          !notShared(headers.get('cache-control'))
-        )
-          return answer(await fromCache(route, ctx, revalidate, headers))
+        const fromCache = cachedRoute(route, ctx, headers, undefined)
+        if (fromCache) return answer(await cached.serve(fromCache, ctx))
         const page = route.page
         if (page)
           return answer(
@@ -1728,6 +1673,22 @@ async function runGuards(
     if (result === false) throw new HttpError(403, 'Forbidden')
   }
   return undefined
+}
+
+/** An endpoint's answer, with its `export const cache` when the handler set no `Cache-Control`. */
+async function answerEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
+  const response = await callEndpoint(mod, ctx)
+  const cache = cacheControlOf(mod.cache)
+  if (cache === undefined || response.headers.has('cache-control')) return response
+  try {
+    response.headers.set('cache-control', cache)
+    return response
+  } catch {
+    // An immutable response (a `fetch()` passed on): a copy takes the header.
+    const copy = new Response(response.body, response)
+    copy.headers.set('cache-control', cache)
+    return copy
+  }
 }
 
 async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {

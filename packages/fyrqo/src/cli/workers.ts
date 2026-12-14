@@ -1,4 +1,4 @@
-import { ISR_STORE_DRIVER, KV_DRIVER } from '#config/defaults'
+import { CACHE_STORE_DRIVER, KV_DRIVER } from '#config/defaults'
 import type { ResolvedConfig } from './config.ts'
 
 /**
@@ -13,12 +13,11 @@ export function perProcessState(
   const app = config.app
   const memoryKv = (app.data?.kv?.driver ?? KV_DRIVER) === 'memory'
   const out: string[] = []
-  if (
-    (app.isr?.store?.driver ?? ISR_STORE_DRIVER) === 'memory' &&
-    app.cache === undefined &&
-    uses('revalidate')
-  )
-    out.push('isr')
+  const store = app.cache?.store
+  // `undefined`: the app's own store, shared or not as it says.
+  const driver =
+    store === undefined ? CACHE_STORE_DRIVER : 'driver' in store ? store.driver : undefined
+  if (driver === 'memory' && uses('revalidate')) out.push('cache')
   if (memoryKv && (uses('.kv') || app.session?.store === 'kv')) out.push('kv')
   if (memoryKv && (Object.keys(app.rateLimit ?? {}).length > 0 || uses('rateLimit')))
     out.push('rateLimit')
@@ -29,10 +28,15 @@ export function perProcessState(
 /** Hosts that scale by starting more instances, where `workers`, `reserve` and `queue` don't apply. */
 const SERVERLESS = ['cloudflare', 'vercel', 'netlify', 'aws-lambda']
 
+/** The serverless host the build is for (`cloudflare`, `vercel`…), if it is for one. */
+export function serverlessHost(config: Pick<ResolvedConfig, 'adapter'>): string | undefined {
+  const name = config.adapter?.name ?? ''
+  return SERVERLESS.find((h) => name === `fyrqo/adapters/${h}`)
+}
+
 /** The note for a serverless adapter with one of the capacity options set; the build goes on. */
 export function serverlessNote(config: ResolvedConfig): string | undefined {
-  const name = config.adapter?.name ?? ''
-  const host = SERVERLESS.find((h) => name === `fyrqo/adapters/${h}`)
+  const host = serverlessHost(config)
   if (!host) return undefined
   const set = (['workers', 'reserve', 'queue'] as const).filter(
     (k) => config.server[k] !== undefined,

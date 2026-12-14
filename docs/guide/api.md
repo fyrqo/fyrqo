@@ -1836,10 +1836,11 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `href` | A link to a route, checked by the compiler. |
 | `HttpError` | Throw from a loader, action or endpoint to respond with an HTTP error. |
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
-| `memoryCache` | An in-memory store holding up to `max` pages, least recently used dropped first. |
+| `memoryCache` | An in-memory store holding up to `max` responses, least recently used dropped first. |
 | `notFound` | Creates a 404 `HttpError` to throw. |
 | `redirect` | Creates a redirect `Response` to throw or return. |
 | `revalidatePath` | Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next request renders it fresh. |
+| `revalidateTag` | Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so the next request renders it fresh. |
 | `runtime` | One function, two implementations. |
 | `sleep` | Resolves with `value` after `ms` milliseconds. |
 
@@ -1890,7 +1891,7 @@ function json<T>(data: T, init?: ResponseInit): TypedResponse<T>
 
 #### `memoryCache`
 
-An in-memory store holding up to `max` pages, least recently used dropped first.
+An in-memory store holding up to `max` responses, least recently used dropped first.
 
 ```ts
 function memoryCache(max?: number): CacheStore
@@ -1922,6 +1923,16 @@ that is on its way when it is called read the data before, and is not cached.
 function revalidatePath(path: string): Promise<void>
 ```
 
+#### `revalidateTag`
+
+Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so
+the next request renders it fresh. A render of such a copy on its way when it is called is not cached. The tags
+are this instance's: with a store shared between instances, call it where the copies were made.
+
+```ts
+function revalidateTag(tag: string): Promise<void>
+```
+
 #### `runtime`
 
 One function, two implementations: `ts` runs on the TS runtime (it may use npm packages),
@@ -1949,8 +1960,10 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | Type | What it is |
 | --- | --- |
 | `AuditSink` | `audit` in `src/hooks.ts`. |
-| `CacheEntry` | A cached page. |
-| `CacheStore` | Where cached pages live. |
+| `CacheDirectives` | `export const cache` as an object. |
+| `CacheEntry` | A cached response. |
+| `CacheHeader` | `export const cache`. |
+| `CacheStore` | Where cached responses live. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
 | `Handle` |  |
@@ -1958,7 +1971,10 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `HookContext` | What `handle` in `src/hooks.ts` receives. |
 | `Init` | `init` in `src/hooks.ts`. |
 | `Platform` | What the host passes with each request. |
+| `Prerender` | `export const prerender`. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
+| `Revalidate` | `export const revalidate`. |
+| `RevalidateOptions` | `export const revalidate` as an object. |
 | `RouteId` | Every route id. |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
@@ -1972,9 +1988,25 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 type AuditSink = (event: AuditEvent) => unknown
 ```
 
+#### `CacheDirectives`
+
+`export const cache` as an object: the directives of `Cache-Control`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `public?` | `boolean` |  |
+| `private?` | `boolean` |  |
+| `noStore?` | `boolean` |  |
+| `noCache?` | `boolean` |  |
+| `mustRevalidate?` | `boolean` |  |
+| `immutable?` | `boolean` |  |
+| `maxAge?` | `number` |  |
+| `sMaxAge?` | `number` |  |
+| `staleWhileRevalidate?` | `number` |  |
+
 #### `CacheEntry`
 
-A cached page.
+A cached response.
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -1983,10 +2015,18 @@ A cached page.
 | `headers` | `[string, string][]` |  |
 | `time` | `number` | When it was rendered (ms since epoch). |
 
+#### `CacheHeader`
+
+`export const cache`: the `Cache-Control` value, the directives as an object, or `false` (`no-store`).
+
+```ts
+type CacheHeader = string | false | CacheDirectives
+```
+
 #### `CacheStore`
 
-Where cached pages live. The default keeps them in memory (per server instance). Implement
-this over Redis, Cloudflare KV, a database... to share them between instances.
+Where cached responses live. The default keeps them in memory (per server instance). Implement
+this over Redis, Cloudflare KV, a database... to share them between instances (`app.cache.store`).
 
 | Member | Type | What it is |
 | --- | --- | --- |
@@ -2062,6 +2102,16 @@ interface Platform {
 }
 ```
 
+#### `Prerender`
+
+`export const prerender`: `true`, or `{ entries }` naming a dynamic route's params.
+
+```ts
+type Prerender = boolean | {
+    entries?: () => Params[] | Promise<Params[]>;
+}
+```
+
 #### `RequestContext`
 
 What loaders, actions and endpoints receive. Name the route to type `params` and `search`:
@@ -2073,6 +2123,25 @@ type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | Lay
     'unknown route': R;
 } : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
 ```
+
+#### `Revalidate`
+
+`export const revalidate`: seconds (the same as `{ after }`), or the object.
+
+```ts
+type Revalidate = number | RevalidateOptions
+```
+
+#### `RevalidateOptions`
+
+`export const revalidate` as an object.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `after?` | `number` | Seconds a copy is fresh; the first request after it refreshes it. |
+| `every?` | `number` | Seconds between refreshes on a timer, requests or not (servers that keep time; a build warning elsewhere). |
+| `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
+| `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
 
 #### `RouteId`
 
@@ -4452,11 +4521,17 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 | --- | --- |
 | `background` | Runs a hook after the response has been sent, never delaying it. |
 | `buildPath` | Fills a pattern with params. |
+| `cacheControlOf` | The `Cache-Control` value of `export const cache`, or `undefined` when it is not set. |
+| `cacheHeaderOf` | `export const cache` read from a literal (the Rust build). |
 | `compilePattern` | Converts a route pattern into a regex. |
 | `createMatcher` | Builds a matcher that prefers static segments over params over rest params. |
 | `createPrefixMatcher` | Builds a test for "this pathname is inside the folder with this pattern". |
+| `derivedCacheControl` | The `Cache-Control` a cached route sends when it sets no `cache`, so CDNs keep it by the same rules. |
 | `fileFor` | The file a prerendered URL is written to. |
 | `href` | A link to a route, checked by the compiler. |
+| `prerenderEntries` | The `entries()` of `export const prerender = { entries }`. |
+| `revalidateOf` | `export const revalidate` read from a literal (the Rust build), as its object; `undefined` if it isn't one. |
+| `revalidateRule` | Resolves `export const revalidate` with the app's default `stale` (`app.revalidate.stale`). |
 | `runAfter` | Runs `after` hooks, last first. |
 | `runBefore` | Runs `before` hooks in order. |
 | `searchString` | `?a=1&b=2` (`URLSearchParams` encoding), or `''` when nothing is set. |
@@ -4477,6 +4552,22 @@ Fills a pattern with params: `/blog/[slug]` + `{ slug: 'a' }` → `/blog/a`; `/d
 
 ```ts
 function buildPath(pattern: string, params: Params): string
+```
+
+#### `cacheControlOf`
+
+The `Cache-Control` value of `export const cache`, or `undefined` when it is not set.
+
+```ts
+function cacheControlOf(cache: CacheHeader | undefined): string | undefined
+```
+
+#### `cacheHeaderOf`
+
+`export const cache` read from a literal (the Rust build): the value if it has that shape, else `undefined`.
+
+```ts
+function cacheHeaderOf(v: unknown): CacheHeader | undefined
 ```
 
 #### `compilePattern`
@@ -4510,6 +4601,14 @@ Builds a test for "this pathname is inside the folder with this pattern".
 function createPrefixMatcher(pattern: string): (pathname: string) => boolean
 ```
 
+#### `derivedCacheControl`
+
+The `Cache-Control` a cached route sends when it sets no `cache`, so CDNs keep it by the same rules.
+
+```ts
+function derivedCacheControl(rule: RevalidateRule): string
+```
+
 #### `fileFor`
 
 The file a prerendered URL is written to: `/` → `index.html`, `/about` → `about.html`, `/feed.xml` → `feed.xml`.
@@ -4525,6 +4624,30 @@ A link to a route, checked by the compiler: `href('/blog/[slug]', { slug })` →
 
 ```ts
 function href<R extends PageId | EndpointId>(route: R, ...args: HrefArgs<R>): string
+```
+
+#### `prerenderEntries`
+
+The `entries()` of `export const prerender = { entries }`.
+
+```ts
+function prerenderEntries(prerender: Prerender | undefined): (() => Params[] | Promise<Params[]>) | undefined
+```
+
+#### `revalidateOf`
+
+`export const revalidate` read from a literal (the Rust build), as its object; `undefined` if it isn't one.
+
+```ts
+function revalidateOf(v: unknown): RevalidateOptions | undefined
+```
+
+#### `revalidateRule`
+
+Resolves `export const revalidate` with the app's default `stale` (`app.revalidate.stale`).
+
+```ts
+function revalidateRule(revalidate: Revalidate | undefined, defaultStale: number | false): RevalidateRule | undefined
 ```
 
 #### `runAfter`
@@ -4569,6 +4692,8 @@ function sequence(...hooks: Before[]): Before
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page or an endpoint). |
 | `BeforeResult` | What a `before` hook returns. |
 | `Boundary` | An error page plus the layouts that wrap it. |
+| `CacheDirectives` | `export const cache` as an object. |
+| `CacheHeader` | `export const cache`. |
 | `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
 | `Cookies` | `ctx.cookies`. |
 | `DataLayoutProps` | Props of a layout typed by hand. |
@@ -4598,7 +4723,11 @@ function sequence(...hooks: Before[]): Before
 | `PageProps` | Props of a page. |
 | `Params` |  |
 | `Platform` | What the host passes with each request. |
+| `Prerender` | `export const prerender`. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
+| `Revalidate` | `export const revalidate`. |
+| `RevalidateOptions` | `export const revalidate` as an object. |
+| `RevalidateRule` | A route's `revalidate`, resolved. |
 | `RouteDef` | A route as compiled into the server bundle. |
 | `RouteId` | Every route id. |
 | `RouteLayoutProps` | Props of the layout `R`. |
@@ -4675,6 +4804,30 @@ An error page plus the layouts that wrap it.
 | --- | --- | --- |
 | `page` | `ErrorModule` |  |
 | `layouts` | `LayoutModule[]` |  |
+
+#### `CacheDirectives`
+
+`export const cache` as an object: the directives of `Cache-Control`.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `public?` | `boolean` |  |
+| `private?` | `boolean` |  |
+| `noStore?` | `boolean` |  |
+| `noCache?` | `boolean` |  |
+| `mustRevalidate?` | `boolean` |  |
+| `immutable?` | `boolean` |  |
+| `maxAge?` | `number` |  |
+| `sMaxAge?` | `number` |  |
+| `staleWhileRevalidate?` | `number` |  |
+
+#### `CacheHeader`
+
+`export const cache`: the `Cache-Control` value, the directives as an object, or `false` (`no-store`).
+
+```ts
+type CacheHeader = string | false | CacheDirectives
+```
 
 #### `CookieOptions`
 
@@ -4759,6 +4912,9 @@ type EndpointId = {
 | `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. |
 | `idempotent?` | `Idempotent` | Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. |
 | `search?` | `unknown` | The query string's schema, parsed into `ctx.search`. |
+| `prerender?` | `Prerender` | Write the `GET` answer to a file at build: `true`, or `{ entries }` with a dynamic route's params. |
+| `revalidate?` | `Revalidate` | Keep the `GET` answer and refresh it: seconds (`{ after }`), or `{ after, every, stale, tags }`. |
+| `cache?` | `CacheHeader` | `Cache-Control` of the `GET` answer when its handler sets none: a string, an object, or `false`. |
 
 #### `ErrorModule`
 
@@ -4941,11 +5097,10 @@ type PageId = {
 | `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 | `head?` | `HeadData \| ((ctx: RequestContext & { data: unknown; }) => HeadData)` |  |
-| `prerender?` | `boolean` | Render this page once, at build time, and serve the file (adapter-static prerenders every page). Use for pages that are the same for everyone until the next deploy. |
-| `entries?` | `() => Params[] \| Promise<Params[]>` | Params to prerender for a dynamic route. |
-| `revalidate?` | `number` | Incremental regeneration: serve a cached copy, and render a fresh one in the background once it's older than this many seconds. `revalidatePath()` refreshes it on demand. |
+| `prerender?` | `Prerender` | Render this page once, at build time, and serve the file (adapter-static prerenders every page): `true`, or `{ entries }` with a dynamic route's params. With `revalidate`, the built copy is then refreshed on its schedule. |
+| `revalidate?` | `Revalidate` | Keep a rendered copy and refresh it: seconds (`{ after }`), or `{ after, every, stale, tags }`. `revalidatePath()` and `revalidateTag()` refresh it on demand. |
 | `ssr?` | `boolean` | `false`: render this page in the browser only (for code that needs `window`, canvas, maps, browser-only libraries). The server still runs loaders and layouts, and sends `+loading` (if any) in the page's place. |
-| `cache?` | `string` | `Cache-Control` for the HTML response. |
+| `cache?` | `CacheHeader` | `Cache-Control` for the HTML response: a string, the directives as an object, or `false` (`no-store`). |
 | `search?` | `unknown` | The query string's schema (`s.object({…})`): parsed into `ctx.search` and `props.search`. |
 
 #### `PageProps`
@@ -4969,6 +5124,16 @@ interface Platform {
 }
 ```
 
+#### `Prerender`
+
+`export const prerender`: `true`, or `{ entries }` naming a dynamic route's params.
+
+```ts
+type Prerender = boolean | {
+    entries?: () => Params[] | Promise<Params[]>;
+}
+```
+
 #### `RequestContext`
 
 What loaders, actions and endpoints receive. Name the route to type `params` and `search`:
@@ -4980,6 +5145,36 @@ type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | Lay
     'unknown route': R;
 } : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
 ```
+
+#### `Revalidate`
+
+`export const revalidate`: seconds (the same as `{ after }`), or the object.
+
+```ts
+type Revalidate = number | RevalidateOptions
+```
+
+#### `RevalidateOptions`
+
+`export const revalidate` as an object.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `after?` | `number` | Seconds a copy is fresh; the first request after it refreshes it. |
+| `every?` | `number` | Seconds between refreshes on a timer, requests or not (servers that keep time; a build warning elsewhere). |
+| `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
+| `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
+
+#### `RevalidateRule`
+
+A route's `revalidate`, resolved: how long a copy is fresh, how long stale, its timer and its tags.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `fresh` | `number` | Seconds a copy is fresh (`after`, else `every`); `Infinity` when neither is set (until invalidated). |
+| `stale` | `number` | Seconds past `fresh` a stale copy may be served; 0 with `stale: false`. |
+| `every?` | `number` | Seconds between timed refreshes. |
+| `tags` | `readonly string[]` |  |
 
 #### `RouteDef`
 
@@ -5395,7 +5590,7 @@ function staticAdapter(options?: StaticAdapterOptions): {
 | --- | --- | --- |
 | `dir?` | `string` | Output directory, relative to `outDir`. Default `static`. |
 | `origin?` | `string` | Origin used for prerender requests. Default `http://localhost`. |
-| `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `entries()`. |
+| `paths?` | `string[]` | Extra paths to render, e.g. pages only reachable by params without `prerender = { entries }`. |
 
 <!-- api:end -->
 

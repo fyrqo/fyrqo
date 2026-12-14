@@ -47,7 +47,7 @@ export function workerCount(
 
 /** What each `perProcess` entry is, and how to share it. */
 const STATE: Record<string, { what: string; share?: string }> = {
-  isr: { what: 'the ISR page cache', share: 'a shared `cache` store' },
+  cache: { what: 'the response cache (`revalidate`)', share: 'a shared `app.cache.store`' },
   kv: { what: "`ctx.kv`'s memory store", share: "`data.kv: { driver: 'sqlite' }`" },
   rateLimit: {
     what: 'rate limit counts (each worker counts its own)',

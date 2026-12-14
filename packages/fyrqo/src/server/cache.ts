@@ -1,13 +1,14 @@
-import { ISR_KV_PREFIX, ISR_MAX_ENTRIES, ISR_MAX_HOSTS } from '#config/defaults'
+import { CACHE_KV_PREFIX, CACHE_MAX_ENTRIES, CACHE_MAX_HOSTS } from '#config/defaults'
+import { hasMethods } from '#config/guards'
 import { type Bindings, kvCache } from '#data'
-import type { IsrStore } from '#spec'
+import type { CacheStoreOptions } from '#spec'
 /**
- * Incremental regeneration (ISR): pages with `revalidate` are rendered once, cached, and served
- * from the cache. Older than `revalidate` seconds, the stale copy is still served (fast) while a
- * fresh one renders in the background. `revalidatePath()` drops a page so the next visit renders.
+ * The response cache: pages and GET endpoints with `revalidate` are rendered once, cached, and served from the
+ * cache. Past `after` seconds, the stale copy is still served (fast) while a fresh one renders in the background.
+ * `revalidatePath()` and `revalidateTag()` drop copies so the next request renders.
  */
 
-/** A cached page. */
+/** A cached response. */
 export interface CacheEntry {
   body: string
   status: number
@@ -17,8 +18,8 @@ export interface CacheEntry {
 }
 
 /**
- * Where cached pages live. The default keeps them in memory (per server instance). Implement
- * this over Redis, Cloudflare KV, a database... to share them between instances.
+ * Where cached responses live. The default keeps them in memory (per server instance). Implement
+ * this over Redis, Cloudflare KV, a database... to share them between instances (`app.cache.store`).
  */
 export interface CacheStore {
   get(key: string): CacheEntry | undefined | Promise<CacheEntry | undefined>
@@ -38,8 +39,16 @@ export function notShared(cacheControl: string | null | undefined): boolean {
   })
 }
 
-/** An in-memory store holding up to `max` pages, least recently used dropped first. */
-export function memoryCache(max: number = ISR_MAX_ENTRIES): CacheStore {
+/** The methods every `CacheStore` has. */
+export const CACHE_STORE_METHODS = ['get', 'set', 'delete'] as const
+
+/** Whether a value is a `CacheStore` (an object with its methods), not the options naming a driver. */
+export function isCacheStore(value: unknown): value is CacheStore {
+  return hasMethods(value, ...CACHE_STORE_METHODS)
+}
+
+/** An in-memory store holding up to `max` responses, least recently used dropped first. */
+export function memoryCache(max: number = CACHE_MAX_ENTRIES): CacheStore {
   const map = new Map<string, CacheEntry>()
   return {
     get(key) {
@@ -63,41 +72,47 @@ export function memoryCache(max: number = ISR_MAX_ENTRIES): CacheStore {
 }
 
 /**
- * The store `isr.store` names: `memory` (default) or `cloudflare-kv` (Workers KV, shared by
- * every isolate; keys under `isr.store.prefix`, `isr:` by default).
+ * The store `app.cache.store` names: `memory` (default) or `cloudflare-kv` (Workers KV, shared by every isolate;
+ * keys under `prefix`, `cache:` by default), or the app's own `CacheStore`.
  */
-export function isrStore(
-  options: IsrStore | undefined,
+export function cacheStore(
+  options: CacheStoreOptions | CacheStore | undefined,
   bindings: Bindings,
   max?: number,
 ): CacheStore {
+  if (isCacheStore(options)) return options
   const driver = options?.driver ?? 'memory'
   if (driver === 'cloudflare-kv')
     // The entries are the server's own `CacheEntry`s, stored as JSON.
     return kvCache(bindings, options?.binding, {
-      prefix: options?.prefix ?? ISR_KV_PREFIX,
+      prefix: options?.prefix ?? CACHE_KV_PREFIX,
     }) as unknown as CacheStore
-  if (driver !== 'memory') throw new Error(`isr.store: unsupported driver "${driver}"`)
+  if (driver !== 'memory') throw new Error(`cache.store: unsupported driver "${driver}"`)
   return memoryCache(max)
 }
 
-/** Every app's store, so `revalidatePath` reaches them all. */
-const stores = new Set<CacheStore>()
-/**
- * Every app's renders on their way into its store, by cache key: `revalidatePath` reaches them too. A map holds
- * a page only while it renders, so it is as large as the renders running at once, never as the traffic so far.
- */
-const rendering = new Set<Map<string, unknown>>()
+/** What `revalidatePath` and `revalidateTag` reach of one app's cache. */
+export interface AppCache {
+  store: CacheStore
+  /** The renders on their way into the store, by cache key: an invalidation takes a render out. */
+  renders: Map<string, unknown>
+  /** The tags of each cached key (`revalidate.tags`), this instance's. */
+  tagged: Map<string, readonly string[]>
+  /** Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated. */
+  seed: Map<string, CacheEntry>
+}
+
+/** Every app's cache, so `revalidatePath` and `revalidateTag` reach them all. */
+const apps = new Set<AppCache>()
 /** Hosts pages were cached for: keys are `host + path`, so one host can't poison another's. */
 const hosts = new Set<string>()
 
 /**
- * Registers an app's store and its renders on their way (cache key → the render). A render stores its result
- * only while it is still the one `renders` holds for its key: `revalidatePath` takes it out.
+ * Registers an app's cache. A render stores its result only while it is still the one `renders` holds for its
+ * key: an invalidation takes it out.
  */
-export function registerStore(store: CacheStore, renders: Map<string, unknown>): void {
-  stores.add(store)
-  rendering.add(renders)
+export function registerCache(cache: AppCache): void {
+  apps.add(cache)
 }
 
 /** Locales pages were cached for: a translated page's key ends in `#<locale>`. */
@@ -105,9 +120,10 @@ const locales = new Set<string>()
 
 /**
  * The cache key of a URL: host, path and query string, and `#<locale>` for a translated app. The host is
- * remembered for `revalidatePath`, among at most `maxHosts` (`isr.maxHosts`).
+ * remembered for `revalidatePath`, among at most `maxHosts` (`app.cache.maxHosts`). An endpoint's answer is keyed
+ * `GET <key>`, apart from a page at the same URL.
  */
-export function cacheKey(url: URL, locale?: string, maxHosts: number = ISR_MAX_HOSTS): string {
+export function cacheKey(url: URL, locale?: string, maxHosts: number = CACHE_MAX_HOSTS): string {
   if (!hosts.has(url.host)) {
     // Bounded: every distinct Host a client sends would otherwise stay in memory for good. The oldest
     // go first; stores with keys() still reach their pages in revalidatePath.
@@ -131,19 +147,43 @@ export function cacheKey(url: URL, locale?: string, maxHosts: number = ISR_MAX_H
 export async function revalidatePath(path: string): Promise<void> {
   // First, before anything is awaited: a render that began before this call read the page as it was. Taken out
   // here, it no longer stores its result, and a request from now on starts a render of its own.
-  for (const renders of rendering)
-    for (const key of [...renders.keys()]) if (cachedPath(key, path)) renders.delete(key)
-  for (const store of stores) {
-    for (const host of hosts) {
-      await store.delete(host + path)
-      for (const locale of locales) {
-        await store.delete(`${host}${path}#${locale}`)
-        await store.delete(`${host}${localized(path, locale)}#${locale}`)
+  for (const app of apps) {
+    for (const key of [...app.renders.keys()]) if (cachedPath(key, path)) app.renders.delete(key)
+    app.seed.clear()
+  }
+  for (const app of apps) {
+    const { store } = app
+    for (const host of hosts)
+      for (const at of ['', 'GET ']) {
+        await store.delete(at + host + path)
+        for (const locale of locales) {
+          await store.delete(`${at}${host}${path}#${locale}`)
+          await store.delete(`${at}${host}${localized(path, locale)}#${locale}`)
+        }
       }
-    }
+    for (const key of [...app.tagged.keys()]) if (cachedPath(key, path)) app.tagged.delete(key)
     if (!store.keys) continue
     for (const key of [...(await store.keys())]) if (cachedPath(key, path)) await store.delete(key)
   }
+}
+
+/**
+ * Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so
+ * the next request renders it fresh. A render of such a copy on its way when it is called is not cached. The tags
+ * are this instance's: with a store shared between instances, call it where the copies were made.
+ */
+export async function revalidateTag(tag: string): Promise<void> {
+  const drop: [AppCache, string[]][] = []
+  for (const app of apps) {
+    const keys = [...app.tagged].filter(([, tags]) => tags.includes(tag)).map(([key]) => key)
+    for (const key of keys) {
+      app.renders.delete(key)
+      app.tagged.delete(key)
+    }
+    app.seed.clear()
+    drop.push([app, keys])
+  }
+  for (const [app, keys] of drop) for (const key of keys) await app.store.delete(key)
 }
 
 /** `path` under a locale's prefix: `/blog` → `/es/blog`, `/` → `/es`. */

@@ -10,6 +10,22 @@ export {
   fileFor,
 } from './match.ts'
 export type {
+  CacheDirectives,
+  CacheHeader,
+  Prerender,
+  Revalidate,
+  RevalidateOptions,
+  RevalidateRule,
+} from './render-options.ts'
+export {
+  cacheControlOf,
+  cacheHeaderOf,
+  derivedCacheControl,
+  prerenderEntries,
+  revalidateOf,
+  revalidateRule,
+} from './render-options.ts'
+export type {
   ActionData,
   After,
   AuditEvent,

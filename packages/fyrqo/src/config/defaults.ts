@@ -91,8 +91,8 @@ export const CLOUDFLARE_DEV_PERSIST = true
 export const CLOUDFLARE_WORKER_MAX_GZIP = 3 * 1024 * 1024
 /** Queue, cron, email and tail handlers and Durable Object classes, under `srcDir`. */
 export const WORKER_ENTRY = 'worker.ts'
-/** Key prefix of ISR pages in a shared KV cache. */
-export const ISR_KV_PREFIX = 'isr:'
+/** Key prefix of cached responses in a shared KV cache (`app.cache.store.prefix`). */
+export const CACHE_KV_PREFIX = 'cache:'
 
 // Environment variables that override options at deploy time
 /** Deploy-time route lists, comma-separated base paths: they narrow `backend.routes`, never widen it. */
@@ -295,17 +295,16 @@ export const ISLAND_IDLE_FALLBACK = 200
 /** `client:load` islands get a `modulepreload` in `<head>` (`app.islands.preload`). */
 export const ISLAND_PRELOAD = true
 
-// ISR
-export const ISR_MAX_ENTRIES = 500
+// The response cache (`export const revalidate`)
+/** Responses the in-memory cache keeps (`app.cache.maxEntries`); also bounds the tags and `every` timers. */
+export const CACHE_MAX_ENTRIES = 500
 /** Hosts `revalidatePath` remembers for cache stores without `keys()`; the oldest is forgotten first. */
-export const ISR_MAX_HOSTS = 256
-/** Seconds a stale ISR page may be served while it regenerates (CDN `stale-while-revalidate`). */
-export const ISR_STALE_WHILE_REVALIDATE = 86_400
+export const CACHE_MAX_HOSTS = 256
 /**
- * An ISR page past `revalidate` is served stale (at once) while a fresh copy renders for the next request; `false`
- * renders it fresh for this request instead.
+ * Seconds past `after` a stale copy may be served while a fresh one renders (CDN `stale-while-revalidate`), for
+ * routes that don't set `stale` (`app.revalidate.stale`; `false` never serves one).
  */
-export const ISR_SERVE_STALE = true
+export const REVALIDATE_STALE = 86_400
 
 // Client navigation
 export const NAV_PREFETCH = 'hover' as const
@@ -628,9 +627,9 @@ export const SERVER_ONLY_DIR = 'server'
 export const ISLAND_PROPS_WARN_BYTES = 16 * 1024
 
 // Headers between Fyrqo's own parts. Not options: both ends ship together.
-/** On a request the build (or ISR) renders a page with: the page renders as it would be served, uncached. */
+/** On a request the build (or the response cache) renders a page with: the page renders as it would be served, uncached. */
 export const PRERENDER_HEADER = 'x-fyrqo-prerender'
-/** On an ISR page's response: `HIT`, `STALE` or `MISS`, which the metrics count. */
+/** On a cached route's response: `HIT`, `STALE` or `MISS`, which the metrics count. */
 export const CACHE_STATE_HEADER = 'x-fyrqo-cache'
 /** What `CACHE_STATE_HEADER` says: served from the cache, served stale while refreshed behind, or rendered now. */
 export const ISR_STATES = ['HIT', 'STALE', 'MISS'] as const
@@ -647,9 +646,9 @@ export const EXPORT_WRAPPER_PREFIX = '__fyrqo_export_'
 
 /** `app.navigation`: normal page loads (no JavaScript for navigation). */
 export const NAVIGATION = 'document' as const
-/** Where `ctx.kv` keeps values, and where ISR keeps pages: in memory, per instance. */
+/** Where `ctx.kv` keeps values, and where the response cache keeps responses: in memory, per instance. */
 export const KV_DRIVER = 'memory' as const
-export const ISR_STORE_DRIVER = 'memory' as const
+export const CACHE_STORE_DRIVER = 'memory' as const
 /** The SQLite file of the `sqlite` drivers: an in-memory database, gone at exit. */
 export const SQLITE_PATH = ':memory:'
 

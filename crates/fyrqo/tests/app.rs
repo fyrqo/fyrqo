@@ -209,7 +209,7 @@ fn endpoints_methods_and_bodies() {
 fn a_page_and_an_endpoint_at_one_url_vary_on_accept() {
     let mut news = Route::new("/news");
     let mut p = page(|_| "news".into());
-    p.revalidate = Some(60.0);
+    p.revalidate = Some(fyrqo::Revalidate::after(60.0));
     news.page = Some(p);
     let mut solo = Route::new("/solo");
     solo.page = Some(page(|_| "solo".into()));
@@ -426,7 +426,7 @@ mod http_body_util_like {
 fn isr_caches_with_hit_and_miss() {
     let mut r = Route::new("/news");
     let mut p = page(|props| format!("n{}", props.get("data").to_js_string()));
-    p.revalidate = Some(60.0);
+    p.revalidate = Some(fyrqo::Revalidate::after(60.0));
     r.page = Some(p);
     let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let c = counter.clone();
@@ -450,16 +450,16 @@ fn isr_caches_with_hit_and_miss() {
     assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-/// A `/news` page with `revalidate = 0.05` that renders the number of times its loader ran, under `isr`.
-fn isr_app(isr: fyrqo::spec::IsrOptions) -> (App, Arc<std::sync::atomic::AtomicU32>) {
+/// A `/news` page with `revalidate = 0.05` that renders the number of times its loader ran, under `app.revalidate`.
+fn isr_app(stale: Option<fyrqo::spec::Toggle<u64>>) -> (App, Arc<std::sync::atomic::AtomicU32>) {
     let mut r = Route::new("/news");
     let mut p = page(|props| format!("n{}", props.get("data").to_js_string()));
-    p.revalidate = Some(0.05);
+    p.revalidate = Some(fyrqo::Revalidate::after(0.05));
     r.page = Some(p);
     let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let c = counter.clone();
     let a = App::builder()
-        .options(AppOptions { isr: Some(isr), ..AppOptions::default() })
+        .options(AppOptions { revalidate: Some(fyrqo::spec::RevalidateDefaults { stale }), ..AppOptions::default() })
         .route(r)
         .loader("/news", move |_| {
             let n = c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -471,8 +471,8 @@ fn isr_app(isr: fyrqo::spec::IsrOptions) -> (App, Arc<std::sync::atomic::AtomicU
 }
 
 #[test]
-fn isr_serve_stale_false_renders_past_revalidate_for_the_request() {
-    let (a, counter) = isr_app(fyrqo::spec::IsrOptions { serve_stale: Some(false), ..Default::default() });
+fn isr_stale_false_renders_past_after_for_the_request() {
+    let (a, counter) = isr_app(Some(fyrqo::spec::Toggle::Off));
     let (_, h1, b1) = send(&a, req("GET", "/news", &[HTML], ""));
     assert_eq!(h1["x-fyrqo-cache"], "MISS");
     assert_eq!(h1["cache-control"], "public, max-age=0, s-maxage=0.05");
@@ -484,14 +484,14 @@ fn isr_serve_stale_false_renders_past_revalidate_for_the_request() {
 }
 
 #[test]
-fn isr_serves_stale_by_default_and_never_past_stale_while_revalidate() {
-    let (a, _) = isr_app(fyrqo::spec::IsrOptions::default());
+fn isr_serves_stale_by_default_and_never_past_stale() {
+    let (a, _) = isr_app(None);
     send(&a, req("GET", "/news", &[HTML], ""));
     std::thread::sleep(std::time::Duration::from_millis(80));
     let (_, h, _) = send(&a, req("GET", "/news", &[HTML], ""));
     assert_eq!(h["x-fyrqo-cache"], "STALE");
     // No stale window: the copy is too old to serve once revalidate has passed.
-    let (a, counter) = isr_app(fyrqo::spec::IsrOptions { stale_while_revalidate: Some(0), ..Default::default() });
+    let (a, counter) = isr_app(Some(fyrqo::spec::Toggle::On(0)));
     send(&a, req("GET", "/news", &[HTML], ""));
     std::thread::sleep(std::time::Duration::from_millis(80));
     let (_, h, _) = send(&a, req("GET", "/news", &[HTML], ""));
@@ -517,7 +517,7 @@ fn catalog_in(options: AppOptions, store: Option<Arc<dyn fyrqo::cache::CacheStor
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
     let mut r = Route::new("/catalog");
     let mut p = page(|props| format!("edition {}", props.get("data").to_js_string()));
-    p.revalidate = Some(300.0);
+    p.revalidate = Some(fyrqo::Revalidate::after(300.0));
     r.page = Some(p);
     let (edition, open, loaders) =
         (Arc::new(AtomicU32::new(1)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
@@ -913,7 +913,7 @@ fn isr_regenerates_with_the_locale_and_typed_search_of_the_request() {
     let mut p = page(|props| {
         format!("{}:{}", props.get("data").to_js_string(), props.get("search").get("page").to_js_string())
     });
-    p.revalidate = Some(60.0);
+    p.revalidate = Some(fyrqo::Revalidate::after(60.0));
     p.search = true;
     r.page = Some(p);
     let search: fyrqo::schema::Operation = serde_json::from_value(serde_json::json!({
@@ -941,12 +941,12 @@ fn isr_never_shares_a_page_marked_private_or_no_store() {
     // A loader marks its render private (a per-visitor page under `revalidate`).
     let mut r = Route::new("/me");
     let mut p = page(|props| format!("n{}", props.get("data").to_js_string()));
-    p.revalidate = Some(60.0);
+    p.revalidate = Some(fyrqo::Revalidate::after(60.0));
     r.page = Some(p);
     // The page itself says no-store.
     let mut fixed = Route::new("/fixed");
     let mut p = page(|_| "fixed".into());
-    p.revalidate = Some(60.0);
+    p.revalidate = Some(fyrqo::Revalidate::after(60.0));
     p.cache = Some("no-store".into());
     fixed.page = Some(p);
     let c = counter.clone();
@@ -976,7 +976,7 @@ fn isr_never_shares_a_page_marked_private_or_no_store() {
 fn session_app(opt_out: Option<(&'static str, &'static str)>) -> (App, Arc<std::sync::atomic::AtomicU32>) {
     let mut r = Route::new("/account");
     let mut p = page(|props| format!("<p>{}</p>", props.get("data").to_js_string()));
-    p.revalidate = Some(60.0);
+    p.revalidate = Some(fyrqo::Revalidate::after(60.0));
     r.page = Some(p);
     let counter = Arc::new(std::sync::atomic::AtomicU32::new(0));
     let c = counter.clone();
