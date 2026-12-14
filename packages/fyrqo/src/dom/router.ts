@@ -758,7 +758,10 @@ else {
     { passive: true },
   )
 }
-addEventListener('pagehide', noteScroll)
+// Leaving the document for good: the last position is written. Not when the page goes into the back/forward cache
+// (`persisted`): it comes back as it was, scroll included, and Chrome evicts a page that writes history while it is
+// put away (Lighthouse: "Page prevented back/forward cache restoration").
+window.addEventListener('pagehide', (e) => e.persisted || noteScroll())
 // The position owed is tried again each time the page grows, and given up once the visitor scrolls themselves.
 if (typeof ResizeObserver === 'function')
   new ResizeObserver(() => {
