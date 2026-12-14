@@ -1,5 +1,5 @@
 import type { Program } from 'oxc-parser'
-import { type AnyNode, isNode } from './ast.ts'
+import { type AnyNode, asNode, asNodes, isNode } from './ast.ts'
 
 export type IslandSite =
   | { kind: 'declaration'; name: string; end: number }
@@ -59,8 +59,7 @@ function hasDirective(body: AnyNode | undefined, directive: string): boolean {
  * `'use island'` directive (per function or for the whole file).
  */
 export function findIslands(program: Program, _source: string, clientPage = false): IslandSite[] {
-  const root = program as unknown as AnyNode
-  const fileWide = hasDirective(root, 'use island')
+  const fileWide = hasDirective(asNode(program), 'use island')
   const reactiveLocals = new Set<string>()
   for (const stmt of program.body) {
     if (stmt.type !== 'ImportDeclaration' || !REACTIVE_SOURCES.has(stmt.source.value)) continue
@@ -117,7 +116,7 @@ export function findIslands(program: Program, _source: string, clientPage = fals
     }
   }
 
-  for (const stmt of program.body as unknown as AnyNode[]) {
+  for (const stmt of asNodes(program.body)) {
     if (stmt.type === 'ExportNamedDeclaration' || stmt.type === 'ExportDefaultDeclaration') {
       const decl = stmt.declaration as AnyNode | null
       // `export const ssr = false`: the whole page renders in the browser, as one island.

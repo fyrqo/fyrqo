@@ -10,6 +10,15 @@ export interface Files {
   body(path: string, start: number, end: number): BodyInit
 }
 
+/**
+ * The stream `Readable.toWeb` gives. Node's types name `stream/web`'s own class, which is the global
+ * `ReadableStream` at run time on Node, Bun and Deno: checked here rather than cast.
+ */
+export function webStream(stream: unknown): ReadableStream<Uint8Array> {
+  if (stream instanceof ReadableStream) return stream
+  throw new TypeError('Readable.toWeb did not give a web ReadableStream')
+}
+
 export const nodeFiles: Files = {
   async stat(path) {
     const info = await stat(path).catch(() => null)
@@ -17,6 +26,6 @@ export const nodeFiles: Files = {
   },
   body(path, start, end) {
     if (end < start) return new Uint8Array(0)
-    return Readable.toWeb(createReadStream(path, { start, end })) as unknown as ReadableStream
+    return webStream(Readable.toWeb(createReadStream(path, { start, end })))
   },
 }

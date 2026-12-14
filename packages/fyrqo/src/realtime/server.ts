@@ -76,14 +76,19 @@ export class Session {
   token: string | null = null
   /** Runs after each frame is handled (the Durable Object host saves the connection's state). */
   afterFrame: (() => void) | null = null
+  readonly platform: Platform
   constructor(
     readonly id: string,
     readonly hub: Hub,
     readonly mod: ChannelModule,
     readonly locals: Record<string, unknown>,
     readonly url: URL,
-    readonly platform: Platform,
-  ) {}
+    platform: unknown,
+  ) {
+    // Whatever the host passed (or nothing): its shape is the app's generated `Platform`, which Fyrqo can't see.
+    // The one place a channel says so, as the request handler does for `ctx.platform`.
+    this.platform = platform as Platform
+  }
 
   send(frame: ServerFrame): void {
     if (this.closed) return
@@ -219,7 +224,7 @@ export class Hub {
     mod: ChannelModule,
     locals: Record<string, unknown>,
     url: URL,
-    platform: Platform,
+    platform: unknown,
     data: unknown,
     rooms: string[],
   ): Session {
@@ -258,7 +263,7 @@ export async function open(
   mod: ChannelModule,
   locals: Record<string, unknown>,
   url: URL,
-  platform: Platform,
+  platform: unknown,
   hub: Hub = hubFor(name),
   sse = false,
 ): Promise<Session | Response> {
@@ -307,8 +312,8 @@ export interface ChannelRequest {
   request: Request
   url: URL
   locals: Record<string, unknown>
-  /** `ctx.platform` of the request; handlers see it as `conn.platform`. */
-  platform?: Platform | undefined
+  /** `ctx.platform` of the request (whatever the host passed); handlers see it as `conn.platform`. */
+  platform?: unknown
   upgrade?: UpgradeWebSocket | undefined
   /** The hub to use instead of this process's one for the channel (a Durable Object's). */
   hub?: Hub
@@ -356,7 +361,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     ).WebSocketPair
     if (!r.upgrade && !pair)
       return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
-    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform, r.hub)
+    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, r.hub)
     if (opened instanceof Response) return opened
     const s = opened
     if (pair && r.hibernate) {
@@ -391,7 +396,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     return response
   }
   if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
-  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform as Platform, r.hub, true)
+  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, r.hub, true)
   if (opened instanceof Response) return opened
   const s = opened
   const enc = new TextEncoder()

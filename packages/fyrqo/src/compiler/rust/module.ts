@@ -3,7 +3,7 @@
  * functions, loaders/actions/endpoints/hooks become async handlers, helpers become functions,
  * module constants become functions and module `let`s become per-process state.
  */
-import { parseSync } from 'oxc-parser'
+import { type Program, parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions } from '#router'
 import { findIslands } from '../islands.ts'
@@ -44,7 +44,7 @@ export interface ModuleScan {
   rust: string
   kind: ModuleKind
   source: string
-  program: Node
+  program: Program
   /** Top-level declarations by local name. */
   locals: Map<string, Decl>
   /** Exported name → local name. */
@@ -98,7 +98,7 @@ export function scanModule(
   const parsed = parseSync(file, source, { lang: file.endsWith('.tsx') ? 'tsx' : 'ts' })
   const fatal = parsed.errors.filter((e) => e.severity === 'Error')
   if (fatal.length > 0) throw new PortableError(fatal[0]?.message ?? 'parse error', file, source, 0)
-  const program = parsed.program as unknown as Node
+  const program = parsed.program
   const scan: ModuleScan = {
     file,
     id,
@@ -264,7 +264,7 @@ export function scanModule(
     }
   }
   scan.clientOnly = kind === 'page' && scan.options.ssr === false
-  scan.islands = findIslands(program as never, source, scan.clientOnly).map((i) => i.name)
+  scan.islands = findIslands(program, source, scan.clientOnly).map((i) => i.name)
   return scan
 }
 

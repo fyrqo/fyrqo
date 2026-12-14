@@ -10,7 +10,6 @@
  */
 
 import { CHANNEL_LOCALS_HEADER } from '#config/defaults'
-import type { Platform } from '#router'
 import type { RealtimeOptions } from '#spec'
 import { CHANNEL_PREFIX, problemOf, type ServerFrame } from './protocol.ts'
 import {
@@ -177,7 +176,12 @@ export function channelsObject(
       for (const ws of state.getWebSockets()) this.restore(ws)
     }
 
-    private platform(cf?: unknown): Platform {
+    /** What the Worker passes as `ctx.platform`: its bindings, `waitUntil`, and the request's `cf`. */
+    private platform(cf?: unknown): {
+      env: Record<string, unknown>
+      ctx: { waitUntil(p: Promise<unknown>): void; passThroughOnException(): void }
+      cf?: unknown
+    } {
       const state = this.state
       return {
         env: this.env,
@@ -186,7 +190,7 @@ export function channelsObject(
           passThroughOnException() {},
         },
         ...(cf ? { cf } : {}),
-      } as unknown as Platform
+      }
     }
 
     private ns(): ChannelsNamespace | undefined {

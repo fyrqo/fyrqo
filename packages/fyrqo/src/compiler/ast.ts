@@ -24,6 +24,22 @@ export const isNode = (v: unknown): v is AnyNode =>
   'end' in v &&
   typeof v.end === 'number'
 
+/** `v` if it is a node of the tree, else `undefined`. */
+export const asNode = (v: unknown): AnyNode | undefined => (isNode(v) ? v : undefined)
+
+/** The nodes of a list of them, such as a program's or a block's `body` (an empty list when `v` is not one). */
+export const asNodes = (v: unknown): AnyNode[] => (Array.isArray(v) ? v.filter(isNode) : [])
+
+/**
+ * A node of oxc's typed tree (a `Program`, an `Expression`), to be read field by field. oxc's interfaces have no
+ * index signature, so this checks the node rather than casting it.
+ */
+export function anyNode(node: Spanned): AnyNode {
+  const v: unknown = node
+  if (isNode(v)) return v
+  throw new TypeError(`Not a syntax node: ${node.type}`)
+}
+
 /**
  * A node of the caller's node type: inside one tree, every node a pass reads has that type's shape, which
  * `isNode` checks. The one place that says so to the type checker.

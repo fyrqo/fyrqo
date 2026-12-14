@@ -577,7 +577,7 @@ shared.go = (href, options) => go(href, options)
 
 /* ---------------------------------------------------------------- events */
 
-function linkTarget(e: Event): URL | null {
+function linkTarget(e: Pick<Event, 'target'>): URL | null {
   const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
   if (!a || a.closest('[data-reload]') || a.hasAttribute('download')) return null
   if (a.target && a.target !== '_self') return null
@@ -803,7 +803,7 @@ if (config.prefetch !== 'none' && !saveData) {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue
         io.unobserve(entry.target)
-        const url = linkTarget({ target: entry.target } as unknown as Event)
+        const url = linkTarget({ target: entry.target })
         if (url && keyOf(url) !== keyOf(current)) prefetch(url)
       }
     })

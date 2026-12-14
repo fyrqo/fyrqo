@@ -74,9 +74,13 @@ export function n(node: Node, ...path: number[]): Node {
 
 /**
  * Creates a template from static HTML, parsed once on first use. Calling it returns a copy, after
- * running `bind` on it; while an island hydrates, the matching server nodes instead.
+ * running `bind` on it; while an island hydrates, a function that claims the matching server nodes
+ * where the value is inserted.
  */
-export function template(html: string, svg = false): (bind?: (el: Node) => void) => Node {
+export function template(
+  html: string,
+  svg = false,
+): (bind?: (el: Node) => void) => Node | (() => Node) {
   let node: Node | null = null
   return (bind) => {
     if (!node) {
@@ -101,10 +105,10 @@ export function template(html: string, svg = false): (bind?: (el: Node) => void)
     if (!cursor) return make()
     const owner = getOwner()
     let el: Node | undefined
-    return (() => {
+    return () => {
       el ??= runWithOwner(owner, () => untrack(make))
       return el
-    }) as unknown as Node
+    }
   }
 }
 
@@ -189,12 +193,12 @@ export function insert(parent: Node, value: Value, marker: Node | null = null): 
 }
 
 function classValue(v: Value): string | null | undefined {
-  if (v && typeof v === 'object' && !Array.isArray(v)) {
-    return Object.keys(v as Record<string, unknown>)
-      .filter((k) => (v as Record<string, unknown>)[k])
+  if (Array.isArray(v)) return v.filter(Boolean).join(' ')
+  if (v && typeof v === 'object')
+    return Object.keys(v)
+      .filter((k) => Reflect.get(v, k))
       .join(' ')
-  }
-  return Array.isArray(v) ? v.filter(Boolean).join(' ') : (v as string | null | undefined)
+  return v as string | null | undefined
 }
 
 function setAttr(el: Element, name: string, v: Value): void {
@@ -202,7 +206,7 @@ function setAttr(el: Element, name: string, v: Value): void {
   // An object (or array) for a custom element is one of its properties: `<pm-chart data={rows}>`, as in Svelte and
   // React 19. Strings, numbers and booleans stay attributes.
   else if (v && typeof v === 'object' && el.localName.includes('-')) {
-    ;(el as unknown as Record<string, unknown>)[name] = v
+    Reflect.set(el, name, v)
     return
   }
   // ARIA states are the words "true" and "false": `aria-pressed={false}` is a toggle that is off, not no toggle.
@@ -230,8 +234,7 @@ export function prop(el: Element, name: string, value: Value): void {
       keep = false
       return
     }
-    const target = el as unknown as Record<string, unknown>
-    if (target[name] !== v) target[name] = name === 'value' && v == null ? '' : v
+    if (Reflect.get(el, name) !== v) Reflect.set(el, name, name === 'value' && v == null ? '' : v)
   }
   if (reactive(value)) effect(() => set(read(value)))
   else set(value)
@@ -300,18 +303,17 @@ export function spread(el: HTMLElement, props: Record<string, unknown>): void {
 const registered = new Set<string>()
 
 function dispatch(e: Event): void {
-  const key = `$$${e.type}`
-  let node = e.target as (Node & Record<string, unknown>) | null
+  // biome-ignore lint/style/useTemplate: the runtime compresses 3 B smaller with it (the size budget).
+  const key = '$$' + e.type
+  let node: unknown = e.target
   Object.defineProperty(e, 'currentTarget', { configurable: true, get: () => node })
-  while (node) {
-    const handler = node[key]
-    if (typeof handler === 'function' && !(node as unknown as HTMLButtonElement).disabled) {
+  while (node instanceof Node) {
+    const handler: unknown = Reflect.get(node, key)
+    if (typeof handler === 'function' && !Reflect.get(node, 'disabled')) {
       handler.call(node, e)
       if (e.cancelBubble) return
     }
-    node = (node.parentNode ??
-      (node as unknown as ShadowRoot).host ??
-      null) as unknown as typeof node
+    node = node.parentNode ?? Reflect.get(node, 'host') ?? null
   }
 }
 

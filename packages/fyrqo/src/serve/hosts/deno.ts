@@ -1,4 +1,5 @@
 import { SERVER_RESERVE, WORKER_RESTART_DELAY } from '#config/defaults'
+import { hasMethods, isRecord } from '#config/guards'
 import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
 import { serveJobsOnly } from '../jobs.ts'
@@ -37,6 +38,21 @@ interface DenoLike {
     },
     handler: (request: Request, info: { remoteAddr: { hostname: string } }) => Promise<Response>,
   ): DenoServer
+}
+
+/** Whether `v` is the `Deno` global, with what this host uses of it (the types here don't declare it). */
+const isDeno = (v: unknown): v is DenoLike =>
+  isRecord(v) &&
+  isRecord(v.build) &&
+  typeof v.build.os === 'string' &&
+  typeof v.mainModule === 'string' &&
+  hasMethods(v, 'readTextFileSync', 'memoryUsage', 'upgradeWebSocket', 'serve')
+
+/** The `Deno` global; `serveDeno` runs on Deno only. */
+function denoGlobal(): DenoLike {
+  const deno: unknown = Reflect.get(globalThis, 'Deno')
+  if (isDeno(deno)) return deno
+  throw new Error('serveDeno runs on Deno: `Deno` is missing or not the one it knows')
 }
 
 /** A worker thread of this server is named `fyrqo-worker:<count>`. */
@@ -122,7 +138,7 @@ export function serveDeno(
   options: ServeOptions = {},
   argv: readonly string[] = [],
 ): Running {
-  const deno = (globalThis as unknown as { Deno: DenoLike }).Deno
+  const deno = denoGlobal()
   const opts = withDeployArgs(options, argv)
   if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'deno' })
   const inThread = threadCount()

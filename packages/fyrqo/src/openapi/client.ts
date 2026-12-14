@@ -130,6 +130,11 @@ type Loose = {
   signal?: AbortSignal
 }
 
+/** The client as it runs: each method sends what it is given and returns what the server sent. */
+interface UntypedClient extends Record<Method, (path: string, args?: Loose) => Promise<unknown>> {
+  call(contract: Callable, args?: Loose): Promise<unknown>
+}
+
 /** A contract as `call` reads it: its method and path, and its types. */
 interface Callable {
   readonly method: string
@@ -183,7 +188,10 @@ export function buildUrl(
 }
 
 /** Creates the typed client. Paths are route ids (`/api/users/[id]`) or OpenAPI paths. */
-export function createClient<P = ApiPaths & RoutePaths>(options: ClientOptions = {}): Client<P> {
+export function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
+// One request per method, whatever the path: the types of `P` describe what the server answers, which the client
+// can only send and hand back. What runs is the untyped client; the signature above is the typed view of it.
+export function createClient<P>(options: ClientOptions = {}): Client<P> | UntypedClient {
   const f = options.fetch ?? globalThis.fetch.bind(globalThis)
   const base = options.baseUrl ?? (typeof location === 'undefined' ? '' : location.origin)
   const call =
@@ -220,7 +228,7 @@ export function createClient<P = ApiPaths & RoutePaths>(options: ClientOptions =
     patch: call('patch'),
     delete: call('delete'),
     call: (c: Callable, args?: Loose) => call(c.method)(c.path, args),
-  } as unknown as Client<P>
+  }
 }
 
 export type * from './helpers.ts'

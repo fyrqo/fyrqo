@@ -17,6 +17,7 @@ import {
   REQUEST_TIMEOUT,
 } from '#config/defaults'
 import { withDeployArgs } from '../args.ts'
+import { webStream } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
@@ -90,7 +91,7 @@ export function toRequest(req: NodeRequest, res: NodeResponse): Request | null {
     method: req.method ?? 'GET',
     headers,
     signal: controller.signal,
-    ...(hasBody ? { body: Readable.toWeb(req) as unknown as ReadableStream, duplex: 'half' } : {}),
+    ...(hasBody ? { body: webStream(Readable.toWeb(req)), duplex: 'half' } : {}),
   } as RequestInit)
 }
 

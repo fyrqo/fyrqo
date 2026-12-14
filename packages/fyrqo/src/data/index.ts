@@ -302,15 +302,16 @@ export interface CachedPage {
 
 /**
  * Cached responses in Workers KV, shared by every isolate and location (eventually consistent: a copy
- * may stay stale elsewhere for up to a minute). Implements the server's `CacheStore`.
+ * may stay stale elsewhere for up to a minute). Implements the server's `CacheStore`, whose entries are `T`:
+ * stored as JSON and read back as they were written.
  */
-export function kvCache(
+export function kvCache<T = CachedPage>(
   bindings: Bindings,
   name: string | undefined,
   options: { prefix: string },
 ): {
-  get(key: string): Promise<CachedPage | undefined>
-  set(key: string, entry: CachedPage, options?: { ttl?: number }): Promise<void>
+  get(key: string): Promise<T | undefined>
+  set(key: string, entry: T, options?: { ttl?: number }): Promise<void>
   delete(key: string): Promise<void>
   keys(): Promise<string[]>
 } {
@@ -319,7 +320,7 @@ export function kvCache(
   return {
     async get(key) {
       const text = await kv().get(prefix + key)
-      return text === null ? undefined : (JSON.parse(text) as CachedPage)
+      return text === null ? undefined : (JSON.parse(text) as T)
     },
     async set(key, entry, options) {
       await kv().put(prefix + key, JSON.stringify(entry), kvTtl(options?.ttl))

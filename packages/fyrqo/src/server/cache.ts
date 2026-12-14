@@ -84,9 +84,9 @@ export function cacheStore(
   const driver = options?.driver ?? 'memory'
   if (driver === 'cloudflare-kv')
     // The entries are the server's own `CacheEntry`s, stored as JSON.
-    return kvCache(bindings, options?.binding, {
+    return kvCache<CacheEntry>(bindings, options?.binding, {
       prefix: options?.prefix ?? CACHE_KV_PREFIX,
-    }) as unknown as CacheStore
+    })
   if (driver !== 'memory') throw new Error(`cache.store: unsupported driver "${driver}"`)
   return memoryCache(max)
 }

@@ -5,7 +5,7 @@
 import { dirname, relative } from 'node:path'
 import type { Program } from 'oxc-parser'
 import { href } from '#router'
-import { type AnyNode, isNode } from './ast.ts'
+import { type AnyNode, anyNode, asNode, asNodes, isNode } from './ast.ts'
 
 function visit(node: AnyNode, fn: (child: AnyNode) => boolean | undefined): void {
   for (const key in node) {
@@ -61,7 +61,7 @@ export function routeIdIssues(
 ): RouteIdIssue[] {
   const issues: RouteIdIssue[] = []
   const names = CHECKED[file.kind]
-  visit(program as unknown as AnyNode, (n) => {
+  visit(anyNode(program), (n) => {
     if (n.type !== 'TSTypeReference') return undefined
     const name = (n.typeName as AnyNode | undefined)?.name
     if (typeof name !== 'string' || !names.includes(name)) return undefined
@@ -144,8 +144,6 @@ function inlined(n: AnyNode): string | undefined {
   }
 }
 
-const asNode = (v: unknown): AnyNode | undefined => (isNode(v) ? v : undefined)
-const asNodes = (v: unknown): AnyNode[] => (Array.isArray(v) ? v.filter(isNode) : [])
 /** The name of an `Identifier` node. */
 const nameOf = (v: unknown): string | undefined => {
   const n = asNode(v)
@@ -223,7 +221,7 @@ function scopeNames(node: AnyNode): string[] {
  */
 export function inlineHref(source: string, program: Program): string {
   const locals = new Set<string>()
-  for (const stmt of program.body as unknown as AnyNode[]) {
+  for (const stmt of asNodes(program.body)) {
     if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type') continue
     if (!HREF_SOURCES.has((stmt.source as AnyNode).value as string)) continue
     for (const sp of stmt.specifiers as AnyNode[]) {
@@ -250,7 +248,7 @@ export function inlineHref(source: string, program: Program): string {
       return false
     })
   }
-  walk(program as unknown as AnyNode, new Set())
+  walk(anyNode(program), new Set())
   let out = source
   for (const e of edits.sort((a, b) => b.start - a.start))
     out = out.slice(0, e.start) + e.text + out.slice(e.end)
