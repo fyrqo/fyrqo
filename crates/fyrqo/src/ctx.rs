@@ -47,8 +47,9 @@ pub struct Ctx {
     pub(crate) session_error: Option<Arc<str>>,
     /// This request's CSP nonce (`security.cspNonce`).
     pub(crate) nonce: Option<Arc<str>>,
-    /// This request's id (`ctx.requestId`).
-    pub(crate) request_id: Arc<str>,
+    /// This request's id (`ctx.requestId`), drawn when first read: most requests are never logged or reported. Shared
+    /// by the copies made past routing, so they all read the same one.
+    pub(crate) request_id: Arc<std::sync::OnceLock<Box<str>>>,
     /// `audit` from hooks: where `ctx.audit` events go; without it, one JSON line on stdout.
     pub(crate) audit_sink: Option<crate::app::AuditFn>,
 }
@@ -78,7 +79,7 @@ impl Ctx {
             session: None,
             session_error: None,
             nonce: None,
-            request_id: Arc::from(""),
+            request_id: Arc::default(),
             audit_sink: None,
         }
     }
@@ -235,7 +236,7 @@ impl Ctx {
     }
     /// `ctx.session.id`.
     pub fn session_id(&self) -> Result<Value> {
-        self.with_session(|s| Value::str(s.id.as_str()))
+        self.with_session(|s| Value::str(s.id()))
     }
     /// `ctx.session.isNew`.
     pub fn session_is_new(&self) -> Result<Value> {
@@ -283,7 +284,7 @@ impl Ctx {
 
     /// `ctx.requestId`.
     pub fn request_id(&self) -> &str {
-        &self.request_id
+        self.request_id.get_or_init(|| crate::app::request_id_of(&self.headers, &*self.platform).into())
     }
     /// `ctx.nonce`: this request's CSP nonce, `undefined` without `security.cspNonce`.
     pub fn nonce(&self) -> Value {

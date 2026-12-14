@@ -25,7 +25,10 @@ export const TRUSTED_TYPES_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrq
 export const CLOUDFLARE_OPTIONS_KEY: unique symbol = /* @__PURE__ */ Symbol.for(
   'fyrqo.cloudflare.options',
 )
-/** The request's session (`ctx.session`), in its scope: `session`-scoped stores load from it and save to it. */
+/**
+ * The request's session holder (`{ session }`, the session made when read), in its scope: `session`-scoped stores
+ * load from it and save to it.
+ */
 export const SESSION_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.session')
 /** What runs when the request's response is ready, before its session is written (a `Set` of functions). */
 export const END_KEY: unique symbol = /* @__PURE__ */ Symbol.for('fyrqo.end')

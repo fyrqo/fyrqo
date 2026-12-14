@@ -50,6 +50,48 @@ describe('request ids and handleError', () => {
     expect(ids[3]).toBe('4bf92f3577b34da6a3ce929d0e0e4736')
   })
 
+  test('a request draws its id only when something reads it, and then keeps it', async () => {
+    const reads: string[] = []
+    const app = createHandler({
+      manifest: { islands: {}, loader: '' },
+      routes: [
+        {
+          id: '/quiet',
+          pattern: '/quiet',
+          layouts: [],
+          endpoint: { GET: () => new Response('ok') },
+        },
+        {
+          id: '/read',
+          pattern: '/read',
+          layouts: [],
+          endpoint: {
+            GET: (ctx) => {
+              reads.push(ctx.requestId, ctx.requestId)
+              return new Response('ok')
+            },
+          },
+        },
+      ],
+    })
+    const random = crypto.randomUUID
+    let drawn = 0
+    crypto.randomUUID = () => {
+      drawn++
+      return random.call(crypto)
+    }
+    try {
+      await app(new Request('http://localhost/quiet'))
+      expect(drawn).toBe(0)
+      await app(new Request('http://localhost/read'))
+      expect(drawn).toBe(1)
+      expect(reads[0]).toMatch(/^[\da-f-]{36}$/)
+      expect(reads[1]).toBe(reads[0] ?? '')
+    } finally {
+      crypto.randomUUID = random
+    }
+  })
+
   test('unexpected errors reach handleError with the request; expected ones do not', async () => {
     seen.length = 0
     const res = await get('/boom', { 'x-request-id': 'r-9' })

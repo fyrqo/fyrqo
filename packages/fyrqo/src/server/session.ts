@@ -223,17 +223,38 @@ export const noSession: Session = unavailableSession(
  * still work.
  */
 export function requestSession(
-  cookies: () => Record<string, string>,
+  cookie: (name: string) => string | undefined,
   config: SessionConfig,
   platform: unknown,
   dev: boolean,
-  onEvent?: (event: string) => void,
+  onEvent: (event: string) => void = () => {},
   kv?: KvStore,
 ): LoadedSession | Promise<LoadedSession> {
   const secrets = sessionKeys(config, platform, dev)
   // Without keys nothing is read: not the cookies, and no promise to wait for.
   if (typeof secrets === 'string') return unavailable(secrets)
-  return loadSession(cookies(), config, secrets, onEvent, kv)
+  const raw = cookie(config.cookie)
+  const store = storeOf(config, kv)
+  if (raw) return opened(raw, config, secrets, onEvent, store)
+  // A visitor without a session: one is made if the request reads it, else nothing is.
+  return new Unopened(() => sessionOf(null, undefined, config, secrets, onEvent, store))
+}
+
+/** A new session, made when it is first read: most requests without one never read it. */
+class Unopened implements LoadedSession {
+  #made: LoadedSession | undefined
+  readonly #make: () => LoadedSession
+  constructor(make: () => LoadedSession) {
+    this.#make = make
+  }
+  get session(): Session {
+    this.#made ??= this.#make()
+    return this.#made.session
+  }
+  // Never read, so never written: a new session with nothing in it sends no cookie.
+  commit(): string | null | Promise<string | null> {
+    return this.#made ? this.#made.commit() : null
+  }
 }
 
 /** Sessions without usable keys, by why: one each, not one per request, as nothing in them changes. */
@@ -250,13 +271,17 @@ function unavailable(why: string): LoadedSession {
 
 /** A session read from the request, and what it writes to the response. */
 export interface LoadedSession {
-  session: Session
+  readonly session: Session
   /** The `Set-Cookie` value to send, if the session changed or must be kept alive; `null` otherwise. */
   commit(): string | null | Promise<string | null>
 }
 
-/** Reads the session from the request's cookies. */
-export async function loadSession(
+/**
+ * Reads the session from the request's cookies. A request without the cookie gets an empty session at once: there is
+ * nothing to open or look up, and nothing to wait for, so an app that has sessions costs a visitor without one
+ * almost nothing.
+ */
+export function loadSession(
   cookies: Record<string, string>,
   config: SessionConfig,
   secrets: readonly string[],
@@ -264,30 +289,75 @@ export async function loadSession(
   onEvent: (event: string) => void = () => {},
   /** `ctx.kv`, for `store: 'kv'`. */
   kv?: KvStore,
-): Promise<LoadedSession> {
-  const t = now()
+): LoadedSession | Promise<LoadedSession> {
   const raw = cookies[config.cookie]
-  let payload = raw ? await openSession(raw, secrets, config.cookie) : null
-  // Past the absolute or the idle timeout: as if there were none.
-  if (payload && (t - payload.c >= config.maxAge || t - payload.a >= config.idle)) payload = null
-  const store = config.store === 'kv' ? kv : undefined
-  if (config.store === 'kv' && !store)
+  const store = storeOf(config, kv)
+  if (!raw) return sessionOf(null, raw, config, secrets, onEvent, store)
+  return opened(raw, config, secrets, onEvent, store)
+}
+
+/** `ctx.kv` when sessions are kept there. */
+function storeOf(config: SessionConfig, kv: KvStore | undefined): KvStore | undefined {
+  if (config.store !== 'kv') return undefined
+  if (!kv)
     throw new Error("[fyrqo] app.session.store 'kv' needs ctx.kv (`data.kv` in fyrqo.config.ts)")
+  return kv
+}
+
+/** The session a cookie carries. */
+const opened = (
+  raw: string,
+  config: SessionConfig,
+  secrets: readonly string[],
+  onEvent: (event: string) => void,
+  store: KvStore | undefined,
+): Promise<LoadedSession> =>
+  openPayload(raw, config, secrets, store).then((payload) =>
+    sessionOf(payload, raw, config, secrets, onEvent, store),
+  )
+
+/** The payload of a session cookie, or `null` when it is invalid, timed out or ended on the server. */
+async function openPayload(
+  raw: string,
+  config: SessionConfig,
+  secrets: readonly string[],
+  store: KvStore | undefined,
+): Promise<Payload | null> {
+  const t = now()
+  const payload = await openSession(raw, secrets, config.cookie)
+  // Past the absolute or the idle timeout: as if there were none.
+  if (!payload || t - payload.c >= config.maxAge || t - payload.a >= config.idle) return null
+  if (!store) return payload
   // The data of a stored session: none there means it was ended on the server.
-  if (payload && store) {
-    const data =
-      payload.s === 1 ? await store.get<SessionValues>(SESSION_KV_PREFIX + payload.i) : null
-    payload = data && typeof data === 'object' ? { ...payload, d: data } : null
-  }
+  const data =
+    payload.s === 1 ? await store.get<SessionValues>(SESSION_KV_PREFIX + payload.i) : null
+  return data && typeof data === 'object' ? { ...payload, d: data } : null
+}
+
+/** The session over `payload` (a new one when `null`), and what it writes to the response. */
+function sessionOf(
+  payload: Payload | null,
+  raw: string | undefined,
+  config: SessionConfig,
+  secrets: readonly string[],
+  onEvent: (event: string) => void,
+  store: KvStore | undefined,
+): LoadedSession {
   /** Ids whose stored data goes when the answer is written: replaced by `regenerate`, or ended by `destroy`. */
   const gone: string[] = []
   const isNew = !payload
-  let state: Payload = payload ?? { i: newId(), d: {}, c: t, a: t }
+  const t = now()
+  // A new session's id is drawn when something reads it or it is written: '' until then.
+  let state: Payload = payload ?? { i: '', d: {}, c: t, a: t }
+  const idOf = (): string => {
+    if (!state.i) state.i = newId()
+    return state.i
+  }
   let dirty = false
   let destroyed = false
   const session: Session = {
     get id() {
-      return state.i
+      return idOf()
     },
     isNew,
     get: (key) => state.d[key],
@@ -305,48 +375,52 @@ export async function loadSession(
     },
     async regenerate() {
       onEvent('session.regenerated')
-      gone.push(state.i)
+      if (state.i) gone.push(state.i)
       state = { ...state, i: newId(), r: now() }
       dirty = true
       destroyed = false
     },
     destroy() {
       onEvent('session.destroyed')
-      gone.push(state.i)
-      state = { i: newId(), d: {}, c: now(), a: now() }
+      if (state.i) gone.push(state.i)
+      state = { i: '', d: {}, c: now(), a: now() }
       destroyed = true
       dirty = false
     },
     authAge: () => (state.r === undefined ? undefined : now() - state.r),
   }
   const options: CookieOptions = { httpOnly: true, secure: true, sameSite: 'lax', path: '/' }
+  const seal = async (): Promise<string> => {
+    idOf()
+    state.a = now()
+    const left = Math.max(0, state.c + config.maxAge - state.a)
+    let sealed: Payload = state
+    if (store) {
+      // The store keeps the data as long as the session can live; the cookie carries only the id.
+      await store.set(SESSION_KV_PREFIX + idOf(), state.d, { ttl: Math.min(left, config.idle) })
+      sealed = { ...state, d: {}, s: 1 }
+    }
+    return serializeCookie(
+      config.cookie,
+      await sealSession(sealed, secrets[0] ?? '', config.cookie),
+      { ...options, maxAge: left },
+    )
+  }
+  // Synchronous when there is nothing to write, the common case: no promise for the response to wait on.
+  const write = (): string | null | Promise<string> => {
+    if (destroyed) return raw ? serializeCookie(config.cookie, '', { ...options, maxAge: 0 }) : null
+    const empty = Object.keys(state.d).length === 0
+    if (empty && !raw) return null
+    // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
+    const stale = now() - state.a >= Math.floor(config.idle / 4)
+    if (!dirty && !stale) return null
+    return seal()
+  }
+  const forget = async (kv: KvStore): Promise<void> => {
+    for (const id of gone.splice(0)) await kv.delete(SESSION_KV_PREFIX + id)
+  }
   return {
     session,
-    async commit() {
-      if (store) for (const id of gone.splice(0)) await store.delete(SESSION_KV_PREFIX + id)
-      if (destroyed)
-        return raw ? serializeCookie(config.cookie, '', { ...options, maxAge: 0 }) : null
-      const empty = Object.keys(state.d).length === 0
-      if (empty && !raw) return null
-      // Kept alive: written again once a quarter of the idle time has passed, so busy sessions don't time out.
-      const stale = now() - state.a >= Math.floor(config.idle / 4)
-      if (!dirty && !stale) return null
-      state.a = now()
-      const left = Math.max(0, state.c + config.maxAge - state.a)
-      let sealed: Payload = state
-      if (store) {
-        // The store keeps the data as long as the session can live; the cookie carries only the id.
-        await store.set(SESSION_KV_PREFIX + state.i, state.d, { ttl: Math.min(left, config.idle) })
-        sealed = { ...state, d: {}, s: 1 }
-      }
-      return serializeCookie(
-        config.cookie,
-        await sealSession(sealed, secrets[0] ?? '', config.cookie),
-        {
-          ...options,
-          maxAge: left,
-        },
-      )
-    },
+    commit: () => (store && gone.length ? forget(store).then(write) : write()),
   }
 }

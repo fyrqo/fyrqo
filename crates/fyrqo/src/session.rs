@@ -244,7 +244,7 @@ impl State {
         State {
             stored: false,
             gone: Vec::new(),
-            id: new_id(),
+            id: String::new(),
             data: serde_json::Map::new(),
             created: now,
             active: now,
@@ -269,16 +269,29 @@ impl State {
             self.dirty = true;
         }
     }
+    /// The session's id, drawn on first use for a new session (empty until then: most requests never use theirs).
+    pub fn id(&mut self) -> &str {
+        if self.id.is_empty() {
+            self.id = new_id();
+        }
+        &self.id
+    }
+    /// The id this session had, if one was drawn, so its stored data can go.
+    fn forget_id(&mut self) {
+        let id = std::mem::take(&mut self.id);
+        if !id.is_empty() {
+            self.gone.push(id);
+        }
+    }
     pub fn regenerate(&mut self, now: i64) {
-        self.gone.push(std::mem::take(&mut self.id));
+        self.forget_id();
         self.id = new_id();
         self.regenerated = Some(now);
         self.dirty = true;
         self.destroyed = false;
     }
     pub fn destroy(&mut self, now: i64) {
-        self.gone.push(std::mem::take(&mut self.id));
-        self.id = new_id();
+        self.forget_id();
         self.data.clear();
         self.created = now;
         self.active = now;
@@ -327,7 +340,7 @@ impl State {
         self.active = now;
         let left = (self.created + cfg.max_age as i64 - self.active).max(0);
         let mut payload = serde_json::Map::new();
-        payload.insert("i".into(), self.id.clone().into());
+        payload.insert("i".into(), self.id().to_string().into());
         let data = serde_json::Value::Object(self.data.clone());
         if cfg.store_kv {
             // The store keeps the data as long as the session can live; the cookie carries only the id.
@@ -487,6 +500,23 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json).expect("json");
         assert_eq!(v["d"]["userId"], "u1");
         assert_eq!(v["c"], 1000);
+    }
+
+    #[test]
+    fn a_new_session_draws_its_id_on_first_use() {
+        let mut fresh = State::fresh(0, false);
+        assert!(fresh.id.is_empty(), "drawn before use");
+        let id = fresh.id().to_string();
+        assert_eq!(id.len(), 22);
+        assert_eq!(fresh.id(), id, "the id stays");
+        // Ended before an id was drawn: nothing stored under one to remove.
+        let mut unused = State::fresh(0, false);
+        unused.destroy(1);
+        assert!(unused.gone.is_empty() && unused.id.is_empty());
+        // Ended after: its id goes, and the next is drawn when used.
+        fresh.destroy(1);
+        assert_eq!(fresh.gone, vec![id.clone()]);
+        assert_ne!(fresh.id(), id);
     }
 
     #[test]

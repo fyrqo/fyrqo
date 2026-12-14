@@ -699,7 +699,8 @@ function fromSession(
   fields: Fields,
   arrive: (data: Data, from: string) => void,
 ): void {
-  const session: unknown = request.data.get(SESSION_KEY)
+  // The server keeps the request's session behind a getter (`{ session }`): it is made when read.
+  const session: unknown = Reflect.get(Object(request.data.get(SESSION_KEY)), 'session')
   const ends: unknown = request.data.get(END_KEY)
   if (!isSession(session) || !(ends instanceof Set)) {
     if (import.meta.env.DEV)

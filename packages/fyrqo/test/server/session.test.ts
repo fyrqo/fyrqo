@@ -5,7 +5,12 @@ import { compile } from '#compiler'
 import type { PageModule } from '#router'
 import { SERVER_EXPORTS } from '../../src/compiler/server-exports.ts'
 import { securityRule } from '../../src/config/headers.ts'
-import { createCookies, parseCookies, serializeCookie } from '../../src/server/cookies.ts'
+import {
+  cookieNamed,
+  createCookies,
+  parseCookies,
+  serializeCookie,
+} from '../../src/server/cookies.ts'
 import { createHandler, redirect } from '../../src/server/handler.ts'
 import {
   loadSession,
@@ -44,6 +49,13 @@ describe('cookies', () => {
       d: '%zz',
     })
     expect(parseCookies(null)).toEqual({})
+    // One cookie, read as the jar reads it, without parsing a header that does not name it.
+    const header = 'xsid=1; sid=%2Fa; sid=2'
+    expect(cookieNamed(header, 'sid')).toBe(parseCookies(header).sid ?? '')
+    expect(cookieNamed(header, 'sid')).toBe('/a')
+    expect(cookieNamed('xsid=1', 'sid')).toBeUndefined()
+    expect(cookieNamed('a=1', 'sid')).toBeUndefined()
+    expect(cookieNamed(null, 'sid')).toBeUndefined()
   })
   test('serialize: secure defaults, options, and what browsers would refuse', () => {
     expect(serializeCookie('theme', 'dark mode')).toBe(
@@ -166,6 +178,62 @@ describe('sessions', () => {
     expect(await empty.commit()).toBeNull()
   })
 
+  test('without the cookie: the session is there at once, and costs nothing until used', async () => {
+    const config = sessionConfig({}, false)
+    const loaded = loadSession({}, config, [KEY])
+    // No promise: nothing to open, so a request without a session does not wait for one.
+    if (loaded instanceof Promise)
+      throw new Error('a request without the cookie waited for its session')
+    expect(loaded.commit()).toBeNull()
+    expect(loaded.session.isNew).toBe(true)
+    // The id is drawn when read, and stays.
+    const id = loaded.session.id
+    expect(id).toMatch(/^[\w-]{22}$/)
+    expect(loaded.session.id).toBe(id)
+    // Written, it is sealed with that id, and a later request reads it back.
+    loaded.session.set('user', 'ada')
+    const cookie = await loaded.commit()
+    const sealed = cookie?.split(';')[0]?.split('=').slice(1).join('=') ?? ''
+    const again = await loadSession({ [config.cookie]: sealed }, config, [KEY])
+    expect(again.session.id).toBe(id)
+    expect(again.session.get('user')).toBe('ada')
+    // Never read: an id is drawn when it is written.
+    const unread = loadSession({}, config, [KEY])
+    if (unread instanceof Promise) throw new Error('waited')
+    unread.session.set('n', 1)
+    const written = await unread.commit()
+    const back = await loadSession(
+      { [config.cookie]: written?.split(';')[0]?.split('=').slice(1).join('=') ?? '' },
+      config,
+      [KEY],
+    )
+    expect(back.session.id).toMatch(/^[\w-]{22}$/)
+    expect(back.session.get('n')).toBe(1)
+  })
+
+  test("a request's session without the cookie: none until read, and written once used", async () => {
+    const config = sessionConfig({}, false)
+    const platform = { env: { SESSION_SECRET: KEY } }
+    const untouched = requestSession(() => undefined, config, platform, false)
+    if (untouched instanceof Promise)
+      throw new Error('a request without the cookie waited for its session')
+    expect(untouched.commit()).toBeNull()
+    const used = requestSession(() => undefined, config, platform, false)
+    if (used instanceof Promise) throw new Error('waited')
+    used.session.set('user', 'ada')
+    expect(used.session.isNew).toBe(true)
+    const cookie = await used.commit()
+    const sealed = cookie?.split(';')[0]?.split('=').slice(1).join('=') ?? ''
+    const back = await requestSession(
+      (name) => (name === config.cookie ? sealed : undefined),
+      config,
+      platform,
+      false,
+    )
+    expect(back.session.get('user')).toBe('ada')
+    expect(back.session.isNew).toBe(false)
+  })
+
   test('config and keys: defaults, dev cookie name, rotation, and what is refused', () => {
     expect(sessionConfig({}, false).cookie).toBe('__Host-fyrqo-session')
     expect(sessionConfig({}, true).cookie).toBe('fyrqo-session')
@@ -209,7 +277,7 @@ describe('sessions', () => {
     let sessions: Awaited<ReturnType<typeof requestSession>>[]
     try {
       sessions = await Promise.all(
-        Array.from({ length: 3 }, () => requestSession(() => ({}), config, {}, false)),
+        Array.from({ length: 3 }, () => requestSession(() => undefined, config, {}, false)),
       )
     } finally {
       globalThis.Error = real

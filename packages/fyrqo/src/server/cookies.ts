@@ -33,6 +33,14 @@ export function serializeCookie(name: string, value: string, options: CookieOpti
   return out
 }
 
+/**
+ * The value of one cookie in a `Cookie` header, as `ctx.cookies.get` reads it: a header without its name is not
+ * parsed, so a request without the cookie pays a search.
+ */
+export function cookieNamed(header: string | null, name: string): string | undefined {
+  return header?.includes(name) ? parseCookies(header)[name] : undefined
+}
+
 /** `ctx.cookies` over a request's `Cookie` header, appending `Set-Cookie` to `headers`. */
 export function createCookies(request: Request, headers: Headers): Cookies {
   let jar: Record<string, string> | undefined

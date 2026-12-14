@@ -54,6 +54,7 @@ import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realti
 import type {
   AuditEvent,
   Boundary,
+  Cookies,
   EndpointModule,
   ErrorProps,
   Fallback,
@@ -80,7 +81,7 @@ import {
   registerStore,
   waitUntil,
 } from './cache.ts'
-import { createCookies } from './cookies.ts'
+import { cookieNamed, createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
 import {
   htmlLang,
@@ -1273,21 +1274,35 @@ export function createHandler(app: App): Handler {
           userAgent: request.headers.get('user-agent'),
         })
       : undefined
-    const cookies = createCookies(request, headers)
-    const requestId = requestIdOf(request, platform)
+    // The jar is made when `ctx.cookies` is read; the session needs only its own cookie, found without it.
+    let jar: Cookies | undefined
+    const cookieHeader = sessions ? request.headers.get('cookie') : null
+    // Drawn when read (a log, an audit event, an error page): most requests are none of those.
+    let requestId: string | undefined
+    const idOf = (): string => {
+      requestId ??= requestIdOf(request, platform)
+      return requestId
+    }
     const locals: Record<string, unknown> = {}
     const audit = (event: string, details: Record<string, unknown> = {}): void =>
       writeAudit(
         event,
         details,
-        requestId,
+        idOf(),
         clientAddress(request, platform) ?? null,
         locals,
         traceIdOf(platform),
       )
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
     const reading = sessions
-      ? requestSession(cookies.getAll, sessions, platform, dev, audit, kv)
+      ? requestSession(
+          (name) => cookieNamed(cookieHeader, name),
+          sessions,
+          platform,
+          dev,
+          audit,
+          kv,
+        )
       : undefined
     const loaded = reading instanceof Promise ? await reading : reading
     const base: HookContext = {
@@ -1303,25 +1318,36 @@ export function createHandler(app: App): Handler {
       files,
       // A configured locale (resolution only returns those), or the app's `lang`.
       locale: (loc?.locale ?? app.options?.lang ?? LANG) as Locale,
-      cookies,
-      session: loaded?.session ?? noSession,
-      requestId,
+      get cookies() {
+        jar ??= createCookies(request, headers)
+        return jar
+      },
+      // Read when used: a request that never touches its session makes none.
+      get session() {
+        return loaded ? loaded.session : noSession
+      },
+      get requestId() {
+        return idOf()
+      },
     }
     // Set, not spread in: no object made per request for a CSP that is off.
     if (nonce) base.nonce = nonce
     const hook = app.hooks?.handle
-    const run = async (ctx: HookContext): Promise<Response> => {
-      const response = await dispatch(ctx, headers, loc)
-      return loc ? localized(response, ctx, loc) : response
-    }
-    const answer = async (): Promise<Response> => {
-      if (!hook) return run(base)
-      try {
-        return await hook({ ctx: base, resolve: run })
-      } catch (e) {
-        return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
-      }
-    }
+    // Plain functions, not async ones, where they only hand a promise on: each async layer is a frame and more
+    // microtask turns on every request.
+    const run = loc
+      ? async (ctx: HookContext): Promise<Response> =>
+          localized(await dispatch(ctx, headers, loc), ctx, loc)
+      : (ctx: HookContext): Promise<Response> => dispatch(ctx, headers, loc)
+    const answer = hook
+      ? async (): Promise<Response> => {
+          try {
+            return await hook({ ctx: base, resolve: run })
+          } catch (e) {
+            return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
+          }
+        }
+      : (): Promise<Response> => run(base)
     // The request's scope: one instance of each store for its hooks, guards, loaders, actions, endpoints and renders
     // (made here, so a render's copy of the scope shares it). The session's part only when there is one.
     const data = new Map<unknown, unknown>()
@@ -1330,7 +1356,8 @@ export function createHandler(app: App): Handler {
     const scope = { data }
     if (!loaded) return runInRequest(scope, answer)
     const ends = new Set<() => void>()
-    data.set(SESSION_KEY, loaded.session)
+    // The loaded session, not the session: a `session` store reads it, so that a request without one makes none.
+    data.set(SESSION_KEY, loaded)
     data.set(END_KEY, ends)
     const response = await runInRequest(scope, answer)
     // Before the session is written: `session`-scoped stores save into it.
@@ -1430,7 +1457,9 @@ export function createHandler(app: App): Handler {
       const ctx: RequestContext = { ...base, params: {}, search: {} }
       return fromThrown(notFound(), ctx, headers, null)
     }
-    const ctx: RequestContext = { ...base, params: found.params as Params, search: {} }
+    // The request's context itself, not a copy: a spread would read every getter on it, and the request id is one
+    // so that a request nobody logs or reports draws none.
+    const ctx: RequestContext = Object.assign(base, { params: found.params as Params, search: {} })
     const { route } = found
     try {
       // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.

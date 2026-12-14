@@ -941,7 +941,6 @@ impl App {
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
         ctx.files = inner.files.clone();
-        ctx.request_id = request_id_of(&ctx.headers, &*ctx.platform).into();
         ctx.audit_sink = inner.audit.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
         let session = match &inner.options.session {
@@ -1996,7 +1995,7 @@ pub fn params_of(ctx: &Ctx) -> &Params {
 }
 
 /// The request's id: the host's, a valid `X-Request-Id`, the trace id of `traceparent`, or a new one.
-fn request_id_of(headers: &HeaderMap, platform: &dyn Platform) -> String {
+pub(crate) fn request_id_of(headers: &HeaderMap, platform: &dyn Platform) -> String {
     if let Some(id) = platform.request_id().filter(|i| !i.is_empty()) {
         return id;
     }
