@@ -86,7 +86,7 @@ ctx.session.get('userId'); ctx.session.set('userId', id); await ctx.session.rege
   Insecure options need an explicit flag, and production warns about them.
 - **Sessions:**
   - **Encrypted and signed cookie** (AES-GCM through Web Crypto, available on every runtime), or a store:
-    `ctx.kv`, D1/SQLite, Redis/Valkey, or your own (`SessionStore` interface).
+    `ctx.kv`, or your own (`SessionStore` interface; RFC 0023: Fyrqo ships interfaces, not drivers).
   - **Key rotation:** the first key signs; any listed key verifies.
   - **Absolute and idle timeouts.**
   - **`regenerate()`** after sign-in, against session fixation.
@@ -94,7 +94,7 @@ ctx.session.get('userId'); ctx.session.set('userId', id); await ctx.session.rege
 - Defaults live in `defaults.ts`.
 
 **Stores for all of this.** Sessions, rate limits, idempotency keys and the response cache each take a `store`:
-any `KvStore` or `Database` from `data`, or a driver object. RFC 0023 makes the drivers pluggable (Redis/Valkey,
+any `KvStore` or `Database` from `data`, or a driver object. RFC 0023 makes the drivers pluggable (the app's own,
 Postgres, the app's own).
 
 ### 3. Authentication and authorization
@@ -122,7 +122,7 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 - **Rate limiting:**
   - **Config:** `rateLimit: { '/login': { limit: 5, window: '1m', key: 'ip' }, '/api/**': { … } }`, or
     `export const rateLimit` in a route.
-  - **Stores:** memory (one instance), `ctx.kv`, Redis/Valkey, or Cloudflare's rate-limiting binding.
+  - **Stores:** memory (one instance), `ctx.kv` (any `KvStore` driver), or Cloudflare's rate-limiting binding.
   - **Response:** `429` with `RateLimit` and `Retry-After` headers (the IETF RateLimit header fields).
   - **Both runtimes.**
 - **Idempotency keys** for actions and endpoints: `export const idempotent = { ttl: '24h' }`.
@@ -199,7 +199,7 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 - **Container:** a reference `Dockerfile` (distroless, non-root, read-only root filesystem) for the TS server and
   the Rust binary.
 - **Kubernetes:** the probes, graceful-shutdown timing, resource requests and horizontal scaling. The realtime
-  pub/sub adapter for several instances (Redis/Valkey) is on the roadmap.
+  pub/sub adapter interface for several instances is on the roadmap (the app brings the broker; RFC 0023).
 - **Air-gapped installs:**
   - private npm registries and crate mirrors;
   - no network access at build time (fonts, icons and image codecs are all local);

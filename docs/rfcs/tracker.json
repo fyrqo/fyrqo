@@ -219,7 +219,7 @@
     {
       "rfc": "0018",
       "id": "session-stores",
-      "feature": "session stores: ctx.kv, D1/SQLite, Redis/Valkey, custom SessionStore",
+      "feature": "session stores: ctx.kv and a custom SessionStore interface",
       "status": "todo"
     },
     {
@@ -488,14 +488,8 @@
     },
     {
       "rfc": "0023",
-      "id": "s3-redis",
-      "feature": "S3 and Redis/Valkey drivers",
-      "status": "todo"
-    },
-    {
-      "rfc": "0023",
       "id": "rust-drivers",
-      "feature": "Rust driver traits and config",
+      "feature": "Rust driver traits and config for custom drivers (interfaces only)",
       "status": "todo"
     },
     {
@@ -513,7 +507,7 @@
     {
       "rfc": "0023",
       "id": "job-drivers",
-      "feature": "Cloudflare Queues and Redis job drivers, fyrqo jobs",
+      "feature": "Cloudflare Queues job driver (the host's queue) and fyrqo jobs",
       "status": "todo"
     },
     {
