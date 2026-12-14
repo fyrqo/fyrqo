@@ -5,8 +5,9 @@
  *   bun scripts/bench-compare.ts [--base main] [--suite reactivity|server] [--rounds 5]
  *
  * The base is checked out under `.bench/base` (inside the repo, so its imports find this checkout's packages), and
- * this checkout's benchmark runs against both in turn, round by round, so a busy moment falls on both. Each suite
- * says how much worse fails and what is only reported. In CI, the table goes to the job's summary.
+ * this checkout's benchmark runs against both in turn, round by round, so a busy moment falls on both. A failure is
+ * confirmed over as many rounds again before it counts. Each suite says how much worse fails and what is only
+ * reported. In CI, the table goes to the job's summary.
  *
  * - `reactivity`: `benchmarks/reactivity.ts` against each runtime. Fails over 15% slower.
  * - `server`: `scripts/bench.ts` builds examples/basic with each checkout (the base gets its own `bun install`) and
@@ -177,12 +178,22 @@ if (import.meta.main) {
         into[key] = values
       }
     }
-    for (let i = 0; i < rounds; i++) {
-      add(head, await measure(suite.command(here, i === 0)))
-      add(base, await measure(suite.command(dir, i === 0)))
-      console.error(`round ${i + 1} of ${rounds}`)
+    const run = async (from: number, to: number): Promise<void> => {
+      for (let i = from; i < to; i++) {
+        add(head, await measure(suite.command(here, i === 0)))
+        add(base, await measure(suite.command(dir, i === 0)))
+        console.error(`round ${i + 1} of ${to}`)
+      }
     }
-    const rows = compare(head, base, suite)
+    await run(0, rounds)
+    let rows = compare(head, base, suite)
+    // A failure is confirmed over as many rounds again, the median taken over all of them: a regression fails
+    // both times, a busy moment on a shared runner (one measure 20% off with nothing changed) does not.
+    if (failed(rows)) {
+      console.error('a measure fails: confirming it over more rounds')
+      await run(rounds, rounds * 2)
+      rows = compare(head, base, suite)
+    }
     const out = `### ${suite.title} against \`${ref}\`\n\n${table(rows, ref)}\n\nLower is better. Fails over ${suite.fail * 100}% worse${suite.reportOnly ? ' (but for the measures only reported)' : ''}; reported over ${REPORT * 100}%.\n`
     console.log(out)
     const summary = process.env.GITHUB_STEP_SUMMARY
