@@ -39,9 +39,14 @@ h3 = { workspace = true, optional = true }
 h3-quinn = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 dhat = { workspace = true, optional = true }
+hyper-rustls = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
 
 [features]
 default = ["sqlite"]
+## `fetch` in compiled TS (RFC 0025): one pooled client per process, HTTP/2 where the other side offers it, rustls with
+## Mozilla's roots. `fyrqo build` turns it on for an app that calls `fetch`; without it a call fails, saying why.
+fetch = ["dep:hyper-rustls", "dep:rustls", "dep:webpki-roots", "hyper/client", "hyper-util/client-legacy", "hyper-util/http1", "hyper-util/http2"]
 ## SQLite drivers for `ctx.db` and `ctx.kv` (`data: { db: { driver: 'sqlite' } }`).
 sqlite = ["dep:rusqlite"]
 ## The heap profiler: every allocation counted, by where it was made. For a profiling build only, never production.

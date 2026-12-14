@@ -847,22 +847,6 @@ export async function POST(ctx) {
   )
 })
 
-test('a loader that calls fetch is told what works today', () => {
-  // The message used to recommend `ctx.fetch`, which no runtime has: following it was a type error.
-  const e = fails(
-    `export async function loader() {
-  const res = await fetch('https://api.example.test/rates')
-  return { rates: await res.text() }
-}
-export default function P() { return <p /> }`,
-    /`fetch` is not portable yet: the Rust runtime has no HTTP client/,
-  )
-  expect(e.message).toContain('Make the request in a `rust:` function')
-  expect(e.message).toContain('set `portable: false` for an app that runs on the TS runtime only')
-  expect(e.message).not.toContain('ctx.fetch')
-  expect(e.line).toBe(2)
-})
-
 /** The Rust of one endpoint body (`ctx` in scope), without platform bindings. */
 const endpoint = (body: string): string => {
   const scan = scanModule(

@@ -1,0 +1,81 @@
+//! The platform `fyrqo-server` gives apps: what `ctx.platform` is on the native server.
+
+use fyrqo::{BoxFuture, Platform};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio_util::task::TaskTracker;
+
+/// The platform `fyrqo-server` gives apps: process env plus `env` bindings, tokio tasks.
+pub struct ServerPlatform {
+    pub env: Arc<HashMap<String, String>>,
+    pub tasks: TaskTracker,
+    pub client: Option<String>,
+    /// This request's id (`requestId`), when the server makes them.
+    pub request_id: Option<String>,
+    /// The request's trace id, with `telemetry` on.
+    pub trace_id: Option<String>,
+    /// What the server wants told of this request (the matched route, the phases).
+    pub observe: fyrqo::timing::Observe,
+    /// The process's HTTP client, behind `fetch` in compiled TS (RFC 0025): one for every request.
+    pub outbound: Arc<crate::outbound::Client>,
+}
+
+impl ServerPlatform {
+    /// A platform for work outside a request (`init`, prerendering): the server's `env`, no client address or ids.
+    pub fn background(
+        env: Arc<HashMap<String, String>>,
+        tasks: TaskTracker,
+        outbound: Arc<crate::outbound::Client>,
+    ) -> Self {
+        ServerPlatform {
+            env,
+            tasks,
+            client: None,
+            request_id: None,
+            trace_id: None,
+            observe: fyrqo::timing::Observe::default(),
+            outbound,
+        }
+    }
+}
+
+impl Platform for ServerPlatform {
+    fn env(&self, name: &str) -> Option<String> {
+        self.env.get(name).cloned().or_else(|| std::env::var(name).ok())
+    }
+    fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        self.tasks.spawn(task);
+    }
+    fn now_ms(&self) -> f64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+    }
+    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
+        Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))
+    }
+    fn fetch(&self, request: fyrqo::fetch::Request) -> BoxFuture<'static, Result<fyrqo::fetch::Exchange, String>> {
+        self.outbound.send(request)
+    }
+    fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
+        // Detached, not in `tasks`: a shutdown doesn't wait for the next refresh, it ends with the runtime.
+        let handle = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            task.await;
+        });
+        Some(Box::new(move || handle.abort()))
+    }
+    fn client_address(&self) -> Option<String> {
+        self.client.clone()
+    }
+    fn request_id(&self) -> Option<String> {
+        self.request_id.clone()
+    }
+    fn trace_id(&self) -> Option<String> {
+        self.trace_id.clone()
+    }
+    fn can_upgrade(&self) -> bool {
+        true
+    }
+    fn observe(&self) -> fyrqo::timing::Observe {
+        self.observe
+    }
+}

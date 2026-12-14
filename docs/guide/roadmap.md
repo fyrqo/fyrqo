@@ -67,7 +67,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0022 Project setup: interactive create, init, add and generate](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0022-project-setup.md) | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects | 2 of 5 |
 | [0023 Pluggable data drivers, jobs and schedules](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md) | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host | 3 of 5 |
 | [0024 Testing kit (`fyrqo/test`)](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0024-testing-kit.md) | `fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types | 6 of 7 |
-| [0025 Outbound HTTP in portable code](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0025-outbound-http.md) | `fetch()` in loaders, actions and endpoints on both runtimes, as the Fetch standard describes it for servers, with pooled connections, HTTP/2 and limits | 0 of 1 |
+| [0025 Outbound HTTP in portable code](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0025-outbound-http.md) | `fetch()` in loaders, actions and endpoints on both runtimes, as the Fetch standard describes it for servers, with pooled connections, HTTP/2 and limits | 1 of 1 |
 | [0026 Server capacity: every core, with room left to breathe](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0026-server-capacity.md) | Every core used on both runtimes (worker threads in Rust, worker processes in TypeScript), 10% of the machine left free by default, and a `503` instead of a freeze when full | 2 of 3 |
 | [0027 Custom elements: defined when a page has them, typed in JSX](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0027-custom-elements.md) | Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX | 0 of 1 |
 | [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 3 of 8 |
@@ -203,7 +203,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 #### RFC 0025: Outbound HTTP in portable code
 
-- Platform::fetch native and Workers, limits in defaults.ts, emitter, TS limits, benchmark, parity
+- ✅ Platform::fetch native and Workers, limits in defaults.ts, emitter, TS limits, benchmark, parity ([bef39b2](https://github.com/fyrqo/fyrqo/commit/bef39b2), 2026-12-14)
 
 #### RFC 0026: Server capacity: every core, with room left to breathe
 

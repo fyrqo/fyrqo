@@ -13,6 +13,10 @@ pub enum Error {
     Timeout,
     /// Anything else: logged, shown as "Something went wrong" (the message in dev).
     Other(String),
+    /// A JavaScript error a built-in throws, by its `name` (`TypeError`, `TimeoutError`, `SyntaxError`): what `catch`
+    /// sees as `e.name` and `e.message`, as on the TypeScript runtime. `cause`: the host's reason (a refused
+    /// connection), logged, never shown.
+    Thrown { name: &'static str, message: String, cause: Option<String> },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -30,6 +34,7 @@ impl fmt::Debug for Error {
             Error::Response(r) => write!(f, "Response({})", r.status()),
             Error::Timeout => f.write_str("Timeout"),
             Error::Other(m) => write!(f, "Error({m:?})"),
+            Error::Thrown { name, message, cause } => write!(f, "{name}({message:?}, cause: {cause:?})"),
         }
     }
 }
@@ -38,6 +43,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Http { message, .. } | Error::Other(message) => f.write_str(message),
+            Error::Thrown { name, message, .. } => write!(f, "{name}: {message}"),
             Error::Response(r) => write!(f, "response {}", r.status()),
             Error::Timeout => f.write_str("The page took too long to load"),
         }

@@ -4,6 +4,7 @@ import { parseSync } from 'oxc-parser'
 import { realPath } from '#config/fs'
 import { type EnvOptions, inlineEnv, mayReadEnv } from './env.ts'
 import type { ExtractedMessage, LocalizeOptions } from './i18n.ts'
+import { OUTBOUND_IMPORT, readsGlobalFetch } from './outbound.ts'
 import { type RouteIdIssue, routeFileId, routeIdIssues } from './routes.ts'
 import { CompileError, type CompileMode, compile } from './transform.ts'
 
@@ -59,8 +60,13 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
   // The app's own modules: a package's reads of `process.env` are its own business (and never inlined).
   // Bun names modules by their real path, so the root is compared as one too.
   const appRoot = realPath(options.root) + sep
+  const ownModule = (file: string): boolean => file.startsWith(appRoot) && !IN_PACKAGE.test(file)
   const envOf = (file: string): EnvOptions | undefined =>
-    options.env && file.startsWith(appRoot) && !IN_PACKAGE.test(file) ? options.env : undefined
+    options.env && ownModule(file) ? options.env : undefined
+  // The server bundle: the app's own `fetch` calls get `server.fetch`'s limits (RFC 0025, `./outbound.ts`).
+  const ssr = options.mode === 'ssr'
+  const outbound = (file: string, source: string): string =>
+    ssr && ownModule(file) && readsGlobalFetch(file, source) ? OUTBOUND_IMPORT : ''
   return {
     name: `fyrqo:${options.mode}`,
     setup(build) {
@@ -81,19 +87,24 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
         if (result.serverEnv) options.onServerEnv?.(args.path, result.serverEnv)
         report(result.routeIdIssues, check?.checkIds ?? false)
         if (result.islands.length > 0) options.onIslands?.(args.path, id, result.islands)
-        return { contents: result.code, loader: args.path.endsWith('.jsx') ? 'js' : 'ts' }
+        return {
+          contents: result.code + outbound(args.path, source),
+          loader: args.path.endsWith('.jsx') ? 'js' : 'ts',
+        }
       })
-      // Modules without JSX are not compiled: route files are checked, and public variables inlined.
-      if (check || options.env)
+      // Modules without JSX are not compiled: route files are checked, public variables inlined, and `fetch`
+      // bounded on the server.
+      if (check || options.env || ssr)
         build.onLoad({ filter: APP_SCRIPT }, async (args) => {
           const routeFile =
             check && ROUTE_SCRIPT.test(args.path) ? routeFileId(check.dir, args.path) : undefined
           const env = envOf(args.path)
-          if (!routeFile && !env) return undefined
+          if (!routeFile && !env && !(ssr && ownModule(args.path))) return undefined
           const source = await Bun.file(args.path).text()
           const reads = env !== undefined && mayReadEnv(source)
+          const fetchImport = outbound(args.path, source)
           // Nothing to do: Bun loads the file itself.
-          if (!routeFile && !reads) return undefined
+          if (!routeFile && !reads && !fetchImport) return undefined
           const program = parseSync(args.path, source, { lang: 'ts' }).program
           if (check && routeFile)
             report(routeIdIssues(source, args.path, program, routeFile), check.checkIds)
@@ -103,7 +114,10 @@ export function fyrqoPlugin(options: FyrqoPluginOptions): BunPlugin {
             code = inlined.code
             if (inlined.serverOnly.length > 0) options.onServerEnv?.(args.path, inlined.serverOnly)
           }
-          return { contents: code, loader: /\.[cm]?js$/.test(args.path) ? 'js' : 'ts' }
+          return {
+            contents: code + fetchImport,
+            loader: /\.[cm]?js$/.test(args.path) ? 'js' : 'ts',
+          }
         })
       if (options.mode === 'ssr' && options.onCss) {
         const onCss = options.onCss

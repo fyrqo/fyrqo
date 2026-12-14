@@ -63,16 +63,20 @@ export function localCrates(option?: string): string | undefined {
   return undefined
 }
 
+/** What the Rust translator writes for a `fetch` call (`compiler/rust/fetch.ts`). */
+const FETCH_CALL = 'fyrqo::fetch::fetch('
+
 /**
  * `fyrqo-server`'s cargo features for this app, each only when the app asks for it: `memory-profile` (dhat as the
- * allocator) for heap profiles (`server.profile: { heap: true }`), and `tls` (rustls, QUIC: a larger binary and a
- * longer build) for `server.tls`.
+ * allocator) for heap profiles (`server.profile: { heap: true }`), `tls` (rustls, QUIC: a larger binary and a
+ * longer build) for `server.tls`, and `fetch` (the HTTP client) for an app whose compiled code calls `fetch`.
  */
-export function serverFeatures(server: { profile?: unknown; tls?: unknown }): string[] {
+export function serverFeatures(server: { profile?: unknown; tls?: unknown }, code = ''): string[] {
   const p = server.profile
   const heap = typeof p === 'object' && p !== null && Reflect.get(p, 'heap') === true
   const tls = typeof server.tls === 'object' && server.tls !== null
-  return [...(heap ? ['memory-profile'] : []), ...(tls ? ['tls'] : [])]
+  const fetch = code.includes(FETCH_CALL)
+  return [...(heap ? ['memory-profile'] : []), ...(tls ? ['tls'] : []), ...(fetch ? ['fetch'] : [])]
 }
 
 /** A dependency line with cargo features added: `{ path = … }` or a version requirement, as `fyrqoDep` wrote it. */
@@ -236,7 +240,7 @@ export async function writeRustCrate(
       config.rust.binary,
       localCrates(config.rust.fyrqo),
       crates,
-      serverFeatures(config.server),
+      serverFeatures(config.server, app.code),
     ),
   )
   writeFileSync(join(dir, 'src', 'main.rs'), MAIN_RS)

@@ -110,6 +110,35 @@ const RateLimitRule = s
     'A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`.',
   )
 
+const FetchOptions = s
+  .object({
+    timeoutMs: u64()
+      .optional()
+      .describe(
+        'Milliseconds a whole call may take, redirects and reading the body included. Default 10 000.',
+      ),
+    responseBytes: u64()
+      .optional()
+      .describe('Bytes `text()` and `json()` read into memory. Default 5 MiB.'),
+    redirects: u32().optional().describe('Redirects one call follows. Default 5.'),
+    connectionsPerHost: u32()
+      .min(1)
+      .optional()
+      .describe('Calls to one origin at a time; further calls wait. Default 64.'),
+    idlePerHost: u32()
+      .optional()
+      .describe('Idle connections to one origin kept for reuse. Default 16.'),
+    idleMs: u64().optional().describe('Milliseconds an idle connection is kept. Default 90 000.'),
+    allow: s
+      .array(s.string())
+      .optional()
+      .describe(
+        'Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com`), on every redirect too. Any host when unset.',
+      ),
+  })
+  .named('FetchOptions')
+  .describe('`server.fetch`: the limits of `fetch` in server code (RFC 0025).')
+
 const SessionOptions = s
   .object({
     cookie: s
@@ -593,6 +622,9 @@ const AppOptions = s
     preferences: PreferencesOptions.optional(),
     session: SessionOptions.optional(),
     jobs: JobsOptions.optional(),
+    fetch: FetchOptions.optional().describe(
+      '`server.fetch` from `fyrqo.config.ts`: what `fetch` in server code may do, on every host.',
+    ),
     rateLimit: s
       .record(RateLimitRule)
       .optional()
@@ -858,6 +890,9 @@ const ServeOptions = s
       .optional()
       .describe('Compression of text responses. On by default.'),
     limits: LimitOptions.default({}),
+    fetch: FetchOptions.optional().describe(
+      "`fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool.",
+    ),
     trustProxy: s
       .union([s.boolean(), nonNeg()])
       .optional()
@@ -1115,6 +1150,7 @@ export const NAMED = [
   Driver,
   DriverOptions,
   Encoding,
+  FetchOptions,
   HeaderRule,
   I18nCatalogs,
   I18nCookie,

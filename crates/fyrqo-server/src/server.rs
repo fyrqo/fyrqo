@@ -5,6 +5,7 @@
 use crate::compress::Compressor;
 use crate::files::serve_static;
 use crate::options::{ServeOptions, feature};
+pub use crate::platform::ServerPlatform;
 use crate::proxy::{Trust, client_address, read_forwarded, valid_host};
 use bytes::Bytes;
 use futures_util::{FutureExt, StreamExt};
@@ -73,57 +74,6 @@ where
 {
     fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response> {
         Box::pin((self.0)(request, platform))
-    }
-}
-
-/// The platform `fyrqo-server` gives apps: process env plus `env` bindings, tokio tasks.
-pub struct ServerPlatform {
-    pub env: Arc<HashMap<String, String>>,
-    pub tasks: TaskTracker,
-    pub client: Option<String>,
-    /// This request's id (`requestId`), when the server makes them.
-    pub request_id: Option<String>,
-    /// The request's trace id, with `telemetry` on.
-    pub trace_id: Option<String>,
-    /// What the server wants told of this request (the matched route, the phases).
-    pub observe: fyrqo::timing::Observe,
-}
-
-impl Platform for ServerPlatform {
-    fn env(&self, name: &str) -> Option<String> {
-        self.env.get(name).cloned().or_else(|| std::env::var(name).ok())
-    }
-    fn wait_until(&self, task: BoxFuture<'static, ()>) {
-        self.tasks.spawn(task);
-    }
-    fn now_ms(&self) -> f64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
-    }
-    fn sleep(&self, ms: u64) -> BoxFuture<'static, ()> {
-        Box::pin(tokio::time::sleep(std::time::Duration::from_millis(ms)))
-    }
-    fn timer(&self, ms: u64, task: BoxFuture<'static, ()>) -> Option<fyrqo::platform::Cancel> {
-        // Detached, not in `tasks`: a shutdown doesn't wait for the next refresh, it ends with the runtime.
-        let handle = tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
-            task.await;
-        });
-        Some(Box::new(move || handle.abort()))
-    }
-    fn client_address(&self) -> Option<String> {
-        self.client.clone()
-    }
-    fn request_id(&self) -> Option<String> {
-        self.request_id.clone()
-    }
-    fn trace_id(&self) -> Option<String> {
-        self.trace_id.clone()
-    }
-    fn can_upgrade(&self) -> bool {
-        true
-    }
-    fn observe(&self) -> fyrqo::timing::Observe {
-        self.observe
     }
 }
 
@@ -201,6 +151,8 @@ pub struct Server {
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
     pub(crate) telemetry: Option<Telemetry>,
     state: std::sync::atomic::AtomicU8,
+    /// The client every request's `fetch` shares (RFC 0025).
+    pub(crate) outbound: Arc<crate::outbound::Client>,
     logs: Option<LogWriter>,
     /// Where slow-request lines go (`profile.slow`): stderr by default.
     slow_log: crate::observe::SlowWriter,
@@ -351,6 +303,7 @@ impl Server {
             capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
             telemetry,
             state: std::sync::atomic::AtomicU8::new(state),
+            outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
             logs,
             slow_log: crate::observe::stderr_writer(),
             redact,
@@ -379,6 +332,8 @@ impl Server {
         if self.state.load(Ordering::SeqCst) == READY {
             return true;
         }
+        // `init` may call `fetch`: compiled code reaches the platform set last.
+        fyrqo::platform::set_current(Arc::new(self.background()));
         let ok = match self.app.init(&self.env).await {
             Ok(()) => true,
             Err(e) => {
@@ -393,6 +348,11 @@ impl Server {
             self.state.store(READY, Ordering::SeqCst);
         }
         ok
+    }
+
+    /// The platform of work outside a request: `init`, and what a request's platform starts from.
+    fn background(&self) -> ServerPlatform {
+        ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone())
     }
 
     pub fn draining(&self) -> bool {
@@ -755,12 +715,11 @@ impl Server {
             return (r, id, ip, log_path);
         }
         let platform: Arc<dyn Platform> = Arc::new(ServerPlatform {
-            env: self.env.clone(),
-            tasks: self.tasks.clone(),
             client: ip.clone(),
             request_id: id.clone(),
             trace_id,
             observe,
+            ..self.background()
         });
         let request = http::Request::from_parts(parts, body);
         let response = match AssertUnwindSafe(self.app.fetch(request, platform)).catch_unwind().await {

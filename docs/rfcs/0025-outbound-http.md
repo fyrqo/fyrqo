@@ -99,9 +99,10 @@ A host without a client (a custom `Platform`) returns an error that says so; the
 
 ## Cost
 
-- **Binary size:** not measured yet. The workspace has `hyper` and `tokio` already and no TLS stack. A `rustls`
-  stack is expected to add in the order of 1 to 2 MB to a release binary. Step 1 of the plan measures it against
-  the `examples/basic` binary, and the RFC isn't accepted before that number is in it.
+- **Binary size:** measured on the `examples/basic` release binary (2026-12-14, x86_64 Linux): 13.98 MB without
+  the client, 19.08 MB with it (11.15 and 15.48 MB stripped), so about 5 MB, more than the 1 to 2 MB expected:
+  `aws-lc-rs` is most of it. An app that also serves `server.tls` already has that crypto library, and pays less.
+  `fyrqo build` puts the client in only when the compiled app calls `fetch`.
 - **Dependencies:** `hyper-rustls`, `rustls` and a certificate store (`webpki-roots` or the system's), all
   optional. They go through the dependency review of RFC 0013.
 - **Client bytes:** none. This is server code.
@@ -139,3 +140,16 @@ Nothing changes for code that builds today. Code that used a `rust:` function fo
   get its own answer, or does `fetch` stay a build error for that target?
 - Certificates: bundled roots (the same on every machine) or the system's store (follows the machine's policy)?
 - Should a request to a private address be refused by default in production?
+
+### As implemented
+
+- **Wasm `rust:` exports:** no client. Compiled TS never runs there (the exports are Rust functions called from
+  TS), so `Platform::fetch` keeps its default answer, an error that names the missing client.
+- **Certificates:** Mozilla's roots, bundled (`webpki-roots`): the same on every machine, and a binary in a scratch
+  container works. `Client::with_tls` takes a `rustls::ClientConfig` of the host's own (a private CA).
+- **Private addresses:** not refused, as the design says; `server.fetch.allow` is the protection, checked on every
+  redirect too.
+- **The cargo feature:** `fetch` in `fyrqo-server`, which `fyrqo build` turns on when the compiled app calls `fetch`
+  (an app that doesn't carries no TLS client); `fyrqo-tauri` has it on by default, since a Tauri app's manifest is
+  its own.
+- **The Node-API addon:** runs `rust:` functions, not compiled TS; a loader's `fetch` there is the TS runtime's.

@@ -366,6 +366,38 @@ export const serverSpec: Spec = {
         keepAliveTimeout: num('Seconds an idle connection stays open.', d.KEEP_ALIVE_TIMEOUT),
       },
     },
+    fetch: {
+      type: 'object',
+      doc: '`fetch` in server code (loaders, actions, endpoints, hooks), on both runtimes.',
+      keys: {
+        timeoutMs: num(
+          'Milliseconds a whole call may take, redirects and reading the body included; a `signal` may end it sooner.',
+          d.FETCH_TIMEOUT,
+        ),
+        responseBytes: num(
+          'Bytes `text()` and `json()` read into memory, after decompression; past it they throw.',
+          d.FETCH_RESPONSE_BYTES,
+        ),
+        redirects: num('Redirects one call follows; one more makes it throw.', d.FETCH_REDIRECTS),
+        connectionsPerHost: num(
+          'Calls to one origin waiting for an answer at a time; further calls wait their turn, inside their timeout. A turn ends when the answer arrives, before its body is read. Not on Cloudflare, which sets its own.',
+          d.FETCH_CONNECTIONS_PER_HOST,
+        ),
+        idlePerHost: num(
+          'Idle connections to one origin kept for reuse. Rust server; Bun, Node and Deno keep their own pools.',
+          d.FETCH_IDLE_PER_HOST,
+        ),
+        idleMs: num(
+          'Milliseconds an idle connection is kept. Rust server; Bun, Node and Deno keep their own pools.',
+          d.FETCH_IDLE_MS,
+        ),
+        allow: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com` for its subdomains), checked on every redirect too. Any host when unset; set it when URLs are built from input.',
+        },
+      },
+    },
     trustProxy: {
       type: 'union',
       of: [{ type: 'boolean' }, { type: 'number' }],

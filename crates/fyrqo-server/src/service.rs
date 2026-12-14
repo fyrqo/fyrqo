@@ -13,11 +13,17 @@ pub struct FetchService {
     app: Arc<dyn Fetch>,
     env: Arc<HashMap<String, String>>,
     tasks: tokio_util::task::TaskTracker,
+    outbound: Arc<crate::outbound::Client>,
 }
 
 impl FetchService {
     pub fn new(app: Arc<dyn Fetch>) -> FetchService {
-        FetchService { app, env: Arc::default(), tasks: tokio_util::task::TaskTracker::new() }
+        FetchService {
+            app,
+            env: Arc::default(),
+            tasks: tokio_util::task::TaskTracker::new(),
+            outbound: Arc::new(crate::outbound::Client::new(None)),
+        }
     }
 }
 
@@ -43,14 +49,8 @@ where
             }
         });
         let request = http::Request::from_parts(parts, Body::stream(stream));
-        let platform = Arc::new(ServerPlatform {
-            env: self.env.clone(),
-            tasks: self.tasks.clone(),
-            client: None,
-            request_id: None,
-            trace_id: None,
-            observe: fyrqo::timing::Observe::default(),
-        });
+        let platform =
+            Arc::new(ServerPlatform::background(self.env.clone(), self.tasks.clone(), self.outbound.clone()));
         let fut = self.app.fetch(request, platform);
         Box::pin(async move { Ok(fut.await) })
     }

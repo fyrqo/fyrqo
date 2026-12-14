@@ -50,6 +50,8 @@ export interface AppOptions {
   session?: SessionOptions
   /** Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds. */
   jobs?: JobsOptions
+  /** `server.fetch` from `fyrqo.config.ts`: what `fetch` in server code may do, on every host. */
+  fetch?: FetchOptions
   /** Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own. */
   rateLimit?: Record<string, RateLimitRule>
   /** Set by `fyrqo dev`. */
@@ -212,6 +214,24 @@ export interface DriverOptions {
 }
 
 export type Encoding = 'br' | 'gzip'
+
+/** `server.fetch`: the limits of `fetch` in server code (RFC 0025). */
+export interface FetchOptions {
+  /** Milliseconds a whole call may take, redirects and reading the body included. Default 10 000. */
+  timeoutMs?: number
+  /** Bytes `text()` and `json()` read into memory. Default 5 MiB. */
+  responseBytes?: number
+  /** Redirects one call follows. Default 5. */
+  redirects?: number
+  /** Calls to one origin at a time; further calls wait. Default 64. */
+  connectionsPerHost?: number
+  /** Idle connections to one origin kept for reuse. Default 16. */
+  idlePerHost?: number
+  /** Milliseconds an idle connection is kept. Default 90 000. */
+  idleMs?: number
+  /** Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com`), on every redirect too. Any host when unset. */
+  allow?: string[]
+}
 
 /** Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself. */
 export interface HeaderRule {
@@ -542,6 +562,8 @@ export interface ServeOptions {
   /** Compression of text responses. On by default. */
   compression?: CompressionOptions | false
   limits?: LimitOptions
+  /** `fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool. */
+  fetch?: FetchOptions
   /** Trust `Forwarded` / `X-Forwarded-*` headers from a reverse proxy: `true` for any number of hops, or the number of proxies in front. Off by default. */
   trustProxy?: boolean | number
   /** Give every request an id (reused from a trusted proxy) and echo it in a response header. Off by default. */

@@ -17,6 +17,16 @@ import {
 } from '../html.ts'
 import { readIsoDate } from './date.ts'
 import { HINT, KIND_NAMES, notPortableBinding, PortableError } from './errors.ts'
+import {
+  fetchCall,
+  isFetchCall,
+  isPromiseAll,
+  promiseAll,
+  responseCall,
+  responseMember,
+  responseNames,
+  responseRead,
+} from './fetch.ts'
 
 export { unwrapTs }
 
@@ -35,6 +45,8 @@ export type Binding =
       form?: boolean
       /** Holds `form.get(name)` of such a form: a string, null, or an uploaded file (`await file.text()`). */
       field?: boolean
+      /** Holds a `fetch` response: `ok`, `status`, `headers.get()`, `await text()` and `await json()` (RFC 0025). */
+      response?: boolean
     }
   | { kind: 'signal'; rust: string }
   /** A keyed `<For>` row's item or position (`todo()`, `index()`): its value, read by calling it. */
@@ -659,6 +671,7 @@ export class Emitter {
   }
 
   private member(e: Node, scope: Scope): string {
+    responseMember(this, e, scope)
     const ctx = this.ctxMember(e, scope)
     if (ctx) return ctx
     const conn = this.connMember(e, scope)
@@ -759,6 +772,8 @@ export class Emitter {
     if (callee.type === 'MemberExpression' && !callee.computed) {
       const connCall = this.connCall(e, callee, scope)
       if (connCall) return connCall
+      const fetched = responseCall(this, e, scope)
+      if (fetched) return fetched
       const stateCall = this.cookieOrSessionCall(e, callee, scope)
       if (stateCall) return stateCall
       const method = callee.property.name as string
@@ -1288,11 +1303,23 @@ export class Emitter {
     return b?.kind === 'ctx' ? b.rust : undefined
   }
 
+  /** `await node`: an element of `Promise.all([…])`, compiled as if written awaited. */
+  awaited(node: Node, scope: Scope): string {
+    return this.awaitExpr(
+      { type: 'AwaitExpression', argument: node, start: node.start, end: node.end },
+      scope,
+    )
+  }
+
   private awaitExpr(e: Node, scope: Scope): string {
     if (!this.fn.async) this.fail(e, '`await` is only portable inside async functions.')
     const arg = unwrapTs(e.argument)
     const binding = this.bindingCall(arg, scope)
     if (binding) return binding
+    if (isFetchCall(arg, scope)) return fetchCall(this, arg, scope)
+    if (isPromiseAll(arg, scope)) return promiseAll(this, arg, scope)
+    const read = arg.type === 'CallExpression' ? responseRead(this, arg, scope) : undefined
+    if (read) return read
     if (arg.type === 'CallExpression') {
       const callee = unwrapTs(arg.callee)
       if (callee.type === 'Identifier') {
@@ -1744,11 +1771,25 @@ export class Emitter {
         inner.set(param.name, { kind: 'value', rust, error: err })
         bind = `let ${rust}: fyrqo::Value = fyrqo::js::caught(&${err});`
       } else if (param) bind = this.bindPattern(param, `fyrqo::js::caught(&${err})`, inner)
-      const caught = completion(() => `${bind} ${this.block(s.handler.body.body, inner)}`)
-      handle = `let ${t} = match ${t} { Err(${err}) => ${caught}, done => done };`
+      // Bound before the handler's block: an async block that only borrowed the error would need it `Sync`, and
+      // an error can hold a response whose body is a stream.
+      const caught = completion(() => this.block(s.handler.body.body, inner))
+      handle = `let ${t} = match ${t} { Err(${err}) => { ${bind} ${caught} } done => done };`
     }
     const fin = s.finalizer ? this.block(s.finalizer.body, scope.child()) : ''
     return `let ${t} = ${run}; ${handle} ${fin} match ${t} { Ok(Some(__v)) => { ${this.returnValue('__v')} } Ok(None) => {} Err(${err}) => { return Err(${err}); } }`
+  }
+
+  /** Notes what a declaration's names hold: a posted form, one of its fields, or a `fetch` response. */
+  private markHeld(id: Node, init: Node, scope: Scope): void {
+    const b = id.type === 'Identifier' ? scope.get(id.name) : undefined
+    if (b?.kind === 'value' && this.formRead(init, scope)) scope.set(id.name, { ...b, form: true })
+    else if (b?.kind === 'value' && this.formField(init, scope))
+      scope.set(id.name, { ...b, field: true })
+    for (const name of responseNames(id, init, scope)) {
+      const held = scope.get(name)
+      if (held?.kind === 'value') scope.set(name, { ...held, response: true })
+    }
   }
 
   stmt(s: Node, scope: Scope): string {
@@ -1795,11 +1836,7 @@ export class Emitter {
             }
             if (d.id.type === 'ArrayPattern') this.checkIterable(init, scope)
             const bound = this.bindPattern(d.id, this.expr(init, scope), scope, s.kind !== 'const')
-            const b = d.id.type === 'Identifier' ? scope.get(d.id.name) : undefined
-            if (b?.kind === 'value' && this.formRead(init, scope))
-              scope.set(d.id.name, { ...b, form: true })
-            else if (b?.kind === 'value' && this.formField(init, scope))
-              scope.set(d.id.name, { ...b, field: true })
+            this.markHeld(d.id, init, scope)
             return bound
           })
           .join('\n')

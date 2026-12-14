@@ -79,6 +79,7 @@ impl Writer {
             Value::Html(_) => return Err(error("a rendered element can't be serialized", path)),
             Value::Promise(_) => return Err(error("a pending value can't be serialized", path)),
             Value::File(_) => return Err(error("a File can't be serialized", path)),
+            Value::Response(_) => return Err(error("a fetch response can't be serialized: read it first", path)),
             Value::Undefined => unreachable!("special"),
         };
         if let Some(&i) = self.seen.get(&key) {

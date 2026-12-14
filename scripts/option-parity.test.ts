@@ -28,6 +28,7 @@ const OPTIONS = [
   'SessionOptions',
   'ShutdownOptions',
   'TlsOptions',
+  'FetchOptions',
   'StaticOptions',
   'PreferencesOptions',
   'ImageOptions',
@@ -43,6 +44,10 @@ const ONE_SIDED: Record<string, string> = {
     'TS workers are processes, so it warns that in-memory state is split; Rust workers are threads of one process',
   'CacheOptions.maxHosts':
     'TS bounds the hosts it remembers for stores without keys(); the Rust stores list their keys',
+  'FetchOptions.idlePerHost':
+    "the Rust server's connection pool; Bun, Node and Deno keep their own, which their `fetch` doesn't let an app size",
+  'FetchOptions.idleMs':
+    "the Rust server's connection pool; Bun, Node and Deno keep their own, which their `fetch` doesn't let an app size",
   'IslandOptions.visibleMargin': 'the browser loader’s, inlined by the build',
   'IslandOptions.idleTimeout': 'the browser loader’s, inlined by the build',
   'IslandOptions.idleFallback': 'the browser loader’s, inlined by the build',

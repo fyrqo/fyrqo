@@ -910,6 +910,8 @@ export async function build(
     ...(head ? { head } : {}),
     images: imageOptions,
     dev,
+    // `server.fetch` bounds the app's own calls on every host, not only behind Fyrqo's server.
+    ...(config.server.fetch ? { fetch: config.server.fetch } : {}),
     ...(api.builtins.length > 0 ? { builtins: api.builtins } : {}),
     ...(i18n && extraction
       ? {

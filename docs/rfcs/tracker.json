@@ -696,7 +696,9 @@
       "rfc": "0025",
       "id": "outbound-http",
       "feature": "Platform::fetch native and Workers, limits in defaults.ts, emitter, TS limits, benchmark, parity",
-      "status": "todo"
+      "status": "done",
+      "commit": "bef39b2",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0026",

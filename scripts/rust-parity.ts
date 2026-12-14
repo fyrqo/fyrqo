@@ -54,6 +54,9 @@ const { handler } = (await import(join(dist, 'server', 'entry.js'))) as {
 }
 
 const PROFILE_TOKEN = 'parity-profile'
+// examples/basic's `/api/upstream` calls this server (`UPSTREAM_URL`), from both runtimes (RFC 0025).
+const { compareOutbound, startUpstream } = await import('./parity-outbound.ts')
+const upstream = startUpstream()
 const port = 40_000 + Math.floor(Math.random() * 10_000)
 const proc = Bun.spawn(
   [join(dist, 'server', 'app'), '--port', String(port), '--host', '127.0.0.1'],
@@ -67,6 +70,7 @@ const proc = Bun.spawn(
       MALLOC_ARENA_MAX: '2',
       // `server.profile` of examples/basic: `Server-Timing` goes to requests with this token (`serverTiming` below).
       FYRQO_PROFILE_TOKEN: PROFILE_TOKEN,
+      UPSTREAM_URL: upstream.url,
     },
     stdout: 'pipe',
     stderr: 'inherit',
@@ -356,6 +360,7 @@ await buildFiles()
 if (basic) await basicOnly()
 if (basic) await sessions()
 if (basic) await serverTiming()
+if (basic) failed += await compareOutbound(handler, origin, upstream.url)
 if (translated) await i18nOnly()
 
 /**
@@ -669,5 +674,6 @@ if (basic) {
 }
 
 proc.kill()
+upstream.stop()
 console.log(failed ? `\n${failed} difference(s)` : '\nTS and Rust output match')
 process.exit(failed ? 1 : 0)

@@ -148,6 +148,10 @@
           "$ref": "#/$defs/JobsOptions",
           "description": "Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds."
         },
+        "fetch": {
+          "$ref": "#/$defs/FetchOptions",
+          "description": "`server.fetch` from `fyrqo.config.ts`: what `fetch` in server code may do, on every host."
+        },
         "rateLimit": {
           "type": "object",
           "additionalProperties": {
@@ -551,6 +555,55 @@
     "Encoding": {
       "type": "string",
       "enum": ["br", "gzip"]
+    },
+    "FetchOptions": {
+      "type": "object",
+      "properties": {
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds a whole call may take, redirects and reading the body included. Default 10 000."
+        },
+        "responseBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Bytes `text()` and `json()` read into memory. Default 5 MiB."
+        },
+        "redirects": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Redirects one call follows. Default 5."
+        },
+        "connectionsPerHost": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295,
+          "description": "Calls to one origin at a time; further calls wait. Default 64."
+        },
+        "idlePerHost": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Idle connections to one origin kept for reuse. Default 16."
+        },
+        "idleMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds an idle connection is kept. Default 90 000."
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com`), on every redirect too. Any host when unset."
+        }
+      },
+      "description": "`server.fetch`: the limits of `fetch` in server code (RFC 0025)."
     },
     "HeaderRule": {
       "type": "object",
@@ -1411,6 +1464,10 @@
         "limits": {
           "$ref": "#/$defs/LimitOptions",
           "default": {}
+        },
+        "fetch": {
+          "$ref": "#/$defs/FetchOptions",
+          "description": "`fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool."
         },
         "trustProxy": {
           "anyOf": [

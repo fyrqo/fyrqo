@@ -119,6 +119,9 @@ pub struct AppOptions {
     /// Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs: Option<JobsOptions>,
+    /// `server.fetch` from `fyrqo.config.ts`: what `fetch` in server code may do, on every host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<FetchOptions>,
     /// Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own.
     #[serde(rename = "rateLimit", default, skip_serializing_if = "Option::is_none")]
     pub rate_limit: Option<IndexMap<String, RateLimitRule>>,
@@ -343,6 +346,32 @@ pub struct DriverOptions {
     /// Workers binding name (`cloudflare-kv`, `d1`, `r2`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
+}
+
+/// `server.fetch`: the limits of `fetch` in server code (RFC 0025).
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct FetchOptions {
+    /// Milliseconds a whole call may take, redirects and reading the body included. Default 10 000.
+    #[serde(rename = "timeoutMs", default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Bytes `text()` and `json()` read into memory. Default 5 MiB.
+    #[serde(rename = "responseBytes", default, skip_serializing_if = "Option::is_none")]
+    pub response_bytes: Option<u64>,
+    /// Redirects one call follows. Default 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirects: Option<u32>,
+    /// Calls to one origin at a time; further calls wait. Default 64.
+    #[serde(rename = "connectionsPerHost", default, skip_serializing_if = "Option::is_none")]
+    pub connections_per_host: Option<u32>,
+    /// Idle connections to one origin kept for reuse. Default 16.
+    #[serde(rename = "idlePerHost", default, skip_serializing_if = "Option::is_none")]
+    pub idle_per_host: Option<u32>,
+    /// Milliseconds an idle connection is kept. Default 90 000.
+    #[serde(rename = "idleMs", default, skip_serializing_if = "Option::is_none")]
+    pub idle_ms: Option<u64>,
+    /// Hosts calls may reach (`api.example.com`, `localhost:8080`, `*.example.com`), on every redirect too. Any host when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<Vec<String>>,
 }
 
 /// Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself.

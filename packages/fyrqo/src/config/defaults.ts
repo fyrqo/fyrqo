@@ -138,6 +138,23 @@ export const CAPACITY_INTERVAL = 1000
 export const CAPACITY_RETRY_AFTER = 1
 /** Milliseconds before a TypeScript worker process that died is started again. */
 export const WORKER_RESTART_DELAY = 1000
+// Outbound HTTP: `fetch` in server code (RFC 0025, `server.fetch`)
+/** Milliseconds a whole exchange may take (redirects and reading the body included), unless its `signal` ends it sooner. */
+export const FETCH_TIMEOUT = 10_000
+/** Bytes `text()` and `json()` read into memory, after decompression. */
+export const FETCH_RESPONSE_BYTES = 5 * 1024 * 1024
+/** Redirects one call follows; one more fails it. */
+export const FETCH_REDIRECTS = 5
+/** Calls to one origin at a time (on HTTP/1.1, a connection each); further calls wait their turn. */
+export const FETCH_CONNECTIONS_PER_HOST = 64
+/** Idle connections to one origin the Rust server keeps for reuse. */
+export const FETCH_IDLE_PER_HOST = 16
+/** Milliseconds the Rust server keeps an idle connection. */
+export const FETCH_IDLE_MS = 90_000
+/** `User-Agent` of the Rust server's calls that set none (Bun, Node and Deno send their own). */
+export const FETCH_USER_AGENT = 'fyrqo'
+/** `Accept-Encoding` of the Rust server's calls that set none: the encodings it decodes. */
+export const FETCH_ACCEPT_ENCODING = 'gzip, deflate, br'
 /** Milliseconds in-flight requests get to finish on shutdown before connections are closed. */
 export const SHUTDOWN_TIMEOUT = 10_000
 /** `server.tls.http3`: HTTP/3 next to HTTP/1.1 and HTTP/2 where the server has it. */
