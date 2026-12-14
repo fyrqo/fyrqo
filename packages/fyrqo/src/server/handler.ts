@@ -1004,7 +1004,9 @@ export function createHandler(app: App): Handler {
     let extras: PageExtras | undefined
     // The render's scope: the request's (its URL, stores and session), the state this render hands to the browser,
     // and translation and preferences.
-    const data = new Map<unknown, unknown>(currentScope()?.data ?? [[URL_KEY, ctx.url]])
+    // The request's map itself, not a copy: a request renders one page at a time (an error page only after the
+    // page's render has ended), and each render starts its own state.
+    const data = currentScope()?.data ?? new Map<unknown, unknown>([[URL_KEY, ctx.url]])
     data.set(STATE_KEY, new Map())
     renderCtx.scope = { data }
     if (i18n || prefs) {
@@ -1284,9 +1286,10 @@ export function createHandler(app: App): Handler {
         traceIdOf(platform),
       )
     // Read before hooks, so they and every loader see it; written to the response once it is ready.
-    const loaded = sessions
-      ? await requestSession(cookies.getAll(), sessions, platform, dev, audit, kv)
+    const reading = sessions
+      ? requestSession(cookies.getAll, sessions, platform, dev, audit, kv)
       : undefined
+    const loaded = reading instanceof Promise ? await reading : reading
     const base: HookContext = {
       request,
       url,
@@ -1303,8 +1306,9 @@ export function createHandler(app: App): Handler {
       cookies,
       session: loaded?.session ?? noSession,
       requestId,
-      ...(nonce ? { nonce } : {}),
     }
+    // Set, not spread in: no object made per request for a CSP that is off.
+    if (nonce) base.nonce = nonce
     const hook = app.hooks?.handle
     const run = async (ctx: HookContext): Promise<Response> => {
       const response = await dispatch(ctx, headers, loc)
@@ -1318,20 +1322,21 @@ export function createHandler(app: App): Handler {
         return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
       }
     }
-    // The request's scope: one instance of each store for its hooks, guards, loaders, actions, endpoints and renders.
+    // The request's scope: one instance of each store for its hooks, guards, loaders, actions, endpoints and renders
+    // (made here, so a render's copy of the scope shares it). The session's part only when there is one.
+    const data = new Map<unknown, unknown>()
+    data.set(URL_KEY, url)
+    data.set(STORES_KEY, new Map())
+    const scope = { data }
+    if (!loaded) return runInRequest(scope, answer)
     const ends = new Set<() => void>()
-    const scope = {
-      data: new Map<unknown, unknown>([
-        [URL_KEY, url],
-        [STORES_KEY, new Map()],
-        [END_KEY, ends],
-        ...(loaded ? [[SESSION_KEY, loaded.session] as const] : []),
-      ]),
-    }
+    data.set(SESSION_KEY, loaded.session)
+    data.set(END_KEY, ends)
     const response = await runInRequest(scope, answer)
     // Before the session is written: `session`-scoped stores save into it.
     for (const end of ends) end()
-    const cookie = await loaded?.commit()
+    const committing = loaded.commit()
+    const cookie = committing instanceof Promise ? await committing : committing
     return cookie ? withCookie(response, cookie) : response
   }
 
@@ -1455,9 +1460,12 @@ export function createHandler(app: App): Handler {
       }
       const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
       // Rate limits first: a refused request runs nothing of the app.
-      const limits = matchingRules(app.options?.rateLimit, url.pathname)
-      if (leaf?.rateLimit) limits.push([route.id, leaf.rateLimit])
-      if (limits.length > 0) {
+      const limits =
+        app.options?.rateLimit || leaf?.rateLimit
+          ? matchingRules(app.options?.rateLimit, url.pathname)
+          : undefined
+      if (limits && leaf?.rateLimit) limits.push([route.id, leaf.rateLimit])
+      if (limits && limits.length > 0) {
         const limited = await checkRateLimits(
           limits,
           ctx.kv,
@@ -1472,7 +1480,8 @@ export function createHandler(app: App): Handler {
         }
         for (const [k, v] of limited.headers) headers.append(k, v)
       }
-      const guarded = await guard(route, ctx, leaf)
+      const guarding = guard(route, ctx, leaf)
+      const guarded = guarding && (await guarding)
       if (guarded) return answer(withHeaders(guarded, headers))
       /** `export const idempotent`: a repeated `Idempotency-Key` gets the first answer. */
       const once = (run: () => Promise<Response>): Promise<Response> =>
@@ -1572,13 +1581,24 @@ function decodedOr(s: string): string {
  * The route's guards, outermost layout first, then the page's or endpoint's own: the first that refuses answers.
  * A returned `Response` is the answer; `false` is a 403 (thrown, so the error page renders).
  */
-async function guard(
+/** Runs the route's guards, layouts' first; `undefined` (not a promise) when it has none, the common case. */
+function guard(
   route: RouteDef,
   ctx: RequestContext,
   leaf: { guard?: Guard } | undefined,
+): Promise<Response | undefined> | undefined {
+  const guards: Guard[] = []
+  for (const l of route.layouts) if (l.guard) guards.push(l.guard)
+  if (leaf?.guard) guards.push(leaf.guard)
+  return guards.length > 0 ? runGuards(route, ctx, guards) : undefined
+}
+
+async function runGuards(
+  route: RouteDef,
+  ctx: RequestContext,
+  guards: Guard[],
 ): Promise<Response | undefined> {
-  for (const g of [...route.layouts.map((l) => l.guard), leaf?.guard]) {
-    if (!g) continue
+  for (const g of guards) {
     const result = await g(ctx)
     if (result instanceof Response || result === false)
       ctx.audit('guard.denied', { route: route.id, status: result === false ? 403 : result.status })

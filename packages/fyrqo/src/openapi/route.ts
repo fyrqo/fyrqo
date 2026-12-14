@@ -254,36 +254,51 @@ interface Sources {
   body?: Resolved | undefined
 }
 
-/** Validates params, query and body against a route's schemas, of any source. */
-async function readSources(
-  ctx: RequestContext,
-  sources: Sources,
-): Promise<{ input: { params: unknown; query: unknown; body: unknown }; issues: Issue[] }> {
+/** A route's validated input, and what was wrong with it. */
+interface Read {
+  input: { params: unknown; query: unknown; body: unknown }
+  issues: Issue[]
+}
+
+/** `f(r)`: now when `r` is a value, once it settles when a promise. A synchronous validator costs no microtask. */
+function then<T, U>(r: T | Promise<T>, f: (v: T) => U | Promise<U>): U | Promise<U> {
+  return r instanceof Promise ? r.then(f) : f(r)
+}
+
+/**
+ * Validates params, query and body against a route's schemas, of any source. Synchronous when every check is (the
+ * common case, and a request with no body): a promise only for a body or an asynchronous library schema.
+ */
+function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read> {
   const issues: Issue[] = []
   const input = { params: ctx.params as unknown, query: {} as unknown, body: undefined as unknown }
-  if (sources.params) {
-    const r = await sources.params.check({ ...ctx.params }, '/params', true)
-    input.params = r.value
-    issues.push(...r.issues)
-  }
-  if (sources.query) {
-    const raw = rawQuery(sources.query.json, ctx.url.searchParams)
-    const r = await sources.query.check(raw, '/query', true)
-    input.query = r.value
-    issues.push(...r.issues)
-  }
-  if (sources.body) {
-    const b = await readBody(ctx.request)
-    if (b.issue) issues.push({ path: '/body', message: b.issue })
-    else if (b.value === undefined) {
-      if (!sources.body.optional()) issues.push({ path: '/body', message: 'Required' })
-    } else {
-      const r = await sources.body.check(b.value, '/body', b.strings)
-      input.body = r.value
-      issues.push(...r.issues)
+  const into =
+    (key: keyof Read['input']) =>
+    (r: { value: unknown; issues: Issue[] }): void => {
+      input[key] = r.value
+      for (const issue of r.issues) issues.push(issue)
     }
-  }
-  return { input, issues }
+  const { params, query, body } = sources
+  const readBodyNow = (): void | Promise<void> =>
+    body &&
+    readBody(ctx.request).then((b) => {
+      if (b.issue) issues.push({ path: '/body', message: b.issue })
+      else if (b.value === undefined) {
+        if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
+      } else return then(body.check(b.value, '/body', b.strings), into('body'))
+    })
+  return then(
+    params && then(params.check({ ...ctx.params }, '/params', true), into('params')),
+    () =>
+      then(
+        query &&
+          then(
+            query.check(rawQuery(query.json, ctx.url.searchParams), '/query', true),
+            into('query'),
+          ),
+        () => then(readBodyNow(), () => ({ input, issues })),
+      ),
+  )
 }
 
 /** Validates params, query and body against a route's JSON Schemas (also used for docs tests). */
@@ -299,11 +314,14 @@ export function readInput(
   const json = (schema: Record<string, unknown> | undefined): Resolved | undefined =>
     schema && resolveSchema(schema)
   const body = json(schemas.body)
-  return readSources(ctx, {
-    params: json(schemas.params),
-    query: json(schemas.query),
-    body: body && { ...body, optional: () => schemas.bodyOptional === true },
-  })
+  // A promise, as it has always been: callers outside the request path may `.then` it.
+  return Promise.resolve(
+    readSources(ctx, {
+      params: json(schemas.params),
+      query: json(schemas.query),
+      body: body && { ...body, optional: () => schemas.bodyOptional === true },
+    }),
+  )
 }
 
 /** The JSON Schemas a route validates with (written to `api.json` for the Rust runtime); `{}` for a source without. */
@@ -351,7 +369,8 @@ export function route<
       query: spec.query && resolveSchema(spec.query),
       body: spec.body && resolveSchema(spec.body),
     }
-    const { input, issues } = await readSources(ctx, sources)
+    const read = readSources(ctx, sources)
+    const { input, issues } = read instanceof Promise ? await read : read
     if (issues.length > 0) return invalid(issues)
     return handler(ctx, input as RouteInput<P, Q, B>)
   }) as RouteHandler

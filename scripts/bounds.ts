@@ -53,6 +53,9 @@ export const BOUNDS: Record<string, Bound> = {
   'server/cache.ts:stores': keys(
     "One page cache per app the process serves (an app's `isr.store`).",
   ),
+  'server/session.ts:unusable': keys(
+    'Why sessions have no usable keys: the few messages `sessionKeys` gives (none set, too short), per variable name.',
+  ),
   'server/session.ts:keys': keys(
     'One key per session secret the app is given (the current one and those rotated out).',
   ),

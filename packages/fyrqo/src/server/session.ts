@@ -222,25 +222,37 @@ export const noSession: Session = unavailableSession(
  * The request's session. Without usable keys, a session that throws why on use: the requests that don't use one
  * still work.
  */
-export async function requestSession(
-  cookies: Record<string, string>,
+export function requestSession(
+  cookies: () => Record<string, string>,
   config: SessionConfig,
   platform: unknown,
   dev: boolean,
   onEvent?: (event: string) => void,
   kv?: KvStore,
-): Promise<LoadedSession> {
+): LoadedSession | Promise<LoadedSession> {
   const secrets = sessionKeys(config, platform, dev)
-  if (typeof secrets === 'string')
-    return { session: unavailableSession(secrets), commit: async () => null }
-  return loadSession(cookies, config, secrets, onEvent, kv)
+  // Without keys nothing is read: not the cookies, and no promise to wait for.
+  if (typeof secrets === 'string') return unavailable(secrets)
+  return loadSession(cookies(), config, secrets, onEvent, kv)
+}
+
+/** Sessions without usable keys, by why: one each, not one per request, as nothing in them changes. */
+const unusable = new Map<string, LoadedSession>()
+
+function unavailable(why: string): LoadedSession {
+  let loaded = unusable.get(why)
+  if (!loaded) {
+    loaded = { session: unavailableSession(why), commit: () => null }
+    unusable.set(why, loaded)
+  }
+  return loaded
 }
 
 /** A session read from the request, and what it writes to the response. */
 export interface LoadedSession {
   session: Session
   /** The `Set-Cookie` value to send, if the session changed or must be kept alive; `null` otherwise. */
-  commit(): Promise<string | null>
+  commit(): string | null | Promise<string | null>
 }
 
 /** Reads the session from the request's cookies. */

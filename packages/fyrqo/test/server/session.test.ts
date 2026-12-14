@@ -209,7 +209,7 @@ describe('sessions', () => {
     let sessions: Awaited<ReturnType<typeof requestSession>>[]
     try {
       sessions = await Promise.all(
-        Array.from({ length: 3 }, () => requestSession({}, config, {}, false)),
+        Array.from({ length: 3 }, () => requestSession(() => ({}), config, {}, false)),
       )
     } finally {
       globalThis.Error = real
