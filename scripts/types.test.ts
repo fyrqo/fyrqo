@@ -46,7 +46,7 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
     'as unknown as': 35,
     'as never': 13,
     'as any': 0,
-    'cast to a named type': 750,
+    'cast to a named type': 748,
     'non-null assertion': 0,
     'suppressed error': 0,
     // Introduced 2026-12-14, replacing three always-true guards: reconcile's result, a shared resource entry,

@@ -150,7 +150,7 @@ pub fn redact_query(target: &str, names: &[String]) -> String {
 
 pub struct Server {
     app: Arc<dyn Fetch>,
-    options: ServeOptions,
+    pub(crate) options: ServeOptions,
     env: Arc<HashMap<String, String>>,
     limit: u64,
     trust: Trust,

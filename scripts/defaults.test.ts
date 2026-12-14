@@ -57,11 +57,23 @@ test(`defaults that are not changeable yet: exactly ${PLANNED}`, () => {
   expect(planned.length, 'lower PLANNED in scripts/defaults.test.ts as options land').toBe(PLANNED)
 })
 
+/** The Rust crates' sources but the generated defaults: a default only the Rust server acts on is used there. */
+function rustSources(): string[] {
+  const crates = join(import.meta.dir, '..', 'crates')
+  return readdirSync(crates).flatMap((c) =>
+    readdirSync(join(crates, c, 'src'), { recursive: true })
+      .map(String)
+      .filter((f) => f.endsWith('.rs') && f !== 'defaults.rs')
+      .map((f) => readFileSync(join(crates, c, 'src', f), 'utf8')),
+  )
+}
+
 test('every default is used: a default nothing reads is a second copy somewhere else', () => {
   const sources = readdirSync(SRC, { recursive: true })
     .map(String)
     .filter((f) => /\.tsx?$/.test(f) && f !== join('config', 'defaults.ts'))
     .map((f) => readFileSync(join(SRC, f), 'utf8'))
+    .concat(rustSources())
     .join('\n')
   // A default used only to build another default (`${ASSETS_PREFIX}img/`) counts as used.
   const unused = names.filter(

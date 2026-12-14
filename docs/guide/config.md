@@ -159,6 +159,11 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.shutdown` | `object` | — | Graceful shutdown. |
 | `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
 | `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
+| `server.tls` | `object` | — | HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. Off unless set (a proxy or the platform usually ends TLS). |
+| `server.tls.cert` | `string` | — | The certificate chain: a PEM file. |
+| `server.tls.key` | `string` | — | Its private key: a PEM file. |
+| `server.tls.http3` | `boolean` | `true` | HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start. |
+| `server.tls.reload` | `number` | `60` | Seconds between checks for a renewed certificate, used without a restart. `0`: never. |
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |
 | `icon.src` | `string` | — | The source image: an SVG, or a PNG of at least 512×512. |
@@ -454,6 +459,9 @@ These can't be changed, and this is why.
 | `CAPACITY_RETRY_AFTER` | `1` | A queue that is full now has room within the next measurement, one second later (RFC 0026). |
 | `WORKER_RESTART_DELAY` | `1000` | Keeps a worker that dies at once from restarting in a tight loop; long enough for that, short for a crash. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
+| `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
+| `ALT_SVC_MAX_AGE` | `86400` | A day, what large hosts announce: a browser sees `Alt-Svc` again on every response, so a longer one adds nothing. |
+| `ENV_TLS_KEY` | `"FYRQO_TLS_KEY"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORK_DIR` | `"FYRQO_WORK_DIR"` | The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it. |
 | `ENV_HOST` | `"HOST"` | The variable hosts set for the address to listen on. |
 | `JS_EXTENSIONS` | `[".js",".jsx",".mjs",".cjs"]` | Fyrqo compiles TypeScript only, so that every app is typed. |

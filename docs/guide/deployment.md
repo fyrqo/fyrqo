@@ -115,6 +115,40 @@ when it starts, and starts: share them with a shared driver (`data.kv: { driver:
 set `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 
+### HTTPS, HTTP/2 and HTTP/3
+
+Usually a proxy or the platform ends TLS, and the server speaks plain HTTP behind it. To serve HTTPS from the built
+server itself, give it a certificate:
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({
+  server: { tls: { cert: '/etc/tls/fullchain.pem', key: '/etc/tls/privkey.pem' } },
+})
+```
+
+or at deploy time, `FYRQO_TLS_CERT=/etc/tls/fullchain.pem FYRQO_TLS_KEY=/etc/tls/privkey.pem` (both; they take the
+place of the config's files). Each connection gets HTTP/2 or HTTP/1.1, whichever the client asks for (ALPN), on the
+one port; WebSockets and server-sent events work on both.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `server.tls.cert`, `server.tls.key` | | The certificate chain and its key, PEM files |
+| `server.tls.http3` | `true` | HTTP/3 (QUIC, over UDP) on the same port, announced with `Alt-Svc` so browsers move to it. Open the UDP port too |
+| `server.tls.reload` | `60` | Seconds between checks for a renewed certificate (Let's Encrypt, cert-manager), used without a restart. `0`: never |
+
+What each host serves:
+
+| Host | HTTP/1.1 | HTTP/2 | HTTP/3 | Renewed certificate without a restart |
+| --- | --- | --- | --- | --- |
+| Rust | yes | yes | yes | yes |
+| Node | yes | yes | no | yes |
+| Deno | yes | yes | no | no |
+| Bun (`Bun.serve`) | yes | no | no | no |
+
+A host without something the options ask for says so when it starts (`server.tls.http3: false` quiets the HTTP/3
+note). The Rust server uses rustls with post-quantum hybrid key exchange first, TLS 1.2 and 1.3.
+
 ### Access logs
 
 `server.logs: true` writes one JSON line per request, from both the TS server and the Rust binary:

@@ -3,6 +3,7 @@ import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
 import { createServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
+import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
 import { perProcessWarning, workerCount } from '../workers.ts'
@@ -20,6 +21,7 @@ interface DenoSocket {
 interface DenoLike {
   build: { os: string }
   mainModule: string
+  readTextFileSync(path: string): string
   memoryUsage(): { rss: number; heapTotal: number; heapUsed: number; external: number }
   upgradeWebSocket(request: Request): { socket: DenoSocket; response: Response }
   serve(
@@ -29,6 +31,8 @@ interface DenoLike {
       signal?: AbortSignal
       onListen?: () => void
       reusePort?: boolean
+      cert?: string
+      key?: string
     },
     handler: (request: Request, info: { remoteAddr: { hostname: string } }) => Promise<Response>,
   ): DenoServer
@@ -146,6 +150,7 @@ export function serveDeno(
     cpu,
     cores,
   })
+  if (opts.tls && inThread === undefined) tlsNotes(opts.tls, 'Deno', { http2: true, reload: false })
   const abort = new AbortController()
   const ds = deno.serve(
     {
@@ -154,6 +159,10 @@ export function serveDeno(
       signal: abort.signal,
       onListen: () => {},
       ...(count > 1 ? { reusePort: true } : {}),
+      // HTTPS: Deno picks HTTP/2 or HTTP/1.1 per connection; it reads the files at start.
+      ...(opts.tls
+        ? { cert: deno.readTextFileSync(opts.tls.cert), key: deno.readTextFileSync(opts.tls.key) }
+        : {}),
     },
     (request, info) =>
       server.fetch(request, {
@@ -176,7 +185,7 @@ export function serveDeno(
   const shown = opts.host === '0.0.0.0' ? 'localhost' : opts.host
   let removeSignals = (): void => {}
   const running: Running = {
-    url: new URL(`http://${shown}:${ds.addr.port}/`),
+    url: new URL(`${opts.tls ? 'https' : 'http'}://${shown}:${ds.addr.port}/`),
     port: ds.addr.port,
     stop: () =>
       drainAndClose(

@@ -747,6 +747,27 @@ const ShutdownOptions = s
   .named('ShutdownOptions')
   .describe('Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.')
 
+const TlsOptions = s
+  .object({
+    cert: s.string().describe('The certificate chain, a PEM file (path).'),
+    key: s.string().describe('Its private key, a PEM file (path).'),
+    http3: s
+      .boolean()
+      .optional()
+      .describe(
+        'HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Default on where the server has it (the Rust server); hosts without it say so at start.',
+      ),
+    reload: u64()
+      .optional()
+      .describe(
+        'Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never.',
+      ),
+  })
+  .named('TlsOptions')
+  .describe(
+    'HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.',
+  )
+
 const ServeOptions = s
   .object({
     port: nonNeg()
@@ -853,6 +874,7 @@ const ServeOptions = s
       .optional()
       .describe('Access logs. Off by default.'),
     shutdown: ShutdownOptions.default({}),
+    tls: TlsOptions.optional(),
     env: s
       .record(s.string())
       .default({})
@@ -1006,6 +1028,7 @@ export const NAMED = [
   ServeOptions,
   ServerFrame,
   ShutdownOptions,
+  TlsOptions,
   StaticOptions,
   Transport,
 ]

@@ -19,6 +19,7 @@ pub mod capacity;
 pub mod compress;
 pub mod file_store;
 pub mod files;
+pub mod h3;
 pub mod host;
 pub mod metrics;
 pub mod options;
@@ -31,6 +32,7 @@ pub mod spec;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 pub mod start;
+pub mod tls;
 
 /// With `memory-profile` (`server.profile: { heap: true }`), every allocation goes through dhat, which counts it by
 /// where it was made. Never in a build without it.

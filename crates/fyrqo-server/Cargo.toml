@@ -31,6 +31,12 @@ flate2.workspace = true
 tokio-util.workspace = true
 tower-service.workspace = true
 uuid.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
+quinn.workspace = true
+h3.workspace = true
+h3-quinn.workspace = true
 rusqlite = { workspace = true, optional = true }
 dhat = { workspace = true, optional = true }
 
@@ -42,3 +48,4 @@ sqlite = ["dep:rusqlite"]
 memory-profile = ["dep:dhat"]
 
 [dev-dependencies]
+rcgen.workspace = true

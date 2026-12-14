@@ -108,6 +108,11 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Keeps a worker that dies at once from restarting in a tight loop; long enough for that, short for a crash.',
   ),
   ENV_PORT: fixed('The variable hosts set for the port to listen on.'),
+  ENV_TLS_CERT: fixed(ENV_NAME),
+  ALT_SVC_MAX_AGE: fixed(
+    'A day, what large hosts announce: a browser sees `Alt-Svc` again on every response, so a longer one adds nothing.',
+  ),
+  ENV_TLS_KEY: fixed(ENV_NAME),
   ENV_WORK_DIR: fixed(
     "The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it.",
   ),

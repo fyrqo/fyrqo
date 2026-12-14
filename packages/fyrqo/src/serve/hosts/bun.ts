@@ -4,6 +4,7 @@ import type { Files } from '../files.ts'
 import type { Memory } from '../profile.ts'
 import { createServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
+import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
 import { listening, plan, supervise } from './cluster.ts'
@@ -88,6 +89,8 @@ export function serveBun(
 ): Running {
   const opts = withDeployArgs(options, argv)
   const role = plan(opts, noSharedPort)
+  // Said once, by the process that starts: `Bun.serve` speaks HTTP/1.1 over TLS and reads the files at start.
+  if (opts.tls && role.role !== 'worker') tlsNotes(opts.tls, 'Bun', { http2: false, reload: false })
   if (role.role === 'primary') {
     const { running, ready } = supervise(role.count, opts)
     // A worker that can't start is said, and stops the supervisor.
@@ -101,9 +104,11 @@ export function serveBun(
     cpu: role.cpu,
     cores: role.cores,
   })
+  const tls = opts.tls
   const bun = Bun.serve({
     port: opts.port,
     hostname: opts.host,
+    ...(tls ? { tls: { cert: Bun.file(tls.cert), key: Bun.file(tls.key) } } : {}),
     // Workers share the port; Linux spreads the connections over them.
     ...(role.role === 'worker' ? { reusePort: true } : {}),
     idleTimeout: opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT,
