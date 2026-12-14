@@ -616,19 +616,25 @@
       "rfc": "0023",
       "id": "jobs",
       "feature": "ctx.jobs on every host: memory and Database drivers, retries, dead letters",
-      "status": "todo"
+      "status": "done",
+      "commit": "38e8e81",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0023",
       "id": "schedules",
       "feature": "schedules with a cross-instance lock, host cron config",
-      "status": "todo"
+      "status": "done",
+      "commit": "38e8e81",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0023",
       "id": "job-drivers",
       "feature": "Cloudflare Queues job driver (the host's queue) and fyrqo jobs",
-      "status": "todo"
+      "status": "done",
+      "commit": "38e8e81",
+      "date": "2026-12-14"
     },
     {
       "rfc": "0024",

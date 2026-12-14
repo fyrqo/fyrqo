@@ -65,7 +65,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0020 Fyrqo's principles, enforced by CI](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0020-principles-enforced.md) | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export | 3 of 5 |
 | [0021 Schemas and types from any source](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0021-schemas-from-any-source.md) | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes | 1 of 4 |
 | [0022 Project setup: interactive create, init, add and generate](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0022-project-setup.md) | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects | 2 of 5 |
-| [0023 Pluggable data drivers, jobs and schedules](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md) | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host | 0 of 5 |
+| [0023 Pluggable data drivers, jobs and schedules](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md) | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host | 3 of 5 |
 | [0024 Testing kit (`fyrqo/test`)](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0024-testing-kit.md) | `fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types | 6 of 7 |
 | [0025 Outbound HTTP in portable code](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0025-outbound-http.md) | `fetch()` in loaders, actions and endpoints on both runtimes, as the Fetch standard describes it for servers, with pooled connections, HTTP/2 and limits | 0 of 1 |
 | [0026 Server capacity: every core, with room left to breathe](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0026-server-capacity.md) | Every core used on both runtimes (worker threads in Rust, worker processes in TypeScript), 10% of the machine left free by default, and a `503` instead of a freeze when full | 2 of 3 |
@@ -187,9 +187,9 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 - custom data drivers, named stores, conformance suite, typed ctx.db, transaction/batch/dialect
 - Rust driver traits and config for custom drivers (interfaces only)
-- ctx.jobs on every host: memory and Database drivers, retries, dead letters
-- schedules with a cross-instance lock, host cron config
-- Cloudflare Queues job driver (the host's queue) and fyrqo jobs
+- ✅ ctx.jobs on every host: memory and Database drivers, retries, dead letters ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
+- ✅ schedules with a cross-instance lock, host cron config ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
+- ✅ Cloudflare Queues job driver (the host's queue) and fyrqo jobs ([38e8e81](https://github.com/fyrqo/fyrqo/commit/38e8e81), 2026-12-14)
 
 #### RFC 0024: Testing kit (`fyrqo/test`)
 
