@@ -19,8 +19,15 @@ use std::sync::{Arc, Mutex};
 
 /// The process's HTTP client. Without the `fetch` feature it has none, and says so.
 pub struct Client {
+    /// Made on the first call: the roots, the TLS provider and the pool cost memory an app that never calls
+    /// `fetch` at run time (or not yet) shouldn't pay.
     #[cfg(feature = "fetch")]
-    inner: Arc<native::Inner>,
+    inner: Arc<std::sync::OnceLock<Arc<native::Inner>>>,
+    #[cfg(feature = "fetch")]
+    options: Option<FetchOptions>,
+    /// A TLS configuration of the app's own; Mozilla's roots when none.
+    #[cfg(feature = "fetch")]
+    tls: Option<rustls::ClientConfig>,
 }
 
 impl Client {
@@ -28,7 +35,7 @@ impl Client {
     pub fn new(options: Option<&FetchOptions>) -> Client {
         #[cfg(feature = "fetch")]
         {
-            Client::with_tls(options, native::default_tls())
+            Client { inner: Arc::default(), options: options.cloned(), tls: None }
         }
         #[cfg(not(feature = "fetch"))]
         {
@@ -40,14 +47,23 @@ impl Client {
     /// The same, with a TLS configuration of your own (a private CA, client certificates). ALPN is set here.
     #[cfg(feature = "fetch")]
     pub fn with_tls(options: Option<&FetchOptions>, tls: rustls::ClientConfig) -> Client {
-        Client { inner: Arc::new(native::Inner::new(options, tls)) }
+        Client { inner: Arc::default(), options: options.cloned(), tls: Some(tls) }
+    }
+
+    /// The pool, made on first use.
+    #[cfg(feature = "fetch")]
+    fn inner(&self) -> &Arc<native::Inner> {
+        self.inner.get_or_init(|| {
+            let tls = self.tls.clone().unwrap_or_else(native::default_tls);
+            Arc::new(native::Inner::new(self.options.as_ref(), tls))
+        })
     }
 
     /// Sends one request ([`fyrqo::Platform::fetch`]).
     pub fn send(&self, request: Request) -> BoxFuture<'static, Result<Exchange, String>> {
         #[cfg(feature = "fetch")]
         {
-            native::send(self.inner.clone(), request)
+            native::send(self.inner().clone(), request)
         }
         #[cfg(not(feature = "fetch"))]
         {
@@ -59,7 +75,7 @@ impl Client {
     /// Calls in flight or waiting, by origin: none once every body is read or dropped.
     #[cfg(feature = "fetch")]
     pub fn origins(&self) -> usize {
-        self.inner.turns.lock().map_or(0, |t| t.len())
+        self.inner.get().map_or(0, |i| i.turns.lock().map_or(0, |t| t.len()))
     }
 }
 
