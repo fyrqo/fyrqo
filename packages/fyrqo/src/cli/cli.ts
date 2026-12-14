@@ -111,14 +111,13 @@ export async function run(args: string[]): Promise<void> {
         .join('/')
     writeAppTypes(config.workDir)
     if (config.routes.types) {
-      const r = await writeRouteTypes(
-        config.workDir,
-        config.routesDir,
-        channelFiles(config.channelsDir),
-        crates.length > 0,
-        config.api.base,
-        jobFiles(config),
-      )
+      const r = await writeRouteTypes(config.workDir, config.routesDir, {
+        channels: channelFiles(config.channelsDir),
+        rust: crates.length > 0,
+        apiBase: config.api.base,
+        jobs: jobFiles(config),
+        hooksFile: config.hooksFile,
+      })
       console.log(
         `  ${shown('types', 'routes.d.ts')}: ${r.routes} route${r.routes === 1 ? '' : 's'}`,
       )

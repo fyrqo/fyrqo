@@ -1007,3 +1007,56 @@ test('a hook list that names anything but functions of the module is not portabl
     /`auth` in `before` must be a function declared in this module/,
   )
 })
+
+test('ctx.route reads the route id the runtime set', () => {
+  const code = emitEndpoint(
+    `import { json } from 'fyrqo/server'\nexport async function GET(ctx) { return json({ id: ctx.route.id, route: ctx.route }) }`,
+  )
+  expect(code).toContain('ctx.route_value().get("id")')
+  expect(code).toContain('ctx.route_value()')
+})
+
+test("a channel's `before` hooks and a crate's #[fyrqo::before]/#[fyrqo::after] hooks are wired in", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
+  const files: Record<string, string> = {
+    'src/routes/+page.tsx': 'export default function H() { return <h1>Home</h1> }',
+    'src/channels/chat.ts':
+      "import { error } from 'fyrqo/server'\nexport async function gate(ctx) { if (!ctx.locals.user) throw error(401, 'no') }\nexport const before = [gate]\nexport async function join(conn) { conn.join('lobby') }",
+    'src/hooks.ts':
+      "import { tenant, stamp } from 'rust:tools'\nexport const before = [tenant]\nexport const after = [stamp]",
+  }
+  for (const [f, s] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    writeFileSync(join(root, f), s)
+  }
+  const hook = (name: string, which: 'before' | 'after') => ({
+    crate: 'tools',
+    name,
+    wrapper: `tools::auth::__fyrqo_export_${name}`,
+    params: [],
+    ret: '()',
+    async: true,
+    file: '/x/auth.rs',
+    hook: which,
+  })
+  const crates = [
+    {
+      package: 'tools',
+      ident: 'tools',
+      dir: '/x',
+      exports: [hook('tenant', 'before'), hook('stamp', 'after')],
+      structs: [],
+      data: [],
+      worker: { scheduled: [], queues: [], objects: [] },
+    },
+  ]
+  const app = await compileRustApp({ root, srcDir: join(root, 'src'), crates })
+  // A crate's hooks are called as they are, at their path in the crate.
+  expect(app.code).toContain('b = b.before(fyrqo::app::before_fn(tools::auth::tenant));')
+  expect(app.code).toContain('b = b.after(fyrqo::app::after_fn(tools::auth::stamp));')
+  // The channel's hook runs when a connection opens; it is no event handler.
+  expect(app.code).toContain(
+    '.handler("join", fyrqo::realtime::handler_fn(m_src_channels_chat::f_join)).before(fyrqo::app::before_fn(m_src_channels_chat::f_gate))',
+  )
+  expect(app.code).not.toContain('.handler("gate"')
+})

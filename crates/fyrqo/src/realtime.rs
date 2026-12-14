@@ -33,12 +33,25 @@ pub struct Channel {
     pub name: String,
     handlers: HashMap<String, ChannelHandler>,
     pub schemas: Option<ContractSchemas>,
+    /// `export const before`: run when a connection opens, after the global ones (RFC 0019 §6).
+    pub before: Vec<crate::app::BeforeFn>,
     hub: Arc<Hub>,
 }
 
 impl Channel {
     pub fn new(name: &str) -> Channel {
-        Channel { name: name.to_string(), handlers: HashMap::new(), schemas: None, hub: Arc::new(Hub::default()) }
+        Channel {
+            name: name.to_string(),
+            handlers: HashMap::new(),
+            schemas: None,
+            before: Vec::new(),
+            hub: Arc::new(Hub::default()),
+        }
+    }
+    /// A `before` hook of the channel: it may refuse the connection or add to `ctx.locals`.
+    pub fn before(mut self, f: crate::app::BeforeFn) -> Channel {
+        self.before.push(f);
+        self
     }
     pub fn handler(mut self, name: &str, f: ChannelHandler) -> Channel {
         self.handlers.insert(name.to_string(), f);

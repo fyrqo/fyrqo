@@ -1,6 +1,7 @@
 /** Type assertions over the generated `routes.d.ts`; `route-types.test.ts` runs tsc on this app. */
 import {
   type ActionData,
+  type HookLocals,
   type EndpointId,
   href,
   type LayoutProps,
@@ -8,6 +9,7 @@ import {
   type PageId,
   type PageProps,
   type RequestContext,
+  type RouteId,
 } from 'fyrqo'
 import {
   type Body,
@@ -18,6 +20,8 @@ import {
   type ResponseOf,
 } from 'fyrqo/client'
 import { connect } from 'fyrqo/realtime'
+import { type HookRequestContext, sequence } from 'fyrqo/server'
+import type { User } from './hooks.ts'
 import type { Post } from './routes/blog/[slug]/+page.tsx'
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
@@ -61,7 +65,45 @@ export type Checks = [
   Expect<Equal<PageProps<string>['data'], string>>,
   Expect<Equal<RequestContext<{ id: string }>['params'], { id: string }>>,
   Expect<Equal<RequestContext['params'], Record<string, string>>>,
+  // `ctx.route.id`: the route's id, any route's (or `null` where none matched) on a plain context.
+  Expect<Equal<RequestContext<'/blog/[slug]'>['route']['id'], '/blog/[slug]'>>,
+  Expect<Equal<RequestContext['route']['id'], RouteId | `/_fyrqo/ch/${string}` | null>>,
+  Expect<Equal<HookRequestContext['route']['id'], RouteId | `/_fyrqo/ch/${string}`>>,
+  // `locals`: what the `before` hooks that run for a route return. src/hooks.ts's everywhere.
+  Expect<Equal<RequestContext['locals']['user'], User>>,
+  Expect<Equal<RequestContext<'/blog/[slug]'>['locals']['user'], User>>,
+  // A layout's, for the routes below it.
+  Expect<Equal<RequestContext<'/about'>['locals']['campaign'], string>>,
+  Expect<Equal<RequestContext<'/(marketing)'>['locals']['campaign'], string>>,
+  // A route's own, endpoint included; a hook that returns one of two shapes adds either.
+  Expect<Equal<RequestContext<'/api/users/[id]'>['locals']['owner'], string>>,
+  Expect<Equal<HookLocals<(() => { locals: { a: 1 } } | { locals: { b: 2 } }) | (() => undefined)>, { a: 1 } | { b: 2 }>>,
 ]
+
+/** Locals that are not added where a context is used do not type-check as anything but `unknown`. */
+export function locals(blog: RequestContext<'/blog/[slug]'>, about: RequestContext<'/about'>): void {
+  const name: string = about.locals.user.name
+  const campaign: string = about.locals.campaign
+  void [name, campaign]
+  // @ts-expect-error: the (marketing) layout's hook does not run for /blog/[slug]
+  blog.locals.campaign.toUpperCase()
+  // @ts-expect-error: a misspelled local is `unknown`
+  blog.locals.usr.name
+  // @ts-expect-error: a route's own hook adds to that route only
+  blog.locals.owner.toUpperCase()
+}
+
+/** `sequence()` keeps what its hooks add. */
+export async function sequenced(ctx: HookRequestContext): Promise<void> {
+  const both = sequence(
+    () => ({ locals: { a: 1 } }),
+    async () => ({ locals: { b: 'two' } }),
+  )
+  const out = await both(ctx)
+  if (out instanceof Response) return
+  const sum: [number, string] = [out.locals.a, out.locals.b]
+  void sum
+}
 
 export const links: string[] = [
   href('/blog/[slug]', { slug: 'x' }, { search: { page: 2 }, hash: 'top' }),

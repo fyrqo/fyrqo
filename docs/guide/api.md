@@ -359,6 +359,7 @@ function useContext<T>(ctx: Context<T>): T
 | `ForProps` |  |
 | `Guard` | `export const guard` in a page, layout or endpoint. |
 | `HeadData` |  |
+| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
 | `KeyedForProps` | `For` with a `key`. |
@@ -374,6 +375,8 @@ function useContext<T>(ctx: Context<T>): T
 | `ReadonlySignal` | A read-only reactive value. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `RouteId` | Every route id. |
+| `RouteInfo` | `ctx.route`. |
+| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `Scope` | A render scope. |
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
@@ -534,6 +537,15 @@ type Guard = (ctx: RequestContext) => unknown
 | `meta?` | `Record<string, string>[]` | Extra `<meta>` tags, e.g. `{ property: 'og:image', content: '...' }`. |
 | `links?` | `Record<string, string>[]` | Extra `<link>` tags. |
 
+#### `HookLocals`
+
+What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. Each hook's
+`{ locals }` is read from its return type, so `return { locals: { user } }` types `ctx.locals.user`.
+
+```ts
+type HookLocals<H> = (H extends unknown ? (added: AddedBy<H>) => void : never) extends (added: infer I) => void ? I : never
+```
+
 #### `HrefArgs`
 
 `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`.
@@ -659,7 +671,7 @@ What loaders, actions and endpoints receive. Name the route to type `params` and
 `RequestContext` work too.
 
 ```ts
-type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>> : ContextBase<never, never> & {
+type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>, R> : ContextBase<never, never> & {
     'unknown route': R;
 } : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
 ```
@@ -670,6 +682,26 @@ Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`…
 
 ```ts
 type RouteId = keyof Routes & string
+```
+
+#### `RouteInfo`
+
+`ctx.route`: the route the request matched. `id` is its id, the one `href()` and `PageProps<'/x'>` take
+(`'/blog/[slug]'`); on a channel connection, the channel's path (`'/_fyrqo/ch/chat'`); `null` only where no route
+matched (a 404 page, and its layouts' loaders).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `Id` |  |
+
+#### `RouteLocals`
+
+`ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`): what `Locals`
+declares, plus what the `before` hooks that run for it return, `src/hooks.ts`'s first, then the layouts', then
+the route's own (its page's and its endpoint's).
+
+```ts
+type RouteLocals<R = unknown> = Locals & ModuleLocals<Get<HooksFile, 'module'>> & (R extends RouteId ? LayoutsLocals<Get<Get<Routes, R>, 'layouts'>> & ModuleLocals<PageOf<R>> & ModuleLocals<EndpointOf<R>> : R extends LayoutId ? LayoutsLocals<Get<Get<Layouts, R>, 'layouts'>> : unknown)
 ```
 
 #### `RouteParams`
@@ -1831,6 +1863,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 
 | Export | What it does |
 | --- | --- |
+| `background` | Runs a hook after the response has been sent, never delaying it. |
 | `defer` | Returns a loader value that streams. |
 | `error` | Creates an `HttpError` to throw. |
 | `href` | A link to a route, checked by the compiler. |
@@ -1844,7 +1877,17 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `revalidatePath` | Drops the cached copy of `path` (and its query-string variants) for every host and locale, so the next request renders it fresh. |
 | `revalidateTag` | Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so the next request renders it fresh. |
 | `runtime` | One function, two implementations. |
+| `sequence` | Combines `before` hooks into one, run in order; the first that answers ends it. |
 | `sleep` | Resolves with `value` after `ms` milliseconds. |
+
+#### `background`
+
+Runs a hook after the response has been sent, never delaying it: `after = [background(audit)]`. Its failures go
+to `handleError`. An `after` hook run this way sees the response's status and headers, not its body.
+
+```ts
+function background<A extends unknown[]>(hook: (...args: A) => unknown): (...args: A) => undefined
+```
 
 #### `defer`
 
@@ -1964,6 +2007,17 @@ function runtime<F extends (...args: never[]) => unknown>(impls: {
 }): F
 ```
 
+#### `sequence`
+
+Combines `before` hooks into one, run in order; the first that answers ends it. The `locals` they return are
+typed on the result as they are on each.
+
+```ts
+function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) => Promise<Response | {
+    locals: HookLocals<H[number]>;
+}>
+```
+
 #### `sleep`
 
 Resolves with `value` after `ms` milliseconds. Portable: the Rust build uses the host's
@@ -1977,7 +2031,10 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 
 | Type | What it is |
 | --- | --- |
+| `After` | An `after` hook. |
 | `AuditSink` | `audit` in `src/hooks.ts`. |
+| `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
+| `BeforeResult` | What a `before` hook returns. |
 | `CacheDirectives` | `export const cache` as an object. |
 | `CacheEntry` | A cached response. |
 | `CacheHeader` | `export const cache`. |
@@ -1987,6 +2044,8 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `Handle` |  |
 | `HandleError` | `handleError` in `src/hooks.ts`. |
 | `HookContext` | What `handle` in `src/hooks.ts` receives. |
+| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
+| `HookRequestContext` | What hooks get. |
 | `Init` | `init` in `src/hooks.ts`. |
 | `Platform` | What the host passes with each request. |
 | `Prerender` | `export const prerender`. |
@@ -1994,11 +2053,25 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `Revalidate` | `export const revalidate`. |
 | `RevalidateOptions` | `export const revalidate` as an object. |
 | `RouteId` | Every route id. |
+| `RouteInfo` | `ctx.route`. |
+| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SessionSettings` | `app.session` as a handler made in code takes it. |
 | `SessionStore` | Where sessions' data lives when it is not in the cookie. |
 | `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
+
+#### `After`
+
+An `after` hook: gets the response (the handler's, a `before`'s or an error page) and may return another.
+They run in the opposite order to the `before` hooks: the route's first, `src/hooks.ts`'s last.
+
+```ts
+type After = (input: {
+    ctx: HookRequestContext;
+    response: Response;
+}) => Response | undefined | void | Promise<Response | undefined | void>
+```
 
 #### `AuditSink`
 
@@ -2006,6 +2079,26 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 
 ```ts
 type AuditSink = (event: AuditEvent) => unknown
+```
+
+#### `Before`
+
+A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
+runs after routing and the guards, before the handler. It goes on (returns nothing), answers (returns a
+`Response`), stops (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+
+```ts
+type Before = (ctx: HookRequestContext) => BeforeResult | void | Promise<BeforeResult | void>
+```
+
+#### `BeforeResult`
+
+What a `before` hook returns: nothing to go on, a `Response` to answer with, or `{ locals }` to add.
+
+```ts
+type BeforeResult = undefined | Response | {
+    locals: Partial<Locals>;
+}
 ```
 
 #### `CacheDirectives`
@@ -2104,7 +2197,27 @@ type HandleError = (input: {
 What `handle` in `src/hooks.ts` receives: the request, before routing.
 
 ```ts
-type HookContext = Omit<RequestContext, 'params' | 'search'>
+type HookContext = Omit<RequestContext, 'params' | 'search' | 'route'>
+```
+
+#### `HookLocals`
+
+What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. Each hook's
+`{ locals }` is read from its return type, so `return { locals: { user } }` types `ctx.locals.user`.
+
+```ts
+type HookLocals<H> = (H extends unknown ? (added: AddedBy<H>) => void : never) extends (added: infer I) => void ? I : never
+```
+
+#### `HookRequestContext`
+
+What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path
+(`'/_fyrqo/ch/chat'`) when the request opens a channel connection.
+
+```ts
+type HookRequestContext = RequestContext & {
+    route: RouteInfo<AnyRouteId | ChannelPath>;
+}
 ```
 
 #### `Init`
@@ -2146,7 +2259,7 @@ What loaders, actions and endpoints receive. Name the route to type `params` and
 `RequestContext` work too.
 
 ```ts
-type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>> : ContextBase<never, never> & {
+type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>, R> : ContextBase<never, never> & {
     'unknown route': R;
 } : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
 ```
@@ -2176,6 +2289,26 @@ Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`…
 
 ```ts
 type RouteId = keyof Routes & string
+```
+
+#### `RouteInfo`
+
+`ctx.route`: the route the request matched. `id` is its id, the one `href()` and `PageProps<'/x'>` take
+(`'/blog/[slug]'`); on a channel connection, the channel's path (`'/_fyrqo/ch/chat'`); `null` only where no route
+matched (a 404 page, and its layouts' loaders).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `Id` |  |
+
+#### `RouteLocals`
+
+`ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`): what `Locals`
+declares, plus what the `before` hooks that run for it return, `src/hooks.ts`'s first, then the layouts', then
+the route's own (its page's and its endpoint's).
+
+```ts
+type RouteLocals<R = unknown> = Locals & ModuleLocals<Get<HooksFile, 'module'>> & (R extends RouteId ? LayoutsLocals<Get<Get<Routes, R>, 'layouts'>> & ModuleLocals<PageOf<R>> & ModuleLocals<EndpointOf<R>> : R extends LayoutId ? LayoutsLocals<Get<Get<Layouts, R>, 'layouts'>> : unknown)
 ```
 
 #### `RouteParams`
@@ -3308,7 +3441,9 @@ An endpoint with typed, validated input:
 `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
 
 ```ts
-function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response>(spec: RouteSpec<P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [
+function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[]>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: HookRequestContext & {
+    locals: HookLocals<H[number]>;
+}, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [
     OkBody<Rs>
 ] extends [undefined] ? ResponseData<Res> : OkBody<Rs>, ResponseTypes<Rs>>
 ```
@@ -3750,7 +3885,7 @@ type RoutePaths = {
 | `query?` | `Q` |  |
 | `body?` | `B` |  |
 | `responses?` | `Rs` | Response schemas by status code (or `default`). |
-| `before?` | `readonly ((ctx: RequestContext, input: RouteInput<P, Q, B>) => BeforeResult \| void \| Promise<BeforeResult \| void>)[]` | Run after validation, before the handler, with the typed input (RFC 0019 §6). |
+| `before?` | `H` | Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed on the handler's `ctx.locals`. |
 | `after?` | `readonly After[]` | Run on the handler's response, last first. |
 
 #### `RouteTypes`
@@ -3914,7 +4049,7 @@ What a channel handler receives: this connection, its rooms, and the request it 
 | Member | Type | What it is |
 | --- | --- | --- |
 | `id` | `string` | Unique per connection. Every connection is also in the room `conn:<id>`. Not a secret: it may be shown to others (the SSE transport authorizes its POSTs with a separate token). |
-| `locals` | `Record<string, unknown>` | `ctx.locals` from hooks (`hooks.ts` runs before a channel connects). |
+| `locals` | `Record<string, unknown>` | `ctx.locals` from hooks: `src/hooks.ts`'s `before` and the channel's own run before it connects. |
 | `url` | `URL` | Route-like params: `{ name }` of the channel. |
 | `platform` | `Platform` | The host's bindings for the request that opened this connection (`ctx.platform`). |
 | `data` | `unknown` | This connection's presence data (`set()` it; others see it in `presence()`). |
@@ -4749,6 +4884,7 @@ type ContextJobs = Jobs | Record<string, Job>
 | `body?` | `BodyInit \| Record<string, unknown> \| unknown[]` | A plain object is sent as JSON; `FormData`, `URLSearchParams` and strings as they are. |
 | `cookies?` | `Record<string, string>` | Cookies sent with the request. |
 | `params?` | `P` |  |
+| `route?` | `NonNullable<RouteInfo['id']>` | `ctx.route.id`: the route's id (`'/blog/[slug]'`). Default: the URL's path. |
 | `search?` | `Record<string, unknown>` |  |
 | `locals?` | `Record<string, unknown>` |  |
 | `platform?` | `Platform` |  |
@@ -4901,6 +5037,8 @@ A request context for a test, with what the code under test set on the response.
 
 ```ts
 type TestContext<P extends Params = Params> = Omit<RequestContext<P>, 'jobs'> & {
+    /** Set, as past routing: a test context can be given to a hook. */
+    route: RouteInfo<NonNullable<RouteInfo['id']>>;
     /** `ctx.jobs`, plus `sent()`: what the code under test sent, in order. */
     jobs: RequestContext<P>['jobs'] & SentJobs;
     /** The headers `setHeader` added. */
@@ -5232,8 +5370,10 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 | `hostPlatform` | What the host passed (`env`, `ctx`, …), typed as the app's `Platform`. |
 | `href` | A link to a route, checked by the compiler. |
 | `prerenderEntries` | The `entries()` of `export const prerender = { entries }`. |
+| `requestLocals` | A request's `locals`. |
 | `revalidateOf` | `export const revalidate` read from a literal (the Rust build), as its object; `undefined` if it isn't one. |
 | `revalidateRule` | Resolves `export const revalidate` with the app's default `stale` (`app.revalidate.stale`). |
+| `routed` | `ctx` as hooks get it. |
 | `runAfter` | Runs `after` hooks, last first. |
 | `runBefore` | Runs `before` hooks in order. |
 | `searchString` | `?a=1&b=2` (`URLSearchParams` encoding), or `''` when nothing is set. |
@@ -5344,6 +5484,15 @@ The `entries()` of `export const prerender = { entries }`.
 function prerenderEntries(prerender: Prerender | undefined): (() => Params[] | Promise<Params[]>) | undefined
 ```
 
+#### `requestLocals`
+
+A request's `locals`: empty (or `seed`) until its `before` hooks run, and typed as they leave it (`RouteLocals`:
+what the hooks return). The one place the framework states what its hooks will have added.
+
+```ts
+function requestLocals(seed?: Record<string, unknown>): RouteLocals
+```
+
 #### `revalidateOf`
 
 `export const revalidate` read from a literal (the Rust build), as its object; `undefined` if it isn't one.
@@ -5360,12 +5509,20 @@ Resolves `export const revalidate` with the app's default `stale` (`app.revalida
 function revalidateRule(revalidate: Revalidate | undefined, defaultStale: number | false): RevalidateRule | undefined
 ```
 
+#### `routed`
+
+`ctx` as hooks get it: past routing, with `ctx.route.id`. Hooks never run for a request no route matched.
+
+```ts
+function routed(ctx: RequestContext): HookRequestContext
+```
+
 #### `runAfter`
 
 Runs `after` hooks, last first: each may return a replacement for the response.
 
 ```ts
-function runAfter(hooks: readonly After[], ctx: RequestContext, response: Response): Promise<Response>
+function runAfter(hooks: readonly After[], ctx: HookRequestContext, response: Response): Promise<Response>
 ```
 
 #### `runBefore`
@@ -5373,7 +5530,7 @@ function runAfter(hooks: readonly After[], ctx: RequestContext, response: Respon
 Runs `before` hooks in order: the first `Response` is the answer; `{ locals }` is added to `ctx.locals`.
 
 ```ts
-function runBefore(hooks: readonly Before[], ctx: RequestContext): Promise<Response | undefined>
+function runBefore(hooks: readonly Before[], ctx: HookRequestContext): Promise<Response | undefined>
 ```
 
 #### `searchString`
@@ -5386,10 +5543,13 @@ function searchString(search?: Record<string, unknown>): string
 
 #### `sequence`
 
-Combines `before` hooks into one, run in order; the first that answers ends it.
+Combines `before` hooks into one, run in order; the first that answers ends it. The `locals` they return are
+typed on the result as they are on each.
 
 ```ts
-function sequence(...hooks: Before[]): Before
+function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) => Promise<Response | {
+    locals: HookLocals<H[number]>;
+}>
 ```
 
 ### Types of `fyrqo/router`
@@ -5399,7 +5559,7 @@ function sequence(...hooks: Before[]): Before
 | `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
 | `After` | An `after` hook. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
-| `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page or an endpoint). |
+| `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
 | `BeforeResult` | What a `before` hook returns. |
 | `Boundary` | An error page plus the layouts that wrap it. |
 | `CacheDirectives` | `export const cache` as an object. |
@@ -5416,6 +5576,9 @@ function sequence(...hooks: Before[]): Before
 | `Fallback` | Error pages for URLs that match no route, chosen by URL prefix (deepest first). |
 | `Guard` | `export const guard` in a page, layout or endpoint. |
 | `HeadData` |  |
+| `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
+| `HookRequestContext` | What hooks get. |
+| `HooksFile` | `src/hooks.ts`, as `fyrqo sync` writes it down (`.fyrqo/types/routes.d.ts`). |
 | `HrefArgs` | `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`. |
 | `HrefOptions` | The query string and fragment of a link. |
 | `LayoutId` | Ids of layouts (`+layout` files). |
@@ -5440,7 +5603,9 @@ function sequence(...hooks: Before[]): Before
 | `RevalidateRule` | A route's `revalidate`, resolved. |
 | `RouteDef` | A route as compiled into the server bundle. |
 | `RouteId` | Every route id. |
+| `RouteInfo` | `ctx.route`. |
 | `RouteLayoutProps` | Props of the layout `R`. |
+| `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
 | `RoutePageProps` | Props of the page of route `R`, inferred from its module. |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `Routes` | The routes of the app, by id (the URL pattern. |
@@ -5467,7 +5632,7 @@ They run in the opposite order to the `before` hooks: the route's first, `src/ho
 
 ```ts
 type After = (input: {
-    ctx: RequestContext;
+    ctx: HookRequestContext;
     response: Response;
 }) => Response | undefined | void | Promise<Response | undefined | void>
 ```
@@ -5488,12 +5653,12 @@ What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
 
 #### `Before`
 
-A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page or an endpoint): runs after
-routing and the guards, before the handler. It goes on (returns nothing), answers (returns a `Response`), stops
-(`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
+runs after routing and the guards, before the handler. It goes on (returns nothing), answers (returns a
+`Response`), stops (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
 
 ```ts
-type Before = (ctx: RequestContext) => BeforeResult | void | Promise<BeforeResult | void>
+type Before = (ctx: HookRequestContext) => BeforeResult | void | Promise<BeforeResult | void>
 ```
 
 #### `BeforeResult`
@@ -5675,6 +5840,36 @@ type Guard = (ctx: RequestContext) => unknown
 | `meta?` | `Record<string, string>[]` | Extra `<meta>` tags, e.g. `{ property: 'og:image', content: '...' }`. |
 | `links?` | `Record<string, string>[]` | Extra `<link>` tags. |
 
+#### `HookLocals`
+
+What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. Each hook's
+`{ locals }` is read from its return type, so `return { locals: { user } }` types `ctx.locals.user`.
+
+```ts
+type HookLocals<H> = (H extends unknown ? (added: AddedBy<H>) => void : never) extends (added: infer I) => void ? I : never
+```
+
+#### `HookRequestContext`
+
+What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path
+(`'/_fyrqo/ch/chat'`) when the request opens a channel connection.
+
+```ts
+type HookRequestContext = RequestContext & {
+    route: RouteInfo<AnyRouteId | ChannelPath>;
+}
+```
+
+#### `HooksFile`
+
+`src/hooks.ts`, as `fyrqo sync` writes it down (`.fyrqo/types/routes.d.ts`): the locals its `before` hooks return
+type `ctx.locals` everywhere. Empty without the file.
+
+```ts
+interface HooksFile {
+}
+```
+
 #### `HrefArgs`
 
 `[]`/`[params?]` when the route has no required params, else `[params]`; then `[options?]`.
@@ -5851,7 +6046,7 @@ What loaders, actions and endpoints receive. Name the route to type `params` and
 `RequestContext` work too.
 
 ```ts
-type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>> : ContextBase<never, never> & {
+type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>, R> : ContextBase<never, never> & {
     'unknown route': R;
 } : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
 ```
@@ -5893,7 +6088,7 @@ A route as compiled into the server bundle.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `id` | `string` | Path under `src/routes`, e.g. `blog/[slug]`. |
-| `pattern` | `string` | URL pattern, e.g. `/blog/[slug]`. |
+| `pattern` | `AnyRouteId` | URL pattern, e.g. `/blog/[slug]`: the route's id (`ctx.route.id`, `href()`). |
 | `page?` | `PageModule` |  |
 | `layouts` | `LayoutModule[]` |  |
 | `endpoint?` | `EndpointModule` |  |
@@ -5909,6 +6104,16 @@ Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`…
 type RouteId = keyof Routes & string
 ```
 
+#### `RouteInfo`
+
+`ctx.route`: the route the request matched. `id` is its id, the one `href()` and `PageProps<'/x'>` take
+(`'/blog/[slug]'`); on a channel connection, the channel's path (`'/_fyrqo/ch/chat'`); `null` only where no route
+matched (a 404 page, and its layouts' loaders).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `Id` |  |
+
 #### `RouteLayoutProps`
 
 Props of the layout `R`: its own loader's data and its folder's params.
@@ -5919,6 +6124,16 @@ Props of the layout `R`: its own loader's data and its folder's params.
 | `params` | `RouteParams<R>` |  |
 | `url` | `URL` |  |
 | `children` | `JSX.Element` |  |
+
+#### `RouteLocals`
+
+`ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`): what `Locals`
+declares, plus what the `before` hooks that run for it return, `src/hooks.ts`'s first, then the layouts', then
+the route's own (its page's and its endpoint's).
+
+```ts
+type RouteLocals<R = unknown> = Locals & ModuleLocals<Get<HooksFile, 'module'>> & (R extends RouteId ? LayoutsLocals<Get<Get<Routes, R>, 'layouts'>> & ModuleLocals<PageOf<R>> & ModuleLocals<EndpointOf<R>> : R extends LayoutId ? LayoutsLocals<Get<Get<Layouts, R>, 'layouts'>> : unknown)
+```
 
 #### `RoutePageProps`
 

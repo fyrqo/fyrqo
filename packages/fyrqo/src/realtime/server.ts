@@ -8,7 +8,7 @@ import { CHANNEL_TOKEN_BYTES, REALTIME_MAX_QUEUED_BYTES } from '#config/defaults
 import { problemJson } from '#config/http'
 import { randomHex, sameSecret } from '#config/text'
 import { resolveSchema } from '#openapi'
-import type { Platform } from '#router'
+import type { Before, Platform } from '#router'
 import type { RealtimeOptions } from '#spec'
 import type { Contract } from './channel.ts'
 import {
@@ -27,7 +27,7 @@ export interface Conn {
    * be shown to others (the SSE transport authorizes its POSTs with a separate token).
    */
   readonly id: string
-  /** `ctx.locals` from hooks (`hooks.ts` runs before a channel connects). */
+  /** `ctx.locals` from hooks: `src/hooks.ts`'s `before` and the channel's own run before it connects. */
   readonly locals: Record<string, unknown>
   /** Route-like params: `{ name }` of the channel. */
   readonly url: URL
@@ -50,6 +50,11 @@ export interface Conn {
 
 export interface ChannelModule {
   contract?: Contract
+  /**
+   * Run when a connection opens, after `src/hooks.ts`'s `before` (RFC 0019 §6): one can refuse it (return a
+   * `Response`, `throw error(…)`) or add to `locals`.
+   */
+  before?: readonly Before[]
   join?: (conn: Conn) => unknown
   leave?: (conn: Conn) => unknown
   [handler: string]: unknown

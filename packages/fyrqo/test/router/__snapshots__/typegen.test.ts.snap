@@ -19,6 +19,7 @@ declare module 'fyrqo/router' {
     }
     "/api/users/[id]": {
       params: { id: string }
+      layouts: []
       endpoint: M<typeof import("../../src/routes/api/users/[id]/+server.ts")>
     }
     "/blog/[slug]": {
@@ -39,13 +40,14 @@ declare module 'fyrqo/router' {
     }
     "/files/[name].txt": {
       params: {}
+      layouts: []
       endpoint: M<typeof import("../../src/routes/files/[name].txt/+server.ts")>
     }
   }
   interface Layouts {
-    "/": { params: {}; module: M<typeof import("../../src/routes/+layout.tsx")> }
-    "/(app)": { params: {}; module: M<typeof import("../../src/routes/(app)/+layout.tsx")> }
-    "/blog": { params: {}; module: M<typeof import("../../src/routes/blog/+layout.tsx")> }
+    "/": { params: {}; module: M<typeof import("../../src/routes/+layout.tsx")>; layouts: ["/"] }
+    "/(app)": { params: {}; module: M<typeof import("../../src/routes/(app)/+layout.tsx")>; layouts: ["/", "/(app)"] }
+    "/blog": { params: {}; module: M<typeof import("../../src/routes/blog/+layout.tsx")>; layouts: ["/", "/blog"] }
   }
 }
 

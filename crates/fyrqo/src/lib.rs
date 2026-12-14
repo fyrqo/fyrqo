@@ -21,6 +21,7 @@ pub mod error;
 pub mod fetch;
 pub mod fmt;
 pub mod headers;
+pub mod hook_bridge;
 pub mod html;
 pub mod http_rules;
 pub mod i18n;
@@ -56,7 +57,7 @@ pub use error::{Error, Result, error, not_found, other, redirect};
 pub use fyrqo_macros::bindings as __bindings;
 /// `#[fyrqo::export]`: call this function from TypeScript (see `fyrqo-macros`).
 /// `#[derive(fyrqo::Data)]`: the exact TypeScript type and JSON Schema of a type.
-pub use fyrqo_macros::{Data, export, queue, routes, scheduled};
+pub use fyrqo_macros::{Data, after, before, export, queue, routes, scheduled};
 pub use http::{self, Method, StatusCode};
 pub use js::Value;
 pub use options::{AppOptions, ClientManifest};

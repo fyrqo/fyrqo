@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import { BACKGROUND_MAX_TASKS } from '../../src/config/defaults.ts'
 import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
+import type { Conn } from '../../src/realtime/server.ts'
 import type { After, Before, LayoutModule, RouteDef } from '../../src/router/index.ts'
 import { createHandler, type Hooks } from '../../src/server/handler.ts'
-import { background, sequence } from '../../src/server/index.ts'
+import { background, error, sequence } from '../../src/server/index.ts'
 
 /** An app with one route at `/x`, under one layout, and the hooks given. */
 function app(options: {
@@ -198,5 +199,126 @@ describe('before and after hooks (RFC 0019 §6)', () => {
     expect(await (await response).text()).toBe('ok')
     await Promise.all(tasks)
     expect(done).toBe(BACKGROUND_MAX_TASKS + 1)
+  })
+})
+
+describe('ctx.route.id (RFC 0019 §6)', () => {
+  test("is the route's id (its pattern, not its folder) in hooks, guards and endpoints; null on a 404", async () => {
+    const seen: unknown[] = []
+    const h = createHandler({
+      manifest: { islands: {}, loader: '' },
+      hooks: {
+        before: [(ctx) => void seen.push(['global', ctx.route.id])],
+        after: [({ ctx }) => void seen.push(['after', ctx.route.id])],
+      },
+      routes: [
+        {
+          id: '(app)/posts/[slug]',
+          pattern: '/posts/[slug]',
+          layouts: [],
+          endpoint: {
+            guard: (ctx) => void seen.push(['guard', ctx.route.id]),
+            before: [(ctx) => void seen.push(['route', ctx.route.id])],
+            GET: route(
+              { before: [(ctx) => void seen.push(['method', ctx.route.id])] },
+              async (ctx) => Response.json({ id: ctx.route.id }),
+            ),
+          },
+        },
+      ],
+    })
+    const res = await h(new Request('http://localhost/posts/hello'))
+    expect(await res.json()).toEqual({ id: '/posts/[slug]' })
+    expect(seen).toEqual([
+      ['guard', '/posts/[slug]'],
+      ['global', '/posts/[slug]'],
+      ['route', '/posts/[slug]'],
+      ['method', '/posts/[slug]'],
+      ['after', '/posts/[slug]'],
+    ])
+    // No route matched: no hook runs, and an error page's context says so.
+    seen.length = 0
+    expect((await h(new Request('http://localhost/nope'))).status).toBe(404)
+    expect(seen).toEqual([])
+  })
+})
+
+describe('hooks on channel connections (RFC 0019 §6)', () => {
+  /** An app with the `chat` channel, `src/hooks.ts`'s `before` and the channel's own. */
+  function channelApp(seen: unknown[]) {
+    return createHandler({
+      manifest: { islands: {}, loader: '' },
+      routes: [],
+      hooks: {
+        before: [
+          (ctx) => {
+            seen.push(['global', ctx.route.id, ctx.request.method])
+            if (ctx.url.searchParams.has('anon')) return new Response('Sign in', { status: 401 })
+            return { locals: { user: 'ada' } }
+          },
+        ],
+      },
+      channels: {
+        chat: {
+          before: [
+            (ctx) => {
+              seen.push(['channel', ctx.locals.user])
+              if (ctx.url.searchParams.has('banned')) throw error(403, 'Banned')
+              return { locals: { room: 'lobby' } }
+            },
+          ],
+          join: (conn: Conn) => {
+            seen.push(['join', conn.locals])
+            conn.emit('welcome', conn.locals)
+          },
+        },
+      },
+    })
+  }
+  const open = (h: ReturnType<typeof channelApp>, query = '') =>
+    h(
+      new Request(`http://localhost/_fyrqo/ch/chat${query}`, {
+        headers: { accept: 'text/event-stream' },
+      }),
+    )
+
+  test('run in order before `join`; the locals they add are the connection’s', async () => {
+    const seen: unknown[] = []
+    const res = await open(channelApp(seen))
+    expect(res.headers.get('content-type')).toBe('text/event-stream')
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader()
+    let text = ''
+    while (!text.includes('welcome')) text += new TextDecoder().decode((await reader.read()).value)
+    await reader.cancel()
+    expect(text).toContain('"e":"welcome","d":{"user":"ada","room":"lobby"}')
+    expect(seen).toEqual([
+      ['global', '/_fyrqo/ch/chat', 'GET'],
+      ['channel', 'ada'],
+      ['join', { user: 'ada', room: 'lobby' }],
+    ])
+  })
+
+  test('a hook refuses a connection with a response or a thrown error; `join` never runs', async () => {
+    const seen: unknown[] = []
+    const h = channelApp(seen)
+    const anon = await open(h, '?anon')
+    expect([anon.status, await anon.text()]).toEqual([401, 'Sign in'])
+    const banned = await open(h, '?banned')
+    expect(banned.status).toBe(403)
+    expect(await banned.json()).toEqual({ status: 403, message: 'Banned' })
+    expect(seen.map((s) => (s as unknown[])[0])).toEqual(['global', 'global', 'channel'])
+  })
+
+  test("an SSE session's frames (POST) run no hooks: they belong to a connection already let through", async () => {
+    const seen: unknown[] = []
+    const h = channelApp(seen)
+    const post = await h(
+      new Request('http://localhost/_fyrqo/ch/chat?sid=missing&anon', {
+        method: 'POST',
+        body: '{}',
+      }),
+    )
+    expect(post.status).toBe(404)
+    expect(seen).toEqual([])
   })
 })

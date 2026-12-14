@@ -1,5 +1,6 @@
 /** Shapes of route modules under `src/routes`. */
 
+import type { CHANNEL_PREFIX } from '#config/defaults'
 import type { JSX } from '#core'
 import type { Database, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
@@ -33,6 +34,13 @@ export interface Routes {}
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
 export interface Layouts {}
 
+/**
+ * `src/hooks.ts`, as `fyrqo sync` writes it down (`.fyrqo/types/routes.d.ts`): the locals its `before` hooks return
+ * type `ctx.locals` everywhere. Empty without the file.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface HooksFile {}
+
 type Get<T, K> = K extends keyof T ? T[K] : never
 
 /** Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`… */
@@ -58,6 +66,72 @@ export type RouteParams<R extends string> = R extends RouteId
 type PageOf<R> = Get<Get<Routes, R>, 'page'>
 type EndpointOf<R> = Get<Get<Routes, R>, 'endpoint'>
 type LayoutOf<R> = Get<Get<Layouts, R>, 'module'>
+
+/** What one returned value adds to `locals`: the `locals` of `{ locals }`, nothing for anything else. */
+type LocalsIn<A> = A extends { locals: infer L } ? L : never
+/** What one hook adds (a union when it returns one of several shapes); `unknown` when it adds nothing. */
+type AddedBy<H> = H extends (...args: never[]) => infer R
+  ? [LocalsIn<Awaited<R>>] extends [never]
+    ? unknown
+    : LocalsIn<Awaited<R>>
+  : unknown
+
+/**
+ * What a list of `before` hooks adds to `ctx.locals`, all together: `HookLocals<typeof before[number]>`. Each hook's
+ * `{ locals }` is read from its return type, so `return { locals: { user } }` types `ctx.locals.user`.
+ */
+export type HookLocals<H> = (H extends unknown ? (added: AddedBy<H>) => void : never) extends (
+  added: infer I,
+) => void
+  ? I
+  : never
+
+/**
+ * What a module's `export const before = [...]` adds; nothing without one. A plain array of hooks has one element
+ * type, so a sync hook that returns nothing absorbs the others' (TypeScript's subtype reduction): such a list is
+ * written `as const`, a tuple, and each hook keeps its type.
+ */
+type ModuleLocals<M> = [M] extends [never]
+  ? unknown
+  : [M] extends [{ before: readonly (infer H)[] }]
+    ? HookLocals<H>
+    : unknown
+/** What the layouts of a chain (outermost first) add. */
+type LayoutsLocals<Ids> = Ids extends readonly [infer Id, ...infer Rest]
+  ? ModuleLocals<LayoutOf<Id>> & LayoutsLocals<Rest>
+  : unknown
+
+/**
+ * `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`): what `Locals`
+ * declares, plus what the `before` hooks that run for it return, `src/hooks.ts`'s first, then the layouts', then
+ * the route's own (its page's and its endpoint's).
+ */
+export type RouteLocals<R = unknown> = Locals &
+  ModuleLocals<Get<HooksFile, 'module'>> &
+  (R extends RouteId
+    ? LayoutsLocals<Get<Get<Routes, R>, 'layouts'>> &
+        ModuleLocals<PageOf<R>> &
+        ModuleLocals<EndpointOf<R>>
+    : R extends LayoutId
+      ? LayoutsLocals<Get<Get<Layouts, R>, 'layouts'>>
+      : unknown)
+
+/** A route id, or any string before `fyrqo sync` has written the routes. */
+type AnyRouteId = [RouteId] extends [never] ? string : RouteId
+/** `ctx.route.id` on a channel connection: the channel's path. */
+type ChannelPath = `${typeof CHANNEL_PREFIX}${string}`
+
+/**
+ * `ctx.route`: the route the request matched. `id` is its id, the one `href()` and `PageProps<'/x'>` take
+ * (`'/blog/[slug]'`); on a channel connection, the channel's path (`'/_fyrqo/ch/chat'`); `null` only where no route
+ * matched (a 404 page, and its layouts' loaders).
+ */
+export interface RouteInfo<Id extends string | null = AnyRouteId | ChannelPath | null> {
+  readonly id: Id
+}
+
+/** `ctx.route.id` of a context named by a route id: that id; named by a layout id, or by none, any route's. */
+type RouteIdOf<R> = R extends RouteId ? R : AnyRouteId | ChannelPath | null
 
 /**
  * What a schema (`s.object(…)`, or any Standard Schema) parses to, or accepts. `s.object` says
@@ -186,7 +260,7 @@ export interface Session {
   authAge(): number | undefined
 }
 
-interface ContextBase<P, S> {
+interface ContextBase<P, S, R = unknown> {
   request: Request
   url: URL
   params: P
@@ -210,8 +284,13 @@ interface ContextBase<P, S> {
   audit: (event: string, details?: Record<string, unknown>) => void
   /** This request's CSP nonce (`security.cspNonce`): for the app's own scripts, `<script nonce={ctx.nonce}>`. */
   nonce?: string
-  /** Per-request storage shared by hooks, guards, loaders, actions and endpoints. Typed through `Locals`. */
-  locals: Locals
+  /**
+   * Per-request storage shared by hooks, guards, loaders, actions and endpoints. Typed by `Locals` and by what the
+   * `before` hooks that run for the route return (`{ locals: { user } }` types `ctx.locals.user`).
+   */
+  locals: RouteLocals<R>
+  /** The route the request matched: `ctx.route.id` (`'/blog/[slug]'`). */
+  route: RouteInfo<RouteIdOf<R>>
   /**
    * Runs `task` after the response has been sent, never delaying it (`ctx.defer(sendReceipt(order))`). The host
    * keeps the work alive (`waitUntil`); servers finish it before a graceful stop; a failure goes to `handleError`.
@@ -246,7 +325,7 @@ interface ContextBase<P, S> {
 export type RequestContext<R = Params> =
   IsId<R> extends true
     ? R extends RouteId | LayoutId
-      ? ContextBase<RouteParams<R>, SearchParams<R>>
+      ? ContextBase<RouteParams<R>, SearchParams<R>, R>
       : ContextBase<never, never> & { 'unknown route': R }
     : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
 
@@ -361,19 +440,27 @@ export type Guard = (ctx: RequestContext) => unknown
 export type BeforeResult = undefined | Response | { locals: Partial<Locals> }
 
 /**
- * A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page or an endpoint): runs after
- * routing and the guards, before the handler. It goes on (returns nothing), answers (returns a `Response`), stops
- * (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+ * What hooks get: a request past routing, so `ctx.route.id` is always set: a route's id, or a channel's path
+ * (`'/_fyrqo/ch/chat'`) when the request opens a channel connection.
  */
-// biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing goes on.
-export type Before = (ctx: RequestContext) => BeforeResult | void | Promise<BeforeResult | void>
+export type HookRequestContext = RequestContext & { route: RouteInfo<AnyRouteId | ChannelPath> }
+
+/**
+ * A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
+ * runs after routing and the guards, before the handler. It goes on (returns nothing), answers (returns a
+ * `Response`), stops (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
+ */
+export type Before = (
+  ctx: HookRequestContext,
+  // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing goes on.
+) => BeforeResult | void | Promise<BeforeResult | void>
 
 /**
  * An `after` hook: gets the response (the handler's, a `before`'s or an error page) and may return another.
  * They run in the opposite order to the `before` hooks: the route's first, `src/hooks.ts`'s last.
  */
 export type After = (input: {
-  ctx: RequestContext
+  ctx: HookRequestContext
   response: Response
   // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing keeps the response.
 }) => Response | undefined | void | Promise<Response | undefined | void>
@@ -511,8 +598,8 @@ export interface EndpointModule {
 export interface RouteDef {
   /** Path under `src/routes`, e.g. `blog/[slug]`. */
   id: string
-  /** URL pattern, e.g. `/blog/[slug]`. */
-  pattern: string
+  /** URL pattern, e.g. `/blog/[slug]`: the route's id (`ctx.route.id`, `href()`). */
+  pattern: AnyRouteId
   page?: PageModule
   layouts: LayoutModule[]
   endpoint?: EndpointModule

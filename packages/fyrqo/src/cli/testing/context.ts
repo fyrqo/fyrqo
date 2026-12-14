@@ -1,7 +1,16 @@
 import { SQLITE_PATH } from '#config/defaults'
 import type { Database, FileStore, KvStore, StoredFile } from '#data'
 import { memoryKv, sqlite } from '#data'
-import type { Locale, Params, Platform, RequestContext, Session, SessionValues } from '#router'
+import type {
+  Locale,
+  Params,
+  Platform,
+  RequestContext,
+  RouteInfo,
+  Session,
+  SessionValues,
+} from '#router'
+import { requestLocals } from '#router'
 import { createCookies } from '#server/cookies'
 import { type ContextJobs, contextJobs, registerJobs, type SentJobs } from './jobs.ts'
 
@@ -54,6 +63,8 @@ export interface ContextOptions<P extends Params = Params> {
   /** Cookies sent with the request. */
   cookies?: Record<string, string>
   params?: P
+  /** `ctx.route.id`: the route's id (`'/blog/[slug]'`). Default: the URL's path. */
+  route?: NonNullable<RouteInfo['id']>
   search?: Record<string, unknown>
   locals?: Record<string, unknown>
   platform?: Platform
@@ -108,6 +119,8 @@ export function memorySession(values: Partial<SessionValues> = {}): Session {
 
 /** A request context for a test, with what the code under test set on the response. */
 export type TestContext<P extends Params = Params> = Omit<RequestContext<P>, 'jobs'> & {
+  /** Set, as past routing: a test context can be given to a hook. */
+  route: RouteInfo<NonNullable<RouteInfo['id']>>
   /** `ctx.jobs`, plus `sent()`: what the code under test sent, in order. */
   jobs: RequestContext<P>['jobs'] & SentJobs
   /** The headers `setHeader` added. */
@@ -175,9 +188,10 @@ export function createContext(options: ContextOptions = {}): TestContext {
     request,
     url,
     params: options.params ?? {},
+    route: { id: options.route ?? url.pathname },
     search: options.search ?? {},
     platform,
-    locals: options.locals ?? {},
+    locals: requestLocals(options.locals),
     setHeader: (name: string, value: string) => responseHeaders.set(name, value),
     defer: (task) => {
       deferred.push(Promise.resolve().then(typeof task === 'function' ? task : () => task))

@@ -80,6 +80,7 @@ const ctxFor = (
     request: new Request(url, init),
     url: new URL(url),
     params,
+    route: { id: new URL(url).pathname },
     locals: {},
   }) as unknown as RequestContext
 

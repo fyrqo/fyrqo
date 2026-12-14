@@ -53,6 +53,8 @@ export interface RouteTypesOptions {
   channels?: { name: string; file: string }[]
   /** `src/jobs/<name>.ts`: `ctx.jobs.send()` is typed by them. */
   jobs?: { name: string; file: string }[]
+  /** `src/hooks.ts`, when the app has one: the locals its `before` hooks return type `ctx.locals`. */
+  hooks?: string
 }
 
 /** The text of `routes.d.ts`. */
@@ -65,24 +67,25 @@ export function routeTypes(scan: ScanResult, options: RouteTypesOptions): string
     // Two groups can serve one URL; the matcher takes the first, and so does the type.
     if (routes.has(r.pattern)) continue
     const fields = [`params: ${paramsType(r.pattern)}`]
-    if (r.page) {
-      fields.push(`page: ${mod(r.page)}`)
-      const ids = r.layouts.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
-      fields.push(`layouts: [${ids.join(', ')}]`)
-    }
+    if (r.page) fields.push(`page: ${mod(r.page)}`)
+    // Outermost first: their `before` hooks type the route's `ctx.locals`, and `LayoutProps` reads them.
+    const ids = r.layouts.map((l) => JSON.stringify(layoutId(options.routesDir, l)))
+    fields.push(`layouts: [${ids.join(', ')}]`)
     if (r.endpoint) fields.push(`endpoint: ${mod(r.endpoint)}`)
     routes.set(r.pattern, fields)
-    for (const l of r.layouts) {
+    r.layouts.forEach((l, i) => {
       const id = layoutId(options.routesDir, l)
-      if (layouts.has(id)) continue
+      if (layouts.has(id)) return
       const pattern = urlPattern(folderOf(options.routesDir, l))
-      layouts.set(id, `{ params: ${paramsType(pattern)}; module: ${mod(l)} }`)
-    }
+      const chain = ids.slice(0, i + 1).join(', ')
+      layouts.set(id, `{ params: ${paramsType(pattern)}; module: ${mod(l)}; layouts: [${chain}] }`)
+    })
   }
   const sources = [
     'src/routes',
     ...(options.channels?.length ? ['src/channels'] : []),
     ...(options.jobs?.length ? ['src/jobs'] : []),
+    ...(options.hooks ? ['src/hooks.ts'] : []),
   ]
   const from =
     sources.length > 1 ? `${sources.slice(0, -1).join(', ')} and ${sources.at(-1)}` : sources[0]
@@ -98,7 +101,9 @@ declare module 'fyrqo/router' {
   out += '  }\n  interface Layouts {\n'
   for (const id of [...layouts.keys()].sort())
     out += `    ${JSON.stringify(id)}: ${layouts.get(id)}\n`
-  out += '  }\n}\n'
+  out += '  }\n'
+  if (options.hooks) out += `  interface HooksFile {\n    module: ${mod(options.hooks)}\n  }\n`
+  out += '}\n'
   if (options.channels?.length) {
     out += "\ndeclare module 'fyrqo/realtime' {\n  interface Channels {\n"
     for (const c of options.channels) out += `    ${key(c.name)}: ${mod(c.file)}\n`

@@ -14,6 +14,9 @@ pub struct Ctx {
     pub url: Url,
     pub headers: HeaderMap,
     pub params: Params,
+    /// `ctx.route.id`: the matched route's id (`/blog/[slug]`), a channel connection's path, `None` before routing
+    /// and where no route matched.
+    pub(crate) route_id: Option<Arc<str>>,
     pub platform: Arc<dyn Platform>,
     pub(crate) body: Mutex<Option<Body>>,
     body_limit: Option<usize>,
@@ -72,6 +75,7 @@ impl Ctx {
             url,
             headers: parts.headers,
             params: Params::new(),
+            route_id: None,
             platform,
             body: Mutex::new(Some(body)),
             body_limit: None,
@@ -111,11 +115,17 @@ impl Ctx {
 
     /// The same request with route params (the context passed past routing).
     pub(crate) fn with_params(self: &Arc<Self>, params: Params) -> Arc<Ctx> {
+        self.routed(params, self.route_id.clone())
+    }
+
+    /// The same request past routing: the route's params and `ctx.route.id`.
+    pub(crate) fn routed(self: &Arc<Self>, params: Params, route_id: Option<Arc<str>>) -> Arc<Ctx> {
         Arc::new(Ctx {
             method: self.method.clone(),
             url: self.url.clone(),
             headers: self.headers.clone(),
             params,
+            route_id,
             platform: self.platform.clone(),
             body: Mutex::new(self.body.lock().ok().and_then(|mut b| b.take())),
             body_limit: self.body_limit,
@@ -158,6 +168,17 @@ impl Ctx {
     /// `ctx.search`: the query string parsed with the route's `search` schema, `{}` without one.
     pub fn search(&self) -> Value {
         self.search.get().cloned().unwrap_or_else(|| Value::object(Vec::<(String, Value)>::new()))
+    }
+
+    /// `ctx.route.id`: the matched route's id (`/blog/[slug]`), or a channel connection's path (`/_fyrqo/ch/chat`);
+    /// `None` where no route matched.
+    pub fn route_id(&self) -> Option<&str> {
+        self.route_id.as_deref()
+    }
+
+    /// `ctx.route` as a JS value: `{ id }`, `id` `null` where no route matched.
+    pub fn route_value(&self) -> Value {
+        Value::object([("id", self.route_id.as_deref().map_or(Value::Null, Value::str))])
     }
 
     /// A route param (`[slug]`).
@@ -600,6 +621,7 @@ impl Ctx {
                 ]),
             ),
             ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
+            ("route", self.route_value()),
             ("search", self.search()),
             ("locale", Value::str(self.locale.as_str())),
             ("job", self.job.as_ref().map_or(Value::Undefined, crate::jobs::JobInfo::to_value)),

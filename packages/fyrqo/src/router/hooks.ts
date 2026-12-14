@@ -2,7 +2,15 @@
  * Before and after hooks (RFC 0019 §6): plain functions, exported as `before` and `after` from `src/hooks.ts`
  * (every request), a layout (every route below it), a page or endpoint, or given to one method in `route()`.
  */
-import type { After, Before, Locals, RequestContext } from './types.ts'
+import type {
+  After,
+  Before,
+  HookLocals,
+  HookRequestContext,
+  Locals,
+  RequestContext,
+  RouteLocals,
+} from './types.ts'
 
 /** What a hook was given: a context (`before`) or `{ ctx, response }` (`after`). */
 function contextOf(input: unknown): RequestContext | undefined {
@@ -29,8 +37,15 @@ export function background<A extends unknown[]>(
   }
 }
 
-/** Combines `before` hooks into one, run in order; the first that answers ends it. */
-export function sequence(...hooks: Before[]): Before {
+/**
+ * Combines `before` hooks into one, run in order; the first that answers ends it. The `locals` they return are
+ * typed on the result as they are on each.
+ */
+export function sequence<H extends Before[]>(
+  ...hooks: H
+): (ctx: HookRequestContext) => Promise<Response | { locals: HookLocals<H[number]> }>
+// Typed above: what the hooks return is only known per call.
+export function sequence(...hooks: Before[]): (ctx: HookRequestContext) => Promise<unknown> {
   return async (ctx) => {
     const added: Partial<Locals> = {}
     for (const hook of hooks) {
@@ -45,10 +60,27 @@ export function sequence(...hooks: Before[]): Before {
 const hasLocals = (v: unknown): v is { locals: Partial<Locals> } =>
   typeof v === 'object' && v !== null && !(v instanceof Response) && 'locals' in v
 
+/**
+ * A request's `locals`: empty (or `seed`) until its `before` hooks run, and typed as they leave it (`RouteLocals`:
+ * what the hooks return). The one place the framework states what its hooks will have added.
+ */
+export function requestLocals(seed?: Record<string, unknown>): RouteLocals
+export function requestLocals(seed: Record<string, unknown> = {}): Record<string, unknown> {
+  return { ...seed }
+}
+
+const hasRoute = (ctx: RequestContext): ctx is HookRequestContext => ctx.route.id !== null
+
+/** `ctx` as hooks get it: past routing, with `ctx.route.id`. Hooks never run for a request no route matched. */
+export function routed(ctx: RequestContext): HookRequestContext {
+  if (hasRoute(ctx)) return ctx
+  throw new TypeError('hooks run for a matched route: this context has no `route.id`')
+}
+
 /** Runs `before` hooks in order: the first `Response` is the answer; `{ locals }` is added to `ctx.locals`. */
 export async function runBefore(
   hooks: readonly Before[],
-  ctx: RequestContext,
+  ctx: HookRequestContext,
 ): Promise<Response | undefined> {
   for (const hook of hooks) {
     const out = await hook(ctx)
@@ -61,7 +93,7 @@ export async function runBefore(
 /** Runs `after` hooks, last first: each may return a replacement for the response. */
 export async function runAfter(
   hooks: readonly After[],
-  ctx: RequestContext,
+  ctx: HookRequestContext,
   response: Response,
 ): Promise<Response> {
   let current = response

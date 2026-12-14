@@ -8,7 +8,14 @@ import { CHANNELS_DIR, HOOKS_FILE, JOBS_DIR, ROUTES_DIR } from '#config/defaults
 import type { RouteLists } from '#config/paths'
 import { type BoundaryFile, scanRoutes } from '#router/scan'
 import { rustStr } from './emit.ts'
-import { declRust, emitModule, type ModuleScan, moduleKind, scanModule } from './module.ts'
+import {
+  crateHookPath,
+  declRust,
+  emitModule,
+  type ModuleScan,
+  moduleKind,
+  scanModule,
+} from './module.ts'
 
 export interface RustAppOptions {
   /** Project root: island ids are paths relative to it. */
@@ -165,7 +172,10 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const hooksOf = (m: ModuleScan, which: 'before' | 'after'): string[] =>
     (m.options[which] ?? []).map((h) => {
       const d = m.locals.get(h.name)
-      const f = `${m.rust}::${d ? declRust(d) : h.name}`
+      // A local function, or a crate's `#[fyrqo::before]`/`#[fyrqo::after]` one, called as it is.
+      const f = d
+        ? `${m.rust}::${declRust(d)}`
+        : (crateHookPath(m, h.name, rustExports) ?? `${m.rust}::${h.name}`)
       const made = which === 'before' ? `fyrqo::app::before_fn(${f})` : `fyrqo::app::after_fn(${f})`
       return h.background ? `fyrqo::app::background_${which}(${made})` : made
     })
@@ -340,10 +350,15 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       .map((e) => [e, exportFn(m, e)] as const)
       .filter(
         ([e, fn]) =>
-          fn && e !== 'contract' && m.locals.get(m.exports.get(e) as string)?.kind === 'fn',
+          fn &&
+          e !== 'contract' &&
+          m.locals.get(m.exports.get(e) as string)?.kind === 'fn' &&
+          // A hook is no event handler: it has a hook's signature.
+          !m.options.before?.some((h) => h.name === m.exports.get(e)),
       )
       .map(([e, fn]) => `.handler(${rustStr(e)}, fyrqo::realtime::handler_fn(${fn}))`)
-    return `  b = b.channel(fyrqo::realtime::Channel::new(${rustStr(name)})${handlers.join('')});\n`
+    const before = hooksOf(m, 'before').map((h) => `.before(${h})`)
+    return `  b = b.channel(fyrqo::realtime::Channel::new(${rustStr(name)})${handlers.join('')}${before.join('')});\n`
   })
   const jobs = jobFiles.map((f) => {
     const run = exportFn(mod(f), 'default')

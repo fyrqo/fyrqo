@@ -6,6 +6,7 @@ import {
   dispatchRs,
   findCrates,
   rustDts,
+  rustImportPlugin,
   rustToTs,
   scanCrate,
   workerClientGuard,
@@ -365,3 +366,114 @@ pub struct Nothing {}
   expect(dataRef('(u8)', refs)).toBe('number')
   expect([...refs]).toEqual(['Other'])
 })
+
+test('#[fyrqo::before] and #[fyrqo::after] functions are hooks: found, declared and dispatched', () => {
+  const root = crate()
+  writeFileSync(
+    join(root, 'server', 'src', 'hooks.rs'),
+    `use std::sync::Arc;
+
+#[fyrqo::before]
+pub async fn tenant(ctx: Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before> { todo!() }
+
+#[fyrqo::after]
+/// Stamps the response.
+pub async fn stamp(ctx: Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response> { todo!() }
+`,
+  )
+  const crates = findCrates(root, 'server')
+  const hooks = crates[0]?.exports.filter((e) => e.hook)
+  expect(hooks?.map((e) => [e.name, e.hook, e.wrapper])).toEqual([
+    ['tenant', 'before', 'my_server::hooks::__fyrqo_export_tenant'],
+    ['stamp', 'after', 'my_server::hooks::__fyrqo_export_stamp'],
+  ])
+  const dts = rustDts(crates)
+  expect(dts).toContain("export const tenant: import('fyrqo/server').Before")
+  expect(dts).toContain("export const stamp: import('fyrqo/server').After")
+  expect(dispatchRs(crates)).toContain(
+    '"my_server.tenant" => my_server::hooks::__fyrqo_export_tenant(args).await,',
+  )
+})
+
+test("a crate's hooks called from the TS runtime: the context goes as JSON, locals or an answer come back", async () => {
+  const root = crate()
+  writeFileSync(
+    join(root, 'server', 'src', 'hooks.rs'),
+    '#[fyrqo::before]\npub async fn tenant(ctx: Arc<Ctx>) -> Result<Before> { todo!() }\n#[fyrqo::after]\npub async fn stamp(ctx: Arc<Ctx>, r: Response) -> Result<Response> { todo!() }\n',
+  )
+  const calls: unknown[] = []
+  const answers: Record<string, unknown> = {
+    'my_server.tenant': { locals: { tenant: 'acme' }, headers: [['x-tenant', 'acme']] },
+    'my_server.stamp': { status: 201, headers: [['x-stamped', 'rust']], body: null },
+  }
+  const mod = await bridged(findCrates(root, 'server'), (name, args) => {
+    calls.push([name, args])
+    return answers[name]
+  })
+  const { tenant, stamp } = mod
+  if (!tenant || !stamp) throw new Error('the hooks are not exported')
+  const set: [string, string][] = []
+  const ctx = {
+    request: new Request('http://site.test/posts/a', { headers: { 'x-a': '1' } }),
+    params: { slug: 'a' },
+    locals: { user: 'ada' },
+    route: { id: '/posts/[slug]' },
+    locale: 'en',
+    requestId: 'r1',
+    setHeader: (k: string, v: string) => set.push([k, v]),
+  }
+  expect(await tenant(ctx)).toEqual({ locals: { tenant: 'acme' } })
+  expect(set).toEqual([['x-tenant', 'acme']])
+  expect(calls[0]).toEqual([
+    'my_server.tenant',
+    [
+      {
+        method: 'GET',
+        url: 'http://site.test/posts/a',
+        headers: [['x-a', '1']],
+        params: { slug: 'a' },
+        locals: { user: 'ada' },
+        route: '/posts/[slug]',
+        locale: 'en',
+        requestId: 'r1',
+      },
+    ],
+  ])
+  // An answer from the hook is the response.
+  answers['my_server.tenant'] = { response: { status: 400, headers: [], body: 'Which tenant?' } }
+  const refused = await tenant(ctx)
+  if (!(refused instanceof Response)) throw new Error('no answer')
+  expect([refused.status, await refused.text()]).toEqual([400, 'Which tenant?'])
+  // An `after` hook that gives no body back keeps the original's, with its status and headers.
+  const stamped = await stamp({ ctx, response: new Response('body', { status: 200 }) })
+  if (!(stamped instanceof Response)) throw new Error('no response')
+  expect([stamped.status, stamped.headers.get('x-stamped'), await stamped.text()]).toEqual([
+    201,
+    'rust',
+    'body',
+  ])
+})
+
+/** The `rust:my_server` module the TS build makes, its addon a stand-in whose `call` is answered by `answer`. */
+async function bridged(
+  crates: ReturnType<typeof findCrates>,
+  answer: (name: string, args: unknown[]) => unknown,
+): Promise<Record<string, (input: unknown) => Promise<unknown>>> {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-bridge-'))
+  writeFileSync(join(dir, 'entry.ts'), "export * from 'rust:my_server'\n")
+  // The addon's interface: `call(name, argsJson)` resolves to the result's JSON.
+  writeFileSync(
+    join(dir, 'addon.cjs'),
+    'exports.call = async (name, args) => JSON.stringify(globalThis.__answer(name, JSON.parse(args)))\n',
+  )
+  Reflect.set(globalThis, '__answer', answer)
+  const out = await Bun.build({
+    entrypoints: [join(dir, 'entry.ts')],
+    plugins: [rustImportPlugin(crates, { kind: 'addon', file: join(dir, 'addon.cjs') })],
+    target: 'bun',
+  })
+  const file = join(dir, 'out.mjs')
+  writeFileSync(file, (await out.outputs[0]?.text()) ?? '')
+  const mod: Record<string, (input: unknown) => Promise<unknown>> = await import(file)
+  return mod
+}

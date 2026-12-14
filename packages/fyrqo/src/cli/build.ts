@@ -488,14 +488,13 @@ export async function build(
   const env = publicEnv(config.env, buildEnv)
   // Before bundling: a build that fails later still updates the route types.
   if (config.routes.types)
-    await writeRouteTypes(
-      config.workDir,
-      config.routesDir,
-      channelFiles(config.channelsDir),
-      findCrates(config.root, config.backend.crate).length > 0,
-      config.api.base,
-      jobFiles(config),
-    )
+    await writeRouteTypes(config.workDir, config.routesDir, {
+      channels: channelFiles(config.channelsDir),
+      rust: findCrates(config.root, config.backend.crate).length > 0,
+      apiBase: config.api.base,
+      jobs: jobFiles(config),
+      hooksFile: config.hooksFile,
+    })
   const dev = options.dev ?? false
   const outDir = options.outDir ?? config.outDir
   // Dev builds keep their generated entries next to their output, so a dev server and a

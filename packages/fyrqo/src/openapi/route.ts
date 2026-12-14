@@ -5,7 +5,16 @@
  */
 
 import { problemJson, statusTitle } from '#config/http'
-import { type After, type BeforeResult, type RequestContext, runAfter, runBefore } from '#router'
+import {
+  type After,
+  type BeforeResult,
+  type HookLocals,
+  type HookRequestContext,
+  type RequestContext,
+  routed,
+  runAfter,
+  runBefore,
+} from '#router'
 import { s } from './schema.ts'
 import { type InferSource, type Resolved, resolveSchema, type SchemaSource } from './source.ts'
 import type { Issue } from './validate.ts'
@@ -37,11 +46,19 @@ export function responseSpec(value: SchemaSource | ResponseSpec): ResponseSpec {
   return { schema }
 }
 
+/** A method's own `before` hook (`route({ before: [hook] }, …)`): it gets the validated, typed input too. */
+export type MethodBefore<P, Q, B> = (
+  ctx: HookRequestContext,
+  input: RouteInput<P, Q, B>,
+  // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing goes on.
+) => BeforeResult | void | Promise<BeforeResult | void>
+
 export interface RouteSpec<
   P extends SchemaSource | undefined = undefined,
   Q extends SchemaSource | undefined = undefined,
   B extends SchemaSource | undefined = undefined,
   Rs extends Responses = Responses,
+  H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[],
 > {
   summary?: string
   description?: string
@@ -55,12 +72,11 @@ export interface RouteSpec<
   body?: B
   /** Response schemas by status code (or `default`). */
   responses?: Rs
-  /** Run after validation, before the handler, with the typed input (RFC 0019 §6). */
-  before?: readonly ((
-    ctx: RequestContext,
-    input: RouteInput<P, Q, B>,
-    // biome-ignore lint/suspicious/noConfusingVoidType: a hook that returns nothing goes on.
-  ) => BeforeResult | void | Promise<BeforeResult | void>)[]
+  /**
+   * Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed
+   * on the handler's `ctx.locals`.
+   */
+  before?: H
   /** Run on the handler's response, last first. */
   after?: readonly After[]
 }
@@ -386,16 +402,32 @@ export function route<
   B extends SchemaSource | undefined = undefined,
   Rs extends Responses = Record<never, never>,
   Res extends Response = Response,
+  H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[],
 >(
-  spec: RouteSpec<P, Q, B, Rs>,
-  handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>,
+  spec: RouteSpec<P, Q, B, Rs, H>,
+  handler: (
+    ctx: HookRequestContext & { locals: HookLocals<H[number]> },
+    input: RouteInput<P, Q, B>,
+  ) => Res | Promise<Res>,
 ): TypedRouteHandler<
   P,
   Q,
   B,
   [OkBody<Rs>] extends [undefined] ? ResponseData<Res> : OkBody<Rs>,
   ResponseTypes<Rs>
-> {
+>
+// The handler's `ctx.locals` holds what the method's hooks returned once they have run: typed above, plain here.
+export function route<
+  P extends SchemaSource | undefined,
+  Q extends SchemaSource | undefined,
+  B extends SchemaSource | undefined,
+  Rs extends Responses,
+  Res extends Response,
+  H extends readonly MethodBefore<P, Q, B>[],
+>(
+  spec: RouteSpec<P, Q, B, Rs, H>,
+  handler: (ctx: HookRequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>,
+): RouteHandler {
   // Resolved on the first request, then kept: no schema is rebuilt per request (RFC 0021).
   let sources: Sources | undefined
   const fn = (async (ctx: RequestContext) => {
@@ -409,14 +441,15 @@ export function route<
     if (issues.length > 0) return invalid(issues)
     const typed = input as RouteInput<P, Q, B>
     const before = spec.before
+    const hooked = routed(ctx)
     const early = before
       ? await runBefore(
-          before.map((hook) => (c: RequestContext) => hook(c, typed)),
-          ctx,
+          before.map((hook) => (c: HookRequestContext) => hook(c, typed)),
+          hooked,
         )
       : undefined
-    const response = early ?? (await handler(ctx, typed))
-    return spec.after ? runAfter(spec.after, ctx, response) : response
+    const response = early ?? (await handler(hooked, typed))
+    return spec.after ? runAfter(spec.after, hooked, response) : response
   }) as RouteHandler
   fn.openapi = spec
   return fn

@@ -184,9 +184,9 @@ export function scanModule(
             // The schema itself reaches the Rust runtime through operations.json.
             if (name === 'search') scan.options.search = true
             if (name === 'rateLimit') scan.options.rateLimit = rateLimitOf(init, file, source)
+            // A channel's `before` runs when a connection opens; nothing answers a channel's connection to `after`.
             if (
-              (name === 'before' || name === 'after') &&
-              kind !== 'channel' &&
+              (name === 'before' || (name === 'after' && kind !== 'channel')) &&
               kind !== 'job' &&
               kind !== 'module'
             )
@@ -379,6 +379,33 @@ export interface EmitOptions {
   image?: (scan: ModuleScan, source: string) => unknown
 }
 
+/**
+ * The Rust path of a hook `name` imports from a crate (`import { auth } from 'rust:server'`, a `#[fyrqo::before]`
+ * function), from its wrapper's path when the crates are known; `undefined` when `name` is no such import.
+ */
+export function crateHookPath(
+  scan: ModuleScan,
+  name: string,
+  rustExports?: Map<string, string>,
+): string | undefined {
+  for (const imp of scan.imports) {
+    const src = imp.source
+    if (!src.startsWith('rust:') || imp.node.importKind === 'type') continue
+    const specs: Node[] = imp.node.specifiers ?? []
+    for (const spec of specs) {
+      if (spec.local.name !== name || spec.type !== 'ImportSpecifier') continue
+      const imported: unknown = spec.imported.name ?? spec.imported.value
+      if (typeof imported !== 'string') continue
+      const crate = src.slice(5).replace(/-/g, '_').replace(/\//g, '::')
+      const wrapper = rustExports?.get(`${crate}.${imported}`)
+      return wrapper
+        ? wrapper.replace(new RegExp(`${EXPORT_WRAPPER_PREFIX}${imported}$`), imported)
+        : `${crate}::${imported}`
+    }
+  }
+  return undefined
+}
+
 /** Image files: imports give an `ImageSource` (`fyrqo/image`). */
 const IMAGE_IMPORT = /\.(jpe?g|png|webp|avif|gif|svg)$/i
 
@@ -496,9 +523,12 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
       ((d.name === 'before' && scan.options.before) || (d.name === 'after' && scan.options.after))
     ) {
       for (const h of scan.options[d.name === 'before' ? 'before' : 'after'] ?? [])
-        if (scan.locals.get(h.name)?.kind !== 'fn')
+        if (
+          scan.locals.get(h.name)?.kind !== 'fn' &&
+          crateHookPath(scan, h.name, options.rustExports) === undefined
+        )
           throw new PortableError(
-            `\`${h.name}\` in \`${d.name}\` must be a function declared in this module to be portable.`,
+            `\`${h.name}\` in \`${d.name}\` must be a function declared in this module, or a \`#[fyrqo::${d.name}]\` function of a crate, to be portable.`,
             scan.file,
             scan.source,
             d.node.start,

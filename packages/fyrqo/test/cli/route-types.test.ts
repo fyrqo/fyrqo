@@ -8,15 +8,12 @@ const app = join(import.meta.dir, 'fixtures', 'typed-app')
 const src = join(app, 'src')
 const work = join(app, '.fyrqo')
 const file = join(work, 'types', 'routes.d.ts')
+const sources = { channels: channelFiles(join(src, 'channels')), hooksFile: join(src, 'hooks') }
 
 describe('routes.d.ts', () => {
   test('is written from the routes and channels, and left alone when they did not change', async () => {
     rmSync(join(app, '.fyrqo'), { recursive: true, force: true })
-    const first = await writeRouteTypes(
-      work,
-      join(src, 'routes'),
-      channelFiles(join(src, 'channels')),
-    )
+    const first = await writeRouteTypes(work, join(src, 'routes'), sources)
     expect(first).toEqual({ routes: 7, written: true })
     const text = readFileSync(file, 'utf8')
     expect(text).toContain('"/blog/[slug]": {\n      params: { slug: string }')
@@ -30,9 +27,7 @@ describe('routes.d.ts', () => {
     expect(text).toContain('"/(marketing)": { params: {}; module:')
     expect(text).toContain('chat: M<typeof import("../../src/channels/chat.ts")>')
     const before = statSync(file).mtimeMs
-    expect(
-      await writeRouteTypes(work, join(src, 'routes'), channelFiles(join(src, 'channels'))),
-    ).toEqual({
+    expect(await writeRouteTypes(work, join(src, 'routes'), sources)).toEqual({
       routes: 7,
       written: false,
     })
@@ -40,7 +35,7 @@ describe('routes.d.ts', () => {
   })
 
   test('types pages, layouts, contexts, href, the API client and channels (tsc)', async () => {
-    await writeRouteTypes(work, join(src, 'routes'), channelFiles(join(src, 'channels')))
+    await writeRouteTypes(work, join(src, 'routes'), sources)
     const tsc = join(dirname(Bun.resolveSync('typescript/package.json', app)), 'bin', 'tsc')
     const proc = Bun.spawnSync([process.execPath, tsc, '-p', join(app, 'tsconfig.json')])
     expect(proc.stdout.toString() + proc.stderr.toString()).toBe('')
@@ -53,7 +48,7 @@ describe('routes.rs', () => {
   // generator's output is checked by rustc, not only by text.
   test('is the shared Rust fixture (FYRQO_UPDATE_FIXTURES=1 rewrites it)', async () => {
     rmSync(join(app, '.fyrqo'), { recursive: true, force: true })
-    await writeRouteTypes(work, join(src, 'routes'), channelFiles(join(src, 'channels')), true)
+    await writeRouteTypes(work, join(src, 'routes'), { ...sources, rust: true })
     const text = readFileSync(join(app, '.fyrqo', 'rust', 'routes.rs'), 'utf8')
     const fixture = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/routes.rs')
     if (process.env.FYRQO_UPDATE_FIXTURES) writeFileSync(fixture, text)

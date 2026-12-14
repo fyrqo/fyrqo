@@ -37,6 +37,9 @@ Loaders read it back from `locals`:
 export const loader = ({ locals }: RequestContext) => ({ name: (locals.user as User).name })
 ```
 
+`handle` sets `locals` by hand, so they are typed only by `Locals`. A `before` hook that returns them gets them typed
+everywhere with no cast: see [Typed `locals`](#typed-locals).
+
 ## What `handle` can do
 
 | To | Do this |
@@ -99,6 +102,47 @@ They run in this order:
 
 An `after` gets `{ ctx, response }`: change the response's headers, or return another response to send instead.
 
+Every hook, loader, action and endpoint has **`ctx.route.id`**: the id of the route the request matched, the one
+`href()` and `PageProps<'/x'>` take (`'/blog/[slug]'`, not the URL). Both runtimes set the same one. It is `null` only
+where no route matched (a 404 page, and its layouts' loaders), and on a channel connection it is the channel's path
+(`'/_fyrqo/ch/chat'`).
+
+### Typed `locals`
+
+What a `before` returns in `{ locals }` is typed for what runs after it, with no cast and no declaration:
+
+```ts title="src/hooks.ts"
+async function session(ctx: RequestContext) {
+  const user = await findUser(ctx.cookies.get('user')) // User | undefined
+  return { locals: { user } }
+}
+export const before = [session]
+```
+
+```ts title="src/routes/account/+page.tsx"
+export const loader = (ctx: RequestContext<'/account'>) => ({ name: ctx.locals.user?.name }) // typed
+```
+
+`fyrqo sync` (and `dev` and `build`) writes it down in `.fyrqo/types/routes.d.ts`, from the return types of the hooks:
+
+- **`src/hooks.ts`'s** are typed on every context, `RequestContext` included.
+- **A layout's** are typed on `RequestContext<'/route'>` of every route below it, and on the layout's own
+  (`RequestContext<'/(app)'>`).
+- **A page's or endpoint's** are typed on that route's `RequestContext<'/route'>`.
+- **A method's** (`route({ before })`) are typed on its handler's `ctx`.
+
+A local no hook adds is `unknown` (`ctx.locals.usr.name` fails to type-check). `Locals` still types what `handle` or
+your own code sets (`declare module 'fyrqo/router' { interface Locals { … } }`), and `HookLocals<typeof hook>` names
+what a hook adds. `sequence(a, b)` keeps what `a` and `b` add.
+
+- A plain array has one element type, and a sync hook that returns nothing absorbs the others' in it (TypeScript
+  reduces the union). When a list mixes one with hooks that add locals, write it `as const`:
+  `export const before = [requestId, session] as const`.
+- A `src/hooks.ts` hook is typed everywhere, even in a hook listed before it, which runs before the value is set.
+- A hook whose returned locals are computed from other locals (`{ locals: { admin: ctx.locals.user.role === 'admin' }
+  }`) needs its return type written down: TypeScript can't infer a type from itself.
+- Don't annotate the list (`export const before: Before[] = …` types nothing); `satisfies Before[]` keeps the types.
+
 ### Work after the response
 
 - **`background(hook)`** in a list runs that hook after the response has been sent, never delaying it. A `before` in
@@ -109,12 +153,61 @@ The host keeps such work alive (`waitUntil` on Workers, Vercel and Netlify; Fyrq
 graceful stop). A failure goes to `handleError` with `where: 'background'`. At most `BACKGROUND_MAX_TASKS` (1024) run at
 once per process: past that, a response waits for its own deferred work, so nothing is dropped and memory stays bounded.
 
+### Channel connections
+
+Opening a [realtime channel](/docs/realtime) connection runs `src/hooks.ts`'s `before`, then the `before` the channel
+module exports (`src/channels/chat.ts`). A hook can refuse the connection (return a `Response`, `throw error(401)`) or
+add to `locals`, which the channel reads as `conn.locals`. Guards, layouts and `after` hooks don't apply to a
+connection, and an SSE connection's messages (its POSTs) run no hooks: they belong to a connection the hooks let
+through.
+
+```ts title="src/channels/chat.ts"
+async function member(ctx: RequestContext) {
+  if (!ctx.locals.user) throw error(401) // refuses the connection
+  return { locals: { room: ctx.url.searchParams.get('room') ?? 'lobby' } }
+}
+export const before = [member]
+```
+
 ### In the Rust build
 
 Hooks compile to Rust like handlers when each one is a function declared in the same file and named in the list
 (`[auth, background(audit)]`). A `before` answers with `json()`, `problem()` or `new Response()`, or stops with
 `throw error(…)`/`throw redirect(…)`. A hook imported from another file, or a list built at runtime, fails the build
 with the line to change; put shared hooks in a layout, or wrap the import in a local function.
+
+### Hooks written in Rust
+
+A hook can live in your crate (`backend.crate`, see [Rust backend](/docs/rust-backend)) and be named in any list:
+
+```rust title="server/src/lib.rs"
+use std::sync::Arc;
+
+#[fyrqo::before]
+pub async fn tenant(ctx: Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before> {
+    let Some(host) = ctx.header("host") else { return Ok(fyrqo::app::Before::Answer(fyrqo::response::text("no host", 400))) };
+    Ok(fyrqo::app::Before::Next(fyrqo::Value::object([("locals", fyrqo::Value::object([("tenant", fyrqo::Value::str(host))]))])))
+}
+
+#[fyrqo::after]
+pub async fn stamp(_ctx: Arc<fyrqo::Ctx>, mut response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response> {
+    response.headers_mut().insert("x-served-by", fyrqo::http::HeaderValue::from_static("rust"));
+    Ok(response)
+}
+```
+
+```ts title="src/hooks.ts"
+import { stamp, tenant } from 'rust:server'
+export const before = [tenant]
+export const after = [stamp]
+```
+
+The Rust runtime calls them directly. The TS runtime calls them through the same addon (or Wasm build) as
+`#[fyrqo::export]` functions, with the context as JSON: the request's method, URL and headers (not its body), the
+params, `locals`, `ctx.route.id`, the locale and the request id. So `locals` must be JSON there, and an `after` hook
+gets the response's status and headers: a response it returns with no body keeps the original's. Write the attribute
+as `#[fyrqo::before]` / `#[fyrqo::after]` (the build finds the hooks by it). What a Rust hook adds to `locals` is not
+typed on the TS side.
 
 ## Before the first request: `init`
 
@@ -144,3 +237,4 @@ export const init: Init = async ({ env }) => {
 - **Prerendered pages and static files skip `handle`**: hosts serve them as files. `handle` runs once for each prerendered page at build time (with no cookies), never per visitor. Protect pages with a login by keeping them server-rendered.
 - Keep it fast: it runs before every response. Load data in loaders, which run in parallel.
 - There's one `hooks.ts` per app. To compose several steps, list them in `before` and `after`, or combine them with `sequence(a, b)`.
+- Hooks get `ctx` as `HookRequestContext` (`fyrqo/server`): a `RequestContext` whose `route.id` is always set.
