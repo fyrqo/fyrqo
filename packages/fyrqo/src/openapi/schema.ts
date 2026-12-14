@@ -27,6 +27,16 @@ export const built = (schema: Schema<unknown>): JsonSchema => {
 /** Turns a schema into JSON Schema: inline, or hoisting named schemas through `ref`. */
 export type Emit = (schema: Schema<unknown>) => JsonSchema
 
+/** Whether `schema` may be missing (`optional()`, `default()`): objects don't require its key. */
+const mayBeMissing = <S extends Schema<unknown>>(schema: S): schema is S & { isOptional: true } =>
+  schema.isOptional
+
+/** Whether `schema` fills in a missing value (`default()`): objects parse to a set key. */
+const fillsIn = <S extends Schema<unknown>>(
+  schema: S,
+): schema is S & { isOptional: true; readonly hasDefault: true } =>
+  schema.isOptional && schema.hasDefault
+
 /**
  * A value's shape: it validates (`parse`, `safeParse`), gives the type (`Infer`), and becomes JSON Schema for the
  * OpenAPI document. Made with `s.string()`, `s.object({ … })` and the others; it is a Standard Schema as well.
@@ -38,6 +48,10 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
   /** Component name (`components.schemas.<name>` in OpenAPI). */
   componentName?: string
   isOptional = false
+  /** Whether `default()` gave it a value for when it is missing. */
+  get hasDefault(): boolean {
+    return 'default' in this.meta
+  }
 
   protected abstract body(emit: Emit): JsonSchema
 
@@ -66,10 +80,12 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
   }
   /** Used when the value is missing (objects fill it in). */
   default(value: T): Schema<T> & { isOptional: true; readonly hasDefault: true } {
-    return this.clone((s) => {
+    const withDefault: Schema<T> = this.clone((s) => {
       s.meta.default = value
       s.isOptional = true
-    }) as unknown as Schema<T> & { isOptional: true; readonly hasDefault: true }
+    })
+    if (fillsIn(withDefault)) return withDefault
+    throw new Error('default(): the copy has no default')
   }
   deprecated(): this {
     return this.clone((s) => {
@@ -83,9 +99,11 @@ export abstract class Schema<T> implements StandardSchemaV1<T> {
     })
   }
   optional(): Schema<T | undefined> & { isOptional: true } {
-    return this.clone((s) => {
+    const optional: Schema<T> = this.clone((s) => {
       s.isOptional = true
-    }) as unknown as Schema<T | undefined> & { isOptional: true }
+    })
+    if (mayBeMissing(optional)) return optional
+    throw new Error('optional(): the copy is required')
   }
   nullable(): Schema<T | null> {
     return new NullableSchema(this)

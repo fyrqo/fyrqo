@@ -124,7 +124,14 @@ export interface RouteInput<P, Q, B> {
 /** What an endpoint built with `route()` carries for the document generator. */
 export interface RouteHandler {
   (ctx: RequestContext): Promise<Response>
-  openapi: RouteSpec<SchemaSource | undefined, SchemaSource | undefined, SchemaSource | undefined>
+  /**
+   * The spec, as the OpenAPI document and the schema files read it. The `before` hooks are left out: each takes
+   * its route's own typed input, and only the route's handler runs them.
+   */
+  openapi: Omit<
+    RouteSpec<SchemaSource | undefined, SchemaSource | undefined, SchemaSource | undefined>,
+    'before'
+  >
 }
 
 export interface ProblemDetails {
@@ -391,6 +398,6 @@ export function route<
     const response = early ?? (await handler(ctx, typed))
     return spec.after ? runAfter(spec.after, ctx, response) : response
   }) as RouteHandler
-  fn.openapi = spec as unknown as RouteHandler['openapi']
+  fn.openapi = spec
   return fn
 }
