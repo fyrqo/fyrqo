@@ -72,6 +72,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0027 Custom elements: defined when a page has them, typed in JSX](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0027-custom-elements.md) | Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX | 0 of 1 |
 | [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, chosen as app or API only by `bun create fyrqo` and `fyrqo init`, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 0 of 6 |
 | [0029 Profiling and maintainability](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0029-profiling-and-maintainability.md) | Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code | 0 of 5 |
+| [0030 Language targets](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0030-language-targets.md) | one TypeScript app compiled to the language you deploy: a language-neutral IR with an emitter per language, runtimes generated from the shared source where they can be, and one conformance suite every target passes; Go is the first new target | 0 of 6 |
 
 ### Every feature
 
@@ -224,6 +225,15 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - Server-Timing phases on both runtimes
 - CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) and slow-request logs
 - split the largest files (handler, schema, build, compiler/i18n) without behaviour change
+
+#### RFC 0030: Language targets
+
+- the Rust emitter rebuilt on a language-neutral IR, with no output change
+- the parity fixtures and conformance checks as one language-neutral suite run over HTTP
+- route tables, header rules, cache policy, validators and error pages generated per runtime
+- WebAssembly components as the dependency shared by every target
+- targets declare their capabilities; a build that needs a missing one stops and names the routes
+- Go as an experimental, then supported, target
 
 <!-- tracker:end -->
 

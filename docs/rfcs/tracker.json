@@ -57,6 +57,10 @@
     "0029": {
       "title": "Profiling and maintainability",
       "adds": "Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code"
+    },
+    "0030": {
+      "title": "Language targets",
+      "adds": "one TypeScript app compiled to the language you deploy: a language-neutral IR with an emitter per language, runtimes generated from the shared source where they can be, and one conformance suite every target passes; Go is the first new target"
     }
   },
   "features": [
@@ -648,6 +652,42 @@
       "rfc": "0029",
       "id": "split-large-files",
       "feature": "split the largest files (handler, schema, build, compiler/i18n) without behaviour change",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "ir-rust-emitter",
+      "feature": "the Rust emitter rebuilt on a language-neutral IR, with no output change",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "conformance-suite",
+      "feature": "the parity fixtures and conformance checks as one language-neutral suite run over HTTP",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "generated-runtime-parts",
+      "feature": "route tables, header rules, cache policy, validators and error pages generated per runtime",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "wasm-components",
+      "feature": "WebAssembly components as the dependency shared by every target",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "target-capabilities",
+      "feature": "targets declare their capabilities; a build that needs a missing one stops and names the routes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0030",
+      "id": "go-target",
+      "feature": "Go as an experimental, then supported, target",
       "status": "todo"
     }
   ]
