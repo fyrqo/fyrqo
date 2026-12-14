@@ -62,7 +62,7 @@
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":34,"files":69},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":76},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":89},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":45},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":46},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":12},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
