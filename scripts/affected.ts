@@ -21,12 +21,12 @@ const BOTH = [
   /^packages\/fyrqo\/spec\//,
   /^packages\/fyrqo\/(src|test)\/(spec|config)\//,
   /^packages\/fyrqo\/src\/compiler\/rust\//,
-  /^packages\/fyrqo\/src\/cli\/(rust|crates)\.ts$/,
+  /^packages\/fyrqo\/src\/cli\/(rust|crates|sbom)\.ts$/,
   /^packages\/fyrqo\/(src|test)\/adapters\/(rust|cloudflare)\//,
   /^packages\/fyrqo\/(src|test)\/targets\/tauri\//,
   /^examples\//,
   /^e2e\/(server|runtimes)\//,
-  /^scripts\/(rust-parity|gen-defaults|affected)\.ts$/,
+  /^scripts\/(rust-parity|gen-defaults|affected|reproducible|sbom)\.ts$/,
 ]
 const RUST = [/^crates\//, /^Cargo\.(toml|lock)$/, /^\.cargo\//, /^rust-toolchain/]
 const TS = [

@@ -128,6 +128,10 @@ Two npm packages are published, `fyrqo` and `create-fyrqo`, each versioned on it
 | `bun run release:npm` | from your machine: opens the npm login in the browser if you aren't logged in, then publishes |
 | `bun run release` | what the release workflow runs: trusted publishing (OIDC) with provenance |
 
+### SBOMs, attestations and reproducible builds
+
+After a release run publishes, `bun scripts/sbom.ts` writes the CycloneDX SBOM of each npm package and crate into `.publish/sbom/`; `actions/attest` makes a build provenance attestation for the tarballs and the SBOMs, and they are attached to each package's GitHub release (the crates' SBOMs to `fyrqo@<version>`). The `crates` job attests the `.crate` files it published and attaches them to the same release. These steps run after npm accepted the packages, so a failure there is reported on the step without stopping the crates: run `bun scripts/sbom.ts` and `gh release upload` by hand to attach what is missing (an attestation can only be made by the workflow). CI's `reproducible` job builds the tarballs (`bun scripts/reproducible.ts`) and the crates (`--crates`) twice and compares the bytes; see [Supply chain](docs/guide/security.md#supply-chain).
+
 ### First release (by hand, once)
 
 1. `bun run release:npm`. Log in on the page it opens. If the account stages publishes, approve each version at npmjs.com → Staged Packages (or `npm stage approve`).

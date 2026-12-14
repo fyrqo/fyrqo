@@ -65,9 +65,10 @@ jobs:
     outputs:
       published: ${{ steps.changesets.outputs.published }}
     permissions:
-      contents: write # version commits and tags
+      contents: write # version commits, tags, and the SBOMs and tarballs attached to the releases
       pull-requests: write # the version PR
-      id-token: write # npm trusted publishing (OIDC) and provenance
+      id-token: write # npm trusted publishing (OIDC) and provenance; Sigstore signing of the attestations
+      attestations: write # build provenance attestations (RFC 0018 §7)
     environment: npm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,6 +91,36 @@ jobs:
           commit-message: "chore: version packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # RFC 0018 §7. The SBOM (CycloneDX) of each npm package and crate at this version, build provenance for the
+      # tarballs that were published and for the SBOMs (`gh attestation verify <file> --repo fyrqo/fyrqo`), and both
+      # attached to each package's GitHub release, which changesets/action has just made. The crates' SBOMs go with
+      # fyrqo's release, whose version they share. The packages are on npm by now: a failure here is reported on the
+      # step but must not stop the crates job, which needs this job to succeed.
+      - name: SBOMs
+        continue-on-error: true
+        if: steps.changesets.outputs.published == 'true'
+        run: bun scripts/sbom.ts --out .publish/sbom
+      - name: Attest the tarballs and SBOMs
+        continue-on-error: true
+        if: steps.changesets.outputs.published == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            .publish/tarballs/*.tgz
+            .publish/sbom/*.cdx.json
+      - name: Attach them to the releases
+        continue-on-error: true
+        if: steps.changesets.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUBLISHED: ${{ steps.changesets.outputs.publishedPackages }}
+        run: |
+          echo "$PUBLISHED" | jq -r '.[] | "\(.name) \(.version)"' | while read -r name version; do
+            file="$(echo "$name" | tr -d '@' | tr '/' '-')-$version"
+            assets=(".publish/tarballs/$file.tgz" ".publish/sbom/$file.cdx.json")
+            if [ "$name" = fyrqo ]; then assets+=(.publish/sbom/*-"$version".crate.cdx.json); fi
+            gh release upload "$name@$version" "${assets[@]}" --clobber < /dev/null
+          done
 
   # The crates follow fyrqo's version (`bun run version` moves them). This job runs after every release run, not only
   # one that published to npm: a run whose npm step succeeded but whose crates failed is then finished by the next
@@ -101,8 +132,9 @@ jobs:
     if: needs.release.result == 'success'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      id-token: write # crates.io trusted publishing (OIDC)
+      contents: write # the .crate files attached to fyrqo's release
+      id-token: write # crates.io trusted publishing (OIDC); Sigstore signing of the attestations
+      attestations: write # build provenance attestations (RFC 0018 §7)
     environment: crates
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,6 +158,7 @@ jobs:
             if [ "$status" = 200 ]; then echo "skip $crate@$version (on crates.io)"; else missing="$missing $crate"; fi
           done
           echo "crates=$missing" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - id: auth
         if: steps.missing.outputs.crates != ''
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
@@ -136,6 +169,20 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
           CRATES: ${{ steps.missing.outputs.crates }}
         run: for crate in $CRATES; do cargo publish -p "$crate" --locked; done
+      # The .crate files just uploaded (cargo publish leaves them in target/package): build provenance, and
+      # attached to fyrqo's release next to the crates' SBOMs.
+      - name: Attest the crates
+        if: steps.missing.outputs.crates != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: target/package/*.crate
+      - name: Attach them to the release
+        if: steps.missing.outputs.crates != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRATES: ${{ steps.missing.outputs.crates }}
+          VERSION: ${{ steps.missing.outputs.version }}
+        run: for crate in $CRATES; do gh release upload "fyrqo@$VERSION" "target/package/$crate-$VERSION.crate" --clobber; done
 
   moved:
     if: github.repository == 'fyrqo/fyrqo' && github.event_name == 'workflow_dispatch' && inputs.moved

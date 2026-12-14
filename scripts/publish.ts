@@ -35,6 +35,21 @@ export interface Pkg {
   deps: string[]
 }
 
+/** The file `bun pm pack` writes for a package: `@scope/name` → `scope-name-1.0.0.tgz`. */
+export const tarballName = (name: string, version: string): string =>
+  `${name.replaceAll('@', '').replaceAll('/', '-')}-${version}.tgz`
+
+/** Every package under `packages/`, by name, with its folder relative to the root. */
+export function manifests(dir = root): Map<string, Manifest & { dir: string }> {
+  const found = new Map<string, Manifest & { dir: string }>()
+  for (const rel of new Bun.Glob('packages/**/package.json').scanSync(dir)) {
+    if (rel.includes('node_modules')) continue
+    const m = JSON.parse(readFileSync(join(dir, rel), 'utf8')) as Manifest
+    found.set(m.name, { ...m, dir: dirname(rel) })
+  }
+  return found
+}
+
 /** Dependencies first; throws on a cycle. */
 export function order(pkgs: Pkg[]): Pkg[] {
   const byName = new Map(pkgs.map((p) => [p.name, p]))
@@ -107,16 +122,9 @@ async function main(): Promise<number> {
   const dryRun = args.has('--dry-run')
   const ci = args.has('--ci')
 
-  const manifests = new Map<string, Manifest & { dir: string }>()
-  for (const rel of new Bun.Glob('packages/**/package.json').scanSync(root)) {
-    if (rel.includes('node_modules')) continue
-    const m = JSON.parse(readFileSync(join(root, rel), 'utf8')) as Manifest
-    manifests.set(m.name, { ...m, dir: dirname(rel) })
-  }
-  const pub = [...manifests.values()].filter((m) => !m.private)
-  const found = pub.flatMap((m) =>
-    problems(m, manifests, existsSync(join(root, m.dir, 'README.md'))),
-  )
+  const all = manifests()
+  const pub = [...all.values()].filter((m) => !m.private)
+  const found = pub.flatMap((m) => problems(m, all, existsSync(join(root, m.dir, 'README.md'))))
   if (found.length > 0) {
     console.error(`Can't publish:\n  ${found.join('\n  ')}`)
     return 1
@@ -147,10 +155,7 @@ async function main(): Promise<number> {
       join(root, p.dir),
       true,
     )
-    const tarball = join(
-      tarballs,
-      `${p.name.replaceAll('@', '').replaceAll('/', '-')}-${p.version}.tgz`,
-    )
+    const tarball = join(tarballs, tarballName(p.name, p.version))
     if (packed.code !== 0) {
       console.error(`Packing ${p.name} failed:\n${packed.out}`)
       return 1

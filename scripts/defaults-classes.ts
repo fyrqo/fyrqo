@@ -95,6 +95,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   SOURCEMAP_DIR: fixed(
     "A folder of `outDir` that is never served; error reporters' upload steps look for it there.",
   ),
+  SBOM_FILE: fixed(
+    'A file of `outDir` that is never served; a CI step that attests or uploads the SBOM looks for it there.',
+  ),
   CSP_NONCE_SOURCE: fixed(
     "The placeholder both runtimes replace with each request's nonce; not a valid nonce, so a host that doesn't replace it drops only that source.",
   ),

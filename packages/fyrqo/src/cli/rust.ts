@@ -50,6 +50,8 @@ export interface RustBuild {
   binary: string
   /** Pages the binary prerendered into the client dir. */
   prerendered: string[]
+  /** The generated crate's `Cargo.toml` the binary was built from. */
+  manifest: string
 }
 
 /** A local checkout of the fyrqo crates: the option, or the repo this CLI runs from. */
@@ -276,7 +278,7 @@ export async function buildRust(
           log,
           { binary: out, outDir: config.outDir },
         )
-  return { binary: out, prerendered }
+  return { binary: out, prerendered, manifest: join(dir, 'Cargo.toml') }
 }
 
 /**

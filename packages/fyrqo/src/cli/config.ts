@@ -322,6 +322,12 @@ export interface FyrqoConfig {
    */
   sourcemap?: boolean | 'hidden'
   /**
+   * Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json` on every production build: its npm packages,
+   * those bundled into the browser build, and the crates of the Rust server binary. `fyrqo build --sbom` turns it
+   * on for one build.
+   */
+  sbom?: boolean
+  /**
    * `document` (default): normal page loads, made instant by prerendering, 0 KB of JS.
    * `client`: links and forms update the page in place (about 6 KB), with navigation state,
    * loading UI, prefetching and enhanced forms. Same as `app.navigation`.
@@ -581,6 +587,7 @@ export interface ResolvedConfig {
   fontPreloads: number
   budgets: Required<Budgets>
   sourcemap: boolean | 'hidden'
+  sbom: boolean
   port: number
   portAttempts: number
 }
@@ -941,6 +948,7 @@ export async function loadConfig(
       css: config.budgets?.css ?? d.BUDGET_CSS,
     },
     sourcemap: config.sourcemap ?? d.SOURCEMAP,
+    sbom: config.sbom ?? d.SBOM,
     port: config.port ?? d.DEV_PORT,
     portAttempts: config.portAttempts ?? d.PORT_ATTEMPTS,
   }

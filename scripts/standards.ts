@@ -107,6 +107,14 @@ export const STANDARDS: Standard[] = [
   },
   { name: 'Standard Schema', version: '1', url: 'https://standardschema.dev' },
   {
+    // The document's `specVersion` is major.minor; the repository's tags also number schema fixes (1.7.2).
+    name: 'CycloneDX (SBOMs)',
+    version: '1.7',
+    url: 'https://cyclonedx.org/specification/overview/',
+    latest: async () =>
+      (await githubTag('CycloneDX/specification')())?.split('.').slice(0, 2).join('.'),
+  },
+  {
     name: 'Speculation Rules (living)',
     version: 'living',
     url: 'https://wicg.github.io/nav-speculation/',
