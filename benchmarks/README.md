@@ -12,5 +12,5 @@ the machine that ran it, and the checks compare runs on one machine rather than 
 | Memory kept by what is made and disposed (effects, stores, resources, islands, realtime subscriptions) | `bun test packages/fyrqo/test/*/leaks.test.ts` | CI's main job: at most 16 bytes per run |
 | Memory kept across client navigations, in Chromium | `bun test e2e/leaks.test.ts` | CI's e2e job |
 | A server under 40,000 requests with streams and aborts, on Bun, Node and the Rust binary | `bun test e2e/soak.test.ts`; `bun run e2e:rust` | CI's e2e and Rust jobs: memory must settle |
-| Server throughput, latency, memory and start-up, TS against Rust | `bun run bench` (`scripts/bench.ts`) | By hand: compare the two columns of one run |
+| Server throughput, latency, memory and start-up, TS and Rust, on examples/basic | `bun run bench` (`scripts/bench.ts`); against `main`: `bun run bench:compare --suite server` | CI's `bench-server` job on every PR, against its base: fails throughput or peak memory more than 10% worse; p99 and start-up are reported |
 | Lighthouse on `examples/basic` | CI only (`lighthouserc.json`) | CI's `lighthouse` job: 100 in every category |

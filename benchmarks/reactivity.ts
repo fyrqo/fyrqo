@@ -14,12 +14,12 @@ import { join, resolve } from 'node:path'
 const argv = process.argv.slice(2)
 const at = argv.indexOf('--src')
 const src = resolve(at >= 0 ? (argv[at + 1] ?? '') : join(import.meta.dir, '../packages/fyrqo/src'))
-const core = (await import(
+const core: typeof import('../packages/fyrqo/src/core/index.ts') = await import(
   join(src, 'core/index.ts')
-)) as typeof import('../packages/fyrqo/src/core/index.ts')
-const dom = (await import(
+)
+const dom: typeof import('../packages/fyrqo/src/dom/runtime.ts') = await import(
   join(src, 'dom/runtime.ts')
-)) as typeof import('../packages/fyrqo/src/dom/runtime.ts')
+)
 const { batch, computed, createRoot, effect, For, signal } = core
 
 interface Row {
@@ -60,9 +60,10 @@ function rendered(host: HTMLElement, n: number): void {
 
 /** Each case is one run, set up and torn down within it: a regression anywhere in its path shows. */
 export const CASES: Record<string, () => void> = {
-  'create: 1k signals, computeds and effects': () =>
+  // 10k: a case under a few milliseconds is within the timer's own noise.
+  'create: 10k signals, computeds and effects': () =>
     createRoot((dispose) => {
-      for (let i = 0; i < 1000; i++) {
+      for (let i = 0; i < 10_000; i++) {
         const s = signal(i)
         const c = computed(() => s.value * 2)
         effect(() => {

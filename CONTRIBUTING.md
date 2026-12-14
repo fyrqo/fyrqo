@@ -90,7 +90,7 @@ the exports none uses, and the Prismora elements and stylesheets they use.
 - **ESM only**, `"sideEffects": false`. Modules must be tree-shakeable.
 - **Package boundaries** are documented in [ARCHITECTURE.md](docs/ARCHITECTURE.md). Server code must stay web-standard (no Node or Bun APIs).
 - **Size is a feature.** Client code changes must show `bun run size` before/after in the PR description.
-- **Speed and memory are too** ([RFC 0017](docs/rfcs/0017-performance-contract.md)). `bun run bench:compare` runs the reactivity benchmark (`benchmarks/reactivity.ts`) against `main`'s runtime and yours in turn, and fails a case more than 15% slower; CI runs it on every PR against its base and puts the table in the job summary. A growing module-level collection needs an entry in `scripts/bounds.ts`, and a feature that makes and disposes things gets a leak test (`packages/fyrqo/test/*/leaks.test.ts`, at most 16 bytes kept per run).
+- **Speed and memory are too** ([RFC 0017](docs/rfcs/0017-performance-contract.md)). `bun run bench:compare` runs the reactivity benchmark (`benchmarks/reactivity.ts`) against `main`'s runtime and yours in turn, and fails a case more than 15% slower; `--suite server` does the same for examples/basic's TS and Rust servers (10% on throughput and peak memory). CI runs both on every PR against its base and puts the tables in the job summaries. A growing module-level collection needs an entry in `scripts/bounds.ts`, and a feature that makes and disposes things gets a leak test (`packages/fyrqo/test/*/leaks.test.ts`, at most 16 bytes kept per run).
 - Comments explain *why*, not *what*. Public functions get a one-line JSDoc.
 - Formatting is Biome's job. Don't fight it.
 

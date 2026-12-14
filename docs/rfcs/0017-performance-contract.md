@@ -175,6 +175,20 @@ Nothing changes for apps. Contributors get failing checks with the numbers when 
   toggling 1,000 keyed rows within 200 ms (where INP stops being "good"), a key typed into an input that filters 500
   items within 100 ms. A client navigation with a morph is timed from the click to `fyrqo:navigate-end`, its median of
   six within 300 ms.
+- **The server comparison** (`bench-compare.ts --suite server`) builds examples/basic with each checkout (the base
+  gets its own `bun install`, so its example uses its framework) and loads both TS and Rust servers with
+  `scripts/bench.ts --json`, three rounds of 2 seconds a route. Milliseconds per request and peak memory fail over 10%
+  worse; p99 and start-up are reported only, as a shared runner moves them more than that from one run to the next.
+  It is the `bench-server` CI job.
+- **What the first server comparison found**, measuring the local chain of RFC 0014–0024 commits against `main`
+  (peak memory steady to 1–2 MB across runs, bisected commit by commit): the commit with sessions (RFC 0018) raised
+  peak memory under load from 81 to 105 MB on TS and from 33 to 42 MB on Rust. On TS, an app with `app.session`
+  and no keys made an error, with its stack, on every request; the keys are now read once, and it is back to
+  82 MB. On Rust, the head scripts and island loader were copied on every render; they no longer are, which brought
+  `/news` back to `main`'s time per request, but not its memory. The 9 MB are open: they come only with brotli
+  (17 MB both before and after without compression; 10 MB idle), and are not the sessions, those copies, or the
+  window size (sizing it to the page changed nothing, and under 17 bits brotli's other hasher made pages 16 times
+  slower).
 - **`benchmarks/README.md` holds no numbers.** It says what each benchmark measures, how to run it and which job
   checks it. A timing written into the repo is out of date at the next change and differs per runner; the checks
   compare runs on one machine, and the numbers are in their jobs' summaries.
