@@ -49,6 +49,14 @@
     },
     "0027": {
       "adds": "Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX"
+    },
+    "0028": {
+      "title": "The API framework and its transports",
+      "adds": "Fyrqo's own API framework as a package and a crate, used by Fyrqo, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect"
+    },
+    "0029": {
+      "title": "Profiling and maintainability",
+      "adds": "Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code"
     }
   },
   "features": [
@@ -574,6 +582,72 @@
       "rfc": "0027",
       "id": "custom-elements",
       "feature": "custom elements support (RFC draft)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "api-package",
+      "feature": "the API framework as its own package and crate (@fyrqo/api, fyrqo-api), used by fyrqo",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "tls",
+      "feature": "TLS on the Rust server (rustls, ALPN, certificate reload)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "http3",
+      "feature": "HTTP/3 over QUIC",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "grpc-connect",
+      "feature": "gRPC and Connect from contracts, with a binary codec and generated .proto",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "webtransport",
+      "feature": "WebTransport",
+      "status": "todo"
+    },
+    {
+      "rfc": "0028",
+      "id": "transport-fuzz-bench",
+      "feature": "fuzz targets for every decoder; latency and memory benchmarks per transport",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "preflight-trends",
+      "feature": "preflight history: per-unit time and peak memory, regressions and flaky tests reported; --bench",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "maintainability-ratchets",
+      "feature": "ratchets on file length, function length and duplicated code (TS and Rust)",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "server-timing",
+      "feature": "Server-Timing phases on both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "cpu-profile",
+      "feature": "CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) and slow-request logs",
+      "status": "todo"
+    },
+    {
+      "rfc": "0029",
+      "id": "split-large-files",
+      "feature": "split the largest files (handler, schema, build, compiler/i18n) without behaviour change",
       "status": "todo"
     }
   ]
