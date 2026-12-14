@@ -89,6 +89,9 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
             }
         });
     }
+    if let Some(c) = server.capacity() {
+        crate::capacity::watch(c);
+    }
     // `init` starts now, while the port opens: readiness is 503 until it has run.
     let starting = server.clone();
     tokio::spawn(async move { starting.start().await });

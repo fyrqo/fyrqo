@@ -159,6 +159,8 @@ pub struct Server {
     metrics_path: Option<(String, Option<String>)>,
     /// `profile`: memory readings and heap profiles.
     profile: Option<crate::profile::Profile>,
+    /// `reserve` and `queue` (RFC 0026): admission before the app; `None` with `reserve: 0`.
+    capacity: Option<Arc<crate::capacity::Capacity>>,
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
     pub(crate) telemetry: Option<Telemetry>,
     state: std::sync::atomic::AtomicU8,
@@ -304,6 +306,7 @@ impl Server {
             metrics,
             metrics_path,
             profile,
+            capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
             telemetry,
             state: std::sync::atomic::AtomicU8::new(state),
             logs,
@@ -351,6 +354,10 @@ impl Server {
     }
     pub fn inflight(&self) -> usize {
         self.inflight.load(Ordering::SeqCst)
+    }
+    /// The admission state (`reserve`, `queue`): `serve` measures the CPU into it; tests set its limit.
+    pub fn capacity(&self) -> Option<&Arc<crate::capacity::Capacity>> {
+        self.capacity.as_ref()
     }
     /// Resolves when no request is in flight and background tasks have finished.
     pub async fn idle(&self) {
@@ -481,7 +488,8 @@ impl Server {
 
     /// The profile endpoint: readings as JSON, or with `?heap`, the heap profile since the last one. 404 without the
     /// token when one is set; heap profiles outside `dev` only with one (`fyrqo/serve` answers the same).
-    fn profile_response(&self, p: &crate::profile::Profile, parts: &http::request::Parts) -> Response {
+    /// The files it reads (`/proc`, the profiler's) are read on the blocking pool, never on a worker thread.
+    async fn profile_response(&self, p: &crate::profile::Profile, parts: &http::request::Parts) -> Response {
         let auth = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
         if let Some(t) = &p.token
             && !fyrqo::random::same_secret(auth, &format!("Bearer {t}"))
@@ -490,10 +498,13 @@ impl Server {
         }
         let heap = parts.uri.query().is_some_and(|q| q.split('&').any(|kv| kv.split('=').next() == Some("heap")));
         let mut r = if !heap {
-            fyrqo::json_status(&crate::profile::readings(), 200)
+            let readings = tokio::task::spawn_blocking(crate::profile::readings)
+                .await
+                .unwrap_or_else(|_| serde_json::json!({ "runtime": "rust" }));
+            fyrqo::json_status(&readings, 200)
         } else if !p.heap {
             fyrqo::text("Heap snapshots need FYRQO_PROFILE_TOKEN outside dev.", 404)
-        } else if let Some(text) = crate::profile::heap_profile() {
+        } else if let Some(text) = tokio::task::spawn_blocking(crate::profile::heap_profile).await.ok().flatten() {
             let mut r = fyrqo::text(text, 200);
             r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
             let name = format!(
@@ -601,7 +612,7 @@ impl Server {
             && read
             && path == p.path
         {
-            return (self.profile_response(p, &parts), id, ip, log_path);
+            return (self.profile_response(p, &parts).await, id, ip, log_path);
         }
         if let (Some(m), Some((mp, token))) = (&self.metrics, &self.metrics_path)
             && read
@@ -620,6 +631,15 @@ impl Server {
             r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             return (r, id, ip, log_path);
         }
+        // Past the internal endpoints, which answer at once: the reserve (RFC 0026). The permit is held until the
+        // response is ready.
+        let _permit = match &self.capacity {
+            Some(c) => match c.admit().await {
+                Some(p) => Some(p),
+                None => return (crate::capacity::busy(), id, ip, log_path),
+            },
+            None => None,
+        };
         // Body size: refuse declared oversize bodies up front; count streamed ones as they come.
         let declared =
             parts.headers.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());

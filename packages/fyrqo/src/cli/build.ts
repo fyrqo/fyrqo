@@ -82,6 +82,7 @@ import { mergeHead, writePwa } from './pwa.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
 import { assertSources } from './sources.ts'
+import { perProcessState, serverlessNote } from './workers.ts'
 
 /**
  * `rust:` imports in the TS server bundle: the dev addon, a release addon next to the
@@ -929,6 +930,14 @@ export async function build(
   const immutablePrefix =
     config.server.static?.immutablePrefix ??
     (assetsPrefix === ASSETS_PREFIX ? undefined : assetsPrefix)
+  // What a TypeScript server with several workers would split (RFC 0026): said when it starts, not refused.
+  const perProcess = perProcessState(
+    config,
+    (needle) => routesUse(config.routesDir, needle),
+    channelFiles(config.channelsDir).length,
+  )
+  const serverless = serverlessNote(config)
+  if (serverless) console.warn(`  ${serverless}`)
   const serveOptions = {
     ...config.server,
     static: {
@@ -938,6 +947,7 @@ export async function build(
     },
     // Checked when the server starts, on both runtimes.
     ...(requiredEnv.length > 0 ? { requiredEnv } : {}),
+    ...(perProcess.length > 0 ? { perProcess } : {}),
   }
   // The same values as JSON, for the Rust runtime (and any other host).
   writeFileSync(join(serverDir, 'manifest.json'), JSON.stringify(manifest))

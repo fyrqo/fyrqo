@@ -222,10 +222,24 @@ const perStage = (of: Spec, doc: string, def?: unknown): Spec => ({
 
 export const serverSpec: Spec = {
   type: 'object',
-  doc: 'The production server. Flags (`--port`, `--host`, `--mode`) and `PORT` / `HOST` override it.',
+  doc: 'The production server. Flags (`--port`, `--host`, `--mode`, `--workers`) and `PORT` / `HOST` / `FYRQO_WORKERS` override it.',
   keys: {
     port: num('Port.', d.SERVER_PORT),
     host: str('Interface.', d.SERVER_HOST),
+    workers: {
+      type: 'union',
+      of: [{ type: 'enum', values: ['auto'] }, { type: 'number' }],
+      doc: "How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript (Bun on Linux, Node, Deno on Linux). `'auto'`: every core the process may use. `--workers` and `FYRQO_WORKERS` override it.",
+      default: d.SERVER_WORKERS,
+    },
+    reserve: num(
+      'The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off.',
+      d.SERVER_RESERVE,
+    ),
+    queue: num(
+      'Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After: 1`, counted in the metrics.',
+      d.SERVER_QUEUE,
+    ),
     static: {
       type: 'object',
       doc: "Static files (the build's client folder).",

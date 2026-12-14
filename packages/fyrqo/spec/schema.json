@@ -1130,6 +1130,38 @@
           "type": "string",
           "description": "Interface. Default: `--host`, then `$HOST`, then `0.0.0.0`."
         },
+        "workers": {
+          "anyOf": [
+            {
+              "const": "auto"
+            },
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            }
+          ],
+          "description": "How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript. `'auto'`: every core the process may use. Default: `--workers`, then `$FYRQO_WORKERS`, then `'auto'`."
+        },
+        "reserve": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.9,
+          "description": "The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1."
+        },
+        "queue": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024."
+        },
+        "perProcess": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Written by the build: what the app keeps in one process's memory (`isr`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker."
+        },
         "static": {
           "$ref": "#/$defs/StaticOptions",
           "description": "Static files, served before the app."

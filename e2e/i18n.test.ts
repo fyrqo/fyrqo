@@ -23,7 +23,7 @@ beforeAll(async () => {
   })
   if (build.exitCode !== 0) throw new Error(build.stderr.toString())
   server = Bun.spawn(['bun', join(example, 'dist', 'index.js')], {
-    env: { ...process.env, PORT: String(port) },
+    env: { ...process.env, PORT: String(port), FYRQO_WORKERS: '1' },
     stdout: 'pipe',
   })
   for (let i = 0; i < 50; i++) {

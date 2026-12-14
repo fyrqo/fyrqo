@@ -1,14 +1,24 @@
 import { readEnv } from '#config'
-import { ENV_HOST, ENV_MODE, ENV_PORT, SERVER_HOST, SERVER_PORT } from '#config/defaults'
+import {
+  ENV_HOST,
+  ENV_MODE,
+  ENV_PORT,
+  ENV_WORKERS,
+  SERVER_HOST,
+  SERVER_PORT,
+  SERVER_WORKERS,
+} from '#config/defaults'
 import type { ServeOptions } from './types.ts'
+import { parseWorkers, type Workers } from './workers.ts'
 
-/** Command line flags a built server understands: `--port`, `--host`, `--mode`. */
+/** Command line flags a built server understands: `--port`, `--host`, `--mode`, `--workers`. */
 export function parseArgs(argv: readonly string[]): {
   port?: number
   host?: string
   mode?: 'app' | 'api'
+  workers?: Workers
 } {
-  const out: { port?: number; host?: string; mode?: 'app' | 'api' } = {}
+  const out: { port?: number; host?: string; mode?: 'app' | 'api'; workers?: Workers } = {}
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string
     const [name, inline] =
@@ -29,20 +39,36 @@ export function parseArgs(argv: readonly string[]): {
       if (mode !== 'app' && mode !== 'api')
         throw new Error(`[fyrqo] --mode must be app or api, got "${mode}"`)
       out.mode = mode
+    } else if (name === '--workers') {
+      const workers = parseWorkers(value())
+      if (workers === undefined)
+        throw new Error('[fyrqo] --workers must be auto or a whole number from 1')
+      out.workers = workers
     }
   }
   return out
+}
+
+/** `--workers`, then `FYRQO_WORKERS`, then `server.workers`, then `'auto'`. A variable that is not a count is said, and skipped. */
+function workersOf(flag: Workers | undefined, option: Workers | undefined): Workers {
+  if (flag !== undefined) return flag
+  const raw = readEnv(ENV_WORKERS)
+  const fromEnv = raw ? parseWorkers(raw) : undefined
+  if (raw && fromEnv === undefined)
+    console.warn(`[fyrqo] ${ENV_WORKERS}="${raw}" is not auto or a whole number from 1: ignored`)
+  return fromEnv ?? option ?? SERVER_WORKERS
 }
 
 /** Options with flags, then environment variables, then the given options, then defaults applied. */
 export function withDeployArgs(
   options: ServeOptions,
   argv: readonly string[] = [],
-): ServeOptions & { port: number; host: string } {
+): ServeOptions & { port: number; host: string; workers: Workers } {
   const args = parseArgs(argv)
   const envPort = readEnv(ENV_PORT)
   const port = args.port ?? (envPort ? Number(envPort) : undefined) ?? options.port ?? SERVER_PORT
   const host = args.host ?? readEnv(ENV_HOST) ?? options.host ?? SERVER_HOST
   const env = args.mode ? { ...options.env, [ENV_MODE]: args.mode } : options.env
-  return { ...options, port, host, ...(env ? { env } : {}) }
+  const workers = workersOf(args.workers, options.workers)
+  return { ...options, port, host, workers, ...(env ? { env } : {}) }
 }

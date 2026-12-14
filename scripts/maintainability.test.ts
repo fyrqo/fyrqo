@@ -17,7 +17,7 @@ const BUDGETS: Record<
   keyof typeof TREES,
   { files: number; functions: number; duplicates: number }
 > = {
-  ts: { files: 8, functions: 28, duplicates: 0 },
+  ts: { files: 8, functions: 27, duplicates: 0 },
   scripts: { files: 1, functions: 3, duplicates: 0 },
   create: { files: 0, functions: 0, duplicates: 0 },
   rust: { files: 4, functions: 6, duplicates: 0 },

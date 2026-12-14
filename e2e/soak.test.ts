@@ -41,6 +41,8 @@ async function soaked(command: string[]): Promise<Verdict> {
     env: {
       ...process.env,
       PORT: String(port),
+      // One process: the readings are of the process that served the load.
+      FYRQO_WORKERS: '1',
       SESSION_SECRET: 'soak-session-key-0123456789abcdef',
     },
     stdout: 'ignore',

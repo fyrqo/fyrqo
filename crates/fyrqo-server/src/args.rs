@@ -1,5 +1,6 @@
-//! Deploy-time flags and environment: `--port`, `--host`, `--mode`, `PORT`, `HOST`.
+//! Deploy-time flags and environment: `--port`, `--host`, `--mode`, `--workers`, `PORT`, `HOST`.
 
+use crate::capacity::{Workers, parse_workers};
 use crate::options::ServeOptions;
 use fyrqo::defaults as d;
 
@@ -8,9 +9,11 @@ pub struct Args {
     pub port: Option<u16>,
     pub host: Option<String>,
     pub mode: Option<String>,
+    /// `--workers`: worker threads (read before the runtime starts, by `capacity::runtime`).
+    pub workers: Option<Workers>,
 }
 
-/// Parses `--port 8080`, `--host=127.0.0.1`, `--mode api`; other arguments are ignored.
+/// Parses `--port 8080`, `--host=127.0.0.1`, `--mode api`, `--workers 4`; other arguments are ignored.
 pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
     let argv: Vec<String> = argv.into_iter().collect();
     let mut out = Args::default();
@@ -37,6 +40,12 @@ pub fn parse_args<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, Strin
                     return Err(format!("[fyrqo] --mode must be app or api, got \"{m}\""));
                 }
                 out.mode = Some(m);
+            }
+            "--workers" => {
+                out.workers = Some(
+                    parse_workers(&value()?)
+                        .ok_or_else(|| "[fyrqo] --workers must be auto or a whole number from 1".to_string())?,
+                );
             }
             _ => {}
         }
@@ -71,8 +80,10 @@ mod tests {
     fn flags() {
         assert_eq!(
             parse_args(s(&["--port", "8080", "--host=127.0.0.1", "--mode", "api", "x"])).unwrap(),
-            Args { port: Some(8080), host: Some("127.0.0.1".into()), mode: Some("api".into()) }
+            Args { port: Some(8080), host: Some("127.0.0.1".into()), mode: Some("api".into()), workers: None }
         );
+        assert_eq!(parse_args(s(&["--workers=auto"])).unwrap().workers, Some(Workers::Auto));
+        assert!(parse_args(s(&["--workers", "0"])).unwrap_err().contains("--workers must be"));
         assert_eq!(parse_args(s(&["--port", "x"])).unwrap_err(), "[fyrqo] invalid --port");
         assert!(parse_args(s(&["--mode", "web"])).unwrap_err().contains("--mode must be app or api"));
         assert_eq!(parse_args(s(&["--host"])).unwrap_err(), "[fyrqo] --host needs a value");

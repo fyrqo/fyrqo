@@ -81,7 +81,7 @@ const { handler } = await import(dist + '/server/entry.js')
 const { serve } = await import(${JSON.stringify(join(repo, 'packages/fyrqo/src/serve/index.ts'))})
 // The options fyrqo-server reads too: the same compression, headers and static files.
 const options = JSON.parse(await Bun.file(dist + '/server/serve.json').text())
-await serve(handler, { ...options, port: Number(port), host: '127.0.0.1', static: { ...options.static, dir: dist + '/client' } })
+await serve(handler, { ...options, workers: 1, port: Number(port), host: '127.0.0.1', static: { ...options.static, dir: dist + '/client' } })
 `
 
 interface Server {

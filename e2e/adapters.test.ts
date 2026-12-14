@@ -50,7 +50,7 @@ test('node adapter serves pages and assets', async () => {
   await run(nodeAdapter())
   const port = 4900 + Math.floor(Math.random() * 90)
   const proc = Bun.spawn(['bun', join(outDir, 'node', 'index.js')], {
-    env: { ...process.env, PORT: String(port) },
+    env: { ...process.env, PORT: String(port), FYRQO_WORKERS: '1' },
     stdout: 'ignore',
   })
   try {

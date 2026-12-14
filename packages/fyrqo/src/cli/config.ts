@@ -184,7 +184,10 @@ export interface BackendOptions {
  * data, because it is written into the build. `--port`, `--host` and `--mode` and the `PORT` /
  * `HOST` environment variables override it at deploy time.
  */
-export type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs' | 'requiredEnv'> & {
+export type ServerOptions = Omit<
+  ServeOptions,
+  'static' | 'env' | 'logs' | 'requiredEnv' | 'perProcess'
+> & {
   static?: Omit<NonNullable<ServeOptions['static']>, 'dir'>
   logs?:
     | boolean

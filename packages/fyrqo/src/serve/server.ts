@@ -16,11 +16,14 @@ import {
   PROFILE_TOKEN_ENV,
   READY_PATH,
   REQUEST_ID_HEADER,
+  SERVER_QUEUE,
+  SERVER_RESERVE,
   TELEMETRY_SAMPLE,
   TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
 import { isRequestId } from '#config/http'
 import { sameSecret } from '#config/text'
+import { busy, Capacity, type CpuClock, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
 import { type Files, nodeFiles } from './files.ts'
@@ -61,6 +64,12 @@ export interface ServerInternals {
   fetch?: typeof fetch
   /** How the host reads its memory, for `profile`. */
   memory?: Memory
+  /** How the host reads its process's CPU time, for `reserve`; without it the reserve is off. */
+  cpu?: CpuClock | undefined
+  /** The cores this process may use: the machine's, over the number of workers. */
+  cores?: number | undefined
+  /** The admission state (tests set its limit by hand); made from `reserve` and `queue` by default. */
+  capacity?: Capacity
 }
 
 class BodyTooLarge extends Error {}
@@ -160,6 +169,13 @@ export function createServer(
       ? (e: LogEntry) =>
           console.log(`${e.method} ${e.path} ${e.status} ${e.ms}ms${e.id ? ` ${e.id}` : ''}`)
       : (e: LogEntry) => console.log(JSON.stringify(e)))
+
+  const reserve = options.reserve ?? SERVER_RESERVE
+  const capacity =
+    internals.capacity ??
+    (reserve > 0 && internals.cpu ? new Capacity(reserve, options.queue ?? SERVER_QUEUE) : null)
+  const unwatch =
+    capacity && internals.cpu ? watchCpu(capacity, internals.cpu, internals.cores ?? 1) : null
 
   let draining = false
   let inflight = 0
@@ -296,9 +312,29 @@ export function createServer(
       }
     }
 
+    // Past the internal endpoints, which answer at once: the reserve (RFC 0026).
+    if (!capacity) return { response: await run(request, id, ip, upgrade, trace), id, ip }
+    let admitted = capacity.admit()
+    if (typeof admitted !== 'boolean') admitted = await admitted
+    if (!admitted) return { response: busy(), id, ip }
+    try {
+      return { response: await run(request, id, ip, upgrade, trace), id, ip }
+    } finally {
+      capacity.release()
+    }
+  }
+
+  /** Body limits, static files, then the app. */
+  async function run(
+    request: Request,
+    id: string | undefined,
+    ip: string | undefined,
+    upgrade: UpgradeWebSocket | undefined,
+    trace: TraceContext | undefined,
+  ): Promise<Response> {
     // Body size: refuse declared oversize bodies up front; count streamed ones as they are read.
     const declared = request.headers.get('content-length')
-    if (declared !== null && Number(declared) > limit) return { response: tooLarge(limit), id, ip }
+    if (declared !== null && Number(declared) > limit) return tooLarge(limit)
     let exceeded = false
     if (request.body && declared === null) {
       let seen = 0
@@ -325,19 +361,15 @@ export function createServer(
 
     if (options.static) {
       const file = await serveStatic(request, options.static, files)
-      if (file) return { response: file, id, ip }
+      if (file) return file
     }
     if (state !== 'ready') {
       await initialized
       if (state === 'failed')
-        return {
-          response: Response.json(
-            { status: 503, message: 'Service Unavailable' },
-            { status: 503, headers: { 'retry-after': '5' } },
-          ),
-          id,
-          ip,
-        }
+        return Response.json(
+          { status: 503, message: 'Service Unavailable' },
+          { status: 503, headers: { 'retry-after': '5' } },
+        )
     }
     const ctx = ctxFor(upgrade)
     const platform: Platform = {
@@ -354,15 +386,14 @@ export function createServer(
     try {
       response = await handler(request, platform)
     } catch (e) {
-      if (exceeded || e instanceof BodyTooLarge) return { response: tooLarge(limit), id, ip }
+      if (exceeded || e instanceof BodyTooLarge) return tooLarge(limit)
       console.error('[fyrqo] unhandled error:', e)
       response = new Response('Internal Server Error', {
         status: 500,
         headers: { 'content-type': 'text/plain; charset=utf-8' },
       })
     }
-    if (exceeded) return { response: tooLarge(limit), id, ip }
-    return { response, id, ip }
+    return exceeded ? tooLarge(limit) : response
   }
 
   return {
@@ -380,7 +411,10 @@ export function createServer(
         waiters.push(resolve)
         settle()
         // What is left goes to the collector before the process ends.
-      }).then(() => exporter?.flush())
+      }).then(() => {
+        unwatch?.()
+        return exporter?.flush()
+      })
     },
     async fetch(request, connection) {
       const started = performance.now()

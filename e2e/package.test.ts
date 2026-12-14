@@ -70,7 +70,7 @@ test('a fresh app installs, builds, serves and type-checks from the packed packa
   const build = run(['bun', 'run', 'build'], app)
   expect(build.code).toBe(0)
   const server = Bun.spawn(['bun', join(app, 'dist', 'index.js')], {
-    env: { ...process.env, PORT: '4993' },
+    env: { ...process.env, PORT: '4993', FYRQO_WORKERS: '1' },
     stdout: 'ignore',
   })
   try {

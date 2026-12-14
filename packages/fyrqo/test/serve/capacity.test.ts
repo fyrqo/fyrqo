@@ -1,0 +1,219 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
+import { Capacity } from '../../src/serve/capacity.ts'
+import { createServer } from '../../src/serve/server.ts'
+import { parseWorkers, perProcessWarning, workerCount } from '../../src/serve/workers.ts'
+
+describe('admission (RFC 0026)', () => {
+  test('below the limit nothing waits; at it, requests queue up to `queue`, then are refused', async () => {
+    const c = new Capacity(0.1, 1)
+    expect(c.admit()).toBe(true)
+    expect(c.admit()).toBe(true)
+    c.release()
+    c.release()
+    c.setLimit(1)
+    expect(c.admit()).toBe(true)
+    const waiting = c.admit()
+    expect(waiting).toBeInstanceOf(Promise)
+    expect(c.admit()).toBe(false)
+    expect(c.waiting).toBe(1)
+    // One finishing lets the oldest waiting one start.
+    c.release()
+    expect(await waiting).toBe(true)
+    expect(c.running).toBe(1)
+    expect(c.waiting).toBe(0)
+  })
+
+  test('the limit follows the measured share: down above the target, gone below it with nothing waiting', () => {
+    const c = new Capacity(0.1, 10)
+    for (let i = 0; i < 10; i++) c.admit()
+    c.adjust(0.5)
+    expect(c.limit).toBe(Number.POSITIVE_INFINITY)
+    c.adjust(1)
+    // 10 running at 100% of the CPU: 9 keep it at 90%.
+    expect(c.limit).toBe(9)
+    const queued = c.admit()
+    expect(queued).toBeInstanceOf(Promise)
+    // Below the target with a request waiting: the limit grows back, and lets it in.
+    for (let i = 0; i < 2; i++) c.release()
+    expect(c.running).toBe(9)
+    c.adjust(0.6)
+    expect(c.limit).toBeGreaterThan(9)
+    expect(c.waiting).toBe(0)
+    c.adjust(0.6)
+    expect(c.limit).toBe(Number.POSITIVE_INFINITY)
+  })
+
+  test('the server: a full queue answers 503 with Retry-After, counted; health and metrics at once', async () => {
+    const capacity = new Capacity(0.1, 1)
+    let open = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const s = createServer(
+      async () => {
+        await gate
+        return new Response('done')
+      },
+      { health: true, metrics: true },
+      { capacity },
+    )
+    capacity.setLimit(1)
+    const first = s.fetch(new Request('http://x/a'))
+    const second = s.fetch(new Request('http://x/b'))
+    const third = await s.fetch(new Request('http://x/c'))
+    expect(third.status).toBe(503)
+    expect(third.headers.get('retry-after')).toBe('1')
+    expect((await s.fetch(new Request('http://x/_fyrqo/health'))).status).toBe(200)
+    open()
+    expect(await (await first).text()).toBe('done')
+    expect(await (await second).text()).toBe('done')
+    const text = await (await s.fetch(new Request('http://x/_fyrqo/metrics'))).text()
+    expect(text).toContain('fyrqo_requests_total{method="GET",status="503"} 1')
+    expect(text).toContain('fyrqo_requests_total{method="GET",status="200"} 2')
+  })
+
+  test('the reserve is off without a CPU clock, or with reserve 0', async () => {
+    const s = createServer(() => new Response('ok'), { reserve: 0 }, { cpu: () => 0 })
+    expect((await s.fetch(new Request('http://x/'))).status).toBe(200)
+  })
+})
+
+describe('workers', () => {
+  test('flags, then FYRQO_WORKERS, then the option, then auto', () => {
+    expect(parseWorkers('auto')).toBe('auto')
+    expect(parseWorkers('4')).toBe(4)
+    expect(parseWorkers('0')).toBeUndefined()
+    expect(parseWorkers('two')).toBeUndefined()
+    expect(parseArgs(['--workers=3'])).toEqual({ workers: 3 })
+    expect(() => parseArgs(['--workers', 'x'])).toThrow('--workers must be auto')
+    const saved = process.env.FYRQO_WORKERS
+    try {
+      delete process.env.FYRQO_WORKERS
+      expect(withDeployArgs({}).workers).toBe('auto')
+      expect(withDeployArgs({ workers: 2 }).workers).toBe(2)
+      process.env.FYRQO_WORKERS = '5'
+      expect(withDeployArgs({ workers: 2 }).workers).toBe(5)
+      expect(withDeployArgs({ workers: 2 }, ['--workers', '1']).workers).toBe(1)
+      process.env.FYRQO_WORKERS = 'lots'
+      expect(withDeployArgs({ workers: 2 }).workers).toBe(2)
+    } finally {
+      if (saved === undefined) delete process.env.FYRQO_WORKERS
+      else process.env.FYRQO_WORKERS = saved
+    }
+  })
+
+  test('the count: every core for auto; one, with the reason, where a port is not shared; never a refusal', () => {
+    const linux = { cores: 8, noSharedPort: null }
+    const mac = { cores: 8, noSharedPort: 'Bun on darwin gives every connection to one process' }
+    expect(workerCount('auto', 3000, linux)).toEqual({ count: 8 })
+    expect(workerCount(3, 3000, linux)).toEqual({ count: 3 })
+    expect(workerCount('auto', 3000, mac)).toEqual({ count: 1 })
+    const refused = workerCount(4, 3000, mac)
+    expect(refused.count).toBe(1)
+    expect(refused.note).toContain('Bun on darwin')
+    expect(workerCount('auto', 0, linux)).toEqual({ count: 1 })
+    expect(workerCount(2, 0, linux).note).toContain('fixed port')
+  })
+
+  test('state kept per process is said once, with how to share it', () => {
+    expect(perProcessWarning(1, ['kv'])).toBeUndefined()
+    expect(perProcessWarning(4, [])).toBeUndefined()
+    const w = perProcessWarning(4, ['isr', 'kv', 'rateLimit', 'channels'])
+    expect(w).toContain('4 workers')
+    expect(w).toContain('ISR page cache')
+    expect(w).toContain("driver: 'sqlite'")
+    expect(w).toContain('server.workers: 1')
+  })
+})
+
+const work = mkdtempSync(join(tmpdir(), 'fyrqo-workers-'))
+afterAll(() => rmSync(work, { recursive: true, force: true }))
+const src = join(import.meta.dir, '..', '..', 'src', 'serve', 'hosts')
+
+/** Starts `script` with `runtime`, two workers on a free port, and returns the pids that answered. */
+async function pidsOf(
+  runtime: string,
+  host: 'bun' | 'node',
+  restart = false,
+): Promise<Set<string>> {
+  const port = 42_000 + Math.floor(Math.random() * 8_000)
+  const script = join(work, `${host}.ts`)
+  const call =
+    host === 'bun'
+      ? `import { serveBun } from ${JSON.stringify(join(src, 'bun.ts'))}\nserveBun(app, opts)`
+      : `import { serveNode } from ${JSON.stringify(join(src, 'node.ts'))}\nawait serveNode(app, opts)`
+  writeFileSync(
+    script,
+    `const app = () => new Response(String(process.pid))
+const opts = { port: ${port}, host: '127.0.0.1', workers: 2, perProcess: ['kv'] }
+${call}
+`,
+  )
+  // Node runs it bundled, as the node adapter ships it.
+  let entry = script
+  if (host === 'node') {
+    const built = await Bun.build({
+      entrypoints: [script],
+      outdir: work,
+      target: 'node',
+      naming: 'node.mjs',
+    })
+    expect(built.success).toBe(true)
+    entry = join(work, 'node.mjs')
+  }
+  const proc = Bun.spawn([runtime, entry], {
+    env: { ...process.env, FYRQO_WORKERS: '' },
+    stdout: 'ignore',
+    stderr: 'pipe',
+  })
+  try {
+    const pids = new Set<string>()
+    for (let i = 0; i < 200 && pids.size < 2; i++) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${port}/`, { headers: { connection: 'close' } })
+        pids.add(await r.text())
+      } catch {
+        await Bun.sleep(50)
+      }
+    }
+    expect(pids.has(String(proc.pid))).toBe(false)
+    if (restart) {
+      // A worker that dies is replaced: a new process answers.
+      const [dead] = [...pids]
+      process.kill(Number(dead), 'SIGKILL')
+      const before = new Set(pids)
+      for (let i = 0; i < 200 && pids.size === before.size; i++) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${port}/`, { headers: { connection: 'close' } })
+          pids.add(await r.text())
+        } catch {}
+        await Bun.sleep(25)
+      }
+      expect(pids.size).toBe(3)
+    }
+    return pids
+  } finally {
+    proc.kill('SIGTERM')
+    expect(await proc.exited).toBe(0)
+    const err = await new Response(proc.stderr).text()
+    expect(err).toContain('memory store')
+  }
+}
+
+describe.if(process.platform === 'linux')('worker processes share the port', () => {
+  test('Bun: two processes answer, the supervisor serves none, restarts one that dies, SIGTERM stops all', async () => {
+    expect((await pidsOf('bun', 'bun', true)).size).toBe(3)
+  }, 30_000)
+  test.if(Bun.which('node') !== null)(
+    'Node: node:cluster',
+    async () => {
+      const node = Bun.which('node') ?? 'node'
+      expect((await pidsOf(node, 'node')).size).toBe(2)
+    },
+    30_000,
+  )
+})

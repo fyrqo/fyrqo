@@ -96,6 +96,16 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_MODE: fixed(ENV_NAME),
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),
+  ENV_WORKERS: fixed(ENV_NAME),
+  CAPACITY_INTERVAL: fixed(
+    'Often enough to follow a peak, rarely enough that measuring costs nothing (RFC 0026).',
+  ),
+  CAPACITY_RETRY_AFTER: fixed(
+    'A queue that is full now has room within the next measurement, one second later (RFC 0026).',
+  ),
+  WORKER_RESTART_DELAY: fixed(
+    'Keeps a worker that dies at once from restarting in a tight loop; long enough for that, short for a crash.',
+  ),
   ENV_PORT: fixed('The variable hosts set for the port to listen on.'),
   ENV_WORK_DIR: fixed(
     "The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it.",

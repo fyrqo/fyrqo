@@ -19,6 +19,9 @@ export async function preview(
   const base: ServeOptions = {
     ...(config.server as ServeOptions),
     host: 'localhost',
+    // One process: preview moves to the next port when one is taken, which a supervisor of several can't see.
+    // The Rust preview runs `server.workers` threads, as production does.
+    workers: 1,
     shutdown: { ...config.server.shutdown, signals: false },
     env: { FYRQO_MODE: config.backend.mode },
     // As in production: the server does not start without its required variables.
