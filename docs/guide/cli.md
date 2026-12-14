@@ -16,6 +16,7 @@ fyrqo <command> [options]
 | `fyrqo dev` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
+| `fyrqo routes` | Lists every route (page, endpoint or both) and whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it; warns about a path that matches no route |
 | `fyrqo doctor` | Checks the project and says how to fix what it finds: a Bun too old, old `@fyrqo/*` packages, a different installed `fyrqo`, config options that don't exist, a Rust crate on another release of the `fyrqo` crate, generated types missing or older than the routes, `tsconfig.json` without them, `.env` files git would commit. Exits with 1 when something must be fixed |
 | `fyrqo info` | Prints the versions (Fyrqo, Bun, Node), the OS, the adapter, the backend and the features in use, to paste into a bug report. No secrets and no environment values |
 | `fyrqo sync` | Writes generated types (`.fyrqo/types`: route ids and channels (`routes.d.ts`), CSS imports, `rust:` imports, the public environment variables the config declares (`env.d.ts`), the API client, and the adapter's `platform`, such as Cloudflare bindings from `wrangler.jsonc`; with a crate, `.fyrqo/rust/routes.rs`). `fyrqo dev` writes them too, and `fyrqo build` all but the adapter's |
@@ -97,6 +98,11 @@ bun create fyrqo my-app                       # Bun server
 bun create fyrqo my-site --adapter static     # static site
 bun create fyrqo my-app --adapter cloudflare  # Cloudflare Workers
 bun create fyrqo my-api --backend rust        # compiled to Rust, with a server/ crate
+bun create fyrqo my-api --include /api        # serves /api and what is under it (backend.routes)
 ```
+
+In a terminal, `bun create fyrqo` asks for what the flags leave out: the name, TypeScript or Rust, where it
+deploys, and which routes the app serves (all, only some, or all but some). `--yes`, or no terminal (CI), takes the
+defaults: TypeScript, the Bun server, every route.
 
 The template contains a layout, a home page with a counter island, a stylesheet, a favicon, `fyrqo.config.ts`, a strict `tsconfig.json`, `.gitignore`, and an `AGENTS.md` (with a `CLAUDE.md` that imports it) that tells AI coding assistants how to write Fyrqo code for this app.

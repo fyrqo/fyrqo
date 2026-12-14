@@ -3,7 +3,14 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { wranglerStarter as addStarter } from '../../fyrqo/src/cli/add.ts'
-import { crateName, parseArgs, scaffold, workerName, wranglerStarter } from '../src/index.ts'
+import {
+  askMissing,
+  crateName,
+  parseArgs,
+  scaffold,
+  workerName,
+  wranglerStarter,
+} from '../src/index.ts'
 import { FYRQO_VERSION } from '../src/versions.ts'
 
 test('parses flags; the rust backend defaults to the rust adapter', () => {
@@ -110,4 +117,56 @@ test('a Cloudflare app gets wrangler.jsonc, the adapter and wrangler, on either 
   expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('src/worker.ts')
   // `fyrqo add cloudflare` writes the same file.
   expect(wranglerStarter('a')).toBe(addStarter('a'))
+})
+
+test('--include and --exclude choose the routes the app serves (backend.routes)', () => {
+  expect(parseArgs(['api', '--include', '/api,health', '--exclude', '/api/internal'])).toEqual({
+    name: 'api',
+    adapter: 'bun',
+    backend: 'ts',
+    routes: { include: ['/api', '/health'], exclude: ['/api/internal'] },
+  })
+  const dir = join(mkdtempSync(join(tmpdir(), 'create-fyrqo-')), 'api')
+  scaffold(
+    { name: 'api', adapter: 'rust', backend: 'rust', routes: { include: ['/api'] } },
+    dir,
+    '0.1.0',
+  )
+  const config = readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')
+  expect(config).toContain("backend: { runtime: 'rust', routes: { include: ['/api'] } },")
+})
+
+test('in a terminal, what the flags left out is asked; a flag given is not asked again', async () => {
+  const answers = (list: string[]) => {
+    const asked: string[] = []
+    return {
+      asked,
+      ask: async (q: string) => {
+        asked.push(q.split('\n')[0] ?? q)
+        return list.shift() ?? ''
+      },
+    }
+  }
+  // Everything asked: a Rust API server deployed as the native binary, serving /api only.
+  const all = answers(['api', '2', '1', '2', '/api'])
+  expect(parseArgs(await askMissing([], all.ask))).toEqual({
+    name: 'api',
+    backend: 'rust',
+    adapter: 'rust',
+    routes: { include: ['/api'] },
+  })
+  expect(all.asked).toHaveLength(5)
+  // Empty answers take the defaults.
+  const none = answers([])
+  expect(parseArgs(await askMissing([], none.ask))).toEqual({
+    name: 'fyrqo-app',
+    backend: 'ts',
+    adapter: 'bun',
+  })
+  // Flags are not asked again; an adapter is offered only among those that run the backend.
+  const some = answers(['3'])
+  expect(
+    parseArgs(await askMissing(['site', '--backend', 'ts', '--include', '/'], some.ask)),
+  ).toEqual({ name: 'site', backend: 'ts', adapter: 'cloudflare', routes: { include: ['/'] } })
+  expect(some.asked).toEqual(['Deploy to'])
 })

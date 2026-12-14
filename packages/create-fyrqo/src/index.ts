@@ -3,6 +3,10 @@
  * Scaffolds a Fyrqo app:
  *
  *   bun create fyrqo my-app [--adapter bun|static|cloudflare|rust] [--backend ts|rust]
+ *                           [--include /api,/health] [--exclude /admin] [--yes]
+ *
+ * In a terminal it asks for what the flags left out (name, backend, adapter, the routes it serves); `--yes`, or no
+ * terminal (CI), takes the defaults.
  *
  * `--backend rust` builds the same TS app into one native binary (no JS engine) and adds a
  * `server/` crate whose `#[fyrqo::export]` functions TS imports from `rust:<crate>`.
@@ -23,6 +27,18 @@ export interface Options {
   name: string
   adapter: 'bun' | 'static' | 'cloudflare' | 'rust'
   backend: 'ts' | 'rust'
+  /** Which routes the app serves (`backend.routes`): comma-separated base paths. None: every route. */
+  routes?: { include?: string[]; exclude?: string[] }
+}
+
+/** `/api,/health` as paths, each starting with `/`. */
+const paths = (value: string | undefined): string[] | undefined => {
+  const list = value
+    ?.split(',')
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => (p.startsWith('/') ? p : `/${p}`))
+  return list?.length ? list : undefined
 }
 
 const flag = (args: string[], name: string): string | undefined => {
@@ -30,8 +46,82 @@ const flag = (args: string[], name: string): string | undefined => {
   return i >= 0 ? args[i + 1] : undefined
 }
 
+/** Asks one question and gives the answer as typed (empty: the default). */
+export type Ask = (question: string) => Promise<string>
+
+/** A choice's value and what the question shows for it. */
+type Choice<T> = readonly [T, string]
+
+/** A numbered choice: the answer's number or name picks one; empty or anything else picks the first. */
+async function choose<T extends string>(
+  ask: Ask,
+  question: string,
+  choices: readonly [Choice<T>, ...Choice<T>[]],
+): Promise<T> {
+  const lines = choices.map(([, label], i) => `  ${i + 1}. ${label}`).join('\n')
+  const answer = (await ask(`${question}\n${lines}\n> `)).trim()
+  const byNumber = choices[Number(answer) - 1]
+  const byName = choices.find(([value]) => value === answer)
+  return (byNumber ?? byName ?? choices[0])[0]
+}
+
+/**
+ * Fills in what the flags left out by asking: the name, the backend, the adapter (those that run that backend) and
+ * which routes the app serves. A flag given is not asked again.
+ */
+export async function askMissing(args: string[], ask: Ask): Promise<string[]> {
+  const out = [...args]
+  const values = new Set(
+    ['--adapter', '--backend', '--include', '--exclude'].map((f) => flag(args, f)),
+  )
+  if (!args.some((a) => !a.startsWith('-') && !values.has(a))) {
+    const name = (await ask('Project name (fyrqo-app): ')).trim()
+    out.unshift(name || 'fyrqo-app')
+  }
+  const backend =
+    flag(args, '--backend') ??
+    (await choose(ask, 'Server code in', [
+      ['ts', 'TypeScript (Bun, Node, Deno, serverless)'],
+      ['rust', 'Rust: the same app as one native binary'],
+    ]))
+  if (!flag(args, '--backend')) out.push('--backend', backend)
+  if (!flag(args, '--adapter'))
+    out.push(
+      '--adapter',
+      await choose(
+        ask,
+        'Deploy to',
+        backend === 'rust'
+          ? [
+              ['rust', 'Your own server (the native binary)'],
+              ['static', 'Static files'],
+              ['cloudflare', 'Cloudflare'],
+            ]
+          : [
+              ['bun', 'Your own server (Bun)'],
+              ['static', 'Static files'],
+              ['cloudflare', 'Cloudflare'],
+            ],
+      ),
+    )
+  if (!flag(args, '--include') && !flag(args, '--exclude')) {
+    const which = await choose(ask, 'Which routes does this app serve?', [
+      ['all', 'All of them (pages and API)'],
+      ['include', 'Only some, for example /api (an API server)'],
+      ['exclude', 'All but some'],
+    ])
+    if (which !== 'all') {
+      const list = (await ask(`Paths, comma-separated (each covers what is under it): `)).trim()
+      if (list) out.push(`--${which}`, list)
+    }
+  }
+  return out
+}
+
 export function parseArgs(args: string[]): Options | string {
-  const values = new Set(['--adapter', '--backend'].map((f) => flag(args, f)))
+  const values = new Set(
+    ['--adapter', '--backend', '--include', '--exclude'].map((f) => flag(args, f)),
+  )
   const name = args.find((a) => !a.startsWith('-') && !values.has(a)) ?? 'fyrqo-app'
   const backend = flag(args, '--backend') ?? 'ts'
   if (backend !== 'ts' && backend !== 'rust') return '--backend must be "ts" or "rust"'
@@ -41,7 +131,13 @@ export function parseArgs(args: string[]): Options | string {
   if (backend === 'rust' && adapter === 'bun')
     return 'The bun adapter runs the TS build; use --adapter rust (or static, cloudflare) with --backend rust'
   if (backend === 'ts' && adapter === 'rust') return 'The rust adapter needs --backend rust'
-  return { name, adapter, backend }
+  const include = paths(flag(args, '--include'))
+  const exclude = paths(flag(args, '--exclude'))
+  const routes =
+    include || exclude
+      ? { ...(include ? { include } : {}), ...(exclude ? { exclude } : {}) }
+      : undefined
+  return { name, adapter, backend, ...(routes ? { routes } : {}) }
 }
 
 /** A Cargo package name from the app's folder name. */
@@ -158,9 +254,29 @@ function configFile(o: Options): string {
     imports.unshift("import { rustAdapter } from 'fyrqo/adapters/rust'")
     lines.push('  adapter: rustAdapter(),')
   }
-  if (o.backend === 'rust')
-    lines.push(`  // Dev runs the TS; \`fyrqo build\` compiles pages, loaders and endpoints to Rust.
-  backend: { runtime: 'rust' },`)
+  const backend: string[] = []
+  if (o.backend === 'rust') backend.push("runtime: 'rust'")
+  if (o.routes) {
+    const list = (ps: string[]): string => `[${ps.map((p) => `'${p}'`).join(', ')}]`
+    const parts = [
+      ...(o.routes.include ? [`include: ${list(o.routes.include)}`] : []),
+      ...(o.routes.exclude ? [`exclude: ${list(o.routes.exclude)}`] : []),
+    ]
+    backend.push(`routes: { ${parts.join(', ')} }`)
+  }
+  if (backend.length) {
+    const why = [
+      ...(o.backend === 'rust'
+        ? ['  // Dev runs the TS; `fyrqo build` compiles pages, loaders and endpoints to Rust.']
+        : []),
+      ...(o.routes
+        ? [
+            '  // The routes this app serves: a path is that path and everything under it (/docs/api-mode).',
+          ]
+        : []),
+    ]
+    lines.push(`${why.join('\n')}\n  backend: { ${backend.join(', ')} },`)
+  }
   return `${imports.join('\n')}\n\nexport default defineConfig({\n${lines.join('\n')}\n})\n`
 }
 
@@ -239,7 +355,19 @@ export function scaffold(o: Options, target: string, version: string): void {
 }
 
 if (import.meta.main) {
-  const parsed = parseArgs(process.argv.slice(2))
+  const given = process.argv.slice(2).filter((a) => a !== '--yes')
+  const interactive = process.stdin.isTTY && !process.argv.includes('--yes')
+  let args = given
+  if (interactive) {
+    const { createInterface } = await import('node:readline/promises')
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    try {
+      args = await askMissing(given, (q) => rl.question(q))
+    } finally {
+      rl.close()
+    }
+  }
+  const parsed = parseArgs(args)
   if (typeof parsed === 'string') {
     console.error(parsed)
     process.exit(1)

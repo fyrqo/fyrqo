@@ -5,6 +5,7 @@ Commands:
   dev       Start the dev server with live reload
   build     Build for production (runs the configured adapter)
   preview   Serve the production build locally
+  routes    List every route, page or endpoint, and whether \`backend.routes\` (or --include/--exclude) serves it
   add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
             images, icons, og, cloudflare, tauri (each runs the install command its docs give)
   doctor    Check the project's setup (versions, config, generated types, secrets in git) and say how to fix it
