@@ -11,11 +11,22 @@ export const RUNS = 10_000
  */
 export const MAX_GROWTH = 16
 
-/** Forces collection twice, a turn apart: a `WeakRef` made in this turn holds its target until the turn ends. */
+/** The most collections `collect` runs while the heap still shrinks. */
+const MAX_COLLECTIONS = 20
+
+/**
+ * Forces collection, a turn apart (a `WeakRef` made in this turn holds its target until the turn ends), until the
+ * heap stops shrinking: garbage left from before (a warm-up, the test before, coverage's own records) collected
+ * during a measurement would show as growth below zero and hide what the run kept.
+ */
 export async function collect(): Promise<void> {
-  for (let i = 0; i < 2; i++) {
+  let size = Number.POSITIVE_INFINITY
+  for (let i = 0; i < MAX_COLLECTIONS; i++) {
     await Bun.sleep(0)
     Bun.gc(true)
+    const now = heapStats().heapSize
+    if (i >= 1 && now >= size) return
+    size = now
   }
 }
 

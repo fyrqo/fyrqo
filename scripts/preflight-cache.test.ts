@@ -258,6 +258,7 @@ describe('results', () => {
     )
   })
 
+  // A whole preflight run in a child process: it hashes every file of the tree, about 5 s on a CI runner under coverage.
   test('--no-cache lists every unit to run, whatever the store holds', () => {
     const r = Bun.spawnSync(
       [process.execPath, join(ROOT, 'scripts/preflight.ts'), '--affected', '--no-cache'],
@@ -267,5 +268,5 @@ describe('results', () => {
     expect(r.exitCode, r.stderr.toString()).toBe(0)
     expect(out).toMatch(/AFFECTED: \d+ to run, 0 cached/)
     expect(out).toContain('test:core: --no-cache')
-  })
+  }, 60_000)
 })
