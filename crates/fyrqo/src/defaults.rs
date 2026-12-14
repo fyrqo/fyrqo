@@ -293,6 +293,7 @@ pub const TAURI_ICO_SIZES: &[u64] = &[16, 24, 32, 48, 64, 256];
 pub const TAURI_ICON_SIZES: &[u64] = &[32, 128, 256, 512];
 pub const TELEMETRY_SAMPLE: u64 = 1;
 pub const TELEMETRY_SERVICE_NAME: &str = "fyrqo-app";
+pub const TEST_START_TIMEOUT: u64 = 30_000;
 pub const TIMING_HEADER: &str = "x-fyrqo-timing";
 pub const TLS_HTTP3: bool = true;
 pub const TLS_RELOAD: u64 = 60;

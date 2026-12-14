@@ -673,3 +673,6 @@ export const SQLITE_PATH = ':memory:'
  * its own deferred work before it is sent: back-pressure, not an unbounded queue (RFC 0017).
  */
 export const BACKGROUND_MAX_TASKS = 1024
+
+/** `fyrqo/test`'s `loadApp` with `runtime: 'rust'`: milliseconds the built server may take to listen. */
+export const TEST_START_TIMEOUT = 30_000

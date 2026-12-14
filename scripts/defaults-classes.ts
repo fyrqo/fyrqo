@@ -33,6 +33,7 @@ const OWN_PARTS =
   "A header between Fyrqo's own parts (the build, the server, the client router), which ship together."
 
 export const CLASSES: Record<string, DefaultClass> = {
+  TEST_START_TIMEOUT: option("`loadApp(root, { runtime: 'rust', startTimeout })` in `fyrqo/test`"),
   OTLP_BATCH: fixed(
     'Half of what most collectors accept in one request by default; a smaller batch only adds requests.',
   ),

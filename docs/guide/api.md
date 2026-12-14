@@ -3949,7 +3949,7 @@ in-process, time and fetch. See [Testing](/docs/testing).
 | `duration` | Milliseconds in `'90s'`, `'15m'`, `'1h'`, `'2d'`, `'250ms'` or a number of milliseconds. |
 | `html` | The HTML the server renders for the export `name` of `file` with `props`, the module compiled as the server build compiles it. |
 | `hydrate` | Renders the export `name` of `file` on the server, puts the HTML in the DOM, then hydrates it with the browser build of the same module, as a page does. |
-| `loadApp` | Builds the app at `root` (development build, in a temporary folder) and returns its handler, for `testClient(await loadApp())`. |
+| `loadApp` | Builds the app at `root` (default. |
 | `memoryFiles` | Files kept in memory, for tests (`ctx.files`). |
 | `memorySession` | A session in memory, for tests. |
 | `mockFetch` | Answers `fetch` calls from a table, for `resource` and for server code that calls other services. |
@@ -4020,11 +4020,12 @@ function hydrate(file: string, name: string, props?: Record<string, unknown>): P
 
 #### `loadApp`
 
-Builds the app at `root` (development build, in a temporary folder) and returns its handler, for
-`testClient(await loadApp())`. Default: the working directory.
+Builds the app at `root` (default: the working directory) into a temporary folder and returns its handler, for
+`testClient(await loadApp())`. `{ runtime: 'rust' }` builds and starts the Rust server instead, so the same
+tests check both runtimes.
 
 ```ts
-function loadApp(root?: string): Promise<(request: Request) => Promise<Response>>
+function loadApp(root?: string, options?: LoadAppOptions): Promise<LoadedApp>
 ```
 
 #### `memoryFiles`
@@ -4046,12 +4047,13 @@ function memorySession(values?: Partial<SessionValues>): Session
 #### `mockFetch`
 
 Answers `fetch` calls from a table, for `resource` and for server code that calls other services:
-`mockFetch({ 'GET /api/user': { name: 'Ann' }, 'https://api.example.com/*': (r) => new Response('ok') })`.
-A key is a method and URL, or a URL (any method); a URL may end in `*`. Relative URLs match the path. A request
-no key matches fails with a 501 that names it, so a missing mock is never a silent network call.
+`mockFetch({ 'GET /api/users/{id}': (r, { params }) => ({ id: params.id }), 'https://api.example.com/*': … })`.
+A key is a method and URL, or a URL (any method); a path may have parameters (`{id}` or `[id]`) or end in `*`.
+A key without an origin matches any origin. Keys of the app's own operations are typed by their responses. A
+request no key matches fails with a 501 that names it, so a missing mock is never a silent network call.
 
 ```ts
-function mockFetch(routes: Record<string, MockAnswer>): MockedFetch
+function mockFetch<P = ApiPaths & RoutePaths>(routes: MockRoutes<P>): MockedFetch
 ```
 
 #### `render`
@@ -4066,7 +4068,7 @@ function render(ui: Value | (() => Value)): Rendered
 #### `testClient`
 
 Calls the app in-process, through real routing, hooks, validation and rules, with no port. Typed like
-`createClient`: `await testClient(app).GET('/api/posts/{id}', { params: { id: 1 } })`.
+`createClient`: `await testClient(app).get('/api/posts/{id}', { params: { id: 1 } })`.
 
 ```ts
 function testClient<P = ApiPaths & RoutePaths>(app: App, options?: TestClientOptions): TestClient<P>
@@ -4115,22 +4117,30 @@ function within(root: Element): Queries
 | --- | --- |
 | `App` | Anything that answers a request. |
 | `ContextOptions` |  |
+| `LoadAppOptions` |  |
+| `LoadedApp` | The app `loadApp` built. |
 | `MockAnswer` | An answer. |
 | `MockedFetch` |  |
+| `MockMatch` | What a matched key gives a function answer. |
+| `MockRoutes` | The table `mockFetch` answers from. |
 | `Queries` |  |
 | `Rendered` | A rendered component, with queries over what it rendered. |
-| `TestClient` | The in-process client, plus the raw `fetch` and the cookie jar. |
+| `TestClient` | The in-process client, plus the raw `fetch`, the cookie jar and `as()`. |
 | `TestClientOptions` |  |
 | `TestContext` | A request context for a test, with what the code under test set on the response. |
+| `TestSession` | How a test signs a visitor in (`testClient(app).as(values)`). |
 | `TestStoreOptions` |  |
 
 #### `App`
 
-Anything that answers a request: an app's `handler`, a service, `{ fetch }`.
+Anything that answers a request: an app's `handler`, a service, `{ fetch }`, or what `loadApp` built.
 
 ```ts
-type App = ((request: Request) => Response | Promise<Response>) | {
+type App = (((request: Request) => Response | Promise<Response>) | {
     fetch: (request: Request) => Response | Promise<Response>;
+}) & {
+    /** The app's session settings (`loadApp` gives them), for `as()`. */
+    readonly session?: TestSession;
 }
 ```
 
@@ -4153,12 +4163,30 @@ type App = ((request: Request) => Response | Promise<Response>) | {
 | `locale?` | `string` |  |
 | `session?` | `Partial<SessionValues>` | What `ctx.session` holds. A session is always there in tests, configured or not. |
 
+#### `LoadAppOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `runtime?` | `'ts' \| 'rust'` | `ts` (the default): the app's handler, called in this process. `rust`: the app built for the Rust runtime (`fyrqo build --runtime rust`, cargo included), its binary started on a free local port; the same tests run against it. |
+| `dev?` | `boolean` | A development build (`fyrqo dev`'s error pages and cookie names) or a production one. Default: development on `ts`; `rust` is always a production build. |
+| `startTimeout?` | `number` | `rust`: milliseconds the built server may take to listen. Default 30 000. |
+
+#### `LoadedApp`
+
+The app `loadApp` built: its handler, the runtime that answers, and how to stop it.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `runtime` | `'ts' \| 'rust'` | Which server answers: the TS handler in this process, or the built Rust binary. |
+| `session?` | `TestSession` | The app's session settings, when it has `app.session`. |
+| `close` | `(): Promise<void>` | Stops the Rust server and removes the build. |
+
 #### `MockAnswer`
 
 An answer: a `Response`, JSON (any other value), or a function of the request that gives either.
 
 ```ts
-type MockAnswer = Response | unknown | ((request: Request) => Response | unknown | Promise<Response | unknown>)
+type MockAnswer<T = unknown> = Response | T | ((request: Request, match: MockMatch) => Response | T | Promise<Response | T>)
 ```
 
 #### `MockedFetch`
@@ -4167,6 +4195,26 @@ type MockAnswer = Response | unknown | ((request: Request) => Response | unknown
 | --- | --- | --- |
 | `calls` | `Request[]` | Every request made while the mock was on, in order. |
 | `restore` | `(): void` | Puts the real `fetch` back. |
+
+#### `MockMatch`
+
+What a matched key gives a function answer: the request, and the path's parameters (`{id}`, `[id]`).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `params` | `Record<string, string>` |  |
+
+#### `MockRoutes`
+
+The table `mockFetch` answers from. A key naming one of the app's own operations (`'GET /api/users/{id}'`)
+must answer with its response type; any other key (another service, a path the app doesn't type) takes any
+answer.
+
+```ts
+type MockRoutes<P = ApiPaths & RoutePaths> = {
+    [Key in OperationKey<P>]?: MockAnswer<ResponseOf<P, Key>>;
+} & Record<string, MockAnswer>
+```
 
 #### `Queries`
 
@@ -4188,7 +4236,7 @@ A rendered component, with queries over what it rendered.
 
 #### `TestClient`
 
-The in-process client, plus the raw `fetch` and the cookie jar.
+The in-process client, plus the raw `fetch`, the cookie jar and `as()`.
 
 ```ts
 type TestClient<P> = Client<P> & {
@@ -4196,6 +4244,11 @@ type TestClient<P> = Client<P> & {
     fetch(input: string | Request, init?: RequestInit): Promise<Response>;
     /** The cookies the app has set so far. */
     cookies: Map<string, string>;
+    /**
+     * Another client, with a cookie jar of its own that holds a session with `values`, signed in now: the app reads
+     * them from `ctx.session` as if the visitor had signed in. `testClient(app).as({ user: 'ann', role: 'admin' })`.
+     */
+    as(values: Partial<SessionValues>): TestClient<P>;
 }
 ```
 
@@ -4205,6 +4258,7 @@ type TestClient<P> = Client<P> & {
 | --- | --- | --- |
 | `cookies?` | `boolean` | Keep cookies the app sets and send them back, like a browser. Default `true`. |
 | `followRedirects?` | `boolean` | Follow redirects. Default `false`: a test usually checks the redirect itself. |
+| `session?` | `Partial<TestSession>` | The app's session cookie and key, for `as()`. Default: what `loadApp` read from the app's config, else the default cookie name and the key in `SESSION_SECRET`. |
 
 #### `TestContext`
 
@@ -4223,6 +4277,16 @@ type TestContext<P extends Params = Params> = RequestContext<P> & {
     deferred: Promise<unknown>[];
 }
 ```
+
+#### `TestSession`
+
+How a test signs a visitor in (`testClient(app).as(values)`): the app's session cookie and its key.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `cookie` | `string` | The session cookie's name, as the app reads it. |
+| `secret` | `string` | The key the cookie is sealed with: the first of the app's keys. |
+| `store?` | `'cookie' \| 'kv'` | Where the app keeps the data: `as()` writes it into the cookie, so it needs `cookie`. Default `cookie`. |
 
 #### `TestStoreOptions`
 
