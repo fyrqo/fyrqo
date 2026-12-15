@@ -956,13 +956,17 @@
       "rfc": "0031",
       "id": "body-codecs",
       "feature": "a codec interface by Content-Type and Accept, with a conformance suite, on both runtimes",
-      "status": "todo"
+      "status": "done",
+      "commit": "328780a",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0031",
       "id": "abort-on-disconnect",
-      "feature": "a client that disconnects aborts ctx.signal and the outbound calls made with it, on both runtimes",
-      "status": "todo"
+      "feature": "a client that disconnects aborts ctx.request.signal and the outbound calls made with it, on both runtimes",
+      "status": "done",
+      "commit": "1187e2e",
+      "date": "2026-12-15"
     }
   ]
 }
