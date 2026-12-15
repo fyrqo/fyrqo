@@ -92,4 +92,6 @@ run them one at a time.
 
 Reactivity: `packages/fyrqo/test/core`. Compiler output: `packages/fyrqo/test/compiler` (assert on emitted
 code). DOM runtime: `packages/fyrqo/test/dom` (happy-dom). Request handling and SSR:
-`packages/fyrqo/test/server`. Real browser and adapters: `e2e/`. Bug fixes include a test that failed before.
+`packages/fyrqo/test/server`. Public types: `packages/fyrqo/test/types` (`expectTypeOf`, type-checked; a new export
+needs one, `scripts/public-types.test.ts` checks). Real browser and adapters: `e2e/`. Bug fixes include a test that
+failed before.

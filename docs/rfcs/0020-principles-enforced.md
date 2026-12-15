@@ -2,7 +2,7 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
+- Status: implemented (2026-12-15; accepted 2026-12-11, when the maintainer approved the plan that includes it)
 - Tracking issue:
 
 ## Summary
@@ -90,6 +90,11 @@ RFC 0017 is the contract: bounded caches, leak tests, benchmarks against `main` 
     `unknown` with overloads, or get a type test showing why `any` is required.
 - **Public types are tested:** every public export has a type test (`expectTypeOf`, in `packages/fyrqo/test`)
   covering inference, errors on wrong input, and generated types.
+  - **Check:** `scripts/public-types.test.ts` lists every export of every entry point (the `exports` of the
+    package, followed through `export … from`) and fails, naming them, for those no file of
+    `packages/fyrqo/test/types` imports from that entry point and names in an `expectTypeOf(…)` subject. Those files
+    are type-checked by `bun run typecheck`, never run. The generated route types are tested by
+    `test/cli/fixtures/typed-app`.
 - **Generated types for everything the app defines:**
   - routes and `href`;
   - loader data;

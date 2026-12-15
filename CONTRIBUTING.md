@@ -114,7 +114,31 @@ Scopes are the areas of `packages/fyrqo/src` (`compiler`, `dom`, `cli`, `adapter
 | Compiler output | `packages/fyrqo/test/compiler` (assert on emitted code) |
 | DOM runtime + compiled components | `packages/fyrqo/test/dom` (happy-dom) |
 | Request handling, SSR | `packages/fyrqo/test/server` |
+| Public types | `packages/fyrqo/test/types` (type-checked, never run) |
 | Real browser, adapters | `e2e/` |
+
+### Type tests
+
+Every export of every entry point of `fyrqo` (the `exports` of `packages/fyrqo/package.json`: `fyrqo`, `fyrqo/server`,
+`fyrqo/store`, the adapters…) has a type test ([RFC 0020](docs/rfcs/0020-principles-enforced.md)). A new export needs
+one, or `scripts/public-types.test.ts` fails and names it. The tests are the `*.test-d.ts` and `*.test-d.tsx` files of
+`packages/fyrqo/test/types`, one or more per entry point. They are never run: `bun run typecheck` checks them, so a type
+that changes fails CI there.
+
+To add one, import the export from its public entry point (`import { route } from 'fyrqo/openapi'`, never from `src/`)
+and name it in what `expectTypeOf(…)` (from `bun:test`) is given, its argument or its type argument. Assert what an app
+relies on: the parameter and return types, what a generic infers, and a `// @ts-expect-error` line for misuse that must
+not compile:
+
+```ts
+expectTypeOf(signal(0)).toEqualTypeOf<Signal<number>>()
+expectTypeOf(redirect).parameter(1).toEqualTypeOf<301 | 302 | 303 | 307 | 308 | undefined>()
+// @ts-expect-error 200 is no redirect
+redirect('/', 200)
+```
+
+A type that two entry points share is tested once for what it does, and in the other for being the same type
+(`expectTypeOf<server.CacheHeader>().toEqualTypeOf<router.CacheHeader>()`).
 
 ## Releasing (maintainers)
 

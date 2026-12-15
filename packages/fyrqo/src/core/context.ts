@@ -19,7 +19,8 @@ export function useContext<T>(ctx: Context<T>): T {
 }
 
 /** Runs `fn` in a new scope where `ctx` resolves to `value`. */
-export function provide<T, R>(ctx: Context<T>, value: T, fn: () => R): R {
+// `NoInfer`: the value is checked against the context's type, not widened into it.
+export function provide<T, R>(ctx: Context<T>, value: NoInfer<T>, fn: () => R): R {
   const scope = new Owner(getOwner())
   scope.context = new Map([[ctx.id, value]])
   return runWithOwner(scope, fn)

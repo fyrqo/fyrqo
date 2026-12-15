@@ -1,0 +1,143 @@
+// Type tests of `fyrqo/server` (RFC 0020). Type-checked by `bun run typecheck`, never run.
+import { expectTypeOf } from 'bun:test'
+import type * as router from 'fyrqo/router'
+import {
+  type AuditSink,
+  type CacheDirectives,
+  type CacheEntry,
+  type CacheHeader,
+  type CacheStore,
+  defer,
+  type EndpointHandler,
+  type EndpointId,
+  error,
+  type Handle,
+  type HandleError,
+  type HookContext,
+  HttpError,
+  href,
+  type Init,
+  json,
+  kvSessionStore,
+  memoryCache,
+  memorySessionStore,
+  notFound,
+  type Platform,
+  type Prerender,
+  type RequestContext,
+  type Revalidate,
+  type RevalidateOptions,
+  type RouteId,
+  type RouteParams,
+  redirect,
+  revalidatePath,
+  revalidateTag,
+  runtime,
+  type SearchParams,
+  type SessionSettings,
+  type SessionStore,
+  sleep,
+  type TypedResponse,
+} from 'fyrqo/server'
+
+// What `fyrqo/server` shares with `fyrqo/router` is the same.
+expectTypeOf<CacheDirectives>().toEqualTypeOf<router.CacheDirectives>()
+expectTypeOf<CacheHeader>().toEqualTypeOf<router.CacheHeader>()
+expectTypeOf<EndpointHandler>().toEqualTypeOf<router.EndpointHandler>()
+expectTypeOf<EndpointId>().toEqualTypeOf<router.EndpointId>()
+expectTypeOf(href).toEqualTypeOf<typeof router.href>()
+expectTypeOf<Platform>().toEqualTypeOf<router.Platform>()
+expectTypeOf<Prerender>().toEqualTypeOf<router.Prerender>()
+expectTypeOf<RequestContext<{ id: string }>>().toEqualTypeOf<
+  router.RequestContext<{ id: string }>
+>()
+expectTypeOf<Revalidate>().toEqualTypeOf<router.Revalidate>()
+expectTypeOf<RevalidateOptions>().toEqualTypeOf<router.RevalidateOptions>()
+expectTypeOf<RouteId>().toEqualTypeOf<router.RouteId>()
+expectTypeOf<RouteParams<'/x'>>().toEqualTypeOf<router.RouteParams<'/x'>>()
+expectTypeOf<SearchParams<'/x'>>().toEqualTypeOf<router.SearchParams<'/x'>>()
+
+// json: a Response that keeps its body's type, for the typed client.
+const user = json({ id: 1, name: 'Ada' })
+expectTypeOf(json({ id: 1, name: 'Ada' })).toEqualTypeOf<
+  TypedResponse<{ id: number; name: string }>
+>()
+expectTypeOf(json).parameter(1).toEqualTypeOf<ResponseInit | undefined>()
+expectTypeOf<TypedResponse<number>>().toExtend<Response>()
+expectTypeOf<TypedResponse<number>['~data']>().toEqualTypeOf<(() => number) | undefined>()
+expectTypeOf(user).toExtend<Response>()
+
+// Errors and redirects: an HttpError carries its status; redirects take a redirect status only.
+expectTypeOf(error(403)).toEqualTypeOf<HttpError>()
+expectTypeOf(notFound()).toEqualTypeOf<HttpError>()
+expectTypeOf(HttpError).constructorParameters.toEqualTypeOf<[status: number, message: string]>()
+expectTypeOf<HttpError>().toHaveProperty('status').toEqualTypeOf<number>()
+expectTypeOf<HttpError>().toExtend<Error>()
+expectTypeOf(redirect('/login')).toEqualTypeOf<Response>()
+expectTypeOf(redirect).parameter(1).toEqualTypeOf<301 | 302 | 303 | 307 | 308 | undefined>()
+// @ts-expect-error 200 is no redirect
+redirect('/', 200)
+// @ts-expect-error the status is a number
+error('403')
+
+// defer and sleep: promises of the given value's type.
+expectTypeOf(defer(Promise.resolve(1))).toEqualTypeOf<Promise<number>>()
+expectTypeOf(sleep(10)).toEqualTypeOf<Promise<undefined>>()
+expectTypeOf(sleep(10, 'x')).toEqualTypeOf<Promise<string>>()
+// @ts-expect-error defer takes a promise
+defer(1)
+
+// runtime: the TS implementation's own type, whatever the Rust name.
+expectTypeOf(runtime({ ts: (s: string) => s.length, rust: 'server::len' })).toEqualTypeOf<
+  (s: string) => number
+>()
+// @ts-expect-error the Rust side is named
+runtime({ ts: () => 1 })
+
+// Hooks of src/hooks.ts.
+expectTypeOf<HookContext>().toEqualTypeOf<Omit<RequestContext, 'params' | 'search'>>()
+expectTypeOf<Handle>().parameter(0).toEqualTypeOf<{
+  ctx: HookContext
+  resolve: (ctx: HookContext) => Promise<Response>
+}>()
+expectTypeOf<Handle>().returns.toEqualTypeOf<Response | Promise<Response>>()
+expectTypeOf<HandleError>()
+  .parameter(0)
+  .toHaveProperty('where')
+  .toEqualTypeOf<'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'job'>()
+expectTypeOf<Init>().toEqualTypeOf<(input: { env: Record<string, unknown> }) => unknown>()
+expectTypeOf<AuditSink>().toEqualTypeOf<(event: router.AuditEvent) => unknown>()
+// @ts-expect-error a handle answers with a Response
+export const noAnswer: Handle = () => 'ok'
+
+// The response cache: entries, stores, and revalidation by path or tag.
+expectTypeOf<CacheEntry>().toEqualTypeOf<{
+  body: string
+  status: number
+  headers: [string, string][]
+  time: number
+}>()
+expectTypeOf(memoryCache).toEqualTypeOf<(max?: number) => CacheStore>()
+expectTypeOf<CacheStore['get']>().returns.toEqualTypeOf<
+  CacheEntry | undefined | Promise<CacheEntry | undefined>
+>()
+expectTypeOf<CacheStore>().toHaveProperty('keys')
+expectTypeOf(revalidatePath).toEqualTypeOf<(path: string) => Promise<void>>()
+expectTypeOf(revalidateTag).toEqualTypeOf<(tag: string) => Promise<void>>()
+// A store implemented by the app: sync or async methods.
+export const syncStore: CacheStore = { get: () => undefined, set: () => {}, delete: () => {} }
+// @ts-expect-error a store has `delete`
+export const partialStore: CacheStore = { get: () => undefined, set: () => {} }
+
+// Sessions: stores, and the settings a handler made in code takes.
+expectTypeOf(memorySessionStore()).toEqualTypeOf<SessionStore>()
+expectTypeOf(kvSessionStore).returns.toEqualTypeOf<SessionStore>()
+expectTypeOf(kvSessionStore).parameter(1).toEqualTypeOf<string | undefined>()
+expectTypeOf<SessionStore['get']>().toEqualTypeOf<
+  (id: string) => Promise<router.SessionValues | null>
+>()
+expectTypeOf<SessionStore['set']>().parameter(2).toEqualTypeOf<{ ttl: number }>()
+expectTypeOf<SessionSettings['store']>().toEqualTypeOf<'cookie' | 'kv' | SessionStore | undefined>()
+expectTypeOf<SessionSettings>().toHaveProperty('maxAge').toEqualTypeOf<number | undefined>()
+// @ts-expect-error a session store is cookie, kv, or the app's own
+export const badSettings: SessionSettings = { store: 'redis' }

@@ -1,0 +1,255 @@
+// Type tests of `fyrqo/openapi`: schemas, routes, contracts and the OpenAPI document (RFC 0019, RFC 0020).
+// Type-checked by `bun run typecheck`, never run.
+import { expectTypeOf } from 'bun:test'
+import {
+  ApiError,
+  type ApiErrorOf,
+  type ApiResult,
+  apiDts,
+  type Body,
+  buildUrl,
+  type Client,
+  type ClientOptions,
+  type Contract,
+  checkResponse,
+  contract,
+  contractMismatches,
+  createClient,
+  type ErrorOf,
+  type FromSchema,
+  type HttpMethod,
+  type Infer,
+  type InferSource,
+  type Issue,
+  implement,
+  invalid,
+  type JsonSchema,
+  type JsonSchemaConverter,
+  type JsonSchemaSource,
+  type ObjectOutput,
+  type ObjectSchema,
+  type OPENAPI_VERSION,
+  type OpenApiOptions,
+  openapiDocument,
+  openapiPath,
+  operationSchemas,
+  type Params,
+  type Problem,
+  type ProblemDetails,
+  parseSearch,
+  problem,
+  type Query,
+  type RequestOf,
+  type ResponseData,
+  type ResponseOf,
+  type ResponseTypes,
+  type RouteHandler,
+  type RouteInput,
+  type RoutePaths,
+  type RouteSpec,
+  type RouteTypes,
+  readInput,
+  resolveSchema,
+  route,
+  routeSchemas,
+  type Schema,
+  SchemaError,
+  type SchemaSource,
+  type SecurityScheme,
+  type StandardSchemaV1,
+  s,
+  schemaGaps,
+  schemaToTs,
+  searchSchema,
+  type TypedRouteHandler,
+  type TypeOnly,
+  type,
+  useJsonSchemaConverter,
+  validate,
+} from 'fyrqo/openapi'
+import type { RequestContext, RouteDef } from 'fyrqo/router'
+import { json } from 'fyrqo/server'
+
+// s: schemas whose type is inferred.
+const User = s.object({
+  id: s.string(),
+  age: s.integer().optional(),
+  role: s.enum(['admin', 'user']).default('user'),
+})
+// What it accepts (a field with a default may be left out) and what it parses to (that field is set).
+expectTypeOf<Infer<typeof User>>().toEqualTypeOf<{
+  id: string
+  age?: number | undefined
+  role?: 'admin' | 'user'
+}>()
+expectTypeOf<ObjectOutput<typeof User.shape>>().toEqualTypeOf<{
+  id: string
+  role: 'admin' | 'user'
+  age?: number | undefined
+}>()
+expectTypeOf(s.object({ a: s.string() })).toEqualTypeOf<
+  ObjectSchema<{ a: ReturnType<typeof s.string> }>
+>()
+expectTypeOf<ObjectSchema<{ a: Schema<string> }>>().toExtend<Schema<{ a: string }>>()
+expectTypeOf(s.array(s.number()).parse([])).toEqualTypeOf<number[]>()
+expectTypeOf(s.union([s.literal('a'), s.literal(1)]).parse(0)).toEqualTypeOf<'a' | 1>()
+expectTypeOf(s.string().nullable().parse('')).toEqualTypeOf<string | null>()
+expectTypeOf(s.json<{ x: 1 }>({ type: 'object' }).parse({})).toEqualTypeOf<{ x: 1 }>()
+// @ts-expect-error an object schema's shape holds schemas
+s.object({ id: 'string' })
+// @ts-expect-error an example has the schema's type
+s.string().example(1)
+
+// Schema: an abstract class every s.* extends; a Standard Schema too.
+expectTypeOf<Schema<string>>().toExtend<StandardSchemaV1<string>>()
+expectTypeOf<Schema<string>['parse']>().toEqualTypeOf<(value: unknown) => string>()
+expectTypeOf<Schema<string>['toJsonSchema']>().returns.toEqualTypeOf<JsonSchema>()
+expectTypeOf<JsonSchema>().toEqualTypeOf<{ [key: string]: unknown }>()
+expectTypeOf(SchemaError).constructorParameters.toEqualTypeOf<[issues: Issue[]]>()
+expectTypeOf<SchemaError['issues']>().toEqualTypeOf<Issue[]>()
+expectTypeOf<Issue>().toEqualTypeOf<{ path: string; message: string }>()
+expectTypeOf<StandardSchemaV1<number>['~standard']['version']>().toEqualTypeOf<1>()
+
+// Schema sources: s.*, any Standard Schema, or a JSON Schema literal; what each infers to.
+expectTypeOf<InferSource<typeof User>>().toEqualTypeOf<Infer<typeof User>>()
+expectTypeOf<InferSource<TypeOnly<{ n: number }>>>().toEqualTypeOf<{ n: number }>()
+expectTypeOf(type<{ n: number }>()).toEqualTypeOf<TypeOnly<{ n: number }>>()
+expectTypeOf<TypeOnly<string>>().toHaveProperty('~typeOnly').toEqualTypeOf<true>()
+const jsonUser = {
+  type: 'object',
+  properties: { id: { type: 'string' } },
+  required: ['id'],
+} as const
+expectTypeOf<FromSchema<typeof jsonUser>>().toEqualTypeOf<{ id: string }>()
+expectTypeOf<FromSchema<{ readonly enum: readonly ['a', 'b'] }>>().toEqualTypeOf<'a' | 'b'>()
+expectTypeOf(jsonUser).toExtend<JsonSchemaSource>()
+expectTypeOf<JsonSchemaSource>().toExtend<SchemaSource>()
+expectTypeOf<SchemaSource>().toEqualTypeOf<Schema<unknown> | StandardSchemaV1 | JsonSchemaSource>()
+expectTypeOf(resolveSchema).parameter(0).toEqualTypeOf<SchemaSource | object>()
+expectTypeOf(resolveSchema(User).json).toEqualTypeOf<JsonSchema | undefined>()
+expectTypeOf<JsonSchemaConverter>().toEqualTypeOf<(schema: unknown) => JsonSchema | undefined>()
+expectTypeOf(useJsonSchemaConverter).parameter(0).toEqualTypeOf<JsonSchemaConverter | undefined>()
+
+// route: typed input from the schemas, and the response type from the handler (or the 2xx schema).
+const getUser = route(
+  { params: s.object({ id: s.string() }), query: s.object({ full: s.boolean().optional() }) },
+  async (_ctx, input) => {
+    expectTypeOf(input.params).toEqualTypeOf<{ id: string }>()
+    expectTypeOf(input.query).toEqualTypeOf<{ full?: boolean | undefined }>()
+    expectTypeOf(input.body).toBeUndefined()
+    return json({ id: input.params.id })
+  },
+)
+expectTypeOf(getUser).toExtend<RouteHandler>()
+expectTypeOf<TypedRouteHandler<undefined, undefined, undefined, string>>().toExtend<RouteHandler>()
+expectTypeOf(route({ responses: { 200: User } }, async () => new Response())).toExtend<
+  TypedRouteHandler<undefined, undefined, undefined, Infer<typeof User>>
+>()
+expectTypeOf<NonNullable<(typeof getUser)['~types']>['response']>().toEqualTypeOf<{ id: string }>()
+declare const ctx: RequestContext
+expectTypeOf<RouteHandler>().toBeCallableWith(ctx)
+expectTypeOf<RouteHandler['openapi']>().toHaveProperty('summary')
+expectTypeOf<RouteSpec>().toHaveProperty('responses')
+expectTypeOf<RouteInput<undefined, undefined, typeof User>['body']>().toEqualTypeOf<
+  Infer<typeof User>
+>()
+expectTypeOf<RouteTypes<undefined, undefined, undefined, string>['response']>().toBeString()
+expectTypeOf<ResponseData<Promise<ReturnType<typeof json<{ a: 1 }>>>>>().toEqualTypeOf<{ a: 1 }>()
+expectTypeOf<ResponseTypes<{ 200: typeof User; 404: typeof Problem }>>().toEqualTypeOf<{
+  200: Infer<typeof User>
+  404: Infer<typeof Problem>
+}>()
+// @ts-expect-error a body schema is a schema source
+route({ body: 42 }, async () => new Response())
+
+// contract and implement: one declaration both sides type-check against.
+const getPost = contract({
+  method: 'GET',
+  path: '/api/posts/{id}',
+  params: s.object({ id: s.string() }),
+  responses: { 200: s.object({ title: s.string() }) },
+})
+expectTypeOf(contract({ method: 'POST', path: '/x' }).method).toEqualTypeOf<'POST'>()
+expectTypeOf(getPost.method).toEqualTypeOf<'GET'>()
+expectTypeOf(getPost.path).toEqualTypeOf<'/api/posts/{id}'>()
+expectTypeOf<Contract['method']>().toEqualTypeOf<HttpMethod>()
+expectTypeOf<Contract<'GET', '/x'>['path']>().toEqualTypeOf<'/x'>()
+expectTypeOf(implement(getPost, async () => json({ title: 'x' })).contract).toEqualTypeOf(getPost)
+// @ts-expect-error the 2xx body is the contract's
+implement(getPost, async () => json({ title: 1 }))
+// @ts-expect-error a contract has a method
+contract({ path: '/x' })
+
+// Errors as problem details.
+expectTypeOf(problem).toEqualTypeOf<(status: number, details?: ProblemDetails) => Response>()
+expectTypeOf(invalid).toEqualTypeOf<(issues: Issue[]) => Response>()
+expectTypeOf<Infer<typeof Problem>>().toExtend<{ type: string; title: string; status: number }>()
+expectTypeOf<ProblemDetails['title']>().toEqualTypeOf<string | undefined>()
+
+// Validation helpers the generated server uses.
+expectTypeOf(validate).returns.toEqualTypeOf<{ value: unknown; issues: Issue[] }>()
+expectTypeOf(parseSearch).returns.toEqualTypeOf<
+  Promise<{ value: Record<string, unknown> } | { response: Response }>
+>()
+expectTypeOf(searchSchema).toEqualTypeOf<(search: unknown) => Record<string, unknown>>()
+expectTypeOf(readInput).parameter(0).toEqualTypeOf<RequestContext>()
+expectTypeOf(routeSchemas).parameter(0).toEqualTypeOf<RouteHandler['openapi']>()
+expectTypeOf(checkResponse).toEqualTypeOf<
+  (handler: unknown, operation: string, response: Response) => Promise<Response>
+>()
+
+// The document and its generated types.
+expectTypeOf<typeof OPENAPI_VERSION>().toEqualTypeOf<'3.2.1'>()
+expectTypeOf(openapiPath).toEqualTypeOf<(pattern: string) => string>()
+expectTypeOf(openapiDocument).toEqualTypeOf<
+  (routes: RouteDef[], options: OpenApiOptions) => Record<string, unknown>
+>()
+expectTypeOf<OpenApiOptions['info']>().toExtend<{ title: string; version: string }>()
+expectTypeOf<SecurityScheme['type']>().toEqualTypeOf<
+  'http' | 'apiKey' | 'oauth2' | 'openIdConnect' | 'mutualTLS'
+>()
+expectTypeOf(operationSchemas).returns.toEqualTypeOf<
+  Record<string, ReturnType<typeof routeSchemas>>
+>()
+expectTypeOf(schemaGaps).toEqualTypeOf<(routes: RouteDef[]) => string[]>()
+expectTypeOf(contractMismatches).toEqualTypeOf<(routes: RouteDef[]) => string[]>()
+expectTypeOf(schemaToTs).returns.toBeString()
+expectTypeOf(apiDts).parameter(1).toEqualTypeOf<string | undefined>()
+
+// The client and its helper types, as `fyrqo/client` has them.
+type Paths = {
+  '/api/a/{id}': {
+    get: {
+      params: { id: string }
+      query: { q?: string }
+      response: { ok: true }
+      responses: { 200: { ok: true }; 404: { title: string } }
+    }
+    post: { params: { id: string }; body: { name: string }; response: { id: number } }
+  }
+}
+expectTypeOf(createClient<Paths>()).toEqualTypeOf<Client<Paths>>()
+expectTypeOf<Client<Paths>['call']>().toBeFunction()
+expectTypeOf(createClient<Paths>({ baseUrl: '', timeout: 1000 })).toEqualTypeOf<Client<Paths>>()
+expectTypeOf<ClientOptions['baseUrl']>().toEqualTypeOf<string | undefined>()
+// @ts-expect-error an unknown option is a typo
+createClient<Paths>({ base: '' })
+expectTypeOf(createClient<Paths>().get('/api/a/{id}', { params: { id: '1' } })).toEqualTypeOf<
+  Promise<{ ok: true }>
+>()
+// @ts-expect-error the path's params are required
+createClient<Paths>().get('/api/a/{id}')
+expectTypeOf(buildUrl).returns.toBeString()
+expectTypeOf<HttpMethod>().toEqualTypeOf<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>()
+expectTypeOf<keyof RoutePaths>().toBeNever()
+expectTypeOf<Params<typeof getPost>>().toEqualTypeOf<{ id: string }>()
+expectTypeOf<Query<typeof getPost>>().toEqualTypeOf<Record<string, never>>()
+expectTypeOf<Body<typeof getPost>>().toBeUndefined()
+expectTypeOf<ResponseOf<typeof getPost>>().toEqualTypeOf<{ title: string }>()
+expectTypeOf<RequestOf<typeof getPost>['params']>().toEqualTypeOf<{ id: string }>()
+expectTypeOf<ErrorOf<typeof getPost>>().toBeNever()
+expectTypeOf<ApiResult<typeof getPost>>().toExtend<{ ok: boolean; response: Response }>()
+expectTypeOf<ApiErrorOf<typeof getPost>>().toExtend<ApiError>()
+expectTypeOf(ApiError).constructorParameters.toEqualTypeOf<
+  [status: number, problem: unknown, response: Response]
+>()

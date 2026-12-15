@@ -128,26 +128,47 @@ export function apps(
   return { apps: found, absent }
 }
 
-/** What the apps use of `fyrqo` and of Prismora. */
-export function usage(root: string, config = CONSUMERS): Usage {
-  const ws = workspace(root)
+/** A public entry point of `fyrqo`: the file it resolves to, and its exports, by name. */
+export interface Entry {
+  file: string
+  exports: Export[]
+}
+
+/**
+ * The public entry points of the `fyrqo` package (its `exports`, as `fyrqo/server`) and the exports of each,
+ * found by following the entry file's `export … from` through the workspace. The one list of what the package
+ * offers: `--usage` reports on it and `scripts/public-types.test.ts` wants a type test for each of it.
+ */
+export function publicEntries(
+  root: string,
+  ws: ReturnType<typeof workspace> = workspace(root),
+): { name: string; entries: Map<string, Entry> } {
   const manifest: unknown = JSON.parse(
     readFileSync(join(root, 'packages', 'fyrqo', 'package.json'), 'utf8'),
   )
   const name = isRecord(manifest) && typeof manifest.name === 'string' ? manifest.name : 'fyrqo'
   const exportsMap = isRecord(manifest) && isRecord(manifest.exports) ? manifest.exports : {}
-  const entries = new Map<string, Export[]>()
+  const entries = new Map<string, Entry>()
   for (const key of Object.keys(exportsMap)) {
     if (key.includes('*') || key.endsWith('.json')) continue
     const spec = key === '.' ? name : `${name}/${key.slice(2)}`
     const file = ws.resolve(spec, 'package.json')
-    const list = file ? exportsOf(file, root, ws.resolve) : []
-    const unique = new Map(list.map((e) => [e.name, e]))
-    entries.set(
-      spec,
-      [...unique.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    )
+    if (!file) throw new Error(`${spec}: its entry in package.json resolves to no file`)
+    const unique = new Map(exportsOf(file, root, ws.resolve).map((e) => [e.name, e]))
+    entries.set(spec, {
+      file,
+      exports: [...unique.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    })
   }
+  return { name, entries }
+}
+
+/** What the apps use of `fyrqo` and of Prismora. */
+export function usage(root: string, config = CONSUMERS): Usage {
+  const ws = workspace(root)
+  const pub = publicEntries(root, ws)
+  const name = pub.name
+  const entries = new Map([...pub.entries].map(([spec, e]) => [spec, e.exports]))
   const { apps: found, absent } = apps(root, ws.files, config)
   const used = new Map<string, Set<string>>()
   const use = (entry: string, what: string, app: string): void => {

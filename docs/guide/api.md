@@ -222,7 +222,7 @@ function onMount(fn: () => undefined | (() => void)): void
 Runs `fn` in a new scope where `ctx` resolves to `value`.
 
 ```ts
-function provide<T, R>(ctx: Context<T>, value: T, fn: () => R): R
+function provide<T, R>(ctx: Context<T>, value: NoInfer<T>, fn: () => R): R
 ```
 
 #### `runInScope`
