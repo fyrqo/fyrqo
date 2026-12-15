@@ -136,6 +136,8 @@ export function withDeployArgs(options: ServeOptions, argv: readonly string[] = 
   const jobs = jobsOf(args.jobs, options.jobs)
   const { tls: _given, ...rest } = options
   const tls = tlsOf(options)
+  const ignored = tlsIgnored(options)
+  if (ignored) notes.push(ignored)
   return {
     ...rest,
     port,
@@ -149,18 +151,33 @@ export function withDeployArgs(options: ServeOptions, argv: readonly string[] = 
   }
 }
 
-/**
- * The TLS options in force: `server.tls` (`true` is `{}`: a self-signed certificate), with `FYRQO_TLS_CERT` and
- * `FYRQO_TLS_KEY` (both, from the bindings or the process) in place of its files. The Rust server reads them the
- * same way.
- */
-export function tlsOf(options: Pick<ServeOptions, 'tls' | 'env'>): TlsOptions | undefined {
+/** `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY`, both set (from the bindings or the process), or `undefined`. */
+function deployTls(options: Pick<ServeOptions, 'env'>): { cert: string; key: string } | undefined {
   const read = (name: string): string | undefined => {
     const bound = options.env?.[name]
     return (typeof bound === 'string' && bound) || readEnv(name) || undefined
   }
   const cert = read(ENV_TLS_CERT)
   const key = read(ENV_TLS_KEY)
-  const given = options.tls === true ? {} : options.tls || undefined
-  return cert && key ? { ...given, cert, key } : given
+  return cert && key ? { cert, key } : undefined
+}
+
+/**
+ * The TLS options in force, off unless asked for: `server.tls` (`true` is `{}`: a self-signed certificate), with
+ * `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) in place of its files. With `tls` unset, the two variables turn it on:
+ * setting both is a choice made at deploy time. `tls: false` is plain HTTP whatever they say. The Rust server reads
+ * them the same way.
+ */
+export function tlsOf(options: Pick<ServeOptions, 'tls' | 'env'>): TlsOptions | undefined {
+  if (options.tls === false) return undefined
+  const files = deployTls(options)
+  const given = options.tls === true ? {} : options.tls
+  return files ? { ...given, ...files } : given
+}
+
+/** What to say when the deploy-time certificate is set and `server.tls: false` keeps the server on plain HTTP. */
+export function tlsIgnored(options: Pick<ServeOptions, 'tls' | 'env'>): string | undefined {
+  return options.tls === false && deployTls(options)
+    ? `[fyrqo] ${ENV_TLS_CERT} and ${ENV_TLS_KEY} are ignored: server.tls is false, so the server speaks plain HTTP`
+    : undefined
 }

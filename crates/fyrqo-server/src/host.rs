@@ -106,6 +106,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
     })
     .map_err(std::io::Error::other)?;
     let tls = crate::options::tls_settings(&options).map_err(std::io::Error::other)?;
+    let tls_note = crate::options::tls_ignored(&options);
     let limits = Limits::of(&options);
     let signals = match &options.shutdown.signals {
         Some(fyrqo::spec::Toggle::Off) => Vec::new(),
@@ -144,7 +145,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         start_init(&server, jobs.clone(), jobs_mode);
         return Ok(jobs_only(server, jobs, signals, limits.shutdown_timeout));
     }
-    for note in notes {
+    for note in notes.iter().chain(tls_note.iter()) {
         eprintln!("{note}");
     }
     // Every address opens before `init` starts, so one that can't stops the start with nothing running.

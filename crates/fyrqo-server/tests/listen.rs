@@ -396,3 +396,69 @@ async fn the_proxy_protocol_names_the_client() {
     assert_eq!(tcp_get(&running.admin.unwrap().to_string(), "/_fyrqo/health").await.map(|r| r.0), Some(200));
     running.stop().await;
 }
+
+/// The deploy-time certificate, as the server's own bindings (so the test needs no process variables).
+fn tls_env() -> serde_json::Value {
+    serde_json::json!({ "FYRQO_TLS_CERT": "/nowhere/cert.pem", "FYRQO_TLS_KEY": "/nowhere/key.pem" })
+}
+
+#[test]
+fn tls_is_off_unless_asked_for() {
+    use fyrqo_server::options::{tls_ignored, tls_settings};
+    let of = |json: serde_json::Value| tls_settings(&options(json)).unwrap();
+    assert_eq!(of(serde_json::json!({})), None);
+    assert_eq!(of(serde_json::json!({ "tls": false })), None);
+    // `false` wins over the two variables, and says so once.
+    assert_eq!(of(serde_json::json!({ "tls": false, "env": tls_env() })), None);
+    assert!(tls_ignored(&options(serde_json::json!({ "tls": false, "env": tls_env() }))).is_some());
+    assert!(tls_ignored(&options(serde_json::json!({ "env": tls_env() }))).is_none());
+    assert!(tls_ignored(&options(serde_json::json!({ "tls": false }))).is_none());
+    // Unset, both variables turn it on: a choice made at deploy time.
+    let on = of(serde_json::json!({ "env": tls_env() })).unwrap();
+    assert_eq!(on.cert.as_deref(), Some("/nowhere/cert.pem"));
+    assert_eq!(on.key.as_deref(), Some("/nowhere/key.pem"));
+}
+
+#[tokio::test]
+async fn plain_http_without_tls_config() {
+    let running = fyrqo_server::serve(whoami(), options(serde_json::json!({ "listen": ["127.0.0.1:0"] })), Vec::new())
+        .await
+        .unwrap();
+    assert!(running.url().starts_with("http://"), "{}", running.url());
+    assert_eq!(tcp_get(&running.addresses[0], "/").await, Some((200, "127.0.0.1".into())));
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn tls_false_wins_over_the_deploy_time_certificate() {
+    let json = serde_json::json!({ "listen": ["127.0.0.1:0"], "tls": false, "env": tls_env() });
+    let running = fyrqo_server::serve(whoami(), options(json), Vec::new()).await.unwrap();
+    assert!(running.url().starts_with("http://"), "{}", running.url());
+    assert_eq!(tcp_get(&running.addresses[0], "/").await, Some((200, "127.0.0.1".into())));
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_channel_connects_over_plain_ws_without_tls_config() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let echo = fyrqo::realtime::Channel::new("echo")
+        .handler("echo", fyrqo::realtime::handler_fn(|_conn, d| async move { Ok(d) }));
+    let app = fyrqo::App::builder().channel(echo).build().unwrap();
+    let running =
+        fyrqo_server::serve(Arc::new(app), options(serde_json::json!({ "listen": ["127.0.0.1:0"] })), Vec::new())
+            .await
+            .unwrap();
+    let url = format!("{}_fyrqo/ch/echo", running.url().replacen("http://", "ws://", 1));
+    assert!(url.starts_with("ws://"), "{url}");
+    let tcp = tokio::net::TcpStream::connect(&running.addresses[0]).await.unwrap();
+    let (mut ws, _) = tokio_tungstenite::client_async(url.as_str(), tcp).await.unwrap();
+    let text = |m: Option<Result<Message, _>>| -> serde_json::Value {
+        serde_json::from_str(m.unwrap().unwrap().to_text().unwrap()).unwrap()
+    };
+    assert_eq!(text(ws.next().await)["t"], "hello");
+    ws.send(Message::text(r#"{"t":"rpc","id":1,"m":"echo","d":21}"#)).await.unwrap();
+    assert_eq!(text(ws.next().await), serde_json::json!({ "t": "rpc", "id": 1, "d": 21 }));
+    drop(ws);
+    running.stop().await;
+}

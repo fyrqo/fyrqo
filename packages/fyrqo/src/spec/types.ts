@@ -866,7 +866,7 @@ export interface ServeOptions {
       }
   /** Graceful shutdown on signals: stop accepting, finish in-flight requests, exit. */
   shutdown?: ShutdownOptions
-  /** HTTPS. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Off unless set. */
+  /** HTTPS, off unless set. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Unset, `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) turn it on; `false` keeps plain HTTP whatever they say. */
   tls?: TlsOptions | boolean
   /** Addresses to listen on, each opened: `'0.0.0.0:3000'`, `'[::]:3000'`, `'unix:/run/app.sock'`. Set, it replaces `port` and `host`; `--port`, `--host`, `PORT` and `HOST` replace it at deploy time. */
   listen?: string[]

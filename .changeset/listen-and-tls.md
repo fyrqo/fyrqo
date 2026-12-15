@@ -16,5 +16,10 @@ Listening and TLS, on both runtimes (RFC 0031 §4). All of it is off unless set.
 - `server.admin: { port }`: health, readiness, metrics and profile served on that port only.
 - `server.proxyProtocol: true`: PROXY protocol v1 and v2 headers name the client; a connection without one is refused.
 
+**TLS is off unless set**: no `server.tls` and no `FYRQO_TLS_CERT`/`FYRQO_TLS_KEY` means plain HTTP and `ws://`, and
+a Rust build without `server.tls` leaves the TLS code out. `server.tls: false` now wins over the two variables on both
+runtimes (before, setting both turned TLS on anyway); the server warns once that it ignores them. With `tls` unset,
+setting both still turns TLS on.
+
 **HTTP/3 is now opt-in** on the Rust server (`server.tls.http3` defaults to `false`). To keep it:
 `tls: { cert, key, http3: true }`.

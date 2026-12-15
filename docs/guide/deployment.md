@@ -194,7 +194,18 @@ export default defineConfig({
 ```
 
 or at deploy time, `FYRQO_TLS_CERT=/etc/tls/fullchain.pem FYRQO_TLS_KEY=/etc/tls/privkey.pem` (both; they take the
-place of the config's files). `cert` and `key` take the PEM text as well as a path. Each connection gets HTTP/2 or
+place of the config's files). TLS is off unless set: with no `server.tls` and neither variable, the server speaks plain
+HTTP and WebSocket (`ws://`), and a Rust build leaves the TLS code out. How the two meet:
+
+| `server.tls` | `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` | Served |
+| --- | --- | --- |
+| unset | unset | Plain HTTP |
+| unset | both set | HTTPS with those files (setting both is the deploy-time choice) |
+| `true` or `{ … }` | either | HTTPS; the variables, when both are set, replace `cert` and `key` |
+| `false` | either | Plain HTTP; when both are set, the server warns once that it ignores them |
+
+A Rust binary is built with TLS only when the config sets `server.tls`; one built without it stops at start if both
+variables are set and `tls` is unset. `cert` and `key` take the PEM text as well as a path. Each connection gets HTTP/2 or
 HTTP/1.1, whichever the client asks for (ALPN), on the one port; WebSockets and server-sent events work on both.
 
 | Option | Default | What it does |

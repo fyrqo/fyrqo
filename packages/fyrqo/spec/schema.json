@@ -2256,7 +2256,7 @@
               "type": "boolean"
             }
           ],
-          "description": "HTTPS. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Off unless set."
+          "description": "HTTPS, off unless set. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Unset, `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) turn it on; `false` keeps plain HTTP whatever they say."
         },
         "listen": {
           "type": "array",

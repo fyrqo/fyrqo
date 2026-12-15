@@ -302,6 +302,8 @@ for (const host of ['bun', 'node'] as const) {
             shutdown: { signals: false },
           })
     try {
+      // No TLS configured: plain HTTP, so the client connects over `ws://`.
+      expect(running.url.protocol).toBe('http:')
       const base = running.url.origin
       const a = connect<typeof contract>('chat', {
         baseUrl: base,

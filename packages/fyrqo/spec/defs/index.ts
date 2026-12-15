@@ -1372,7 +1372,7 @@ const ServeOptions = s
       .union([TlsOptions, s.boolean()])
       .optional()
       .describe(
-        'HTTPS. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Off unless set.',
+        'HTTPS, off unless set. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Unset, `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) turn it on; `false` keeps plain HTTP whatever they say.',
       ),
     listen: s
       .array(s.string())
