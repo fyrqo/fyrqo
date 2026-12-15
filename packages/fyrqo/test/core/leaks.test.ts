@@ -9,7 +9,12 @@ import { growth, MAX_GROWTH, released } from './leak.ts'
 describe('leaks (RFC 0017)', () => {
   test('the check sees a leak: a run that keeps one object goes over the bound', async () => {
     const kept: object[] = []
-    expect(await growth(() => kept.push({ a: 1, b: 2 }))).toBeGreaterThan(MAX_GROWTH)
+    // The engine may free its own records (coverage's, under `--coverage`) during a measurement, which reads as
+    // thousands of objects fewer: noise only ever lowers the count, and a leak shows on every try, so the most of three.
+    let seen = Number.NEGATIVE_INFINITY
+    for (let i = 0; i < 3 && seen <= MAX_GROWTH; i++)
+      seen = Math.max(seen, await growth(() => kept.push({ a: 1, b: 2 })))
+    expect(seen).toBeGreaterThan(MAX_GROWTH)
   })
 
   test('effects and computeds read from a signal that lives on, disposed with their scope, leave nothing', async () => {
