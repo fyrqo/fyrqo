@@ -58,6 +58,7 @@ const PROFILE_TOKEN = 'parity-profile'
 // examples/basic's `/api/upstream` calls this server (`UPSTREAM_URL`), from both runtimes (RFC 0025).
 const { compareOutbound, startUpstream } = await import('./parity-outbound.ts')
 const { startLocal } = await import('./local-server.ts')
+const { masked, sameCookieShapes } = await import('./parity-cookies.ts')
 const upstream = startUpstream()
 const { proc, origin } = await startLocal(
   'the Rust server',
@@ -474,10 +475,9 @@ async function sessions(): Promise<void> {
     body: '{"name":"Ada","role":"admin"}',
   }
   const [a, b] = [await ts('/api/account', signIn), await rs('/api/account', signIn)]
-  /** The cookie lines without their values: names and attributes must match; values are random. */
-  const shape = (r: Response) => r.headers.getSetCookie().map((c) => c.replace(/=[^;]*/, '=…'))
-  if (JSON.stringify(shape(a)) !== JSON.stringify(shape(b)))
-    problems.push(`sign-in cookies: ${shape(a)} ≠ ${shape(b)}`)
+  const shape = (r: Response) => r.headers.getSetCookie()
+  if (!sameCookieShapes(shape(a), shape(b)))
+    problems.push(`sign-in cookies: ${shape(a).map(masked)} ≠ ${shape(b).map(masked)}`)
   const [ja, jb] = [await a.text(), await b.text()]
   if (ja !== jb) problems.push(`sign-in: ${ja} ≠ ${jb}`)
   const session = (r: Response) =>
