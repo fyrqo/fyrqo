@@ -311,7 +311,7 @@ pub async fn read_input(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>)
 /// body of a type no one reads is the 415 returned as `Err`.
 ///
 /// # Errors
-/// The 415 answer, for a body of a type neither a codec nor the server reads.
+/// The 415 answer, for a body of a type neither a codec nor the server reads; the 413 of a body over `bodyLimit`.
 pub async fn read_input_with(
     op: &Operation,
     ctx: &crate::Ctx,
@@ -321,17 +321,40 @@ pub async fn read_input_with(
     Ok((input, issues))
 }
 
-/// [`read_input`], with the body as it was sent (form fields as text), before validation: a form's values.
+/// [`read_input`], with the body as it was sent (form fields as text), before validation: a form's values. A body
+/// over `bodyLimit` is an issue at `/body` here; [`read_form_input`] answers it with the 413.
 pub async fn read_input_raw(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>, Value) {
-    // Without codecs every body type is read: there is no 415 to answer.
-    match read_input_coded(op, ctx, None).await {
+    match read_form_input(op, ctx).await {
         Ok(read) => read,
-        Err(_) => (Value::Undefined, Vec::new(), Value::Undefined),
+        Err(_) => {
+            let mut issues = Vec::new();
+            issue(&mut issues, "/body", "Payload Too Large");
+            (Value::Undefined, issues, Value::Undefined)
+        }
     }
 }
 
+/// [`read_input_raw`] for a page action: `Err` the 413 of a body over `bodyLimit`, the answer as on the TS runtime.
+///
+/// # Errors
+/// The 413 answer, for a body past the route's `bodyLimit`.
+pub async fn read_form_input(
+    op: &Operation,
+    ctx: &crate::Ctx,
+) -> std::result::Result<(Value, Vec<Issue>, Value), crate::Response> {
+    // Without codecs every body type is read: there is no 415 to answer.
+    read_input_coded(op, ctx, None).await
+}
+
+/// The 413 of a body read past the route's `bodyLimit` (`ctx.bytes()` stops there), as the answer: a body without a
+/// `Content-Length` is only measured as it is read, here. Any other failure to read is no body, as before.
+fn over_limit(e: &crate::Error) -> Option<crate::Response> {
+    matches!(e, crate::Error::Http { status: 413, .. }).then(crate::response::payload_too_large)
+}
+
 /// The body by the app's codecs: `Ok(None)` for the built-in types (or no codecs), else its value or why it could
-/// not be decoded; `Err` the 415 for a type no one reads.
+/// not be decoded; `Err` the 415 for a type no one reads, or the 413 of a body over `bodyLimit` (counted in the bytes
+/// received, before the codec sees any: it never decodes past the limit).
 async fn coded_body(
     ctx: &crate::Ctx,
     codecs: Option<&[std::sync::Arc<dyn crate::codec::Codec>]>,
@@ -341,7 +364,17 @@ async fn coded_body(
     let ty = crate::http_rules::media_type(content_type);
     let ours = codecs.iter().any(|c| crate::http_rules::media_type(Some(c.media_type())) == ty);
     // Read only for a codec's type: a built-in body is read below, as before.
-    let bytes = if ours { ctx.bytes().await.unwrap_or_default() } else { bytes::Bytes::new() };
+    let bytes = if ours {
+        match ctx.bytes().await {
+            Ok(b) => b,
+            Err(e) => match over_limit(&e) {
+                Some(r) => return Err(r),
+                None => bytes::Bytes::new(),
+            },
+        }
+    } else {
+        bytes::Bytes::new()
+    };
     match crate::codec::read(codecs, content_type, &bytes) {
         None => Ok(None),
         Some(crate::codec::Read::Value(v)) => Ok(Some(Ok(v))),
@@ -378,7 +411,7 @@ async fn read_input_coded(
         let (value, strings, bad) = match coded_body(ctx, codecs).await? {
             Some(Ok(v)) => (v, false, None),
             Some(Err(message)) => (Value::Undefined, false, Some(message)),
-            None => built_in_body(ctx).await,
+            None => built_in_body(ctx).await?,
         };
         raw = value.clone();
         if let Some(message) = bad {
@@ -397,8 +430,9 @@ async fn read_input_coded(
 }
 
 /// A body of a built-in type, as `readBody` in `@fyrqo/openapi` reads it: form fields as text, anything else as
-/// JSON. The value, whether it is text fields, and why it is not JSON.
-async fn built_in_body(ctx: &crate::Ctx) -> (Value, bool, Option<String>) {
+/// JSON. The value, whether it is text fields, and why it is not JSON; `Err` the 413 of a body over `bodyLimit`, as
+/// the TS runtime answers one before the handler runs.
+async fn built_in_body(ctx: &crate::Ctx) -> std::result::Result<(Value, bool, Option<String>), crate::Response> {
     let ty = ctx.header("content-type").unwrap_or_default().to_string();
     let form = ty.contains("application/x-www-form-urlencoded") || ty.contains("multipart/form-data");
     if form {
@@ -408,19 +442,19 @@ async fn built_in_body(ctx: &crate::Ctx) -> (Value, bool, Option<String>) {
                 for (k, v) in pairs {
                     o.insert(k, Value::str(v));
                 }
-                (Value::Object(std::sync::Arc::new(o)), true, None)
+                Ok((Value::Object(std::sync::Arc::new(o)), true, None))
             }
-            Err(_) => (Value::Undefined, true, None),
+            Err(e) => over_limit(&e).map_or(Ok((Value::Undefined, true, None)), Err),
         };
     }
-    match ctx.text().await {
+    Ok(match ctx.text().await {
         Ok(t) if t.is_empty() => (Value::Undefined, false, None),
         Ok(t) => match serde_json::from_str::<Json>(&t) {
             Ok(j) => (Value::from(j), false, None),
             Err(_) => (Value::Undefined, false, Some("Invalid JSON".to_string())),
         },
-        Err(_) => (Value::Undefined, false, None),
-    }
+        Err(e) => return over_limit(&e).map_or(Ok((Value::Undefined, false, None)), Err),
+    })
 }
 
 /// The field an issue under `/body/` is about, as `fieldOf` in `@fyrqo/openapi`: the longest name sent that its

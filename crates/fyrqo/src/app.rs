@@ -8,7 +8,7 @@ pub use ruled::rule_set;
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::cors::{is_preflight, preflight, with_cors};
 use crate::defaults as d;
-use crate::html::{SWAP_SCRIPT, escape, etag, tag, with_nonce};
+use crate::html::{SWAP_SCRIPT, escape, tag, with_nonce};
 use crate::http_rules::none_match;
 use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest, Css};
@@ -1565,7 +1565,7 @@ impl Inner {
             && !r.headers().contains_key(header::ETAG)
             && !header_str(r.headers(), "cache-control").is_some_and(|c| c.contains("no-store"));
         if tagged && let Body::Full(bytes) = r.body() {
-            let tag_value = etag(&String::from_utf8_lossy(bytes));
+            let tag_value = crate::html::etag_bytes(bytes);
             set_header(r.headers_mut(), "etag", &tag_value);
             if none_match(header_str(req, "if-none-match"), &tag_value) {
                 let mut headers = r.headers().clone();
@@ -2050,7 +2050,10 @@ impl Inner {
             // invalid input renders the page again, with the values and field errors as `form`, and a 400.
             form = match self.operations.get(&format!("ACTION {}", route.pattern)) {
                 Some(op) => {
-                    let (input, issues, raw) = crate::schema::read_input_raw(op, ctx).await;
+                    let (input, issues, raw) = match crate::schema::read_form_input(op, ctx).await {
+                        Ok(read) => read,
+                        Err(too_large) => return Ok(too_large),
+                    };
                     if issues.is_empty() {
                         let _ = ctx.input.set(input);
                         action(ctx.clone()).await?

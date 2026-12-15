@@ -115,14 +115,29 @@ function parameters(model: Model, o: Operation): string {
   return `<h4 class="fq-label">Parameters</h4><ul class="fq-params">${rows.join('')}</ul>`
 }
 
-/** The request body: each media type with its fields and an example. */
+/**
+ * Media types by their schema, in order: the types that share one (JSON and the app's codecs, RFC 0031 §6) are shown
+ * once, named together.
+ */
+function bySchema(content: Json): { types: string[]; media: Json }[] {
+  const groups: { key: string; types: string[]; media: Json }[] = []
+  for (const [type, raw] of Object.entries(content)) {
+    const media = record(raw) ?? {}
+    const key = JSON.stringify(media.schema ?? null)
+    const same = groups.find((g) => g.key === key)
+    if (same) same.types.push(type)
+    else groups.push({ key, types: [type], media })
+  }
+  return groups
+}
+
+/** The request body: each schema with the media types it is sent as, its fields and an example. */
 function body(model: Model, o: Operation): string {
   const b = deref(model.doc, o.op.requestBody)
   if (!b) return ''
-  return Object.entries(record(b.content) ?? {})
-    .map(([type, raw]) => {
-      const media = record(raw) ?? {}
-      return `<h4 class="fq-label">Request body <small>${esc(type)}${b.required === true ? ' · required' : ''}</small></h4>${prose(b.description, 'fq-desc')}<p class="fq-type">${typeLabel(model.doc, media.schema)}</p>${tree(model.doc, media.schema)}<details class="fq-ex"><summary>Example</summary><pre><code>${jsonBlock(mediaExample(model.doc, media))}</code></pre></details>`
+  return bySchema(record(b.content) ?? {})
+    .map(({ types, media }) => {
+      return `<h4 class="fq-label">Request body <small>${esc(types.join(' · '))}${b.required === true ? ' · required' : ''}</small></h4>${prose(b.description, 'fq-desc')}<p class="fq-type">${typeLabel(model.doc, media.schema)}</p>${tree(model.doc, media.schema)}<details class="fq-ex"><summary>Example</summary><pre><code>${jsonBlock(mediaExample(model.doc, media))}</code></pre></details>`
     })
     .join('')
 }
@@ -150,7 +165,9 @@ function responses(model: Model, o: Operation): string {
     const first = content[0]
     const media = record(first?.[1])
     const cls = /^[1-5]/.test(code) ? code[0] : 'd'
-    return `<details class="fq-res"${/^2/.test(code) ? ' open' : ''}><summary><span class="fq-code fq-c${cls}">${esc(code)}</span> ${esc(r.description ?? '')}${first ? ` <small>${esc(first[0])}</small>` : ''}</summary>${responseHeaders(model.doc, record(r.headers) ?? {})}${media ? `<p class="fq-type">${typeLabel(model.doc, media.schema)}</p>${tree(model.doc, media.schema, 0, false)}<pre><code>${jsonBlock(mediaExample(model.doc, media))}</code></pre>` : ''}</details>`
+    // Every type it may come in (JSON and the codecs' when the server writes data by `Accept`).
+    const types = content.map(([t]) => t).join(' · ')
+    return `<details class="fq-res"${/^2/.test(code) ? ' open' : ''}><summary><span class="fq-code fq-c${cls}">${esc(code)}</span> ${esc(r.description ?? '')}${first ? ` <small>${esc(types)}</small>` : ''}</summary>${responseHeaders(model.doc, record(r.headers) ?? {})}${media ? `<p class="fq-type">${typeLabel(model.doc, media.schema)}</p>${tree(model.doc, media.schema, 0, false)}<pre><code>${jsonBlock(mediaExample(model.doc, media))}</code></pre>` : ''}</details>`
   })
   return `<h4 class="fq-label">Responses</h4>${items.join('')}`
 }

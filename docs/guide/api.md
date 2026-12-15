@@ -3898,10 +3898,11 @@ const OPENAPI_VERSION = "3.2.1"
 #### `openapiDocument`
 
 The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, for its rate limit and its
-`Cache-Control`.
+`Cache-Control`. `codecTypes`: the media types of the app's body codecs (`codecs` in `src/hooks.ts`, RFC 0031 §6),
+listed beside JSON for every request body and every JSON response, with the same schema.
 
 ```ts
-function openapiDocument(routes: RouteDef[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules): Record<string, unknown>
+function openapiDocument(routes: RouteDef[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules, codecTypes?: readonly string[]): Record<string, unknown>
 ```
 
 #### `openapiPath`

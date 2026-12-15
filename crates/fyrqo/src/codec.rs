@@ -130,6 +130,8 @@ pub fn respond(codecs: &[Arc<dyn Codec>], accept: Option<&str>, data: &Value) ->
                 let mut r = http::Response::new(Body::from(body));
                 let ty = HeaderValue::from_str(c.media_type()).map_err(|e| crate::other(e.to_string()))?;
                 r.headers_mut().insert(header::CONTENT_TYPE, ty);
+                // Held whole: with `app.etag`, a GET answer is tagged over the encoded body, as JSON is.
+                r.extensions_mut().insert(crate::response::Buffered);
                 r
             }
         },

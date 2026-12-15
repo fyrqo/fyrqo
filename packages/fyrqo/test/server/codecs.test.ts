@@ -156,8 +156,9 @@ describe('without codecs', () => {
     const r = await handle(post('/items', 'application/xml', '<items/>'))
     expect(r.status).toBe(400)
     expect((await r.json()).errors).toEqual([{ path: '/body', message: 'Invalid JSON' }])
-    const data = await handle(get('/data', 'application/json'))
-    expect([data.headers.get('content-type'), data.headers.get('vary')]).toEqual([null, null])
+    // Not written by Accept: without codecs an endpoint answers with a `Response`, and data goes on as it is.
+    const data: unknown = await handle(get('/data', 'application/json'))
+    expect(data instanceof Response).toBe(false)
   })
 })
 

@@ -23,6 +23,7 @@ import type {
 import { routed, runBefore } from '#router'
 import { RULE_KEYS } from '#router/rules'
 import type { RouteRules } from '#spec'
+import { goneResponse } from './disconnect.ts'
 import type { App, Handler } from './handler.ts'
 import { platformEnv } from './platform.ts'
 
@@ -403,7 +404,7 @@ export function lifecycle(
  */
 export function serverLifecycle(
   respond: Handler,
-  app: Pick<App, 'plugins' | 'hooks'>,
+  app: Pick<App, 'plugins' | 'hooks'> & Partial<Pick<App, 'options'>>,
   stores: () => ContextStores,
 ): Handler {
   // The plugins in order, then `src/hooks.ts`.
@@ -432,6 +433,9 @@ export function serverLifecycle(
         { status: 503, message: 'Service Unavailable' },
         { status: 503, headers: { 'retry-after': '5' } },
       )
+    // A client that left while the first request waited for `onStart`: nobody reads an answer, so the app runs
+    // nothing for it (a 499, as for a disconnect mid-request, and not an error of the app's).
+    if (request.signal.aborted) return goneResponse(request, app.options?.dev ?? false)
     return respond(request, platform)
   }
   // What the handler carries stays on it.

@@ -468,6 +468,55 @@ async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
     up.stop().await;
 }
 
+/// A client that leaves while its route's `timeout` races the handler: the race is dropped with the connection, so
+/// neither the handler's answer nor the 504 is made, and `handleError` is not told (the TS runtime answers a 499).
+#[tokio::test]
+async fn a_client_that_leaves_during_a_timeout_race_is_not_the_apps_error() {
+    use tokio::io::AsyncWriteExt;
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel::<()>();
+    let pending = Arc::new(std::sync::Mutex::new(Some((started_tx, dropped_tx))));
+    let mut route = fyrqo::Route::new("/wait");
+    route.rules =
+        fyrqo::app::rule_set(r#"{ "methods": { "GET": { "timeout": 300, "from": { "timeout": "wait GET" } } } }"#);
+    let mut endpoint = fyrqo::EndpointModule::default();
+    endpoint.handlers.insert(
+        "GET".into(),
+        fyrqo::app::handler_fn(move |_ctx| {
+            let pair = pending.lock().unwrap().take();
+            async move {
+                let (started, dropped) = pair.expect("one request");
+                let _guard = OnDrop(Some(dropped));
+                let _ = started.send(());
+                futures_util::future::pending::<()>().await;
+                Ok(fyrqo::text("never", 200))
+            }
+        }),
+    );
+    route.endpoint = Some(endpoint);
+    let (reported, on_error) = reports();
+    let app = fyrqo::App::builder().route(route).on_error(on_error).build().unwrap();
+    let srv = fyrqo_server::serve(
+        Arc::new(app),
+        ServeOptions::from_json(r#"{ "shutdown": { "signals": false, "timeout": 100 } }"#).unwrap(),
+        local(),
+    )
+    .await
+    .unwrap();
+    let mut client = tokio::net::TcpStream::connect(srv.addr).await.unwrap();
+    client.write_all(b"GET /wait HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), started_rx).await.unwrap().unwrap();
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(3), dropped_rx)
+        .await
+        .expect("the handler still runs in its timeout race after its client left")
+        .unwrap();
+    // Past the timeout: had the race gone on, its 504 would be made now.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(*reported.lock().unwrap(), Vec::<String>::new(), "a client that left is not the app's error");
+    srv.stop().await;
+}
+
 /// The app's own error after its client left is still reported. On the Rust server the handler ends with the
 /// connection, so what fails then is work it handed off (`ctx.defer`): that failure goes to `handleError` as ever.
 #[tokio::test]

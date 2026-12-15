@@ -120,6 +120,8 @@ const rustAppCases: Case[] = [
     { type: 'application/x-ndjson', accept: '', body: '{"n":"one"}\n' },
     { type: 'application/xml', accept: '', body: '<n>1</n>' },
     { type: 'application/json', accept: 'application/*;q=0, text/html', body: '[]' },
+    // Over the route's `bodyLimit` (256 bytes): the 413, before the codec decodes anything.
+    { type: 'application/x-ndjson', accept: '', body: '{"n":1}\n'.repeat(40) },
   ].map(
     (c): Case => ({
       path: '/api/lines',

@@ -85,6 +85,8 @@ async function globalScope(): Promise<void> {
     audit: () => {},
     handleError: () => {},
     securityReport: () => {},
+    // Body codecs (RFC 0031 §6): checked when the handler is made.
+    codecs: [{ type: 'application/x-ndjson', decode: () => [], encode: () => '' }],
   }
   const shared = {
     manifest,

@@ -155,6 +155,19 @@ pub fn etag(body: &str) -> String {
     format!("W/\"{}-{}\"", radix36(len), radix36(u64::from(h)))
 }
 
+/// The ETag of a buffered body: [`etag`] of its text when it is UTF-8, else FNV-1a over the bytes, one unit each,
+/// so binary bodies (a codec's) that differ never share a tag. As `etagOf` on the TS runtime.
+pub fn etag_bytes(body: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(body) {
+        return etag(text);
+    }
+    let mut h: u32 = 0x811c_9dc5;
+    for b in body {
+        h = (h ^ u32::from(*b)).wrapping_mul(0x0100_0193);
+    }
+    format!("W/\"{}-{}\"", radix36(body.len() as u64), radix36(u64::from(h)))
+}
+
 fn radix36(mut n: u64) -> String {
     if n == 0 {
         return "0".into();
@@ -223,5 +236,9 @@ mod tests {
         // Values computed with packages/fyrqo/src/server/handler.ts `etag`.
         assert_eq!(etag(""), "W/\"0-ztntfp\"");
         assert_eq!(etag("hello"), "W/\"5-m3bicr\"");
+        // Bytes: their text when UTF-8; else the bytes, one unit each (the TS runtime's `etagOf`).
+        assert_eq!(etag_bytes(b"hello"), etag("hello"));
+        assert_eq!(etag_bytes(&[0x80, 0x81]), "W/\"2-13qlflm\"");
+        assert_ne!(etag_bytes(&[0x80]), etag_bytes(&[0x81]));
     }
 }

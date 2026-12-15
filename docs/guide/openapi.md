@@ -217,6 +217,16 @@ impl Codec for Ndjson {
 
 A TS codec with no Rust codec of its type still builds: it runs on the TS runtime only, and `fyrqo build` warns, naming it. On the Rust server a body of that type is then a `415` where a route declares a body, and `Accept` can't pick it. A hand-written Rust app registers codecs with `App::builder().codec(Arc::new(Ndjson))`, and `fyrqo::codec::conformance::codec(codec, samples, invalid)` runs the checks of the same names and returns the ones that failed.
 
+**With the other server features.** Both runtimes do the same:
+
+- **Order:** a request is refused on its headers before its body is decoded: the trailing-slash `308`, the rate limit's `429`, the missing credential's `401`, the cross-site form's `403` (CSRF, a codec for a form type included), `bodyLimit`'s `413`, then the plugins, the guards and the hooks. A body that doesn't decode is then a `400`, and a type no one reads a `415`, where a JSON parse error would be. A caller with no credential gets the `401`, whatever its body.
+- **`bodyLimit`** counts the bytes received, before decoding. A body without `Content-Length` is cut at the limit as it is read, and a codec never sees bytes past it: the answer is the `413`.
+- **Plugins** run before the body is decoded: a plugin's `derive` and `before` see the request as sent (`ctx.request`), not `route()`'s input. Their `after` sees the encoded answer, with its `Content-Type`.
+- **ETags and compression** (both opt-in) work on the encoded answer. With `app.etag`, a `GET` answered in a codec's type is tagged over the encoded body (JSON's tag is JSON's), and `If-None-Match` gets a `304`. A body that isn't UTF-8 is tagged by its bytes. `server.compression` compresses the encoded body when its type matches `compression.types`. The default list is text and JSON, so add your type (`/^application\/x-ndjson/`).
+- **Versions:** codecs are the app's, not a route's. An endpoint picked by `Api-Version` reads and writes with them and validates against its own version's schema.
+- **The document:** the OpenAPI document lists each codec's type beside `application/json` for every request body and every JSON response, with the same schema. The reference page names them all. A handler that returns `json(data)` still answers JSON whatever `Accept` says.
+- **Caching:** an endpoint answered from the response cache (`cache`, `revalidate`) gets JSON, the copy the cache keeps. Don't cache an endpoint whose clients ask for other types.
+
 ## The document and the reference page
 
 Both are off until enabled:

@@ -212,13 +212,21 @@ function parametersOf(
 
 /**
  * The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, for its rate limit and its
- * `Cache-Control`.
+ * `Cache-Control`. `codecTypes`: the media types of the app's body codecs (`codecs` in `src/hooks.ts`, RFC 0031 §6),
+ * listed beside JSON for every request body and every JSON response, with the same schema.
  */
 export function openapiDocument(
   routes: RouteDef[],
   options: OpenApiOptions,
   rules?: (route: RouteDef, method: string) => OperationRules,
+  codecTypes: readonly string[] = [],
 ): Record<string, unknown> {
+  /** JSON, then each codec's type, all with `schema`: what a body of this schema may be sent or answered as. */
+  const content = (schema: JsonSchema): Record<string, { schema: JsonSchema }> => {
+    const out: Record<string, { schema: JsonSchema }> = { 'application/json': { schema } }
+    for (const type of codecTypes) out[type] ??= { schema }
+    return out
+  }
   const components: Record<string, JsonSchema> = {}
   const emit = (schema: Schema<unknown>): JsonSchema => {
     if (!schema.componentName) return schema.toJsonSchema(emit)
@@ -259,7 +267,7 @@ export function openapiDocument(
       if (spec.body)
         op.requestBody = {
           required: !resolveSchema(spec.body).optional(),
-          content: { 'application/json': { schema: of(spec.body) } },
+          content: content(of(spec.body)),
         }
       const responses: Record<string, unknown> = {}
       for (const [code, value] of Object.entries(spec.responses ?? {})) {
@@ -270,9 +278,12 @@ export function openapiDocument(
           isFyrqoSchema(r.schema) && r.schema.componentName === Problem.componentName
         const type =
           r.contentType ?? (problemBody ? 'application/problem+json' : 'application/json')
+        // Data a handler returns is written by `Accept`: in JSON or a codec's type.
+        const media = (schema: JsonSchema) =>
+          type === 'application/json' ? content(schema) : { [type]: { schema } }
         responses[code] = {
           description: r.description ?? STATUS_TITLES[Number(code)] ?? 'Response',
-          ...(r.schema ? { content: { [type]: { schema: of(r.schema) } } } : {}),
+          ...(r.schema ? { content: media(of(r.schema)) } : {}),
         }
       }
       const validates = spec.params || spec.query || spec.body

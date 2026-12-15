@@ -73,13 +73,19 @@ function offers(codecs: readonly Codec[]): { types: string[]; codecs: (Codec | u
 }
 
 /**
- * The app's codecs for `request`. `json` writes JSON as the server's `json()` does (an ETag for GET, the same
- * bytes), for the data a client that wants JSON gets.
+ * How the server writes a body: `json` as its `json()` does (the same bytes), `buffered` a body it holds whole. Both
+ * are buffered, so with `app.etag` a GET answer gets an ETag computed over the encoded body, as the Rust runtime's.
  */
+export interface Writers {
+  json(data: unknown): Response
+  buffered(body: string | Uint8Array<ArrayBuffer>, init: ResponseInit): Response
+}
+
+/** The app's codecs for `request`: data a client asks for in a codec's type is written with `write.buffered`. */
 export function requestCodecs(
   codecs: readonly Codec[],
   request: Request,
-  json: (data: unknown) => Response,
+  write: Writers,
 ): RequestCodecs {
   return {
     async read(req) {
@@ -106,7 +112,7 @@ export function requestCodecs(
     async respond(data) {
       const offered = offers(codecs)
       const at = negotiate(request.headers.get('accept'), offered.types)
-      const response = await answer(offered, at, data, json)
+      const response = await answer(offered, at, data, write)
       response.headers.set('vary', 'Accept')
       return response
     },
@@ -117,16 +123,16 @@ async function answer(
   offered: { types: string[]; codecs: (Codec | undefined)[] },
   at: number,
   data: unknown,
-  json: (data: unknown) => Response,
+  write: Writers,
 ): Promise<Response> {
   if (at < 0)
     return problem(406, `Accept names none of the types sent here: ${offered.types.join(', ')}.`)
   // Nothing returned is nothing to write, whatever the type.
   if (data === undefined) return new Response(null, { status: 204 })
   const codec = offered.codecs[at]
-  if (!codec) return json(data)
+  if (!codec) return write.json(data)
   const body = await codec.encode(data)
   // Copied when bytes: a view of a shared buffer is no body.
   const init = { headers: { 'content-type': codec.type } }
-  return new Response(typeof body === 'string' ? body : new Uint8Array(body), init)
+  return write.buffered(typeof body === 'string' ? body : new Uint8Array(body), init)
 }

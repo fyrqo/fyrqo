@@ -10,3 +10,9 @@ a type no one reads is a 415 where the route declares a body. `codecConformance`
 codec. On the Rust server, a `#[fyrqo::codec("type")]` type implementing `fyrqo::codec::Codec` is the codec's Rust
 half, registered by `fyrqo build` (or `AppBuilder::codec`); a TS codec without one runs on the TS runtime only and
 the build warns. Apps without `codecs` are unchanged.
+
+With the other server features, on both runtimes: decoding comes after the 308, 429, 401, CSRF 403 and 413, so a
+caller with no credential gets the 401 whatever its body; `bodyLimit` counts the bytes received and no codec reads
+past it; plugins run before the decode and their `after` sees the encoded answer; with `app.etag` the tag is over the
+encoded body; an endpoint picked by `Api-Version` uses the codecs; the OpenAPI document and the reference page list
+the codecs' types beside JSON (`openapiDocument` takes them as a fourth argument).
