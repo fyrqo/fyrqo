@@ -1,0 +1,228 @@
+{
+  "$comment": "Typed forms (RFC 0019, RFC 0021): a page action validated by its contract's body, as `operations.json` holds it (`ACTION <pattern>`). Shared by the TS (packages/fyrqo/test/server/forms.test.ts) and Rust (crates/fyrqo/tests/forms.rs) runtimes. The action answers `{ ok: true, age }` from its validated body; `form` is what the page gets, byte for byte, and `status` the page's.",
+  "body": {
+    "type": "object",
+    "properties": {
+      "email": {
+        "type": "string",
+        "format": "email"
+      },
+      "age": {
+        "type": "integer",
+        "minimum": 18
+      },
+      "note": {
+        "type": "string",
+        "maxLength": 5
+      }
+    },
+    "required": [
+      "email",
+      "age"
+    ],
+    "additionalProperties": false
+  },
+  "cases": [
+    {
+      "name": "valid fields: coerced by the schema, then the action runs",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "email=ada%40example.com&age=42&note=hi",
+      "status": 200,
+      "form": {
+        "ok": true,
+        "age": 42
+      }
+    },
+    {
+      "name": "invalid fields: the first message of each, and the values as sent",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "email=nope&age=12&note=too%20long&extra=1",
+      "status": 400,
+      "form": {
+        "values": {
+          "email": "nope",
+          "age": "12",
+          "note": "too long",
+          "extra": "1"
+        },
+        "errors": {
+          "email": "Invalid email",
+          "age": "At least 18",
+          "note": "At most 5 characters",
+          "extra": "Unknown property"
+        },
+        "issues": [
+          {
+            "path": "/body/email",
+            "message": "Invalid email"
+          },
+          {
+            "path": "/body/age",
+            "message": "At least 18"
+          },
+          {
+            "path": "/body/note",
+            "message": "At most 5 characters"
+          },
+          {
+            "path": "/body/extra",
+            "message": "Unknown property"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing required fields",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "note=x",
+      "status": 400,
+      "form": {
+        "values": {
+          "note": "x"
+        },
+        "errors": {
+          "email": "Required",
+          "age": "Required"
+        },
+        "issues": [
+          {
+            "path": "/body/email",
+            "message": "Required"
+          },
+          {
+            "path": "/body/age",
+            "message": "Required"
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty post",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "",
+      "status": 400,
+      "form": {
+        "values": {},
+        "errors": {
+          "email": "Required",
+          "age": "Required"
+        },
+        "issues": [
+          {
+            "path": "/body/email",
+            "message": "Required"
+          },
+          {
+            "path": "/body/age",
+            "message": "Required"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a repeated field: the last value counts",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "email=a%40b.co&age=30&age=x",
+      "status": 400,
+      "form": {
+        "values": {
+          "email": "a@b.co",
+          "age": "x"
+        },
+        "errors": {
+          "age": "Expected integer"
+        },
+        "issues": [
+          {
+            "path": "/body/age",
+            "message": "Expected integer"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a field name that needs escaping in a JSON Pointer",
+      "contentType": "application/x-www-form-urlencoded",
+      "payload": "email=a%40b.co&age=30&a%2Fb~c=1",
+      "status": 400,
+      "form": {
+        "values": {
+          "email": "a@b.co",
+          "age": "30",
+          "a/b~c": "1"
+        },
+        "errors": {
+          "a/b~c": "Unknown property"
+        },
+        "issues": [
+          {
+            "path": "/body/a/b~c",
+            "message": "Unknown property"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a JSON body: only text values come back",
+      "contentType": "application/json",
+      "payload": "{\"email\":\"x\",\"age\":12,\"note\":[\"a\"]}",
+      "status": 400,
+      "form": {
+        "values": {
+          "email": "x"
+        },
+        "errors": {
+          "email": "Invalid email",
+          "age": "At least 18",
+          "note": "Expected string"
+        },
+        "issues": [
+          {
+            "path": "/body/email",
+            "message": "Invalid email"
+          },
+          {
+            "path": "/body/age",
+            "message": "At least 18"
+          },
+          {
+            "path": "/body/note",
+            "message": "Expected string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid JSON: an issue of the whole body, no field",
+      "contentType": "application/json",
+      "payload": "{",
+      "status": 400,
+      "form": {
+        "values": {},
+        "errors": {},
+        "issues": [
+          {
+            "path": "/body",
+            "message": "Invalid JSON"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a JSON body that is not an object",
+      "contentType": "application/json",
+      "payload": "[1]",
+      "status": 400,
+      "form": {
+        "values": {},
+        "errors": {},
+        "issues": [
+          {
+            "path": "/body",
+            "message": "Expected object"
+          }
+        ]
+      }
+    }
+  ]
+}

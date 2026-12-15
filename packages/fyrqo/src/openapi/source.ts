@@ -26,6 +26,16 @@ export type InferSource<S> =
         ? FromSchema<S>
         : unknown
 
+/** The type a source accepts before parsing (a form's fields): `s.*`'s, a Standard Schema's input, a JSON Schema's. */
+export type InferInput<S> =
+  S extends Schema<infer T>
+    ? T
+    : S extends { readonly '~standard': { readonly types?: { readonly input: infer I } } }
+      ? I
+      : S extends JsonSchemaSource
+        ? FromSchema<S>
+        : unknown
+
 /** Where a source's JSON Schema came from; `none` when it has none (validation only). */
 export type JsonSchemaOrigin = 'fyrqo' | 'json-schema' | 'standard' | 'converter' | 'none'
 

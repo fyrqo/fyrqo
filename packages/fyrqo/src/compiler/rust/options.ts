@@ -221,6 +221,7 @@ export function routeHooks(
   init: Node | null,
   file: string,
   source: string,
+  pageAction = false,
 ): { before?: HookRef[]; after?: HookRef[] } {
   const spec =
     init?.type === 'CallExpression' && init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
@@ -229,6 +230,13 @@ export function routeHooks(
   const props: Node[] = spec.properties
   for (const p of props) {
     const key: unknown = p.type === 'Property' && !p.computed ? p.key?.name : undefined
+    if ((key === 'before' || key === 'after') && pageAction)
+      throw new PortableError(
+        "A page action's own `before` and `after` are not portable: export them from the page instead.",
+        file,
+        source,
+        p.start,
+      )
     if (key === 'before' || key === 'after') out[key] = hookRefs(p.value, key, file, source)
   }
   return out

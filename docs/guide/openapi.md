@@ -83,9 +83,11 @@ export const GET = implement(getUser, async (ctx, { params, query }) => {
 
 `implement` validates and types the input as `route()` does, and the contract's schemas document the endpoint. A `json()` that is not the contract's 2xx body is a type error; other responses (`problem()`, a plain `Response`) are allowed. A contract whose method or path is not the route's fails the build, naming both. Both runtimes serve it: the Rust compiler reads `implement` like `route()`.
 
+A page's `action` can implement a contract too, a `POST` to the page: its form gets typed values and field errors, and works without JavaScript. See [Typed forms](/docs/data-loading#typed-forms).
+
 ### Schemas from any library
 
-A schema can come from what the app already uses, in `params`, `query`, `body`, `responses` and a route's `search`:
+A schema can come from what the app already uses, in `params`, `query`, `body`, `responses`, a route's `search` and a page's [typed form](/docs/data-loading#typed-forms):
 
 | Source | Example | Validated by | In the document | Rust runtime |
 | --- | --- | --- | --- | --- |

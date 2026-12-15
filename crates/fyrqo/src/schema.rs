@@ -303,6 +303,12 @@ pub fn parse_search(op: &Operation, ctx: &crate::Ctx, strict: bool) -> std::resu
 
 /// Reads and validates params, query and body like `readInput` in `@fyrqo/openapi`.
 pub async fn read_input(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>) {
+    let (input, issues, _) = read_input_raw(op, ctx).await;
+    (input, issues)
+}
+
+/// [`read_input`], with the body as it was sent (form fields as text), before validation: a form's values.
+pub async fn read_input_raw(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>, Value) {
     let mut issues = Vec::new();
     let params = Value::object(ctx.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))));
     let params = match &op.params {
@@ -321,6 +327,7 @@ pub async fn read_input(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>)
         query = v;
     }
     let mut body = Value::Undefined;
+    let mut raw = Value::Undefined;
     if let Some(s) = &op.body {
         let ty = ctx.header("content-type").unwrap_or_default().to_string();
         let form = ty.contains("application/x-www-form-urlencoded") || ty.contains("multipart/form-data");
@@ -345,6 +352,7 @@ pub async fn read_input(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>)
                 Err(_) => (Value::Undefined, false, false),
             }
         };
+        raw = value.clone();
         if bad {
             issue(&mut issues, "/body", "Invalid JSON");
         } else if matches!(value, Value::Undefined) {
@@ -357,7 +365,52 @@ pub async fn read_input(op: &Operation, ctx: &crate::Ctx) -> (Value, Vec<Issue>)
             body = v;
         }
     }
-    (Value::object([("params", params), ("query", query), ("body", body)]), issues)
+    (Value::object([("params", params), ("query", query), ("body", body)]), issues, raw)
+}
+
+/// The field an issue under `/body/` is about, as `fieldOf` in `@fyrqo/openapi`: the longest name sent that its
+/// path starts with (the validator writes names as they are), else its first segment as a JSON Pointer.
+fn field_of(rest: &str, sent: &[&str]) -> String {
+    let mut field: Option<&str> = None;
+    for k in sent {
+        let starts = rest == *k || rest.strip_prefix(*k).is_some_and(|r| r.starts_with('/'));
+        if starts && field.is_none_or(|f| k.len() > f.len()) {
+            field = Some(*k);
+        }
+    }
+    match field {
+        Some(f) => f.to_string(),
+        None => rest.split('/').next().unwrap_or_default().replace("~1", "/").replace("~0", "~"),
+    }
+}
+
+/// The `form` of a page whose action's input was invalid, as `formState` in `@fyrqo/openapi` (RFC 0019): the body's
+/// text fields as sent, the first message of each field under `/body`, and every issue.
+pub fn form_state(raw: &Value, issues: &[Issue]) -> Value {
+    let mut values = Object::new();
+    let mut sent: Vec<&str> = Vec::new();
+    if let Value::Object(o) = raw {
+        for (k, v) in o.iter() {
+            sent.push(k);
+            if let Value::String(_) = v {
+                values.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    let mut errors = Object::new();
+    for i in issues {
+        let Some(rest) = i.path.strip_prefix("/body/") else { continue };
+        errors.entry(field_of(rest, &sent)).or_insert_with(|| Value::str(i.message.as_str()));
+    }
+    let list = issues
+        .iter()
+        .map(|i| Value::object([("path", Value::str(i.path.as_str())), ("message", Value::str(i.message.as_str()))]))
+        .collect();
+    Value::object([
+        ("values", Value::Object(std::sync::Arc::new(values))),
+        ("errors", Value::Object(std::sync::Arc::new(errors))),
+        ("issues", Value::array(list)),
+    ])
 }
 
 /// An RFC 9457 problem response; the same bytes as `problem()` in `@fyrqo/openapi`.

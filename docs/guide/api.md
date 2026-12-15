@@ -3480,7 +3480,8 @@ function contract<const M extends HttpMethod, const Path extends string, P exten
 #### `contractMismatches`
 
 Endpoints whose `implement(contract, …)` names another method or path than their route's
-(`"GET /api/users/[id]: the contract says POST /api/user/{id}"`): a build error.
+(`"GET /api/users/[id]: the contract says POST /api/user/{id}"`), and page actions whose contract is not a `POST`
+to their page (`"ACTION /signup: …"`): a build error.
 
 ```ts
 function contractMismatches(routes: RouteDef[]): string[]
@@ -3499,6 +3500,8 @@ function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Clien
 
 The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
 (a `json()` of another type is a type error). The build checks the contract's method and path are the route's.
+As a page `action`, invalid input renders the page again with typed `form.values` and `form.errors` (a 400), and
+the handler may return data for the page.
 
 ```ts
 function implement<M extends HttpMethod, Path extends string, P extends SchemaSource | undefined, Q extends SchemaSource | undefined, B extends SchemaSource | undefined, Rs extends Responses>(c: Contract<M, Path, P, Q, B, Rs>, handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
@@ -3800,10 +3803,16 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `Client` |  |
 | `ClientOptions` |  |
 | `Contract` | An endpoint's contract. |
+| `ContractAction` | A page `action` that implements a contract. |
 | `ErrorOf` | The error answers an operation declares. |
+| `FieldErrors` | The first message of each invalid field. |
+| `FormInvalid` | `form` after a post whose input was invalid. |
+| `FormSubmitted` | `form` after a post the action took. |
+| `FormValues` | The text a form sent, by field. |
 | `FromSchema` | The TS type a JSON Schema describes. |
 | `HttpMethod` | The methods an endpoint answers. |
 | `Infer` |  |
+| `InferInput` | The type a source accepts before parsing (a form's fields). |
 | `InferSource` | The type a source accepts after parsing. |
 | `Issue` |  |
 | `JsonSchema` |  |
@@ -3876,6 +3885,15 @@ An endpoint's contract: `contract({ method, path, …schemas })`.
 | `path` | `Path` | A route id (`/api/users/[id]`) or OpenAPI path (`/api/users/{id}`). |
 | `~types?` | `RouteTypes<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>>` | Types only: what a call sends and gets back. |
 
+#### `ContractAction`
+
+A page `action` that implements a contract: `form` is the fields' state, or what the handler returned.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `contract` | `C` |  |
+| `~form?` | `ActionForm<InferInput<B>, Exclude<T, Response>>` | Types only: the page's `form`. |
+
 #### `ErrorOf`
 
 The error answers an operation declares: `{ status: 404; problem: NotFound } | …`.
@@ -3887,6 +3905,47 @@ type ErrorOf<E, M extends HttpMethod = 'GET'> = {
         problem: Responses<Op<E, M>>[S];
     };
 }[keyof Responses<Op<E, M>>]
+```
+
+#### `FieldErrors`
+
+The first message of each invalid field: `form.errors.email`.
+
+```ts
+type FieldErrors<T> = {
+    readonly [K in FieldName<T>]?: string;
+}
+```
+
+#### `FormInvalid`
+
+`form` after a post whose input was invalid: the page renders again, with a 400.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `values` | `FormValues<T>` | What was sent, as text, to fill the form in again. |
+| `errors` | `FieldErrors<T>` | The first message of each invalid field. |
+| `issues` | `readonly Issue[]` | Every issue, as in a 400 problem's `errors`: also the params', the query's and the body's own. |
+
+#### `FormSubmitted`
+
+`form` after a post the action took: what it returned. `values`, `errors` and `issues` read as `undefined` on
+it, so `form?.errors?.email` needs no narrowing; an action that returns nothing gives `undefined`.
+
+```ts
+type FormSubmitted<T> = T extends object ? T & {
+    readonly [K in Exclude<keyof FormInvalid<unknown>, keyof T>]?: undefined;
+} : T extends void ? undefined : T
+```
+
+#### `FormValues`
+
+The text a form sent, by field: what goes back in its inputs.
+
+```ts
+type FormValues<T> = {
+    readonly [K in FieldName<T>]?: string;
+}
 ```
 
 #### `FromSchema`
@@ -3915,6 +3974,20 @@ The methods an endpoint answers.
 
 ```ts
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+```
+
+#### `InferInput`
+
+The type a source accepts before parsing (a form's fields): `s.*`'s, a Standard Schema's input, a JSON Schema's.
+
+```ts
+type InferInput<S> = S extends Schema<infer T> ? T : S extends {
+    readonly '~standard': {
+        readonly types?: {
+            readonly input: infer I;
+        };
+    };
+} ? I : S extends JsonSchemaSource ? FromSchema<S> : unknown
 ```
 
 #### `InferSource`
@@ -4053,6 +4126,7 @@ What an endpoint built with `route()` carries for the document generator.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `openapi` | `Omit<RouteSpec<SchemaSource \| undefined, SchemaSource \| undefined, SchemaSource \| undefined>, 'before'>` | The spec, as the OpenAPI document and the schema files read it. The `before` hooks are left out: each takes its route's own typed input, and only the route's handler runs them. |
+| `~submit` | `(ctx: RequestContext): Promise<FormOutcome<unknown, unknown>>` | As a page `action`: the same validation, but invalid input is the form's state (`invalid`), which the page renders with a 400, instead of a problem response. Otherwise what the handler returned (`value`). |
 
 #### `RouteInput`
 
@@ -4128,6 +4202,7 @@ A `route()` endpoint with its input and response types (for the typed client).
 | Member | Type | What it is |
 | --- | --- | --- |
 | `~types?` | `RouteTypes<P, Q, B, R, Rs>` |  |
+| `~form?` | `FormOutcome<FormInvalid<InferInput<B>>, Response>` | Types only: what a page `action` made with it gives the page as `form` (the fields are the body's). |
 
 #### `TypeOnly`
 
@@ -6372,7 +6447,7 @@ type PageId = {
 | `idempotent?` | `Idempotent` | The action runs once per `Idempotency-Key`: a repeat gets the first answer. |
 | `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
-| `action?` | `(ctx: RequestContext) => unknown` |  |
+| `action?` | `((ctx: RequestContext) => unknown) & { /** An action made with `implement()` or `route()`: validates the post, invalid input being the form's state. */ '~submit'?: (ctx: RequestContext) => Promise<FormState>; }` |  |
 | `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
 | `head?` | `HeadData \| ((ctx: RequestContext & { data: unknown; }) => HeadData)` |  |

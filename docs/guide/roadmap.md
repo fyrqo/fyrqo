@@ -61,9 +61,9 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0016 Updates only for real changes, keyed lists, and complete async state](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0016-state-equality-and-async.md) | The same stores in the browser and on the server (request, session or app scope), updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo | 9 of 11 |
 | [0017 Performance and memory contract](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0017-performance-contract.md) | Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes | 4 of 4 |
 | [0018 Enterprise readiness: security, compliance, operations and support](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0018-enterprise-readiness.md) | Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy | 20 of 23 |
-| [0019 Complete APIs, and end-to-end types in every topology](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0019-apis-and-end-to-end-types.md) | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client | 7 of 14 |
+| [0019 Complete APIs, and end-to-end types in every topology](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0019-apis-and-end-to-end-types.md) | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client | 8 of 14 |
 | [0020 Fyrqo's principles, enforced by CI](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0020-principles-enforced.md) | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export | 4 of 5 |
-| [0021 Schemas and types from any source](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0021-schemas-from-any-source.md) | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes | 1 of 4 |
+| [0021 Schemas and types from any source](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0021-schemas-from-any-source.md) | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes | 2 of 4 |
 | [0022 Project setup: interactive create, init, add and generate](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0022-project-setup.md) | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects | 2 of 5 |
 | [0023 Pluggable data drivers, jobs and schedules](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md) | `ctx.kv`, `ctx.db` and `ctx.files` take any driver (Postgres, S3, Redis, your own); background jobs with retries and schedules on every host | 4 of 5 |
 | [0024 Testing kit (`fyrqo/test`)](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0024-testing-kit.md) | `fyrqo/test`: render islands, fresh stores, fake request contexts, the whole app called in-process with types | 7 of 7 |
@@ -147,7 +147,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 - ✅ i18n unlocalized paths from the build, api.base ([6211123](https://github.com/fyrqo/fyrqo/commit/6211123), 2026-12-14)
 - ✅ Params, Query, Body, ResponseOf, ErrorOf, RequestOf, LoaderData, ActionData by route id; contract, implement, api.call ([7f242f5](https://github.com/fyrqo/fyrqo/commit/7f242f5), 2026-12-14)
-- typed forms: a page action that implements a contract, with typed values and field errors
+- ✅ typed forms: a page action that implements a contract, with typed values and field errors ([f7bedc8](https://github.com/fyrqo/fyrqo/commit/f7bedc8), 2026-12-15)
 - ✅ before/after hooks (global, layout, route, method), background, ctx.defer, both runtimes ([fe5da81](https://github.com/fyrqo/fyrqo/commit/fe5da81), 2026-12-14)
 - ✅ locals typed from what before hooks return, ctx.route.id, hooks on channel connections, #[fyrqo::before]/#[fyrqo::after] in Rust crates ([3de0fef](https://github.com/fyrqo/fyrqo/commit/3de0fef), 2026-12-15)
 - ✅ typed cache, the server response cache for pages and endpoints with stores and tags (prerender, revalidate, cache, revalidateTag), both runtimes; fyrqo routes lists what a build serves ([ee06bb7](https://github.com/fyrqo/fyrqo/commit/ee06bb7), 2026-12-14)
@@ -171,7 +171,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 #### RFC 0021: Schemas and types from any source
 
 - ✅ s.* caches JSON Schema; any Standard Schema or JSON Schema in route() and search ([93e5b9e](https://github.com/fyrqo/fyrqo/commit/93e5b9e), 2026-12-14)
-- any schema source in page actions and forms
+- ✅ any schema source in page actions and forms ([f7bedc8](https://github.com/fyrqo/fyrqo/commit/f7bedc8), 2026-12-15)
 - ahead-of-time validator compiler, TS then Rust, parity
 - types.generate and recipes
 

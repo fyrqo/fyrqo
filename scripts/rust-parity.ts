@@ -213,6 +213,29 @@ const basicCases: Case[] = [
   },
   { path: '/openapi.json' },
   { path: '/docs/api' },
+  // A typed form (RFC 0019): the action implements a contract. Invalid input renders the page again with a 400, the
+  // values as sent and the field errors; valid input is coerced (`age`) before the action runs.
+  { path: '/signup', headers: html },
+  {
+    path: '/signup',
+    method: 'POST',
+    headers: {
+      ...html,
+      origin: 'http://localhost',
+      'content-type': 'application/x-www-form-urlencoded',
+    },
+    body: 'name=&email=ada%3Cat%3E&age=12',
+  },
+  {
+    path: '/signup',
+    method: 'POST',
+    headers: {
+      ...html,
+      origin: 'http://localhost',
+      'content-type': 'application/x-www-form-urlencoded',
+    },
+    body: 'name=Ada&email=ada%40example.com&age=36',
+  },
   // A dynamic prerendered page: a slug outside its `prerender = { entries }` renders on demand.
   { path: '/titles/c', headers: html },
   // A GET endpoint with `revalidate`: the second request gets the first one's copy (`edition: 1` twice), with the

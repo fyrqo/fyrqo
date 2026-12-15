@@ -14,6 +14,19 @@ import { resolveSchema, type SchemaSource } from './source.ts'
 const isFyrqoSchema = (v: unknown): v is Schema<unknown> =>
   typeof (v as { toJsonSchema?: unknown } | null)?.toJsonSchema === 'function'
 
+/**
+ * A page's `action` made with `implement()` or `route()`: it carries its spec, validated as `ACTION <pattern>` on
+ * both runtimes (RFC 0019, RFC 0021). Page actions answer with HTML, so they are not in the document.
+ */
+const actionSpec = (r: RouteDef): RouteHandler['openapi'] | undefined => {
+  const fn: unknown = r.page?.action
+  return isValidated(fn) ? fn.openapi : undefined
+}
+const isValidated = (fn: unknown): fn is RouteHandler =>
+  typeof fn === 'function' &&
+  typeof Reflect.get(fn, 'openapi') === 'object' &&
+  typeof Reflect.get(fn, '~submit') === 'function'
+
 /** The OpenAPI version of the document `fyrqo/openapi` writes. */
 export const OPENAPI_VERSION = '3.2.1'
 
@@ -272,6 +285,8 @@ export function operationSchemas(
       const fn = r.endpoint?.[method] as Partial<RouteHandler> | undefined
       if (fn?.openapi) out[`${method} ${r.pattern}`] = routeSchemas(fn.openapi, responses)
     }
+    const action = actionSpec(r)
+    if (action) out[`ACTION ${r.pattern}`] = routeSchemas(action)
     // A route's `search` schema (the page's, else the endpoint's): `ctx.search` on both runtimes.
     const search = r.page?.search ?? r.endpoint?.search
     if (search !== undefined) out[`SEARCH ${r.pattern}`] = { query: searchSchema(search) }
@@ -288,13 +303,16 @@ export function schemaGaps(routes: RouteDef[]): string[] {
   const out: string[] = []
   const gap = (source: unknown): boolean =>
     typeof source === 'object' && source !== null && resolveSchema(source).json === undefined
+  const parts = ['params', 'query', 'body'] as const
   for (const r of routes) {
     for (const method of METHODS) {
       const spec = (r.endpoint?.[method] as Partial<RouteHandler> | undefined)?.openapi
       if (!spec) continue
-      for (const part of ['params', 'query', 'body'] as const)
-        if (gap(spec[part])) out.push(`${method} ${r.pattern} ${part}`)
+      for (const part of parts) if (gap(spec[part])) out.push(`${method} ${r.pattern} ${part}`)
     }
+    const action = actionSpec(r)
+    if (action)
+      for (const part of parts) if (gap(action[part])) out.push(`ACTION ${r.pattern} ${part}`)
     const search = r.page?.search ?? r.endpoint?.search
     if (gap(search)) out.push(`SEARCH ${r.pattern}`)
   }
@@ -303,20 +321,24 @@ export function schemaGaps(routes: RouteDef[]): string[] {
 
 /**
  * Endpoints whose `implement(contract, …)` names another method or path than their route's
- * (`"GET /api/users/[id]: the contract says POST /api/user/{id}"`): a build error.
+ * (`"GET /api/users/[id]: the contract says POST /api/user/{id}"`), and page actions whose contract is not a `POST`
+ * to their page (`"ACTION /signup: …"`): a build error.
  */
 export function contractMismatches(routes: RouteDef[]): string[] {
   const out: string[] = []
-  for (const r of routes)
-    for (const method of METHODS) {
-      const fn: unknown = r.endpoint?.[method]
-      const c: unknown = typeof fn === 'function' ? Reflect.get(fn, 'contract') : undefined
-      if (typeof c !== 'object' || c === null) continue
-      const m = Reflect.get(c, 'method')
-      const p = Reflect.get(c, 'path')
-      if (typeof m !== 'string' || typeof p !== 'string') continue
-      if (m !== method || openapiPath(p) !== openapiPath(r.pattern))
-        out.push(`${method} ${r.pattern}: the contract says ${m} ${p}`)
-    }
+  const check = (fn: unknown, method: string, at: string, pattern: string): void => {
+    const c: unknown = typeof fn === 'function' ? Reflect.get(fn, 'contract') : undefined
+    if (typeof c !== 'object' || c === null) return
+    const m = Reflect.get(c, 'method')
+    const p = Reflect.get(c, 'path')
+    if (typeof m !== 'string' || typeof p !== 'string') return
+    if (m !== method || openapiPath(p) !== openapiPath(pattern))
+      out.push(`${at} ${pattern}: the contract says ${m} ${p}`)
+  }
+  for (const r of routes) {
+    for (const method of METHODS) check(r.endpoint?.[method], method, method, r.pattern)
+    // Forms post: a page action's contract is a `POST` to the page.
+    check(r.page?.action, 'POST', 'ACTION', r.pattern)
+  }
   return out
 }

@@ -273,6 +273,7 @@ test("operations.json lists search schemas: the page's, else the endpoint's", ()
   })
 })
 
+// Compiling the official meta-schema with Ajv is heavy: under a loaded preflight it passed Bun's 5 s default.
 test('the document validates against the official OpenAPI 3.2 schema', async () => {
   const { default: Ajv2020 } = await import('ajv/dist/2020.js')
   // Ajv resolves `$dynamicRef` to the wrong scope; this schema has a single `meta` anchor
@@ -290,4 +291,4 @@ test('the document validates against the official OpenAPI 3.2 schema', async () 
   const ok = check(doc)
   expect(check.errors ?? []).toEqual([])
   expect(ok).toBe(true)
-})
+}, 60_000)

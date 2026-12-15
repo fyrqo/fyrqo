@@ -145,9 +145,11 @@ export function scanModule(
         if (exported && kind === 'hooks' && name === 'drivers')
           throw new PortableError(HINT.drivers, file, source, v.start)
         const init = v.init ? unwrapTs(v.init) : null
-        const routed = d.kind === 'const' && kind === 'endpoint' ? routeHandler(init) : undefined
+        // A page's `action` may be a `route()` or `implement()` too (RFC 0019): its spec is `ACTION <pattern>`.
+        const action = kind === 'page' && name === 'action'
+        const routed = d.kind === 'const' && (kind === 'endpoint' || action) && routeHandler(init)
         if (routed) {
-          const hooks = routeHooks(init, file, source)
+          const hooks = routeHooks(init, file, source, action)
           if (hooks.before || hooks.after)
             scan.options.methods = { ...scan.options.methods, [name]: hooks }
           scan.locals.set(name, {
@@ -760,19 +762,13 @@ function handler(
     } else if (pat.type === 'Identifier') inner.set(pat.name, { kind: 'ctx', rust: 'ctx' })
     else binds = em.bindPattern(pat, 'ctx.to_value()', inner)
   }
-  // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` gets it too);
-  // a job's payload.
+  // `route(spec, async (ctx, { params, query, body }) => …)`: the validated input (a method's `before` and a page
+  // action made with `implement()` or `route()` get it too); a job's payload.
   const input = fn.params[1] as Node | undefined
-  if (input && kind === 'job')
+  if (input && kind !== 'hook' && kind !== 'after')
     binds += em.bindPattern(
       input.type === 'TSParameterProperty' ? input.parameter : input,
-      'payload',
-      inner,
-    )
-  if (input && (kind === 'response' || kind === 'before'))
-    binds += em.bindPattern(
-      input.type === 'TSParameterProperty' ? input.parameter : input,
-      'ctx.input()',
+      kind === 'job' ? 'payload' : 'ctx.input()',
       inner,
     )
   if (fn.body.type !== 'BlockStatement' && fn.body.type !== 'FunctionBody') {

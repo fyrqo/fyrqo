@@ -9,6 +9,7 @@ export {
 } from './client.ts'
 export {
   type Contract,
+  type ContractAction,
   contract,
   implement,
 } from './contract.ts'
@@ -23,6 +24,12 @@ export {
   schemaGaps,
   type WebhookSpec,
 } from './document.ts'
+export type {
+  FieldErrors,
+  FormInvalid,
+  FormSubmitted,
+  FormValues,
+} from './form.ts'
 export type { FromSchema } from './from-schema.ts'
 export type {
   ApiErrorOf,
@@ -64,6 +71,7 @@ export {
   s,
 } from './schema.ts'
 export {
+  type InferInput,
   type InferSource,
   type JsonSchemaConverter,
   type JsonSchemaSource,
