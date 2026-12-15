@@ -1,0 +1,127 @@
+// Type tests of `fyrqo/config` (RFC 0020). Type-checked by `bun run typecheck`, never run.
+import { expectTypeOf } from 'bun:test'
+import {
+  type Adapter,
+  type AdapterContext,
+  type AdapterImages,
+  type AdapterToolContext,
+  type ApiConfig,
+  type BackendOptions,
+  type Budgets,
+  type ConfigOverrides,
+  checkAdapter,
+  type DevPlatform,
+  defineConfig,
+  type FyrqoConfig,
+  type I18nConfig,
+  loadConfig,
+  type ResolvedApi,
+  type ResolvedConfig,
+  type ResolvedI18n,
+  type RoutesConfig,
+  type Runtime,
+  type RustOptions,
+  resolveAssetsPrefix,
+  resolveBackend,
+  resolveI18n,
+  resolveImages,
+  routeLists,
+  type ServerOnlyConfig,
+  type ServerOptions,
+  underAssets,
+} from 'fyrqo/config'
+
+// defineConfig: the config as written, checked.
+expectTypeOf(defineConfig).toEqualTypeOf<(config: FyrqoConfig) => FyrqoConfig>()
+export const config = defineConfig({ backend: { runtime: 'rust' }, port: 3000 })
+// @ts-expect-error the runtimes are ts and rust
+defineConfig({ backend: { runtime: 'go' } })
+// @ts-expect-error an unknown option is a typo
+defineConfig({ prot: 3000 })
+expectTypeOf<FyrqoConfig['adapter']>().toEqualTypeOf<Adapter | undefined>()
+expectTypeOf<FyrqoConfig['backend']>().toEqualTypeOf<BackendOptions | undefined>()
+expectTypeOf<FyrqoConfig['server']>().toEqualTypeOf<ServerOptions | undefined>()
+expectTypeOf<FyrqoConfig['rust']>().toEqualTypeOf<RustOptions | undefined>()
+expectTypeOf<FyrqoConfig['api']>().toEqualTypeOf<ApiConfig | undefined>()
+expectTypeOf<FyrqoConfig['i18n']>().toEqualTypeOf<I18nConfig | undefined>()
+expectTypeOf<FyrqoConfig['routes']>().toEqualTypeOf<RoutesConfig | undefined>()
+expectTypeOf<FyrqoConfig['serverOnly']>().toEqualTypeOf<ServerOnlyConfig | undefined>()
+expectTypeOf<FyrqoConfig['budgets']>().toEqualTypeOf<Budgets | undefined>()
+
+// Runtime and the backend.
+expectTypeOf<Runtime>().toEqualTypeOf<'ts' | 'rust'>()
+expectTypeOf<BackendOptions['runtime']>().toEqualTypeOf<Runtime | undefined>()
+expectTypeOf(resolveBackend).returns.toEqualTypeOf<{ runtime: Runtime }>()
+expectTypeOf(resolveBackend).parameter(1).toEqualTypeOf<ConfigOverrides | undefined>()
+expectTypeOf<ConfigOverrides>().toEqualTypeOf<{ runtime?: string | undefined }>()
+expectTypeOf(routeLists(undefined)).toBeNullable()
+expectTypeOf(routeLists).parameter(0).toEqualTypeOf<BackendOptions['routes']>()
+
+// Adapters: a name and a build; what a build and the tools receive.
+export const adapter: Adapter = { name: 'mine', build: async () => {} }
+// @ts-expect-error an adapter builds
+export const noBuild: Adapter = { name: 'mine' }
+expectTypeOf<Adapter['build']>().toEqualTypeOf<(ctx: AdapterContext) => Promise<void>>()
+expectTypeOf<Adapter['runtimes']>().toEqualTypeOf<Runtime[] | undefined>()
+expectTypeOf<Adapter['serverTarget']>().toEqualTypeOf<'node' | 'bun' | 'browser' | undefined>()
+expectTypeOf<AdapterContext>().toExtend<{
+  root: string
+  outDir: string
+  clientDir: string
+  serverEntry: string
+  prerendered: string[]
+  log: (message: string) => void
+}>()
+expectTypeOf<AdapterContext['images']>().toEqualTypeOf<AdapterImages | undefined>()
+expectTypeOf<AdapterImages>().toEqualTypeOf<{
+  loader: string
+  widths: number[]
+  quality: number
+  remote: string[]
+}>()
+expectTypeOf<AdapterToolContext>().toExtend<{ root: string; srcDir: string }>()
+expectTypeOf<Adapter['devPlatform']>().toEqualTypeOf<
+  ((ctx: AdapterToolContext) => Promise<DevPlatform | undefined>) | undefined
+>()
+expectTypeOf<DevPlatform>().toExtend<{
+  platform: Record<string, unknown>
+  files: string[]
+  dispose: () => Promise<void>
+}>()
+expectTypeOf(checkAdapter).toEqualTypeOf<(adapter: Adapter | undefined, runtime: Runtime) => void>()
+
+// Smaller option groups.
+expectTypeOf<Budgets>().toEqualTypeOf<{ clientJs?: number; css?: number }>()
+expectTypeOf<RustOptions['release']>().toEqualTypeOf<boolean | undefined>()
+expectTypeOf<ServerOptions>().toHaveProperty('logs')
+expectTypeOf<ServerOnlyConfig>().toEqualTypeOf<{ dirs?: string[] }>()
+expectTypeOf<RoutesConfig['checkIds']>().toEqualTypeOf<'error' | 'warn' | false | undefined>()
+expectTypeOf<ApiConfig['base']>().toEqualTypeOf<string | undefined>()
+expectTypeOf<ResolvedApi['validateResponses']>().toEqualTypeOf<boolean>()
+expectTypeOf<ResolvedApi['openapiPath']>().toEqualTypeOf<string | null>()
+
+// i18n: written with a source and locales; resolved with every default.
+expectTypeOf<I18nConfig>().toExtend<{ source: string; locales: string[] }>()
+// @ts-expect-error i18n needs its locales
+export const noLocales: I18nConfig = { source: 'en' }
+expectTypeOf(resolveI18n).toEqualTypeOf<(root: string, i: I18nConfig) => ResolvedI18n>()
+expectTypeOf<ResolvedI18n['routing']>().toEqualTypeOf<
+  'prefix' | 'prefix-except-source' | 'domain' | 'query' | 'none'
+>()
+expectTypeOf<ResolvedI18n['cookie']>().toEqualTypeOf<{ name: string; maxAge: number } | false>()
+
+// loadConfig: every default filled in.
+expectTypeOf(loadConfig('.')).toEqualTypeOf<Promise<ResolvedConfig>>()
+expectTypeOf<ResolvedConfig['backend']['runtime']>().toEqualTypeOf<Runtime>()
+expectTypeOf<ResolvedConfig['port']>().toEqualTypeOf<number>()
+expectTypeOf<ResolvedConfig['budgets']>().toEqualTypeOf<Required<Budgets>>()
+expectTypeOf<ResolvedConfig['i18n']>().toEqualTypeOf<ResolvedI18n | undefined>()
+expectTypeOf<ResolvedConfig['api']>().toEqualTypeOf<ResolvedApi>()
+// @ts-expect-error the stage is a known one
+loadConfig('.', 'staging')
+
+// Asset paths and images.
+expectTypeOf(underAssets).toEqualTypeOf<(assetsPrefix: string, url: string) => string>()
+expectTypeOf(resolveAssetsPrefix).toEqualTypeOf<(value?: string) => string>()
+expectTypeOf(resolveImages('.')).toEqualTypeOf<ResolvedConfig['images']>()
+expectTypeOf(resolveImages).parameter(0).toBeString()

@@ -558,7 +558,9 @@
       "rfc": "0020",
       "id": "type-tests",
       "feature": "type tests for every public export",
-      "status": "todo"
+      "status": "done",
+      "commit": "9586475",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0021",

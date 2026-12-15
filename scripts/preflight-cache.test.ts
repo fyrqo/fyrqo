@@ -109,6 +109,8 @@ describe('hashes', () => {
       'gen-check',
       'test:scripts/code-scanning',
       'test:scripts/preflight-cache',
+      // It lists the package's exports with the registry's workspace, whose config names docs/.
+      'test:scripts/public-types',
       'test:scripts/registry',
       'test:scripts/tracker',
     ])

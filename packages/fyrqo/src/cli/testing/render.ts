@@ -1,9 +1,13 @@
+import type { JSX } from '#core'
 import { hydrate as hydrateDom, render as renderDom } from '#dom'
 import { renderToString } from '#server/runtime'
 import { importForServer } from './compile.ts'
 
-/** What a component renders to (a node, text, a list, a function of them). */
-type Value = Parameters<typeof renderDom>[0] extends () => infer V ? V : never
+/**
+ * What a component renders to (a node, text, a list, a function of them). The DOM runtime takes `unknown` here;
+ * the public `render` takes elements only, so a value that renders nothing is a type error.
+ */
+type Value = JSX.Element
 
 /** A rendered component, with queries over what it rendered. */
 export interface Rendered extends Queries {

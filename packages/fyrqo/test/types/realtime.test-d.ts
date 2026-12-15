@@ -1,0 +1,99 @@
+// Type tests of `fyrqo/realtime` (RFC 0020). Type-checked by `bun run typecheck`, never run.
+import { expectTypeOf } from 'bun:test'
+import { s } from 'fyrqo/openapi'
+import {
+  type ChannelContract,
+  ChannelError,
+  type ChannelId,
+  type Channels,
+  type Conn,
+  type Connection,
+  type ConnectOptions,
+  channel,
+  connect,
+  type IpcTransport,
+  type PeerOptions,
+  type Problem,
+  peer,
+  type State,
+  setIpcTransport,
+  type Transport,
+} from 'fyrqo/realtime'
+
+// channel: a contract of client events, server events and RPCs, each with a schema.
+const chat = channel({
+  client: { say: s.object({ text: s.string() }) },
+  server: { said: s.object({ text: s.string(), from: s.string() }) },
+  rpc: { count: { input: s.object({ room: s.string() }), output: s.integer() } },
+})
+expectTypeOf(channel({})).toEqualTypeOf<
+  ChannelContract<Record<never, never>, Record<never, never>, Record<never, never>>
+>()
+type None = Record<never, never>
+expectTypeOf<ChannelContract<None, None, None>['__channel']>().toEqualTypeOf<true>()
+// @ts-expect-error events are schemas
+channel({ client: { say: 'text' } })
+
+// connect: the connection is typed by the contract it is given.
+const conn = connect<typeof chat>('chat')
+expectTypeOf(connect<typeof chat>('chat')).toEqualTypeOf<Connection<typeof chat>>()
+expectTypeOf(conn.emit).parameters.toEqualTypeOf<['say', { text: string }]>()
+expectTypeOf(conn.rpc.count).toEqualTypeOf<(input: { room: string }) => Promise<number>>()
+conn.on('said', (data) => expectTypeOf(data).toEqualTypeOf<{ text: string; from: string }>())
+// @ts-expect-error the client sends only its own events
+conn.emit('said', { text: 'x', from: 'y' })
+// @ts-expect-error an event's data is checked
+conn.emit('say', { text: 1 })
+expectTypeOf<Connection<typeof chat>['state']>().toEqualTypeOf<State>()
+expectTypeOf<Connection<typeof chat>['transport']>().toEqualTypeOf<Transport | null>()
+expectTypeOf<Connection<typeof chat>['onError']>().toEqualTypeOf<
+  (fn: (problem: Problem) => void) => () => void
+>()
+// Without a contract and with no channels declared, a name is not a known channel.
+expectTypeOf<ChannelId>().toBeNever()
+expectTypeOf<keyof Channels>().toBeNever()
+expectTypeOf(connect<typeof chat>('chat', { room: 'a', timeout: 5000 })).toEqualTypeOf<
+  Connection<typeof chat>
+>()
+// @ts-expect-error a channel's name is a declared one, or the contract is given
+connect('chat')
+
+// States, transports and options.
+expectTypeOf<State>().toEqualTypeOf<'connecting' | 'open' | 'closed'>()
+expectTypeOf<Transport>().toEqualTypeOf<'websocket' | 'sse' | 'ipc'>()
+expectTypeOf<ConnectOptions['transport']>().toEqualTypeOf<Transport | 'auto' | undefined>()
+expectTypeOf<ConnectOptions['reconnect']>().toEqualTypeOf<
+  { min?: number; max?: number } | false | undefined
+>()
+// @ts-expect-error the transports are websocket, sse and ipc
+export const badOptions: ConnectOptions = { transport: 'tcp' }
+
+// IPC: an in-process transport (Tauri).
+expectTypeOf(setIpcTransport).toEqualTypeOf<(transport: IpcTransport | null) => void>()
+expectTypeOf<IpcTransport['open']>().returns.toEqualTypeOf<
+  Promise<{ send(text: string): void; close(): void }>
+>()
+
+// Errors: a problem from the server.
+expectTypeOf(ChannelError).constructorParameters.toEqualTypeOf<[problem: Problem]>()
+expectTypeOf<ChannelError['problem']>().toEqualTypeOf<Problem>()
+expectTypeOf<Problem>().toExtend<{ type: string; title: string; status: number; detail?: string }>()
+
+// peer: WebRTC over a connection's `signal` event. Only an untyped connection is taken: a typed one is refused even
+// when its contract declares `signal` (its `emit` and `on` are narrower than what `peer` asks for).
+const signalling = connect<unknown>('rtc')
+expectTypeOf(peer(signalling, { to: 'other', initiator: true })).toEqualTypeOf<RTCPeerConnection>()
+expectTypeOf<PeerOptions>().toEqualTypeOf<{
+  to: string
+  initiator: boolean
+  rtc?: RTCConfiguration
+  event?: string
+}>()
+// @ts-expect-error a peer needs the other connection's id
+peer(signalling, { initiator: true })
+
+// Conn: a connection as the channel module sees it on the server (untyped: the contract is not applied there).
+expectTypeOf<Conn['id']>().toBeString()
+expectTypeOf<Conn['emit']>().toEqualTypeOf<(event: string, data?: unknown) => void>()
+expectTypeOf<Conn['to']>().returns.toEqualTypeOf<{ emit(event: string, data?: unknown): void }>()
+expectTypeOf<Conn['locals']>().toEqualTypeOf<Record<string, unknown>>()
