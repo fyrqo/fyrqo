@@ -32,6 +32,9 @@ import {
   fileFor,
   type Guard,
   type HeadData,
+  type HookLocals,
+  type HookRequestContext,
+  type HooksFile,
   type HrefArgs,
   type HrefOptions,
   hostPlatform,
@@ -59,12 +62,16 @@ import {
   type RevalidateRule,
   type RouteDef,
   type RouteId,
+  type RouteInfo,
   type RouteLayoutProps,
+  type RouteLocals,
   type RoutePageProps,
   type RouteParams,
   type Routes,
+  requestLocals,
   revalidateOf,
   revalidateRule,
+  routed,
   runAfter,
   runBefore,
   type SearchInput,
@@ -175,16 +182,62 @@ export const noDefault: PageModule = {}
 
 // Hooks: a before hook goes on, answers or adds locals; an after hook may replace the response.
 expectTypeOf<BeforeResult>().toEqualTypeOf<undefined | Response | { locals: Partial<Locals> }>()
-expectTypeOf<Before>().parameter(0).toEqualTypeOf<RequestContext>()
-expectTypeOf<After>().parameter(0).toEqualTypeOf<{ ctx: RequestContext; response: Response }>()
+// Hooks run past routing: their ctx has the matched route's id (a channel's path on a connection), never null.
+expectTypeOf<HookRequestContext>().toEqualTypeOf<
+  RequestContext & { route: RouteInfo<string | `/_fyrqo/ch/${string}`> }
+>()
+expectTypeOf<HookRequestContext['route']['id']>().toBeString()
+expectTypeOf<RequestContext['route']['id']>().toEqualTypeOf<string | null>()
+expectTypeOf<Before>().parameter(0).toEqualTypeOf<HookRequestContext>()
+expectTypeOf<After>().parameter(0).toEqualTypeOf<{ ctx: HookRequestContext; response: Response }>()
+expectTypeOf(routed).toEqualTypeOf<(ctx: RequestContext) => HookRequestContext>()
+// ctx.route: the id `href()` takes; a context named by a route has that route's id.
+expectTypeOf<RouteInfo<'/blog/[slug]'>>().toEqualTypeOf<{ readonly id: '/blog/[slug]' }>()
+expectTypeOf<RouteInfo['id']>().toEqualTypeOf<string | null>()
+// @ts-expect-error a route id is a string
+export type NumericRoute = RouteInfo<1>
+declare const info: RouteInfo<'/a'>
+// @ts-expect-error ctx.route is read-only
+info.id = '/a'
 export const addsUser: Before = () => ({ locals: { user: 'ada' } })
 // @ts-expect-error a before hook answers with a Response, not a string
 export const answersText: Before = () => 'no'
-expectTypeOf(sequence).toEqualTypeOf<(...hooks: Before[]) => Before>()
+// What before hooks return types ctx.locals: HookLocals joins what each adds, sync or async.
+expectTypeOf<
+  HookLocals<
+    | (() => { locals: { user: string } })
+    | (() => Promise<{ locals: { n: number } } | Response>)
+    | (() => undefined)
+  >
+>().toEqualTypeOf<{ user: string } & { n: number }>()
+expectTypeOf<HookLocals<() => undefined>>().toBeUnknown()
+// sequence keeps them: one hook that adds both.
+const both = sequence(
+  () => ({ locals: { user: 'ada' } }),
+  async () => ({ locals: { n: 1 } }),
+)
+expectTypeOf(both).parameter(0).toEqualTypeOf<HookRequestContext>()
+expectTypeOf(both).returns.resolves.toEqualTypeOf<
+  Response | { locals: { user: string } & { n: number } }
+>()
+expectTypeOf(both).toExtend<Before>()
+expectTypeOf(sequence(addsUser, async () => undefined)).toExtend<Before>()
+// @ts-expect-error a before hook answers with a Response, not a string
+sequence(() => 'no')
+// RouteLocals: what Locals declares plus what the hooks of a route add (none here: no routes, no src/hooks.ts).
+expectTypeOf<RouteLocals>().toEqualTypeOf<Locals>()
+expectTypeOf<RouteLocals<'/x'>>().toEqualTypeOf<Locals>()
+expectTypeOf<RequestContext['locals']>().toEqualTypeOf<RouteLocals>()
+expectTypeOf<keyof HooksFile>().toBeNever()
+expectTypeOf(requestLocals).toEqualTypeOf<(seed?: Record<string, unknown>) => RouteLocals>()
+expectTypeOf(requestLocals({ a: 1 })).toEqualTypeOf<RouteLocals>()
+expectTypeOf(runBefore).parameters.toEqualTypeOf<
+  [hooks: readonly Before[], ctx: HookRequestContext]
+>()
 expectTypeOf(runBefore).returns.toEqualTypeOf<Promise<Response | undefined>>()
 expectTypeOf(runAfter).returns.toEqualTypeOf<Promise<Response>>()
 expectTypeOf(runAfter).parameters.toEqualTypeOf<
-  [hooks: readonly After[], ctx: RequestContext, response: Response]
+  [hooks: readonly After[], ctx: HookRequestContext, response: Response]
 >()
 // background keeps the hook's parameters and returns nothing.
 expectTypeOf(background((_ctx: RequestContext, n: number) => n)).toEqualTypeOf<

@@ -2,7 +2,11 @@
 import { expectTypeOf } from 'bun:test'
 import type * as router from 'fyrqo/router'
 import {
+  type After,
   type AuditSink,
+  type Before,
+  type BeforeResult,
+  background,
   type CacheDirectives,
   type CacheEntry,
   type CacheHeader,
@@ -14,6 +18,8 @@ import {
   type Handle,
   type HandleError,
   type HookContext,
+  type HookLocals,
+  type HookRequestContext,
   HttpError,
   href,
   type Init,
@@ -28,6 +34,8 @@ import {
   type Revalidate,
   type RevalidateOptions,
   type RouteId,
+  type RouteInfo,
+  type RouteLocals,
   type RouteParams,
   redirect,
   revalidatePath,
@@ -36,6 +44,7 @@ import {
   type SearchParams,
   type SessionSettings,
   type SessionStore,
+  sequence,
   sleep,
   type TypedResponse,
 } from 'fyrqo/server'
@@ -56,6 +65,21 @@ expectTypeOf<RevalidateOptions>().toEqualTypeOf<router.RevalidateOptions>()
 expectTypeOf<RouteId>().toEqualTypeOf<router.RouteId>()
 expectTypeOf<RouteParams<'/x'>>().toEqualTypeOf<router.RouteParams<'/x'>>()
 expectTypeOf<SearchParams<'/x'>>().toEqualTypeOf<router.SearchParams<'/x'>>()
+// The hook types and helpers, for src/hooks.ts (tested in router.test-d.ts).
+expectTypeOf<Before>().toEqualTypeOf<router.Before>()
+expectTypeOf<After>().toEqualTypeOf<router.After>()
+expectTypeOf<BeforeResult>().toEqualTypeOf<router.BeforeResult>()
+expectTypeOf<HookRequestContext>().toEqualTypeOf<router.HookRequestContext>()
+expectTypeOf<HookLocals<() => { locals: { user: string } }>>().toEqualTypeOf<
+  router.HookLocals<() => { locals: { user: string } }>
+>()
+expectTypeOf<RouteInfo<'/a'>>().toEqualTypeOf<router.RouteInfo<'/a'>>()
+expectTypeOf<RouteLocals<'/x'>>().toEqualTypeOf<router.RouteLocals<'/x'>>()
+expectTypeOf(background).toEqualTypeOf<typeof router.background>()
+expectTypeOf(sequence).toEqualTypeOf<typeof router.sequence>()
+expectTypeOf(sequence(() => ({ locals: { user: 'ada' } }))).returns.resolves.toEqualTypeOf<
+  Response | { locals: { user: string } }
+>()
 
 // json: a Response that keeps its body's type, for the typed client.
 const user = json({ id: 1, name: 'Ada' })
@@ -95,7 +119,8 @@ expectTypeOf(runtime({ ts: (s: string) => s.length, rust: 'server::len' })).toEq
 runtime({ ts: () => 1 })
 
 // Hooks of src/hooks.ts.
-expectTypeOf<HookContext>().toEqualTypeOf<Omit<RequestContext, 'params' | 'search'>>()
+// handle runs before routing: no params, search or route yet.
+expectTypeOf<HookContext>().toEqualTypeOf<Omit<RequestContext, 'params' | 'search' | 'route'>>()
 expectTypeOf<Handle>().parameter(0).toEqualTypeOf<{
   ctx: HookContext
   resolve: (ctx: HookContext) => Promise<Response>

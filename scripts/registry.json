@@ -1556,7 +1556,7 @@
     "packages/fyrqo/test/types/config.test-d.ts": {"module":"packages/fyrqo/test/types","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/config.ts"]},
     "packages/fyrqo/test/types/fmt.test-d.ts": {"module":"packages/fyrqo/test/types","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/fmt.ts"]},
     "packages/fyrqo/test/types/fyrqo-core.test-d.tsx": {"module":"packages/fyrqo/test/types","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/index.ts","packages/fyrqo/src/cli/jsx-runtime.ts"]},
-    "packages/fyrqo/test/types/fyrqo-routes.test-d.ts": {"module":"packages/fyrqo/test/types","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/index.ts"]},
+    "packages/fyrqo/test/types/fyrqo-routes.test-d.ts": {"module":"packages/fyrqo/test/types","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/index.ts"],"lazy":["packages/fyrqo/src/router/index.ts"]},
     "packages/fyrqo/test/types/i18n.test-d.ts": {"module":"packages/fyrqo/test/types","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/i18n.ts"],"lazy":["packages/fyrqo/src/cli/config.ts"]},
     "packages/fyrqo/test/types/image.test-d.tsx": {"module":"packages/fyrqo/test/types","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/image.ts","packages/fyrqo/src/cli/jsx-runtime.ts"],"types":["packages/fyrqo/src/cli/index.ts"]},
     "packages/fyrqo/test/types/jobs.test-d.ts": {"module":"packages/fyrqo/test/types","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/jobs.ts","packages/fyrqo/src/cli/openapi.ts"],"lazy":["packages/fyrqo/src/router/index.ts"]},

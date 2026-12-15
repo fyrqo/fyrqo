@@ -141,6 +141,25 @@ const getUser = route(
   },
 )
 expectTypeOf(getUser).toExtend<RouteHandler>()
+// A method's own before hooks get the typed input, and what they return types the handler's ctx.locals.
+route(
+  {
+    params: s.object({ id: s.string() }),
+    before: [
+      (_ctx, input) => {
+        expectTypeOf(input.params).toEqualTypeOf<{ id: string }>()
+        return { locals: { owner: input.params.id } }
+      },
+    ],
+  },
+  async (ctx) => {
+    expectTypeOf(ctx.locals.owner).toBeString()
+    expectTypeOf(ctx.route.id).toBeString()
+    return new Response()
+  },
+)
+// @ts-expect-error a before hook answers with a Response, not a string
+route({ before: [() => 'no'] }, async () => new Response())
 expectTypeOf<TypedRouteHandler<undefined, undefined, undefined, string>>().toExtend<RouteHandler>()
 expectTypeOf(route({ responses: { 200: User } }, async () => new Response())).toExtend<
   TypedRouteHandler<undefined, undefined, undefined, Infer<typeof User>>

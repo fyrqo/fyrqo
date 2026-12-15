@@ -12,6 +12,7 @@ import {
   type ErrorProps,
   type Guard,
   type HeadData,
+  type HookLocals,
   type HrefArgs,
   type HrefOptions,
   href,
@@ -26,12 +27,15 @@ import {
   type Platform,
   type RequestContext,
   type RouteId,
+  type RouteInfo,
+  type RouteLocals,
   type RouteParams,
   type SearchInput,
   type SearchParams,
   type Session,
   type SessionData,
 } from 'fyrqo'
+import type * as router from 'fyrqo/router'
 
 // Ids: no routes declared, so none is valid.
 expectTypeOf<RouteId>().toBeNever()
@@ -139,6 +143,13 @@ expectTypeOf<Session['authAge']>().returns.toEqualTypeOf<number | undefined>()
 
 // Locals: any key, unknown values, until the app declares its own.
 expectTypeOf<Locals['user']>().toBeUnknown()
+// ctx.locals of a route: Locals plus what the before hooks return (none declared here); ctx.route its id.
+expectTypeOf<RouteLocals<'/x'>>().toEqualTypeOf<Locals>()
+expectTypeOf<RouteLocals>().toEqualTypeOf<router.RouteLocals>()
+expectTypeOf<HookLocals<() => { locals: { user: string } }>>().toEqualTypeOf<{ user: string }>()
+expectTypeOf<HookLocals<() => Promise<Response>>>().toBeUnknown()
+expectTypeOf<RouteInfo<'/x'>['id']>().toEqualTypeOf<'/x'>()
+expectTypeOf<RouteInfo>().toEqualTypeOf<router.RouteInfo>()
 
 // Platform: empty until `fyrqo sync` writes the adapter's bindings.
 expectTypeOf<keyof Platform>().toBeNever()
