@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { compare, failed, REPORT, SUITES, table } from './bench-compare.ts'
+import { compare, failed, REPORT, roundOrder, SUITES, table } from './bench-compare.ts'
 
 const suite = { fail: 0.15 }
 
@@ -50,4 +50,13 @@ test('the table shows both values and the ratio', () => {
   const out = table(compare({ a: [11] }, { a: [10] }, suite), 'main')
   expect(out).toContain('| Measure | main | this | Ratio | |')
   expect(out).toContain('| a | 10.000 | 11.000 | 1.10 | worse |')
+})
+
+test('the head and the base take turns running first, so an order effect falls on both', () => {
+  const firsts = Array.from({ length: 10 }, (_, i) => roundOrder(i)[0])
+  expect(firsts.filter((s) => s === 'head')).toHaveLength(5)
+  expect(roundOrder(0)).toEqual(['head', 'base'])
+  expect(roundOrder(1)).toEqual(['base', 'head'])
+  // The confirming rounds go on alternating where the first ones stopped.
+  expect(roundOrder(5)).toEqual(['base', 'head'])
 })
