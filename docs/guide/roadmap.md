@@ -72,6 +72,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0027 Custom elements: defined when a page has them, typed in JSX](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0027-custom-elements.md) | Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX | 0 of 1 |
 | [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 3 of 8 |
 | [0029 Profiling and maintainability](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0029-profiling-and-maintainability.md) | Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code | 5 of 6 |
+| [0031 Plugins, services and the server](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0031-plugins-services-and-the-server.md) | every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments | 0 of 15 |
 
 ### Every feature
 
@@ -234,6 +235,24 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ slow-request logs with their phases (server.profile.slow), both runtimes ([affdf29](https://github.com/fyrqo/fyrqo/commit/affdf29), 2026-12-14)
 - ✅ CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) ([d260dd5](https://github.com/fyrqo/fyrqo/commit/d260dd5), 2026-12-15)
 - split the largest files (handler, schema, build, compiler/i18n) without behaviour change
+
+#### RFC 0031: Plugins, services and the server
+
+- the plugin API on both runtimes: definePlugin, order, derive, rule keys, routes, lifecycle, types from fyrqo sync, a Rust trait
+- compression, ETag, the nosniff and Referrer-Policy headers and HTTP/3 opt-in; a csrf switch
+- the built-ins (cors, rateLimit, cache, compression, etag, securityHeaders, sessions, idempotency, openapi, apiDocs, health, metrics, profile, telemetry, logs, requestId) on the plugin API, with migration warnings
+- tls: true without files makes a self-signed certificate, kept across restarts, on both runtimes
+- mutual TLS: clientCa, clientCert require or request, the peer certificate on ctx.tls.peer
+- several listen addresses, IPv6 and Unix sockets
+- a separate admin port for health, readiness, metrics and profiles
+- PROXY protocol v1 and v2 for the client address behind an L4 load balancer
+- onStart and onStop in hooks, services and plugins
+- services as start files (defineService) with port, host, TLS, runtime and route lists; fyrqo start <service>; host routing; start() from fyrqo/serve
+- API reference: nested groups from route(), docs exports and folders, with order, descriptions and hidden routes
+- API reference: status, deprecated-since and sunset dates, successor, badges and filters, versions with a changelog from fyrqo api diff
+- API reference: environments from servers, Try it with credentials and a request builder, rate limits, cache, webhooks, schemas, code samples, a service switcher
+- a codec interface by Content-Type and Accept, with a conformance suite, on both runtimes
+- a client that disconnects aborts ctx.signal and the outbound calls made with it, on both runtimes
 
 <!-- tracker:end -->
 

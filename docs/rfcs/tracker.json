@@ -57,6 +57,10 @@
     "0029": {
       "title": "Profiling and maintainability",
       "adds": "Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code"
+    },
+    "0031": {
+      "title": "Plugins, services and the server",
+      "adds": "every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments"
     }
   },
   "features": [
@@ -854,6 +858,96 @@
       "rfc": "0029",
       "id": "split-large-files",
       "feature": "split the largest files (handler, schema, build, compiler/i18n) without behaviour change",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "plugins-api",
+      "feature": "the plugin API on both runtimes: definePlugin, order, derive, rule keys, routes, lifecycle, types from fyrqo sync, a Rust trait",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "defaults-opt-in",
+      "feature": "compression, ETag, the nosniff and Referrer-Policy headers and HTTP/3 opt-in; a csrf switch",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "plugins-builtins",
+      "feature": "the built-ins (cors, rateLimit, cache, compression, etag, securityHeaders, sessions, idempotency, openapi, apiDocs, health, metrics, profile, telemetry, logs, requestId) on the plugin API, with migration warnings",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "tls-self-signed",
+      "feature": "tls: true without files makes a self-signed certificate, kept across restarts, on both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "mtls",
+      "feature": "mutual TLS: clientCa, clientCert require or request, the peer certificate on ctx.tls.peer",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "listen-addresses",
+      "feature": "several listen addresses, IPv6 and Unix sockets",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "admin-port",
+      "feature": "a separate admin port for health, readiness, metrics and profiles",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "proxy-protocol",
+      "feature": "PROXY protocol v1 and v2 for the client address behind an L4 load balancer",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "lifecycle-hooks",
+      "feature": "onStart and onStop in hooks, services and plugins",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "service-entries",
+      "feature": "services as start files (defineService) with port, host, TLS, runtime and route lists; fyrqo start <service>; host routing; start() from fyrqo/serve",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "api-docs-groups",
+      "feature": "API reference: nested groups from route(), docs exports and folders, with order, descriptions and hidden routes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "api-docs-lifecycle",
+      "feature": "API reference: status, deprecated-since and sunset dates, successor, badges and filters, versions with a changelog from fyrqo api diff",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "api-docs-live",
+      "feature": "API reference: environments from servers, Try it with credentials and a request builder, rate limits, cache, webhooks, schemas, code samples, a service switcher",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "body-codecs",
+      "feature": "a codec interface by Content-Type and Accept, with a conformance suite, on both runtimes",
+      "status": "todo"
+    },
+    {
+      "rfc": "0031",
+      "id": "abort-on-disconnect",
+      "feature": "a client that disconnects aborts ctx.signal and the outbound calls made with it, on both runtimes",
       "status": "todo"
     }
   ]
