@@ -538,14 +538,9 @@ impl Server {
         {
             return fyrqo::text("Not Found", 404);
         }
-        let param = |name: &str| {
-            parts.uri.query().and_then(|q| {
-                q.split('&').find_map(|kv| {
-                    let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-                    (k == name).then(|| v.to_string())
-                })
-            })
-        };
+        // Read as `URLSearchParams` reads them (`+` and percent-escapes decoded), so `?cpu=%35` is 5 on both runtimes.
+        let pairs = fyrqo::url::query_pairs(parts.uri.query().unwrap_or(""));
+        let param = |name: &str| pairs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
         let heap = param("heap").is_some();
         let mut r = if let Some(seconds) = param("cpu") {
             cpu_response(crate::profile::cpu_profile(p, &seconds).await)

@@ -128,11 +128,36 @@ describe('cpu profiles', () => {
       expect([bad, res.status]).toEqual([bad, 400])
       expect(await res.text()).toContain(`at most ${PROFILE_CPU_MAX_SECONDS}`)
     }
+    // Encoded, a bad value is still bad: ` 5`, `-1`, `1e1`.
+    for (const bad of ['%205', '%2D1', '1%651']) {
+      const res = await get(s, `/_fyrqo/profile?cpu=${bad}`, 's3cret')
+      expect([bad, res.status]).toEqual([bad, 400])
+    }
     expect(f.started).toBe(0)
     expect(cpuSeconds('')).toBe(PROFILE_CPU_SECONDS)
     expect(cpuSeconds('0.25')).toBe(0.25)
     expect(cpuSeconds(String(PROFILE_CPU_MAX_SECONDS))).toBe(PROFILE_CPU_MAX_SECONDS)
     expect(cpuSeconds('60.5')).toBeNull()
+  })
+
+  test('the seconds are read percent-decoded, as the Rust server reads them', async () => {
+    const f = fake()
+    const s = createServer(app, { profile: true, env }, { host: 'node', profiler: f.profiler })
+    // `%35` is 5 seconds: past the bounds check (a client gone at once ends it without the wait).
+    const gone = new AbortController()
+    gone.abort()
+    const five = await s.fetch(
+      new Request('http://x/_fyrqo/profile?cpu=%35', {
+        headers: { authorization: 'Bearer s3cret' },
+        signal: gone.signal,
+      }),
+    )
+    expect(five.status).toBe(200)
+    // `0%2E05` is 0.05 seconds: it waits that long.
+    const started = performance.now()
+    expect((await get(s, '/_fyrqo/profile?cpu=0%2E05', 's3cret')).status).toBe(200)
+    expect(performance.now() - started).toBeGreaterThanOrEqual(40)
+    expect(f.started).toBe(2)
   })
 
   test('one at a time: a second profile while one runs is 409', async () => {

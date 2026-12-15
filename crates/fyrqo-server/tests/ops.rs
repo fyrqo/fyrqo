@@ -204,7 +204,8 @@ async fn cpu_profiles_want_the_token_and_bounded_seconds() {
     assert_eq!(none.status(), 404);
     assert_eq!(text(none).await, "CPU profiles need FYRQO_PROFILE_TOKEN outside dev.");
     // The seconds are bounded, by the same rule as `fyrqo/serve`.
-    for bad in ["0", "-1", "abc", "1e1", "%205", "5.", "61", "inf", "NaN"] {
+    // Encoded, a bad value is still bad: ` 5`, `-1`, `1e1`.
+    for bad in ["0", "-1", "abc", "1e1", "%205", "%2D1", "1%651", "5.", "61", "inf", "NaN"] {
         let r = locked.fetch(get(&format!("/_fyrqo/profile?cpu={bad}"), &auth), None).await;
         assert_eq!(r.status(), 400, "{bad}");
         assert!(text(r).await.contains("at most 60"), "{bad}");
@@ -213,6 +214,13 @@ async fn cpu_profiles_want_the_token_and_bounded_seconds() {
     assert_eq!(fyrqo_server::profile::cpu_seconds("0.25"), Some(0.25));
     assert_eq!(fyrqo_server::profile::cpu_seconds("60"), Some(60.0));
     assert_eq!(fyrqo_server::profile::cpu_seconds("60.5"), None);
+    // The query is percent-decoded, as `URLSearchParams` does: `?cpu=%35` is 5 seconds, and `?cpu=%30.%35` 0.5.
+    // Past the bounds check either way: without the profiler 501, with it a profile (the 409 test runs one).
+    #[cfg(not(feature = "cpu-profile"))]
+    for encoded in ["%35", "%30.%35", "0%2E5"] {
+        let r = locked.fetch(get(&format!("/_fyrqo/profile?cpu={encoded}"), &auth), None).await;
+        assert_eq!(r.status(), 501, "{encoded}");
+    }
     // A build without the CPU profiler says how to get one (the profiling build is `a_cpu_profiling_build_…`).
     #[cfg(not(feature = "cpu-profile"))]
     {
@@ -260,6 +268,6 @@ async fn a_cpu_profiling_build_serves_pprof_profiles_one_at_a_time() {
     // pprof's sample types are in the profile's string table.
     let has = |needle: &[u8]| proto.windows(needle.len()).any(|w| w == needle);
     assert!(has(b"samples") && has(b"nanoseconds"), "{} bytes", proto.len());
-    // Once it ended, the next one runs.
-    assert_eq!(s.fetch(get("/_fyrqo/profile?cpu=0.05", &auth), None).await.status(), 200);
+    // Once it ended, the next one runs; its seconds percent-encoded (`0.05`) read as `URLSearchParams` reads them.
+    assert_eq!(s.fetch(get("/_fyrqo/profile?cpu=0%2E05", &auth), None).await.status(), 200);
 }
