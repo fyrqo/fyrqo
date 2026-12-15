@@ -410,7 +410,9 @@
       "rfc": "0018",
       "id": "pci",
       "feature": "script inventory and change reporting",
-      "status": "todo"
+      "status": "done",
+      "commit": "5fd76ef",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0018",
