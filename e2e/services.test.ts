@@ -17,6 +17,15 @@ cpSync(join(root, 'examples', 'services'), app, {
   filter: (src) => !/[/\\](node_modules|dist|\.fyrqo)$/.test(src),
 })
 symlinkSync(join(root, 'examples', 'services', 'node_modules'), join(app, 'node_modules'), 'dir')
+// The example's tsconfig extends the repository's (`../../tsconfig.json`): from the copy, by its absolute path.
+const tsconfig = join(app, 'tsconfig.json')
+writeFileSync(
+  tsconfig,
+  readFileSync(tsconfig, 'utf8').replace(
+    '"../../tsconfig.json"',
+    JSON.stringify(join(root, 'tsconfig.json')),
+  ),
+)
 // The built services listen on their configured ports: moved, so a run never meets another's.
 const config = join(app, 'fyrqo.config.ts')
 writeFileSync(
@@ -46,7 +55,8 @@ test('fyrqo dev: one port, a prefix or host per service; a broken one leaves the
   const dev = Bun.spawn(['bun', cli, 'dev', '--port', String(port), '--strict-port'], {
     cwd: app,
     stdout: 'ignore',
-    stderr: 'ignore',
+    // What a failing build or start says, in the test's output.
+    stderr: 'inherit',
   })
   procs.push(dev)
   try {
@@ -75,6 +85,7 @@ test('fyrqo dev: one port, a prefix or host per service; a broken one leaves the
     await until(async () => (await health()).status === 200)
   } finally {
     dev.kill()
+    await dev.exited
   }
 })
 
@@ -82,6 +93,7 @@ test('fyrqo build and fyrqo start: each service from dist/<name>, on its own por
   const build = Bun.spawnSync(['bun', cli, 'build', 'web', 'billing'], {
     cwd: app,
     stdout: 'ignore',
+    // What a failing build or start says, in the test's output.
     stderr: 'inherit',
   })
   expect(build.exitCode).toBe(0)
@@ -89,7 +101,7 @@ test('fyrqo build and fyrqo start: each service from dist/<name>, on its own por
     cwd: app,
     env: { ...process.env, BILLING_URL: 'http://127.0.0.1:4982' },
     stdout: 'ignore',
-    stderr: 'ignore',
+    stderr: 'inherit',
   })
   procs.push(start)
   try {
@@ -102,5 +114,6 @@ test('fyrqo build and fyrqo start: each service from dist/<name>, on its own por
     expect((await fetch('http://127.0.0.1:4982/docs/api')).status).toBe(200)
   } finally {
     start.kill()
+    await start.exited
   }
 })

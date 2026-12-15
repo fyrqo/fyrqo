@@ -15,3 +15,8 @@ export const SERVICE_FILE = 'service.json'
 export const SERVICE_DOCUMENT_FILE = 'openapi.json'
 /** The header the shared dev port sets on a request it sends to a service under `/<name>`: the prefix it took off. */
 export const FORWARDED_PREFIX_HEADER = 'x-forwarded-prefix'
+/**
+ * Set by `fyrqo start` on the process it runs each service in: the service then stops when its parent's pipe
+ * closes, so no service outlives the command, even one killed with SIGKILL.
+ */
+export const START_PARENT_ENV = 'FYRQO_START_PARENT'

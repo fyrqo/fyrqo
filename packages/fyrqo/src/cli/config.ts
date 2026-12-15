@@ -1205,8 +1205,7 @@ async function resolveConfig(
   input: FyrqoConfig,
   written: FyrqoConfig,
 ): Promise<ResolvedConfig> {
-  // The built-in plugins (`fyrqo/plugins`, RFC 0031 §1): their options where their old keys are, which the rest
-  // reads, on both runtimes. Each plugin's `validate` sees the config as written (a service's, merged).
+  // Built-in plugins (RFC 0031 §1): their options where their old keys are, which both runtimes read.
   const { config, plugins, oldKeys } = withBuiltins(input, checkPlugins(input))
   if (config !== input) assertValid(config, configSpec, CONFIG_FILE)
   const { runtime } = resolveBackend(config.backend, overrides)

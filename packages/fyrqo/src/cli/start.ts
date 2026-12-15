@@ -5,6 +5,7 @@
  */
 import cluster from 'node:cluster'
 import { join } from 'node:path'
+import { START_PARENT_ENV } from '#config/defaults-services'
 import { loadConfig } from './config.ts'
 import { start, startBuild } from './run-build.ts'
 
@@ -20,6 +21,19 @@ function serverFlags(argv: readonly string[], names: readonly string[]): string[
     else if (!a.startsWith('--root=') && !names.includes(a)) out.push(a)
   }
   return out
+}
+
+/**
+ * A service `fyrqo start` runs in a process of its own stops when that command ends: its stdin, a pipe the command
+ * holds, closes then. A signal would be forwarded too, but a command killed with SIGKILL forwards nothing.
+ */
+function stopWithParent(running: { stop(): Promise<void> }): void {
+  const stop = (): void => {
+    void running.stop().finally(() => process.exit(0))
+  }
+  process.stdin.on('end', stop)
+  process.stdin.on('close', stop)
+  process.stdin.resume()
 }
 
 /** Runs one or more built services (or the app's build). `argv`: the command's own arguments. */
@@ -50,7 +64,9 @@ export async function startCommand(
   if (wanted.length === 1 && only !== undefined) {
     const running = await start(only, { dist: config.outDir, argv: flags })
     // Each worker process (`server.workers`) runs this too: the line is said once.
-    if (!cluster.isWorker) console.log(`\n  fyrqo start ${only} at ${running.url}\n`)
+    if (cluster.isWorker) return
+    console.log(`\n  fyrqo start ${only} at ${running.url}\n`)
+    if (process.env[START_PARENT_ENV] === '1') stopWithParent(running)
     return
   }
   // Several: a process each. `--port` would be the same for all, so each keeps its configured one.
@@ -69,8 +85,11 @@ export async function startCommand(
   const bin = join(import.meta.dir, '..', '..', 'bin', 'fyrqo.ts')
   const children = wanted.map((name) =>
     Bun.spawn([process.execPath, bin, 'start', name, ...shared, '--root', root], {
+      // A pipe this process holds and never writes: it closes when this process ends, however it ends.
+      stdin: 'pipe',
       stdout: 'inherit',
       stderr: 'inherit',
+      env: { ...process.env, [START_PARENT_ENV]: '1' },
     }),
   )
   for (const signal of ['SIGINT', 'SIGTERM'] as const)

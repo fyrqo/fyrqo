@@ -432,6 +432,52 @@ describe('`fyrqo build` and `fyrqo start` with services', () => {
     }
   })
 
+  test('`fyrqo start` runs each in a process of its own, and none outlives the command, even killed with SIGKILL', async () => {
+    const [web, billing] = [freePort(), freePort()]
+    const root = twoServices(
+      `export default { services: {
+  web: { entry: 'src/server.ts', port: ${web}, host: '127.0.0.1' },
+  billing: { entry: 'services/billing/server.ts', port: ${billing}, host: '127.0.0.1' },
+} }
+`,
+      { 'services/billing/server.ts': 'export default {}\n' },
+    )
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      await buildServices(root, {}, [], { sbom: false, version: '0.0.0' })
+    } finally {
+      log.mockRestore()
+    }
+    const cli = join(import.meta.dir, '..', '..', 'bin', 'fyrqo.ts')
+    const command = Bun.spawn([process.execPath, cli, 'start', '--workers', '1', '--root', root], {
+      stdout: 'ignore',
+      stderr: 'inherit',
+    })
+    const answers = (port: number, path: string): Promise<boolean> =>
+      fetch(`http://127.0.0.1:${port}${path}`).then(
+        (r) => r.ok,
+        () => false,
+      )
+    const until = async (check: () => Promise<boolean>): Promise<boolean> => {
+      for (let i = 0; i < 100; i++) {
+        if (await check()) return true
+        await Bun.sleep(100)
+      }
+      return false
+    }
+    try {
+      expect(await until(() => answers(web, '/api/hello'))).toBe(true)
+      expect(await until(() => answers(billing, '/invoices/1'))).toBe(true)
+      command.kill('SIGKILL')
+      await command.exited
+      const down = async () =>
+        !(await answers(web, '/api/hello')) && !(await answers(billing, '/invoices/1'))
+      expect(await until(down)).toBe(true)
+    } finally {
+      command.kill('SIGKILL')
+    }
+  })
+
   test('start() names a service that was not built', async () => {
     await expect(start('nope', { dist: join(create({}), 'dist') })).rejects.toThrow(
       'No built service "nope"',

@@ -2929,6 +2929,9 @@ What `cache()` takes: `app.cache` (the response cache of routes with `revalidate
 | `maxEntries?` | `number` | Responses kept by the default in-memory cache. |
 | `maxHosts?` | `number` | Hosts `revalidatePath` remembers for a custom cache store without `keys()` (TS runtime). |
 | `cdn?` | `Spec.CdnOptions` | Purging a CDN by tag: `revalidateTag()` drops the host's copies too. |
+
+<!-- api:end -->
+
 ## `fyrqo/serve`
 
 `start()`: a built service, launched from the app's own code. See [APIs and services](/docs/services#fyrqo-build-and-fyrqo-start).

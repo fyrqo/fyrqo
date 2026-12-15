@@ -362,7 +362,13 @@ describe("one CI job's units (--no-main, --only, --except)", () => {
     expect(crates).toContain('clippy:fyrqo')
     expect(crates).toContain('wasm32')
     expect(crates.some((id) => id.startsWith('parity:'))).toBe(false)
-    expect(parity).toEqual(['parity:basic', 'parity:rust-app', 'parity:i18n', 'parity:blog'])
+    expect(parity).toEqual([
+      'parity:basic',
+      'parity:rust-app',
+      'parity:i18n',
+      'parity:blog',
+      'parity:services',
+    ])
     expect([...crates, ...parity].sort()).toEqual(
       rust.filter((id) => reg.units[id]?.job === 'rust').sort(),
     )

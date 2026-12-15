@@ -296,20 +296,7 @@ async function writeServerEntry(
   // Jobs: src/jobs/<name>.ts.
   const jobs = jobsEntry(jobFiles(config), (f) => importPath(genDir, f))
   imports.push(...jobs.imports)
-  // Plugins (RFC 0031): the config's `plugins` expression, bundled as code (the config itself reaches the server
-  // as JSON). None listed, nothing imported.
-  const plugins =
-    config.plugins.length > 0
-      ? writePluginsModule(config.root, genDir, config.service?.entry)
-      : undefined
-  if (plugins)
-    imports.push(
-      `import { plugins } from ${JSON.stringify(plugins)}`,
-      "import { pluginHost } from '@fyrqo/server'",
-    )
-  // `onStart` / `onStop` (RFC 0031 §5): their code only in an app that has them (a plugin, or src/hooks.ts's).
-  const lifecycle = plugins !== undefined || (hooks !== undefined && hasLifecycle(hooks))
-  if (lifecycle) imports.push("import { serverLifecycle } from '@fyrqo/server'")
+  const { plugins, lifecycle } = pluginImports(config, genDir, hooks, imports)
   // The built-in plugins' code (RFC 0031 §1): only the parts the app uses.
   const builtins = serverEntryBuiltins(config)
   imports.push(...builtins.imports)
@@ -352,6 +339,31 @@ ${plugins ? '  const host = pluginHost(plugins, routes)\n' : ''}  return createA
   mkdirSync(genDir, { recursive: true })
   writeFileSync(file, code)
   return { file, scan }
+}
+
+/**
+ * Plugins (RFC 0031): the config's `plugins` expression, bundled as code (the config itself reaches the server as
+ * JSON), and `onStart` / `onStop` (§5), whose code is only in an app that has them (a plugin, or src/hooks.ts's).
+ * None listed, nothing imported.
+ */
+function pluginImports(
+  config: ResolvedConfig,
+  genDir: string,
+  hooks: string | undefined,
+  imports: string[],
+): { plugins: string | undefined; lifecycle: boolean } {
+  const plugins =
+    config.plugins.length > 0
+      ? writePluginsModule(config.root, genDir, config.service?.entry)
+      : undefined
+  if (plugins)
+    imports.push(
+      `import { plugins } from ${JSON.stringify(plugins)}`,
+      "import { pluginHost } from '@fyrqo/server'",
+    )
+  const lifecycle = plugins !== undefined || (hooks !== undefined && hasLifecycle(hooks))
+  if (lifecycle) imports.push("import { serverLifecycle } from '@fyrqo/server'")
+  return { plugins, lifecycle }
 }
 
 /** Whether any route file's text has `needle` (cheap: read, not imported; whatever the files are named). */

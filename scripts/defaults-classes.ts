@@ -194,6 +194,9 @@ export const CLASSES: Record<string, DefaultClass> = {
   SERVICE_DOCUMENT_FILE: fixed(
     "In the work folder, between one service's build and its siblings' reference pages: both ship together.",
   ),
+  START_PARENT_ENV: fixed(
+    'Between `fyrqo start` and the processes it runs, which ship together; never set by hand.',
+  ),
   FORWARDED_PREFIX_HEADER: fixed(
     'The de facto header proxies set for a stripped path prefix; `fyrqo dev` sets it as they do.',
   ),

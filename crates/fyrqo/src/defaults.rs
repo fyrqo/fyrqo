@@ -355,6 +355,7 @@ pub const SOURCEMAP_DIR: &str = "sourcemaps";
 pub const SPECULATION_EAGERNESS: &str = "moderate";
 pub const SQLITE_PATH: &str = ":memory:";
 pub const SRC_DIR: &str = "src";
+pub const START_PARENT_ENV: &str = "FYRQO_START_PARENT";
 pub const STATIC_DOTFILES: bool = false;
 pub const STATIC_ETAG: bool = false;
 pub const STATIC_HTML_EXTENSION: bool = true;

@@ -617,6 +617,7 @@ These can't be changed, and this is why.
 | `CORS_PROBE_HEADER` | `"x-fyrqo-probe"` | Never leaves the process: set and removed again on the same response. |
 | `SERVICE_FILE` | `"service.json"` | Read by `fyrqo start` and `start()` in the folder `fyrqo build` wrote: both ship together. |
 | `SERVICE_DOCUMENT_FILE` | `"openapi.json"` | In the work folder, between one service's build and its siblings' reference pages: both ship together. |
+| `START_PARENT_ENV` | `"FYRQO_START_PARENT"` | Between `fyrqo start` and the processes it runs, which ship together; never set by hand. |
 | `FORWARDED_PREFIX_HEADER` | `"x-forwarded-prefix"` | The de facto header proxies set for a stripped path prefix; `fyrqo dev` sets it as they do. |
 | `CHANNEL_TOKEN_BYTES` | `32` | 256 bits of randomness for a session token: a security floor, not a preference. |
 | `FAVICON_SIZES` | `[16,32,48]` | The sizes the platform asks for. |
