@@ -26,7 +26,8 @@
     "examples/*/.fyrqo/types/routes.d.ts",
     "examples/*/.fyrqo/types/data.d.ts",
     "examples/*/.fyrqo/types/security.d.ts",
-    "**/test/**/fixtures"
+    "**/test/**/fixtures",
+    "scripts/workers-env.d.ts"
   ],
   "compilerOptions": {
     "jsxImportSource": "fyrqo",

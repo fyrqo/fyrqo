@@ -654,6 +654,14 @@ export function units(files: string[], crateList: Crate[], root = ROOT): Record<
   out['gen-check'] = { kind: 'step', job: 'main', cmd: bunRun('gen:check'), inputs: 'everything' }
   out.lint = { kind: 'step', job: 'main', cmd: bunRun('lint'), inputs: 'biome' }
   out.typecheck = { kind: 'step', job: 'main', cmd: bunRun('typecheck'), inputs: 'typed' }
+  // The runtime sources under the Workers types (`@cloudflare/workers-types`, as `wrangler types` gives an app), where
+  // the DOM types differ from Bun's: `Response.json()` is `Promise<unknown>`.
+  out['typecheck:workers'] = {
+    kind: 'step',
+    job: 'main',
+    cmd: bunRun('typecheck:workers'),
+    inputs: 'typed',
+  }
   // The base commit is added when the preflight runs (it compares the branch with it).
   out['feature-docs'] = {
     kind: 'step',

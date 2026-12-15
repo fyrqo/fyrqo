@@ -45,6 +45,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run lint
       - run: bun run typecheck
+      - run: bun run typecheck:workers
       - run: bun scripts/gen-config-docs.ts --check
       # A feature changeset needs a docs/guide change in the same PR (or a reason in the changeset).
       - if: github.event_name == 'pull_request'

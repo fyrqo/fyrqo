@@ -16,6 +16,7 @@ bun install
 bun run test         # unit tests
 bun run e2e          # real-browser tests (Chrome)
 bun run typecheck
+bun run typecheck:workers  # the runtime sources against the Cloudflare Workers types
 bun run lint
 bun run size         # runtime budgets
 ```
