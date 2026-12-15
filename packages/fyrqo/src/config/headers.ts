@@ -42,13 +42,25 @@ export interface SecurityConfig {
   crossOriginResourcePolicy?: boolean | 'same-origin' | 'same-site' | 'cross-origin'
   /**
    * `strict`: every option not set takes its strictest value: the CSP with Trusted Types and `base-uri 'none'`,
-   * `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, and `sri`.
+   * `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `sri` and `report`.
    */
   preset?: 'strict'
   /** `X-Content-Type-Options`. `nosniff` by default. */
   contentTypeOptions?: 'nosniff' | false
   /** `Referrer-Policy`. `strict-origin-when-cross-origin` by default. */
   referrerPolicy?: string | false
+  /**
+   * Change reporting (PCI DSS 11.6.1): a response whose scripts or security headers differ from the build's inventory
+   * (`security/scripts.json`) is reported once per route and difference, to `securityReport` in `src/hooks.ts`, to
+   * this URL (a JSON `POST`), or else the console. `true`: the hook or the console. Off by default and in dev; the
+   * strict preset turns it on.
+   */
+  report?: boolean | string
+  /**
+   * Scripts of the app's own that pages may run, for the inventory: a URL (`https://js.example.com/v3`) or an inline
+   * script's `sha256-…` → why the page needs it.
+   */
+  scripts?: Record<string, string>
 }
 
 export { pathMatches } from './paths.ts'
@@ -215,6 +227,7 @@ export function resolveSecurity(security: SecurityConfig | undefined): SecurityC
     permissionsPolicy: true,
     hsts: { includeSubDomains: true, preload: true },
     sri: true,
+    report: true,
     ...s,
     csp,
   }

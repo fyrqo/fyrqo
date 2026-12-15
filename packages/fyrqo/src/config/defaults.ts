@@ -366,6 +366,7 @@ export const CSP_DIRECTIVES = [
  * host that serves the policy without replacing it (a static `_headers` file) only drops that source.
  */
 export const CSP_NONCE_SOURCE = "'nonce-{fyrqo}'"
+export const SECURITY_REPORT_MAX_ENTRIES = 1000 // `security.report`: differences remembered, each reported once
 
 // CORS (off unless `backend.cors` is set)
 export const CORS_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const

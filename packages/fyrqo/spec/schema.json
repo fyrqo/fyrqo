@@ -140,6 +140,10 @@
           "$ref": "#/$defs/PreferencesOptions",
           "description": "Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages."
         },
+        "securityReport": {
+          "$ref": "#/$defs/SecurityReportOptions",
+          "description": "`security.report`: responses whose scripts or security headers differ from the inventory are reported, once per route and difference."
+        },
         "session": {
           "$ref": "#/$defs/SessionOptions",
           "description": "`ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM)."
@@ -924,6 +928,29 @@
       "required": ["src", "width", "height", "format"],
       "description": "An image the build measured and encoded: what importing an image gives."
     },
+    "InventoryScript": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "description": "`sha256-…` of an inline script's text, as a CSP lists it; `sha384-…` of a file the build wrote, as `integrity` checks it. None for another site's file."
+        },
+        "src": {
+          "type": "string",
+          "description": "A file: the URL a page loads it from (`<script src>`, an island's module, a chunk they import)."
+        },
+        "reason": {
+          "$ref": "#/$defs/ScriptReason",
+          "description": "Why a script is on a page: what Fyrqo wrote it for, or `app` (the app's `security.scripts`)."
+        },
+        "why": {
+          "type": "string",
+          "description": "The app's own reason (`security.scripts`)."
+        }
+      },
+      "required": ["reason"],
+      "description": "A script a page can run."
+    },
     "IslandOptions": {
       "type": "object",
       "properties": {
@@ -1382,6 +1409,41 @@
       },
       "description": "Realtime channels: heartbeat, message size limit, transports."
     },
+    "ReportedHeader": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "In lower case."
+        },
+        "expected": {
+          "type": "string",
+          "description": "What the inventory says; none: absent."
+        },
+        "actual": {
+          "type": "string",
+          "description": "What the response had; none: absent."
+        }
+      },
+      "required": ["name"]
+    },
+    "ReportedScript": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "description": "An inline script's `sha256-…`: its text is not in the inventory."
+        },
+        "src": {
+          "type": "string",
+          "description": "A file's URL: not in the route's inventory, or with another `integrity`."
+        },
+        "integrity": {
+          "type": "string",
+          "description": "The tag's `integrity`, if it had one."
+        }
+      }
+    },
     "RevalidateDefaults": {
       "type": "object",
       "properties": {
@@ -1421,6 +1483,126 @@
         }
       },
       "description": "Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time."
+    },
+    "ScriptInventory": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "The format: `1`."
+        },
+        "build": {
+          "type": "string",
+          "description": "A hash of the rest: it changes whenever a script or a header does."
+        },
+        "reasons": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "What each `reason` is, in words: the justification a review asks for."
+        },
+        "routes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/InventoryScript"
+            }
+          },
+          "default": {},
+          "description": "Route id (`/checkout`, `/blog/[slug]`) → every script its pages can run. `*`: every script of the build, for pages no route matched."
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HeaderRule"
+          },
+          "default": [],
+          "description": "The security headers each path gets (CSP, HSTS, framing, COOP, CORP, `Permissions-Policy`, `Referrer-Policy`, `X-Content-Type-Options`), as rules applied in order. A nonce reads `{fyrqo}`."
+        },
+        "unlisted": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnlistedScript"
+          },
+          "default": [],
+          "description": "Scripts Fyrqo writes that are not listed, and why (data, not code)."
+        }
+      },
+      "required": ["version", "build"],
+      "description": "`security/scripts.json`: every script each page can run and the security headers it gets (PCI DSS 4.0, requirements 6.4.3 and 11.6.1)."
+    },
+    "ScriptReason": {
+      "type": "string",
+      "enum": [
+        "loader",
+        "island",
+        "router",
+        "before-paint",
+        "preference",
+        "locale",
+        "import-map",
+        "speculation-rules",
+        "streaming",
+        "head",
+        "app"
+      ],
+      "description": "Why a script is on a page: what Fyrqo wrote it for, or `app` (the app's `security.scripts`)."
+    },
+    "SecurityReport": {
+      "type": "object",
+      "properties": {
+        "build": {
+          "type": "string",
+          "description": "The inventory's `build`."
+        },
+        "route": {
+          "type": "string",
+          "description": "The route id; `*` when no route matched."
+        },
+        "path": {
+          "type": "string",
+          "description": "The request's path."
+        },
+        "at": {
+          "type": "string",
+          "description": "When, as an ISO 8601 time."
+        },
+        "scripts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportedScript"
+          },
+          "description": "Scripts in the page that the route's inventory doesn't list."
+        },
+        "headers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportedHeader"
+          },
+          "description": "Security headers whose value differs from the inventory (a nonce reads `{fyrqo}`)."
+        }
+      },
+      "required": ["build", "route", "path", "at", "scripts", "headers"],
+      "description": "A change report: what one response had that the inventory does not list. The same JSON on both runtimes."
+    },
+    "SecurityReportOptions": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Where each report is posted, as JSON."
+        },
+        "inventory": {
+          "$ref": "#/$defs/ScriptInventory"
+        }
+      },
+      "required": ["inventory"],
+      "description": "`security.report`: responses whose scripts or security headers differ from the inventory are reported, once per route and difference."
     },
     "ServeOptions": {
       "type": "object",
@@ -1988,6 +2170,19 @@
     "Transport": {
       "type": "string",
       "enum": ["websocket", "sse"]
+    },
+    "UnlistedScript": {
+      "type": "object",
+      "properties": {
+        "script": {
+          "type": "string",
+          "description": "The script, as a selector."
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": ["script", "why"]
     }
   }
 }

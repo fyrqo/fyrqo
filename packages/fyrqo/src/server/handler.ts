@@ -104,6 +104,7 @@ import {
   translateHead,
 } from './i18n.ts'
 import { idempotently } from './idempotency.ts'
+import { ANY_ROUTE, checkPage, type ReportTarget, type SecurityReporter } from './inventory.ts'
 import { type AppJobs, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
@@ -234,6 +235,8 @@ export interface Hooks {
   after?: readonly After[]
   handleError?: HandleError
   audit?: AuditSink
+  /** Where `security.report` sends change reports (pages whose scripts or security headers left the inventory). */
+  securityReport?: SecurityReporter
   init?: Init
   /** The app's own data drivers, in place of the `data` options of the same name (RFC 0023). */
   drivers?: Drivers
@@ -411,22 +414,43 @@ function speculationRules(o: AppOptions): string | undefined {
   })
 }
 
+/** An inline script Fyrqo writes, and why (`security/scripts.json`). */
+export interface InlineScript {
+  reason: Spec.ScriptReason
+  text: string
+}
+
+/**
+ * Every inline script a page of this build can have, with why it is there: what a Content Security Policy lists the
+ * hashes of, and the build's script inventory. The same for every page and request.
+ */
+export function inlineScriptsOf(
+  manifest: ClientManifest,
+  options: AppOptions = {},
+): InlineScript[] {
+  const out: InlineScript[] = [
+    { reason: 'streaming', text: SWAP_SCRIPT.slice('<script>'.length, -'</script>'.length) },
+  ]
+  if (manifest.loader) out.push({ reason: 'loader', text: loaderBody(manifest) })
+  if (manifest.importMap) out.push({ reason: 'import-map', text: manifest.importMap })
+  const rules = speculationRules(options)
+  if (rules) out.push({ reason: 'speculation-rules', text: rules })
+  if (options.head)
+    for (const text of inlineScripts(options.head)) out.push({ reason: 'head', text })
+  // Prerendered pages: preferences and the locale set before the first paint.
+  if (options.preferences?.declared?.length)
+    out.push({ reason: 'preference', text: options.preferences.script })
+  if (options.i18n?.script) out.push({ reason: 'locale', text: options.i18n.script })
+  for (const text of manifest.beforePaint ?? []) out.push({ reason: 'before-paint', text })
+  return out
+}
+
 /**
  * The bodies of every inline script a page of this build can have: what a Content Security Policy lists the hashes
  * of. The same for every page and request, so the policy is one string, computed at build time.
  */
 export function inlineScriptBodies(manifest: ClientManifest, options: AppOptions = {}): string[] {
-  const out = [SWAP_SCRIPT.slice('<script>'.length, -'</script>'.length)]
-  if (manifest.loader) out.push(loaderBody(manifest))
-  if (manifest.importMap) out.push(manifest.importMap)
-  const rules = speculationRules(options)
-  if (rules) out.push(rules)
-  if (options.head) out.push(...inlineScripts(options.head))
-  // Prerendered pages: preferences and the locale set before the first paint.
-  if (options.preferences?.declared?.length) out.push(options.preferences.script)
-  if (options.i18n?.script) out.push(options.i18n.script)
-  out.push(...(manifest.beforePaint ?? []))
-  return out
+  return inlineScriptsOf(manifest, options).map((s) => s.text)
 }
 
 /** What a page adds to the document for its locale and the reader's preferences. */
@@ -825,6 +849,8 @@ export function createHandler(app: App): Handler {
   if (cors) checkCors(cors)
   /** `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts. */
   const nonces = wantsNonce(headerRules)
+  /** `security.report`: pages compared with the build's inventory, after the response. */
+  const reports = app.options?.securityReport
   /** An audit event to `audit` in the hooks, else one JSON line on the console. */
   const writeAudit = (
     event: string,
@@ -1626,6 +1652,7 @@ export function createHandler(app: App): Handler {
       route: routeInfo(found.route),
     })
     const { route } = found
+    if (reports) routeOfRequest.set(request, route.pattern)
     const record = observed(request)
     if (record) record.route = route.pattern
     let leafAfter: readonly After[] | undefined
@@ -1762,6 +1789,7 @@ export function createHandler(app: App): Handler {
         app.options?.etag ?? ETAG,
       )
       if (headerRules.length > 0) response = withHeaderRules(request, response, headerRules, nonce)
+      if (reports) reportChanges(reports, request, response, platform)
       return cors ? withCors(request, response, cors) : response
     } catch (e) {
       if (e instanceof Response) return e
@@ -1770,6 +1798,31 @@ export function createHandler(app: App): Handler {
       const failed = plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
       return headerRules.length > 0 ? withHeaderRules(request, failed, headerRules) : failed
     }
+  }
+  /** A page compared with the inventory, in the background: its text is read from a copy, never from the answer. */
+  const reportChanges = (
+    options: Spec.SecurityReportOptions,
+    request: Request,
+    response: Response,
+    platform: unknown,
+  ): void => {
+    if (!(response.headers.get('content-type') ?? '').startsWith('text/html')) return
+    const own = bodies.get(response)
+    let html: string | Promise<string> | undefined = own
+    // A streamed page: a copy of its body, read as the visitor's is sent.
+    if (html === undefined && response.body && !response.bodyUsed)
+      try {
+        html = response.clone().text()
+      } catch {
+        html = undefined
+      }
+    const target: ReportTarget = {
+      options,
+      hook: app.hooks?.securityReport,
+      keep: (work) => waitUntil(platform, work),
+    }
+    const route = routeOfRequest.get(request) ?? ANY_ROUTE
+    checkPage(target, route, new URL(request.url).pathname, html, response.headers)
   }
   respond.served = isServed
   if (jobs) respond.jobs = jobs
@@ -1801,6 +1854,9 @@ function channelInfo(name: string): HookRequestContext['route'] {
   }
   return info
 }
+
+/** The route a request matched, for `security.report`. */
+const routeOfRequest = new WeakMap<Request, string>()
 
 /** `ctx.route` of a route: one object per route, made when first matched. */
 const routeInfos = new WeakMap<RouteDef, HookRequestContext['route']>()

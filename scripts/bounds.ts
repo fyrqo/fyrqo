@@ -26,6 +26,7 @@ const emptied = (why: string): Bound => ({ emptied: why })
 export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
   'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
+  'crates/fyrqo/src/inventory.rs:REPORTED': limit('SECURITY_REPORT_MAX_ENTRIES'),
   'crates/fyrqo/src/store.rs:WARNED': keys(
     'Development only: the `app` stores warned about once, by id (as `store/store.ts:warned`).',
   ),
@@ -63,6 +64,7 @@ export const BOUNDS: Record<string, Bound> = {
   ),
   'server/cache.ts:hosts': limit('CACHE_MAX_HOSTS'),
   'server/webhooks.ts:seen': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
+  'server/inventory.ts:reported': limit('SECURITY_REPORT_MAX_ENTRIES'),
   'server/cache.ts:locales': keys("The app's locales (`i18n.locales`)."),
   'server/outbound.ts:origins': emptied(
     'The origins `fetch` calls are in flight to or waiting for; one leaves when its last call ends.',

@@ -241,12 +241,14 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `security.hsts.includeSubDomains` | `boolean` | `true` | Subdomains too. |
 | `security.hsts.preload` | `boolean` | `false` | Ask to be on the browsers' preload list. |
 | `security.frameOptions` | `boolean \| "DENY" \| "SAMEORIGIN"` | `false` | `X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`. |
-| `security.preset` | `"strict"` | — | `strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, and `sri`. Set an option to change it. |
+| `security.preset` | `"strict"` | — | `strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `sri` and `report`. Set an option to change it. |
 | `security.crossOriginResourcePolicy` | `boolean \| "same-origin" \| "same-site" \| "cross-origin"` | `false` | `Cross-Origin-Resource-Policy`. `true` is `same-origin`. |
 | `security.crossOriginOpenerPolicy` | `boolean \| "same-origin" \| "same-origin-allow-popups" \| "unsafe-none"` | `false` | `Cross-Origin-Opener-Policy`. `true` is `same-origin`. |
 | `security.permissionsPolicy` | `boolean \| object of string[]` | `false` | `Permissions-Policy`: features with the origins allowed (`{ camera: [] }`). `true` turns off camera, microphone, geolocation, payment, USB and topics. |
 | `security.contentTypeOptions` | `"nosniff" \| false` | `"nosniff"` | `X-Content-Type-Options`. |
 | `security.referrerPolicy` | `string \| false` | `"strict-origin-when-cross-origin"` | `Referrer-Policy`. |
+| `security.report` | `boolean \| string` | `false` | Change reporting (PCI DSS 11.6.1): a response whose scripts or security headers differ from the build's inventory (`security/scripts.json`) is reported once per route and difference, to `securityReport` in `src/hooks.ts`, to this URL (a JSON `POST`), or else the console. `true`: the hook or the console. Never in dev; the strict preset turns it on. |
+| `security.scripts` | `object of string` | — | Scripts of the app's own that pages may run, for the inventory: a URL (`https://js.example.com/v3`) or an inline script's `sha256-…` → why the page needs it. |
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
@@ -493,6 +495,7 @@ These can't be changed, and this is why.
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
 | `OTLP_BATCH` | `512` | Half of what most collectors accept in one request by default; a smaller batch only adds requests. |
 | `OTLP_QUEUE` | `2048` | Bounds the memory spans can take while the collector is away (RFC 0017). |
+| `SECURITY_REPORT_MAX_ENTRIES` | `1000` | Bounds the memory change reports take (RFC 0017): each difference is reported once per process, and a thousand distinct ones already say the pages changed. |
 | `BACKGROUND_MAX_TASKS` | `1024` | Bounds the memory deferred work can take (RFC 0017); past it a response waits for its own deferred work, so nothing is dropped. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |

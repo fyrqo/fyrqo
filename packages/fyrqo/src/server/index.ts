@@ -1,5 +1,6 @@
 export type { After, Before, BeforeResult } from '#router'
 export { background, sequence } from '#router'
+export type { SecurityReport } from '#spec'
 export type { CacheEntry, CacheStore } from './cache.ts'
 export { memoryCache, revalidatePath, revalidateTag } from './cache.ts'
 export type { CorsOptions } from './cors.ts'
@@ -16,6 +17,7 @@ export type {
   HookContext,
   Hooks,
   Init,
+  InlineScript,
   ResponseChecker,
   SearchParser,
   TypedResponse,
@@ -26,12 +28,15 @@ export {
   error,
   HttpError,
   inlineScriptBodies,
+  inlineScriptsOf,
   json,
   notFound,
   redirect,
   runtime,
   sleep,
 } from './handler.ts'
+export type { PageScript, SecurityReporter } from './inventory.ts'
+export { ANY_ROUTE, pageScripts } from './inventory.ts'
 export type {
   IslandStrategy,
   IslandUse,

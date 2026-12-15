@@ -113,6 +113,9 @@ pub struct AppOptions {
     /// Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferences: Option<PreferencesOptions>,
+    /// `security.report`: responses whose scripts or security headers differ from the inventory are reported, once per route and difference.
+    #[serde(rename = "securityReport", default, skip_serializing_if = "Option::is_none")]
+    pub security_report: Option<SecurityReportOptions>,
     /// `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionOptions>,
@@ -617,6 +620,22 @@ impl ImageSourceFormat {
     }
 }
 
+/// A script a page can run.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct InventoryScript {
+    /// `sha256-…` of an inline script's text, as a CSP lists it; `sha384-…` of a file the build wrote, as `integrity` checks it. None for another site's file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    /// A file: the URL a page loads it from (`<script src>`, an island's module, a chunk they import).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
+    /// Why a script is on a page: what Fyrqo wrote it for, or `app` (the app's `security.scripts`).
+    pub reason: ScriptReason,
+    /// The app's own reason (`security.scripts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
 /// Islands: the size of props that gets a warning in dev.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct IslandOptions {
@@ -886,6 +905,32 @@ pub struct RealtimeOptions {
     pub transports: Option<Vec<Transport>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct ReportedHeader {
+    /// In lower case.
+    #[serde(default)]
+    pub name: String,
+    /// What the inventory says; none: absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    /// What the response had; none: absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actual: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct ReportedScript {
+    /// An inline script's `sha256-…`: its text is not in the inventory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    /// A file's URL: not in the route's inventory, or with another `integrity`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
+    /// The tag's `integrity`, if it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integrity: Option<String>,
+}
+
 /// Defaults for the routes' `export const revalidate`.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -904,6 +949,106 @@ pub struct RouteLists {
     /// The routes under these paths are not served, after `include`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<Vec<PathRule>>,
+}
+
+/// `security/scripts.json`: every script each page can run and the security headers it gets (PCI DSS 4.0, requirements 6.4.3 and 11.6.1).
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct ScriptInventory {
+    /// The format: `1`.
+    pub version: u32,
+    /// A hash of the rest: it changes whenever a script or a header does.
+    #[serde(default)]
+    pub build: String,
+    /// What each `reason` is, in words: the justification a review asks for.
+    #[serde(default)]
+    pub reasons: IndexMap<String, String>,
+    /// Route id (`/checkout`, `/blog/[slug]`) → every script its pages can run. `*`: every script of the build, for pages no route matched.
+    #[serde(default)]
+    pub routes: IndexMap<String, Vec<InventoryScript>>,
+    /// The security headers each path gets (CSP, HSTS, framing, COOP, CORP, `Permissions-Policy`, `Referrer-Policy`, `X-Content-Type-Options`), as rules applied in order. A nonce reads `{fyrqo}`.
+    #[serde(default)]
+    pub headers: Vec<HeaderRule>,
+    /// Scripts Fyrqo writes that are not listed, and why (data, not code).
+    #[serde(default)]
+    pub unlisted: Vec<UnlistedScript>,
+}
+
+/// Why a script is on a page: what Fyrqo wrote it for, or `app` (the app's `security.scripts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum ScriptReason {
+    #[serde(rename = "loader")]
+    Loader,
+    #[serde(rename = "island")]
+    Island,
+    #[serde(rename = "router")]
+    Router,
+    #[serde(rename = "before-paint")]
+    BeforePaint,
+    #[serde(rename = "preference")]
+    Preference,
+    #[serde(rename = "locale")]
+    Locale,
+    #[serde(rename = "import-map")]
+    ImportMap,
+    #[serde(rename = "speculation-rules")]
+    SpeculationRules,
+    #[serde(rename = "streaming")]
+    Streaming,
+    #[serde(rename = "head")]
+    Head,
+    #[serde(rename = "app")]
+    App,
+}
+
+impl ScriptReason {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ScriptReason::Loader => "loader",
+            ScriptReason::Island => "island",
+            ScriptReason::Router => "router",
+            ScriptReason::BeforePaint => "before-paint",
+            ScriptReason::Preference => "preference",
+            ScriptReason::Locale => "locale",
+            ScriptReason::ImportMap => "import-map",
+            ScriptReason::SpeculationRules => "speculation-rules",
+            ScriptReason::Streaming => "streaming",
+            ScriptReason::Head => "head",
+            ScriptReason::App => "app",
+        }
+    }
+}
+
+/// A change report: what one response had that the inventory does not list. The same JSON on both runtimes.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct SecurityReport {
+    /// The inventory's `build`.
+    #[serde(default)]
+    pub build: String,
+    /// The route id; `*` when no route matched.
+    #[serde(default)]
+    pub route: String,
+    /// The request's path.
+    #[serde(default)]
+    pub path: String,
+    /// When, as an ISO 8601 time.
+    #[serde(default)]
+    pub at: String,
+    /// Scripts in the page that the route's inventory doesn't list.
+    #[serde(default)]
+    pub scripts: Vec<ReportedScript>,
+    /// Security headers whose value differs from the inventory (a nonce reads `{fyrqo}`).
+    #[serde(default)]
+    pub headers: Vec<ReportedHeader>,
+}
+
+/// `security.report`: responses whose scripts or security headers differ from the inventory are reported, once per route and difference.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct SecurityReportOptions {
+    /// Where each report is posted, as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub inventory: ScriptInventory,
 }
 
 /// `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM).
@@ -961,4 +1106,13 @@ impl Transport {
             Transport::Sse => "sse",
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct UnlistedScript {
+    /// The script, as a selector.
+    #[serde(default)]
+    pub script: String,
+    #[serde(default)]
+    pub why: String,
 }

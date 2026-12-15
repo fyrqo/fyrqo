@@ -23,6 +23,8 @@ const ALLOWED: Record<string, string> = {
   // Run time, opt-in
   'packages/fyrqo/src/serve/server.ts':
     'the OTLP exporter posts to the collector `server.telemetry` names (off unless set)',
+  'packages/fyrqo/src/server/inventory.ts':
+    "`security.report` posts change reports to the URL it names (off unless set), through the app's `fetch`",
   'packages/fyrqo/src/server/outbound.ts':
     "the app's own `fetch` in server code (RFC 0025), within `server.fetch` (its hosts limited by `allow`)",
   // The browser, to the app's own server

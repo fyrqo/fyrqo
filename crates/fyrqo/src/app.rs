@@ -290,6 +290,8 @@ struct Inner {
     image_options: Arc<Value>,
     /// `i18n`: catalogs and locale rules, read once.
     i18n: Option<Arc<crate::i18n::I18n>>,
+    /// `security.report`: the script inventory pages are compared with, and where reports go.
+    monitor: Option<Arc<crate::inventory::Monitor>>,
 }
 
 /// A Fyrqo app: a WinterTC-style fetch handler (`app.fetch(request, platform)`).
@@ -307,6 +309,7 @@ pub struct AppBuilder {
     after: Vec<AfterFn>,
     on_error: Option<ErrorFn>,
     audit: Option<AuditFn>,
+    security_report: Option<AuditFn>,
     init: Option<InitFn>,
     fallbacks: Vec<Fallback>,
     not_found: Option<PageModule>,
@@ -632,6 +635,11 @@ impl AppBuilder {
         self.audit = Some(f);
         self
     }
+    /// `securityReport` in `src/hooks.ts`: where `security.report` sends change reports, instead of the console.
+    pub fn security_report(mut self, f: AuditFn) -> Self {
+        self.security_report = Some(f);
+        self
+    }
     /// `init` in `src/hooks.ts`: runs once before the first request is answered; readiness waits for it.
     pub fn init(mut self, f: InitFn) -> Self {
         self.init = Some(f);
@@ -780,8 +788,14 @@ impl AppBuilder {
                 crate::jobs::Jobs::new(manifest, self.job_fns, self.options.jobs.as_ref(), stores, self.job_queue);
             Arc::new(jobs.with_reporting(self.on_error.clone(), self.options.dev))
         });
+        let monitor = self
+            .options
+            .security_report
+            .clone()
+            .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
         Ok(App {
             inner: Arc::new(Inner {
+                monitor,
                 matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),
                 hooks: self.hooks,
                 before: self.before,
@@ -1183,6 +1197,7 @@ impl App {
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
         crate::platform::set_current(platform.clone());
+        let host = platform.clone();
         let mut ctx = Ctx::new(parts, url, body, platform);
         // What the server in front asked to be told, or in dev `Server-Timing`: nothing made otherwise.
         let observed =
@@ -1277,6 +1292,10 @@ impl App {
         crate::headers::apply_header_rules(response.headers_mut(), &path, rules, &defaulted);
         if let Some(n) = &nonce {
             crate::headers::apply_nonce(response.headers_mut(), n);
+        }
+        // `security.report`: the page compared with the inventory, after this answer.
+        if let Some(m) = &inner.monitor {
+            response = crate::inventory::watch(m, &path, response, host);
         }
         let mut response = match &cors {
             Some(c) => with_cors(&req_headers, response, c),
@@ -1497,20 +1516,26 @@ impl Inner {
         let own = Leaf::of(&route, wants_page(&route, &ctx)).after;
         let after: Vec<&AfterFn> =
             self.after.iter().chain(route.layouts.iter().flat_map(|l| l.after.iter())).chain(own).collect();
-        if after.is_empty() {
-            return response;
-        }
-        let run = async {
-            let mut r = response;
-            for hook in after.into_iter().rev() {
-                r = hook(ctx.clone(), r).await?;
+        let mut response = if after.is_empty() {
+            response
+        } else {
+            let run = async {
+                let mut r = response;
+                for hook in after.into_iter().rev() {
+                    r = hook(ctx.clone(), r).await?;
+                }
+                Ok::<_, Error>(r)
+            };
+            match ctx.timed(Phase::Hooks, run).await {
+                Ok(r) => r,
+                Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
             }
-            Ok::<_, Error>(r)
         };
-        match ctx.timed(Phase::Hooks, run).await {
-            Ok(r) => r,
-            Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
+        // `security.report`: which route's inventory the page is compared with, on whatever response the hooks gave.
+        if self.monitor.is_some() {
+            response.extensions_mut().insert(crate::inventory::Routed(Arc::from(route.pattern.as_str())));
         }
+        response
     }
 
     /// `before` hooks: global, layouts outermost first, the route's.

@@ -89,7 +89,8 @@ Every key you don't set takes its strictest value:
 - `crossOriginOpenerPolicy` and `crossOriginResourcePolicy`: `same-origin`;
 - `permissionsPolicy: true`;
 - `hsts` with `includeSubDomains` and `preload`;
-- `sri: true`.
+- `sri: true`;
+- `report: true`: pages whose scripts or security headers change are reported ([below](#script-inventory-and-change-reports)).
 
 A key you set wins. Directives in a `csp` object change the strict policy: `{ 'trusted-types': ['fyrqo', 'dompurify'] }`
 adds a policy of yours. `hsts: false` leaves HSTS out until HTTPS is there to stay.
@@ -168,6 +169,113 @@ export default defineConfig({
 - **Styles** keep `'unsafe-inline'`: Fyrqo inlines critical CSS and writes `style` attributes, and a style cannot run
   code.
 - **Data blocks** (`<script type="application/json">`, JSON-LD) are not run, so the policy does not apply to them.
+
+## Script inventory and change reports
+
+`fyrqo build` writes `dist/security/scripts.json`: every script each route's pages can run, its hash, and why it is
+there, with the security headers each path gets.
+
+```json
+{
+  "version": 1,
+  "build": "1x9k2…",
+  "routes": {
+    "/checkout": [
+      { "hash": "sha256-cr2y…", "reason": "loader" },
+      { "hash": "sha384-rRhl…", "src": "/_fyrqo/src/components/Card-qncwey7f.js", "reason": "island" },
+      { "src": "https://js.pay.example/v3", "reason": "app", "why": "The card fields." }
+    ],
+    "*": ["…every script of the build, for pages no route matched"]
+  },
+  "headers": [{ "path": "/*", "set": { "Content-Security-Policy": "default-src 'self'; …" } }],
+  "reasons": { "loader": "Fyrqo's island loader: …" },
+  "unlisted": [{ "script": "script#fyrqo-state[type=\"application/json\"], …", "why": "The state handoff: …" }]
+}
+```
+
+- **Inline scripts** are listed by the `sha256-…` of their text, the hash the CSP lists: the island loader
+  (`loader`), the streaming script (`streaming`), the import map (`import-map`), the Speculation Rules
+  (`speculation-rules`), the before-paint modules (`before-paint`), the preference and locale scripts of prerendered
+  pages (`preference`, `locale`), and the scripts of `app.head` (`head`).
+- **Files** are listed by URL, with the `sha384-…` that `integrity` checks: each island's module and the chunks it
+  imports (`island`, on the routes whose page, layouts or error pages render it), and the client router (`router`).
+- **The state handoff** (`<script type="application/json" id="fyrqo-state">`) is not listed, and `unlisted` says
+  why: it is data the browser never runs, and its text changes with each page's data.
+- **Scripts of your own**, a payment provider's for example, go in `security.scripts`, with why the page needs
+  them. A key is a URL, or an inline script's `sha256-…`:
+
+  ```ts
+  security: {
+    preset: 'strict',
+    scripts: { 'https://js.pay.example/v3': 'The card fields of the checkout page.' },
+  }
+  ```
+
+### Change reports
+
+With `security.report` on (the strict preset turns it on), the server compares each HTML page it answers with the
+inventory, and reports what differs:
+
+- a script the page's route doesn't list: an inline script whose text changed, another site's file, a file whose
+  `integrity` is not the build's;
+- a security header the inventory names (those `security` and your `headers` rules set: CSP, HSTS, `X-Frame-Options`,
+  COOP, CORP, `Permissions-Policy`, `Referrer-Policy`, `X-Content-Type-Options`) whose value is not the one the rules
+  give the path: a hook that set a weaker policy, a header taken away.
+
+Scripts match by the hash of their content, never by nonce: a page with `cspNonce` reads the same on every request,
+and a policy's nonce reads as `'nonce-{fyrqo}'`. A route the inventory lists but a page doesn't use is no difference.
+
+```ts
+// src/hooks.ts: where the reports go
+import type { SecurityReporter } from 'fyrqo/server'
+
+export const securityReport: SecurityReporter = async (report) => {
+  await fetch('https://monitoring.example/alerts', { method: 'POST', body: JSON.stringify(report) })
+}
+```
+
+`report: 'https://…'` posts each report there as JSON instead (both, if you set both). With neither, it is one JSON
+line on the console. A report is the same on both runtimes:
+
+```json
+{
+  "build": "1x9k2…",
+  "route": "/checkout",
+  "path": "/checkout",
+  "at": "2026-12-15T10:00:00.000Z",
+  "scripts": [{ "src": "https://cdn.evil.example/skim.js" }],
+  "headers": [{ "name": "content-security-policy", "expected": "default-src 'self'; …", "actual": "…'unsafe-inline'…" }]
+}
+```
+
+It costs the page nothing:
+
+- The response is never held back or changed. The comparison runs after it, in the background (`waitUntil`
+  where the host has it); a streamed page is read from a copy as it is sent.
+- Each route's allowed set is made once, from the inventory; a page is one scan of its `<script>` tags and island
+  modules, and a SHA-256 of each inline script.
+- Each difference is reported once per route and process. A process remembers at most 1,000 (RFC 0017); past them it
+  says so once and reports no new ones.
+- Off in dev, and off outside the strict preset unless `report` is set. `report: false` turns it off in the preset.
+
+Not compared: pages served as files (prerendered pages a static host or the file server sends), and the HTML of an
+endpoint's own response.
+
+### PCI DSS 4.0
+
+Requirements 6.4.3 and 11.6.1 of PCI DSS 4.0 ask a merchant to manage the scripts of payment pages (an inventory,
+why each is needed, their integrity) and to detect unauthorized changes to those scripts and to the page's security
+headers. This helps with both:
+
+| Fyrqo provides | The merchant's responsibility |
+| --- | --- |
+| `security/scripts.json`: each script of each route, its hash, and why Fyrqo writes it | Reviewing and authorizing the inventory, and writing why each of the app's own scripts is needed (`security.scripts`) |
+| Hashes in the CSP and `integrity` on its files, so the browser refuses a script that changed | The policy of third-party scripts, and the scripts a payment provider loads itself |
+| Change reports from the server, once per route and difference | Receiving the reports, alerting, investigating, and running the check as often as the merchant's risk analysis says |
+| The same on both runtimes | What happens between the server and the browser (a CDN, a proxy, an extension), which a server can't see |
+
+The report is what the server sends; a check of what the browser receives is a separate tool. Fyrqo makes no claim
+of compliance: an assessor decides that, for the merchant's whole environment.
 
 ## Turning off Cloudflare's analytics beacon
 

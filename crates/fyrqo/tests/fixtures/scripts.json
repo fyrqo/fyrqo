@@ -1,0 +1,387 @@
+{
+  "$comment": "Change reporting (RFC 0018, `security.report`): the same inventory, pages and responses on the TS (packages/fyrqo/test/server/inventory.test.ts) and Rust (crates/fyrqo/tests/inventory.rs) runtimes. `pages`: the scripts each finds in a page. `cases`: what a response on `route` at `path` with these headers differs in: `scripts` and `headerDiffs` are the report's `scripts` and `headers`.",
+  "inventory": {
+    "version": 1,
+    "build": "fixture",
+    "reasons": {},
+    "routes": {
+      "/": [
+        {
+          "hash": "sha256-zTSXYZ/r74pY7Te+wyYtgDRsO/hpzo1oFZH8wmJQwSA=",
+          "reason": "before-paint"
+        },
+        {
+          "hash": "sha384-ROUTER",
+          "src": "/_fyrqo/router-1.js",
+          "reason": "router"
+        }
+      ],
+      "/pay": [
+        {
+          "hash": "sha256-zTSXYZ/r74pY7Te+wyYtgDRsO/hpzo1oFZH8wmJQwSA=",
+          "reason": "before-paint"
+        },
+        {
+          "hash": "sha256-le4XUHxxIEDGvs+8ZxtM120O45FrfOpPn9BtdGs0Bpw=",
+          "reason": "loader"
+        },
+        {
+          "hash": "sha384-ROUTER",
+          "src": "/_fyrqo/router-1.js",
+          "reason": "router"
+        },
+        {
+          "hash": "sha384-CARD",
+          "src": "/_fyrqo/c/Card-1.js",
+          "reason": "island"
+        },
+        {
+          "hash": "sha384-CARDFR",
+          "src": "/_fyrqo/i18n/Card-fr.js",
+          "reason": "island"
+        },
+        {
+          "src": "https://js.pay.example/v3",
+          "reason": "app",
+          "why": "The payment provider's card fields."
+        }
+      ],
+      "*": [
+        {
+          "hash": "sha256-zTSXYZ/r74pY7Te+wyYtgDRsO/hpzo1oFZH8wmJQwSA=",
+          "reason": "before-paint"
+        },
+        {
+          "hash": "sha384-ROUTER",
+          "src": "/_fyrqo/router-1.js",
+          "reason": "router"
+        }
+      ]
+    },
+    "headers": [
+      {
+        "path": "/*",
+        "set": {
+          "Content-Security-Policy": "default-src 'self'; script-src 'self' 'nonce-{fyrqo}'",
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "strict-origin-when-cross-origin"
+        },
+        "remove": []
+      },
+      {
+        "path": "/pay",
+        "set": {
+          "X-Frame-Options": "DENY"
+        },
+        "remove": []
+      },
+      {
+        "path": "/docs",
+        "set": {},
+        "remove": [
+          "Content-Security-Policy"
+        ]
+      }
+    ],
+    "unlisted": []
+  },
+  "pages": [
+    {
+      "name": "inline, external and island scripts, data left out",
+      "html": "<script>a()</script><script type=\"module\" src=\"/a.js\" integrity=\"sha384-A\" nonce=\"n\"></script><script type=\"application/json\" id=\"fyrqo-state\">{}</script><fyrqo-island data-c=\"/c.js\" data-e=\"C\" data-p=\"{}\"></fyrqo-island><fyrqo-islands data-c=\"/no.js\"></fyrqo-islands><scripts>x</scripts>",
+      "scripts": [
+        {
+          "text": "a()"
+        },
+        {
+          "src": "/a.js",
+          "integrity": "sha384-A"
+        },
+        {
+          "src": "/c.js"
+        }
+      ]
+    },
+    {
+      "name": "a script ends at </script followed by space, / or >",
+      "html": "<script>a(\"</scripts>\")</script\n><script type=speculationrules>{}</script/>",
+      "scripts": [
+        {
+          "text": "a(\"</scripts>\")"
+        },
+        {
+          "text": "{}"
+        }
+      ]
+    },
+    {
+      "name": "the first of an attribute wins",
+      "html": "<script src=\"/one.js\" src=\"/two.js\"></script><script type=\"module\" type=\"application/json\">m()</script>",
+      "scripts": [
+        {
+          "src": "/one.js"
+        },
+        {
+          "text": "m()"
+        }
+      ]
+    },
+    {
+      "name": "an unclosed script swallows the rest of the page, as in the HTML parser",
+      "html": "<script>x <fyrqo-island data-c=\"/a.js\">",
+      "scripts": []
+    },
+    {
+      "name": "a tag without its > ends the scan",
+      "html": "<fyrqo-island data-c=\"/a.js\"><script src=\"/b.js\"",
+      "scripts": [
+        {
+          "src": "/a.js"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "the page as built, its nonces aside, has no difference",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><p>hi</p><script type=\"application/json\" id=\"fyrqo-state\">{\"n\":1}</script></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [],
+      "headerDiffs": []
+    },
+    {
+      "name": "a changed inline script, by the hash of its text",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><script>document.documentElement.dataset.theme=\"dark\";fetch(\"//evil.example\")</script></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [
+        {
+          "hash": "sha256-o8wH2jBfGxASBLrcCtPynEL/I4BBYMqikcZk6ABNv0o="
+        }
+      ],
+      "headerDiffs": []
+    },
+    {
+      "name": "another site's file",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><script src=\"https://evil.example/x.js\" async></script></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [
+        {
+          "src": "https://evil.example/x.js"
+        }
+      ],
+      "headerDiffs": []
+    },
+    {
+      "name": "a listed file with another integrity",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><script type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-OTHER\"></script></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [
+        {
+          "src": "/_fyrqo/router-1.js",
+          "integrity": "sha384-OTHER"
+        }
+      ],
+      "headerDiffs": []
+    },
+    {
+      "name": "an island its route doesn't list",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><fyrqo-island data-c=\"/_fyrqo/c/Card-1.js\" data-e=\"Card\" data-p=\"{&quot;a&quot;:&quot;&lt;script&gt;x()&lt;/script&gt;&quot;}\" data-l=\"/_fyrqo/i18n/Card-fr.js\" data-s=\"load\"><p>card</p></fyrqo-island></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [
+        {
+          "src": "/_fyrqo/c/Card-1.js"
+        },
+        {
+          "src": "/_fyrqo/i18n/Card-fr.js"
+        }
+      ],
+      "headerDiffs": []
+    },
+    {
+      "name": "the route that lists the island, its loader and the app's own file",
+      "route": "/pay",
+      "path": "/pay",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><fyrqo-island data-c=\"/_fyrqo/c/Card-1.js\" data-e=\"Card\" data-p=\"{&quot;a&quot;:&quot;&lt;script&gt;x()&lt;/script&gt;&quot;}\" data-l=\"/_fyrqo/i18n/Card-fr.js\" data-s=\"load\"><p>card</p></fyrqo-island><script type=\"application/json\" id=\"fyrqo-state\">{\"n\":1}</script><script type=\"module\" nonce=\"n2\">import(\"/_fyrqo/loader-x.js\")</script><script src=\"https://js.pay.example/v3\" nonce=\"n2\"></script></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "x-frame-options": "DENY"
+      },
+      "scripts": [],
+      "headerDiffs": []
+    },
+    {
+      "name": "data blocks are not code, but a script with data-type is",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><script type=\"application/ld+json\">{\"@type\":\"Thing\"}</script><script type=\" APPLICATION/JSON \">{}</script><script data-type=\"application/json\">b()</script></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [
+        {
+          "hash": "sha256-cf242PFc/kb7xD0Qzhsmd9vvRkc+cWFmbi+k+YvtdKc="
+        }
+      ],
+      "headerDiffs": []
+    },
+    {
+      "name": "tags in any case, attributes unescaped, each script once",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><SCRIPT SRC='/_fyrqo/router-1.js?v=1&amp;x=2'></SCRIPT ><script src=\"/_fyrqo/router-1.js?v=1&amp;x=2\"></script></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [
+        {
+          "src": "/_fyrqo/router-1.js?v=1&x=2"
+        }
+      ],
+      "headerDiffs": []
+    },
+    {
+      "name": "a weaker policy and a header taken away",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [],
+      "headerDiffs": [
+        {
+          "name": "content-security-policy",
+          "expected": "default-src 'self'; script-src 'self' 'nonce-{fyrqo}'",
+          "actual": "default-src 'self'; script-src 'self' 'unsafe-inline'"
+        },
+        {
+          "name": "x-content-type-options",
+          "expected": "nosniff"
+        }
+      ]
+    },
+    {
+      "name": "a header the path's rules set is missing",
+      "route": "/pay",
+      "path": "/pay",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [],
+      "headerDiffs": [
+        {
+          "name": "x-frame-options",
+          "expected": "DENY"
+        }
+      ]
+    },
+    {
+      "name": "a header the rules set for another path is there; one they never name is not compared",
+      "route": "/",
+      "path": "/",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin",
+        "x-frame-options": "SAMEORIGIN",
+        "cross-origin-opener-policy": "unsafe-none"
+      },
+      "scripts": [],
+      "headerDiffs": [
+        {
+          "name": "x-frame-options",
+          "actual": "SAMEORIGIN"
+        }
+      ]
+    },
+    {
+      "name": "a rule that removes a header",
+      "route": "/docs",
+      "path": "/docs/a",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [],
+      "headerDiffs": [
+        {
+          "name": "content-security-policy",
+          "actual": "default-src 'self'; script-src 'self' 'nonce-{fyrqo}'"
+        }
+      ]
+    },
+    {
+      "name": "a route the inventory doesn't list is compared with every script of the build",
+      "route": "/api/page",
+      "path": "/api/page",
+      "html": "<!doctype html><html><head><script nonce=\"Abc123+/=\">document.documentElement.dataset.theme=\"dark\"</script><script nonce=\"Abc123+/=\" type=\"module\" src=\"/_fyrqo/router-1.js\" integrity=\"sha384-ROUTER\"></script></head><body><script>c()</script></body></html>",
+      "headers": {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self' 'nonce-Abc123+/='",
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "strict-origin-when-cross-origin"
+      },
+      "scripts": [
+        {
+          "hash": "sha256-uv6BXxguRKhBqgeOtcyTvppA2Vttceh37dUo7xwS8Ug="
+        }
+      ],
+      "headerDiffs": []
+    }
+  ]
+}

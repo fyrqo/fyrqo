@@ -513,6 +513,136 @@ const PreferencesOptions = s
     'Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages.',
   )
 
+const ScriptReason = s
+  .enum([
+    'loader',
+    'island',
+    'router',
+    'before-paint',
+    'preference',
+    'locale',
+    'import-map',
+    'speculation-rules',
+    'streaming',
+    'head',
+    'app',
+  ])
+  .named('ScriptReason')
+  .describe(
+    "Why a script is on a page: what Fyrqo wrote it for, or `app` (the app's `security.scripts`).",
+  )
+
+const InventoryScript = s
+  .object({
+    hash: s
+      .string()
+      .optional()
+      .describe(
+        "`sha256-…` of an inline script's text, as a CSP lists it; `sha384-…` of a file the build wrote, as `integrity` checks it. None for another site's file.",
+      ),
+    src: s
+      .string()
+      .optional()
+      .describe(
+        "A file: the URL a page loads it from (`<script src>`, an island's module, a chunk they import).",
+      ),
+    reason: ScriptReason,
+    why: s.string().optional().describe("The app's own reason (`security.scripts`)."),
+  })
+  .named('InventoryScript')
+  .describe('A script a page can run.')
+
+const UnlistedScript = s
+  .object({
+    script: s.string().describe('The script, as a selector.'),
+    why: s.string(),
+  })
+  .named('UnlistedScript')
+
+const ScriptInventory = s
+  .object({
+    version: u32().describe('The format: `1`.'),
+    build: s
+      .string()
+      .describe('A hash of the rest: it changes whenever a script or a header does.'),
+    reasons: s
+      .record(s.string())
+      .default({})
+      .describe('What each `reason` is, in words: the justification a review asks for.'),
+    routes: s
+      .record(s.array(InventoryScript))
+      .default({})
+      .describe(
+        'Route id (`/checkout`, `/blog/[slug]`) → every script its pages can run. `*`: every script of the build, for pages no route matched.',
+      ),
+    headers: s
+      .array(HeaderRule)
+      .default([])
+      .describe(
+        'The security headers each path gets (CSP, HSTS, framing, COOP, CORP, `Permissions-Policy`, `Referrer-Policy`, `X-Content-Type-Options`), as rules applied in order. A nonce reads `{fyrqo}`.',
+      ),
+    unlisted: s
+      .array(UnlistedScript)
+      .default([])
+      .describe('Scripts Fyrqo writes that are not listed, and why (data, not code).'),
+  })
+  .named('ScriptInventory')
+  .describe(
+    '`security/scripts.json`: every script each page can run and the security headers it gets (PCI DSS 4.0, requirements 6.4.3 and 11.6.1).',
+  )
+
+const SecurityReportOptions = s
+  .object({
+    url: s.string().optional().describe('Where each report is posted, as JSON.'),
+    inventory: ScriptInventory,
+  })
+  .named('SecurityReportOptions')
+  .describe(
+    '`security.report`: responses whose scripts or security headers differ from the inventory are reported, once per route and difference.',
+  )
+
+const ReportedScript = s
+  .object({
+    hash: s
+      .string()
+      .optional()
+      .describe("An inline script's `sha256-…`: its text is not in the inventory."),
+    src: s
+      .string()
+      .optional()
+      .describe("A file's URL: not in the route's inventory, or with another `integrity`."),
+    integrity: s.string().optional().describe("The tag's `integrity`, if it had one."),
+  })
+  .named('ReportedScript')
+
+const ReportedHeader = s
+  .object({
+    name: s.string().describe('In lower case.'),
+    expected: s.string().optional().describe('What the inventory says; none: absent.'),
+    actual: s.string().optional().describe('What the response had; none: absent.'),
+  })
+  .named('ReportedHeader')
+
+const SecurityReport = s
+  .object({
+    build: s.string().describe("The inventory's `build`."),
+    route: s.string().describe('The route id; `*` when no route matched.'),
+    path: s.string().describe("The request's path."),
+    at: s.string().describe('When, as an ISO 8601 time.'),
+    scripts: s
+      .array(ReportedScript)
+      .describe("Scripts in the page that the route's inventory doesn't list."),
+    headers: s
+      .array(ReportedHeader)
+      .describe(
+        'Security headers whose value differs from the inventory (a nonce reads `{fyrqo}`).',
+      ),
+  })
+  .named('SecurityReport')
+  .describe(
+    'A change report: what one response had that the inventory does not list. The same JSON on both runtimes.',
+  )
+
 const JobDriver = s
   .enum(['memory', 'database', 'cloudflare-queues'])
   .named('JobDriver')
@@ -630,6 +760,7 @@ const AppOptions = s
     images: ImageOptions.optional(),
     i18n: I18nOptions.optional(),
     preferences: PreferencesOptions.optional(),
+    securityReport: SecurityReportOptions.optional(),
     session: SessionOptions.optional(),
     jobs: JobsOptions.optional(),
     fetch: FetchOptions.optional().describe(
@@ -1140,6 +1271,7 @@ export const SPEC = {
   ServeOptions: { schema: ServeOptions, crate: 'fyrqo-server' },
   JobsManifest: { schema: JobsManifest, crate: 'fyrqo' },
   JobRecord: { schema: JobRecord, crate: 'fyrqo' },
+  SecurityReport: { schema: SecurityReport, crate: 'fyrqo' },
   Problem: { schema: Problem, crate: false },
   ClientFrame: { schema: ClientFrame, crate: false },
   ServerFrame: { schema: ServerFrame, crate: false },
@@ -1177,6 +1309,7 @@ export const NAMED = [
   I18nRouting,
   ImageOptions,
   ImageSource,
+  InventoryScript,
   Issue,
   IslandOptions,
   JobDriver,
@@ -1199,10 +1332,17 @@ export const NAMED = [
   Prerender,
   Problem,
   RealtimeOptions,
+  ReportedHeader,
+  ReportedScript,
+  ScriptInventory,
+  ScriptReason,
+  SecurityReport,
+  SecurityReportOptions,
   ServeOptions,
   ServerFrame,
   ShutdownOptions,
   TlsOptions,
   StaticOptions,
   Transport,
+  UnlistedScript,
 ]
