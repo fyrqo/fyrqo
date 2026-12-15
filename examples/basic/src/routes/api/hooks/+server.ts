@@ -26,14 +26,14 @@ export const before = [tagRoute]
 export const after = [stampRoute]
 
 /**
- * GET /api/hooks: the locals the `before` hook set. Work handed to `ctx.defer` runs after the response, so
+ * GET /api/hooks: the locals the `before` hook set, and the route's id (`ctx.route.id`). Work handed to `ctx.defer` runs after the response, so
  * nothing of it shows here. `bun run e2e:rust` compares both runtimes.
  */
 export async function GET(ctx: RequestContext) {
   ctx.defer(async () => {
     ctx.locals.after = 'the response'
   })
-  return json({ route: ctx.locals.route })
+  return json({ route: ctx.locals.route, id: ctx.route.id })
 }
 
 /** POST /api/hooks: the method's `before` runs after the body is validated, and its `after` first of all. */

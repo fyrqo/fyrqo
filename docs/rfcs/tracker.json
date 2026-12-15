@@ -454,7 +454,9 @@
       "rfc": "0019",
       "id": "hooks-typed-locals",
       "feature": "locals typed from what before hooks return, ctx.route.id, hooks on channel connections, #[fyrqo::before]/#[fyrqo::after] in Rust crates",
-      "status": "todo"
+      "status": "done",
+      "commit": "23e5402",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0019",

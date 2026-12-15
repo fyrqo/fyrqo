@@ -461,8 +461,14 @@ section includes one example repository per topology, each tested in CI.
   response, at most `BACKGROUND_MAX_TASKS` at once per process (past it a response waits for its own), failures to
   `handleError` with `where: 'background'`. A contract holds schemas only: hooks belong to the route that implements
   it. In the Rust build a hook is a function declared in the file and named in the list.
-- **Hooks, not yet:** typed `locals` from what `before` hooks return (`.fyrqo` types), `ctx.route.id`, hooks for
-  channel connections, and `#[fyrqo::before]`/`#[fyrqo::after]` for Rust crates.
+- **Hooks, typed `locals` and channels (§6):** what a `before` returns in `{ locals }` is typed through the generated
+  `.fyrqo/types/routes.d.ts`: `src/hooks.ts`'s on every context, a layout's on the routes below it
+  (`RequestContext<'/x'>`), a page's or endpoint's on its route, a method's on its handler; `sequence` keeps them. A
+  list that mixes a sync hook returning nothing with hooks that add locals is written `as const` (TypeScript reduces a
+  plain array's element type). `ctx.route.id` is the matched route's id on both runtimes (`null` where none matched,
+  the channel's path on a channel connection). Opening a channel connection runs the global `before`, then the
+  channel module's own; one can refuse it or add locals. `#[fyrqo::before]`/`#[fyrqo::after]` mark hooks in a Rust
+  crate: called directly on the Rust runtime, through the addon or Wasm with the context as JSON on the TS runtime.
 - **Typed errors (§5):** `ApiError` stays what a failed call throws. `isApiError<E, M>(e)` types it for an endpoint
   named as `ErrorOf` takes one, and `throw: false` resolves to `{ ok: true, status, data, response } | { ok: false,
   status, problem, response }` (`ApiResult<E, M>`). Statuses are the finite union `ErrorStatus` (300 to 599), so the

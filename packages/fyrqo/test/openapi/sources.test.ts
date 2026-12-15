@@ -45,7 +45,7 @@ const even = library<{ n: number }>((v) => {
 
 const ctx = (url: string, init?: RequestInit): RequestContext => {
   const request = new Request(url, init)
-  return { request, url: new URL(url), params: {} } as unknown as RequestContext
+  return { request, url: new URL(url), params: {}, route: { id: '/' } } as unknown as RequestContext
 }
 
 const json = (body: unknown): RequestInit => ({

@@ -45,7 +45,8 @@ const past = await chat.rpc.history({ room: 'lobby' })
 
 Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `connect('chta')` is a type error, and the events and RPCs come from the channel's `contract` with no type import. `connect<typeof contract>('chat')` still works, for a client outside the app.
 
-- **`conn`:** `id`, `locals` (from `hooks.ts`), `url`, `platform` (the host's bindings, as `ctx.platform`), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
+- **Hooks:** opening a connection runs `src/hooks.ts`'s `before` hooks, then the `before` the channel exports (`export const before = [member]`). One can refuse the connection (return a `Response`, `throw error(401)`) before `join` runs, or add to `locals`. See [channel connections](/docs/middleware#channel-connections).
+- **`conn`:** `id`, `locals` (from the `before` hooks), `url`, `platform` (the host's bindings, as `ctx.platform`), `data`/`set()` (shown in presence), `emit`, `join`/`leave`, `to(room).emit`, `broadcast`, `presence(room)`. Each connection is also in the room `conn:<id>`.
 - **Validation:** every incoming message is checked against the contract; bad ones get an error frame with an RFC 9457 problem (RPC calls reject with `ChannelError`).
 - **Rooms on connect:** `connect('chat', { room: 'lobby' })` joins `lobby` before your `join` runs.
 - **Transports:** WebSocket, falling back to SSE + POST through any proxy. The client reconnects with backoff, sends heartbeats and times out RPCs. `realtime.transports`, `heartbeat`, `maxMessageBytes` and `maxQueuedBytes` are [options](/docs/config).

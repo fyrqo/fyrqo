@@ -11,3 +11,16 @@ export const POST = route(
 export const GET = route({ query: s.object({ limit: s.integer().default(10) }) }, async (_ctx, { query }) =>
   json({ limit: query.limit }),
 )
+
+/** A method's own hook: what it returns is typed on the handler's `ctx.locals`, with the global hooks' too. */
+const stamp = (_ctx: unknown, { body }: { body: { name: string } }) => ({
+  locals: { stamped: body.name.length },
+})
+
+export const PATCH = route({ body: s.object({ name: s.string() }), before: [stamp] }, async (ctx) => {
+  const stamped: number = ctx.locals.stamped
+  const name: string = ctx.locals.user.name
+  // @ts-expect-error: no hook adds `stampd`, so it is `unknown`
+  ctx.locals.stampd.toFixed()
+  return json({ stamped, name })
+})

@@ -1,4 +1,5 @@
-//! `#[fyrqo::export]`: makes a function callable from TypeScript.
+//! `#[fyrqo::export]`: makes a function callable from TypeScript. `#[fyrqo::before]` and `#[fyrqo::after]` do the
+//! same for hooks.
 //!
 //! The function is kept as written. Next to it, the macro generates
 //! `__fyrqo_export_<name>(args: Vec<serde_json::Value>)`, a JSON-in/JSON-out wrapper that the
@@ -118,6 +119,74 @@ pub fn export(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     };
     expanded.into()
+}
+
+/// A `before` hook written in Rust (RFC 0019 §6), named in a `before` list from TS
+/// (`import { auth } from 'rust:server'`, `export const before = [auth]`):
+/// `#[fyrqo::before] pub async fn auth(ctx: Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before>`.
+/// The Rust runtime calls it directly. For the TS runtime the macro adds the JSON wrapper the addon and the Wasm
+/// build call, as for `#[fyrqo::export]`: the request's head, params, `locals` and `route.id` go in, `{ locals }` or
+/// the answer comes out.
+#[proc_macro_attribute]
+pub fn before(attr: TokenStream, item: TokenStream) -> TokenStream {
+    hook("before", attr, item)
+}
+
+/// An `after` hook written in Rust: `#[fyrqo::after] pub async fn stamp(ctx: Arc<fyrqo::Ctx>, response:
+/// fyrqo::Response) -> fyrqo::Result<fyrqo::Response>`. On the TS runtime it gets the response's status and
+/// headers, not its body; a response it returns with no body keeps the original's.
+#[proc_macro_attribute]
+pub fn after(attr: TokenStream, item: TokenStream) -> TokenStream {
+    hook("after", attr, item)
+}
+
+fn hook(which: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
+    if !attr.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), format!("#[fyrqo::{which}] takes no arguments"))
+            .to_compile_error()
+            .into();
+    }
+    let f = parse_macro_input!(item as ItemFn);
+    let arity = if which == "before" { 1 } else { 2 };
+    if f.sig.asyncness.is_none() || !matches!(f.vis, syn::Visibility::Public(_)) || f.sig.inputs.len() != arity {
+        let shape = if which == "before" {
+            "pub async fn name(ctx: Arc<fyrqo::Ctx>) -> fyrqo::Result<fyrqo::app::Before>"
+        } else {
+            "pub async fn name(ctx: Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Result<fyrqo::Response>"
+        };
+        return syn::Error::new_spanned(&f.sig, format!("#[fyrqo::{which}] needs `{shape}`")).to_compile_error().into();
+    }
+    let name = &f.sig.ident;
+    let wrapper = format_ident!("{}{}", EXPORT_WRAPPER_PREFIX, name);
+    let call = if which == "before" {
+        quote! {
+            let __out = #name(__ctx.clone()).await.map_err(|e| e.to_string())?;
+            ::fyrqo::hook_bridge::before_json(__out, &__ctx).await
+        }
+    } else {
+        quote! {
+            let __response = ::fyrqo::hook_bridge::response_from_json(__args.get(1).unwrap_or(&::fyrqo::serde_json::Value::Null));
+            let __out = #name(__ctx, __response).await.map_err(|e| e.to_string())?;
+            ::fyrqo::hook_bridge::after_json(__out).await
+        }
+    };
+    quote! {
+        #f
+
+        #[doc(hidden)]
+        #[allow(clippy::all)]
+        pub fn #wrapper(
+            __args: ::std::vec::Vec<::fyrqo::serde_json::Value>,
+        ) -> ::fyrqo::BoxFuture<'static, ::std::result::Result<::fyrqo::serde_json::Value, ::std::string::String>> {
+            ::std::boxed::Box::pin(async move {
+                let __ctx = ::std::sync::Arc::new(::fyrqo::hook_bridge::ctx_from_json(
+                    __args.first().unwrap_or(&::fyrqo::serde_json::Value::Null),
+                ));
+                #call
+            })
+        }
+    }
+    .into()
 }
 
 /// `fyrqo_worker::bindings!();`: includes `.fyrqo/rust/bindings.rs` (written by `fyrqo sync` from

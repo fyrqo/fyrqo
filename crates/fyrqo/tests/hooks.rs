@@ -1,0 +1,197 @@
+//! RFC 0019 §6 on the Rust runtime: `ctx.route.id`, hooks on channel connections, and `#[fyrqo::before]` /
+//! `#[fyrqo::after]` hooks of a crate. The TS runtime's are in `packages/fyrqo/test/server/hooks.test.ts`.
+
+use futures_executor::block_on;
+use fyrqo::app::{Before, before_fn, handler_fn};
+use fyrqo::realtime::Channel;
+use fyrqo::{App, Body, Request, Response, Route, TestPlatform, Value};
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+
+fn req(uri: &str, headers: &[(&str, &str)]) -> Request {
+    let mut b = fyrqo::http::Request::builder().method("GET").uri(format!("http://site.test{uri}"));
+    for (k, v) in headers {
+        b = b.header(*k, *v);
+    }
+    b.body(Body::Empty).unwrap()
+}
+
+fn text(r: Response) -> String {
+    block_on(async { String::from_utf8(r.into_body().bytes(None).await.unwrap().to_vec()).unwrap() })
+}
+
+fn fetch(app: &App, request: Request) -> Response {
+    block_on(app.fetch(request, Arc::new(TestPlatform::default())))
+}
+
+#[test]
+fn ctx_route_id_is_the_routes_id_in_hooks_and_handlers_and_null_where_none_matched() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mut route = Route::new("/posts/[slug]");
+    route.id = "(app)/posts/[slug]".to_string();
+    let mut endpoint = fyrqo::EndpointModule::default();
+    endpoint.handlers.insert(
+        "GET".to_string(),
+        handler_fn(|ctx: Arc<fyrqo::Ctx>| async move {
+            Ok(fyrqo::json(&json!({ "id": ctx.route_id(), "route": ctx.to_value().get("route").to_json_value() })))
+        }),
+    );
+    route.endpoint = Some(endpoint);
+    let global = seen.clone();
+    let app = App::builder()
+        .route(route)
+        .before(before_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            global.lock().unwrap().push(format!("{:?}", ctx.route_id()));
+            async { Ok(Before::Next(Value::Undefined)) }
+        }))
+        .build()
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_str(&text(fetch(&app, req("/posts/hello", &[])))).unwrap();
+    assert_eq!(body, json!({ "id": "/posts/[slug]", "route": { "id": "/posts/[slug]" } }));
+    assert_eq!(*seen.lock().unwrap(), ["Some(\"/posts/[slug]\")"]);
+    // No route matched: no hook runs.
+    assert_eq!(fetch(&app, req("/nope", &[])).status(), 404);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(fyrqo::Ctx::detached().route_value().to_json_value(), json!({ "id": null }));
+}
+
+/// The app of the channel tests: the global `before` and the channel's own, with what they saw.
+fn channel_app(seen: &Arc<Mutex<Vec<String>>>) -> App {
+    let (global, own, joined) = (seen.clone(), seen.clone(), seen.clone());
+    let channel = Channel::new("chat")
+        .before(before_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            own.lock().unwrap().push(format!("channel {}", ctx.local("user").to_js_string()));
+            let banned = ctx.query("banned").is_some();
+            async move {
+                if banned {
+                    return Err(fyrqo::error(403, "Banned"));
+                }
+                Ok(Before::Next(Value::object([("locals", Value::object([("room", Value::str("lobby"))]))])))
+            }
+        }))
+        .handler(
+            "join",
+            fyrqo::realtime::handler_fn(move |conn: fyrqo::realtime::Conn, _v: Value| {
+                joined.lock().unwrap().push(format!("join {}", conn.locals().to_json().unwrap_or_default()));
+                async { Ok(Value::Undefined) }
+            }),
+        );
+    App::builder()
+        .before(before_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            global.lock().unwrap().push(format!("global {} {}", ctx.route_id().unwrap_or("-"), ctx.method));
+            let anon = ctx.query("anon").is_some();
+            async move {
+                if anon {
+                    return Ok(Before::Answer(fyrqo::response::text("Sign in", 401)));
+                }
+                Ok(Before::Next(Value::object([("locals", Value::object([("user", Value::str("ada"))]))])))
+            }
+        }))
+        .channel(channel)
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn a_channel_connection_runs_the_global_hooks_then_the_channels_and_they_may_refuse_it() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let app = channel_app(&seen);
+    let sse = [("accept", "text/event-stream")];
+    let open = fetch(&app, req("/_fyrqo/ch/chat", &sse));
+    assert_eq!(open.headers().get("content-type").unwrap(), "text/event-stream");
+    drop(open);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        ["global /_fyrqo/ch/chat GET", "channel ada", r#"join {"user":"ada","room":"lobby"}"#]
+    );
+    seen.lock().unwrap().clear();
+    let anon = fetch(&app, req("/_fyrqo/ch/chat?anon", &sse));
+    assert_eq!(anon.status(), 401);
+    assert_eq!(text(anon), "Sign in");
+    let banned = fetch(&app, req("/_fyrqo/ch/chat?banned", &sse));
+    assert_eq!(banned.status(), 403);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text(banned)).unwrap(),
+        json!({ "status": 403, "message": "Banned" })
+    );
+    assert_eq!(*seen.lock().unwrap(), ["global /_fyrqo/ch/chat GET", "global /_fyrqo/ch/chat GET", "channel ada"]);
+}
+
+/// A crate's hooks: the Rust runtime calls them as they are; the TS runtime through the JSON wrapper.
+#[fyrqo::before]
+pub async fn tenant(ctx: Arc<fyrqo::Ctx>) -> fyrqo::Result<Before> {
+    if ctx.header("x-tenant").is_none() {
+        ctx.set_header("x-why", "no tenant");
+        return Ok(Before::Answer(fyrqo::response::text("Which tenant?", 400)));
+    }
+    let tenant = Value::str(ctx.header("x-tenant").unwrap_or_default());
+    let seen = Value::object([
+        ("tenant", tenant),
+        ("route", ctx.route_value().get("id")),
+        ("user", ctx.local("user")),
+        ("slug", Value::from(ctx.param("slug").map(str::to_string))),
+    ]);
+    Ok(Before::Next(Value::object([("locals", seen)])))
+}
+
+#[fyrqo::after]
+pub async fn stamp(_ctx: Arc<fyrqo::Ctx>, mut response: Response) -> fyrqo::Result<Response> {
+    response.headers_mut().insert("x-stamped", fyrqo::http::HeaderValue::from_static("rust"));
+    if response.status() == 500 {
+        return Ok(fyrqo::response::text("replaced", 503));
+    }
+    Ok(response)
+}
+
+#[test]
+fn crate_hooks_take_the_context_as_json_from_the_ts_runtime() {
+    let ctx = json!({
+        "method": "GET",
+        "url": "http://site.test/posts/a?x=1",
+        "headers": [["x-tenant", "acme"]],
+        "params": { "slug": "a" },
+        "locals": { "user": "ada" },
+        "route": "/posts/[slug]",
+        "locale": "en",
+        "requestId": "r1",
+    });
+    let out = block_on(__fyrqo_export_tenant(vec![ctx.clone()])).unwrap();
+    assert_eq!(
+        out,
+        json!({ "locals": { "tenant": "acme", "route": "/posts/[slug]", "user": "ada", "slug": "a" }, "headers": [] })
+    );
+    let mut bare = ctx;
+    bare["headers"] = json!([]);
+    let out = block_on(__fyrqo_export_tenant(vec![bare.clone()])).unwrap();
+    assert_eq!(
+        out,
+        json!({
+            "response": { "status": 400, "headers": [], "body": "Which tenant?" },
+            "headers": [["x-why", "no tenant"]],
+        })
+    );
+    // An `after` hook gets the status and headers; one that only adds a header gives no body back.
+    let kept =
+        block_on(__fyrqo_export_stamp(vec![bare.clone(), json!({ "status": 201, "headers": [["a", "b"]] })])).unwrap();
+    assert_eq!(kept, json!({ "status": 201, "headers": [["a", "b"], ["x-stamped", "rust"]], "body": null }));
+    let replaced = block_on(__fyrqo_export_stamp(vec![bare, json!({ "status": 500, "headers": [] })])).unwrap();
+    assert_eq!(replaced["status"], 503);
+    assert_eq!(replaced["body"], "replaced");
+}
+
+#[test]
+fn crate_hooks_are_plain_hooks_on_the_rust_runtime() {
+    let mut route = Route::new("/posts/[slug]");
+    let mut endpoint = fyrqo::EndpointModule::default();
+    endpoint.handlers.insert(
+        "GET".to_string(),
+        handler_fn(|ctx: Arc<fyrqo::Ctx>| async move { Ok(fyrqo::json(&ctx.local("tenant").to_json_value())) }),
+    );
+    endpoint.before = vec![before_fn(tenant)];
+    endpoint.after = vec![fyrqo::app::after_fn(stamp)];
+    route.endpoint = Some(endpoint);
+    let app = App::builder().route(route).build().unwrap();
+    let res = fetch(&app, req("/posts/a", &[("x-tenant", "acme")]));
+    assert_eq!(res.headers().get("x-stamped").unwrap(), "rust");
+    assert_eq!(text(res), "\"acme\"");
+}

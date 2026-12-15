@@ -1,18 +1,25 @@
 export type {
+  After,
+  Before,
+  BeforeResult,
   CacheDirectives,
   CacheHeader,
   EndpointHandler,
   EndpointId,
+  HookLocals,
+  HookRequestContext,
   Platform,
   Prerender,
   RequestContext,
   Revalidate,
   RevalidateOptions,
   RouteId,
+  RouteInfo,
+  RouteLocals,
   RouteParams,
   SearchParams,
 } from '#router'
-export { href } from '#router'
+export { background, href, sequence } from '#router'
 export type {
   AuditSink,
   CacheEntry,

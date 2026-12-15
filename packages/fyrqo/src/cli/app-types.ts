@@ -27,24 +27,42 @@ export function writeAppTypes(workDir: string): void {
   writeIfChanged(join(workDir, 'types', 'assets.d.ts'), ASSETS_DTS)
 }
 
+/** What `writeRouteTypes` reads besides the routes. */
+export interface RouteTypeSources {
+  /** `src/channels/<name>.ts`. */
+  channels?: { name: string; file: string }[]
+  /** The app has a crate: `rust/routes.rs` too, for `fyrqo::routes!()`. */
+  rust?: boolean
+  apiBase?: string | undefined
+  /** `src/jobs/<name>.ts`. */
+  jobs?: { name: string; file: string }[]
+  /** `hooksFile` without its extension: the `.ts` or `.js` found, whose `before` hooks type `ctx.locals`. */
+  hooksFile?: string
+}
+
 /**
  * `types/routes.d.ts` in the work folder: route ids, params, and the modules `PageProps<'/x'>` reads its
- * types from. Rewritten only when route files or channels are added, removed or renamed. With
- * `rust` (the app has a crate), `rust/routes.rs` too, for `fyrqo::routes!()`.
+ * types from. Rewritten only when route files, channels, jobs or the hooks file are added, removed or renamed.
  */
 export async function writeRouteTypes(
   workDir: string,
   routesDir: string,
-  channels: { name: string; file: string }[],
-  rust = false,
-  apiBase?: string,
-  jobs: { name: string; file: string }[] = [],
+  sources: RouteTypeSources = {},
 ): Promise<{ routes: number; written: boolean }> {
   const outDir = join(workDir, 'types')
   const scan = existsSync(routesDir)
-    ? await scanRoutes(routesDir, { apiBase })
+    ? await scanRoutes(routesDir, { apiBase: sources.apiBase })
     : { routes: [], fallbacks: [], loading: [] }
-  const text = routeTypes(scan, { routesDir, outDir, channels, jobs })
-  if (rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))
+  const hooks = sources.hooksFile
+    ? ['.ts', '.js'].map((ext) => `${sources.hooksFile}${ext}`).find((f) => existsSync(f))
+    : undefined
+  const text = routeTypes(scan, {
+    routesDir,
+    outDir,
+    channels: sources.channels ?? [],
+    jobs: sources.jobs ?? [],
+    ...(hooks ? { hooks } : {}),
+  })
+  if (sources.rust) writeIfChanged(join(workDir, 'rust', 'routes.rs'), routesRs(scan))
   return { routes: scan.routes.length, written: writeIfChanged(join(outDir, 'routes.d.ts'), text) }
 }

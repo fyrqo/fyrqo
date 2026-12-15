@@ -38,7 +38,12 @@ const createUser = contract({
 
 const ctx = (url: string, init?: RequestInit): RequestContext => {
   const request = new Request(url, init)
-  return { request, url: new URL(url), params: { id: 'u1' } } as unknown as RequestContext
+  return {
+    request,
+    url: new URL(url),
+    params: { id: 'u1' },
+    route: { id: '/api/users/[id]' },
+  } as unknown as RequestContext
 }
 
 describe('contract first (RFC 0019 §2)', () => {

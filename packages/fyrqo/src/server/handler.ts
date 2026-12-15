@@ -62,6 +62,7 @@ import type {
   Fallback,
   Guard,
   HeadData,
+  HookRequestContext,
   LayoutModule,
   LoadingModule,
   Locale,
@@ -69,12 +70,14 @@ import type {
   Params,
   RequestContext,
   RouteDef,
+  RouteInfo,
 } from '#router'
 import {
   cacheControlOf,
   createMatcher,
   createPrefixMatcher,
   hostPlatform,
+  requestLocals,
   revalidateRule,
   runAfter,
   runBefore,
@@ -156,7 +159,7 @@ export type ResponseChecker = (
 ) => Response | Promise<Response>
 
 /** What `handle` in `src/hooks.ts` receives: the request, before routing. */
-export type HookContext = Omit<RequestContext, 'params' | 'search'>
+export type HookContext = Omit<RequestContext, 'params' | 'search' | 'route'>
 
 /**
  * Parses a query string with a route module's `search` schema: the value for `ctx.search`, or
@@ -964,7 +967,7 @@ export function createHandler(app: App): Handler {
       // Not the visitor's nonce either: the copy serves requests with nonces of their own.
       ...withoutNonce(ctx),
       request,
-      locals: {},
+      locals: requestLocals(),
       setHeader: (k, v) => headers.set(k, v),
       cookies: createCookies(request, headers),
       session: noSession,
@@ -1379,7 +1382,7 @@ export function createHandler(app: App): Handler {
       requestId ??= requestIdOf(request, platform)
       return requestId
     }
-    const locals: Record<string, unknown> = {}
+    const locals = requestLocals()
     const audit = (event: string, details: Record<string, unknown> = {}): void =>
       writeAudit(
         event,
@@ -1455,7 +1458,7 @@ export function createHandler(app: App): Handler {
           try {
             return await hook({ ctx: base, resolve: run })
           } catch (e) {
-            return fromThrown(e, { ...base, params: {}, search: {} }, headers, null)
+            return fromThrown(e, unrouted(base), headers, null)
           }
         }
       : (): Promise<Response> => run(base)
@@ -1517,6 +1520,22 @@ export function createHandler(app: App): Handler {
     return out
   }
 
+  /** A channel connection's `before` hooks: the answer of one that refused it, else `undefined`. */
+  async function channelHooks(
+    ctx: HookRequestContext,
+    mod: ChannelModule,
+    headers: Headers,
+  ): Promise<Response | undefined> {
+    const before = hooksOf(app.hooks?.before, [], layoutBefore, mod.before)
+    if (before.length === 0) return undefined
+    try {
+      const early = await timed(ctx.request, 'hooks', () => runBefore(before, ctx))
+      return early && withHeaders(early, headers)
+    } catch (e) {
+      return fromThrown(e, ctx, headers, null)
+    }
+  }
+
   async function dispatch(
     base: HookContext,
     headers: Headers,
@@ -1531,11 +1550,20 @@ export function createHandler(app: App): Handler {
       const mod = Object.hasOwn(app.channels, name) ? app.channels[name] : undefined
       if (mod) {
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
-        if (crossSite({ ...base, params: {}, search: {} }, trusted))
+        const ctx: HookRequestContext = Object.assign(base, {
+          params: {},
+          search: {},
+          route: channelInfo(name),
+        })
+        if (crossSite(ctx, trusted))
           return new Response('Cross-site channel connection', { status: 403 })
+        // Opening a connection runs the hooks a route would: `src/hooks.ts`'s `before`, then the channel's own. An
+        // SSE session's frames (POST) belong to a connection they let through.
+        const refused = request.method === 'GET' ? await channelHooks(ctx, mod, headers) : undefined
+        if (refused) return refused
         // Cloudflare Workers with the channels Durable Object: the room's object serves it.
         const ns = channelsNamespace(platformEnv(base.platform), CLOUDFLARE_CHANNELS_BINDING)
-        if (ns) return forwardChannel(ns, name, request, url, base.locals)
+        if (ns) return forwardChannel(ns, name, request, url, ctx.locals)
         const upgrade = (base.platform as { upgradeWebSocket?: UpgradeWebSocket } | undefined)
           ?.upgradeWebSocket
         return serveChannel({
@@ -1543,8 +1571,8 @@ export function createHandler(app: App): Handler {
           mod,
           request,
           url,
-          locals: base.locals,
-          platform: base.platform,
+          locals: ctx.locals,
+          platform: ctx.platform,
           upgrade,
           ...(app.options?.realtime ? { options: app.options.realtime } : {}),
           defaults: {
@@ -1567,23 +1595,21 @@ export function createHandler(app: App): Handler {
     } catch (e) {
       // `/blog/%E0`: a malformed escape in a param is the client's error (400), as in Rust.
       if (!(e instanceof URIError)) throw e
-      return fromThrown(
-        error(400, 'Malformed URL'),
-        { ...base, params: {}, search: {} },
-        headers,
-        null,
-      )
+      return fromThrown(error(400, 'Malformed URL'), unrouted(base), headers, null)
     }
     // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
     const unknownLocale =
       loc?.notFound && found?.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
     if (!found || unknownLocale || !isServed(loc ? loc.path : url.pathname, base.platform)) {
-      const ctx: RequestContext = { ...base, params: {}, search: {} }
-      return fromThrown(notFound(), ctx, headers, null)
+      return fromThrown(notFound(), unrouted(base), headers, null)
     }
     // The request's context itself, not a copy: a spread would read every getter on it, and the request id is one
     // so that a request nobody logs or reports draws none.
-    const ctx: RequestContext = Object.assign(base, { params: found.params as Params, search: {} })
+    const ctx: HookRequestContext = Object.assign(base, {
+      params: found.params as Params,
+      search: {},
+      route: routeInfo(found.route),
+    })
     const { route } = found
     const record = observed(request)
     if (record) record.route = route.pattern
@@ -1739,6 +1765,37 @@ export function createHandler(app: App): Handler {
 /** The host's `env` bindings on a platform object, if it has them. */
 function envOf(platform: unknown): Record<string, unknown> {
   return { ...platformEnv(platform) }
+}
+
+/** The context of a request no route matched (an error page for it): no params, `ctx.route.id` is `null`. */
+const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
+const unrouted = (base: HookContext): RequestContext => ({
+  ...base,
+  params: {},
+  search: {},
+  route: NO_ROUTE,
+})
+
+/** `ctx.route` of a channel connection: the channel's path. */
+const channelInfos = new Map<string, HookRequestContext['route']>()
+function channelInfo(name: string): HookRequestContext['route'] {
+  let info = channelInfos.get(name)
+  if (!info) {
+    info = Object.freeze({ id: `${CHANNEL_PREFIX}${name}` })
+    channelInfos.set(name, info)
+  }
+  return info
+}
+
+/** `ctx.route` of a route: one object per route, made when first matched. */
+const routeInfos = new WeakMap<RouteDef, HookRequestContext['route']>()
+function routeInfo(route: RouteDef): HookRequestContext['route'] {
+  let info = routeInfos.get(route)
+  if (!info) {
+    info = Object.freeze({ id: route.pattern })
+    routeInfos.set(route, info)
+  }
+  return info
 }
 
 /** `decodeURIComponent(s)`, or `s` itself when its escapes are malformed. */

@@ -51,6 +51,9 @@ export const BOUNDS: Record<string, Bound> = {
   'realtime/server.ts:hubs': keys(
     "One hub per channel module (`src/channels/`); a hub's rooms are dropped when their last connection leaves.",
   ),
+  'server/handler.ts:channelInfos': keys(
+    'One `ctx.route` per channel module (`src/channels/`); a name that is no channel never gets one.',
+  ),
   'server/cache.ts:apps': keys(
     'One response cache per app the process serves; its renders, tags and build copies are bounded by `app.cache.maxEntries` or leave when done.',
   ),

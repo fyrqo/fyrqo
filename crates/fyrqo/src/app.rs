@@ -1414,11 +1414,24 @@ impl Inner {
                 if cross_site(&base, &self.trusted) {
                     return text("Cross-site channel connection", 403);
                 }
-                if let Some(forwarded) = base.platform.forward_channel(&name, &base) {
+                let ctx = base.routed(Params::new(), Some(Arc::from(format!("{}{name}", d::CHANNEL_PREFIX))));
+                // Opening a connection runs the hooks a route would: the global `before`, then the channel's own. An
+                // SSE session's frames (POST) belong to a connection they let through.
+                if ctx.method == Method::GET {
+                    let hooks: Vec<BeforeFn> = self.before.iter().chain(channel.before.iter()).cloned().collect();
+                    if !hooks.is_empty() {
+                        match ctx.timed(Phase::Hooks, run_befores(&hooks, &ctx)).await {
+                            Ok(None) => {}
+                            Ok(Some(r)) => return with_headers(r, &Self::out_headers(&ctx)),
+                            Err(e) => return self.from_thrown(e, &ctx, None).await,
+                        }
+                    }
+                }
+                if let Some(forwarded) = base.platform.forward_channel(&name, &ctx) {
                     return forwarded.await;
                 }
-                let can_upgrade = base.platform.can_upgrade();
-                return crate::realtime::serve(&channel, &base, self.options.realtime.as_ref(), can_upgrade).await;
+                let can_upgrade = ctx.platform.can_upgrade();
+                return crate::realtime::serve(&channel, &ctx, self.options.realtime.as_ref(), can_upgrade).await;
             }
         }
         if (base.method == Method::GET || base.method == Method::HEAD)
@@ -1448,7 +1461,7 @@ impl Inner {
         if let Some(o) = &base.observed {
             let _ = o.route.set(route.pattern.clone());
         }
-        let ctx = base.with_params(params);
+        let ctx = base.routed(params, Some(Arc::from(route.pattern.as_str())));
         let response = match self.serve_route(&route, &ctx).await {
             Ok(r) => r,
             Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,

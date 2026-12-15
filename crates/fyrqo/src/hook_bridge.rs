@@ -1,0 +1,101 @@
+//! Hooks written in a Rust crate (`#[fyrqo::before]`, `#[fyrqo::after]`) called from the TS runtime: the request
+//! context and the response cross as JSON, through the same addon and Wasm calls as `#[fyrqo::export]` functions.
+//! On the Rust runtime the hooks are called directly, and none of this runs.
+
+use crate::app::Before;
+use crate::js::Value;
+use crate::{Body, Ctx, Response, Url};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use serde_json::{Value as Json, json};
+use std::sync::Arc;
+
+/// The text of a JSON string field, `""` without it.
+fn text<'a>(v: &'a Json, key: &str) -> &'a str {
+    v.get(key).and_then(Json::as_str).unwrap_or_default()
+}
+
+/// `[[name, value], …]` as headers; a pair that is no valid header is left out.
+fn headers_of(v: Option<&Json>) -> HeaderMap {
+    let mut out = HeaderMap::new();
+    for pair in v.and_then(Json::as_array).into_iter().flatten() {
+        let (Some(k), Some(v)) = (pair.get(0).and_then(Json::as_str), pair.get(1).and_then(Json::as_str)) else {
+            continue;
+        };
+        if let (Ok(k), Ok(v)) = (HeaderName::try_from(k), HeaderValue::from_str(v)) {
+            out.append(k, v);
+        }
+    }
+    out
+}
+
+/// Headers as `[[name, value], …]`.
+fn header_pairs(h: &HeaderMap) -> Json {
+    Json::Array(h.iter().filter_map(|(k, v)| Some(json!([k.as_str(), v.to_str().ok()?]))).collect())
+}
+
+/// The context a crate's hook gets from the TS runtime: `{ method, url, headers, params, locals, route, locale,
+/// requestId }`, as its bridge sends it. It has no body: a hook reads the request's head.
+pub fn ctx_from_json(v: &Json) -> Ctx {
+    let mut ctx = Ctx::detached();
+    ctx.method = Method::from_bytes(text(v, "method").as_bytes()).unwrap_or(Method::GET);
+    if let Some(url) = Url::parse(text(v, "url")) {
+        ctx.url = url;
+    }
+    ctx.headers = headers_of(v.get("headers"));
+    if let Some(params) = v.get("params").and_then(Json::as_object) {
+        ctx.params = params.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+    }
+    if let Value::Object(locals) = Value::from(v.get("locals").cloned().unwrap_or(Json::Null))
+        && let Ok(mut l) = ctx.locals.lock()
+    {
+        l.extend(locals.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    ctx.route_id = v.get("route").and_then(Json::as_str).map(Arc::from);
+    if let Some(locale) = v.get("locale").and_then(Json::as_str) {
+        ctx.locale = locale.to_string();
+    }
+    if let Some(id) = v.get("requestId").and_then(Json::as_str) {
+        let _ = ctx.request_id.set(id.into());
+    }
+    ctx
+}
+
+/// A response as JSON: `{ status, headers, body }`, `body` `null` when it has none (an `after` hook that only set
+/// headers or a status keeps the original body).
+async fn response_json(r: Response) -> Result<Json, String> {
+    let status = r.status().as_u16();
+    let headers = header_pairs(r.headers());
+    let body = r.into_body();
+    let body = if body.is_empty() {
+        Json::Null
+    } else {
+        let bytes = body.bytes(None).await.map_err(|e| e.to_string())?;
+        Json::String(crate::body::utf8(&bytes))
+    };
+    Ok(json!({ "status": status, "headers": headers, "body": body }))
+}
+
+/// What a crate's `before` hook gave, as its TS bridge reads it: `{ locals }` or `{ response }`, with the headers it
+/// set (`ctx.set_header`).
+pub async fn before_json(out: Before, ctx: &Ctx) -> Result<Json, String> {
+    let headers = header_pairs(&ctx.out_headers.lock().map(|h| h.clone()).unwrap_or_default());
+    match out {
+        Before::Answer(r) => Ok(json!({ "response": response_json(r).await?, "headers": headers })),
+        Before::Next(v) => Ok(json!({ "locals": v.get("locals").to_json_value(), "headers": headers })),
+    }
+}
+
+/// The response an `after` hook of a crate gets from the TS runtime: its status and headers (`{ status, headers }`),
+/// without the body, which stays on the TS side.
+pub fn response_from_json(v: &Json) -> Response {
+    let mut r = Response::new(Body::Empty);
+    let status = v.get("status").and_then(Json::as_u64).and_then(|s| u16::try_from(s).ok());
+    *r.status_mut() = status.and_then(|s| StatusCode::from_u16(s).ok()).unwrap_or(StatusCode::OK);
+    *r.headers_mut() = headers_of(v.get("headers"));
+    r
+}
+
+/// What a crate's `after` hook gave, as its TS bridge reads it: `{ status, headers, body }`.
+pub async fn after_json(r: Response) -> Result<Json, String> {
+    response_json(r).await
+}

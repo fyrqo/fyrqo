@@ -1,4 +1,11 @@
-export { background, runAfter, runBefore, sequence } from './hooks.ts'
+export {
+  background,
+  requestLocals,
+  routed,
+  runAfter,
+  runBefore,
+  sequence,
+} from './hooks.ts'
 export type { HrefArgs, HrefOptions } from './href.ts'
 export { href, searchString } from './href.ts'
 export type { Match } from './match.ts'
@@ -45,6 +52,9 @@ export type {
   Fallback,
   Guard,
   HeadData,
+  HookLocals,
+  HookRequestContext,
+  HooksFile,
   LayoutId,
   LayoutModule,
   LayoutProps,
@@ -62,7 +72,9 @@ export type {
   RequestContext,
   RouteDef,
   RouteId,
+  RouteInfo,
   RouteLayoutProps,
+  RouteLocals,
   RoutePageProps,
   RouteParams,
   Routes,

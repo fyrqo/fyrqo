@@ -1,6 +1,6 @@
 import { s } from 'fyrqo/openapi'
 import { type Conn, channel } from 'fyrqo/realtime'
-import { error } from 'fyrqo/server'
+import { error, type RequestContext } from 'fyrqo/server'
 
 const Message = s.object({ room: s.string(), from: s.string(), text: s.string() })
 
@@ -16,10 +16,21 @@ export const contract = channel({
 
 let messages: { room: string; from: string; text: string }[] = []
 
+/**
+ * Runs when a connection opens, after src/hooks.ts's `before` (RFC 0019 §6): it refuses one (`?gate=closed`) before
+ * `join` runs, or adds to the connection's `locals`. `bun run e2e:rust` compares both runtimes.
+ */
+async function gate(ctx: RequestContext) {
+  if (ctx.url.searchParams.get('gate') === 'closed') throw error(401, 'The gate is closed')
+  return { locals: { gate: ctx.route.id } }
+}
+
+export const before = [gate]
+
 /** Runs when a connection opens (after hooks.ts); throw `error(401)` to refuse it. */
 export async function join(conn: Conn) {
   if (conn.url.searchParams.get('blocked') === '1') throw error(403, 'Not allowed here')
-  conn.set({ id: conn.id })
+  conn.set({ id: conn.id, gate: conn.locals.gate })
   conn.join('lobby')
   conn.to('lobby').emit('presence', conn.presence('lobby'))
 }

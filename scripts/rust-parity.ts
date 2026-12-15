@@ -609,6 +609,11 @@ async function basicOnly(): Promise<void> {
       headers: { accept: 'text/event-stream' },
     })
     const refusedBody = await refused.text()
+    // Refused by the channel's `before` hook, before `join`.
+    const gated = await send('/_fyrqo/ch/chat?gate=closed', {
+      headers: { accept: 'text/event-stream' },
+    })
+    const gatedAnswer = [gated.status, await gated.text()]
     await b.close()
     await Bun.sleep(50)
     await a.until(12)
@@ -622,7 +627,7 @@ async function basicOnly(): Promise<void> {
           .replaceAll(a.token, '<TA>')
           .replaceAll(b.token, '<TB>'),
       )
-    return [ok, statuses, ids(a.frames), ids(b.frames), refused.status, refusedBody]
+    return [ok, statuses, ids(a.frames), ids(b.frames), refused.status, refusedBody, gatedAnswer]
   }
   console.error = () => {}
   const tsFrames = await channelScript((p, init) =>

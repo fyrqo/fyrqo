@@ -28,6 +28,8 @@ export interface RustExport {
   ret: string
   async: boolean
   file: string
+  /** `#[fyrqo::before]` / `#[fyrqo::after]`: a hook, named in a `before` or `after` list (RFC 0019 §6). */
+  hook?: 'before' | 'after'
 }
 
 export interface RustStruct {
@@ -131,6 +133,23 @@ export function scanCrate(dir: string): CrateInfo | undefined {
       /#\[\s*(?:worker\s*::\s*)?durable_object(?:\s*\([^)]*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+([A-Za-z_]\w*)/g
     for (let m = object.exec(code); m; m = object.exec(code))
       worker.objects.push({ name: m[1] as string, path: path(m[1] as string) })
+    // Hooks: their wrapper is called like an export's, with the request context (and the response) as JSON.
+    const hook =
+      /#\[\s*fyrqo\s*::\s*(before|after)\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+async\s+fn\s+([A-Za-z_]\w*)/g
+    for (let m = hook.exec(code); m; m = hook.exec(code)) {
+      const name = m[2]
+      if (!name) continue
+      exports.push({
+        crate: ident,
+        name,
+        wrapper: path(`${EXPORT_WRAPPER_PREFIX}${name}`),
+        params: [],
+        ret: '()',
+        async: true,
+        file,
+        hook: m[1] === 'before' ? 'before' : 'after',
+      })
+    }
     const attr = /#\[\s*(?:fyrqo\s*::\s*)?export\s*\]/g
     for (let m = attr.exec(code); m; m = attr.exec(code)) {
       const rest = code.slice(m.index + m[0].length)
@@ -252,6 +271,11 @@ export function rustDts(crates: CrateInfo[]): string {
       out += '  }\n'
     }
     for (const e of c.exports) {
+      if (e.hook) {
+        out += `  /** Rust: \`${basename(e.file)}\` #[fyrqo::${e.hook}] fn ${e.name}: a hook for a \`${e.hook}\` list. */\n`
+        out += `  export const ${e.name}: import('fyrqo/server').${e.hook === 'before' ? 'Before' : 'After'}\n`
+        continue
+      }
       const params = e.params.map((p) => `${p.name}: ${rustToTs(p.rust, known)}`).join(', ')
       out += `  /** Rust: \`${basename(e.file)}\` ${e.async ? 'async ' : ''}fn ${e.name}. */\n`
       out += `  export function ${e.name}(${params}): Promise<${rustToTs(e.ret, known)}>\n`
@@ -475,6 +499,34 @@ export async function call(name, args) {
 `
 }
 
+/**
+ * How a crate's hooks are called from the TS runtime: the context goes as JSON (its request's head, params, `locals`,
+ * `route.id`, locale and request id), and `{ locals }`, an answer, or the `after` hook's response come back. A
+ * response with no body keeps the original's (an `after` hook gets the status and headers only).
+ */
+const HOOK_BRIDGE = `const hookContext = (ctx) => ({
+  method: ctx.request.method,
+  url: ctx.request.url,
+  headers: [...ctx.request.headers],
+  params: ctx.params ?? {},
+  locals: ctx.locals,
+  route: ctx.route?.id ?? null,
+  locale: ctx.locale,
+  requestId: ctx.requestId,
+})
+const NULL_BODY = new Set([101, 103, 204, 205, 304])
+const answer = (r, original) =>
+  new Response(r.body ?? (original && !NULL_BODY.has(r.status) ? original.body : null), {
+    status: r.status,
+    headers: r.headers,
+  })
+const fromBefore = (ctx, out) => {
+  for (const [k, v] of out.headers ?? []) ctx.setHeader(k, v)
+  if (out.response) return answer(out.response)
+  return out.locals && typeof out.locals === 'object' ? { locals: out.locals } : undefined
+}
+`
+
 /** Resolves `rust:<crate>` imports in server bundles. */
 export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPlugin {
   return {
@@ -502,12 +554,20 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
             `rust:${name}: no such crate. Crates: ${crates.map((c) => c.ident).join(', ') || 'none (add one with `fyrqo add crate:<name>` or set backend.crate)'}`,
           )
         const fns = crate.exports
-          .map(
-            (e) =>
-              `export const ${e.name} = (...args) => call(${JSON.stringify(`${e.crate}.${e.name}`)}, args)`,
-          )
+          .map((e) => {
+            const id = JSON.stringify(`${e.crate}.${e.name}`)
+            if (e.hook === 'before')
+              return `export const ${e.name} = async (ctx) => fromBefore(ctx, await call(${id}, [hookContext(ctx)]))`
+            if (e.hook === 'after')
+              return `export const ${e.name} = async ({ ctx, response }) => answer(await call(${id}, [hookContext(ctx), { status: response.status, headers: [...response.headers] }]), response)`
+            return `export const ${e.name} = (...args) => call(${id}, args)`
+          })
           .join('\n')
-        return { contents: `import { call } from 'fyrqo-rust-loader'\n${fns}\n`, loader: 'js' }
+        const hooks = crate.exports.some((e) => e.hook) ? HOOK_BRIDGE : ''
+        return {
+          contents: `import { call } from 'fyrqo-rust-loader'\n${hooks}${fns}\n`,
+          loader: 'js',
+        }
       })
     },
   }
