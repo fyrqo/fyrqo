@@ -70,15 +70,22 @@ const FETCH_CALL = 'fyrqo::fetch::fetch('
 
 /**
  * `fyrqo-server`'s cargo features for this app, each only when the app asks for it: `memory-profile` (dhat as the
- * allocator) for heap profiles (`server.profile: { heap: true }`), `tls` (rustls, QUIC: a larger binary and a
- * longer build) for `server.tls`, and `fetch` (the HTTP client) for an app whose compiled code calls `fetch`.
+ * allocator) for heap profiles (`server.profile: { heap: true }`), `cpu-profile` (pprof's sampling profiler) for CPU
+ * profiles (`server.profile: { cpu: true }`), `tls` (rustls, QUIC: a larger binary and a longer build) for
+ * `server.tls`, and `fetch` (the HTTP client) for an app whose compiled code calls `fetch`.
  */
 export function serverFeatures(server: { profile?: unknown; tls?: unknown }, code = ''): string[] {
   const p = server.profile
   const heap = typeof p === 'object' && p !== null && Reflect.get(p, 'heap') === true
+  const cpu = typeof p === 'object' && p !== null && Reflect.get(p, 'cpu') === true
   const tls = typeof server.tls === 'object' && server.tls !== null
   const calls = code.includes(FETCH_CALL)
-  return [...(heap ? ['memory-profile'] : []), ...(tls ? ['tls'] : []), ...(calls ? ['fetch'] : [])]
+  return [
+    ...(heap ? ['memory-profile'] : []),
+    ...(cpu ? ['cpu-profile'] : []),
+    ...(tls ? ['tls'] : []),
+    ...(calls ? ['fetch'] : []),
+  ]
 }
 
 /** A dependency line with cargo features added: `{ path = … }` or a version requirement, as `fyrqoDep` wrote it. */

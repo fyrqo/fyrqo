@@ -188,6 +188,26 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
     }))
 }
 
+/// The answer to `?cpu=<seconds>`: the profile as a download (`go tool pprof` reads it), or why not.
+fn cpu_response(profile: Result<Vec<u8>, (u16, String)>) -> Response {
+    let (mut r, content_type) = match profile {
+        Ok(bytes) => {
+            let mut r = http::Response::new(Body::from(bytes));
+            let name = format!(
+                "attachment; filename=\"fyrqo-rust-{}.pb.gz\"",
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
+            );
+            if let Ok(v) = HeaderValue::from_str(&name) {
+                r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+            }
+            (r, "application/octet-stream")
+        }
+        Err((status, message)) => (fyrqo::text(message, status), "text/plain; charset=utf-8"),
+    };
+    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    r
+}
+
 fn too_large(limit: u64) -> Response {
     let mut r = fyrqo::json_status(
         &serde_json::json!({ "status": 413, "message": format!("Request body is larger than {limit} bytes") }),
@@ -239,6 +259,7 @@ impl Server {
             crate::profile::Profile {
                 path: o.get("path").and_then(|v| v.as_str()).unwrap_or(d::PROFILE_PATH).to_string(),
                 heap: open,
+                cpu: open,
                 timing: open,
                 slow: o.get("slow").and_then(serde_json::Value::as_f64),
                 token,
@@ -506,8 +527,9 @@ impl Server {
         redact_query(path, &self.redact)
     }
 
-    /// The profile endpoint: readings as JSON, or with `?heap`, the heap profile since the last one. 404 without the
-    /// token when one is set; heap profiles outside `dev` only with one (`fyrqo/serve` answers the same).
+    /// The profile endpoint: readings as JSON, with `?heap` the heap profile since the last one, with `?cpu=<seconds>`
+    /// a CPU profile. 404 without the token when one is set; heap and CPU profiles outside `dev` only with one
+    /// (`fyrqo/serve` answers the same).
     /// The files it reads (`/proc`, the profiler's) are read on the blocking pool, never on a worker thread.
     async fn profile_response(&self, p: &crate::profile::Profile, parts: &http::request::Parts) -> Response {
         let auth = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
@@ -516,8 +538,13 @@ impl Server {
         {
             return fyrqo::text("Not Found", 404);
         }
-        let heap = parts.uri.query().is_some_and(|q| q.split('&').any(|kv| kv.split('=').next() == Some("heap")));
-        let mut r = if !heap {
+        // Read as `URLSearchParams` reads them (`+` and percent-escapes decoded), so `?cpu=%35` is 5 on both runtimes.
+        let pairs = fyrqo::url::query_pairs(parts.uri.query().unwrap_or(""));
+        let param = |name: &str| pairs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        let heap = param("heap").is_some();
+        let mut r = if let Some(seconds) = param("cpu") {
+            cpu_response(crate::profile::cpu_profile(p, &seconds).await)
+        } else if !heap {
             let readings = tokio::task::spawn_blocking(crate::profile::readings)
                 .await
                 .unwrap_or_else(|_| serde_json::json!({ "runtime": "rust" }));

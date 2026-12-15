@@ -161,6 +161,9 @@ jobs:
       # The profiling build (`server.profile.heap`), which nothing above compiles.
       - run: cargo clippy -p fyrqo-server --features memory-profile --all-targets -- -D warnings
       - run: cargo test -p fyrqo-server --features memory-profile --test ops
+      # The CPU profiler (`server.profile.cpu`), which nothing above compiles either.
+      - run: cargo clippy -p fyrqo-server --features cpu-profile --all-targets -- -D warnings
+      - run: cargo test -p fyrqo-server --features cpu-profile --test ops
       - run: cargo clippy -p fyrqo-server --features tls --all-targets -- -D warnings
       - run: cargo test -p fyrqo-server --features tls --test tls
       # The HTTP client behind `fetch` (RFC 0025), with HTTPS and HTTP/2 through `tls`'s certificates.

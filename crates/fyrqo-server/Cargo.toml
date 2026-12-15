@@ -39,6 +39,7 @@ h3 = { workspace = true, optional = true }
 h3-quinn = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 dhat = { workspace = true, optional = true }
+pprof = { workspace = true, optional = true }
 hyper-rustls = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 
@@ -51,6 +52,9 @@ fetch = ["dep:hyper-rustls", "dep:rustls", "dep:webpki-roots", "hyper/client", "
 sqlite = ["dep:rusqlite"]
 ## The heap profiler: every allocation counted, by where it was made. For a profiling build only, never production.
 memory-profile = ["dep:dhat"]
+## The CPU profiler (`server.profile: { cpu: true }`): pprof profiles at the profile endpoint (`?cpu=<seconds>`). It
+## samples only while a profile is asked for, so the binary pays nothing until then.
+cpu-profile = ["dep:pprof"]
 ## HTTPS and HTTP/3 (`server.tls`): rustls, quinn and h3. `fyrqo build` turns it on when the config sets `server.tls`.
 tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "dep:h3", "dep:h3-quinn"]
 ## What `fyrqo/test` reaches on a server it builds for a test run (`loadApp(root, { runtime: 'rust' })`): the jobs

@@ -929,12 +929,13 @@ const ServeOptions = s
         s.object({
           path: s.string().optional(),
           heap: s.boolean().optional(),
+          cpu: s.boolean().optional(),
           slow: nonNeg().optional(),
         }),
       ])
       .optional()
       .describe(
-        'Memory readings of the running server at an endpoint, heap profiles on request (`?heap`), `Server-Timing` for requests with the profile token, and with `slow`, a log line for each request slower than that many milliseconds. Off by default.',
+        'Memory readings of the running server at an endpoint, heap and CPU profiles on request (`?heap`, `?cpu=<seconds>`), `Server-Timing` for requests with the profile token, and with `slow`, a log line for each request slower than that many milliseconds. Off by default.',
       ),
     telemetry: s
       .union([

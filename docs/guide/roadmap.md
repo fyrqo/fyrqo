@@ -71,7 +71,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0026 Server capacity: every core, with room left to breathe](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0026-server-capacity.md) | Every core used on both runtimes (worker threads in Rust, worker processes in TypeScript), 10% of the machine left free by default, and a `503` instead of a freeze when full | 2 of 3 |
 | [0027 Custom elements: defined when a page has them, typed in JSX](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0027-custom-elements.md) | Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX | 0 of 1 |
 | [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 3 of 8 |
-| [0029 Profiling and maintainability](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0029-profiling-and-maintainability.md) | Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code | 4 of 6 |
+| [0029 Profiling and maintainability](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0029-profiling-and-maintainability.md) | Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code | 5 of 6 |
 
 ### Every feature
 
@@ -232,7 +232,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ ratchets on file length, function length and duplicated code (TS and Rust) ([a0af154](https://github.com/fyrqo/fyrqo/commit/a0af154), 2026-12-14)
 - ✅ Server-Timing phases on both runtimes ([affdf29](https://github.com/fyrqo/fyrqo/commit/affdf29), 2026-12-14)
 - ✅ slow-request logs with their phases (server.profile.slow), both runtimes ([affdf29](https://github.com/fyrqo/fyrqo/commit/affdf29), 2026-12-14)
-- CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile)
+- ✅ CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) ([db16396](https://github.com/fyrqo/fyrqo/commit/db16396), 2026-12-15)
 - split the largest files (handler, schema, build, compiler/i18n) without behaviour change
 
 <!-- tracker:end -->

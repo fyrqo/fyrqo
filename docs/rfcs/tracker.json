@@ -832,7 +832,9 @@
       "rfc": "0029",
       "id": "cpu-profile",
       "feature": "CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile)",
-      "status": "todo"
+      "status": "done",
+      "commit": "db16396",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0029",

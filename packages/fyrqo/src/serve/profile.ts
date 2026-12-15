@@ -1,3 +1,4 @@
+import { PROFILE_CPU_MAX_SECONDS, PROFILE_CPU_SECONDS } from '#config/defaults'
 import { sameSecret } from '#config/text'
 
 /** Memory readings of the process, in bytes. Which fields a host has depends on its runtime. */
@@ -20,6 +21,22 @@ export interface Memory {
   snapshot?(): Promise<BodyInit>
 }
 
+/**
+ * A host's CPU profiler: starts sampling, and the function it returns stops and gives the profile (`.cpuprofile`
+ * JSON, Chrome DevTools' format). Rejects when the runtime has no profiler to start.
+ */
+export type CpuProfiler = () => Promise<() => Promise<string>>
+
+/** What the profile endpoint reads from the host it runs on. */
+export interface ProfileHost {
+  /** `bun`, `node`, `deno`: named in messages and file names. */
+  runtime: string
+  memory?: Memory | undefined
+  cpu?: CpuProfiler | undefined
+  /** Lifts the host's idle timeout for this request (Bun cuts a response that takes longer), for a CPU profile. */
+  untimed?: (() => void) | undefined
+}
+
 /** `server.profile` as the server runs it. */
 export interface Profile {
   path: string
@@ -27,6 +44,8 @@ export interface Profile {
   token: string
   /** Heap snapshots are served: with a token, or in `dev`. */
   heap: boolean
+  /** CPU profiles are served: with a token, or in `dev`. */
+  cpu: boolean
   /** `Server-Timing` is sent: to requests with the token, or in `dev` when none is set. */
   timing: boolean
   /** `profile.slow`: requests slower than this many milliseconds are logged with their phases. */
@@ -35,21 +54,102 @@ export interface Profile {
 
 const noStore = { 'cache-control': 'no-store' }
 
+const text = (body: string, status: number): Response =>
+  new Response(body, {
+    status,
+    headers: { ...noStore, 'content-type': 'text/plain; charset=utf-8' },
+  })
+
 /**
- * Answers the profile endpoint: the readings as JSON, or with `?heap`, a heap snapshot. 404 for a request without the
- * token when one is set, so the endpoint does not say it is there; heap snapshots hold the heap's contents (secrets
- * included), so outside `dev` they are only served with a token.
+ * The seconds `?cpu=<seconds>` asks for: digits with an optional fraction, more than 0 and at most
+ * `PROFILE_CPU_MAX_SECONDS`; `?cpu` alone is `PROFILE_CPU_SECONDS`. Null for anything else (the Rust server reads it
+ * by the same rule).
+ */
+export function cpuSeconds(value: string): number | null {
+  if (value === '') return PROFILE_CPU_SECONDS
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return null
+  const n = Number(value)
+  return n > 0 && n <= PROFILE_CPU_MAX_SECONDS ? n : null
+}
+
+/** One CPU profile at a time in a process: the runtime's profiler is the process's. */
+let sampling = false
+
+/** Waits `ms`, or less when the client goes away. */
+const waitFor = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((done) => {
+    if (signal.aborted) {
+      done()
+      return
+    }
+    const t = setTimeout(done, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(t)
+        done()
+      },
+      { once: true },
+    )
+  })
+
+/** `?cpu=<seconds>`: samples the process for that long and answers the profile. */
+async function cpuResponse(
+  request: Request,
+  value: string,
+  profile: Profile,
+  host: ProfileHost,
+): Promise<Response> {
+  if (!profile.cpu) return text('CPU profiles need FYRQO_PROFILE_TOKEN outside dev.', 404)
+  const seconds = cpuSeconds(value)
+  if (seconds === null)
+    return text(
+      `?cpu takes the seconds to sample: more than 0 and at most ${PROFILE_CPU_MAX_SECONDS}.`,
+      400,
+    )
+  if (!host.cpu) return text(`CPU profiles are not available on ${host.runtime}.`, 501)
+  if (sampling) return text('A CPU profile is already running; ask again when it ends.', 409)
+  sampling = true
+  try {
+    let stop: () => Promise<string>
+    try {
+      stop = await host.cpu()
+    } catch (e) {
+      const why = e instanceof Error ? `: ${e.message}` : ''
+      return text(`CPU profiles are not available on ${host.runtime}${why}`, 501)
+    }
+    host.untimed?.()
+    await waitFor(seconds * 1000, request.signal)
+    return new Response(await stop(), {
+      headers: {
+        ...noStore,
+        'content-type': 'application/json',
+        'content-disposition': `attachment; filename="fyrqo-${host.runtime}-${Date.now()}.cpuprofile"`,
+      },
+    })
+  } finally {
+    sampling = false
+  }
+}
+
+/**
+ * Answers the profile endpoint: the readings as JSON, with `?heap` a heap snapshot, with `?cpu=<seconds>` a CPU
+ * profile. 404 for a request without the token when one is set, so the endpoint does not say it is there; heap
+ * snapshots hold the heap's contents (secrets included) and CPU profiles the app's code paths, so outside `dev` they
+ * are only served with a token.
  */
 export async function profileResponse(
   request: Request,
   url: URL,
   profile: Profile,
-  memory: Memory | undefined,
-  runtime: string,
+  host: ProfileHost,
 ): Promise<Response> {
+  const { memory, runtime } = host
   const auth = request.headers.get('authorization') ?? ''
   if (profile.token && !sameSecret(auth, `Bearer ${profile.token}`))
     return new Response('Not Found', { status: 404 })
+  const cpu = url.searchParams.get('cpu')
+  if (cpu !== null) return cpuResponse(request, cpu, profile, host)
   if (url.searchParams.has('heap')) {
     const snapshot = memory?.snapshot
     if (!profile.heap || !snapshot)

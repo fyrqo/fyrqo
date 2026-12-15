@@ -184,3 +184,90 @@ async fn a_profiling_build_serves_dhat_profiles() {
     fyrqo_server::profile::heap::stop();
     let _ = std::fs::remove_file(file);
 }
+
+/// CPU profiles (`?cpu=<seconds>`): the same cases as `packages/fyrqo/test/serve/cpu-profile.test.ts`.
+#[tokio::test]
+async fn cpu_profiles_want_the_token_and_bounded_seconds() {
+    let env = serde_json::json!({ "FYRQO_PROFILE_TOKEN": "s3cret" });
+    let auth = [("authorization", "Bearer s3cret")];
+    // `profile` off: nothing answers at the path.
+    let off = server(App::builder().build().unwrap(), serde_json::json!({}));
+    assert_eq!(off.fetch(get("/_fyrqo/profile?cpu=1", &auth), None).await.status(), 404);
+    // With the token set, the whole endpoint wants it.
+    let locked = server(App::builder().build().unwrap(), serde_json::json!({ "profile": true, "env": env }));
+    assert_eq!(locked.fetch(get("/_fyrqo/profile?cpu=1", &[]), None).await.status(), 404);
+    let wrong = [("authorization", "Bearer nope!!")];
+    assert_eq!(locked.fetch(get("/_fyrqo/profile?cpu=1", &wrong), None).await.status(), 404);
+    // No token in production: the readings yes, CPU profiles (the app's code paths) no.
+    let open = server(App::builder().build().unwrap(), serde_json::json!({ "profile": true }));
+    let none = open.fetch(get("/_fyrqo/profile?cpu=1", &[]), None).await;
+    assert_eq!(none.status(), 404);
+    assert_eq!(text(none).await, "CPU profiles need FYRQO_PROFILE_TOKEN outside dev.");
+    // The seconds are bounded, by the same rule as `fyrqo/serve`.
+    // Encoded, a bad value is still bad: ` 5`, `-1`, `1e1`.
+    for bad in ["0", "-1", "abc", "1e1", "%205", "%2D1", "1%651", "5.", "61", "inf", "NaN"] {
+        let r = locked.fetch(get(&format!("/_fyrqo/profile?cpu={bad}"), &auth), None).await;
+        assert_eq!(r.status(), 400, "{bad}");
+        assert!(text(r).await.contains("at most 60"), "{bad}");
+    }
+    assert_eq!(fyrqo_server::profile::cpu_seconds(""), Some(5.0));
+    assert_eq!(fyrqo_server::profile::cpu_seconds("0.25"), Some(0.25));
+    assert_eq!(fyrqo_server::profile::cpu_seconds("60"), Some(60.0));
+    assert_eq!(fyrqo_server::profile::cpu_seconds("60.5"), None);
+    // The query is percent-decoded, as `URLSearchParams` does: `?cpu=%35` is 5 seconds, and `?cpu=%30.%35` 0.5.
+    // Past the bounds check either way: without the profiler 501, with it a profile (the 409 test runs one).
+    #[cfg(not(feature = "cpu-profile"))]
+    for encoded in ["%35", "%30.%35", "0%2E5"] {
+        let r = locked.fetch(get(&format!("/_fyrqo/profile?cpu={encoded}"), &auth), None).await;
+        assert_eq!(r.status(), 501, "{encoded}");
+    }
+    // A build without the CPU profiler says how to get one (the profiling build is `a_cpu_profiling_build_…`).
+    #[cfg(not(feature = "cpu-profile"))]
+    {
+        let r = locked.fetch(get("/_fyrqo/profile?cpu=1", &auth), None).await;
+        assert_eq!(r.status(), 501);
+        assert_eq!(r.headers()["cache-control"], "no-store");
+        assert!(text(r).await.contains("server.profile.cpu"));
+    }
+}
+
+/// A `cpu-profile` build: pprof samples the process for the seconds asked, one profile at a time.
+#[cfg(feature = "cpu-profile")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cpu_profiling_build_serves_pprof_profiles_one_at_a_time() {
+    use std::io::Read;
+    let s = server(
+        App::builder().build().unwrap(),
+        serde_json::json!({ "profile": true, "env": { "FYRQO_PROFILE_TOKEN": "t" } }),
+    );
+    let auth = [("authorization", "Bearer t")];
+    let busy = std::thread::spawn(|| {
+        // Something to sample.
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        let mut x = 0f64;
+        while std::time::Instant::now() < end {
+            x = std::hint::black_box((x + 1.0).sqrt());
+        }
+        x
+    });
+    let (first, second) = tokio::join!(s.fetch(get("/_fyrqo/profile?cpu=0.5", &auth), None), async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        s.fetch(get("/_fyrqo/profile?cpu=1", &auth), None).await
+    });
+    let _ = busy.join();
+    assert_eq!(second.status(), 409);
+    assert_eq!(text(second).await, "A CPU profile is already running; ask again when it ends.");
+    assert_eq!(first.status(), 200);
+    assert_eq!(first.headers()["content-type"], "application/octet-stream");
+    assert_eq!(first.headers()["cache-control"], "no-store");
+    let disposition = first.headers()["content-disposition"].to_str().unwrap().to_string();
+    assert!(disposition.starts_with("attachment; filename=\"fyrqo-rust-") && disposition.ends_with(".pb.gz\""));
+    let gz = first.into_body().bytes(None).await.unwrap();
+    let mut proto = Vec::new();
+    flate2::read::GzDecoder::new(&gz[..]).read_to_end(&mut proto).unwrap();
+    // pprof's sample types are in the profile's string table.
+    let has = |needle: &[u8]| proto.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"samples") && has(b"nanoseconds"), "{} bytes", proto.len());
+    // Once it ended, the next one runs; its seconds percent-encoded (`0.05`) read as `URLSearchParams` reads them.
+    assert_eq!(s.fetch(get("/_fyrqo/profile?cpu=0%2E05", &auth), None).await.status(), 200);
+}

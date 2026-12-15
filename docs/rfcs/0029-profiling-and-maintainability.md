@@ -83,6 +83,13 @@ gains a few milliseconds per unit. The ratchets run with the unit tests.
    `crates/fyrqo/tests/fixtures/server-timing.json` (both runtimes' unit tests), by `scripts/rust-parity.ts` on
    examples/basic, and by the server conformance suite. With it, the route on metrics, spans and access logs.
 4. CPU profiles (Bun, Node, Deno; Rust behind `cpu-profile`) and slow-request logs. Slow-request logs **done**
-   (`server.profile.slow`, both servers); CPU profiles to do.
+   (`server.profile.slow`, both servers). CPU profiles **done** (branch `feat/cpu-profile`): `?cpu=<seconds>` (5 by
+   default, at most `PROFILE_CPU_MAX_SECONDS`, 60) gives a `.cpuprofile` from `node:inspector` on Bun and Node, and on
+   Deno where its `node:inspector` has a session (501 with Deno's reason where not); on Rust, with
+   `profile: { cpu: true }`, `fyrqo build` turns on the `cpu-profile` feature and the binary answers a gzipped pprof
+   profile from the [`pprof`](https://crates.io/crates/pprof) crate (TiKV's, maintained, Linux and macOS, protobuf from
+   pre-generated code so no `protoc`), 501 without it. The token rules of heap snapshots apply (404), one profile runs at
+   a time per process (409), and Bun's idle timeout is lifted for the request. The gating cases are the same in
+   `packages/fyrqo/test/serve/cpu-profile.test.ts` and `crates/fyrqo-server/tests/ops.rs`.
 5. Splitting the largest files, one at a time. Started: `renderTree` in `server/handler.ts` and `render_tree` in
    `app.rs` split from the documents they render.

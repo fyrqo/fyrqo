@@ -181,8 +181,14 @@ export const METRICS_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5
 export const METRICS_TOKEN_ENV = 'FYRQO_METRICS_TOKEN'
 /** Memory readings path, when `profile` is enabled. */
 export const PROFILE_PATH = '/_fyrqo/profile'
-/** When set, the profile endpoint wants `Authorization: Bearer <its value>`, and heap profiles are served outside `dev`. */
+/** When set, the profile endpoint wants `Authorization: Bearer <its value>`, and heap and CPU profiles are served outside `dev`. */
 export const PROFILE_TOKEN_ENV = 'FYRQO_PROFILE_TOKEN'
+/** Seconds a CPU profile samples when the request names none (`?cpu`). */
+export const PROFILE_CPU_SECONDS = 5
+/** The longest CPU profile one request may ask for, in seconds (`?cpu=<seconds>`; RFC 0017 bounds). */
+export const PROFILE_CPU_MAX_SECONDS = 60
+/** Microseconds between two samples of a CPU profile: V8's own default, and 1 kHz for the Rust profiler. */
+export const PROFILE_CPU_SAMPLE_US = 1000
 /** Where spans and metrics go when `telemetry` is on and no endpoint is set: a collector on this machine (OTLP/HTTP). */
 export const OTLP_ENDPOINT = 'http://localhost:4318'
 /** Milliseconds between sends of spans and metrics to the collector. */

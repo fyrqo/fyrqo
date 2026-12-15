@@ -105,6 +105,7 @@ mod tests {
             path: d::PROFILE_PATH.into(),
             token: token.map(str::to_string),
             heap: timing,
+            cpu: timing,
             timing,
             slow: None,
         };

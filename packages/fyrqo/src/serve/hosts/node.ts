@@ -27,6 +27,7 @@ import { tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
 import { listening, plan, supervise } from './cluster.ts'
+import { inspectorProfiler } from './inspector.ts'
 import { processReading } from './memory.ts'
 
 /** A request from `node:http`, or from `node:http2` (HTTP/2, or HTTP/1.1 on a TLS server that offers both). */
@@ -262,6 +263,7 @@ export async function serveNode(
   const server = createServer(app, opts, {
     host: 'node',
     memory: nodeMemory,
+    profiler: inspectorProfiler,
     cpu: role.cpu,
     cores: role.cores,
   })

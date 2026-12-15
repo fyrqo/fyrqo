@@ -39,6 +39,10 @@ http-body-util = "0.1"
 brotli = "9"
 # The heap profiler behind fyrqo-server's `memory-profile` feature: never in a production build.
 dhat = "0.3"
+# The CPU profiler behind fyrqo-server's `cpu-profile` feature (RFC 0029): TiKV's sampling profiler (SIGPROF and a
+# backtrace per sample, on Linux and macOS), with pprof's protobuf from its pre-generated code (no protoc). No default
+# features: they add C++ demangling, which a Rust binary does not need.
+pprof = { version = "0.15", default-features = false, features = ["prost-codec"] }
 # zlib-rs: the faster, maintained pure-Rust backend (the default is miniz_oxide).
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }

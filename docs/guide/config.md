@@ -151,9 +151,10 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.metrics` | `boolean (or per stage) \| object` | `false` | Prometheus metrics. Off by default. With `FYRQO_METRICS_TOKEN` set, the endpoint wants that bearer token. |
 | `server.metrics.path` | `string` | `"/_fyrqo/metrics"` | Path. |
 | `server.metrics.buckets` | `number[]` | `[0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10]` | Upper bounds of the duration histogram, in seconds. |
-| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, heap profiles on request (`?heap`), and `Server-Timing` with each request's phases. Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint and `Server-Timing` want that bearer token (`Authorization: Bearer …` on the request); without it, outside `dev`, neither heap profiles nor `Server-Timing` are served, since they show the heap's contents and the app's inner timings. |
+| `server.profile` | `boolean (or per stage) \| object` | `false` | Memory readings at an endpoint, heap profiles (`?heap`) and CPU profiles (`?cpu=<seconds>`) on request, and `Server-Timing` with each request's phases. Off by default. With `FYRQO_PROFILE_TOKEN` set, the endpoint and `Server-Timing` want that bearer token (`Authorization: Bearer …` on the request); without it, outside `dev`, neither heap and CPU profiles nor `Server-Timing` are served, since they show the heap's contents and the app's inner workings. |
 | `server.profile.path` | `string` | `"/_fyrqo/profile"` | Path. |
 | `server.profile.heap` | `boolean` | `false` | Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it. |
+| `server.profile.cpu` | `boolean` | `false` | Rust: build the binary with the CPU profiler (pprof), for `?cpu=<seconds>`. It costs nothing until a profile is asked for. TS hosts take CPU profiles without it. |
 | `server.profile.slow` | `number` | — | Milliseconds: a request slower than this is logged as one JSON line (`{"slow":{…}}`, on stderr) with its id, method, path, route, status, total time and phases. Off unless set; every request is then timed. |
 | `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. |
 | `server.telemetry.endpoint` | `string` | `"http://localhost:4318"` | The collector's OTLP/HTTP address (spans to `/v1/traces`, metrics to `/v1/metrics`). `OTEL_EXPORTER_OTLP_ENDPOINT` overrides it. |
@@ -466,6 +467,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `FETCH_USER_AGENT` | `"fyrqo"` | a call's own `User-Agent` header (`fetch(url, { headers })`) |
 | `FETCH_ACCEPT_ENCODING` | `"gzip, deflate, br"` | a call's own `Accept-Encoding` header (`fetch(url, { headers })`) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
+| `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
 | `JOB_ATTEMPTS` | `3` | `job({ retry: { attempts } })` |
 | `JOB_BACKOFF` | `"exponential"` | `job({ retry: { backoff } })` |
 | `JOB_MIN_DELAY` | `10000` | `job({ retry: { minDelay } })` |
@@ -497,6 +499,8 @@ These can't be changed, and this is why.
 | `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `CAPACITY_INTERVAL` | `1000` | Often enough to follow a peak, rarely enough that measuring costs nothing (RFC 0026). |
 | `CAPACITY_RETRY_AFTER` | `1` | A queue that is full now has room within the next measurement, one second later (RFC 0026). |
+| `PROFILE_CPU_MAX_SECONDS` | `60` | Bounds how long one request holds the process's profiler (RFC 0017); a longer look is several profiles. |
+| `PROFILE_CPU_SAMPLE_US` | `1000` | V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes. |
 | `WORKER_RESTART_DELAY` | `1000` | Keeps a worker that dies at once from restarting in a tight loop; long enough for that, short for a crash. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |

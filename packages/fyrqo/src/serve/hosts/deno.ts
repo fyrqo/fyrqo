@@ -9,6 +9,7 @@ import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
 import { perProcessWarning, workerCount } from '../workers.ts'
+import { inspectorProfiler } from './inspector.ts'
 
 interface DenoServer {
   addr: { hostname: string; port: number }
@@ -160,11 +161,13 @@ export function serveDeno(
   const cpu = (opts.reserve ?? SERVER_RESERVE) > 0 ? denoCpu() : undefined
   if (!cpu && inThread === undefined && (opts.reserve ?? SERVER_RESERVE) > 0)
     console.warn("[fyrqo] this host can't read the process's CPU time: server.reserve is off")
-  // Deno has no heap snapshot API for a running program: readings only. The threads share one process, so its
-  // CPU time is measured against every core.
+  // Deno has no heap snapshot API for a running program: readings only. CPU profiles come from its `node:inspector`
+  // where that has a session; where not, the endpoint answers 501 with Deno's reason. The threads share one process,
+  // so its CPU time is measured against every core.
   const server = createServer(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
+    profiler: inspectorProfiler,
     cpu,
     cores,
   })

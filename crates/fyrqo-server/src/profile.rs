@@ -1,7 +1,9 @@
-//! `server.profile`: the process's memory, read at an endpoint, and heap profiles on request (`?heap`). A heap
-//! profile needs the `memory-profile` build (`profile: { heap: true }`), where dhat counts every allocation by
-//! where it was made; without it the endpoint has the readings only.
+//! `server.profile`: the process's memory, read at an endpoint, and heap and CPU profiles on request (`?heap`,
+//! `?cpu=<seconds>`). A heap profile needs the `memory-profile` build (`profile: { heap: true }`), where dhat counts
+//! every allocation by where it was made; a CPU profile the `cpu-profile` build (`profile: { cpu: true }`), where
+//! pprof samples the process while one is asked for. Without them the endpoint has the readings only.
 
+use fyrqo::defaults as d;
 use serde_json::{Value, json};
 
 /// `server.profile` as the server runs it.
@@ -11,6 +13,8 @@ pub struct Profile {
     pub token: Option<String>,
     /// Heap profiles are served: with a token, or in `dev`.
     pub heap: bool,
+    /// CPU profiles are served: with a token, or in `dev`.
+    pub cpu: bool,
     /// `Server-Timing` is sent: to requests with the token, or in `dev` when none is set.
     pub timing: bool,
     /// `profile.slow`: requests slower than this many milliseconds are logged with their phases.
@@ -53,6 +57,93 @@ pub fn heap_profile() -> Option<String> {
     return heap::cut();
     #[cfg(not(feature = "memory-profile"))]
     None
+}
+
+/// The seconds `?cpu=<seconds>` asks for: digits with an optional fraction, more than 0 and at most
+/// `PROFILE_CPU_MAX_SECONDS`; `?cpu` alone is `PROFILE_CPU_SECONDS`. `None` for anything else (`fyrqo/serve` reads it
+/// by the same rule).
+pub fn cpu_seconds(value: &str) -> Option<f64> {
+    if value.is_empty() {
+        return Some(d::PROFILE_CPU_SECONDS as f64);
+    }
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, "0"));
+    if !digits(whole) || !digits(fraction) {
+        return None;
+    }
+    let n: f64 = value.parse().ok()?;
+    (n > 0.0 && n <= d::PROFILE_CPU_MAX_SECONDS as f64).then_some(n)
+}
+
+/// A CPU profile for `?cpu=<value>`: pprof's gzipped protobuf, or the status and message that refuse it (the same
+/// as `fyrqo/serve`'s: 404 without the token outside `dev`, 400 for the seconds, 501 without a profiler, 409 while
+/// one runs).
+pub async fn cpu_profile(p: &Profile, value: &str) -> Result<Vec<u8>, (u16, String)> {
+    if !p.cpu {
+        return Err((404, "CPU profiles need FYRQO_PROFILE_TOKEN outside dev.".into()));
+    }
+    let Some(seconds) = cpu_seconds(value) else {
+        return Err((
+            400,
+            format!("?cpu takes the seconds to sample: more than 0 and at most {}.", d::PROFILE_CPU_MAX_SECONDS),
+        ));
+    };
+    #[cfg(feature = "cpu-profile")]
+    return cpu::sample(seconds).await;
+    #[cfg(not(feature = "cpu-profile"))]
+    {
+        let _ = seconds;
+        Err((501, "CPU profiles are not available on rust without `server.profile.cpu` (a profiling build).".into()))
+    }
+}
+
+#[cfg(feature = "cpu-profile")]
+mod cpu {
+    use fyrqo::defaults as d;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// One CPU profile at a time: the profiler (its timer signal) is the process's.
+    static SAMPLING: AtomicBool = AtomicBool::new(false);
+
+    /// Lets the next profile start when this one ends, however it ends (a client that goes away drops it).
+    struct Turn;
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            SAMPLING.store(false, Ordering::Release);
+        }
+    }
+
+    /// Samples the process for `seconds`, then builds the profile on the blocking pool (symbols are resolved there).
+    pub async fn sample(seconds: f64) -> Result<Vec<u8>, (u16, String)> {
+        if SAMPLING.swap(true, Ordering::AcqRel) {
+            return Err((409, "A CPU profile is already running; ask again when it ends.".into()));
+        }
+        let turn = Turn;
+        let hz = i32::try_from(1_000_000 / d::PROFILE_CPU_SAMPLE_US.max(1)).unwrap_or(i32::MAX);
+        // pprof's advice: no samples taken inside these, whose frames the unwinder can't always walk.
+        let guard = pprof::ProfilerGuardBuilder::default()
+            .frequency(hz)
+            .blocklist(&["libc", "libgcc", "pthread", "vdso"])
+            .build()
+            .map_err(|e| (501, format!("CPU profiles are not available on rust: {e}")))?;
+        tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
+        let built = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            encode(&guard)
+        })
+        .await;
+        built.map_err(|e| e.to_string()).and_then(|r| r).map_err(|e| (500, format!("The CPU profile failed: {e}")))
+    }
+
+    /// The profile as pprof reads it: the `perftools.profiles.Profile` protobuf, gzipped.
+    fn encode(guard: &pprof::ProfilerGuard<'_>) -> Result<Vec<u8>, String> {
+        use pprof::protos::Message;
+        let profile = guard.report().build().and_then(|r| r.pprof()).map_err(|e| e.to_string())?;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&profile.encode_to_vec()).map_err(|e| e.to_string())?;
+        gz.finish().map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(feature = "memory-profile")]

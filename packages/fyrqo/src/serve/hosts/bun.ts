@@ -9,6 +9,7 @@ import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
 import { listening, plan, supervise } from './cluster.ts'
+import { inspectorProfiler } from './inspector.ts'
 import { processReading } from './memory.ts'
 
 /** Bun spreads the connections of a shared port (`reusePort`) over processes on Linux only. */
@@ -73,6 +74,9 @@ export const bunWebSocket = {
   },
 }
 
+/** Bun's CPU profiler: `node:inspector`, which Bun implements over JavaScriptCore's sampling profiler. */
+export const bunProfiler = inspectorProfiler
+
 /** Bun: readings, and heap snapshots in V8's format (Chrome DevTools opens them). */
 export const bunMemory: Memory = {
   read: processReading,
@@ -103,6 +107,7 @@ export function serveBun(
     files: bunFiles,
     host: 'bun',
     memory: bunMemory,
+    profiler: bunProfiler,
     cpu: role.cpu,
     cores: role.cores,
   })
@@ -122,6 +127,8 @@ export function serveBun(
       const response = await server.fetch(request, {
         remoteAddress: srv.requestIP(request)?.address,
         upgradeWebSocket: bunUpgrader(srv),
+        // A CPU profile answers after its seconds; Bun's idle timeout would cut it.
+        untimed: () => srv.timeout(request, 0),
       })
       // Upgraded: Bun has answered the handshake.
       if (isUpgraded(response)) return undefined

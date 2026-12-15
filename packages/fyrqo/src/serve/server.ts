@@ -34,7 +34,7 @@ import { redactNames, redactQuery } from './log.ts'
 import { Metrics } from './metrics.ts'
 import { type SlowEntry, slowEntry, timingAllowed, told, withServerTiming } from './observe.ts'
 import { Exporter, nowNanos } from './otlp.ts'
-import { type Memory, type Profile, profileResponse } from './profile.ts'
+import { type CpuProfiler, type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
 import type { AppLike, ExecutionContext, LogEntry, Platform, ServeOptions } from './types.ts'
@@ -43,13 +43,7 @@ import { isUpgraded, type UpgradeWebSocket } from './websocket.ts'
 /** The server, independent of any host: a fetch function plus drain state. Hosts wire it to sockets. */
 export interface FyrqoServer {
   /** Handles one request. `remoteAddress` is the socket's peer, from the host. */
-  fetch(
-    request: Request,
-    connection?: {
-      remoteAddress?: string | undefined
-      upgradeWebSocket?: UpgradeWebSocket | undefined
-    },
-  ): Promise<Response>
+  fetch(request: Request, connection?: Connection): Promise<Response>
   /** Stops taking new work: health turns 503 and responses ask clients to close the connection. */
   drain(): void
   readonly draining: boolean
@@ -57,6 +51,14 @@ export interface FyrqoServer {
   readonly inflight: number
   /** Resolves when no request is in flight and every `waitUntil` task has settled. */
   idle(): Promise<void>
+}
+
+/** What the host knows of a request's connection. */
+export interface Connection {
+  remoteAddress?: string | undefined
+  upgradeWebSocket?: UpgradeWebSocket | undefined
+  /** Lifts the host's idle timeout for this request, for a response that takes long to start (a CPU profile). */
+  untimed?: (() => void) | undefined
 }
 
 export interface ServerInternals {
@@ -68,6 +70,8 @@ export interface ServerInternals {
   fetch?: typeof fetch
   /** How the host reads its memory, for `profile`. */
   memory?: Memory
+  /** The host's CPU profiler, for `profile`'s `?cpu`; without it the endpoint answers 501. */
+  profiler?: CpuProfiler | undefined
   /** How the host reads its process's CPU time, for `reserve`; without it the reserve is off. */
   cpu?: CpuClock | undefined
   /** The cores this process may use: the machine's, over the number of workers. */
@@ -111,6 +115,7 @@ export function profileOf(
     path: on.path ?? PROFILE_PATH,
     token,
     heap: open,
+    cpu: open,
     timing: open,
     ...(typeof on.slow === 'number' ? { slow: on.slow } : {}),
   }
@@ -305,17 +310,17 @@ export function createServer(
 
   async function handle(
     request: Request,
-    remote: string | undefined,
-    upgrade: UpgradeWebSocket | undefined,
+    connection: Connection | undefined,
     trace: TraceContext | undefined,
     observe: Observe | undefined,
   ): Promise<{ response: Response; id: string | undefined; ip: string | undefined }> {
     const url = new URL(request.url)
-    let ip = remote
+    const upgrade = connection?.upgradeWebSocket
+    let ip = connection?.remoteAddress
     let id: string | undefined
     if (trust !== false) {
       const fwd = readForwarded(request.headers)
-      ip = clientAddress(fwd, remote, trust)
+      ip = clientAddress(fwd, connection?.remoteAddress, trust)
       if (fwd.proto === 'http' || fwd.proto === 'https') url.protocol = `${fwd.proto}:`
       if (fwd.host && validHost(fwd.host)) {
         url.host = fwd.host
@@ -351,7 +356,12 @@ export function createServer(
     }
     if (profile && url.pathname === profile.path && read)
       return {
-        response: await profileResponse(request, url, profile, internals.memory, host),
+        response: await profileResponse(request, url, profile, {
+          runtime: host,
+          memory: internals.memory,
+          cpu: internals.profiler,
+          untimed: connection?.untimed,
+        }),
         id,
         ip,
       }
@@ -503,17 +513,7 @@ export function createServer(
           wantsRoute || timed
             ? { route: wantsRoute, timing: timed || slow !== undefined }
             : undefined
-        const {
-          response: answered,
-          id,
-          ip,
-        } = await handle(
-          request,
-          connection?.remoteAddress,
-          connection?.upgradeWebSocket,
-          trace,
-          observe,
-        )
+        const { response: answered, id, ip } = await handle(request, connection, trace, observe)
         // An upgraded WebSocket: the host binding finishes the handshake with this object.
         if (isUpgraded(answered)) return answered
         const { response: raw, route, entries } = told(answered)
