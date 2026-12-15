@@ -84,6 +84,15 @@ export interface Row {
   verdict: Verdict
 }
 
+/**
+ * Which checkout runs first in round `i`: they take turns. Always the head first put any order effect (a runner's
+ * clock speeding up, caches the first run warms) on one side, and a measure failed 21% worse on two pull requests
+ * that changed no code it runs.
+ */
+export function roundOrder(i: number): readonly ['head', 'base'] | readonly ['base', 'head'] {
+  return i % 2 === 0 ? ['head', 'base'] : ['base', 'head']
+}
+
 const median = (values: readonly number[]): number | undefined => {
   if (values.length === 0) return undefined
   const sorted = [...values].sort((a, b) => a - b)
@@ -180,8 +189,10 @@ if (import.meta.main) {
     }
     const run = async (from: number, to: number): Promise<void> => {
       for (let i = from; i < to; i++) {
-        add(head, await measure(suite.command(here, i === 0)))
-        add(base, await measure(suite.command(dir, i === 0)))
+        for (const side of roundOrder(i)) {
+          if (side === 'head') add(head, await measure(suite.command(here, i === 0)))
+          else add(base, await measure(suite.command(dir, i === 0)))
+        }
         console.error(`round ${i + 1} of ${to}`)
       }
     }
