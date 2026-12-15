@@ -285,6 +285,7 @@ test('the document validates against the official OpenAPI 3.2 schema', async () 
     info: { title: 'T', version: '1', license: { name: 'MIT', identifier: 'MIT' } },
     servers: [{ url: 'https://api.example.com' }],
     security: { bearer: { type: 'http', scheme: 'bearer' } },
+    webhooks: { 'user.created': { payload: User, summary: 'A user signed up' } },
   })
   const ok = check(doc)
   expect(check.errors ?? []).toEqual([])

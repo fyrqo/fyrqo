@@ -24,6 +24,13 @@ export interface ApiPaths {}
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
 export interface ApiSchemas {}
 
+/**
+ * The payload of each webhook the document lists (`api.webhooks`), by event name: `verifyWebhook<ApiWebhooks['order.paid']>`.
+ * Filled in by the generated declarations.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface ApiWebhooks {}
+
 export interface Operation {
   params?: Record<string, unknown>
   query?: Record<string, unknown>

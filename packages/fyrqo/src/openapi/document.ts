@@ -1,6 +1,7 @@
 /**
  * The OpenAPI 3.2 document for an app's endpoints, built from `route()` specs (endpoints without
- * one are listed with what the path tells). Both runtimes serve this exact document.
+ * one are listed with what the path tells), and the webhooks it sends (`api.webhooks`). Both runtimes serve this
+ * exact document.
  */
 
 import { STATUS_TITLES } from '#config/http'
@@ -42,7 +43,40 @@ export interface OpenApiOptions {
   include?: string[]
   /** Path globs or tag names to leave out. */
   exclude?: string[]
+  /** Outgoing webhooks by event name (`order.paid`): the document's `webhooks` (`api.webhooks`). */
+  webhooks?: Record<string, WebhookSpec>
 }
+
+/** An outgoing webhook event (`api.webhooks`): what the app sends, signed with `sign()` (Standard Webhooks). */
+export interface WebhookSpec {
+  /** The JSON body's schema: `s.*`, JSON Schema, or another library's (RFC 0021). */
+  payload: SchemaSource
+  summary?: string
+  description?: string
+  tags?: string[]
+  /** Default: the event name in camel case (`order.paid` → `orderPaid`). */
+  operationId?: string
+  deprecated?: boolean
+}
+
+/** The Standard Webhooks headers every delivery carries, as the document lists them. */
+const WEBHOOK_HEADERS = [
+  [
+    'webhook-id',
+    "The delivery's id: the same for each retry of a message, the key to process it once.",
+  ],
+  ['webhook-timestamp', 'When it was signed, in Unix seconds.'],
+  [
+    'webhook-signature',
+    '`v1,` and the base64 HMAC-SHA256 of `id.timestamp.body`; several are space-separated.',
+  ],
+].map(([name, description]) => ({
+  name,
+  in: 'header',
+  required: true,
+  description,
+  schema: { type: 'string' },
+}))
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
 
@@ -184,6 +218,8 @@ export function openapiDocument(
   if (options.servers && options.servers.length > 0) doc.servers = options.servers
   if (tags.length > 0) doc.tags = tags.map((name) => ({ name }))
   doc.paths = paths
+  if (options.webhooks && Object.keys(options.webhooks).length > 0)
+    doc.webhooks = webhookItems(options.webhooks, of)
   const comp: Record<string, unknown> = {}
   if (Object.keys(components).length > 0)
     comp.schemas = Object.fromEntries(
@@ -193,6 +229,33 @@ export function openapiDocument(
     comp.securitySchemes = options.security
   if (Object.keys(comp).length > 0) doc.components = comp
   return doc
+}
+
+/** `webhooks`: one `post` per event, its body the payload's schema, in name order. */
+function webhookItems(
+  webhooks: Record<string, WebhookSpec>,
+  of: (source: SchemaSource) => JsonSchema,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const name of Object.keys(webhooks).sort()) {
+    const w = webhooks[name]
+    if (!w) continue
+    const id = camel(name)
+    const post: Record<string, unknown> = {}
+    if (w.tags && w.tags.length > 0) post.tags = w.tags
+    if (w.summary) post.summary = w.summary
+    if (w.description) post.description = w.description
+    post.operationId = w.operationId ?? id.charAt(0).toLowerCase() + id.slice(1)
+    if (w.deprecated) post.deprecated = true
+    post.parameters = WEBHOOK_HEADERS
+    post.requestBody = {
+      required: true,
+      content: { 'application/json': { schema: of(w.payload) } },
+    }
+    post.responses = { '2XX': { description: 'Received.' } }
+    out[name] = { post }
+  }
+  return out
 }
 
 /**

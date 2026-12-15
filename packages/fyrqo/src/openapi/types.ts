@@ -86,6 +86,17 @@ export function apiDts(doc: Json, module = 'fyrqo/client'): string {
     }
     out += '    }\n'
   }
-  out += '  }\n}\n'
+  out += '  }\n'
+  const webhooks = isJson(doc.webhooks) ? Object.entries(doc.webhooks) : []
+  if (webhooks.length > 0) {
+    out += '  interface ApiWebhooks {\n'
+    for (const [name, item] of webhooks) {
+      const post = isJson(item) ? item.post : undefined
+      // A request body reads as a response does: its first media type's schema.
+      out += `    ${key(name)}: ${bodyType(isJson(post) ? post.requestBody : undefined, '    ')}\n`
+    }
+    out += '  }\n'
+  }
+  out += '}\n'
   return out
 }

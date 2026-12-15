@@ -47,6 +47,7 @@ pub mod timing;
 pub mod trace;
 pub mod types;
 pub mod url;
+pub mod webhooks;
 
 pub use app::{App, AppBuilder, Boundary, EndpointModule, Fallback, LayoutModule, Next, PageModule, Route};
 pub use body::Body;

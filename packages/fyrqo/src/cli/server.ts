@@ -42,7 +42,11 @@ export type {
   Init,
   SessionSettings,
   SessionStore,
+  SignOptions,
   TypedResponse,
+  VerifyWebhookOptions,
+  WebhookEvent,
+  WebhookHeaders,
 } from '#server'
 export {
   defer,
@@ -57,5 +61,7 @@ export {
   revalidatePath,
   revalidateTag,
   runtime,
+  sign,
   sleep,
+  verifyWebhook,
 } from '#server'

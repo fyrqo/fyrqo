@@ -106,6 +106,8 @@ export const STANDARDS: Standard[] = [
     url: 'https://html.spec.whatwg.org/multipage/server-sent-events.html',
   },
   { name: 'Standard Schema', version: '1', url: 'https://standardschema.dev' },
+  // The `v1` signature scheme (HMAC-SHA256) of `sign` and `verifyWebhook`; the repository's tags number its libraries.
+  { name: 'Standard Webhooks', version: '1', url: 'https://www.standardwebhooks.com' },
   {
     // The document's `specVersion` is major.minor; the repository's tags also number schema fixes (1.7.2).
     name: 'CycloneDX (SBOMs)',

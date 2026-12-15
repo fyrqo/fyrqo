@@ -9,7 +9,7 @@ import { hasMethods, isRecord } from '#config/guards'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions, DriverOptions } from '#data'
-import type { JsonSchemaConverter, OpenApiOptions } from '#openapi'
+import type { JsonSchemaConverter, OpenApiOptions, WebhookSpec } from '#openapi'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
 import type { JobsOptions, PathRule, RouteLists as SpecRouteLists } from '#spec'
@@ -671,6 +671,11 @@ export interface ApiConfig {
    */
   toJsonSchema?: JsonSchemaConverter
   /**
+   * The webhooks the app sends, by event name (`'order.paid': { payload: Order }`): listed, with their payload schemas,
+   * in the document's `webhooks`. Sign each delivery with `sign()` from `fyrqo/server`.
+   */
+  webhooks?: Record<string, WebhookSpec>
+  /**
    * Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts`
    * at `/v1/users`. Pages stay where their folders put them. Default: none.
    */
@@ -747,6 +752,7 @@ async function resolveApi(
     ...(o?.security ? { security: o.security } : {}),
     ...(o?.include ? { include: o.include } : {}),
     ...(o?.exclude ? { exclude: o.exclude } : {}),
+    ...(api?.webhooks ? { webhooks: api.webhooks } : {}),
   }
   let docs: ResolvedApi['docs'] = null
   if (docsOn && dc) {
