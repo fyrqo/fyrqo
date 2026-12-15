@@ -65,6 +65,7 @@ hkdf = "0.13"
 # Webhook signatures (Standard Webhooks, RFC 0019): HMAC-SHA256, the RustCrypto crate hkdf already builds on.
 hmac = "0.13"
 sha2 = { version = "0.11", default-features = false }
+socket2 = "0.6"
 
 [profile.dev]
 debug = 0

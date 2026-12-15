@@ -119,10 +119,16 @@ export const FETCH_USER_AGENT = 'fyrqo'
 export const FETCH_ACCEPT_ENCODING = 'gzip, deflate, br'
 /** Milliseconds in-flight requests get to finish on shutdown before connections are closed. */
 export const SHUTDOWN_TIMEOUT = 10_000
-/** `server.tls.http3`: HTTP/3 next to HTTP/1.1 and HTTP/2 where the server has it. */
-export const TLS_HTTP3 = true
+/** `server.tls.http3`: HTTP/3 next to HTTP/1.1 and HTTP/2 where the server has it. Off unless asked for (RFC 0031). */
+export const TLS_HTTP3 = false
 /** `server.tls.reload`: seconds between checks for a renewed certificate (`0`: never). */
 export const TLS_RELOAD = 60
+/** `server.tls.selfSignedDays`: how long a self-signed certificate (`tls: true`) is valid. */
+export const TLS_SELF_SIGNED_DAYS = 90
+/** Where a self-signed certificate and its key are kept, a folder of the work folder (`.fyrqo/tls`). */
+export const TLS_SELF_SIGNED_DIR = 'tls'
+/** `server.tls.clientCert` once `clientCa` is set: a handshake without a certificate it signed is refused. */
+export const TLS_CLIENT_CERT = 'require' as const
 /** How long `Alt-Svc` tells browsers HTTP/3 stays available, in seconds. */
 export const ALT_SVC_MAX_AGE = 86_400
 export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
@@ -566,20 +572,11 @@ export const KV_DRIVER = 'memory' as const
 export const CACHE_STORE_DRIVER = 'memory' as const
 /** The SQLite file of the `sqlite` drivers: an in-memory database, gone at exit. */
 export const SQLITE_PATH = ':memory:'
-
-/**
- * Deferred work (`ctx.defer`, `background()`) running at once, per server instance. Past it, a response waits for
- * its own deferred work before it is sent: back-pressure, not an unbounded queue (RFC 0017).
- */
+/** `ctx.defer` tasks running at once per instance; past it, a response waits for its own (back-pressure, RFC 0017). */
 export const BACKGROUND_MAX_TASKS = 1024
-
 /** `fyrqo/test`'s `loadApp` with `runtime: 'rust'`: milliseconds the built server may take to listen. */
 export const TEST_START_TIMEOUT = 30_000
-
-/**
- * `loadApp(root, { runtime: 'rust' })`: where the Rust server it builds (with the `test` cargo feature, never in
- * `fyrqo build`) answers the test kit (the jobs sent and run, the clock), and the variable holding the key it asks for.
- */
+/** Where a `fyrqo/test` Rust build (`test` feature) answers the test kit (jobs, clock), and its key's variable. */
 export const TEST_HOOKS_PATH = '/_fyrqo/test'
 export const TEST_KEY_ENV = 'FYRQO_TEST_KEY'
 

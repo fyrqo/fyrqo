@@ -18,6 +18,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio_util::task::TaskTracker;
 
+mod internal;
+
+/// What the listener knows of a request's connection.
+#[derive(Clone, Debug, Default)]
+pub struct Conn {
+    /// The client's address: the socket's peer, or what its PROXY protocol header named.
+    pub remote: Option<String>,
+    /// A mutual-TLS connection's verified client certificate (`ctx.tls.peer`).
+    pub peer: Option<Arc<fyrqo::spec::TlsPeer>>,
+    /// The request came to the admin listener (`server.admin`): only the internal endpoints answer there.
+    pub admin: bool,
+}
+
 /// Anything that answers requests: a [`fyrqo::App`], or a plain async function.
 pub trait Fetch: Send + Sync + 'static {
     fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> BoxFuture<'static, Response>;
@@ -128,6 +141,8 @@ pub struct Server {
     metrics_path: Option<(String, Option<String>)>,
     /// `profile`: memory readings and heap profiles.
     profile: Option<crate::profile::Profile>,
+    /// `server.admin`: the internal endpoints move to the admin listener.
+    admin: bool,
     /// `reserve` and `queue` (RFC 0026): admission before the app; `None` with `reserve: 0`.
     capacity: Option<Arc<crate::capacity::Capacity>>,
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
@@ -186,26 +201,6 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
         ),
         since: crate::otlp::now_nanos(),
     }))
-}
-
-/// The answer to `?cpu=<seconds>`: the profile as a download (`go tool pprof` reads it), or why not.
-fn cpu_response(profile: Result<Vec<u8>, (u16, String)>) -> Response {
-    let (mut r, content_type) = match profile {
-        Ok(bytes) => {
-            let mut r = http::Response::new(Body::from(bytes));
-            let name = format!(
-                "attachment; filename=\"fyrqo-rust-{}.pb.gz\"",
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
-            );
-            if let Ok(v) = HeaderValue::from_str(&name) {
-                r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
-            }
-            (r, "application/octet-stream")
-        }
-        Err((status, message)) => (fyrqo::text(message, status), "text/plain; charset=utf-8"),
-    };
-    r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    r
 }
 
 fn too_large(limit: u64) -> Response {
@@ -308,6 +303,7 @@ impl Server {
             metrics,
             metrics_path,
             profile,
+            admin: options.admin.is_some(),
             capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
             telemetry,
             state: std::sync::atomic::AtomicU8::new(state),
@@ -406,6 +402,11 @@ impl Server {
 
     /// Handles one request. `remote`: the socket peer address.
     pub async fn fetch(&self, request: Request, remote: Option<String>) -> Response {
+        self.fetch_on(request, Conn { remote, ..Conn::default() }).await
+    }
+
+    /// Handles one request that came on `conn`.
+    pub async fn fetch_on(&self, request: Request, conn: Conn) -> Response {
         let started = std::time::Instant::now();
         self.inflight.fetch_add(1, Ordering::SeqCst);
         let method = request.method().clone();
@@ -431,7 +432,7 @@ impl Server {
         let route_used = self.metrics.is_some() || self.telemetry.is_some() || self.logs.is_some() || slow.is_some();
         let observe = fyrqo::timing::Observe { route: route_used, timing: timed || slow.is_some() };
         let (mut response, id, ip, path) =
-            self.handle(request, remote, trace.as_ref().map(|t| t.trace_id.clone()), observe).await;
+            self.handle(request, conn, trace.as_ref().map(|t| t.trace_id.clone()), observe).await;
         let (route, entries) = crate::observe::told(&mut response);
         if let (Some(t), Some(tr), Some((scheme, host, agent))) = (&self.telemetry, &trace, span_facts)
             && response.status() != http::StatusCode::SWITCHING_PROTOCOLS
@@ -527,59 +528,15 @@ impl Server {
         redact_query(path, &self.redact)
     }
 
-    /// The profile endpoint: readings as JSON, with `?heap` the heap profile since the last one, with `?cpu=<seconds>`
-    /// a CPU profile. 404 without the token when one is set; heap and CPU profiles outside `dev` only with one
-    /// (`fyrqo/serve` answers the same).
-    /// The files it reads (`/proc`, the profiler's) are read on the blocking pool, never on a worker thread.
-    async fn profile_response(&self, p: &crate::profile::Profile, parts: &http::request::Parts) -> Response {
-        let auth = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
-        if let Some(t) = &p.token
-            && !fyrqo::random::same_secret(auth, &format!("Bearer {t}"))
-        {
-            return fyrqo::text("Not Found", 404);
-        }
-        // Read as `URLSearchParams` reads them (`+` and percent-escapes decoded), so `?cpu=%35` is 5 on both runtimes.
-        let pairs = fyrqo::url::query_pairs(parts.uri.query().unwrap_or(""));
-        let param = |name: &str| pairs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
-        let heap = param("heap").is_some();
-        let mut r = if let Some(seconds) = param("cpu") {
-            cpu_response(crate::profile::cpu_profile(p, &seconds).await)
-        } else if !heap {
-            let readings = tokio::task::spawn_blocking(crate::profile::readings)
-                .await
-                .unwrap_or_else(|_| serde_json::json!({ "runtime": "rust" }));
-            fyrqo::json_status(&readings, 200)
-        } else if !p.heap {
-            fyrqo::text("Heap snapshots need FYRQO_PROFILE_TOKEN outside dev.", 404)
-        } else if let Some(text) = tokio::task::spawn_blocking(crate::profile::heap_profile).await.ok().flatten() {
-            let mut r = fyrqo::text(text, 200);
-            r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
-            let name = format!(
-                "attachment; filename=\"fyrqo-rust-{}.dhat.json\"",
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
-            );
-            if let Ok(v) = HeaderValue::from_str(&name) {
-                r.headers_mut().insert(header::CONTENT_DISPOSITION, v);
-            }
-            r
-        } else {
-            fyrqo::text(
-                "Heap snapshots are not available on rust without `server.profile.heap` (a profiling build).",
-                404,
-            )
-        };
-        r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        r
-    }
-
     async fn handle(
         &self,
         request: Request,
-        remote: Option<String>,
+        conn: Conn,
         trace_id: Option<String>,
         observe: fyrqo::timing::Observe,
     ) -> (Response, Option<String>, Option<String>, String) {
         let (mut parts, body) = request.into_parts();
+        let remote = conn.remote.clone();
         let mut ip = remote.clone();
         let mut scheme = parts.uri.scheme_str().unwrap_or("http").to_string();
         let mut host = parts
@@ -632,56 +589,16 @@ impl Server {
         if crate::test_hooks::claims(self, &path, &parts.headers) {
             return (crate::test_hooks::answer(self, &parts.method, &path, body).await, id, ip, log_path);
         }
-        if let Some(hp) = &self.health_path
-            && path == *hp
-            && (parts.method == http::Method::GET || parts.method == http::Method::HEAD)
-        {
-            let draining = self.draining();
-            let mut r = fyrqo::json_status(
-                &serde_json::json!({ "status": if draining { "draining" } else { "ok" } }),
-                if draining { 503 } else { 200 },
-            );
-            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            return (r, id, ip, log_path);
-        }
         let read = parts.method == http::Method::GET || parts.method == http::Method::HEAD;
-        if read && self.ready_path.as_deref() == Some(path.as_str()) {
-            let status = if self.draining() {
-                "draining"
-            } else {
-                match self.state.load(Ordering::SeqCst) {
-                    READY => "ready",
-                    FAILED => "failed",
-                    _ => "starting",
-                }
-            };
-            let mut r =
-                fyrqo::json_status(&serde_json::json!({ "status": status }), if status == "ready" { 200 } else { 503 });
-            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        // With an admin listener (`server.admin`), the internal endpoints answer there only, and nothing else does.
+        if read
+            && (!self.admin || conn.admin)
+            && let Some(r) = self.internal(&parts, &path).await
+        {
             return (r, id, ip, log_path);
         }
-        if let Some(p) = &self.profile
-            && read
-            && path == p.path
-        {
-            return (self.profile_response(p, &parts).await, id, ip, log_path);
-        }
-        if let (Some(m), Some((mp, token))) = (&self.metrics, &self.metrics_path)
-            && read
-            && path == *mp
-        {
-            let auth = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
-            // Not found rather than unauthorized: the endpoint does not say it is there.
-            if let Some(t) = token
-                && !fyrqo::random::same_secret(auth, &format!("Bearer {t}"))
-            {
-                return (fyrqo::text("Not Found", 404), id, ip, log_path);
-            }
-            let mut r = Response::new(fyrqo::Body::from(m.text(self.inflight())));
-            r.headers_mut()
-                .insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"));
-            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            return (r, id, ip, log_path);
+        if conn.admin {
+            return (fyrqo::text("Not Found", 404), id, ip, log_path);
         }
         // Past the internal endpoints, which answer at once: the reserve (RFC 0026). The permit is held until the
         // response is ready.
@@ -737,6 +654,7 @@ impl Server {
             request_id: id.clone(),
             trace_id,
             observe,
+            peer: conn.peer,
             ..self.background()
         });
         let request = http::Request::from_parts(parts, body);

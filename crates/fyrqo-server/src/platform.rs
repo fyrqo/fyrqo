@@ -16,6 +16,8 @@ pub struct ServerPlatform {
     pub trace_id: Option<String>,
     /// What the server wants told of this request (the matched route, the phases).
     pub observe: fyrqo::timing::Observe,
+    /// A mutual-TLS connection's verified client certificate (`ctx.tls.peer`).
+    pub peer: Option<Arc<fyrqo::spec::TlsPeer>>,
     /// The process's HTTP client, behind `fetch` in compiled TS (RFC 0025): one for every request.
     pub outbound: Arc<crate::outbound::Client>,
 }
@@ -34,6 +36,7 @@ impl ServerPlatform {
             request_id: None,
             trace_id: None,
             observe: fyrqo::timing::Observe::default(),
+            peer: None,
             outbound,
         }
     }
@@ -74,6 +77,9 @@ impl Platform for ServerPlatform {
     }
     fn request_id(&self) -> Option<String> {
         self.request_id.clone()
+    }
+    fn tls_peer(&self) -> Option<Arc<fyrqo::spec::TlsPeer>> {
+        self.peer.clone()
     }
     fn trace_id(&self) -> Option<String> {
         self.trace_id.clone()

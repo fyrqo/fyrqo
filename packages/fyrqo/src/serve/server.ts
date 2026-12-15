@@ -27,6 +27,7 @@ import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId } from '#config/http'
 import { sameSecret } from '#config/text'
 import type { Observe } from '#config/timing'
+import type { TlsPeer } from '#spec'
 import { busy, Capacity, type CpuClock, watchCpu } from './capacity.ts'
 import { type Compressor, compressor } from './compress.ts'
 import { assertEnv } from './env.ts'
@@ -56,7 +57,12 @@ export interface FyrqoServer {
 
 /** What the host knows of a request's connection. */
 export interface Connection {
+  /** The client's address: the socket's peer, or what its PROXY protocol header named. */
   remoteAddress?: string | undefined
+  /** The client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`. */
+  peer?: TlsPeer | undefined
+  /** The request came to the admin listener (`server.admin`): only the internal endpoints answer there. */
+  admin?: boolean | undefined
   upgradeWebSocket?: UpgradeWebSocket | undefined
   /** Lifts the host's idle timeout for this request, for a response that takes long to start (a CPU profile). */
   untimed?: (() => void) | undefined
@@ -195,6 +201,8 @@ export function createServer(
           console.log(`${e.method} ${e.path} ${e.status} ${e.ms}ms${e.id ? ` ${e.id}` : ''}`)
       : (e: LogEntry) => console.log(JSON.stringify(e)))
 
+  /** `server.admin`: the internal endpoints move to the admin listener. */
+  const admin = options.admin !== undefined
   const reserve = options.reserve ?? SERVER_RESERVE
   const capacity =
     internals.capacity ??
@@ -337,64 +345,66 @@ export function createServer(
       id = incoming && isRequestId(incoming) ? incoming : crypto.randomUUID()
     }
     const read = request.method === 'GET' || request.method === 'HEAD'
-    if (healthPath && url.pathname === healthPath && read)
-      return {
-        response: Response.json(
-          { status: draining ? 'draining' : 'ok' },
-          { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
-        ),
-        id,
-        ip,
-      }
-    if (readyPath && url.pathname === readyPath && read) {
-      const status = draining ? 'draining' : state
-      return {
-        response: Response.json(
-          { status },
-          { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
-        ),
-        id,
-        ip,
-      }
+    // With an admin listener, the internal endpoints answer there only, and nothing else does.
+    const internal = !admin || connection?.admin === true
+    if (internal) {
+      const answer = internalEndpoint(request, url, read, connection)
+      if (answer) return { response: await answer, id, ip }
     }
-    if (profile && url.pathname === profile.path && read)
-      return {
-        response: await profileResponse(request, url, profile, {
-          runtime: host,
-          memory: internals.memory,
-          cpu: internals.profiler,
-          untimed: connection?.untimed,
-        }),
-        id,
-        ip,
-      }
-    if (metrics && url.pathname === metricsPath && read) {
-      const auth = request.headers.get('authorization') ?? ''
-      // Not found rather than unauthorized: the endpoint does not say it is there.
-      if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`))
-        return { response: new Response('Not Found', { status: 404 }), id, ip }
-      return {
-        response: new Response(metrics.text(inflight), {
-          headers: {
-            'content-type': 'text/plain; version=0.0.4; charset=utf-8',
-            'cache-control': 'no-store',
-          },
-        }),
-        id,
-        ip,
-      }
-    }
+    if (connection?.admin) return { response: notFound(), id, ip }
 
     // Past the internal endpoints, which answer at once: the reserve (RFC 0026).
-    if (!capacity) return { response: await run(request, id, ip, upgrade, trace, observe), id, ip }
+    const peer = connection?.peer
+    if (!capacity)
+      return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
     let admitted = capacity.admit()
     if (typeof admitted !== 'boolean') admitted = await admitted
     if (!admitted) return { response: busy(), id, ip }
     try {
-      return { response: await run(request, id, ip, upgrade, trace, observe), id, ip }
+      return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
     } finally {
       capacity.release()
     }
+  }
+
+  /** Health, readiness, the profile and the metrics: `undefined` when the request is for none of them. */
+  function internalEndpoint(
+    request: Request,
+    url: URL,
+    read: boolean,
+    connection: Connection | undefined,
+  ): Response | Promise<Response> | undefined {
+    if (healthPath && url.pathname === healthPath && read)
+      return Response.json(
+        { status: draining ? 'draining' : 'ok' },
+        { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
+      )
+    if (readyPath && url.pathname === readyPath && read) {
+      const status = draining ? 'draining' : state
+      return Response.json(
+        { status },
+        { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
+      )
+    }
+    if (profile && url.pathname === profile.path && read)
+      return profileResponse(request, url, profile, {
+        runtime: host,
+        memory: internals.memory,
+        cpu: internals.profiler,
+        untimed: connection?.untimed,
+      })
+    if (metrics && url.pathname === metricsPath && read) {
+      const auth = request.headers.get('authorization') ?? ''
+      // Not found rather than unauthorized: the endpoint does not say it is there.
+      if (metricsToken && !sameSecret(auth, `Bearer ${metricsToken}`)) return notFound()
+      return new Response(metrics.text(inflight), {
+        headers: {
+          'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+          'cache-control': 'no-store',
+        },
+      })
+    }
+    return undefined
   }
 
   /** Body limits, static files, then the app. */
@@ -405,6 +415,7 @@ export function createServer(
     upgrade: UpgradeWebSocket | undefined,
     trace: TraceContext | undefined,
     observe: Observe | undefined,
+    peer: TlsPeer | undefined,
   ): Promise<Response> {
     // Body size: refuse declared oversize bodies up front; count streamed ones as they are read.
     const declared = request.headers.get('content-length')
@@ -459,6 +470,7 @@ export function createServer(
       trace,
       host,
       observe,
+      ...(peer ? { tls: { peer } } : {}),
     }
     let response: Response
     try {
@@ -611,6 +623,9 @@ function otelHeaders(value: string | undefined): Record<string, string> {
   }
   return out
 }
+
+/** Not found rather than unauthorized or forbidden: what isn't served here doesn't say it exists. */
+const notFound = (): Response => new Response('Not Found', { status: 404 })
 
 function tooLarge(limit: number): Response {
   return Response.json(

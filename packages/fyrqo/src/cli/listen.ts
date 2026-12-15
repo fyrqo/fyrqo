@@ -30,7 +30,30 @@ export function listen<T>(
       last = e
     }
   }
-  throw new Error(
+  throw allTaken(port, attempts, options, last)
+}
+
+/** `listen` for a server that starts asynchronously (one that may make its TLS certificate first). */
+export async function listenAsync<T>(
+  serve: (port: number) => Promise<T>,
+  port: number,
+  options: ListenOptions = {},
+): Promise<{ server: T; port: number; moved: boolean }> {
+  const attempts = options.strict ? 1 : (options.attempts ?? PORT_ATTEMPTS)
+  let last: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return { server: await serve(port + i), port: port + i, moved: i > 0 }
+    } catch (e) {
+      if (!inUse(e)) throw e
+      last = e
+    }
+  }
+  throw allTaken(port, attempts, options, last)
+}
+
+function allTaken(port: number, attempts: number, options: ListenOptions, last: unknown): Error {
+  return new Error(
     options.strict
       ? `Port ${port} is in use. Pick another with --port, or drop --strict-port to use the next free one.`
       : `Ports ${port}–${port + attempts - 1} are all in use. Pick another with --port.`,

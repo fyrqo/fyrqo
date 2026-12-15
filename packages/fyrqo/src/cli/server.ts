@@ -32,6 +32,8 @@ export type {
   RouteLocals,
   RouteParams,
   SearchParams,
+  TlsInfo,
+  TlsPeer,
 } from '#router'
 export { background, href, sequence } from '#router'
 export type {

@@ -4,6 +4,10 @@ import type { CHANNEL_PREFIX } from '#config/defaults'
 import type { JSX } from '#core'
 import type { Database, DriverInput, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
+import type { TlsPeer } from '#spec'
+
+export type { TlsPeer }
+
 import type { CacheHeader, Prerender, Revalidate } from './render-options.ts'
 import type { Rules } from './rules.ts'
 
@@ -340,6 +344,11 @@ interface ContextBase<P, S, R = unknown> {
   /** This request's CSP nonce (`security.cspNonce`): for the app's own scripts, `<script nonce={ctx.nonce}>`. */
   nonce?: string
   /**
+   * The connection's TLS, as Fyrqo's server saw it: `peer` is the client certificate of a mutual-TLS connection
+   * (`server.tls.clientCa`), verified against that CA; `undefined` without one, and on hosts that don't say.
+   */
+  tls: TlsInfo
+  /**
    * Per-request storage shared by hooks, guards, loaders, actions and endpoints. Typed by `Locals` and by what the
    * `before` hooks that run for the route return (`{ locals: { user } }` types `ctx.locals.user`).
    */
@@ -470,6 +479,11 @@ export type LayoutProps<R = unknown, P extends Params = Params> =
  */
 export interface Locals {
   [key: string]: unknown
+}
+
+/** `ctx.tls`: what the connection's TLS says of the client. */
+export interface TlsInfo {
+  readonly peer: TlsPeer | undefined
 }
 
 /** What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. */

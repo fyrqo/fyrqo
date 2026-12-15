@@ -100,7 +100,7 @@ describe('server.tls', () => {
   })
 
   withOpenssl('Bun.serve: HTTPS, and the app sees https', async () => {
-    const running = serveBun(echo, {
+    const running = await serveBun(echo, {
       port: 0,
       host: '127.0.0.1',
       shutdown: { signals: false },

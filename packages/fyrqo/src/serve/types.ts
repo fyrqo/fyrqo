@@ -48,8 +48,10 @@ export interface Platform {
    * of `revalidate: { every }`. Cleared when the server drains. Serverless hosts have none.
    */
   timer: (ms: number, run: () => void) => () => void
-  /** The client's address (through trusted proxies when `trustProxy` is set). */
+  /** The client's address (its PROXY protocol header's, then through trusted proxies when `trustProxy` is set). */
   clientAddress: string | undefined
+  /** A mutual-TLS connection's verified client certificate: what `ctx.tls.peer` is. */
+  tls?: { peer: Spec.TlsPeer } | undefined
   /** This request's id, when `requestId` is enabled. */
   requestId: string | undefined
   /** The request's trace, when `telemetry` is on: `trace.traceparent` goes on calls to other services. */

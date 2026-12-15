@@ -8,7 +8,8 @@ order: 8
 # Containers & Kubernetes
 
 A built Fyrqo server is one process with no dependencies to install. It serves pages, endpoints, static files,
-probes and metrics on one port. Each image below:
+probes and metrics on one port, or the probes and metrics on [a port of their own](#the-admin-port). Each image
+below:
 
 - runs as a non-root user (65532, distroless's `nonroot`);
 - writes nothing to its own filesystem, so the root filesystem can be read-only;
@@ -157,6 +158,30 @@ On a read-only root filesystem, mount a volume at that path.
 - **A failed `init` doesn't restart the pod.** The pod stays alive and never becomes ready. A rollout then stops at
   that pod. The server's log says why `init` failed.
 
+### The admin port
+
+`server.admin` serves the probes, metrics and profile on a second port, and only there: the Service and the ingress
+never route to them, so they need no token and no ingress rule to stay private.
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({ server: { health: true, metrics: true, admin: { port: 9000 } } })
+```
+
+```yaml
+# The container's part of the Deployment below
+ports:
+  - { name: http, containerPort: 3000 }
+  - { name: admin, containerPort: 9000 }
+livenessProbe:
+  httpGet: { path: /_fyrqo/health, port: admin }
+readinessProbe:
+  httpGet: { path: /_fyrqo/ready, port: admin }
+```
+
+Leave `admin` out of the Service's ports; a Prometheus `PodMonitor` scrapes the pod's `admin` port directly. On port
+3000 those paths are then the app's. The admin port is plain HTTP, even when the server serves
+[HTTPS](/docs/deployment#https-http2-and-http3) itself, and reads no [PROXY header](/docs/deployment#behind-a-tcp-load-balancer-the-proxy-protocol).
+
 ## Graceful shutdown
 
 On `SIGTERM` (or `SIGINT`), both runtimes:
@@ -301,4 +326,4 @@ Splitting HTTP from jobs works on Kubernetes as two Deployments of the same imag
 ### Metrics
 
 With `server.metrics: true`, Prometheus scrapes `/_fyrqo/metrics` on the same port. Set `FYRQO_METRICS_TOKEN`, or
-block the path at the ingress, so it isn't public. See [Deployment](/docs/deployment#health-readiness-and-metrics).
+block the path at the ingress, so it isn't public, or serve it on [the admin port](#the-admin-port). See [Deployment](/docs/deployment#health-readiness-and-metrics).

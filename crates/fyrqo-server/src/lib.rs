@@ -23,6 +23,8 @@ pub mod files;
 pub mod h3;
 pub mod host;
 pub mod jobs;
+pub mod listen;
+pub mod listeners;
 pub mod metrics;
 pub mod observe;
 pub mod options;
@@ -33,6 +35,7 @@ mod outbound_body;
 pub mod platform;
 pub mod profile;
 pub mod proxy;
+pub mod proxy_protocol;
 pub mod server;
 pub mod service;
 pub mod spec;
@@ -43,6 +46,7 @@ pub mod start;
 pub mod test_hooks;
 #[cfg(feature = "tls")]
 pub mod tls;
+pub mod x509;
 
 /// With `memory-profile` (`server.profile: { heap: true }`), every allocation goes through dhat, which counts it by
 /// where it was made. Never in a build without it.

@@ -4,7 +4,7 @@ import { createServer, type ServeOptions } from '#serve'
 import { bunFiles, serveBun } from '#serve/bun'
 import { type ConfigOverrides, loadConfig } from './config.ts'
 import { requiredServerEnv } from './env.ts'
-import { listen, movedNote } from './listen.ts'
+import { listen, listenAsync, movedNote } from './listen.ts'
 
 /** Serves the production build locally, with the same server and options as production. */
 export async function preview(
@@ -16,8 +16,11 @@ export async function preview(
   const config = await loadConfig(root, 'preview', overrides)
   const staticDir = join(config.outDir, 'static')
   const wanted = port ?? config.port + 1
+  // Preview listens on localhost at its own port, with no load balancer in front: not `listen`'s addresses, and
+  // no PROXY headers to read.
+  const { listen: _listen, proxyProtocol: _proxied, ...served } = config.server
   const base: ServeOptions = {
-    ...(config.server as ServeOptions),
+    ...(served as ServeOptions),
     host: 'localhost',
     // One process: preview moves to the next port when one is taken, which a supervisor of several can't see.
     // The Rust preview runs `server.workers` threads, as production does.
@@ -94,7 +97,7 @@ export async function preview(
     server,
     port: got,
     moved,
-  } = listen(
+  } = await listenAsync(
     (p) =>
       serveBun(handler, {
         ...base,

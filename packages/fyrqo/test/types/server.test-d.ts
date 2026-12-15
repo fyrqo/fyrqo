@@ -47,6 +47,8 @@ import {
   type SessionStore,
   sequence,
   sleep,
+  type TlsInfo,
+  type TlsPeer,
   type TypedResponse,
 } from 'fyrqo/server'
 
@@ -57,6 +59,8 @@ expectTypeOf<EndpointHandler>().toEqualTypeOf<router.EndpointHandler>()
 expectTypeOf<EndpointId>().toEqualTypeOf<router.EndpointId>()
 expectTypeOf(href).toEqualTypeOf<typeof router.href>()
 expectTypeOf<Platform>().toEqualTypeOf<router.Platform>()
+expectTypeOf<TlsInfo>().toEqualTypeOf<router.TlsInfo>()
+expectTypeOf<TlsPeer>().toEqualTypeOf<router.TlsPeer>()
 expectTypeOf<Prerender>().toEqualTypeOf<router.Prerender>()
 expectTypeOf<RequestContext<{ id: string }>>().toEqualTypeOf<
   router.RequestContext<{ id: string }>

@@ -184,6 +184,9 @@ test('the heap and CPU profilers, TLS and the HTTP client are in the Rust binary
   ])
   // HTTPS and HTTP/3 only in a binary whose config serves them.
   expect(serverFeatures({ tls: { cert: 'c.pem', key: 'k.pem' } })).toEqual(['tls'])
+  // `tls: true`: a self-signed certificate, made by the binary (RFC 0031).
+  expect(serverFeatures({ tls: true })).toEqual(['tls'])
+  expect(serverFeatures({ tls: false })).toEqual([])
   expect(serverFeatures({ profile: { heap: true }, tls: { cert: 'c', key: 'k' } })).toEqual([
     'memory-profile',
     'tls',

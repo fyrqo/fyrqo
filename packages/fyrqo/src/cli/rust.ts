@@ -79,7 +79,8 @@ export function serverFeatures(server: { profile?: unknown; tls?: unknown }, cod
   const p = server.profile
   const heap = typeof p === 'object' && p !== null && Reflect.get(p, 'heap') === true
   const cpu = typeof p === 'object' && p !== null && Reflect.get(p, 'cpu') === true
-  const tls = typeof server.tls === 'object' && server.tls !== null
+  // `tls: true` (a self-signed certificate) needs it as much as an object does.
+  const tls = server.tls === true || (typeof server.tls === 'object' && server.tls !== null)
   const calls = code.includes(FETCH_CALL)
   return [
     ...(heap ? ['memory-profile'] : []),

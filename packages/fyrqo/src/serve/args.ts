@@ -13,6 +13,8 @@ import {
   SERVER_PORT,
   SERVER_WORKERS,
 } from '#config/defaults'
+import type { TlsOptions } from '#spec'
+import { type Address, addresses } from './listen.ts'
 import type { ServeOptions } from './types.ts'
 import { parseWorkers, type Workers } from './workers.ts'
 
@@ -92,15 +94,38 @@ function workersOf(flag: Workers | undefined, option: Workers | undefined): Work
   return fromEnv ?? option ?? SERVER_WORKERS
 }
 
+/** The options a host starts with: flags, environment variables, options and defaults applied. */
+export type Deployed = Omit<ServeOptions, 'tls'> & {
+  port: number
+  host: string
+  workers: Workers
+  jobs: JobsMode
+  /** Where to listen (`listen`, or `port` and `host`; `--port`/`--host` win), checked. */
+  addresses: Address[]
+  /** What the precedence of the addresses left out, said once at start. */
+  notes: string[]
+  /** `server.tls` in force (`true` is `{}`), with the deploy-time files. */
+  tls?: TlsOptions
+}
+
 /** Options with flags, then environment variables, then the given options, then defaults applied. */
-export function withDeployArgs(
-  options: ServeOptions,
-  argv: readonly string[] = [],
-): ServeOptions & { port: number; host: string; workers: Workers; jobs: JobsMode } {
+export function withDeployArgs(options: ServeOptions, argv: readonly string[] = []): Deployed {
   const args = parseArgs(argv)
   const envPort = readEnv(ENV_PORT)
-  const port = args.port ?? (envPort ? Number(envPort) : undefined) ?? options.port ?? SERVER_PORT
-  const host = args.host ?? readEnv(ENV_HOST) ?? options.host ?? SERVER_HOST
+  const deployPort = args.port ?? (envPort ? Number(envPort) : undefined)
+  const deployHost = args.host ?? readEnv(ENV_HOST)
+  const { list, notes } = addresses({
+    deployPort,
+    deployHost,
+    listen: options.listen,
+    port: options.port,
+    host: options.host,
+    defaultPort: SERVER_PORT,
+    defaultHost: SERVER_HOST,
+  })
+  const first = list.find((a) => a.kind === 'tcp')
+  const port = deployPort ?? first?.port ?? options.port ?? SERVER_PORT
+  const host = deployHost ?? first?.host ?? options.host ?? SERVER_HOST
   // The flags become the bindings the app reads, as the variables would be.
   const lists = {
     ...(args.include ? { [ENV_ROUTES_INCLUDE]: args.include } : {}),
@@ -109,28 +134,33 @@ export function withDeployArgs(
   const env = Object.keys(lists).length ? { ...options.env, ...lists } : options.env
   const workers = workersOf(args.workers, options.workers)
   const jobs = jobsOf(args.jobs, options.jobs)
+  const { tls: _given, ...rest } = options
   const tls = tlsOf(options)
   return {
-    ...options,
+    ...rest,
     port,
     host,
     workers,
     jobs,
+    addresses: list,
+    notes,
     ...(env ? { env } : {}),
     ...(tls ? { tls } : {}),
   }
 }
 
 /**
- * The TLS options in force: `server.tls`, with `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both, from the bindings or the
- * process) in place of its files. The Rust server reads them the same way.
+ * The TLS options in force: `server.tls` (`true` is `{}`: a self-signed certificate), with `FYRQO_TLS_CERT` and
+ * `FYRQO_TLS_KEY` (both, from the bindings or the process) in place of its files. The Rust server reads them the
+ * same way.
  */
-export function tlsOf(options: ServeOptions): ServeOptions['tls'] {
+export function tlsOf(options: Pick<ServeOptions, 'tls' | 'env'>): TlsOptions | undefined {
   const read = (name: string): string | undefined => {
     const bound = options.env?.[name]
     return (typeof bound === 'string' && bound) || readEnv(name) || undefined
   }
   const cert = read(ENV_TLS_CERT)
   const key = read(ENV_TLS_KEY)
-  return cert && key ? { ...options.tls, cert, key } : options.tls
+  const given = options.tls === true ? {} : options.tls || undefined
+  return cert && key ? { ...given, cert, key } : given
 }

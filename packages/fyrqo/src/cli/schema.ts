@@ -673,21 +673,60 @@ export const serverSpec: Spec = {
       },
     },
     tls: {
+      type: 'union',
+      of: [
+        { type: 'boolean' },
+        {
+          type: 'object',
+          keys: {
+            cert: str(
+              'The certificate chain: a PEM file, or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made.',
+            ),
+            key: str('Its private key: a PEM file, or the PEM itself.'),
+            http3: bool(
+              'HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start.',
+              d.TLS_HTTP3,
+            ),
+            reload: num(
+              'Seconds between checks for a renewed certificate, used without a restart. `0`: never.',
+              d.TLS_RELOAD,
+            ),
+            clientCa: str(
+              'Mutual TLS: the CA certificates (a PEM file, or the PEM) a client certificate must be signed by. The verified one is `ctx.tls.peer`. Off unless set.',
+            ),
+            clientCert: {
+              type: 'enum',
+              values: ['require', 'request'],
+              doc: "With `clientCa`: `'require'` refuses a handshake without a certificate it signed; `'request'` lets the request through without one (`ctx.tls.peer` is `undefined`).",
+              default: d.TLS_CLIENT_CERT,
+            },
+            selfSignedDays: num(
+              `Days a self-signed certificate is valid. It is kept in \`${d.WORK_DIR}/${d.TLS_SELF_SIGNED_DIR}/\` and made again at start once it expires or the names change.`,
+              d.TLS_SELF_SIGNED_DAYS,
+            ),
+          },
+        },
+      ],
+      doc: 'HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. `true` (or no `cert` and `key`): a self-signed certificate for `localhost`, the host names and the listen addresses, which clients will not trust. `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set the files at deploy time. Off unless set (a proxy or the platform usually ends TLS).',
+      default: false,
+    },
+    listen: {
+      type: 'array',
+      of: { type: 'string' },
+      doc: "Addresses to listen on, each opened: `'0.0.0.0:3000'`, `'[::]:3000'`, `'unix:/run/app.sock'`. Set, it replaces `port` and `host`; `--port`, `--host`, `PORT` and `HOST` replace it at deploy time. An address the host can't open stops the start. Off unless set.",
+    },
+    admin: {
       type: 'object',
-      doc: 'HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. Off unless set (a proxy or the platform usually ends TLS).',
+      doc: 'A second, plain-HTTP listener for `health`, `metrics` and `profile`: set, they are served there only, never on the public addresses. Off unless set.',
       keys: {
-        cert: str('The certificate chain: a PEM file.'),
-        key: str('Its private key: a PEM file.'),
-        http3: bool(
-          'HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start.',
-          d.TLS_HTTP3,
-        ),
-        reload: num(
-          'Seconds between checks for a renewed certificate, used without a restart. `0`: never.',
-          d.TLS_RELOAD,
-        ),
+        port: num('Port. `0` picks a free one.'),
+        host: str('Interface.', d.SERVER_HOST),
       },
     },
+    proxyProtocol: bool(
+      'Every connection starts with a PROXY protocol v1 or v2 header (from a layer-4 load balancer): its source address is the client address, and a connection without one is refused.',
+      false,
+    ),
   },
 }
 

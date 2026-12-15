@@ -16,6 +16,7 @@ import type {
   SessionValues,
 } from '#router'
 import { requestLocals } from '#router'
+import { platformTls } from '#server'
 import { createCookies } from '#server/cookies'
 import { type ContextJobs, contextJobs, registerJobs, type SentJobs } from './jobs.ts'
 
@@ -202,6 +203,8 @@ export function createContext(options: ContextOptions = {}): TestContext {
     route: { id: options.route ?? url.pathname },
     search: options.search ?? {},
     platform,
+    // `platform: { tls: { peer } }` gives a test the client certificate a mutual-TLS connection would.
+    tls: platformTls(platform),
     locals: requestLocals(options.locals),
     setHeader: (name: string, value: string) => responseHeaders.set(name, value),
     defer: (task) => {

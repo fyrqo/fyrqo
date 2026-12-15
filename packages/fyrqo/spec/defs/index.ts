@@ -1174,25 +1174,82 @@ const ShutdownOptions = s
   .named('ShutdownOptions')
   .describe('Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.')
 
+const ClientCert = s
+  .enum(['require', 'request'])
+  .named('ClientCert')
+  .describe(
+    "Mutual TLS: `'require'` refuses a handshake without a certificate `clientCa` signed; `'request'` asks for one and lets the request through without it.",
+  )
+
 const TlsOptions = s
   .object({
-    cert: s.string().describe('The certificate chain, a PEM file (path).'),
-    key: s.string().describe('Its private key, a PEM file (path).'),
+    cert: s
+      .string()
+      .optional()
+      .describe(
+        'The certificate chain: a PEM file (path), or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made and kept in `.fyrqo/tls/`.',
+      ),
+    key: s.string().optional().describe('Its private key: a PEM file (path), or the PEM itself.'),
     http3: s
       .boolean()
       .optional()
       .describe(
-        'HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Default on where the server has it (the Rust server); hosts without it say so at start.',
+        'HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start.',
       ),
     reload: u64()
       .optional()
       .describe(
         'Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never.',
       ),
+    clientCa: s
+      .string()
+      .optional()
+      .describe(
+        'Mutual TLS: the CA certificates client certificates must be signed by (a PEM file, or the PEM). The verified certificate is `ctx.tls.peer`. Off unless set.',
+      ),
+    clientCert: ClientCert.optional().describe(
+      "With `clientCa`: `'require'` (default) or `'request'`.",
+    ),
+    selfSignedDays: s
+      .integer()
+      .min(1)
+      .max(3650)
+      .optional()
+      .describe(
+        'Days a self-signed certificate is valid; a new one is made at start once it expires. Default 90.',
+      ),
   })
   .named('TlsOptions')
   .describe(
     'HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.',
+  )
+
+const AdminOptions = s
+  .object({
+    port: nonNeg().max(65535).describe('Port of the admin listener. `0` picks a free port.'),
+    host: s.string().optional().describe('Its interface. Default `0.0.0.0`, as the public port.'),
+  })
+  .named('AdminOptions')
+  .describe(
+    'A second, plain-HTTP listener for health, readiness, metrics and profiles: set, they are served there only, never on the public addresses.',
+  )
+
+const TlsPeer = s
+  .object({
+    subject: s
+      .string()
+      .describe("The certificate's subject, as RFC 4514 writes it (`CN=client,O=Acme`)."),
+    sans: s
+      .array(s.string())
+      .describe('Its subject alternative names: `DNS:…`, `IP:…`, `email:…`, `URI:…`.'),
+    fingerprint256: s
+      .string()
+      .describe('SHA-256 of the certificate (DER), as uppercase hex pairs joined by `:`.'),
+    notAfter: s.string().describe('When it expires, as an ISO 8601 date (`2027-01-31T12:00:00Z`).'),
+  })
+  .named('TlsPeer')
+  .describe(
+    '`ctx.tls.peer`: the client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`. The same on both runtimes.',
   )
 
 const JobsMode = s.enum(['on', 'off', 'only']).named('JobsMode')
@@ -1311,7 +1368,25 @@ const ServeOptions = s
       .optional()
       .describe('Access logs. Off by default.'),
     shutdown: ShutdownOptions.default({}),
-    tls: TlsOptions.optional(),
+    tls: s
+      .union([TlsOptions, s.boolean()])
+      .optional()
+      .describe(
+        'HTTPS. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Off unless set.',
+      ),
+    listen: s
+      .array(s.string())
+      .optional()
+      .describe(
+        "Addresses to listen on, each opened: `'0.0.0.0:3000'`, `'[::]:3000'`, `'unix:/run/app.sock'`. Set, it replaces `port` and `host`; `--port`, `--host`, `PORT` and `HOST` replace it at deploy time.",
+      ),
+    admin: AdminOptions.optional(),
+    proxyProtocol: s
+      .boolean()
+      .optional()
+      .describe(
+        'Every connection starts with a PROXY protocol header (v1 or v2, from a layer-4 load balancer), whose source address is the client address; one without it is refused. Off by default.',
+      ),
     env: s
       .record(s.string())
       .default({})
@@ -1496,6 +1571,9 @@ export const SPEC = {
   JobsManifest: { schema: JobsManifest, crate: 'fyrqo' },
   JobRecord: { schema: JobRecord, crate: 'fyrqo' },
   SecurityReport: { schema: SecurityReport, crate: 'fyrqo' },
+  // `server.tls` is `true` or these: the Rust server reads the union itself (`options::tls_of`).
+  TlsOptions: { schema: TlsOptions, crate: 'fyrqo-server' },
+  TlsPeer: { schema: TlsPeer, crate: 'fyrqo' },
   Problem: { schema: Problem, crate: false },
   ClientFrame: { schema: ClientFrame, crate: false },
   ServerFrame: { schema: ServerFrame, crate: false },
@@ -1507,9 +1585,11 @@ export const SPEC = {
  */
 export const NAMED = [
   ApiOptions,
+  AdminOptions,
   AppOptions,
   Backoff,
   Builtin,
+  ClientCert,
   ClientFrame,
   ClientManifest,
   ClientNavigation,
@@ -1577,6 +1657,7 @@ export const NAMED = [
   ServerFrame,
   ShutdownOptions,
   TlsOptions,
+  TlsPeer,
   StaticOptions,
   Transport,
   UnlistedScript,

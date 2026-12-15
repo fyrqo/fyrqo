@@ -684,7 +684,26 @@ impl Ctx {
             ("search", self.search()),
             ("locale", Value::str(self.locale.as_str())),
             ("job", self.job.as_ref().map_or(Value::Undefined, crate::jobs::JobInfo::to_value)),
+            ("tls", self.tls_value()),
         ])
+    }
+
+    /// `ctx.tls.peer`: the client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`.
+    pub fn tls_peer(&self) -> Option<Arc<crate::spec::TlsPeer>> {
+        self.platform.tls_peer()
+    }
+
+    /// `ctx.tls` as compiled TypeScript reads it: `{ peer }`, `peer` undefined without a client certificate.
+    pub fn tls_value(&self) -> Value {
+        let peer = self.tls_peer().map_or(Value::Undefined, |p| {
+            Value::object([
+                ("subject", Value::str(p.subject.as_str())),
+                ("sans", Value::array(p.sans.iter().map(|s| Value::str(s.as_str())).collect())),
+                ("fingerprint256", Value::str(p.fingerprint256.as_str())),
+                ("notAfter", Value::str(p.not_after.as_str())),
+            ])
+        });
+        Value::object([("peer", peer)])
     }
 }
 

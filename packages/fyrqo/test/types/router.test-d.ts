@@ -83,6 +83,8 @@ import {
   type SessionValues,
   searchString,
   sequence,
+  type TlsInfo,
+  type TlsPeer,
   type UnknownRoute,
 } from 'fyrqo/router'
 
@@ -291,3 +293,16 @@ expectTypeOf<{
 // @ts-expect-error: not a rule
 expectTypeOf<{ cach: 'no-store' }>().toExtend<Rules>()
 expectTypeOf<NonNullable<PageModule['rules']>>().toEqualTypeOf<Rules>()
+// ctx.tls: the verified client certificate of a mutual-TLS connection (RFC 0031), undefined without one.
+expectTypeOf<RequestContext['tls']>().toEqualTypeOf<TlsInfo>()
+expectTypeOf<TlsInfo['peer']>().toEqualTypeOf<TlsPeer | undefined>()
+expectTypeOf<TlsPeer>().toEqualTypeOf<{
+  subject: string
+  sans: string[]
+  fingerprint256: string
+  notAfter: string
+}>()
+export const setPeer = (ctx: RequestContext): void => {
+  // @ts-expect-error read-only: the connection's, not the handler's
+  ctx.tls.peer = undefined
+}

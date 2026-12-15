@@ -69,14 +69,28 @@ pub fn feature(value: Option<&serde_json::Value>) -> Option<serde_json::Map<Stri
     }
 }
 
-/// The TLS options in force: `server.tls`, with `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) taking its place.
-pub fn tls_of(options: &ServeOptions) -> Option<crate::spec::TlsOptions> {
+/// The TLS options in force: `server.tls` (`true` is `{}`: a self-signed certificate), with `FYRQO_TLS_CERT` and
+/// `FYRQO_TLS_KEY` (both) taking the place of its files. `Err` for an object that isn't `TlsOptions`.
+pub fn tls_settings(options: &ServeOptions) -> Result<Option<crate::spec::TlsOptions>, String> {
+    let configured = match &options.tls {
+        None | Some(serde_json::Value::Bool(false) | serde_json::Value::Null) => None,
+        Some(serde_json::Value::Bool(true)) => Some(crate::spec::TlsOptions::default()),
+        Some(value) => Some(
+            serde_json::from_value::<crate::spec::TlsOptions>(value.clone())
+                .map_err(|e| format!("[fyrqo] server.tls: {e}"))?,
+        ),
+    };
     let env =
         |name: &str| options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty());
-    match (env(fyrqo::defaults::ENV_TLS_CERT), env(fyrqo::defaults::ENV_TLS_KEY)) {
+    Ok(match (env(fyrqo::defaults::ENV_TLS_CERT), env(fyrqo::defaults::ENV_TLS_KEY)) {
         (Some(cert), Some(key)) => {
-            Some(crate::spec::TlsOptions { cert, key, ..options.tls.clone().unwrap_or_default() })
+            Some(crate::spec::TlsOptions { cert: Some(cert), key: Some(key), ..configured.unwrap_or_default() })
         }
-        _ => options.tls.clone(),
-    }
+        _ => configured,
+    })
+}
+
+/// [`tls_settings`], `None` for options that don't read (the start reports those).
+pub fn tls_of(options: &ServeOptions) -> Option<crate::spec::TlsOptions> {
+    tls_settings(options).ok().flatten()
 }

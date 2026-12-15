@@ -1,7 +1,7 @@
 //! HTTP/3 (QUIC, over UDP) on the TCP port: the same server, the same app, the same certificate. Each connection
 //! carries many requests at once; each request is its own task.
 
-use crate::server::Server;
+use crate::server::{Conn, Server};
 use bytes::{Buf, Bytes};
 use fyrqo::Body;
 use http_body_util::BodyExt;
@@ -19,18 +19,21 @@ pub fn endpoint(addr: SocketAddr, mut tls: rustls::ServerConfig) -> Result<quinn
 }
 
 /// Accepts connections until `stop` changes, then closes the endpoint and waits for it.
+/// `client`: mutual TLS's verifier, for `ctx.tls.peer`.
 pub async fn serve(
     endpoint: quinn::Endpoint,
     server: Arc<Server>,
     request_timeout: Duration,
     mut stop: tokio::sync::watch::Receiver<bool>,
+    client: Option<Arc<dyn rustls::server::danger::ClientCertVerifier>>,
 ) {
     loop {
         tokio::select! {
             incoming = endpoint.accept() => {
                 let Some(incoming) = incoming else { break };
                 let server = server.clone();
-                tokio::spawn(async move { connection(incoming, server, request_timeout).await });
+                let client = client.clone();
+                tokio::spawn(async move { connection(incoming, server, request_timeout, client).await });
             }
             _ = stop.changed() => break,
         }
@@ -39,9 +42,18 @@ pub async fn serve(
     endpoint.wait_idle().await;
 }
 
-async fn connection(incoming: quinn::Incoming, server: Arc<Server>, request_timeout: Duration) {
+async fn connection(
+    incoming: quinn::Incoming,
+    server: Arc<Server>,
+    request_timeout: Duration,
+    client: Option<Arc<dyn rustls::server::danger::ClientCertVerifier>>,
+) {
     let Ok(conn) = incoming.await else { return };
-    let peer = conn.remote_address().ip().to_string();
+    let certificate = client.as_ref().and_then(|verifier| {
+        let chain = conn.peer_identity()?.downcast::<Vec<rustls_pki_types::CertificateDer<'static>>>().ok()?;
+        crate::tls::peer_of_chain(&chain, verifier).map(Arc::new)
+    });
+    let peer = Conn { remote: Some(conn.remote_address().ip().to_string()), peer: certificate, admin: false };
     let Ok(mut h3) = h3::server::builder().build::<_, Bytes>(h3_quinn::Connection::new(conn)).await else {
         return;
     };
@@ -60,7 +72,7 @@ async fn respond<S>(
     request: http::Request<()>,
     stream: h3::server::RequestStream<S, Bytes>,
     server: &Server,
-    peer: String,
+    peer: Conn,
     request_timeout: Duration,
 ) -> Result<(), h3::error::StreamError>
 where
@@ -78,7 +90,7 @@ where
         }
     });
     let (parts, ()) = request.into_parts();
-    let response = server.fetch(http::Request::from_parts(parts, Body::stream(chunks)), Some(peer)).await;
+    let response = server.fetch_on(http::Request::from_parts(parts, Body::stream(chunks)), peer).await;
     let (parts, mut body) = response.into_parts();
     send.send_response(http::Response::from_parts(parts, ())).await?;
     while let Some(frame) = body.frame().await {
