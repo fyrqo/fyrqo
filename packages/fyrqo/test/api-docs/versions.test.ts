@@ -66,6 +66,8 @@ describe('versions', () => {
     })
     const html = renderApiDocs(doc)
     expect(html).toContain('<section class="fq-part" id="changelog"')
+    // Searched like the rest: a search for something else hides it and its link.
+    expect(html).toContain('id="changelog" data-search="changelog versions v2 v10 v1"')
     expect(html).toContain('<h3>v1 → v2</h3><p class="fq-note">2 breaking, 1 compatible</p>')
     expect(html).toContain(
       '<span class="fq-badge fq-break">breaking</span> <code>GET /api/{version}/users/{id} query expand</code>: added',

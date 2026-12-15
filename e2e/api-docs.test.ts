@@ -111,6 +111,8 @@ test('a credential is entered once, kept in this tab only, and sent only where i
   // `api.security` of examples/basic: GET /api/v1/greeting takes a bearer token or the key (`X-Api-Key`), POST
   // /api/v1/drafts a bearer token only, GET /api/users/{id} neither.
   await send(page, 'getApiUsersId', { 'path:id': ID })
+  // The page opens on the latest version (v2): version 1's operations show once it is picked.
+  await page.locator('#fq-ver').selectOption('v1')
   await send(page, 'getApiV1Greeting')
   await send(page, 'postApiV1Drafts')
   const withKey = sent.filter((r) => Object.values(r.headers).some((v) => v.includes(KEY)))

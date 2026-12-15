@@ -81,5 +81,8 @@ export function changelog(model: Model): string {
       return `<section class="fq-pair" id="${esc(id)}"><h3>${esc(from)} → ${esc(to)}</h3><p class="fq-note">${breaking} breaking, ${changes.length - breaking} compatible</p>${list}</section>`
     })
     .join('')
-  return `<section class="fq-part" id="changelog" aria-labelledby="changelog-h"><h2 id="changelog-h">Changelog</h2>${body}</section>`
+  // Searched by its name and versions (not by what changed, which would list it beside each operation found).
+  const words = new Set(pairs.flatMap(({ from, to }) => [from, to]))
+  const search = `changelog versions ${[...words].join(' ')}`.toLowerCase()
+  return `<section class="fq-part" id="changelog" data-search="${esc(search)}" aria-labelledby="changelog-h"><h2 id="changelog-h">Changelog</h2>${body}</section>`
 }

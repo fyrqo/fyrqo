@@ -276,6 +276,9 @@ describe('search and the switchers', () => {
     q.dispatchEvent(new Event('input'))
     expect(shown()).toEqual(['createTeam'])
     expect($('#fq-count').textContent).toBe('1 result')
+    // The changelog, and its link, go too.
+    expect($<HTMLElement>('#changelog').hidden).toBe(true)
+    expect($<HTMLElement>('.fq-nav li:has(> a[href="#changelog"])').hidden).toBe(true)
     // Enter goes to the first result: focused, and the address points at it.
     q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
     expect(document.activeElement?.id).toBe('createTeam')
