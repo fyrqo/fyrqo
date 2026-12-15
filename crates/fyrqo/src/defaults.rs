@@ -41,6 +41,7 @@ pub const CLIENT_RETRY_LIMIT: u64 = 2;
 pub const CLIENT_RETRY_MAX_DELAY: u64 = 10_000;
 pub const CLIENT_RETRY_METHODS: &[&str] = &["GET", "HEAD", "OPTIONS", "PUT", "DELETE"];
 pub const CLIENT_RETRY_STATUSES: &[u64] = &[408, 425, 429, 500, 502, 503, 504];
+pub const CLIENTS_DIR: &str = "clients";
 pub const CLOUDFLARE_ASSETS_BINDING: &str = "ASSETS";
 pub const CLOUDFLARE_CHANNELS_BINDING: &str = "FYRQO_CHANNELS";
 pub const CLOUDFLARE_CHANNELS_CLASS: &str = "FyrqoChannels";

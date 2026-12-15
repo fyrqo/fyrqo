@@ -1,0 +1,62 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "Tree", "version": "1" },
+  "servers": [{ "url": "/api" }],
+  "paths": {
+    "/nodes/{id}": {
+      "get": {
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": {
+          "200": {
+            "description": "A node and its children, all the way down",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Node" } } }
+          }
+        }
+      },
+      "put": {
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "requestBody": {
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Node" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Folder" } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Node": {
+        "type": "object",
+        "required": ["name", "children"],
+        "properties": {
+          "name": { "type": "string" },
+          "parent": { "type": ["integer", "null"] },
+          "children": { "type": "array", "items": { "$ref": "#/components/schemas/Node" } },
+          "kind": { "const": "node" },
+          "point": { "type": "array", "prefixItems": [{ "type": "number" }, { "type": "number" }], "items": false },
+          "tags": { "$ref": "#/components/schemas/Node/properties/name" }
+        }
+      },
+      "Folder": {
+        "type": "object",
+        "required": ["files"],
+        "properties": {
+          "files": { "type": "array", "items": { "$ref": "#/components/schemas/File" } },
+          "attrs": { "type": "object", "additionalProperties": true }
+        }
+      },
+      "File": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "folder": { "$ref": "#/components/schemas/Folder" }
+        }
+      }
+    }
+  }
+}

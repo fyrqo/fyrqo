@@ -288,6 +288,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `typescript.strict` | `boolean` | `true` | Require a strict tsconfig. |
 | `typescript.require` | `string[]` | `["strict","exactOptionalPropertyTypes"]` | Compiler options that must be true. |
 | `portable` | `boolean` | `true` | Keep server-side TS translatable to Rust. |
+| `clients` | `object of object` | — | Other services' APIs, by name, from their OpenAPI 3.x documents: `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, which types `createClient<Clients['<name>']>()`. |
 | `api` | `object` | — | OpenAPI document and API reference page (both off unless enabled). |
 | `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
 | `api.validateResponses` | `boolean (or per stage)` | `{"dev":true,"production":false}` | Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Both runtimes. |

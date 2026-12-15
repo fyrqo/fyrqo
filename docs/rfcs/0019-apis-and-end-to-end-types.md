@@ -430,7 +430,11 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
    `invalidateTag`, rate limits, `fyrqo routes`. Done: typed `cache`, the response cache for pages and endpoints
    with stores, tags and `revalidateTag` (the render options in §7), and rate limits (RFC 0018).
 5. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
-6. `clients` from OpenAPI documents, and `fyrqo api diff`.
+6. `clients` from OpenAPI documents, and `fyrqo api diff`. Done: `clients` (a URL, a file or a package; any OpenAPI
+   3.0 to 3.2 document) typed through `Clients` and `ClientSchemas`, a URL's document fetched only by `fyrqo sync` and
+   kept in `clients/<name>.json` for offline builds, and `fyrqo api diff` with `--fail-on breaking` and `--json`. The
+   base URL is the client's `baseUrl` option (the document's `servers` URL is shown in the generated file, which holds
+   no code). `--contract` is step 12.
 7. `services`: config, build, dev, the isolation check and generated service types.
 8. Uploads, ranges, pagination and typed streams.
 9. Security schemes, versions and deprecation headers.

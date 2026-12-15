@@ -457,6 +457,7 @@ export const OPENAPI_ENABLED = false
 /** Serve the document over HTTP (when enabled); `false` only writes it at build time. */
 export const OPENAPI_SERVE = true
 export const OPENAPI_PATH = '/openapi.json'
+export const CLIENTS_DIR = 'clients'
 export const API_DOCS_ENABLED = false
 export const API_DOCS_PATH = '/docs/api'
 export const API_DOCS_TRY_IT = true

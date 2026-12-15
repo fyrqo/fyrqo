@@ -12,7 +12,10 @@ Commands:
             images, icons, og, cloudflare, tauri (each runs the install command its docs give)
   doctor    Check the project's setup (versions, config, generated types, secrets in git) and say how to fix it
   info      Versions, runtime, adapter, OS and features in use, for a bug report (no secrets)
-  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings)
+  sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings,
+            clients: fetches each client's OpenAPI document and keeps a copy, which builds read)
+  api diff <old> <new>  Changes between two OpenAPI documents (files or URLs), breaking or not;
+            --fail-on breaking exits 1 on a breaking one (CI), --json prints them as JSON
   i18n <extract|status|check|add|prune>  Translation catalogs: update from the code, coverage,
             CI gate (check --min 95 --no-fuzzy --no-ai), add a locale (add es-MX --from es), drop obsolete entries
   migrate typed-routes  Rewrite PageProps<ReturnType<typeof loader>> in route files to PageProps<'/route'>

@@ -46,8 +46,9 @@ const BUDGETS: Record<string, Record<Escape, number>> = {
     'as unknown as': 0,
     'as never': 12,
     'as any': 0,
-    // 735 since `preference()` was read without casts (stores on the Rust runtime, RFC 0016).
-    'cast to a named type': 735,
+    // 735 since `preference()` was read without casts (stores on the Rust runtime, RFC 0016). 718 since the
+    // OpenAPI declarations read the document through `record`/`records` (clients from OpenAPI documents, RFC 0019).
+    'cast to a named type': 718,
     'non-null assertion': 0,
     'suppressed error': 0,
     // Introduced 2026-12-14, replacing three always-true guards: reconcile's result, a shared resource entry,

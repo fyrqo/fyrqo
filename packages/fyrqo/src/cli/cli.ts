@@ -10,8 +10,10 @@ import {
 import { FEATURE_PACKAGES } from '#config/packages'
 import type { RouteDef } from '#router'
 import { add } from './add.ts'
+import { apiCommand } from './api-command.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { build, channelFiles, checkBudgets } from './build.ts'
+import { syncClients } from './clients.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
 import { dev } from './dev.ts'
@@ -101,6 +103,14 @@ export async function run(args: string[]): Promise<void> {
     if (found.some((f) => f.level === 'error')) process.exitCode = 1
     return
   }
+  if (command === 'api') {
+    // Documents are named as typed: relative to where the command runs, like any file argument.
+    const r = await apiCommand(args.slice(1), process.cwd())
+    if (r.code === 2) console.error(r.out)
+    else console.log(r.out)
+    process.exitCode = r.code
+    return
+  }
   if (command === 'sync') {
     const config = await loadConfig(root, 'dev', overrides)
     const crates = findCrates(root, config.backend.crate)
@@ -144,6 +154,12 @@ export async function run(args: string[]): Promise<void> {
     console.log(
       `  ${shown('types', 'rust.d.ts')}: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
     )
+    // The only command that fetches a client's document: builds read the copy it keeps.
+    for (const c of await syncClients(config, { offline: false })) {
+      if (c.warning) console.warn(`  clients.${c.name}: ${c.warning}`)
+      if (c.operations > 0 || !c.warning)
+        console.log(`  ${shown('types', 'clients', `${c.name}.d.ts`)}: ${c.operations} operations`)
+    }
     await config.adapter?.types?.({
       root,
       srcDir: config.srcDir,

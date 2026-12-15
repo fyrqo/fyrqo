@@ -2658,6 +2658,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `ApiConfig` |  |
 | `BackendOptions` |  |
 | `Budgets` |  |
+| `ClientConfig` | One client of `clients`. |
 | `ConfigOverrides` | Overrides from the command line; they win over the environment and the config file. |
 | `DevPlatform` | A running dev platform (see `Adapter.devPlatform`). |
 | `FyrqoConfig` |  |
@@ -2757,6 +2758,15 @@ What `types` and `devPlatform` receive.
 | `clientJs?` | `number` | Max brotli-compressed KB for any single page's island JS (all islands loaded). |
 | `css?` | `number` | Max brotli-compressed KB for CSS. |
 
+#### `ClientConfig`
+
+One client of `clients`: where its OpenAPI document is.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `openapi` | `string` | A URL (`https://billing.internal/openapi.json`, fetched by `fyrqo sync` only), a file (`./billing.json`, JSON or YAML, from the root) or a package (`@acme/billing-contract`: its `openapi.json`). |
+| `cache?` | `string` | Where `fyrqo sync` keeps the fetched copy of a URL's document, from the root. Default `clients/<name>.json`. |
+
 #### `ConfigOverrides`
 
 Overrides from the command line; they win over the environment and the config file.
@@ -2786,6 +2796,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `typescript?` | `TypeScriptOptions` | Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. |
 | `portable?` | `boolean` | Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only). |
 | `api?` | `ApiConfig` | OpenAPI document and API reference page. Both off unless enabled. |
+| `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
 | `deps?` | `{ map?: Record<string, DepEquivalent>; }` | `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). |
 | `rust?` | `RustOptions` | Building the Rust runtime (`--runtime rust`). |
 | `data?` | `DataOptions` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
@@ -2878,6 +2889,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `portable` | `boolean` |  |
 | `deps` | `{ map: Record<string, DepEquivalent>; }` |  |
 | `api` | `ResolvedApi` |  |
+| `clients` | `Record<string, Required<ClientConfig>>` | `clients`, each with its `cache` file (absolute). |
 | `rust` | `Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string; }` |  |
 | `app` | `Omit<AppOptions, 'dev'>` |  |
 | `beforePaint` | `{ modules: string[]; maxBytes: number; }` | `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. |
@@ -3077,6 +3089,8 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `Client` |  |
 | `ClientOptions` |  |
 | `ClientRequest` | One try of a call, as the hooks see it. |
+| `Clients` | Other services' APIs, by the name `clients` gives each in the config. |
+| `ClientSchemas` | The named schemas of each client's document. |
 | `ErrorHook` | Runs once when a call fails, after its retries. |
 | `ErrorOf` | The error answers an operation declares. |
 | `ErrorStatus` | Every status a call can fail with, 300 to 599. |
@@ -3192,6 +3206,25 @@ One try of a call, as the hooks see it: a hook may change `url` or `init` (`init
 | `url` | `string` | The full URL, params and query filled in. |
 | `init` | `RequestInit & { method: string; headers: Headers; }` | What goes to `fetch`. |
 | `attempt` | `number` | 0 for the first try, 1 for the first retry, and so on. |
+
+#### `Clients`
+
+Other services' APIs, by the name `clients` gives each in the config: `createClient<Clients['billing']>()`.
+Filled in by `fyrqo sync` from each OpenAPI document (`.fyrqo/types/clients/<name>.d.ts`).
+
+```ts
+interface Clients {
+}
+```
+
+#### `ClientSchemas`
+
+The named schemas of each client's document: `ClientSchemas['billing']['Invoice']`.
+
+```ts
+interface ClientSchemas {
+}
+```
 
 #### `ErrorHook`
 
@@ -3413,7 +3446,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `Schema` | A value's shape. |
 | `SchemaError` | What `parse` throws. |
 | `schemaGaps` | The inputs whose schema has no JSON Schema form (`"POST /x body"`). |
-| `schemaToTs` | A JSON Schema as a TS type; `$ref`s point at `ApiSchemas`. |
+| `schemaToTs` | A JSON Schema as a TS type; `$ref`s to named schemas point at `ApiSchemas`. |
 | `searchSchema` | The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. |
 | `type` | A type for `route()`, `search` and the rest, with no validation. |
 | `useJsonSchemaConverter` | Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. |
@@ -3754,7 +3787,7 @@ function schemaGaps(routes: RouteDef[]): string[]
 
 #### `schemaToTs`
 
-A JSON Schema as a TS type; `$ref`s point at `ApiSchemas`.
+A JSON Schema as a TS type; `$ref`s to named schemas point at `ApiSchemas`.
 
 ```ts
 function schemaToTs(s: Json | undefined, indent?: string): string
