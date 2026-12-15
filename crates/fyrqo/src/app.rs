@@ -5,8 +5,8 @@ mod cached;
 mod ruled;
 pub use ruled::rule_set;
 
+use crate::builtins::{is_preflight, preflight, with_cors};
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
-use crate::cors::{is_preflight, preflight, with_cors};
 use crate::defaults as d;
 use crate::html::{SWAP_SCRIPT, escape, tag, with_nonce};
 use crate::http_rules::none_match;
@@ -300,6 +300,7 @@ struct Inner {
     /// `i18n`: catalogs and locale rules, read once.
     i18n: Option<Arc<crate::i18n::I18n>>,
     /// `security.report`: the script inventory pages are compared with, and where reports go.
+    #[cfg(feature = "security-headers")]
     monitor: Option<Arc<crate::inventory::Monitor>>,
     /// The plugins (RFC 0031), in the config's order: empty, none of their code runs.
     plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
@@ -825,7 +826,13 @@ impl AppBuilder {
         // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
         crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
         if let Some(c) = self.options.cors_options() {
-            c.check()?;
+            crate::builtins::check_cors(c)?;
+        }
+        // A built-in the options ask for and this binary lacks (a crate built by hand): said, and off.
+        for (plugin, option) in crate::builtins::missing(&self.options) {
+            eprintln!(
+                "[fyrqo] `{option}` is set, but this server was built without the {plugin}() plugin's Cargo feature: it is off"
+            );
         }
         let mut trusted = self.options.trusted_origins.clone();
         if let Some(c) = self.options.cors_options() {
@@ -861,6 +868,7 @@ impl AppBuilder {
                 crate::jobs::Jobs::new(manifest, self.job_fns, self.options.jobs.as_ref(), stores, self.job_queue);
             Arc::new(jobs.with_reporting(self.on_error.clone(), self.options.dev))
         });
+        #[cfg(feature = "security-headers")]
         let monitor = self
             .options
             .security_report
@@ -868,6 +876,7 @@ impl AppBuilder {
             .map(|o| Arc::new(crate::inventory::Monitor::new(o, self.security_report.clone())));
         Ok(App {
             inner: Arc::new(Inner {
+                #[cfg(feature = "security-headers")]
                 monitor,
                 matcher: Matcher::new(self.routes.into_iter().map(|r| (r.pattern.clone(), Arc::new(r)))),
                 hooks: self.hooks,
@@ -886,7 +895,7 @@ impl AppBuilder {
                 ),
                 i18n: self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o))),
                 // `app.cdn`, off in dev: nothing there is on the CDN.
-                cdn: self.options.cdn.clone().filter(|_| !self.options.dev).map(Arc::new),
+                cdn: self.options.cdn.clone().filter(|_| !self.options.dev && cfg!(feature = "cache")).map(Arc::new),
                 options: self.options,
                 trusted,
                 store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
@@ -1361,6 +1370,7 @@ impl App {
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
         crate::platform::set_current(platform.clone());
+        #[cfg(feature = "security-headers")]
         let host = platform.clone();
         let mut ctx = Ctx::new(parts, url, body, platform);
         // What the server in front asked to be told, or in dev `Server-Timing`: nothing made otherwise.
@@ -1428,11 +1438,7 @@ impl App {
         // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
         let rules = inner.options.headers.as_deref().unwrap_or(&[]);
         // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
-        let nonce: Option<Arc<str>> = crate::headers::wants_nonce(rules).then(|| {
-            let mut bytes = [0u8; 16];
-            crate::random::fill(&mut bytes);
-            crate::session::b64url(&bytes).into()
-        });
+        let nonce = crate::builtins::nonce_for(rules);
         ctx.nonce = nonce.clone();
         let ctx = Arc::new(ctx);
         let path = target.split('?').next().unwrap_or("/").to_string();
@@ -1470,9 +1476,10 @@ impl App {
         let rules = ruled::route_header_rules(rules, own.as_deref());
         crate::headers::apply_header_rules(response.headers_mut(), &path, &rules, &defaulted);
         if let Some(n) = &nonce {
-            crate::headers::apply_nonce(response.headers_mut(), n);
+            crate::builtins::apply_nonce(response.headers_mut(), n);
         }
         // `security.report`: the page compared with the inventory, after this answer.
+        #[cfg(feature = "security-headers")]
         if let Some(m) = &inner.monitor {
             response = crate::inventory::watch(m, &path, response, host);
         }
@@ -1583,8 +1590,10 @@ impl Inner {
             && r.status() == StatusCode::OK
             && !r.headers().contains_key(header::ETAG)
             && !header_str(r.headers(), "cache-control").is_some_and(|c| c.contains("no-store"));
-        if tagged && let Body::Full(bytes) = r.body() {
-            let tag_value = crate::html::etag_bytes(bytes);
+        if tagged
+            && let Body::Full(bytes) = r.body()
+            && let Some(tag_value) = crate::builtins::etag_of(bytes)
+        {
             set_header(r.headers_mut(), "etag", &tag_value);
             if none_match(header_str(req, "if-none-match"), &tag_value) {
                 let mut headers = r.headers().clone();
@@ -1725,6 +1734,7 @@ impl Inner {
             response = self.leave_plugins(&route, &ctx, response).await;
         }
         // `security.report`: which route's inventory the page is compared with, on whatever response the hooks gave.
+        #[cfg(feature = "security-headers")]
         if self.monitor.is_some() {
             response.extensions_mut().insert(crate::inventory::Routed(Arc::from(route.pattern.as_str())));
         }
@@ -1879,7 +1889,7 @@ impl Inner {
             format!("{}:{who}", route.id)
         };
         // Rate limits first: a refused request runs nothing of the app.
-        let mut limits = crate::rate_limit::matching_rules(self.options.rate_limit.as_ref(), &ctx.url.pathname);
+        let mut limits = crate::builtins::matching_rules(self.options.rate_limit.as_ref(), &ctx.url.pathname);
         if let Some(r) = &rules.rate_limit {
             limits.push((r.name.clone(), r.rule.clone()));
         }
@@ -1890,13 +1900,13 @@ impl Inner {
                 crate::spec::RateLimitKey::Session => ctx.known_session_id().or_else(|| ctx.platform.client_address()),
                 _ => ctx.platform.client_address(),
             };
-            let limited = crate::rate_limit::check(&limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
+            let limited = crate::builtins::check(&limits, kv.as_ref(), who, ctx.platform.now_ms()).await?;
             if limited.retry_after.is_some() {
                 ctx.audit("rate.limited", Value::object([("route", Value::str(route.id.as_str()))]));
-                return Ok(answer(crate::rate_limit::too_many_requests(&limited)));
+                return Ok(answer(crate::builtins::too_many_requests(&limited)));
             }
             if let Ok(mut h) = ctx.out_headers.lock() {
-                crate::rate_limit::append(&mut h, &limited);
+                crate::builtins::append(&mut h, &limited);
             }
         }
         // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:

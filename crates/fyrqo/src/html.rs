@@ -145,6 +145,7 @@ pub const SWAP_SCRIPT: &str = "<script>customElements.get(\"fyrqo-swap\")||custo
 
 /// A weak ETag from a body: its UTF-16 length and 32-bit FNV-1a over UTF-16 code units, so
 /// the TS and Rust runtimes tag the same page identically.
+#[cfg(feature = "etag")]
 pub fn etag(body: &str) -> String {
     let mut h: u32 = 0x811c_9dc5;
     let mut len: u64 = 0;
@@ -157,6 +158,7 @@ pub fn etag(body: &str) -> String {
 
 /// The ETag of a buffered body: [`etag`] of its text when it is UTF-8, else FNV-1a over the bytes, one unit each,
 /// so binary bodies (a codec's) that differ never share a tag. As `etagOf` on the TS runtime.
+#[cfg(feature = "etag")]
 pub fn etag_bytes(body: &[u8]) -> String {
     if let Ok(text) = std::str::from_utf8(body) {
         return etag(text);
@@ -168,6 +170,7 @@ pub fn etag_bytes(body: &[u8]) -> String {
     format!("W/\"{}-{}\"", radix36(body.len() as u64), radix36(u64::from(h)))
 }
 
+#[cfg(feature = "etag")]
 fn radix36(mut n: u64) -> String {
     if n == 0 {
         return "0".into();
@@ -232,6 +235,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "etag")]
     fn etags_match_the_ts_runtime() {
         // Values computed with packages/fyrqo/src/server/handler.ts `etag`.
         assert_eq!(etag(""), "W/\"0-ztntfp\"");

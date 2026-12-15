@@ -1,4 +1,4 @@
-import { createServer, type ServerInternals } from './server.ts'
+import { type ServerInternals, serverWith } from './server.ts'
 import { onSignals, type Running, shutdownTimeout } from './shutdown.ts'
 import type { AppLike, ServeOptions } from './types.ts'
 
@@ -13,7 +13,7 @@ export async function serveJobsOnly(
 ): Promise<Running> {
   if (!app.jobs)
     console.warn('[fyrqo] --jobs only: this app has no jobs (src/jobs), so there is nothing to run')
-  const server = createServer(app, options, internals)
+  const server = serverWith(app, options, internals)
   // `onStart` (RFC 0031 §5) before anything runs; `onStop` once the jobs have stopped.
   await server.start()
   let removeSignals = (): void => {}

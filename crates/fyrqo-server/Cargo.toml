@@ -25,10 +25,10 @@ hyper.workspace = true
 hyper-util.workspace = true
 tokio-tungstenite.workspace = true
 http-body-util.workspace = true
-brotli.workspace = true
+brotli = { workspace = true, optional = true }
 sha2.workspace = true
 socket2.workspace = true
-flate2.workspace = true
+flate2 = { workspace = true, optional = true }
 tokio-util.workspace = true
 tower-service.workspace = true
 uuid.workspace = true
@@ -46,17 +46,21 @@ hyper-rustls = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 
 [features]
-default = ["sqlite"]
+default = ["sqlite", "compression"]
+## `compression()` (RFC 0031 §1): brotli and gzip for text answers (`server.compression`). On for a crate that
+## depends on this one itself; `fyrqo build` turns it on only when the app lists the plugin (or sets the old key).
+compression = ["dep:brotli", "dep:flate2"]
 ## `fetch` in compiled TS (RFC 0025): one pooled client per process, HTTP/2 where the other side offers it, rustls with
 ## Mozilla's roots. `fyrqo build` turns it on for an app that calls `fetch`; without it a call fails, saying why.
-fetch = ["dep:hyper-rustls", "dep:rustls", "dep:webpki-roots", "hyper/client", "hyper-util/client-legacy", "hyper-util/http1", "hyper-util/http2"]
+## Decodes gzip, deflate and brotli answers.
+fetch = ["dep:hyper-rustls", "dep:rustls", "dep:webpki-roots", "hyper/client", "hyper-util/client-legacy", "hyper-util/http1", "hyper-util/http2", "dep:brotli", "dep:flate2"]
 ## SQLite drivers for `ctx.db` and `ctx.kv` (`data: { db: { driver: 'sqlite' } }`).
 sqlite = ["dep:rusqlite"]
 ## The heap profiler: every allocation counted, by where it was made. For a profiling build only, never production.
 memory-profile = ["dep:dhat"]
 ## The CPU profiler (`server.profile: { cpu: true }`): pprof profiles at the profile endpoint (`?cpu=<seconds>`). It
 ## samples only while a profile is asked for, so the binary pays nothing until then.
-cpu-profile = ["dep:pprof"]
+cpu-profile = ["dep:pprof", "dep:flate2"]
 ## HTTPS and HTTP/3 (`server.tls`): rustls, quinn and h3, and rcgen for a self-signed certificate (`tls: true`).
 ## `fyrqo build` turns it on when the config sets `server.tls`.
 tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "dep:h3", "dep:h3-quinn", "dep:rcgen"]
@@ -65,4 +69,6 @@ tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "d
 test = []
 
 [dev-dependencies]
+# The tests run apps that use the built-in plugins.
+fyrqo = { workspace = true, features = ["cors", "rate-limit", "cache", "etag", "security-headers"] }
 rcgen.workspace = true

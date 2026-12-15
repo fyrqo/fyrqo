@@ -122,7 +122,7 @@ something else: the app's `init` failed.
 
 **What each TypeScript worker keeps alone.** The in-memory response cache (`revalidate`), `ctx.kv`'s memory driver, rate limit counts
 and realtime channels live in one process each. With more than one worker the server says which of them the app uses
-when it starts, and starts: share them with a shared driver (`data.kv: { driver: 'sqlite' }`, an `app.cache.store`), or
+when it starts, and starts: share them with a shared driver (`data.kv: { driver: 'sqlite' }`, a `cache({ store })`), or
 set `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 

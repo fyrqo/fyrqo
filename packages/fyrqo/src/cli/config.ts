@@ -26,6 +26,7 @@ import type {
   VersionRule,
 } from '#spec'
 import type { DepEquivalent } from './add.ts'
+import { type OldKeyUse, withBuiltins } from './builtins.ts'
 import { resolveClients } from './clients.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
@@ -600,8 +601,10 @@ export interface ResolvedConfig {
   root: string
   stage: Stage
   adapter: Adapter | undefined
-  /** `plugins`, checked (each one's `validate` has run). */
+  /** `plugins`, checked (each one's `validate` has run), without the built-ins (`fyrqo/plugins`). */
   plugins: readonly Plugin[]
+  /** Config keys a built-in plugin replaces, still set (RFC 0031 §1): `fyrqo doctor` lists them. */
+  oldKeys?: readonly OldKeyUse[]
   backend: {
     runtime: Runtime
     routes: SpecRouteLists | undefined
@@ -1152,7 +1155,11 @@ export async function loadConfig(
   stage: Stage = 'production',
   overrides: ConfigOverrides = {},
 ): Promise<ResolvedConfig> {
-  const config = await readConfigFile(root)
+  const written = await readConfigFile(root)
+  // The built-in plugins (`fyrqo/plugins`, RFC 0031 §1): their options where their old keys are, which the rest
+  // reads, on both runtimes. Each plugin's `validate` sees the config as written.
+  const { config, plugins, oldKeys } = withBuiltins(written, checkPlugins(written))
+  if (config !== written) assertValid(config, configSpec, CONFIG_FILE)
   const { runtime } = resolveBackend(config.backend, overrides)
   const routes = routeLists(config.backend?.routes)
   checkAdapter(config.adapter, runtime)
@@ -1183,7 +1190,8 @@ export async function loadConfig(
     root,
     stage,
     adapter: config.adapter,
-    plugins: checkPlugins(config),
+    plugins,
+    ...(oldKeys.length > 0 ? { oldKeys } : {}),
     backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
     server: config.server ?? {},
     typescript: config.typescript ?? {},
@@ -1201,7 +1209,7 @@ export async function loadConfig(
       ...(config.jobs ? { jobs: jobOptions(config.jobs) } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),
       ...(api.enforced ? { api: api.enforced } : {}),
-      ...ruleOptions(config),
+      ...ruleOptions(config, plugins),
     },
     beforePaint: { modules: beforePaint, maxBytes: beforePaintMaxBytes },
     headers: config.headers ?? {},
@@ -1264,10 +1272,10 @@ export async function loadConfig(
  * `rules`, resolved into the app's options: what both runtimes read. A plugin's key (RFC 0031) names a listed plugin;
  * its value goes as written (JSON), and the plugin's schema checks it on the server.
  */
-function ruleOptions(config: FyrqoConfig): Pick<AppOptions, 'rules'> {
+function ruleOptions(config: FyrqoConfig, plugins: readonly Plugin[]): Pick<AppOptions, 'rules'> {
   const rules = pathRules(
     config.rules,
-    (config.plugins ?? []).map((p) => p.name),
+    plugins.map((p) => p.name),
   )
   return rules.length > 0 ? { rules } : {}
 }

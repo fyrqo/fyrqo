@@ -35,6 +35,7 @@
     "paths": {
       "fyrqo": ["./packages/fyrqo/src/cli/index.ts"],
       "fyrqo/server": ["./packages/fyrqo/src/cli/server.ts"],
+      "fyrqo/plugins": ["./packages/fyrqo/src/cli/builtin-plugins.ts"],
       "fyrqo/server-only": ["./packages/fyrqo/src/cli/server-only.ts"],
       "fyrqo/test": ["./packages/fyrqo/src/cli/test.ts"],
       "fyrqo/test/dom": ["./packages/fyrqo/src/cli/test-dom.ts"],

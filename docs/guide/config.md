@@ -57,7 +57,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `backend.routes.include` | `string \| object[]` | — | Only the routes under these paths: `/api` is `/api` and everything under it; `*` is one segment. |
 | `backend.routes.exclude` | `string \| object[]` | — | The routes under these paths are left out, after `include`. |
 | `backend.crate` | `string` | `"server"` | Rust runtime: the app's server crate directory. |
-| `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. |
+| `backend.cors` | `object \| false` | — | Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `backend.cors.origins` | `string[]` | — | Allowed origins, e.g. `["https://app.example.com"]`, or `["*"]` for any (never with credentials). |
 | `backend.cors.credentials` | `boolean` | `false` | Allow cookies and auth headers. |
 | `backend.cors.methods` | `string[]` | `["GET","HEAD","POST","PUT","PATCH","DELETE"]` | Allowed methods. |
@@ -69,7 +69,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.prerender` | `"conservative" \| "moderate" \| "eager" \| false` | `"moderate"` | Speculation Rules eagerness, or `false`. |
 | `app.viewTransitions` | `boolean` | `true` | Cross-document View Transitions. |
 | `app.viewport` | `string \| false` | `"width=device-width, initial-scale=1"` | `content` of the `<meta name="viewport">` of every page, or `false` for no tag. |
-| `app.etag` | `boolean` | `false` | `true`: a weak `ETag` on pages and `json()` responses, with a 304 when the request has it. Off, no hash of the body is taken. |
+| `app.etag` | `boolean` | `false` | `true`: a weak `ETag` on pages and `json()` responses, with a 304 when the request has it. Off, no hash of the body is taken. Now the `etag()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `app.head` | `string` | — | Extra HTML appended to every `<head>`. |
 | `app.beforePaint` | `string[]` | — | Modules that run in `<head>` before the first paint (`export default beforePaint(…)` from `fyrqo/before-paint`): paths in the app, or package specifiers. Each becomes a minified inline script on every page. |
 | `app.beforePaintMaxBytes` | `number` | `4096` | The most bytes a before-paint script may have once minified: the build fails over it, since these scripts block rendering. |
@@ -97,8 +97,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.session.idle` | `number` | `1800` | Seconds without a request after which a session ends (idle timeout). |
 | `app.session.secretEnv` | `string` | `"SESSION_SECRET"` | The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate without signing anyone out. 32+ characters each. |
 | `app.session.store` | `"cookie" \| "kv"` | `"cookie"` | Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can. A `SessionStore` of your own goes where the handler is made (`createApp`, TS runtime; `App::builder().session_store(…)` in Rust). |
-| `app.rateLimit` | `object of object` | — | Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. |
-| `app.cdn` | `object` | — | Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too (a failure is logged). Both runtimes. For another CDN, export `cdn` from src/hooks.ts (TypeScript runtime only). |
+| `app.rateLimit` | `object of object` | — | Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. Now the `rateLimit()` plugin (`fyrqo/plugins`); works until 1.0. |
+| `app.cdn` | `object` | — | Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too (a failure is logged). Both runtimes. For another CDN, export `cdn` from src/hooks.ts (TypeScript runtime only). Now `cache({ cdn })` (`fyrqo/plugins`); works until 1.0. |
 | `app.cdn.host` | `"cloudflare" \| "vercel" \| "netlify"` | — | Whose purge API to call. Never inferred from the adapter. |
 | `app.cdn.tagHeader` | `string` | — | The response header that tags the answers of routes with `revalidate.tags`. Default `Cache-Tag`, `Vercel-Cache-Tag` or `Netlify-Cache-Tag`, by host. |
 | `app.cdn.env` | `object` | — | The environment variables that hold the credentials. |
@@ -109,7 +109,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.cdn.env.site` | `string` | `"NETLIFY_SITE_ID"` | Netlify: the site id. |
 | `app.revalidate` | `object` | — | Defaults for the routes' `export const revalidate`. |
 | `app.revalidate.stale` | `number \| boolean` | `86400` | Seconds past `after` a stale copy may be served while a fresh one renders, for routes that don't set `stale`. `false`: never serve a stale copy; the request waits for the fresh one. |
-| `app.cache` | `object` | — | The response cache of routes with `revalidate`. |
+| `app.cache` | `object` | — | The response cache of routes with `revalidate`. Now the `cache()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `app.cache.store` | `object \| object` | — | Where cached responses live. Default: in memory, per instance. |
 | `app.cache.store.driver` | `"memory" \| "cloudflare-kv"` | `"memory"` | `cloudflare-kv`: Workers KV, shared by every isolate and location (eventually consistent). |
 | `app.cache.store.binding` | `string` | — | Workers KV binding name (`cloudflare-kv`). |
@@ -136,7 +136,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.static.lastModified` | `boolean` | `true` | `Last-Modified` on each file, with a 304 for `If-Modified-Since`. |
 | `server.static.dotfiles` | `boolean` | `false` | Serve dotfiles. |
 | `server.static.types` | `object of string` | — | Media types by extension. |
-| `server.compression` | `boolean \| object` | `false` | Compression of text responses: `true`, or settings, turn it on. |
+| `server.compression` | `boolean \| object` | `false` | Compression of text responses: `true`, or settings, turn it on. Now the `compression()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `server.compression.enabled` | `boolean` | `true` | Compress (giving the settings turns it on). |
 | `server.compression.encodings` | `"br" \| "gzip"[]` | `["br","gzip"]` | Preference order. |
 | `server.compression.minBytes` | `number` | `512` | Smaller bodies are sent as is. |
@@ -261,7 +261,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `images.maxPixels` | `number` | `40000000` | Largest source image accepted, in pixels (width × height). A larger one fails the build: it guards against decompression bombs and running out of memory. |
 | `images.cache` | `object` | — | The encoded-image cache, `cache/images` in `workDir`. |
 | `images.cache.maxAgeDays` | `number` | `30` | Cached files no build used for this many days are deleted. |
-| `security` | `object` | — | Security headers. Each key is a header; `false` leaves it out. |
+| `security` | `object` | — | Security headers. Each key is a header; `false` leaves it out. Now the `securityHeaders()` plugin (`fyrqo/plugins`); works until 1.0. |
 | `security.csp` | `boolean \| object of string[] \| false (or per stage)` | — | `Content-Security-Policy`: `true` for a strict policy, or directives that change it (`{ 'img-src': ["'self'", 'https:'] }`, `false` drops one). The build adds the hashes of Fyrqo's inline scripts to `script-src`. Off by default; not sent in dev unless `{ dev: … }` asks. |
 | `security.cspReportOnly` | `boolean` | `false` | Send `Content-Security-Policy-Report-Only` instead, to try a policy first. |
 | `security.sri` | `boolean` | `false` | Subresource Integrity: an `integrity` hash on every script and stylesheet the build wrote, and an import map with the hash of each module, so the browser refuses a file changed on a CDN or in transit. |

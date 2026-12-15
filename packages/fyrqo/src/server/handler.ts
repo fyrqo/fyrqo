@@ -27,7 +27,6 @@ import {
 import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults-hosts'
 import {
   applyHeaderRules,
-  applyNonce,
   type HeaderRule,
   inlineScripts,
   policyKey,
@@ -95,6 +94,7 @@ import { bindCodecs, type Codec, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation, RouteCss } from '#spec'
 import { installStoreSync } from '#store/sync'
+import { type BuiltinCode, missingBuiltin } from './builtins.ts'
 import {
   type CacheEntry,
   type CacheStore,
@@ -103,12 +103,13 @@ import {
   notShared,
   waitUntil,
 } from './cache.ts'
-import { type CdnPurge, cdnTagHeader, purgeCdn, purgeOwn, withCdnTags } from './cdn.ts'
+import { type CdnPurge, cdnCode, purgeOwn, withCdnTags } from './cdn.ts'
 import { checkCodecs, requestCodecs, responseType } from './codecs.ts'
 import { lifecycleOf, type Operation, operationOf, unauthorized, versionPath } from './contract.ts'
 import { cookieNamed, createCookies } from './cookies.ts'
-import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
+import { corsCode } from './cors.ts'
 import { clientGone, goneResponse } from './disconnect.ts'
+import { etagCode } from './etag.ts'
 import {
   htmlLang,
   type I18nRuntime,
@@ -118,13 +119,13 @@ import {
   translateHead,
 } from './i18n.ts'
 import { idempotently } from './idempotency.ts'
-import { ANY_ROUTE, checkPage, type ReportTarget, type SecurityReporter } from './inventory.ts'
+import { ANY_ROUTE, type ReportTarget, type SecurityReporter } from './inventory.ts'
 import { type AppJobs, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { field, platformEnv, platformTls } from './platform.ts'
 import type { PluginHost, RunningApp, serverLifecycle } from './plugins.ts'
-import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
+import { rateLimitCode } from './rate-limit.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
 import { limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
 import {
@@ -140,6 +141,7 @@ import {
   SSRNode,
   SWAP_SCRIPT,
 } from './runtime.ts'
+import { securityCode } from './security.ts'
 import {
   type LoadedSession,
   noSession,
@@ -306,6 +308,11 @@ export interface App {
    * has `start` and `stop`. Passed in, so an app without them bundles none of it.
    */
   lifecycle?: typeof serverLifecycle | undefined
+  /**
+   * The built-in plugins' code (RFC 0031 §1) for `createAppHandler`: each part only when the app uses it, so an app
+   * without them bundles none of it. `createHandler` passes every part.
+   */
+  builtins?: BuiltinCode | undefined
 }
 
 export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
@@ -635,29 +642,7 @@ function htmlResponse(html: string, status: number, headers: Headers): Response 
   return buffered(html, { status, headers })
 }
 
-/** A weak ETag from the body: its length and a 32-bit FNV-1a hash. */
-export function etag(body: string): string {
-  let h = 0x811c9dc5
-  for (let i = 0; i < body.length; i++) h = Math.imul(h ^ body.charCodeAt(i), 0x01000193)
-  return `W/"${body.length.toString(36)}-${(h >>> 0).toString(36)}"`
-}
-
-const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
-
-/**
- * The ETag of a buffered body: of its text, and of a body of bytes (a codec's) the text they are when UTF-8, else
- * the bytes themselves, one unit each, so binary bodies that differ never share a tag. As `html::etag_bytes` in Rust.
- */
-function etagOf(body: string | Uint8Array): string {
-  if (typeof body === 'string') return etag(body)
-  try {
-    return etag(strictUtf8.decode(body))
-  } catch {
-    let h = 0x811c9dc5
-    for (const b of body) h = Math.imul(h ^ b, 0x01000193)
-    return `W/"${body.length.toString(36)}-${(h >>> 0).toString(36)}"`
-  }
-}
+export { etag } from './etag.ts'
 
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 const defaulted = new WeakMap<Response, Set<string>>()
@@ -667,13 +652,13 @@ function withHeaderRules(
   request: Request,
   response: Response,
   rules: readonly Spec.HeaderRule[],
-  nonce?: string,
+  nonce?: { value: string; apply: (headers: Headers, nonce: string) => void },
 ): Response {
   const path = new URL(request.url).pathname
   const own = defaulted.get(response)
   const apply = (headers: Headers): void => {
     applyHeaderRules(headers, path, rules, own)
-    if (nonce) applyNonce(headers, nonce)
+    if (nonce) nonce.apply(headers, nonce.value)
   }
   try {
     apply(response.headers)
@@ -730,27 +715,25 @@ function requestIdOf(request: Request, platform: unknown): string {
   return parseTraceparent(request.headers.get('traceparent'))?.traceId ?? crypto.randomUUID()
 }
 
-/** 16 random bytes, base64: a CSP nonce. */
-function newNonce(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  return btoa(String.fromCharCode(...bytes))
-}
-
-/** ETag + 304 for pages when `app.etag` is on, and no body for HEAD, whatever the runtime does with it. */
-function finish(request: Request, response: Response, tagged: boolean): Response {
+/** ETag + 304 for pages when `app.etag` is on (`tag`), and no body for HEAD, whatever the runtime does with it. */
+function finish(
+  request: Request,
+  response: Response,
+  tag: ((body: string | Uint8Array) => string) | undefined,
+): Response {
   const method = request.method
   if (method !== 'GET' && method !== 'HEAD') return response
   const body = bodies.get(response)
   if (
-    tagged &&
+    tag &&
     body !== undefined &&
     response.status === 200 &&
     !response.headers.has('etag') &&
     !response.headers.get('cache-control')?.includes('no-store')
   ) {
-    const tag = etagOf(body)
-    response.headers.set('etag', tag)
-    if (noneMatch(request.headers.get('if-none-match'), tag)) {
+    const value = tag(body)
+    response.headers.set('etag', value)
+    if (noneMatch(request.headers.get('if-none-match'), value)) {
       const headers = new Headers(response.headers)
       headers.delete('content-length')
       return new Response(null, { status: 304, headers })
@@ -939,8 +922,29 @@ function crossSite(ctx: RequestContext, trusted: string[] = []): boolean {
 const wantsHtml = (request: Request): boolean =>
   (request.headers.get('accept') ?? '').includes('text/html')
 
-/** Creates the request handler for an app: a plain `(Request) => Response`, runnable anywhere. */
+/**
+ * Creates the request handler for an app: a plain `(Request) => Response`, runnable anywhere. Every built-in
+ * plugin's code is there, used as the options ask (`cors`, `rateLimit`, `cdn`, `etag`, `security`).
+ */
 export function createHandler(app: App): Handler {
+  return createAppHandler({
+    ...app,
+    builtins: {
+      cors: corsCode,
+      rateLimit: rateLimitCode,
+      cache: cdnCode,
+      etag: etagCode,
+      securityHeaders: securityCode,
+      ...app.builtins,
+    },
+  })
+}
+
+/**
+ * `createHandler` with only the built-in plugins' code `app.builtins` brings (RFC 0031 §1): the server entry the build
+ * writes passes the parts the app uses, so an app without them bundles none of their code.
+ */
+export function createAppHandler(app: App): Handler {
   const match = createMatcher(app.routes)
   // `server.fetch`: the limits of the app's own `fetch` calls (`./outbound.ts`).
   configureFetch(app.options?.fetch)
@@ -948,19 +952,28 @@ export function createHandler(app: App): Handler {
   const cors = app.options?.cors || null
   // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
   const headerRules = app.options?.headers ?? []
-  if (cors) checkCors(cors)
+  const code = builtinCode(app)
+  if (cors) code.cors?.check(cors)
   /** Route rules (RFC 0019 §7): `backend.cors`, the config's path rules, then each route's own. */
-  const rulesFor = rulesOf({ rules: app.options?.rules, cors: cors ?? undefined })
+  const rulesFor = rulesOf({
+    rules: app.options?.rules,
+    cors: cors ?? undefined,
+    checkCors: code.cors?.check,
+  })
   /** The rules a routed request was answered by: its headers and CORS go on the answer, last. */
   const answeredBy = new WeakMap<Request, Spec.RouteRules>()
   // Off unless the app asks (`app.cdn`, or `cdn` in src/hooks.ts, which wins), and never in dev.
   const cdn = app.options?.dev ? undefined : app.options?.cdn
   const ownCdn = app.options?.dev ? undefined : app.hooks?.cdn
-  const cdnTag = ownCdn ? ownCdn.tagHeader : cdn ? cdnTagHeader(cdn) : undefined
+  const cdnTag = ownCdn ? ownCdn.tagHeader : cdn ? code.cache?.tagHeader(cdn) : undefined
+  const cdnPurge = cdn ? code.cache?.purge : undefined
   /** `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts. */
-  const nonces = wantsNonce(headerRules)
+  const nonces = wantsNonce(headerRules) ? code.securityHeaders : undefined
   /** `security.report`: pages compared with the build's inventory, after the response. */
   const reports = app.options?.securityReport
+  const checkPage = reports ? code.securityHeaders?.checkPage : undefined
+  /** `app.etag`: a tag on buffered answers, and 304s. */
+  const tag = (app.options?.etag ?? ETAG) ? code.etag : undefined
   /** An audit event to `audit` in the hooks, else one JSON line on the console. */
   const writeAudit = (
     event: string,
@@ -1120,10 +1133,10 @@ export function createHandler(app: App): Handler {
     buffered,
     ...(ownCdn
       ? { purge: (tags: readonly string[]) => purgeOwn(ownCdn, tags) }
-      : cdn
+      : cdn && cdnPurge
         ? {
             purge: (tags: readonly string[]) =>
-              purgeCdn(cdn, tags, (name) => {
+              cdnPurge(cdn, tags, (name) => {
                 const v = bindings?.[name] ?? readEnv(name)
                 return typeof v === 'string' ? v : undefined
               }),
@@ -1878,13 +1891,11 @@ export function createHandler(app: App): Handler {
         }
         const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
         // Rate limits first: a refused request runs nothing of the app.
-        const limits =
-          app.options?.rateLimit || own.rateLimit
-            ? matchingRules(app.options?.rateLimit, url.pathname)
-            : undefined
+        const limiter = app.options?.rateLimit || own.rateLimit ? rateLimiter(code) : undefined
+        const limits = limiter?.matching(app.options?.rateLimit, url.pathname)
         if (limits && own.rateLimit) limits.push([own.rateLimit.name, own.rateLimit.rule])
-        if (limits && limits.length > 0) {
-          const limited = await checkRateLimits(
+        if (limiter && limits && limits.length > 0) {
+          const limited = await limiter.check(
             limits,
             ctx.kv,
             (key) =>
@@ -1894,7 +1905,7 @@ export function createHandler(app: App): Handler {
           )
           if (limited.retryAfter !== undefined) {
             ctx.audit('rate.limited', { route: route.id })
-            return answer(tooManyRequests(limited))
+            return answer(limiter.refuse(limited))
           }
           for (const [k, v] of limited.headers) headers.append(k, v)
         }
@@ -2039,20 +2050,16 @@ export function createHandler(app: App): Handler {
     // On hosts that never call `init` first (Workers, functions), the first request runs it.
     if (app.hooks?.init) await init(envOf(platform))
     // A preflight is not a request of the app's: nothing to time or route, as on the Rust runtime.
-    const corsAsked = isPreflight(request) ? preflightCors(request, platform) : undefined
-    if (corsAsked) return preflight(request, corsAsked)
+    const corsAsked = code.cors?.isPreflight(request) ? preflightCors(request, platform) : undefined
+    if (corsAsked && code.cors) return code.cors.preflight(request, corsAsked)
     const record = observe(request, platform, dev)
     const response = await answer(request, platform)
     return record ? withObserved(response, record) : response
   }
   const answer = async (request: Request, platform: unknown): Promise<Response> => {
     try {
-      const nonce = nonces ? newNonce() : undefined
-      let response = finish(
-        request,
-        await handle(request, platform, nonce),
-        app.options?.etag ?? ETAG,
-      )
+      const nonce = nonces?.nonce()
+      let response = finish(request, await handle(request, platform, nonce), tag)
       const own = answeredBy.get(request)
       const tags = own?.revalidate?.tags
       if (
@@ -2063,13 +2070,19 @@ export function createHandler(app: App): Handler {
       )
         response = withCdnTags(response, cdnTag, tags)
       const rules = routeHeaderRules(headerRules, own)
-      if (rules.length > 0) response = withHeaderRules(request, response, rules, nonce)
-      if (reports) reportChanges(reports, request, response, platform)
+      if (rules.length > 0)
+        response = withHeaderRules(
+          request,
+          response,
+          rules,
+          nonce && nonces ? { value: nonce, apply: nonces.applyNonce } : undefined,
+        )
+      if (reports && checkPage) reportChanges(reports, checkPage, request, response, platform)
       // The route's CORS, else its path's (a request no route answered).
       const allowed = own
         ? own.cors
         : rulesFor(null, 'page', canonicalPath(new URL(request.url).pathname, slashes)).cors
-      return allowed ? withCors(request, response, allowed) : response
+      return allowed && code.cors ? code.cors.withCors(request, response, allowed) : response
     } catch (e) {
       if (e instanceof Response) return e
       if (clientGone(e, request)) return goneResponse(request, dev)
@@ -2082,6 +2095,7 @@ export function createHandler(app: App): Handler {
   /** A page compared with the inventory, in the background: its text is read from a copy, never from the answer. */
   const reportChanges = (
     options: Spec.SecurityReportOptions,
+    check: typeof securityCode.checkPage,
     request: Request,
     response: Response,
     platform: unknown,
@@ -2102,13 +2116,45 @@ export function createHandler(app: App): Handler {
       keep: (work) => waitUntil(platform, work),
     }
     const route = routeOfRequest.get(request) ?? ANY_ROUTE
-    checkPage(target, route, new URL(request.url).pathname, html, response.headers)
+    check(target, route, new URL(request.url).pathname, html, response.headers)
   }
   respond.served = isServed
   if (jobs) respond.jobs = jobs
   if (app.hooks?.init) respond.init = init
   // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
   return app.lifecycle?.(respond, app, () => contextStores(data)) ?? respond
+}
+
+/**
+ * The built-in plugins' code the handler was made with, checked against the options: an option set without its code
+ * is an error now, never a feature quietly off.
+ */
+function builtinCode(app: App): BuiltinCode {
+  const code = app.builtins ?? {}
+  const o = app.options
+  // Access and limits refuse to start without their code; ETags and CDN purge are off, with a warning.
+  const need = (name: keyof BuiltinCode, option: string, set: unknown, security = true): void => {
+    if (!set || code[name]) return
+    const missing = missingBuiltin(name, option)
+    if (security) throw missing
+    console.warn(`${missing.message}; it is off`)
+  }
+  need('cors', 'cors', o?.cors)
+  need('rateLimit', 'rateLimit', o?.rateLimit)
+  need('cache', 'cdn', o?.cdn && !o.dev, false)
+  need('etag', 'etag', o?.etag ?? ETAG, false)
+  need('securityHeaders', 'securityReport', o?.securityReport)
+  need('securityHeaders', 'headers (a CSP nonce)', wantsNonce(o?.headers ?? []))
+  return code
+}
+
+/**
+ * The rate limiter, for a request whose rules have one. A route's `rateLimit` the build did not see (the handler was
+ * made without the code) refuses the request: a limit is never skipped.
+ */
+function rateLimiter(code: BuiltinCode): NonNullable<BuiltinCode['rateLimit']> {
+  if (code.rateLimit) return code.rateLimit
+  throw missingBuiltin('rateLimit', 'rules.rateLimit')
 }
 
 /** The host's `env` bindings on a platform object, if it has them. */

@@ -447,7 +447,7 @@ impl Ctx {
     pub async fn revalidate_tag(&self, tag: &str) {
         self.drop_tag(tag).await;
         if let Some(cdn) = &self.cdn {
-            crate::cdn::purge(cdn, &[tag.to_string()], self.platform.clone()).await;
+            crate::builtins::purge(cdn, &[tag.to_string()], self.platform.clone()).await;
         }
     }
     async fn drop_tag(&self, tag: &str) {

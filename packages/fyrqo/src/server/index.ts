@@ -2,10 +2,15 @@ export type { After, Before, BeforeResult } from '#router'
 export { background, sequence } from '#router'
 export type { Codec } from '#router/codecs'
 export type { SecurityReport } from '#spec'
+export type { BuiltinCode, BuiltinPluginName } from './builtins.ts'
+export { BUILTIN_PLUGINS, isBuiltinName } from './builtins.ts'
 export type { CacheEntry, CacheStore } from './cache.ts'
 export { memoryCache, revalidatePath, revalidateTag } from './cache.ts'
 export type { CdnPurge } from './cdn.ts'
+export { cdnCode } from './cdn.ts'
 export type { CorsOptions } from './cors.ts'
+export { corsCode } from './cors.ts'
+export { etagCode } from './etag.ts'
 export type {
   App,
   AppOptions,
@@ -25,6 +30,7 @@ export type {
   TypedResponse,
 } from './handler.ts'
 export {
+  createAppHandler,
   createHandler,
   defer,
   error,
@@ -61,6 +67,7 @@ export {
   pluginHost,
   serverLifecycle,
 } from './plugins.ts'
+export { rateLimitCode } from './rate-limit.ts'
 export type {
   IslandStrategy,
   IslandUse,
@@ -76,6 +83,7 @@ export {
   renderToStringAsync,
   SSRNode,
 } from './runtime.ts'
+export { securityCode } from './security.ts'
 export type { SessionSettings, SessionStore } from './session.ts'
 export { kvSessionStore, memorySessionStore } from './session.ts'
 export type {

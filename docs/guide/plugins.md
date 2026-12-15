@@ -17,7 +17,7 @@ A plugin is a value made with `definePlugin()` and listed in `plugins` in `fyrqo
 - build steps;
 - a check of the config (`validate`).
 
-Nothing runs unless you list it. An app with no plugins runs none of this code.
+Nothing runs unless you list it. An app with no plugins runs none of this code. Fyrqo's own CORS, rate limits, response cache, compression, ETags and security headers are [built-in plugins](#built-in-plugins), listed the same way.
 
 ```ts title="src/plugins/tenant.ts"
 import { s } from 'fyrqo/openapi'
@@ -81,6 +81,66 @@ trailing slash 308 → handle → routing → search 400 → locale redirect
 - **A `before` that answers.** It skips what is inside. The `after` hooks of the plugins already entered still run, including its own.
 - **`locals`.** A `before` may return `{ locals }`, as hooks do.
 - **Errors.** A plugin that throws answers with the error page.
+
+## Built-in plugins
+
+Fyrqo's own HTTP features are plugins too, from `fyrqo/plugins`. Each takes the options of the config key it replaces, and nothing of it is on until you list it:
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { cache, compression, cors, etag, rateLimit, securityHeaders } from 'fyrqo/plugins'
+
+export default defineConfig({
+  plugins: [
+    cors({ origins: ['https://app.example.com'], credentials: true }),
+    rateLimit({ '/api/*': { limit: 100, window: 60 } }),
+    cache({ cdn: { host: 'cloudflare' } }),
+    compression(),
+    etag(),
+    securityHeaders({ preset: 'strict' }),
+  ],
+})
+```
+
+- **`cors(options)`**: cross-origin access for browsers on other origins. Preflights get a `204`, or a `403` for an origin not listed. A route's `rules.cors` still goes over it. Options and behaviour: [API mode](/docs/api-mode).
+- **`rateLimit(paths)`**: limits by path, counted in `ctx.kv`, with a `429` and the IETF `RateLimit` fields. A route's `rules.rateLimit` (or `export const rateLimit`) adds its own. [Rate limits](/docs/sessions#rate-limits).
+- **`cache(options)`**: the response cache's `store`, `maxEntries` and `maxHosts`, and `cdn`, which purges a CDN by tag and adds its tag header. Routes with `revalidate` are cached in memory without it. [Caching](/docs/caching#purging-the-cdn-by-tag).
+- **`compression(options)`**: brotli and gzip for text answers from Fyrqo's own servers. `compression()` uses the defaults; settings are `server.compression`'s. [Compression](/docs/caching#compression).
+- **`etag()`**: a weak `ETag` on pages and `json()` answers, and `304`s. [ETag and 304](/docs/caching#etag-and-304).
+- **`securityHeaders(options)`**: everything `security` holds. That includes `preset: 'strict'`, the CSP with its hashes, `cspNonce`, `sri`, Trusted Types, HSTS, framing, COOP, CORP, `Permissions-Policy`, `scripts` and change reports. [Headers & security](/docs/security).
+
+**What it costs.** A built-in plays no part in a build that doesn't list it: none of its code is in the server bundle, and its Cargo feature is off in the Rust binary (`cors`, `rate-limit`, `cache`, `etag` and `security-headers` of the `fyrqo` crate, `compression` of `fyrqo-server`). None of them adds client code. `cors` and `rateLimit` are also in when a path rule or a route names them. A route's limit is never skipped: a server built without the rate limiter refuses such a request with an error, and one without CORS sends no CORS headers, so browsers keep other origins out.
+
+### Where they run
+
+A built-in runs at its own place in the request, the same place as before it was a plugin. CORS preflights are answered first, before `handle`. The `429` comes before the `401`, the cross-site `403` and the `413`. The security headers, the CDN tag and the `ETag` go on the finished answer, and compression is done by the server. All of these places come before the plugins, or after them on the way out (see [What answers before the plugins](#what-answers-before-the-plugins)).
+
+A third-party plugin cannot take one of these places, because they hold only Fyrqo's code:
+
+- **Only options.** A built-in is just its name and options (JSON). The build reads them, and both runtimes run Fyrqo's own code for them.
+- **The names are taken.** `definePlugin()` refuses the six names. A value in `plugins` with one of them and anything besides `options` (a hook) is a config error.
+- **Their place is fixed.** The plugins of the list still enter after the `413`, before the guards, whatever their place in the list. So no plugin can run before the rate limit or the credential check.
+
+### From the old keys
+
+The config keys these replace keep working until 1.0, with the same behaviour. Each prints one warning per start, naming the plugin and the line to write instead. `fyrqo doctor` lists them.
+
+| Old key | Plugin |
+| --- | --- |
+| `backend.cors` | `cors(…)` |
+| `app.rateLimit` | `rateLimit(…)` |
+| `app.cache`, `app.cdn` | `cache({ …, cdn })` |
+| `server.compression` | `compression(…)` |
+| `app.etag: true` | `etag()` |
+| `security` | `securityHeaders(…)` |
+
+```
+[fyrqo] `security` is the securityHeaders() plugin now (RFC 0031), and works until 1.0: write `plugins: [securityHeaders({"preset":"strict"})]` (import { securityHeaders } from 'fyrqo/plugins') and remove `security`.
+```
+
+If both are set, the plugin's options are used, with a warning to remove the key. Route rule keys stay as they are: `rules.cors`, `rules.rateLimit` and `rules.cache`.
+
+A handler made by hand with `createHandler` from `fyrqo/server` has every built-in, as before. The server entry the build writes uses only the ones the app lists.
 
 ## derive
 

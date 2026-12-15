@@ -5,7 +5,7 @@ import type { Files } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
 import type { Memory } from '../profile.ts'
-import { createServer, type FyrqoServer } from '../server.ts'
+import { type FyrqoServer, serverWith } from '../server.ts'
 import {
   drainAndClose,
   onSignals,
@@ -220,7 +220,7 @@ export async function serveBun(
     ready.catch(() => {})
     return running
   }
-  const server = createServer(app, opts, {
+  const server = serverWith(app, opts, {
     files: bunFiles,
     host: 'bun',
     memory: bunMemory,

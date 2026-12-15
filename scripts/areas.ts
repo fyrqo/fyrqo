@@ -70,7 +70,13 @@ export const AREAS = {
     codecs: 'codecs.ts',
   },
   serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },
-  server: { runtime: 'runtime.ts', cookies: 'cookies.ts', session: 'session.ts' },
+  server: {
+    runtime: 'runtime.ts',
+    cookies: 'cookies.ts',
+    session: 'session.ts',
+    // `fyrqo/plugins`: the built-in plugins, made by the config (RFC 0031 §1).
+    'builtin-plugins': 'builtin-plugins.ts',
+  },
   spec: {},
   store: { 'before-paint': 'before-paint.ts', sync: 'sync.ts' },
   'adapters/aws-lambda': {},

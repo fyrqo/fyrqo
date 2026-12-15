@@ -36,13 +36,15 @@ or per request from a loader with `setHeader('cache-control', …)`, which wins.
 `ETag`s are off unless the config asks: a CDN in front often makes its own, and hashing every body costs CPU.
 
 ```ts
+import { etag } from 'fyrqo/plugins'
+
 export default defineConfig({
-  app: { etag: true }, // pages and json() responses
+  plugins: [etag()], // pages and json() responses
   server: { static: { etag: true } }, // static files, from their size and date
 })
 ```
 
-With `app.etag: true`, every page and `json()` response gets a weak `ETag` from its content. When the browser revalidates (`If-None-Match`) and nothing changed, the answer is an empty `304 Not Modified`, so revalidating costs a few hundred bytes instead of the whole page. Pages marked `no-store`, errors and streamed responses don't get one. Without it, no hash of the body is taken and `If-None-Match` is not answered. `HEAD` requests get the headers without a body on every runtime.
+With the [`etag()` plugin](/docs/plugins#built-in-plugins) (`app.etag: true` before), every page and `json()` response gets a weak `ETag` from its content. When the browser revalidates (`If-None-Match`) and nothing changed, the answer is an empty `304 Not Modified`, so revalidating costs a few hundred bytes instead of the whole page. Pages marked `no-store`, errors and streamed responses don't get one. Without it, no hash of the body is taken and `If-None-Match` is not answered. `HEAD` requests get the headers without a body on every runtime.
 
 Static files get `Last-Modified` either way, with a 304 for `If-Modified-Since`; `server.static.lastModified: false`
 turns that off.
@@ -53,14 +55,19 @@ Fyrqo's own servers (`fyrqo/serve` and the Rust server) compress only when the c
 CDN in front usually does it already:
 
 ```ts
+import { compression } from 'fyrqo/plugins'
+
 export default defineConfig({
-  server: { compression: true }, // or settings: { encodings: ['br', 'gzip'], minBytes: 512, … }
+  plugins: [compression()], // or settings: compression({ encodings: ['br', 'gzip'], minBytes: 512, … })
 })
 ```
 
+The [`compression()` plugin](/docs/plugins#built-in-plugins) was `server.compression`. Without it, neither server
+has the compression code.
+
 | Adapter | Compression |
 | --- | --- |
-| `bun`, `node` | with `server.compression`: brotli (or gzip) for text responses, negotiated with `Accept-Encoding` |
+| `bun`, `node` | with `compression()`: brotli (or gzip) for text responses, negotiated with `Accept-Encoding` |
 | `static`, `cloudflare`, `vercel`, `netlify` | compressed by the host's CDN |
 | `deno`, `aws-lambda` | handled by the platform or its CDN |
 
@@ -78,14 +85,16 @@ routes at once.
 `revalidateTag('news')` drops the server's copies. It purges a CDN only when the app asks: nothing is purged, logged
 or added to the answers until you set it up, whatever the adapter.
 
-`app.cdn: { host: 'cloudflare' | 'vercel' | 'netlify' }` turns on a built-in host: `revalidateTag()` drops that CDN's
+`cache({ cdn: { host: 'cloudflare' | 'vercel' | 'netlify' } })` (the [`cache()` plugin](/docs/plugins#built-in-plugins), `app.cdn` before) turns on a built-in host: `revalidateTag()` drops that CDN's
 copies too, through its purge API, on both runtimes. The answers of routes with `revalidate.tags` then carry the
-host's tag header (`Cache-Tag`, `Vercel-Cache-Tag`, `Netlify-Cache-Tag`; `app.cdn.tagHeader` names another), so the
+host's tag header (`Cache-Tag`, `Vercel-Cache-Tag`, `Netlify-Cache-Tag`; `cdn.tagHeader` names another), so the
 CDN knows what to drop.
 
 ```ts
 // fyrqo.config.ts
-export default defineConfig({ adapter: cloudflare(), app: { cdn: { host: 'cloudflare' } } })
+import { cache } from 'fyrqo/plugins'
+
+export default defineConfig({ adapter: cloudflare(), plugins: [cache({ cdn: { host: 'cloudflare' } })] })
 ```
 
 | Host | Credentials (environment variables) |
@@ -94,12 +103,12 @@ export default defineConfig({ adapter: cloudflare(), app: { cdn: { host: 'cloudf
 | Vercel | `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID` (none for a personal account) |
 | Netlify | `NETLIFY_PURGE_API_TOKEN`, `NETLIFY_SITE_ID` |
 
-`app.cdn.env` names other variables (`env: { token: 'CF_PURGE_TOKEN' }`). The call goes through the app's
+`cdn.env` names other variables (`env: { token: 'CF_PURGE_TOKEN' }`). The call goes through the app's
 [`fetch`](/docs/rust-backend#outbound-http), so `server.fetch.allow` must let the host's API through when it is set. A
 purge that fails (a missing variable, an error from the API) is logged and never fails the request that asked.
 
 For any other CDN (Fastly, Akamai, your own), export `cdn` from `src/hooks.ts` with your own purge. It takes the place
-of `app.cdn`, gets the tags, and is logged the same way when it fails. Its `tagHeader` is the header the tagged answers
+of `cache({ cdn })`, gets the tags, and is logged the same way when it fails. Its `tagHeader` is the header the tagged answers
 carry; without one they carry none. It runs on the TypeScript runtime only: a Rust build warns that it is left out.
 
 ```ts

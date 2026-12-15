@@ -1,5 +1,6 @@
 import { cloudflareAdapter } from 'fyrqo/adapters/cloudflare'
 import { defineConfig } from 'fyrqo/config'
+import { cache } from 'fyrqo/plugins'
 
 /**
  * The Cloudflare fixture (RFC 0003): every binding Wrangler simulates locally, used from portable
@@ -12,5 +13,6 @@ export default defineConfig({
     db: { driver: 'd1', binding: 'DB' },
     files: { driver: 'r2', binding: 'FILES' },
   },
-  app: { cache: { store: { driver: 'cloudflare-kv', binding: 'KV' } } },
+  // The response cache in Workers KV, shared by every instance (the `cache()` built-in plugin, RFC 0031).
+  plugins: [cache({ store: { driver: 'cloudflare-kv', binding: 'KV' } })],
 })

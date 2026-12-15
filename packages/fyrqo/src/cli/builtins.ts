@@ -1,0 +1,346 @@
+/**
+ * Fyrqo's built-in plugins in the build (RFC 0031 §1): `cors`, `rateLimit`, `cache`, `compression`, `etag` and
+ * `securityHeaders` from `fyrqo/plugins`.
+ *
+ * - **Options.** A built-in's options go where the config key it replaces put them (`backend.cors`, `app.rateLimit`,
+ *   `app.cache` and `app.cdn`, `server.compression`, `app.etag`, `security`), so both runtimes read the same JSON as
+ *   before and answer the same.
+ * - **Old keys.** They keep working until 1.0. Each one prints a warning once per start, naming the plugin and the
+ *   line to write. With both, the plugin wins, with a warning.
+ * - **Code.** The server entry passes a built-in's code to the handler, and the Rust build turns on its Cargo
+ *   feature, only when the app uses it: listed, set by its old key, or named by a route rule (`cors`, `rateLimit`).
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CSP_NONCE_SOURCE, ETAG } from '#config/defaults'
+import { isRecord } from '#config/guards'
+import type { Plugin } from '#server'
+import { BUILTIN_PLUGINS, type BuiltinPluginName, isBuiltinName } from '#server'
+import type {
+  CachePluginOptions,
+  cache,
+  compression,
+  cors,
+  etag,
+  rateLimit,
+  securityHeaders,
+} from '#server/builtin-plugins'
+import type { FyrqoConfig, ResolvedConfig } from './config.ts'
+import type { BuiltinFeatures } from './crate-version.ts'
+import { CONFIG_FILE } from './out-dir.ts'
+
+/** Any built-in plugin, as its factory makes it: the name says the options' type. */
+type AnyBuiltin =
+  | ReturnType<typeof cors>
+  | ReturnType<typeof rateLimit>
+  | ReturnType<typeof cache>
+  | ReturnType<typeof compression>
+  | ReturnType<typeof etag>
+  | ReturnType<typeof securityHeaders>
+
+/** The members a built-in plugin has: anything else (a hook) is not Fyrqo's. */
+const BUILTIN_MEMBERS = new Set(['name', 'options'])
+
+/**
+ * A built-in plugin, made by its factory: a name of `fyrqo/plugins` and options, nothing else. A plugin with such a
+ * name and hooks of its own is refused, so no code of a plugin runs at a built-in's place in the request.
+ */
+function isBuiltinPlugin(p: Plugin): p is AnyBuiltin {
+  if (!isBuiltinName(p.name)) return false
+  const extra = Object.keys(p).filter((k) => !BUILTIN_MEMBERS.has(k))
+  if (extra.length > 0 || !isRecord(Reflect.get(p, 'options')))
+    throw new Error(
+      `[fyrqo] ${CONFIG_FILE}: \`${p.name}\` is a built-in plugin: make it with ${p.name}() from fyrqo/plugins (a plugin can't take its name${extra.length > 0 ? `, nor add ${extra.join(', ')}` : ''})`,
+    )
+  return true
+}
+
+/** A config key a built-in plugin replaces. */
+interface OldKey {
+  /** Where it is in `fyrqo.config.ts`. */
+  key: string
+  plugin: BuiltinPluginName
+  read(config: FyrqoConfig): unknown
+  /** The plugin call that does what `value` did, or `undefined` when `value` turns it off (the default now). */
+  call(value: unknown): string | undefined
+}
+
+/** `value` as JSON in a line of code (a RegExp as its source, as the config's JSON has it). */
+const literal = (value: unknown): string =>
+  JSON.stringify(value, (_k, v: unknown) => (v instanceof RegExp ? v.source : v)) ?? ''
+
+const OLD_KEYS: readonly OldKey[] = [
+  {
+    key: 'backend.cors',
+    plugin: 'cors',
+    read: (c) => c.backend?.cors,
+    call: (v) => (v ? `cors(${literal(v)})` : undefined),
+  },
+  {
+    key: 'app.rateLimit',
+    plugin: 'rateLimit',
+    read: (c) => c.app?.rateLimit,
+    call: (v) => `rateLimit(${literal(v)})`,
+  },
+  {
+    key: 'app.cache',
+    plugin: 'cache',
+    read: (c) => c.app?.cache,
+    call: (v) => `cache(${literal(v)})`,
+  },
+  {
+    key: 'app.cdn',
+    plugin: 'cache',
+    read: (c) => c.app?.cdn,
+    call: (v) => `cache({ cdn: ${literal(v)} })`,
+  },
+  {
+    key: 'server.compression',
+    plugin: 'compression',
+    read: (c) => c.server?.compression,
+    call: (v) =>
+      v === true
+        ? 'compression()'
+        : isRecord(v) && v.enabled !== false
+          ? `compression(${literal(v)})`
+          : undefined,
+  },
+  {
+    key: 'app.etag',
+    plugin: 'etag',
+    read: (c) => c.app?.etag,
+    call: (v) => (v === true ? 'etag()' : undefined),
+  },
+  {
+    key: 'security',
+    plugin: 'securityHeaders',
+    read: (c) => c.security,
+    call: (v) => `securityHeaders(${literal(v)})`,
+  },
+]
+
+/** An old key the config sets: what `fyrqo doctor` lists and the start warns about. */
+export interface OldKeyUse {
+  key: string
+  plugin: BuiltinPluginName
+  /** The plugin call to write instead; `undefined` when the key only turns the feature off (the default). */
+  line: string | undefined
+  /** The plugin is listed too: its options win. */
+  both: boolean
+}
+
+/** The old keys `written` sets. */
+export function oldKeys(written: FyrqoConfig, listed: ReadonlySet<string>): OldKeyUse[] {
+  return OLD_KEYS.filter((k) => k.read(written) !== undefined).map((k) => ({
+    key: k.key,
+    plugin: k.plugin,
+    line: k.call(k.read(written)),
+    both: listed.has(k.plugin),
+  }))
+}
+
+/** What to do about an old key, in a sentence. */
+export function oldKeyFix(use: OldKeyUse): string {
+  if (use.both)
+    return `remove \`${use.key}\`: the ${use.plugin}() plugin is listed, and its options are used`
+  if (!use.line)
+    return `remove \`${use.key}\`: it is off unless the ${use.plugin}() plugin is listed`
+  return `write \`plugins: [${use.line}]\` (import { ${use.plugin} } from 'fyrqo/plugins') and remove \`${use.key}\``
+}
+
+/** Old keys already warned about in this process: once per start, not once per rebuild (again if its line changes). */
+const warned = new Set<string>()
+
+/** Warns once about each old key in use. */
+function warnOldKeys(uses: readonly OldKeyUse[]): void {
+  for (const use of uses) {
+    const id = `${use.key}:${use.both}:${use.line}`
+    if (warned.has(id)) continue
+    warned.add(id)
+    console.warn(
+      `[fyrqo] \`${use.key}\` is the ${use.plugin}() plugin now (RFC 0031), and works until 1.0: ${oldKeyFix(use)}.`,
+    )
+  }
+}
+
+/** The config with the built-in plugins' options where their old keys are, and the other plugins. */
+export interface WithBuiltins {
+  config: FyrqoConfig
+  /** The plugins that are not built-ins: the ones whose hooks run. */
+  plugins: Plugin[]
+  /** The old keys the config sets. */
+  oldKeys: OldKeyUse[]
+}
+
+/** The cache options of `app.cache`, from `cache()`'s (without `cdn`, which is `app.cdn`). */
+function cacheOptions(
+  o: CachePluginOptions,
+): NonNullable<NonNullable<FyrqoConfig['app']>['cache']> {
+  const { cdn: _cdn, ...rest } = o
+  return rest
+}
+
+/**
+ * Splits the built-in plugins from the others, and puts their options where the old keys put them (RFC 0031 §1).
+ * A built-in listed twice is an error; an old key warns once per start, and the plugin wins over it.
+ */
+export function withBuiltins(written: FyrqoConfig, listed: readonly Plugin[]): WithBuiltins {
+  const plugins: Plugin[] = []
+  const builtins: AnyBuiltin[] = []
+  for (const p of listed) {
+    if (!isBuiltinPlugin(p)) {
+      plugins.push(p)
+      continue
+    }
+    if (builtins.some((b) => b.name === p.name))
+      throw new Error(
+        `[fyrqo] ${CONFIG_FILE}: the ${p.name}() plugin is listed twice in \`plugins\``,
+      )
+    builtins.push(p)
+  }
+  const uses = oldKeys(written, new Set(builtins.map((b) => b.name)))
+  warnOldKeys(uses)
+  if (builtins.length === 0) return { config: written, plugins, oldKeys: uses }
+  const config: FyrqoConfig = {
+    ...written,
+    backend: { ...written.backend },
+    app: { ...written.app },
+    server: { ...written.server },
+  }
+  for (const b of builtins) apply(config, b)
+  return { config, plugins, oldKeys: uses }
+}
+
+/** One built-in's options, where its old key puts them. */
+function apply(config: FyrqoConfig, b: AnyBuiltin): void {
+  const app = config.app ?? {}
+  config.app = app
+  switch (b.name) {
+    case 'cors':
+      config.backend = { ...config.backend, cors: b.options }
+      return
+    case 'rateLimit':
+      app.rateLimit = b.options
+      return
+    case 'cache': {
+      app.cache = cacheOptions(b.options)
+      if (b.options.cdn) app.cdn = b.options.cdn
+      else delete app.cdn
+      return
+    }
+    case 'compression':
+      config.server = { ...config.server, compression: b.options }
+      return
+    case 'etag':
+      app.etag = true
+      return
+    case 'securityHeaders':
+      config.security = b.options
+  }
+}
+
+/** Which built-ins the server needs the code of (and the Rust binary the feature of). */
+export type BuiltinUse = Record<BuiltinPluginName, boolean>
+
+/** Whether any of the app's source files (`srcDir`) has `needle`: a route's rules may name a built-in's key. */
+function sourcesMention(srcDir: string, needles: readonly string[]): Set<string> {
+  const found = new Set<string>()
+  let files: string[] = []
+  try {
+    files = [...new Bun.Glob('**/*.{ts,tsx,js,jsx,mts,mjs}').scanSync({ cwd: srcDir })]
+  } catch {
+    return found
+  }
+  for (const f of files) {
+    const text = readFileSync(join(srcDir, f), 'utf8')
+    for (const n of needles) if (text.includes(n)) found.add(n)
+    if (found.size === needles.length) break
+  }
+  return found
+}
+
+/**
+ * The built-ins this app uses: listed or set by an old key (both are in the resolved config by now), or, for `cors`
+ * and `rateLimit`, a key of the config's path rules or a source file that names it (a route's `rules`). A source
+ * that names a key it doesn't set only costs the bytes; one the build doesn't see refuses the request rather than
+ * skip a limit.
+ */
+export function builtinUse(config: ResolvedConfig): BuiltinUse {
+  const mentioned = sourcesMention(config.srcDir, ['cors', 'rateLimit'])
+  const ruled = (key: string): boolean =>
+    Object.values(config.rules).some((r) => isRecord(r) && r[key] !== undefined && r[key] !== null)
+  const compression = config.server.compression
+  return {
+    cors: Boolean(config.app.cors) || ruled('cors') || mentioned.has('cors'),
+    rateLimit:
+      config.app.rateLimit !== undefined || ruled('rateLimit') || mentioned.has('rateLimit'),
+    cache: config.app.cdn !== undefined,
+    compression: compression === true || (isRecord(compression) && compression.enabled !== false),
+    etag: (config.app.etag ?? ETAG) === true,
+    securityHeaders:
+      Object.keys(config.security).length > 0 ||
+      JSON.stringify(config.headers).includes(CSP_NONCE_SOURCE),
+  }
+}
+
+/** The handler's part of each built-in (`@fyrqo/server`'s export), by name; `compression` is the server's. */
+const HANDLER_CODE: Partial<Record<BuiltinPluginName, string>> = {
+  cors: 'corsCode',
+  rateLimit: 'rateLimitCode',
+  cache: 'cdnCode',
+  etag: 'etagCode',
+  securityHeaders: 'securityCode',
+}
+
+/** What the server entry imports and passes to `createAppHandler` for the built-ins in use. */
+export function builtinsEntry(use: BuiltinUse): { imports: string[]; arg: string } {
+  const parts = BUILTIN_PLUGINS.flatMap((name) => {
+    const code = HANDLER_CODE[name]
+    return use[name] && code ? [[name, code] as const] : []
+  })
+  if (parts.length === 0) return { imports: [], arg: '' }
+  return {
+    imports: [`import { ${parts.map(([, c]) => c).join(', ')} } from '@fyrqo/server'`],
+    arg: `, builtins: { ${parts.map(([n, c]) => `${n}: ${c}`).join(', ')} }`,
+  }
+}
+
+/**
+ * What the server entry of `config`'s app imports, passes to `createAppHandler` and exports as `compressor` (the
+ * `compression()` plugin's code, for the production server's `serveOptions.compress`; never a Worker's).
+ */
+export function serverEntryBuiltins(
+  config: ResolvedConfig,
+): ReturnType<typeof builtinsEntry> & { compressor: string } {
+  const use = builtinUse(config)
+  const server = use.compression && config.adapter?.serverTarget !== 'browser'
+  return {
+    ...builtinsEntry(use),
+    compressor: `/** The compression() plugin's code, for the production server. */\n${server ? "export { compressor } from '@fyrqo/serve/compress'" : 'export const compressor = undefined'}`,
+  }
+}
+
+/** The `fyrqo` crate's Cargo feature of each built-in; `compression` is `fyrqo-server`'s. */
+const CRATE_FEATURES: Record<BuiltinPluginName, string> = {
+  cors: 'cors',
+  rateLimit: 'rate-limit',
+  cache: 'cache',
+  compression: 'compression',
+  etag: 'etag',
+  securityHeaders: 'security-headers',
+}
+
+/** The `fyrqo` crate's features for the built-ins in use (each compiled out without its feature). */
+export function crateFeatures(use: BuiltinUse): string[] {
+  return BUILTIN_PLUGINS.filter((n) => n !== 'compression' && use[n]).map((n) => CRATE_FEATURES[n])
+}
+
+/** `fyrqo-server`'s features for the built-ins in use. */
+export function serverCrateFeatures(use: BuiltinUse): string[] {
+  return use.compression ? [CRATE_FEATURES.compression] : []
+}
+
+/** Both crates' features for the built-ins in use: what the generated Cargo.toml turns on. */
+export function builtinFeatures(use: BuiltinUse): BuiltinFeatures {
+  return { fyrqo: crateFeatures(use), server: serverCrateFeatures(use) }
+}

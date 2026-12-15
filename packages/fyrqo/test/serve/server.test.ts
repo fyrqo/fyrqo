@@ -1,9 +1,10 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { createServer } from '../../src/serve/server.ts'
+import { compressor } from '../../src/serve/compress.ts'
+import { createServer, serverWith } from '../../src/serve/server.ts'
 import type { LogEntry, Platform, ServeOptions } from '../../src/serve/types.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-server-'))
@@ -157,6 +158,20 @@ describe('server pipeline', () => {
     expect(await encoding(true)).toBe('br')
     expect(await encoding({ encodings: ['gzip', 'br'] })).toBe('br')
     expect(await encoding({ enabled: false })).toBeNull()
+  })
+  test("serverWith, the hosts' server, compresses only with the compression() plugin's code", async () => {
+    const text = () => new Response('a'.repeat(2000), { headers: { 'content-type': 'text/plain' } })
+    const ask = new Request('http://x/', { headers: { 'accept-encoding': 'br' } })
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const without = serverWith(text, { compression: true })
+      expect((await without.fetch(ask.clone())).headers.get('content-encoding')).toBeNull()
+      expect(String(warn.mock.calls[0]?.[0])).toContain("without the compression() plugin's code")
+    } finally {
+      warn.mockRestore()
+    }
+    const lean = serverWith(text, { compression: true, compress: compressor })
+    expect((await lean.fetch(ask.clone())).headers.get('content-encoding')).toBe('br')
   })
   test('a POST to a hashed asset path cannot replace the asset for later GETs', async () => {
     const asset = `console.log('real asset')${'/*pad*/'.repeat(200)}`

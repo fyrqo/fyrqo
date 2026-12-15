@@ -44,7 +44,14 @@ import { Exporter, nowNanos } from './otlp.ts'
 import { type CpuProfiler, type Memory, type Profile, profileResponse } from './profile.ts'
 import { clientAddress, readForwarded, validHost } from './proxy.ts'
 import { serveStatic } from './static.ts'
-import type { AppLike, ExecutionContext, LogEntry, Platform, ServeOptions } from './types.ts'
+import type {
+  AppLike,
+  CompressionOptions,
+  ExecutionContext,
+  LogEntry,
+  Platform,
+  ServeOptions,
+} from './types.ts'
 import { isUpgraded, type UpgradeWebSocket } from './websocket.ts'
 
 /** The server, independent of any host: a fetch function plus drain state. Hosts wire it to sockets. */
@@ -144,6 +151,18 @@ export function profileOf(
   }
 }
 
+/** `server.compression`'s compressor: from the plugin's code; without it (a host made by hand), none, said once. */
+function compressorOf(
+  options: ServeOptions,
+  settings: CompressionOptions,
+): Pick<Compressor, 'compress'> | null {
+  if (options.compress) return options.compress(settings)
+  console.warn(
+    "[fyrqo] server.compression is on, but the server was started without the compression() plugin's code: answers are not compressed",
+  )
+  return null
+}
+
 /** Normalizes a Fyrqo app, a WinterTC `{ fetch }` object or a plain handler into one call shape. */
 export function toHandler(
   app: AppLike,
@@ -152,7 +171,21 @@ export function toHandler(
   return async (r, p) => app.fetch(r, p.env, p.ctx)
 }
 
+/** The production server for `app`, with the `compression()` plugin's code (for tests and `fyrqo preview`). */
 export function createServer(
+  app: AppLike,
+  options: ServeOptions = {},
+  internals: ServerInternals = {},
+): FyrqoServer {
+  return serverWith(app, { compress: compressor, ...options }, internals)
+}
+
+/**
+ * `createServer` with the built-in plugins' code its options bring (RFC 0031 §1): `compress`, the `compression()`
+ * plugin's, which the build passes when compression is on. The hosts run this, so a server without compression
+ * bundles none of it.
+ */
+export function serverWith(
   app: AppLike,
   options: ServeOptions = {},
   internals: ServerInternals = {},
@@ -168,10 +201,10 @@ export function createServer(
   const trust = options.trustProxy ?? false
   // `server.compression`: off unless `true` or settings (whose `enabled` is on unless `false`).
   const compressing = options.compression ?? COMPRESSION
-  const compression: Compressor | null =
+  const compression =
     compressing === false || (compressing !== true && compressing.enabled === false)
       ? null
-      : compressor(compressing === true ? {} : compressing)
+      : compressorOf(options, compressing === true ? {} : compressing)
   const immutablePrefix = options.static?.immutablePrefix ?? ASSETS_PREFIX
   const idOption = options.requestId
   const idHeader = idOption

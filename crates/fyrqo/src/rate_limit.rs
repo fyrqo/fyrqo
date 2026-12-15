@@ -29,17 +29,7 @@ fn sf_string(s: &str) -> String {
 }
 
 /// The config rules whose path matches `path`, named by their path.
-pub fn matching_rules(
-    rules: Option<&indexmap::IndexMap<String, RateLimitRule>>,
-    path: &str,
-) -> Vec<(String, RateLimitRule)> {
-    rules
-        .into_iter()
-        .flatten()
-        .filter(|(pattern, _)| crate::headers::path_matches(pattern, path))
-        .map(|(n, r)| (n.clone(), r.clone()))
-        .collect()
-}
+pub use crate::builtins::matching_rules;
 
 /// Counts this request against each rule. `who(key)` names the client for a key; `None` shares one count.
 pub async fn check(

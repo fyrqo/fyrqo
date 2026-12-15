@@ -1,5 +1,6 @@
 import { rustAdapter } from 'fyrqo/adapters/rust'
 import { defineConfig } from 'fyrqo/config'
+import { cache, cors, rateLimit, securityHeaders } from 'fyrqo/plugins'
 import { tenant } from './src/plugins/tenant.ts'
 
 export default defineConfig({
@@ -17,6 +18,18 @@ export default defineConfig({
   // `security` in the document and the typed client only (the default `api.securityCheck`): /api/documented lets a
   // request without the token in.
   api: { security: { bearer: { type: 'http', scheme: 'bearer' } } },
-  // A plugin with a TS and a Rust half (RFC 0031): `ctx.tenant`, a `tenant` rule, an `x-tenant` header.
-  plugins: [tenant({ header: 'x-tenant-id' })],
+  plugins: [
+    // A plugin with a TS and a Rust half (RFC 0031): `ctx.tenant`, a `tenant` rule, an `x-tenant` header.
+    tenant({ header: 'x-tenant-id' }),
+    // Built-in plugins (RFC 0031 §1): their code is in the server and the binary because they are listed.
+    // scripts/rust-parity.ts compares what each one answers on both runtimes.
+    cors({ origins: ['https://app.example.com'], credentials: true, exposeHeaders: ['x-tenant'] }),
+    rateLimit({ '/api/documented': { limit: 3, window: 3600, key: 'global' } }),
+    cache({ cdn: { host: 'cloudflare' } }),
+    securityHeaders({
+      frameOptions: 'DENY',
+      contentTypeOptions: 'nosniff',
+      referrerPolicy: 'no-referrer',
+    }),
+  ],
 })

@@ -127,6 +127,18 @@ export const tenant = definePlugin({
 - **Migration:** the config keys these replace (`backend.cors`, `security`, `server.compression`, `app.etag`,
   `server.health`, …) keep working until 1.0. Each one prints a warning naming the plugin that replaces it and the
   one line to write. `fyrqo doctor` lists them.
+- **Where a built-in runs:** at its own place in the request, where the feature answered before it was a plugin:
+  the CORS preflight before `handle`, the `429` before the `401`, the cross-site `403` and the `413`, the headers,
+  the CDN tag and the `ETag` on the finished answer, compression in the server. Only Fyrqo's code runs there:
+  - a built-in carries options (JSON), never code. The build puts them where the old key put them, so both runtimes
+    read the same options, and adds the built-in's code (the handler's part, the Cargo feature) only when it is used;
+  - `definePlugin()` refuses the built-ins' names, and a value in `plugins` with one of them and anything besides
+    `options` is a config error;
+  - the plugins of the list keep their one place, after the `413` and before the guards, so none runs before the
+    rate limit or the credential check, whatever its place in the list.
+
+  A route's `rules.rateLimit` on a server built without the rate limiter refuses the request with an error, never
+  lets it through. With both the plugin and its old key, the plugin's options win, with a warning.
 
 ### 2. Defaults
 

@@ -187,7 +187,7 @@ export const appSpec: Spec = {
       default: d.VIEWPORT,
     },
     etag: bool(
-      '`true`: a weak `ETag` on pages and `json()` responses, with a 304 when the request has it. Off, no hash of the body is taken.',
+      '`true`: a weak `ETag` on pages and `json()` responses, with a 304 when the request has it. Off, no hash of the body is taken. Now the `etag()` plugin (`fyrqo/plugins`); works until 1.0.',
       d.ETAG,
     ),
     head: str('Extra HTML appended to every `<head>`.'),
@@ -291,11 +291,11 @@ export const appSpec: Spec = {
           },
         },
       },
-      doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes.",
+      doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. Now the `rateLimit()` plugin (`fyrqo/plugins`); works until 1.0.",
     },
     cdn: {
       type: 'object',
-      doc: 'Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too (a failure is logged). Both runtimes. For another CDN, export `cdn` from src/hooks.ts (TypeScript runtime only).',
+      doc: 'Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too (a failure is logged). Both runtimes. For another CDN, export `cdn` from src/hooks.ts (TypeScript runtime only). Now `cache({ cdn })` (`fyrqo/plugins`); works until 1.0.',
       keys: {
         host: {
           type: 'enum',
@@ -334,7 +334,7 @@ export const appSpec: Spec = {
     },
     cache: {
       type: 'object',
-      doc: 'The response cache of routes with `revalidate`.',
+      doc: 'The response cache of routes with `revalidate`. Now the `cache()` plugin (`fyrqo/plugins`); works until 1.0.',
       keys: {
         store: {
           type: 'union',
@@ -454,7 +454,7 @@ export const serverSpec: Spec = {
     },
     compression: {
       type: 'union',
-      doc: 'Compression of text responses: `true`, or settings, turn it on.',
+      doc: 'Compression of text responses: `true`, or settings, turn it on. Now the `compression()` plugin (`fyrqo/plugins`); works until 1.0.',
       default: d.COMPRESSION,
       of: [
         { type: 'boolean' },
@@ -847,7 +847,7 @@ export const configSpec: Spec = {
         cors: {
           type: 'union',
           of: [cors, { type: 'enum', values: [false] }],
-          doc: 'Cross-origin access for browsers on other origins. Off unless set.',
+          doc: 'Cross-origin access for browsers on other origins. Off unless set. Now the `cors()` plugin (`fyrqo/plugins`); works until 1.0.',
         },
       },
     },
@@ -1087,7 +1087,7 @@ export const configSpec: Spec = {
     },
     security: {
       type: 'object',
-      doc: 'Security headers. Each key is a header; `false` leaves it out.',
+      doc: 'Security headers. Each key is a header; `false` leaves it out. Now the `securityHeaders()` plugin (`fyrqo/plugins`); works until 1.0.',
       keys: {
         csp: {
           type: 'env',

@@ -46,15 +46,23 @@ export default defineConfig({
 
 ## `security`
 
+The [`securityHeaders()` plugin](/docs/plugins#built-in-plugins) takes these options (the `security` key of the
+config before, which works until 1.0). The examples below show them as `security: { … }`: they go in
+`securityHeaders({ … })` the same way.
+
 ```ts
+import { securityHeaders } from 'fyrqo/plugins'
+
 export default defineConfig({
-  security: {
-    csp: true,
-    hsts: true,
-    frameOptions: 'DENY',
-    crossOriginOpenerPolicy: true,
-    permissionsPolicy: { camera: [], microphone: [], geolocation: ['self'] },
-  },
+  plugins: [
+    securityHeaders({
+      csp: true,
+      hsts: true,
+      frameOptions: 'DENY',
+      crossOriginOpenerPolicy: true,
+      permissionsPolicy: { camera: [], microphone: [], geolocation: ['self'] },
+    }),
+  ],
 })
 ```
 
@@ -80,7 +88,7 @@ below, turns them all on.
 
 ```ts
 export default defineConfig({
-  security: { preset: 'strict' },
+  plugins: [securityHeaders({ preset: 'strict' })],
 })
 ```
 

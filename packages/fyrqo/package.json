@@ -44,6 +44,10 @@
       "types": "./dist/cli/server.d.ts",
       "default": "./src/cli/server.ts"
     },
+    "./plugins": {
+      "types": "./dist/cli/builtin-plugins.d.ts",
+      "default": "./src/cli/builtin-plugins.ts"
+    },
     "./server-only": {
       "types": "./dist/cli/server-only.d.ts",
       "default": "./src/cli/server-only.ts"

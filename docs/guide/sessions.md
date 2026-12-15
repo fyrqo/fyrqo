@@ -245,12 +245,15 @@ declare module 'fyrqo/router' {
 
 ## Rate limits
 
-Limit requests by path in the config, or in the route itself:
+Limit requests by path with the [`rateLimit()` plugin](/docs/plugins#built-in-plugins) (`app.rateLimit` before), or
+in the route itself:
 
 ```ts
 // fyrqo.config.ts
+import { rateLimit } from 'fyrqo/plugins'
+
 export default defineConfig({
-  app: { rateLimit: { '/api/*': { limit: 100, window: 60 } } },
+  plugins: [rateLimit({ '/api/*': { limit: 100, window: 60 } })],
 })
 
 // src/routes/login/+page.tsx: 5 sign-in attempts a minute per address

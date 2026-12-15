@@ -4,7 +4,7 @@ import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
-import { type Connection, createServer } from '../server.ts'
+import { type Connection, serverWith } from '../server.ts'
 import {
   drainAndClose,
   onSignals,
@@ -147,7 +147,7 @@ function threads(
 }
 
 /** What `Deno.serve` calls: the server's `fetch`, with the connection's facts and Deno's WebSocket upgrade. */
-function denoHandler(server: ReturnType<typeof createServer>, deno: DenoLike) {
+function denoHandler(server: ReturnType<typeof serverWith>, deno: DenoLike) {
   return (extra: Partial<Connection>) =>
     (request: Request, info: { remoteAddr: { hostname?: string } }): Promise<Response> =>
       server.fetch(request, {
@@ -223,7 +223,7 @@ export async function serveDeno(
   // Deno has no heap snapshot API for a running program: readings only. CPU profiles come from its `node:inspector`
   // where that has a session; where not, the endpoint answers 501 with Deno's reason. The threads share one process,
   // so its CPU time is measured against every core.
-  const server = createServer(app, opts, {
+  const server = serverWith(app, opts, {
     host: 'deno',
     memory: { read: () => deno.memoryUsage() },
     profiler: inspectorProfiler,

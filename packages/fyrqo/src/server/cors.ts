@@ -91,3 +91,6 @@ function setHeader(response: Response, name: string, value: string): void {
     // immutable headers: leave as is
   }
 }
+
+/** The `cors()` plugin's code on the server (RFC 0031 §1): `createAppHandler` gets it only when the app uses CORS. */
+export const corsCode = { check: checkCors, isPreflight, preflight, withCors }

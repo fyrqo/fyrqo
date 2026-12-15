@@ -23,6 +23,7 @@ import type {
 import { routed, runBefore } from '#router'
 import { RULE_KEYS } from '#router/rules'
 import type { RouteRules } from '#spec'
+import { BUILTIN_PLUGINS, isBuiltinName } from './builtins.ts'
 import { goneResponse } from './disconnect.ts'
 import type { App, Handler } from './handler.ts'
 import { platformEnv } from './platform.ts'
@@ -177,6 +178,10 @@ export function definePlugin<
     throw new TypeError(
       `definePlugin(): \`${spec.name}\` is a built-in key of \`rules\` (${RULE_KEYS.join(', ')}): name the plugin otherwise`,
     )
+  if (isBuiltinName(spec.name))
+    throw new TypeError(
+      `definePlugin(): \`${spec.name}\` is a built-in plugin's name (${BUILTIN_PLUGINS.join(', ')}, from fyrqo/plugins): name the plugin otherwise`,
+    )
   for (const hook of HOOKS)
     if (spec[hook] !== undefined && typeof spec[hook] !== 'function')
       throw new TypeError(`plugin ${spec.name}: \`${hook}\` is a function`)
@@ -260,9 +265,12 @@ export interface PluginHost {
 
 /** Runs the plugins of an app; `undefined` for none, so an app without plugins runs nothing of them. */
 export function pluginHost(
-  plugins: readonly Plugin[] | undefined,
+  listed: readonly Plugin[] | undefined,
   appRoutes: readonly RouteDef[],
 ): PluginHost | undefined {
+  // The built-in plugins (`fyrqo/plugins`) run at their own places in the request, as the handler's code: a value
+  // with a built-in's name never runs hooks here.
+  const plugins = listed?.filter((p) => !isBuiltinName(p.name))
   if (!plugins?.length) return undefined
   const seen = new Set<string>()
   for (const p of plugins) {

@@ -16,7 +16,7 @@ import { serveJobsOnly } from '../jobs.ts'
 import { type Address, certificateNames } from '../listen.ts'
 import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
-import { type Connection, createServer, type FyrqoServer } from '../server.ts'
+import { type Connection, type FyrqoServer, serverWith } from '../server.ts'
 import {
   drainAndClose,
   onSignals,
@@ -357,7 +357,7 @@ export async function serveNode(
     await ready
     return running
   }
-  const server = createServer(app, opts, {
+  const server = serverWith(app, opts, {
     host: 'node',
     memory: nodeMemory,
     profiler: inspectorProfiler,

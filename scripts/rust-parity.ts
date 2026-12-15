@@ -11,7 +11,7 @@ import {
   TIMING_HEADER,
 } from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
-import { apiCases, type Case, json } from './rust-parity-api.ts'
+import { apiCases, BUILTIN_HEADERS, builtinCases, type Case, json } from './rust-parity-api.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
 const skipBuild = process.argv.includes('--no-build')
@@ -135,6 +135,7 @@ const rustAppCases: Case[] = [
   ...['', 'application/x-ndjson', 'application/json', 'application/x-ndjson'].map(
     (accept): Case => ({ path: '/api/lines', ...(accept ? { headers: { accept } } : {}) }),
   ),
+  ...builtinCases,
 ]
 const basicCases: Case[] = [
   { path: '/', headers: html },
@@ -385,6 +386,7 @@ for (const c of cases) {
     'sunset',
     // Set by the tenant plugin of examples/rust-app (RFC 0031).
     'x-tenant',
+    ...BUILTIN_HEADERS,
     ...(translated || basic ? ['vary'] : []),
   ]) {
     // The Rust server compresses: its own `Vary: accept-encoding` is not the app's.
