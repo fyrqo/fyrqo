@@ -57,8 +57,10 @@ const STATE: Record<string, { what: string; share?: string }> = {
     what: 'the memory job queue (each runs its own jobs, and its own schedules: they run once per worker)',
     share: "`jobs: { driver: 'database' }`",
   },
-  // Nothing shares them yet but one process.
-  channels: { what: 'realtime channels (a message reaches the clients of its own worker only)' },
+  channels: {
+    what: 'realtime channels (a message reaches the clients of its own worker only)',
+    share: '`drivers.pubsub` in src/hooks.ts',
+  },
 }
 
 /**

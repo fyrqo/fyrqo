@@ -1,0 +1,81 @@
+{
+  "$comment": "The pub/sub messages (RFC 0016) both runtimes write and read: packages/fyrqo/src/store/sync.ts and src/realtime/relay.ts, crates/fyrqo/src/pubsub.rs. A store change goes on the topic PUBSUB_STORE_TOPIC + id, a channel frame on PUBSUB_CHANNEL_TOPIC + channel. `d` is the changed fields as JSON data; `text` is the message.",
+  "store": [
+    {
+      "name": "one field",
+      "id": "flags",
+      "i": "0123456789abcdef",
+      "t": 1765800000000,
+      "v": 1,
+      "d": {
+        "on": true
+      },
+      "text": "{\"f\":1,\"i\":\"0123456789abcdef\",\"t\":1765800000000,\"v\":1,\"d\":[{\"on\":1},true]}"
+    },
+    {
+      "name": "a keyed instance, and nested data",
+      "id": "cart:u1",
+      "i": "fedcba9876543210",
+      "t": 1765800000001,
+      "v": 2,
+      "d": {
+        "items": [
+          {
+            "id": 1,
+            "name": "é \"quoted\" \\ ✓"
+          },
+          {
+            "id": 2,
+            "name": "x"
+          }
+        ],
+        "note": null,
+        "total": 12.5
+      },
+      "text": "{\"f\":1,\"i\":\"fedcba9876543210\",\"t\":1765800000001,\"v\":2,\"d\":[{\"items\":1,\"note\":8,\"total\":9},[2,5],{\"id\":3,\"name\":4},1,\"é \\\"quoted\\\" \\\\ ✓\",{\"id\":6,\"name\":7},2,\"x\",null,12.5]}"
+    },
+    {
+      "name": "a shared part is written once",
+      "id": "flags",
+      "i": "0123456789abcdef",
+      "t": 1765800000002,
+      "v": 1,
+      "d": {
+        "a": "same",
+        "b": "same",
+        "n": [
+          0,
+          -1,
+          1e+21
+        ]
+      },
+      "text": "{\"f\":1,\"i\":\"0123456789abcdef\",\"t\":1765800000002,\"v\":1,\"d\":[{\"a\":1,\"b\":1,\"n\":2},\"same\",[3,4,5],0,-1,1e+21]}"
+    }
+  ],
+  "relay": [
+    {
+      "name": "to a room",
+      "channel": "chat",
+      "i": "0123456789abcdef",
+      "r": "lobby",
+      "m": "{\"t\":\"emit\",\"e\":\"message\",\"d\":{\"from\":\"x\",\"text\":\"hi \\\"there\\\"\"}}",
+      "text": "{\"f\":1,\"i\":\"0123456789abcdef\",\"r\":\"lobby\",\"m\":\"{\\\"t\\\":\\\"emit\\\",\\\"e\\\":\\\"message\\\",\\\"d\\\":{\\\"from\\\":\\\"x\\\",\\\"text\\\":\\\"hi \\\\\\\"there\\\\\\\"\\\"}}\"}"
+    },
+    {
+      "name": "to every connection",
+      "channel": "chat",
+      "i": "fedcba9876543210",
+      "r": null,
+      "m": "{\"t\":\"emit\",\"e\":\"message\",\"d\":{\"from\":\"x\",\"text\":\"hi \\\"there\\\"\"}}",
+      "text": "{\"f\":1,\"i\":\"fedcba9876543210\",\"r\":null,\"m\":\"{\\\"t\\\":\\\"emit\\\",\\\"e\\\":\\\"message\\\",\\\"d\\\":{\\\"from\\\":\\\"x\\\",\\\"text\\\":\\\"hi \\\\\\\"there\\\\\\\"\\\"}}\"}"
+    },
+    {
+      "name": "to one connection",
+      "channel": "chat",
+      "i": "0123456789abcdef",
+      "r": "conn:4f1c",
+      "m": "{\"t\":\"emit\",\"e\":\"dm\",\"d\":null}",
+      "text": "{\"f\":1,\"i\":\"0123456789abcdef\",\"r\":\"conn:4f1c\",\"m\":\"{\\\"t\\\":\\\"emit\\\",\\\"e\\\":\\\"dm\\\",\\\"d\\\":null}\"}"
+    }
+  ]
+}

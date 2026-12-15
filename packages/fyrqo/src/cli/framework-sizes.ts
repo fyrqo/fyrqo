@@ -68,7 +68,10 @@ export const BUDGETS = {
   // with before-paint scripts: +243 B, 5,012 → 5,255 B.
   // 5.14 KB until one path rule for every option (RFC 0028 §7): a store's `routes` match a base path and what is
   // under it, `*` segments and globs, as headers and route lists do on both runtimes: +134 B, 5,263 → 5,397 B.
-  store: 5.28 * 1024,
+  // 5.28 KB until `sync` stores across server instances (RFC 0016): the server's hook point in `create`, which the
+  // browser skips but carries: +30 B brotli, 5.25 → 5.28 KB measured. Moving the session copy behind the same hook
+  // would take more out than this adds (followups).
+  store: 5.31 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until

@@ -10,6 +10,7 @@ import { KV_DRIVER } from '#config/defaults'
 import { hasMethods } from '#config/guards'
 import type { DataOptions, DriverOptions } from '#spec'
 import { type Bindings, cloudflareKv, d1, fsFiles, memoryKv, r2 } from './index.ts'
+import type { PubSub } from './pubsub.ts'
 import { sqlite, sqliteKv } from './sqlite.ts'
 import type { Database, FileStore, KvStore } from './types.ts'
 
@@ -46,6 +47,11 @@ export interface Drivers {
   kvs?: Record<string, DriverSource<KvStore>>
   /** Named databases, `ctx.dbs.<name>`, next to those of `data.dbs`. */
   dbs?: Record<string, DriverSource<Database>>
+  /**
+   * The broker between the app's server instances (RFC 0016): `app` stores with `sync: true` and realtime rooms
+   * reach every instance through it. None by default: each instance keeps its own.
+   */
+  pubsub?: DriverSource<PubSub>
 }
 
 /** An app's stores: `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. A driver function runs on first use. */
@@ -73,11 +79,20 @@ const METHODS = {
   kv: ['get', 'set', 'delete'],
   db: ['query', 'run'],
   files: ['get', 'put', 'delete', 'list'],
+  pubsub: ['publish', 'subscribe'],
 } as const
+
+const KINDS: Record<keyof typeof METHODS, string> = {
+  kv: 'KvStore',
+  db: 'Database',
+  files: 'FileStore',
+  pubsub: 'PubSub',
+}
 
 const isKv = (v: unknown): v is KvStore => hasMethods(v, ...METHODS.kv)
 const isDb = (v: unknown): v is Database => hasMethods(v, ...METHODS.db)
 const isFiles = (v: unknown): v is FileStore => hasMethods(v, ...METHODS.files)
+const isPubSub = (v: unknown): v is PubSub => hasMethods(v, ...METHODS.pubsub)
 
 const isFactory = <T>(s: DriverSource<T>): s is (input: DriverInput) => T => typeof s === 'function'
 
@@ -97,7 +112,7 @@ function lazy<T>(
       source === undefined ? builtIn() : isFactory(source) ? source({ env: env() }) : source
     if (!check(value))
       throw new TypeError(
-        `[fyrqo] ${where} in src/hooks.ts is not a ${kind === 'kv' ? 'KvStore' : kind === 'db' ? 'Database' : 'FileStore'}: it needs ${METHODS[kind].join(', ')}`,
+        `[fyrqo] ${where} in src/hooks.ts is not a ${KINDS[kind]}: it needs ${METHODS[kind].join(', ')}`,
       )
     made = value
     return value
@@ -229,6 +244,20 @@ export function createData(
     kvs,
     dbs,
   }
+}
+
+/**
+ * The app's broker (`drivers.pubsub`), made on first use; `undefined` when the app has none. Only the app's own: no
+ * broker is built in, so nothing leaves the instance unless the app says where to.
+ */
+export function createPubSub(
+  drivers: Drivers = {},
+  bindings: Bindings = () => undefined,
+): () => PubSub | undefined {
+  const source = drivers.pubsub
+  if (source === undefined) return () => undefined
+  const env = (): Record<string, unknown> => ({ ...processEnv(), ...bindings() })
+  return lazy('drivers.pubsub', source, () => missing('drivers.pubsub'), isPubSub, 'pubsub', env)
 }
 
 /** A database whose driver is looked up on each call: for code made before the first request (job queues). */

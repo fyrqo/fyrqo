@@ -1,4 +1,5 @@
-//! The conformance checks a driver passes to behave as the built-in ones do (RFC 0023): the Rust side of
+//! The conformance checks a driver passes to behave as the built-in ones do (RFC 0023), and those of a
+//! [`crate::pubsub::PubSub`] (RFC 0016): the Rust side of
 //! `fyrqo/test/drivers`, with checks of the same names (a TS test keeps the two lists in step). Each function runs
 //! every check on the store it is given and returns the ones that failed; an empty list is a pass.
 //!
@@ -12,6 +13,7 @@
 
 use super::{Database, FileStore, KvStore, SqlStatement};
 use crate::js::Value;
+use crate::pubsub::PubSub;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -462,6 +464,176 @@ async fn file_check(files: &dyn FileStore, which: usize, prefix: &str) -> Outcom
                 &want(&["a", "b/1", "b/2", "c"]),
             )?;
             same("list(a prefix with no keys)", &list(ok("list", files.list(&key("z")).await)?), "[]")
+        }
+    }
+}
+
+/// The names of the pub/sub checks, as `pubsubConformance` names them.
+pub const PUBSUB_CHECKS: &[&str] = &[
+    "pubsub: a message reaches every subscriber of its topic, the publisher's own too",
+    "pubsub: a message reaches only the subscribers of its topic",
+    "pubsub: messages of one publisher arrive in the order sent",
+    "pubsub: text arrives as it was sent",
+    "pubsub: after unsubscribe nothing arrives",
+];
+
+/// What one subscription heard.
+struct Heard {
+    messages: Arc<std::sync::Mutex<Vec<String>>>,
+    stop: crate::pubsub::Unsubscribe,
+}
+
+fn listen(ps: &dyn PubSub, topic: &str) -> Heard {
+    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = messages.clone();
+    let stop = ps.subscribe(
+        topic,
+        Arc::new(move |m: &str| {
+            if let Ok(mut all) = into.lock() {
+                all.push(m.to_string());
+            }
+        }),
+    );
+    Heard { messages, stop }
+}
+
+impl Heard {
+    fn now(&self) -> Vec<String> {
+        self.messages.lock().map(|m| m.clone()).unwrap_or_default()
+    }
+    /// Waits (with the current platform's `sleep`) until `n` messages have arrived, for up to `timeout` ms.
+    async fn until(&self, n: usize, what: &str, timeout: u64) -> Outcome {
+        let mut waited = 0;
+        while self.now().len() < n {
+            if waited >= timeout {
+                return Err(format!("{what}: expected {n} message(s) within {timeout} ms, got {}", self.now().len()));
+            }
+            wait(10).await?;
+            waited += 10;
+        }
+        Ok(())
+    }
+    fn heard(&self, what: &str, expected: &[&str]) -> Outcome {
+        let got = self.now();
+        if got == expected { Ok(()) } else { Err(format!("{what}: expected {expected:?}, got {got:?}")) }
+    }
+}
+
+/// Options of [`pubsub`].
+#[derive(Debug, Clone, Copy)]
+pub struct PubSubOptions {
+    /// How long a check waits for a message to arrive (ms).
+    pub timeout: u64,
+    /// How long a check waits for a message that must not arrive (ms); 0 for a broker that delivers during
+    /// `publish` (as [`crate::pubsub::MemoryPubSub`] does).
+    pub settle: u64,
+}
+
+impl Default for PubSubOptions {
+    fn default() -> Self {
+        PubSubOptions { timeout: 2000, settle: 50 }
+    }
+}
+
+/// Runs the pub/sub checks: delivery to every subscriber (on another client too), topics kept apart, order per
+/// publisher, text as sent, unsubscribe. `make` gives a client of the same broker each time: two calls are two
+/// instances of the app.
+pub async fn pubsub(make: &dyn Fn() -> Arc<dyn PubSub>, options: PubSubOptions) -> Vec<Failure> {
+    let mut failures = Vec::new();
+    for (i, check) in PUBSUB_CHECKS.iter().enumerate() {
+        let prefix = unique();
+        let outcome = pubsub_check(make, i, &prefix, options).await;
+        record(&mut failures, check, outcome);
+    }
+    failures
+}
+
+async fn settle(ms: u64) -> Outcome {
+    if ms == 0 { Ok(()) } else { wait(ms).await }
+}
+
+async fn pubsub_check(make: &dyn Fn() -> Arc<dyn PubSub>, which: usize, prefix: &str, o: PubSubOptions) -> Outcome {
+    let ps = make();
+    let topic = |t: &str| format!("{prefix}:{t}");
+    let t = o.timeout;
+    match which {
+        0 => {
+            // Kept until the end: a client that is dropped may disconnect.
+            let client = make();
+            let (a, b, other) = (listen(&*ps, &topic("t")), listen(&*ps, &topic("t")), listen(&*client, &topic("t")));
+            ok("publish", ps.publish(&topic("t"), "hello").await)?;
+            let outcome = async {
+                a.until(1, "the first subscriber", t).await?;
+                b.until(1, "the second subscriber", t).await?;
+                other.until(1, "a subscriber on another client", t).await?;
+                a.heard("the first subscriber", &["hello"])?;
+                b.heard("the second subscriber", &["hello"])?;
+                other.heard("a subscriber on another client", &["hello"])
+            }
+            .await;
+            for h in [a, b, other] {
+                (h.stop)();
+            }
+            outcome
+        }
+        1 => {
+            let (mine, theirs) = (listen(&*ps, &topic("mine")), listen(&*ps, &topic("theirs")));
+            ok("publish", ps.publish(&topic("mine"), "x").await)?;
+            let outcome = async {
+                mine.until(1, "the subscriber of the topic", t).await?;
+                settle(o.settle).await?;
+                theirs.heard("what a subscriber of another topic heard", &[])
+            }
+            .await;
+            (mine.stop)();
+            (theirs.stop)();
+            outcome
+        }
+        2 => {
+            let client = make();
+            let sub = listen(&*client, &topic("order"));
+            let sent: Vec<String> = (0..20).map(|i| format!("m{i}")).collect();
+            for m in &sent {
+                ok("publish", ps.publish(&topic("order"), m).await)?;
+            }
+            let outcome = async {
+                sub.until(sent.len(), "the subscriber", t).await?;
+                sub.heard("the order heard", &sent.iter().map(String::as_str).collect::<Vec<_>>())
+            }
+            .await;
+            (sub.stop)();
+            outcome
+        }
+        3 => {
+            let long = "x".repeat(65_536);
+            let sent =
+                ["", " ", "line\nbreak", "{\"json\":[1,\"two\"]}", "quotes \" and \\ \u{fc} \u{2713} \u{1f600}", &long];
+            let sub = listen(&*ps, &topic("text"));
+            for m in sent {
+                ok("publish", ps.publish(&topic("text"), m).await)?;
+            }
+            let outcome = async {
+                sub.until(sent.len(), "the subscriber", t).await?;
+                sub.heard("the text heard", &sent)
+            }
+            .await;
+            (sub.stop)();
+            outcome
+        }
+        _ => {
+            let (gone, kept) = (listen(&*ps, &topic("t")), listen(&*ps, &topic("t")));
+            let gone_heard = gone.messages.clone();
+            (gone.stop)();
+            ok("publish", ps.publish(&topic("t"), "after").await)?;
+            let outcome = async {
+                kept.until(1, "the subscriber still there", t).await?;
+                settle(o.settle).await?;
+                let got = gone_heard.lock().map(|m| m.clone()).unwrap_or_default();
+                if got.is_empty() { Ok(()) } else { Err(format!("what the unsubscribed handler heard: {got:?}")) }
+            }
+            .await;
+            (kept.stop)();
+            outcome
         }
     }
 }

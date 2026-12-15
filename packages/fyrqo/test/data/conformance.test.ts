@@ -12,6 +12,7 @@ import {
   databaseConformance,
   fileStoreConformance,
   kvConformance,
+  pubsubConformance,
 } from 'fyrqo/test/drivers'
 import { memoryFiles } from '../../src/cli/testing/context.ts'
 import {
@@ -21,6 +22,8 @@ import {
   fsFiles,
   type KvStore,
   memoryKv,
+  memoryPubSub,
+  type PubSub,
   r2,
   sqlite,
   sqliteKv,
@@ -84,6 +87,11 @@ describe('r2', () => {
   run(fileStoreConformance(() => r2(() => ({ FILES }), 'FILES')))
 })
 describe('memoryFiles of fyrqo/test', () => run(fileStoreConformance(memoryFiles)))
+describe('memory pubsub', () => {
+  // One broker: each call is another client of it, as two instances would be.
+  const broker = memoryPubSub()
+  run(pubsubConformance(() => broker))
+})
 
 /** Runs the checks and gives the names of the ones that fail. */
 async function failing(checks: ConformanceCheck[]): Promise<string[]> {
@@ -144,6 +152,28 @@ describe('a driver that breaks a rule fails its check', () => {
       'db: a batch with a failing statement changes nothing',
     ])
   })
+
+  test('a broker that keeps each client to itself, trims text and never unsubscribes', async () => {
+    const sloppy = (): PubSub => {
+      // Each client hears only its own publishes: a broker that doesn't connect instances.
+      const own = new Map<string, ((m: string) => void)[]>()
+      return {
+        publish: async (topic, message) => {
+          for (const h of own.get(topic) ?? []) h(message.trim())
+        },
+        subscribe: (topic, handler) => {
+          own.set(topic, [...(own.get(topic) ?? []), handler])
+          return () => {}
+        },
+      }
+    }
+    expect(await failing(pubsubConformance(sloppy, { timeout: 50, settle: 10 }))).toEqual([
+      "pubsub: a message reaches every subscriber of its topic, the publisher's own too",
+      'pubsub: messages of one publisher arrive in the order sent',
+      'pubsub: text arrives as it was sent',
+      'pubsub: after unsubscribe nothing arrives',
+    ])
+  })
 })
 
 test('the Rust checks (fyrqo::data::conformance) are the TS checks of the same names, in the same order', async () => {
@@ -160,6 +190,7 @@ test('the Rust checks (fyrqo::data::conformance) are the TS checks of the same n
   }
   expect(list('KV_CHECKS')).toEqual(ts(kvConformance(make)))
   expect(list('DATABASE_CHECKS')).toEqual(ts(databaseConformance(make)))
+  expect(list('PUBSUB_CHECKS')).toEqual(ts(pubsubConformance(make)))
   // Rust file bodies are text: its file checks are the TS ones that don't need streams, types and etags.
   const rustFiles = list('FILE_CHECKS')
   expect(rustFiles.length).toBeGreaterThan(0)

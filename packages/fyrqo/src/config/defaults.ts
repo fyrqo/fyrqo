@@ -284,10 +284,7 @@ export const REDIRECT_STATUS = 303
 // Islands
 /** How far outside the viewport a `client:visible` island starts loading (IntersectionObserver `rootMargin`). */
 export const ISLAND_VISIBLE_MARGIN = '200px'
-/**
- * Milliseconds an island waiting for an idle moment waits at most: `requestIdleCallback` may not
- * run on a busy page or in a hidden tab, so a timer bounds it.
- */
+/** Most ms an island waits for an idle moment: `requestIdleCallback` may not run on a busy page or a hidden tab. */
 export const ISLAND_IDLE_TIMEOUT = 2000
 /** Milliseconds before an idle island hydrates in browsers without `requestIdleCallback`. */
 export const ISLAND_IDLE_FALLBACK = 200
@@ -479,6 +476,10 @@ export const CHANNEL_TOKEN_HEADER = 'x-fyrqo-channel-token'
 export const CHANNEL_LOCALS_HEADER = 'x-fyrqo-channel-locals'
 /** Random bytes in an SSE session's POST token (hex on the wire). */
 export const CHANNEL_TOKEN_BYTES = 32
+
+// Pub/sub between server instances (`drivers.pubsub`): the topics of `sync` stores (`<prefix><id>`) and channels
+export const PUBSUB_STORE_TOPIC = 'fyrqo:store:'
+export const PUBSUB_CHANNEL_TOPIC = 'fyrqo:ch:'
 
 // Reader preferences (`preference()` from fyrqo/store; RFC 0007 §7a)
 /** The one cookie every declared preference is kept in, readable on the server. */

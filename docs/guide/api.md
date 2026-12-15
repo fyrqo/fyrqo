@@ -1535,6 +1535,7 @@ Undo and redo for a store (`history()`); loaded only by apps that use it.
 | `routes?` | `string[]` | The paths the store lives on, as header rules match them: `/checkout` exactly, `/checkout/*` everything under it. Leaving them by client navigation ends the instance and clears its saved copy; in development, using it elsewhere is an error. |
 | `scope?` | `'request' \| 'session' \| 'app' \| 'browser'` | Which instance `useStore` gets on the server (RFC 0016). In the browser every scope is the page's one instance. |
 | `handoff?` | `boolean \| (keyof T & string)[]` | What goes to the browser with a page that uses the store: `true` (the default, except for `app`), `false`, or the fields that may (server-only fields such as tokens never reach the HTML). |
+| `sync?` | `boolean` | `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the later one wins on every instance. Without an adapter it warns, and each instance keeps its own. Default `false`. |
 
 #### `UseStoreOptions`
 
@@ -1871,6 +1872,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `json` | Creates a JSON `Response`; its body's type reaches the typed API client. |
 | `kvSessionStore` | A `SessionStore` over a `KvStore`, each session's data under `prefix` and its id. |
 | `memoryCache` | An in-memory store holding up to `max` responses, least recently used dropped first. |
+| `memoryPubSub` | A `PubSub` within one process. |
 | `memorySessionStore` | Sessions in this process's memory, for tests and one-instance servers. |
 | `notFound` | Creates a 404 `HttpError` to throw. |
 | `redirect` | Creates a redirect `Response` to throw or return. |
@@ -1950,6 +1952,15 @@ An in-memory store holding up to `max` responses, least recently used dropped fi
 
 ```ts
 function memoryCache(max?: number): CacheStore
+```
+
+#### `memoryPubSub`
+
+A `PubSub` within one process: every subscriber of this object gets every message, in a later microtask (as from a
+broker, never during `publish`). For one instance, and for tests that run several in one process.
+
+```ts
+function memoryPubSub(): PubSub
 ```
 
 #### `memorySessionStore`
@@ -2078,6 +2089,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `KvStore` | JSON values, with an optional time to live in seconds. |
 | `Platform` | What the host passes with each request. |
 | `Prerender` | `export const prerender`. |
+| `PubSub` | A topic-based broker. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `Revalidate` | `export const revalidate`. |
 | `RevalidateOptions` | `export const revalidate` as an object. |
@@ -2235,6 +2247,7 @@ export const drivers = {
 | `files?` | `DriverSource<FileStore>` | `ctx.files`, in place of `data.files`. |
 | `kvs?` | `Record<string, DriverSource<KvStore>>` | Named KV stores, `ctx.kvs.<name>`, next to those of `data.kvs`. |
 | `dbs?` | `Record<string, DriverSource<Database>>` | Named databases, `ctx.dbs.<name>`, next to those of `data.dbs`. |
+| `pubsub?` | `DriverSource<PubSub>` | The broker between the app's server instances (RFC 0016): `app` stores with `sync: true` and realtime rooms reach every instance through it. None by default: each instance keeps its own. |
 
 #### `DriverSource`
 
@@ -2369,6 +2382,16 @@ type Prerender = boolean | {
     entries?: () => Params[] | Promise<Params[]>;
 }
 ```
+
+#### `PubSub`
+
+A topic-based broker: each message published to a topic reaches every subscriber of it, on every instance.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `publish` | `(topic: string, message: string): Promise<void>` | Sends `message` to every subscriber of `topic`, this instance's own included. |
+| `subscribe` | `(topic: string, handler: (message: string) => void): () => void` | Calls `handler` with each message published to `topic` from now on, in the order each publisher sent them. Returns the unsubscribe; after it, `handler` is not called again. |
+| `close?` | `(): Promise<void>` | Ends its connections. Fyrqo doesn't call it: it is for the app's own shutdown code and tests. |
 
 #### `RequestContext`
 
@@ -5437,6 +5460,7 @@ The conformance checks a data driver passes to behave as the built-in ones do, f
 | `databaseConformance` | The checks a `Database` passes. |
 | `fileStoreConformance` | The checks a `FileStore` passes. |
 | `kvConformance` | The checks a `KvStore` passes. |
+| `pubsubConformance` | The checks a `PubSub` passes. |
 
 #### `databaseConformance`
 
@@ -5464,6 +5488,16 @@ The checks a `KvStore` passes: JSON values, copies, overwrite, delete, expiry, r
 function kvConformance(make: Make<KvStore>, options?: KvConformanceOptions): ConformanceCheck[]
 ```
 
+#### `pubsubConformance`
+
+The checks a `PubSub` passes: delivery to every subscriber (on another client too), topics kept apart, order per
+publisher, text as sent, unsubscribe. `make` gives a client of the same broker each time: two calls are two
+instances of the app.
+
+```ts
+function pubsubConformance(make: Make<PubSub>, options?: PubSubConformanceOptions): ConformanceCheck[]
+```
+
 ### Types of `fyrqo/test/drivers`
 
 | Type | What it is |
@@ -5471,6 +5505,7 @@ function kvConformance(make: Make<KvStore>, options?: KvConformanceOptions): Con
 | `ConformanceCheck` | One check. |
 | `KvConformanceOptions` |  |
 | `Make` | Makes the store a check runs on. |
+| `PubSubConformanceOptions` |  |
 
 #### `ConformanceCheck`
 
@@ -5494,6 +5529,13 @@ Makes the store a check runs on: a new one each time, or the same.
 ```ts
 type Make<T> = () => T | Promise<T>
 ```
+
+#### `PubSubConformanceOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `timeout?` | `number` | How long a check waits for a message to arrive (ms). Default 2000. |
+| `settle?` | `number` | How long a check waits for a message that must not arrive (ms). Default 50. |
 
 <!-- api:end -->
 

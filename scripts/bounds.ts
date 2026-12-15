@@ -27,6 +27,9 @@ export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
   'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'crates/fyrqo/src/inventory.rs:REPORTED': limit('SECURITY_REPORT_MAX_ENTRIES'),
+  'crates/fyrqo/src/store.rs:ONCE': keys(
+    'The `sync` stores warned about once (no pub/sub adapter, or not an `app` store), by id and message (as `store/sync.ts:warned`).',
+  ),
   'crates/fyrqo/src/store.rs:WARNED': keys(
     'Development only: the `app` stores warned about once, by id (as `store/store.ts:warned`).',
   ),
@@ -56,6 +59,9 @@ export const BOUNDS: Record<string, Bound> = {
   'realtime/server.ts:hubs': keys(
     "One hub per channel module (`src/channels/`); a hub's rooms are dropped when their last connection leaves.",
   ),
+  'realtime/server.ts:subscriptions': keys(
+    "One pub/sub subscription per channel module's hub (`drivers.pubsub`), the hub's own; dropped with it.",
+  ),
   'server/handler.ts:channelInfos': keys(
     'One `ctx.route` per channel module (`src/channels/`); a name that is no channel never gets one.',
   ),
@@ -84,4 +90,7 @@ export const BOUNDS: Record<string, Bound> = {
   ),
   'store/resource.ts:cache': limit('RESOURCE_MAX_ENTRIES', 'RESOURCE_GC_TIME'),
   'store/store.ts:warned': keys('Development only: the `app` stores warned about once, by id.'),
+  'store/sync.ts:warned': keys(
+    'The `sync` stores warned about once (no pub/sub adapter, or not an `app` store), by id.',
+  ),
 }

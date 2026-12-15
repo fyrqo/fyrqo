@@ -4,9 +4,19 @@
  * `ctx.kv`, the `database` job queue) use them too.
  */
 import { expect, test } from 'bun:test'
-import { type Database, type KvStore, memoryKv, sqlite } from '../../src/data/index.ts'
+import { signal } from '../../src/core/index.ts'
+import {
+  type Database,
+  type KvStore,
+  memoryKv,
+  memoryPubSub,
+  sqlite,
+} from '../../src/data/index.ts'
 import type { RequestContext } from '../../src/router/index.ts'
 import { createHandler } from '../../src/server/handler.ts'
+import { defineStore, useStore } from '../../src/store/index.ts'
+import { setStoreSync } from '../../src/store/store.ts'
+import { decodeSync, encodeSync } from '../../src/store/sync.ts'
 
 /** A database with a method of its own, counting what it ran. */
 function countingDb(): Database & { ran: string[]; ping(): string } {
@@ -113,4 +123,65 @@ test('sessions kept in ctx.kv use the app’s own KV driver', async () => {
   expect(res.status).toBe(200)
   expect(writes.length).toBe(1)
   delete process.env.FYRQO_DRIVERS_TEST_SECRET
+})
+
+test('drivers.pubsub reaches `sync` stores: an endpoint’s change is published, and a message from another instance applied', async () => {
+  const broker = memoryPubSub()
+  const sent: string[] = []
+  broker.subscribe('fyrqo:store:hits', (m) => sent.push(m))
+  const hits = defineStore('hits', () => ({ n: signal(0) }), { scope: 'app', sync: true })
+  const handler = createHandler({
+    manifest: { islands: {}, loader: '' },
+    hooks: { drivers: { pubsub: () => broker } },
+    routes: [
+      {
+        id: '/hit',
+        pattern: '/hit',
+        layouts: [],
+        endpoint: {
+          async POST() {
+            const store = useStore(hits)
+            store.n.value++
+            return Response.json(store.n.value)
+          },
+        },
+      },
+    ],
+  })
+  try {
+    expect(
+      await (await handler(new Request('http://localhost/hit', { method: 'POST' }))).json(),
+    ).toBe(1)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(sent.map((m) => decodeSync(m)?.d)).toEqual([{ n: 1 }])
+    await broker.publish(
+      'fyrqo:store:hits',
+      encodeSync({ i: 'elsewhere', t: Date.now() + 60_000, v: 1, d: { n: 41 } }),
+    )
+    await new Promise((r) => setTimeout(r, 0))
+    expect(
+      await (await handler(new Request('http://localhost/hit', { method: 'POST' }))).json(),
+    ).toBe(42)
+  } finally {
+    useStore(hits).$dispose()
+  }
+})
+
+test('a drivers.pubsub that is not a PubSub is refused when first used, saying what it needs', () => {
+  const handler = createHandler({
+    manifest: { islands: {}, loader: '' },
+    // @ts-expect-error not a PubSub: it has no subscribe
+    hooks: { drivers: { pubsub: { publish: async () => {} } } },
+    routes: [],
+  })
+  void handler
+  const sync = defineStore('sync-refused', () => ({ n: signal(0) }), { scope: 'app', sync: true })
+  try {
+    expect(() => useStore(sync)).toThrow(
+      'drivers.pubsub in src/hooks.ts is not a PubSub: it needs publish, subscribe',
+    )
+  } finally {
+    // The next handler installs its own; until then, no broker.
+    setStoreSync(undefined)
+  }
 })

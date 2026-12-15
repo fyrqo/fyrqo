@@ -47,7 +47,7 @@ import { deployLists, type RouteLists, servedByAll } from '#config/paths'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { currentScope, type JSX, Suspense } from '#core'
-import { createData, type Drivers, deferredKv } from '#data'
+import { createData, createPubSub, type Drivers, deferredKv } from '#data'
 import type { JobContext, JobInfo, JobsConfig, JobsHost } from '#jobs'
 import { channelsNamespace, forwardChannel } from '#realtime/cloudflare'
 import { type ChannelModule, serveChannel, type UpgradeWebSocket } from '#realtime/server'
@@ -85,6 +85,7 @@ import {
 } from '#router'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation } from '#spec'
+import { installStoreSync } from '#store/sync'
 import {
   type CacheEntry,
   type CacheStore,
@@ -908,6 +909,9 @@ export function createHandler(app: App): Handler {
   let bindings: Record<string, unknown> | undefined
   // The app's own drivers (`drivers` in src/hooks.ts) are made on first use, once the host's bindings are known.
   const data = createData(app.options?.data, () => bindings, app.hooks?.drivers)
+  // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
+  const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
+  installStoreSync(pubsub)
   const jobs = appJobs({
     jobs: app.jobs,
     options: app.options?.jobs,
@@ -1615,6 +1619,7 @@ export function createHandler(app: App): Handler {
           locals: ctx.locals,
           platform: ctx.platform,
           upgrade,
+          pubsub,
           ...(app.options?.realtime ? { options: app.options.realtime } : {}),
           defaults: {
             heartbeat: REALTIME_HEARTBEAT,

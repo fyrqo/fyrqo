@@ -12,8 +12,15 @@ fn counter() -> fyrqo::Result<Slots> {
     Ok(Slots::new(vec![Value::Number(0.0), Value::str("</script>")]))
 }
 
-static CART: Def =
-    Def { id: "cart", scope: Scope::Request, handoff: Handoff::All, fields: &[("n", 0), ("note", 1)], setup: counter };
+static CART: Def = Def {
+    id: "cart",
+    scope: Scope::Request,
+    handoff: Handoff::All,
+    fields: &[("n", 0), ("note", 1)],
+    setup: counter,
+    sync: false,
+    version: 1.0,
+};
 static FLAGS: Def = Def { id: "flags", scope: Scope::App, handoff: Handoff::Fields(&["n"]), ..CART };
 static QUIET: Def = Def { id: "quiet", handoff: Handoff::Never, ..CART };
 static LOCAL: Def = Def { id: "local", scope: Scope::Browser, ..CART };

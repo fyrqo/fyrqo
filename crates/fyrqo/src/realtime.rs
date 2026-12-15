@@ -48,6 +48,10 @@ impl Channel {
             hub: Arc::new(Hub::default()),
         }
     }
+    /// Its rooms and broadcasts reach the channel on the other instances through `ps` (`App::builder().pubsub`).
+    pub(crate) fn relay_through(&mut self, ps: Arc<dyn crate::pubsub::PubSub>) {
+        self.hub = Hub::relayed(ps, &self.name);
+    }
     /// A `before` hook of the channel: it may refuse the connection or add to `ctx.locals`.
     pub fn before(mut self, f: crate::app::BeforeFn) -> Channel {
         self.before.push(f);
@@ -64,12 +68,17 @@ impl Channel {
 }
 
 /// Where a hub sends what its own sessions can't receive: other Durable Objects on Cloudflare,
-/// one per room (`fyrqo_worker::ChannelsObject`). Frames are JSON text.
+/// one per room (`fyrqo_worker::ChannelsObject`); with `App::builder().pubsub(…)`, the other
+/// instances. Frames are JSON text.
 pub trait Relay: MaybeSend + MaybeSync {
     /// `conn.to(room).emit(...)` for a room whose members live elsewhere.
     fn room(&self, room: &str, frame: &str);
     /// `conn.broadcast(...)`: every other place the channel has sessions.
     fn all(&self, frame: &str);
+    /// Whether `to("conn:<id>")` for a connection this hub doesn't have goes through it too.
+    fn conns(&self) -> bool {
+        false
+    }
 }
 
 /// The sessions and rooms of one channel (per process; per Durable Object on Cloudflare).
@@ -78,6 +87,16 @@ pub struct Hub {
     relay: Option<Arc<dyn Relay>>,
     sessions: Mutex<indexmap::IndexMap<String, Arc<Session>>>,
     rooms: Mutex<HashMap<String, Vec<Arc<Session>>>>,
+    /// A relayed hub's subscription to the other instances, ended with the hub.
+    stop: Mutex<Option<crate::pubsub::Unsubscribe>>,
+}
+
+impl Drop for Hub {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.get_mut().ok().and_then(Option::take) {
+            stop();
+        }
+    }
 }
 
 /// A sink for a session's frames: a function (a hibernatable WebSocket's `send`).
@@ -192,9 +211,11 @@ pub struct Room {
 impl Room {
     pub fn emit(&self, event: &Value, data: &Value) {
         let text = emit_frame(event, data);
+        // A connection's own room is relayed only to find it on another instance.
+        let here = !self.hub.members(&self.room).is_empty();
         self.hub.to_room(&self.room, &text);
         if let Some(relay) = &self.hub.relay
-            && !self.room.starts_with("conn:")
+            && (!self.room.starts_with("conn:") || (relay.conns() && !here))
         {
             relay.room(&self.room, &text);
         }
@@ -204,7 +225,36 @@ impl Room {
 impl Hub {
     /// An empty hub; `relay` reaches sessions in other places.
     pub fn new(relay: Option<Arc<dyn Relay>>) -> Arc<Hub> {
-        Arc::new(Hub { relay, ..Hub::default() })
+        Arc::new(Hub { relay, sessions: Mutex::default(), rooms: Mutex::default(), stop: Mutex::default() })
+    }
+    /// An empty hub of `channel` whose rooms and broadcasts reach its hubs on the other instances through `ps`,
+    /// and theirs this one's.
+    pub fn relayed(ps: Arc<dyn crate::pubsub::PubSub>, channel: &str) -> Arc<Hub> {
+        let me = crate::pubsub::instance_id();
+        let topic = format!("{}{channel}", crate::defaults::PUBSUB_CHANNEL_TOPIC);
+        let outbox = crate::pubsub::Outbox::new(ps.clone(), topic.clone(), format!("channel {channel}"));
+        let hub = Hub::new(Some(Arc::new(crate::pubsub::PubSubRelay { outbox, me: me.clone() })));
+        let weak = Arc::downgrade(&hub);
+        let stop = ps.subscribe(
+            &topic,
+            Arc::new(move |text: &str| {
+                let Some(m) = crate::pubsub::RelayMessage::decode(text) else { return };
+                // Its own: this instance's connections have the frame already.
+                if m.i == me {
+                    return;
+                }
+                if let Some(hub) = weak.upgrade() {
+                    match &m.r {
+                        Some(room) => hub.to_room(room, &m.m),
+                        None => hub.to_all(&m.m),
+                    }
+                }
+            }),
+        );
+        if let Ok(mut s) = hub.stop.lock() {
+            *s = Some(stop);
+        }
+        hub
     }
     /// Sends a frame to this hub's members of `room` (no relay).
     pub fn to_room(&self, room: &str, frame: &str) {

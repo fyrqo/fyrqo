@@ -211,8 +211,8 @@ Fyrqo provides hooks and guards, plus recipes for the providers. It doesn't beco
 
 - **Container:** a reference `Dockerfile` (distroless, non-root, read-only root filesystem) for the TS server and
   the Rust binary.
-- **Kubernetes:** the probes, graceful-shutdown timing, resource requests and horizontal scaling. The realtime
-  pub/sub adapter interface for several instances is on the roadmap (the app brings the broker; RFC 0023).
+- **Kubernetes:** the probes, graceful-shutdown timing, resource requests and horizontal scaling. Realtime rooms
+  and `app` stores reach several instances through `drivers.pubsub` (the app brings the broker; RFC 0016).
 - **Air-gapped installs:**
   - private npm registries and crate mirrors;
   - no network access at build time (fonts, icons and image codecs are all local);

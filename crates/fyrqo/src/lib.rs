@@ -34,6 +34,7 @@ pub mod multipart;
 pub mod options;
 pub mod paths;
 pub mod platform;
+pub mod pubsub;
 pub mod random;
 pub mod rate_limit;
 pub mod realtime;

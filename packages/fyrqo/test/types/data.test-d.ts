@@ -20,6 +20,7 @@ import {
   type FileStore,
   type KvStore,
   kvSessionStore,
+  type PubSub,
   type RunResult,
   type AppDatabase as ServerAppDatabase,
   type SqlStatement,
@@ -85,6 +86,7 @@ expectTypeOf<Drivers>().toEqualTypeOf<{
   files?: DriverSource<FileStore>
   kvs?: Record<string, DriverSource<KvStore>>
   dbs?: Record<string, DriverSource<Database>>
+  pubsub?: DriverSource<PubSub>
 }>()
 export const drivers: Drivers = { db: ({ env }) => (env.DB_URL ? db : db), kvs: { cache: kv } }
 // @ts-expect-error a db driver has query and run
