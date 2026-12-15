@@ -122,7 +122,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ ctx.cookies with secure defaults, both runtimes ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
 - ✅ ctx.session in an encrypted cookie: timeouts, key rotation, regenerate, destroy, authAge, both runtimes ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
 - ✅ sessions kept in ctx.kv (app.session.store: 'kv'): only the id in the cookie, ended on the server, both runtimes ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
-- ✅ a custom SessionStore interface for sessions, beyond ctx.kv ([f2d4f8b](https://github.com/fyrqo/fyrqo/commit/f2d4f8b), 2026-12-15)
+- ✅ a custom SessionStore interface for sessions, beyond ctx.kv ([590ae86](https://github.com/fyrqo/fyrqo/commit/590ae86), 2026-12-15)
 - ✅ export const guard in pages, layouts and endpoints, typed ctx.locals.user, step-up ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
 - ✅ security.cspNonce: a nonce per request on Fyrqo scripts and ctx.nonce, both runtimes ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
 - ✅ Subresource Integrity on build scripts and stylesheets, import map integrity for import() ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
@@ -136,11 +136,11 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ Prometheus metrics (requests, durations, in flight, ISR), readiness check and the init hook, both runtimes ([0f26d38](https://github.com/fyrqo/fyrqo/commit/0f26d38), 2026-12-13)
 - ✅ OpenTelemetry: trace context (traceparent) in logs and audit events, OTLP export of spans and metrics ([5b47d3d](https://github.com/fyrqo/fyrqo/commit/5b47d3d), 2026-12-13)
 - ✅ audit events ([777a480](https://github.com/fyrqo/fyrqo/commit/777a480), 2026-12-13)
-- ✅ SBOM, build attestations, reproducible-build check ([a65f5c4](https://github.com/fyrqo/fyrqo/commit/a65f5c4), 2026-12-15)
+- ✅ SBOM, build attestations, reproducible-build check ([f921f19](https://github.com/fyrqo/fyrqo/commit/f921f19), 2026-12-15)
 - axe in e2e, accessibility and privacy pages
-- ✅ container, Kubernetes and air-gapped guides ([f79cff2](https://github.com/fyrqo/fyrqo/commit/f79cff2), 2026-12-15)
+- ✅ container, Kubernetes and air-gapped guides ([7d7a162](https://github.com/fyrqo/fyrqo/commit/7d7a162), 2026-12-15)
 - script inventory and change reporting
-- ✅ support policy and SECURITY.md targets ([f79cff2](https://github.com/fyrqo/fyrqo/commit/f79cff2), 2026-12-15)
+- ✅ support policy and SECURITY.md targets ([7d7a162](https://github.com/fyrqo/fyrqo/commit/7d7a162), 2026-12-15)
 - authentication recipes with tested examples
 
 #### RFC 0019: Complete APIs, and end-to-end types in every topology
@@ -149,10 +149,10 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ Params, Query, Body, ResponseOf, ErrorOf, RequestOf, LoaderData, ActionData by route id; contract, implement, api.call ([7f242f5](https://github.com/fyrqo/fyrqo/commit/7f242f5), 2026-12-14)
 - typed forms: a page action that implements a contract, with typed values and field errors
 - ✅ before/after hooks (global, layout, route, method), background, ctx.defer, both runtimes ([fe5da81](https://github.com/fyrqo/fyrqo/commit/fe5da81), 2026-12-14)
-- ✅ locals typed from what before hooks return, ctx.route.id, hooks on channel connections, #[fyrqo::before]/#[fyrqo::after] in Rust crates ([23e5402](https://github.com/fyrqo/fyrqo/commit/23e5402), 2026-12-15)
+- ✅ locals typed from what before hooks return, ctx.route.id, hooks on channel connections, #[fyrqo::before]/#[fyrqo::after] in Rust crates ([3de0fef](https://github.com/fyrqo/fyrqo/commit/3de0fef), 2026-12-15)
 - ✅ typed cache, the server response cache for pages and endpoints with stores and tags (prerender, revalidate, cache, revalidateTag), both runtimes; fyrqo routes lists what a build serves ([ee06bb7](https://github.com/fyrqo/fyrqo/commit/ee06bb7), 2026-12-14)
 - the route rules model (rules in config, layouts, routes and methods, with precedence), CDN purge by tag, fyrqo routes showing the effective rules of each route
-- ✅ typed errors, dev response validation, client timeout, retry and hooks ([1ebd4a8](https://github.com/fyrqo/fyrqo/commit/1ebd4a8), 2026-12-14)
+- ✅ typed errors, dev response validation, client timeout, retry and hooks ([21d2c2a](https://github.com/fyrqo/fyrqo/commit/21d2c2a), 2026-12-14)
 - clients from OpenAPI documents, fyrqo api diff
 - services: config, build, dev, isolation check, generated types
 - uploads (s.file), Range downloads, pagination, typed streams
@@ -165,7 +165,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ type-escape ratchet and defaults classification with the Fixed by design table ([52ce7f7](https://github.com/fyrqo/fyrqo/commit/52ce7f7), 2026-12-11)
 - ✅ options for every default that should have one, renamed-conventions fixture ([3ad822c](https://github.com/fyrqo/fyrqo/commit/3ad822c), 2026-12-11)
 - ✅ no-JS fixture ([bf31e3c](https://github.com/fyrqo/fyrqo/commit/bf31e3c), 2026-12-11)
-- ✅ typed AST adapter and DOM guards: as unknown as to 0 ([95fabba](https://github.com/fyrqo/fyrqo/commit/95fabba), 2026-12-14)
+- ✅ typed AST adapter and DOM guards: as unknown as to 0 ([9fac8d2](https://github.com/fyrqo/fyrqo/commit/9fac8d2), 2026-12-14)
 - type tests for every public export
 
 #### RFC 0021: Schemas and types from any source
@@ -198,12 +198,12 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ fyrqo/test render, user, html, hydrate ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
 - ✅ fyrqo/test testStore ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
 - ✅ fyrqo/test clock and mockFetch ([a327112](https://github.com/fyrqo/fyrqo/commit/a327112), 2026-12-13)
-- ✅ fyrqo/test job helpers (ctx.jobs.sent(), runJobs()), with RFC 0023 jobs ([b2a2d20](https://github.com/fyrqo/fyrqo/commit/b2a2d20), 2026-12-15)
+- ✅ fyrqo/test job helpers (ctx.jobs.sent(), runJobs()), with RFC 0023 jobs ([f78a7f7](https://github.com/fyrqo/fyrqo/commit/f78a7f7), 2026-12-15)
 - ✅ testClient on the Rust runtime ([3b9f745](https://github.com/fyrqo/fyrqo/commit/3b9f745), 2026-12-14)
 
 #### RFC 0025: Outbound HTTP in portable code
 
-- ✅ Platform::fetch native and Workers, limits in defaults.ts, emitter, TS limits, benchmark, parity ([bef39b2](https://github.com/fyrqo/fyrqo/commit/bef39b2), 2026-12-14)
+- ✅ Platform::fetch native and Workers, limits in defaults.ts, emitter, TS limits, benchmark, parity ([23477c3](https://github.com/fyrqo/fyrqo/commit/23477c3), 2026-12-14)
 
 #### RFC 0026: Server capacity: every core, with room left to breathe
 

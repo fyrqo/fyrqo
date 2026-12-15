@@ -271,7 +271,7 @@
       "id": "session-stores",
       "feature": "a custom SessionStore interface for sessions, beyond ctx.kv",
       "status": "done",
-      "commit": "f2d4f8b",
+      "commit": "590ae86",
       "date": "2026-12-15"
     },
     {
@@ -383,7 +383,7 @@
       "id": "supply-chain",
       "feature": "SBOM, build attestations, reproducible-build check",
       "status": "done",
-      "commit": "a65f5c4",
+      "commit": "f921f19",
       "date": "2026-12-15"
     },
     {
@@ -397,7 +397,7 @@
       "id": "ops-guides",
       "feature": "container, Kubernetes and air-gapped guides",
       "status": "done",
-      "commit": "f79cff2",
+      "commit": "7d7a162",
       "date": "2026-12-15"
     },
     {
@@ -411,7 +411,7 @@
       "id": "support-policy",
       "feature": "support policy and SECURITY.md targets",
       "status": "done",
-      "commit": "f79cff2",
+      "commit": "7d7a162",
       "date": "2026-12-15"
     },
     {
@@ -455,7 +455,7 @@
       "id": "hooks-typed-locals",
       "feature": "locals typed from what before hooks return, ctx.route.id, hooks on channel connections, #[fyrqo::before]/#[fyrqo::after] in Rust crates",
       "status": "done",
-      "commit": "23e5402",
+      "commit": "3de0fef",
       "date": "2026-12-15"
     },
     {
@@ -477,7 +477,7 @@
       "id": "typed-errors",
       "feature": "typed errors, dev response validation, client timeout, retry and hooks",
       "status": "done",
-      "commit": "1ebd4a8",
+      "commit": "21d2c2a",
       "date": "2026-12-14"
     },
     {
@@ -545,7 +545,7 @@
       "id": "zero-escapes",
       "feature": "typed AST adapter and DOM guards: as unknown as to 0",
       "status": "done",
-      "commit": "95fabba",
+      "commit": "9fac8d2",
       "date": "2026-12-14"
     },
     {
@@ -697,7 +697,7 @@
       "id": "job-helpers",
       "feature": "fyrqo/test job helpers (ctx.jobs.sent(), runJobs()), with RFC 0023 jobs",
       "status": "done",
-      "commit": "b2a2d20",
+      "commit": "f78a7f7",
       "date": "2026-12-15"
     },
     {
@@ -713,7 +713,7 @@
       "id": "outbound-http",
       "feature": "Platform::fetch native and Workers, limits in defaults.ts, emitter, TS limits, benchmark, parity",
       "status": "done",
-      "commit": "bef39b2",
+      "commit": "23477c3",
       "date": "2026-12-14"
     },
     {
