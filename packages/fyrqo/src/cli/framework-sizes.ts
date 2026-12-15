@@ -159,8 +159,9 @@ export const BUDGETS = {
   // try again after a 401 are in `createClient` (+77 B, 1,386 B); `credentials()` is its own module.
   client: 1.36 * 1024,
   // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B). 1.67 KB
-  // until the `auth` hook (+77 B, 1,768 B).
-  'client-retry': 1.73 * 1024,
+  // until the `auth` hook (+77 B, 1,768 B). 1.73 KB until the rebase onto stores across instances (#160): the same
+  // code compresses 5 B worse with main's changes around it (1,773 B).
+  'client-retry': 1.74 * 1024,
   // `credentials()`: the `WWW-Authenticate` challenges, and the credential where each scheme says (+482 B, 1,868 B).
   // Then only Fyrqo's own missing-credential 401 is sent again, read from the problem's `type` (+38 B, 1,906 B).
   'client-auth': 1.87 * 1024,
