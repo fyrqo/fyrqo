@@ -16,7 +16,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import type { BunPlugin } from 'bun'
-import { IMAGE_MAX_PIXELS } from '#config/defaults/media'
+import { IMAGE_MAX_PIXELS } from '#config/defaults-media'
 import type { ImageOptions, ImageSource } from '#spec'
 import { type Codec, type DecodeFormat, type EncodeFormat, jsquash } from './codecs.ts'
 import { EncoderPool, type EncodeTask } from './pool.ts'

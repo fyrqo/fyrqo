@@ -1,6 +1,6 @@
 /**
  * Defaults for the hosts: Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003) and Vercel. Imported directly
- * (`#config/defaults/<area>`), not re-exported.
+ * (`#config/defaults-<area>`), not re-exported.
  */
 
 // Cloudflare (fyrqo/adapters/cloudflare; RFC 0003)

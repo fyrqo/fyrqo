@@ -4,7 +4,7 @@
  * Wasm.
  */
 import { RUST_WORKER_CRATE, RUST_WORKER_FEATURES } from '#config/defaults'
-import { CLOUDFLARE_CHANNELS_CLASS } from '#config/defaults/hosts'
+import { CLOUDFLARE_CHANNELS_CLASS } from '#config/defaults-hosts'
 import { fyrqoDep } from './crate-version.ts'
 import { type CrateInfo, patchSection } from './crates.ts'
 

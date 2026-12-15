@@ -5,7 +5,7 @@
  */
 import { readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ASSETS_PREFIX } from '#config/defaults/assets'
+import { ASSETS_PREFIX } from '#config/defaults-assets'
 import {
   PWA_DISPLAY,
   PWA_MANIFEST_PATH,
@@ -14,7 +14,7 @@ import {
   PWA_START_URL,
   SERVICE_WORKER_CACHE,
   SERVICE_WORKER_PATH,
-} from '#config/defaults/media'
+} from '#config/defaults-media'
 import { scriptJson } from '#config/text'
 import type { ManifestIcon } from './icons.ts'
 

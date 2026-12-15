@@ -9,7 +9,7 @@ import {
   STATIC_LAST_MODIFIED,
   STATIC_RANGES,
 } from '#config/defaults'
-import { ASSETS_PREFIX } from '#config/defaults/assets'
+import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { applyHeaderRules, securityRule } from '#config/headers'
 import { noneMatch } from '#config/http'
 import type { Files } from './files.ts'

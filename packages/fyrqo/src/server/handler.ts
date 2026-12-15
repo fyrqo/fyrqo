@@ -22,7 +22,7 @@ import {
   SPECULATION_EAGERNESS,
   VIEWPORT,
 } from '#config/defaults'
-import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults/hosts'
+import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults-hosts'
 import {
   applyHeaderRules,
   applyNonce,

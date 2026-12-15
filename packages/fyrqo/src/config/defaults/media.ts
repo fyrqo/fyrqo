@@ -1,9 +1,7 @@
 /**
  * Defaults for icons, responsive images, the web app manifest and link preview images. Imported directly
- * (`#config/defaults/<area>`), not re-exported.
+ * (`#config/defaults-<area>`), not re-exported.
  */
-
-import { ASSETS_PREFIX } from './assets.ts'
 
 // App icons (`icon` in the config): every size is made from one source image
 /** Where the generated icons are served (`favicon.ico` stays at the root, where browsers look for it). */
@@ -53,8 +51,6 @@ export const IMAGE_PRIORITY_MIN_WIDTH = 200
 export const IMAGE_LOADER = 'none'
 /** Encoded images not used by a build for this many days are deleted from the cache. */
 export const IMAGE_CACHE_MAX_AGE_DAYS = 30
-/** Where encoded images are served: the `img/` folder of `assetsPrefix`, so they are immutable everywhere. */
-export const IMAGE_PREFIX = `${ASSETS_PREFIX}img/`
 /** Largest source accepted, in pixels (decompression bombs, and memory on small machines). */
 export const IMAGE_MAX_PIXELS = 40_000_000
 

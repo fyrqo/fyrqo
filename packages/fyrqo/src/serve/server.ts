@@ -22,7 +22,7 @@ import {
   TELEMETRY_SAMPLE,
   TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
-import { ASSETS_PREFIX } from '#config/defaults/assets'
+import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { isRequestId } from '#config/http'
 import { sameSecret } from '#config/text'
 import type { Observe } from '#config/timing'

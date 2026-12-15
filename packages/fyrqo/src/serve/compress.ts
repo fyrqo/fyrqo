@@ -15,7 +15,7 @@ import {
   GZIP_LEVEL,
   GZIP_LEVEL_STATIC,
 } from '#config/defaults'
-import { ASSETS_PREFIX } from '#config/defaults/assets'
+import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { varyWith } from '#config/http'
 import type { CompressionOptions } from './types.ts'
 

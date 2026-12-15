@@ -19,7 +19,7 @@ import {
   WORK_DIR,
   WORKER_ENTRY,
 } from '#config/defaults'
-import { ASSETS_PREFIX } from '#config/defaults/assets'
+import { ASSETS_PREFIX } from '#config/defaults-assets'
 import {
   CLOUDFLARE_CHANNELS_BINDING,
   CLOUDFLARE_CHANNELS_CLASS,
@@ -29,7 +29,7 @@ import {
   CLOUDFLARE_ROUTE_RULES_MAX,
   CLOUDFLARE_RUN_WORKER_FIRST,
   CLOUDFLARE_TARGET,
-} from '#config/defaults/hosts'
+} from '#config/defaults-hosts'
 import { builtJobs } from '#jobs'
 import {
   addChannelsObject,

@@ -16,7 +16,7 @@ import {
   CLOUDFLARE_HTML_HANDLING,
   CLOUDFLARE_NOT_FOUND_HANDLING,
   CLOUDFLARE_ROUTE_RULES_MAX,
-} from '#config/defaults/hosts'
+} from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
 
 /** A Wrangler config as plain data (`wrangler.json`, `.jsonc` or `.toml`). */

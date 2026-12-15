@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { type AdapterContext, bundle, headerRoutes, remotePattern } from '#adapters/utils'
 import { unremovable } from '#adapters/utils/rules'
 import { JOBS_CRON_PATH } from '#config/defaults'
-import { VERCEL_STATIC_HEADERS } from '#config/defaults/hosts'
+import { VERCEL_STATIC_HEADERS } from '#config/defaults-hosts'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 import { fileFor } from '#router'
 

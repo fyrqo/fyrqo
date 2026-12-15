@@ -1,9 +1,7 @@
 /**
  * Defaults for translation (`i18n` in the config, `fyrqo/i18n`; RFC 0007). Imported directly
- * (`#config/defaults/<area>`), not re-exported.
+ * (`#config/defaults-<area>`), not re-exported.
  */
-
-import { ASSETS_PREFIX } from './assets.ts'
 
 // Translation (`i18n` in the config, `fyrqo/i18n`; RFC 0007). Off unless `i18n` is set.
 /** Where the locale lives in the URL: `prefix`, `prefix-except-source`, `domain`, `query` or `none`. */
@@ -34,8 +32,6 @@ export const I18N_SWITCH = 'swap' as const
 export const I18N_FUZZY_MATCH = 0.6
 /** Width `.po` lines are wrapped at, as gettext's own tools do. */
 export const I18N_PO_WIDTH = 79
-/** Where islands' per-locale catalog chunks are served: the `i18n/` folder of `assetsPrefix` (hashed, so immutable). */
-export const I18N_CHUNK_PREFIX = `${ASSETS_PREFIX}i18n/`
 /** Languages written right to left, for runtimes without `Intl.Locale#getTextInfo`. */
 export const I18N_RTL = [
   'ar',

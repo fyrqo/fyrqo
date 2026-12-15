@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CACHE_IMMUTABLE } from '#config/defaults'
-import { ASSETS_PREFIX } from '#config/defaults/assets'
+import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { type HeaderRule, pathMatches, resolveHeaders, securityRule } from '#config/headers'
 import type { HeadersContext } from './index.ts'
 

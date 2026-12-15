@@ -6,7 +6,7 @@
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
 import { SRC_DIR, WORKER_ENTRY } from '#config/defaults'
-import { CLOUDFLARE_CHANNELS_CLASS } from '#config/defaults/hosts'
+import { CLOUDFLARE_CHANNELS_CLASS } from '#config/defaults-hosts'
 import { isRecord, records } from '#config/guards'
 import { type WranglerConfig, WranglerConfigError } from './config.ts'
 

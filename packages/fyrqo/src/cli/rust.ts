@@ -19,7 +19,7 @@ import { gzipSync } from 'node:zlib'
 import { inlineEnvSource, localize } from '#compiler'
 import { compileRustApp, PortableError } from '#compiler/rust'
 import { ENV_WORK_DIR } from '#config/defaults'
-import { CLOUDFLARE_WORKER_MAX_GZIP } from '#config/defaults/hosts'
+import { CLOUDFLARE_WORKER_MAX_GZIP } from '#config/defaults-hosts'
 import type { ResolvedConfig } from './config.ts'
 import { fyrqoDep } from './crate-version.ts'
 import {
