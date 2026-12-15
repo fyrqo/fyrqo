@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { BunPlugin } from 'bun'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
+import { scriptJson } from '#config/text'
 import { type DataType, dataRef, scanDataTypes, splitTop } from './data-types.ts'
 
 export interface RustParam {
@@ -442,9 +443,9 @@ export const WASM_FILE = 'fyrqo-addon.wasm'
 
 function loaderModule(loader: RustLoader): string {
   if (loader.kind === 'stub')
-    return `export const call = () => Promise.reject(new Error(${JSON.stringify(loader.reason)}))\n`
+    return `export const call = () => Promise.reject(new Error(${scriptJson(loader.reason)}))\n`
   if (loader.kind === 'wasm')
-    return `import mod from ${JSON.stringify(loader.file)}
+    return `import mod from ${scriptJson(loader.file)}
 let ready
 /** Edge hosts import a .wasm file as a WebAssembly.Module; Bun gives its path. */
 function instance() {
@@ -481,7 +482,7 @@ function load() {
   const require = createRequire(import.meta.url)
   const tries = [
     globalThis.process?.env?.FYRQO_ADDON,
-    ${loader.file ? JSON.stringify(loader.file) : 'undefined'},
+    ${loader.file ? scriptJson(loader.file) : 'undefined'},
     fileURLToPath(new URL('./${ADDON_FILE}', import.meta.url)),
     fileURLToPath(new URL('./server/${ADDON_FILE}', import.meta.url)),
   ].filter(Boolean)
@@ -555,7 +556,8 @@ export function rustImportPlugin(crates: CrateInfo[], loader: RustLoader): BunPl
           )
         const fns = crate.exports
           .map((e) => {
-            const id = JSON.stringify(`${e.crate}.${e.name}`)
+            // Generated code: the id as a string literal, escaped like any value written into code.
+            const id = scriptJson(`${e.crate}.${e.name}`)
             if (e.hook === 'before')
               return `export const ${e.name} = async (ctx) => fromBefore(ctx, await call(${id}, [hookContext(ctx)]))`
             if (e.hook === 'after')
