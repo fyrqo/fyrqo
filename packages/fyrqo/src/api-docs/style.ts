@@ -87,7 +87,7 @@ const PARTS = `.fq-group{margin-top:2.5rem}.fq-group .fq-group{margin-top:1.5rem
 .fq-banner{margin:.7rem 0;padding:.65rem .9rem;border-radius:var(--fq-radius);border:1px solid color-mix(in oklab,var(--c,var(--fq-blue)) 40%,transparent);border-left-width:4px;background:color-mix(in oklab,var(--c,var(--fq-blue)) 9%,transparent);font-size:.9rem}
 .fq-banner.fq-past{--c:var(--fq-red)}
 .fq-op-deprecated .fq-path,.fq-op-retired .fq-path{text-decoration:line-through;text-decoration-thickness:1px}
-.fq-facts{display:grid;gap:.25rem;margin:.8rem 0;font-size:.9rem}.fq-facts div{display:grid;grid-template-columns:7.5rem minmax(0,1fr);gap:.5rem}.fq-facts dt{color:var(--fq-muted)}.fq-facts dd{margin:0;overflow-wrap:anywhere}
+.fq-facts{display:grid;gap:.25rem;margin:.8rem 0;font-size:.9rem}.fq-facts div{display:grid;grid-template-columns:7.5rem minmax(0,1fr);gap:.5rem}.fq-facts dt{color:var(--fq-muted)}.fq-facts dd{margin:0;overflow-wrap:anywhere}.fq-facts dd code{display:inline-block;max-width:100%}
 .fq-label{font-size:.78rem;text-transform:uppercase;letter-spacing:.06em;color:var(--fq-muted);margin:1.4rem 0 .4rem}.fq-label small{text-transform:none;letter-spacing:0}
 .fq-params{list-style:none;margin:0;padding:0;border-top:1px solid var(--fq-line)}.fq-params>li{padding:.55rem 0;border-bottom:1px solid var(--fq-line)}.fq-params p{margin:.2rem 0 0}
 .fq-name{font-weight:650;color:var(--fq-text)}.fq-in{font-size:.75rem;color:var(--fq-muted)}.fq-type{color:var(--fq-muted);font-family:var(--fq-mono);font-size:.82rem}.fq-req{color:var(--fq-red);font-size:.75rem;font-weight:600}.fq-rules{font-size:.8rem}
