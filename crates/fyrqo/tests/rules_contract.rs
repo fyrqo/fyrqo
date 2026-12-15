@@ -255,3 +255,26 @@ fn the_trailing_slash_comes_first_and_rules_and_versions_match_the_path_without_
     assert_eq!((body.as_str(), h["cache-control"].to_str().unwrap()), (r#"{"v":2}"#, "max-age=7"));
     assert_eq!(send(&ignore, req("GET", "/slow/", &[], "")).0, 504);
 }
+
+#[test]
+fn a_builtin_page_follows_the_trailing_slash_its_308_included() {
+    let docs = |mode: &str| {
+        app(
+            vec![],
+            vec![],
+            serde_json::json!({ "trailingSlash": mode, "builtins": [
+                { "path": "/docs/api", "type": "text/html; charset=utf-8", "body": "<p>docs</p>" }
+            ] }),
+        )
+    };
+    let never = docs("never");
+    assert_eq!(send(&never, req("GET", "/docs/api/", &[], "")).1["location"], "/docs/api");
+    assert_eq!(send(&never, req("GET", "/docs/api", &[], "")).2, "<p>docs</p>");
+    let always = docs("always");
+    assert_eq!(send(&always, req("GET", "/docs/api", &[], "")).1["location"], "/docs/api/");
+    assert_eq!(send(&always, req("GET", "/docs/api/", &[], "")).2, "<p>docs</p>");
+    let ignore = docs("ignore");
+    for path in ["/docs/api", "/docs/api/"] {
+        assert_eq!(send(&ignore, req("GET", path, &[], "")).2, "<p>docs</p>");
+    }
+}

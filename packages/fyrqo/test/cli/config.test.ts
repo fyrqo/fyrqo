@@ -118,6 +118,15 @@ describe('loadConfig', () => {
       version: { header: 'X-Version', prefix: '', segment: '{version}' },
     })
     expect((await loadConfig(project('export default {}'))).app.api).toBeUndefined()
+    // The document says it as `x-fyrqo-version`, for the reference page: the full path, under api.base.
+    const shown = project(
+      `export default { api: { base: '/api', openapi: { enabled: true, info: { title: 'T', version: '1' } }, version: { header: 'Api-Version', default: '2' } } }`,
+    )
+    expect((await loadConfig(shown)).api.document?.version).toEqual({
+      header: 'Api-Version',
+      path: '/api/v{version}',
+      default: '2',
+    })
   })
   test('api: what no request could pass, or every request would fail on, is an error', async () => {
     const fails = (api: string) => loadConfig(project(`export default { api: ${api} }`))

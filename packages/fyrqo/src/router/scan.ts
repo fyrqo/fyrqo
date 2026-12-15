@@ -1,5 +1,6 @@
 import { join, relative } from 'node:path'
 import { type RouteLists, routeKept } from '#config/paths'
+import { urlPattern } from './match.ts'
 
 /** An error or not-found page file, with the layouts that wrap it. */
 export interface BoundaryFile {
@@ -16,7 +17,7 @@ export interface RouteFile {
   endpoint?: string
   /** Layout files from the root down to this route. */
   layouts: string[]
-  /** An endpoint alone: the layouts above it, which don't wrap it but whose `rules` cover it (RFC 0019 §7). */
+  /** An endpoint alone: the layouts above it, which don't wrap it but whose `rules` and `docs` cover it. */
   ruleLayouts?: string[]
   /** Nearest `+error` at or above this route. */
   error?: BoundaryFile
@@ -47,9 +48,8 @@ export interface ScanResult {
 }
 
 const FILE = /(^|\/)\+(page|layout|server|404|error|loading)\.(tsx|ts|jsx|js)$/
-/** A route folder's URL pattern: route groups (`(app)`) add nothing to the URL. */
-export const urlPattern = (dir: string): string =>
-  `/${(dir ? dir.split('/') : []).filter((p) => !/^\(.*\)$/.test(p)).join('/')}`
+
+export { urlPattern }
 
 /** How routes are mounted. */
 export interface ScanOptions {

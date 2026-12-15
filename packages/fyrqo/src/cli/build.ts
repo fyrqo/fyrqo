@@ -12,7 +12,6 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import type { BuildMetafile, BunPlugin } from 'bun'
-import { renderApiDocs } from '#api-docs'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
 import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
@@ -42,6 +41,7 @@ import {
   scanRoutes,
 } from '#router/scan'
 import type { Builtin, ClientManifest } from '#server'
+import { apiDocsPages } from './api-docs-pages.ts'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
 import { syncClients } from './clients.ts'
@@ -259,9 +259,10 @@ async function writeServerEntry(
     if (r.page) parts.push(`page: ${name(r.page)}`)
     if (r.endpoint) parts.push(`endpoint: ${name(r.endpoint)}`)
     parts.push(`layouts: [${r.layouts.map(name).join(', ')}]`)
-    // An endpoint alone: the layouts above it are not rendered, but their rules cover it.
+    // An endpoint alone: the layouts above it are not rendered, but their rules and `docs` cover it.
     if (r.ruleLayouts) parts.push(`ruleLayouts: [${r.ruleLayouts.map(name).join(', ')}]`)
-    // Where each layout's rules come from: a rate limit's count is named by its layout.
+    // Where each layout's rules come from (a rate limit's count is named by its layout), and which folder a layout's
+    // `docs` without a group describe.
     const chain = (r.ruleLayouts ?? r.layouts).map((l) => layoutSource(config.routesDir, l))
     if (chain.length > 0) parts.push(`layoutIds: ${JSON.stringify(chain)}`)
     if (r.loading) parts.push(`loading: ${name(r.loading)}`)
@@ -418,16 +419,7 @@ async function apiArtifacts(
     mkdirSync(dirname(api.output), { recursive: true })
     writeFileSync(api.output, `${JSON.stringify(doc, null, 2)}\n`)
   }
-  if (api.docs) {
-    const { path, staticOut, ...options } = api.docs
-    const html = renderApiDocs(doc, options)
-    builtins.push({ path, type: 'text/html; charset=utf-8', body: html })
-    if (staticOut) {
-      const file = join(outDir, staticOut)
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, html)
-    }
-  }
+  builtins.push(...(await apiDocsPages(config, doc, outDir)))
   return { builtins }
 }
 

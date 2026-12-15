@@ -485,6 +485,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     // `export const prerender`: read by the build (`{ entries }` runs in TypeScript there), not a value of the module.
     if (d.kind === 'const' && d.name === 'prerender' && scan.exports.get(d.name) === d.name)
       continue
+    // `export const docs`: read by the build for the API reference page (RFC 0031 §7), never at run time.
+    if (d.kind === 'const' && d.name === 'docs' && scan.exports.get(d.name) === d.name) continue
     // `export const before = [...]` / `after`: wired by the app, not a value.
     if (
       d.kind === 'const' &&

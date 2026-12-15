@@ -341,9 +341,14 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.docs.logo` | `string` | — | Logo URL. |
 | `api.docs.favicon` | `string` | — | Favicon URL. |
 | `api.docs.tryIt` | `boolean (or per stage)` | `true` | The "Try it" panel. |
-| `api.docs.codeSamples` | `"curl" \| "fetch" \| "client"[]` | — | Code samples per operation. |
-| `api.docs.groups` | `"tags" \| "paths"` | `"tags"` | Group operations by tag or path. |
-| `api.docs.theme` | `object` | — | `mode`, `accent`, `stylesheet`, `css`. |
+| `api.docs.codeSamples` | `"curl" \| "fetch" \| "client"[]` | `["curl","fetch","client"]` | Code samples per operation, in this order. |
+| `api.docs.groups` | `"folders" \| "tags" \| "paths"` | `"folders"` | How operations that name no group (`route({ group })`, `export const docs`) are grouped: by route folder, or by tag (OpenAPI 3.2 `parent` nests tags). `'paths'` is `'folders'`. |
+| `api.docs.theme` | `object` | — | How the page looks. |
+| `api.docs.theme.mode` | `"system" \| "light" \| "dark"` | — | `system` follows the OS, with a toggle; `light` or `dark` fixes it. |
+| `api.docs.theme.accent` | `string` | — | Accent color (any CSS color). |
+| `api.docs.theme.stylesheet` | `string` | — | A stylesheet URL linked after the page CSS (a Prismora theme, your brand). |
+| `api.docs.theme.css` | `string` | — | CSS inlined after the page CSS. |
+| `api.docs.clients` | `string[]` | — | Names in `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher on every page. |
 | `api.docs.staticExport` | `object` | — | Write the page as static HTML at build time. |
 | `api.docs.staticExport.enabled` | `boolean` | — | Write it. |
 | `api.docs.staticExport.out` | `string` | `"api-docs/index.html"` | File, relative to the output directory. |

@@ -932,19 +932,25 @@
       "rfc": "0031",
       "id": "api-docs-groups",
       "feature": "API reference: nested groups from route(), docs exports and folders, with order, descriptions and hidden routes",
-      "status": "todo"
+      "status": "done",
+      "commit": "ec9b5bb",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0031",
       "id": "api-docs-lifecycle",
       "feature": "API reference: status, deprecated-since and sunset dates, successor, badges and filters, versions with a changelog from fyrqo api diff",
-      "status": "todo"
+      "status": "done",
+      "commit": "ec9b5bb",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0031",
       "id": "api-docs-live",
       "feature": "API reference: environments from servers, Try it with credentials and a request builder, rate limits, cache, webhooks, schemas, code samples, a service switcher",
-      "status": "todo"
+      "status": "done",
+      "commit": "ec9b5bb",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0031",

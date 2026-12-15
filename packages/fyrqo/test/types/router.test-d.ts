@@ -5,6 +5,7 @@ import type * as main from 'fyrqo'
 import {
   type ActionData,
   type After,
+  type ApiStatus,
   type AuditEvent,
   type Before,
   type BeforeResult,
@@ -61,6 +62,7 @@ import {
   type RevalidateOptions,
   type RevalidateRule,
   type RouteDef,
+  type RouteDocs,
   type RouteId,
   type RouteInfo,
   type RouteLayoutProps,
@@ -176,6 +178,22 @@ expectTypeOf<PageModule['before']>().toEqualTypeOf<readonly Before[] | undefined
 expectTypeOf<EndpointModule['GET']>().toEqualTypeOf<EndpointHandler | undefined>()
 expectTypeOf<EndpointModule['after']>().toEqualTypeOf<readonly After[] | undefined>()
 expectTypeOf<LayoutModule['guard']>().toEqualTypeOf<Guard | undefined>()
+// `docs`: what the API reference page says of a route file's operations, or of everything below a layout.
+expectTypeOf<LayoutModule['docs']>().toEqualTypeOf<RouteDocs | undefined>()
+expectTypeOf<EndpointModule['docs']>().toEqualTypeOf<RouteDocs | undefined>()
+expectTypeOf<RouteDocs>().toEqualTypeOf<{
+  group?: string
+  order?: number
+  description?: string
+  hidden?: boolean
+  status?: ApiStatus
+  successor?: string
+}>()
+expectTypeOf<ApiStatus>().toEqualTypeOf<
+  'live' | 'beta' | 'experimental' | 'deprecated' | 'retired'
+>()
+// @ts-expect-error a status is one of the five
+export const badStatus: RouteDocs = { status: 'sunset' }
 expectTypeOf<ErrorModule['default']>().toEqualTypeOf<(props: ErrorProps) => main.JSX.Element>()
 expectTypeOf<LoadingModule>().toEqualTypeOf<{ default: () => main.JSX.Element }>()
 expectTypeOf<Boundary>().toEqualTypeOf<{ page: ErrorModule; layouts: LayoutModule[] }>()

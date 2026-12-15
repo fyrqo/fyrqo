@@ -26,7 +26,12 @@ export function openapiVersion(doc: unknown): { version: string } | { error: str
  */
 export function serverUrl(doc: Json, from?: string): string | undefined {
   const server = records(doc.servers)[0]
-  if (!server || typeof server.url !== 'string') return undefined
+  return server ? serverUrlOf(server, from) : undefined
+}
+
+/** A Server Object's URL, its `{variables}` set to their defaults and a relative one resolved against `from`. */
+export function serverUrlOf(server: Json, from?: string): string | undefined {
+  if (typeof server.url !== 'string') return undefined
   const vars = record(server.variables) ?? {}
   const url = server.url.replace(/\{([^{}]+)\}/g, (m, name: string) => {
     const d = record(vars[name])?.default

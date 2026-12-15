@@ -100,6 +100,20 @@ expectTypeOf<RoutesConfig['checkIds']>().toEqualTypeOf<'error' | 'warn' | false 
 expectTypeOf<ApiConfig['base']>().toEqualTypeOf<string | undefined>()
 expectTypeOf<ResolvedApi['validateResponses']>().toEqualTypeOf<boolean>()
 expectTypeOf<ResolvedApi['openapiPath']>().toEqualTypeOf<string | null>()
+// api.docs: the reference page (RFC 0031 §7).
+type Docs = NonNullable<ApiConfig['docs']>
+expectTypeOf<Docs['groups']>().toEqualTypeOf<'folders' | 'tags' | 'paths' | undefined>()
+expectTypeOf<Docs['codeSamples']>().toEqualTypeOf<('curl' | 'fetch' | 'client')[] | undefined>()
+expectTypeOf<Docs['clients']>().toEqualTypeOf<string[] | undefined>()
+expectTypeOf<NonNullable<Docs['theme']>['mode']>().toEqualTypeOf<
+  'system' | 'light' | 'dark' | undefined
+>()
+expectTypeOf<NonNullable<ResolvedApi['docs']>['clients']>().toEqualTypeOf<string[]>()
+export const docsConfig = defineConfig({
+  api: { docs: { enabled: true, groups: 'tags', clients: ['billing'], theme: { mode: 'dark' } } },
+})
+// @ts-expect-error groups are by folder or by tag
+defineConfig({ api: { docs: { groups: 'files' } } })
 
 // clients: another service's OpenAPI document, by name (RFC 0019 §4).
 expectTypeOf<FyrqoConfig['clients']>().toEqualTypeOf<Record<string, ClientConfig> | undefined>()

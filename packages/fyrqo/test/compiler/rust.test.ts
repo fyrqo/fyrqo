@@ -134,13 +134,13 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
   const files: Record<string, string> = {
     'src/routes/+layout.tsx':
-      "export const guard = (ctx) => ctx.session.has('user')\nexport default function L(props) { return <main>{props.children}</main> }",
+      "export const guard = (ctx) => ctx.session.has('user')\nexport const docs = { group: 'Site', status: 'beta' }\nexport default function L(props) { return <main>{props.children}</main> }",
     'src/routes/+page.tsx':
       'export const prerender = true\nexport default function H() { return <h1>Home</h1> }',
     'src/routes/blog/[slug]/+page.tsx':
       'export function loader(ctx) { return { slug: ctx.params.slug } }\nexport default function B(props) { return <p>{props.data.slug}</p> }',
     'src/routes/api/+server.ts':
-      "import { json, redirect } from 'fyrqo/server'\nexport const rateLimit = { limit: 5, window: 60, key: 'session' }\nexport const idempotent = {}\nexport function guard(ctx) { if (!ctx.cookies.get('k')) throw redirect('/') }\nexport function GET() { return json({ ok: true }) }",
+      "import { json, redirect } from 'fyrqo/server'\nexport const rateLimit = { limit: 5, window: 60, key: 'session' }\nexport const idempotent = {}\nexport const docs = { order: 1, description: 'Health' }\nexport function guard(ctx) { if (!ctx.cookies.get('k')) throw redirect('/') }\nexport function GET() { return json({ ok: true }) }",
     'src/hooks.ts':
       'export const handle = async ({ ctx, resolve }) => resolve(ctx)\nexport function handleError(input) { return input.status }\nexport async function audit(entry) { return entry.event }\nexport function init({ env }) { return env.DB }',
   }
@@ -149,6 +149,9 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
     writeFileSync(join(root, f), s)
   }
   const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  // `docs` is for the API reference page, which the build renders: the Rust app has no use for it.
+  expect(app.code).not.toContain('Health')
+  expect(app.code).not.toMatch(/\bdocs\b/)
   expect(app.code).toContain('fyrqo::Route::new("/blog/[slug]")')
   expect(app.code).toContain('e.handlers.insert("GET".to_string()')
   expect(app.code).toContain('b.hooks(fyrqo::app::hook_fn(')

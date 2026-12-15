@@ -181,7 +181,7 @@ function readCache(file: string): Json {
 }
 
 /** One client's document: a URL's from the network (then cached) or, offline, from its cache. */
-async function readClient(
+export async function readClient(
   root: string,
   client: Required<ClientConfig>,
   options: { offline: boolean; fetch?: typeof fetch },

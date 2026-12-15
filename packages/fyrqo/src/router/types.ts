@@ -5,6 +5,7 @@ import type { JSX } from '#core'
 import type { Database, DriverInput, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
 import type { TlsPeer } from '#spec'
+import type { RouteDocs } from './docs.ts'
 import type { PluginValues } from './plugins.ts'
 
 export type { TlsPeer }
@@ -649,6 +650,8 @@ export interface LayoutModule {
   rules?: Rules
   /** Covers every page and endpoint below this layout, before their own guards. */
   guard?: Guard
+  /** The API reference page's group for every endpoint below this layout (RFC 0031 §7). */
+  docs?: RouteDocs
   loader?: (ctx: RequestContext) => unknown
   head?: PageModule['head']
   /** Run in order after the guards, before the handler (RFC 0019 §6). */
@@ -690,6 +693,8 @@ export interface EndpointModule {
   revalidate?: Revalidate
   /** `Cache-Control` of the `GET` answer when its handler sets none: a string, an object, or `false`. */
   cache?: CacheHeader
+  /** How the API reference page shows this file's operations (RFC 0031 §7). */
+  docs?: RouteDocs
 }
 
 /** A route as compiled into the server bundle. */
@@ -700,11 +705,11 @@ export interface RouteDef {
   pattern: AnyRouteId
   page?: PageModule
   layouts: LayoutModule[]
-  /** An endpoint alone: the layouts above it, which don't wrap it but whose `rules` cover it (RFC 0019 §7). */
+  /** An endpoint alone: the layouts above it, which don't wrap it but whose `rules` and `docs` cover it. */
   ruleLayouts?: LayoutModule[]
   /**
    * Each layout's file under `src/routes` (of `ruleLayouts`, else `layouts`), without its extension
-   * (`admin/+layout`): where its rules come from.
+   * (`admin/+layout`): where its rules and `docs` come from.
    */
   layoutIds?: string[]
   endpoint?: EndpointModule

@@ -56,9 +56,13 @@ export const AREAS = {
     // The CLI's: `fyrqo sync` types clients from documents, `fyrqo api diff` compares two.
     'client-types': 'client-types.ts',
     diff: 'diff.ts',
+    // The API reference page's: `$ref`s resolved as the document's other readers do.
+    types: 'types.ts',
   },
   realtime: { client: 'client.ts', server: 'server.ts', cloudflare: 'cloudflare.ts' },
-  router: { rules: 'rules.ts', scan: 'scan.ts' },
+  // `docs` and `match`: the statuses and URL patterns the OpenAPI document and the reference page read, without the
+  // scanner (which reads files) or the public `fyrqo/router` entry.
+  router: { rules: 'rules.ts', scan: 'scan.ts', docs: 'docs.ts', match: 'match.ts' },
   serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },
   server: { runtime: 'runtime.ts', cookies: 'cookies.ts', session: 'session.ts' },
   spec: {},

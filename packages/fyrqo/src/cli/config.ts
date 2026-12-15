@@ -23,6 +23,7 @@ import type {
   PathRule,
   SecurityCheck,
   RouteLists as SpecRouteLists,
+  VersionRule,
 } from '#spec'
 import type { DepEquivalent } from './add.ts'
 import { resolveClients } from './clients.ts'
@@ -756,9 +757,11 @@ export interface ApiConfig {
    * `preview` and production builds (which then carry none of it).
    */
   validateResponses?: Env<boolean>
-  docs?: Omit<ApiDocsOptions, 'tryIt'> & {
+  docs?: Omit<ApiDocsOptions, 'tryIt' | 'services' | 'client'> & {
     /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */
     enabled?: Env<boolean>
+    /** `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher. */
+    clients?: string[]
     /** Default `/docs/api`. */
     path?: string
     tryIt?: Env<boolean>
@@ -784,7 +787,7 @@ export interface ResolvedApi {
   /** Serve the document at this path. */
   openapiPath: string | null
   output: string | null
-  docs: (ApiDocsOptions & { path: string; staticOut: string | null }) | null
+  docs: (ApiDocsOptions & { path: string; staticOut: string | null; clients: string[] }) | null
   /** `api.toJsonSchema`. */
   toJsonSchema: JsonSchemaConverter | null
   /** `api.base`, when set. */
@@ -840,12 +843,14 @@ async function resolveApi(
     ...(o?.include ? { include: o.include } : {}),
     ...(o?.exclude ? { exclude: o.exclude } : {}),
     ...(api?.webhooks ? { webhooks: api.webhooks } : {}),
+    ...(enforced?.version ? { version: documentedVersion(enforced.version) } : {}),
   }
   let docs: ResolvedApi['docs'] = null
   if (docsOn && dc) {
-    const { enabled: _e, path, tryIt, staticExport, ...rest } = dc
+    const { enabled: _e, path, tryIt, staticExport, clients, ...rest } = dc
     docs = {
       ...rest,
+      clients: clients ?? [],
       path: path ?? d.API_DOCS_PATH,
       tryIt: resolveEnv(tryIt, stage, d.API_DOCS_TRY_IT),
       staticOut: staticExport?.enabled ? (staticExport.out ?? d.API_DOCS_STATIC_OUT) : null,
@@ -932,6 +937,13 @@ function enforcedApi(
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
+
+/** `api.version` as the document says it (`x-fyrqo-version`): its full path, with `api.base`. */
+const documentedVersion = (v: VersionRule): NonNullable<OpenApiOptions['version']> => ({
+  header: v.header,
+  path: `${v.prefix}/${v.segment}`,
+  ...(v.default === undefined ? {} : { default: v.default }),
+})
 
 /** `rust` with its defaults; `genDir` is relative to the project root. */
 function resolveRust(
