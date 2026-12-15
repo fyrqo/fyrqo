@@ -152,7 +152,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ before/after hooks (global, layout, route, method), background, ctx.defer, both runtimes ([fe5da81](https://github.com/fyrqo/fyrqo/commit/fe5da81), 2026-12-14)
 - ✅ locals typed from what before hooks return, ctx.route.id, hooks on channel connections, #[fyrqo::before]/#[fyrqo::after] in Rust crates ([3de0fef](https://github.com/fyrqo/fyrqo/commit/3de0fef), 2026-12-15)
 - ✅ typed cache, the server response cache for pages and endpoints with stores and tags (prerender, revalidate, cache, revalidateTag), both runtimes; fyrqo routes lists what a build serves ([ee06bb7](https://github.com/fyrqo/fyrqo/commit/ee06bb7), 2026-12-14)
-- the route rules model (rules in config, layouts, routes and methods, with precedence), CDN purge by tag, fyrqo routes showing the effective rules of each route
+- ✅ the route rules model (rules in config, layouts, routes and methods, with precedence), CDN purge by tag, fyrqo routes showing the effective rules of each route ([a96e435](https://github.com/fyrqo/fyrqo/commit/a96e435), 2026-12-15)
 - ✅ typed errors, dev response validation, client timeout, retry and hooks ([21d2c2a](https://github.com/fyrqo/fyrqo/commit/21d2c2a), 2026-12-14)
 - ✅ clients from OpenAPI documents, fyrqo api diff ([6c9df0e](https://github.com/fyrqo/fyrqo/commit/6c9df0e), 2026-12-15)
 - services: config, build, dev, isolation check, generated types
