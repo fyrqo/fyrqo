@@ -765,6 +765,10 @@ export const configSpec: Spec = {
   type: 'object',
   keys: {
     adapter: { type: 'any', doc: 'Deployment adapter. Default: `fyrqo/adapters/bun`.' },
+    plugins: {
+      type: 'any',
+      doc: 'Plugins (`definePlugin()`), around the hooks, layouts and routes, in this order. None unless listed.',
+    },
     backend: {
       type: 'object',
       doc: 'Which runtime serves the app, and which routes.',

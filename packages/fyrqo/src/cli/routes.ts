@@ -84,12 +84,18 @@ export function formatRouteReport(
   ].join('\n')
 }
 
-/** One line per rule of a page or method: its value, and where it came from. */
+/** One line per rule of a page or method: its value, and where it came from. A plugin's key (RFC 0031) as JSON. */
 function ruleLines(target: string, rules: ResolvedRules): string[] {
-  return RULE_KEYS.filter((key) => rules.from[key] !== undefined).map((key) => {
-    const value = rules.off.includes(key) ? 'off' : describeRule(rules, key)
-    return `    ${target.padEnd(7)} ${key}: ${value}  ← ${rules.from[key]}`
-  })
+  const line = (key: string, value: string) =>
+    `    ${target.padEnd(7)} ${key}: ${value}  ← ${rules.from[key]}`
+  return [
+    ...RULE_KEYS.filter((key) => rules.from[key] !== undefined).map((key) =>
+      line(key, rules.off.includes(key) ? 'off' : describeRule(rules, key)),
+    ),
+    ...Object.entries(rules.plugins ?? {}).map(([key, value]) =>
+      line(key, value === null ? 'off' : JSON.stringify(value)),
+    ),
+  ]
 }
 
 /** A rule's value in words. */

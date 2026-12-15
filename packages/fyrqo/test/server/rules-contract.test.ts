@@ -9,6 +9,7 @@ import type { RouteDef } from '../../src/router/index.ts'
 import { pathRules } from '../../src/router/rules.ts'
 import { type AppOptions, createHandler } from '../../src/server/handler.ts'
 import { json } from '../../src/server/index.ts'
+import { definePlugin, pluginHost } from '../../src/server/plugins.ts'
 
 const version = { header: 'Api-Version', prefix: '', segment: 'v{version}', default: '1' }
 const bearer = { type: 'http' as const, scheme: 'bearer' }
@@ -240,5 +241,79 @@ describe('app.trailingSlash with rules and versions (the same in crates/fyrqo/te
     expect(r.headers.get('cache-control')).toBe('max-age=7')
     // No header: the default version's, with its timeout.
     expect((await send(h, '/slow/')).status).toBe(504)
+  })
+})
+
+describe('plugins with the API contract (RFC 0031 §1)', () => {
+  /** An app with one plugin that records its rule and the answer's lifecycle headers its `after` sees. */
+  const recorded = (routes: RouteDef[]) => {
+    const seen: unknown[] = []
+    const watch = definePlugin({
+      name: 'watch',
+      before: (_ctx, rule) => void seen.push(rule ?? 'none'),
+      after: ({ response }) =>
+        void seen.push(`after ${response.status} ${response.headers.get('deprecation') ?? '-'}`),
+    })
+    const plugins = pluginHost([watch], routes)
+    const h = createHandler({
+      manifest: { islands: {}, loader: '' },
+      routes,
+      plugins,
+      options: {
+        trustedOrigins: [],
+        builtins: [],
+        dev: false,
+        api: { version, security: { bearer }, securityCheck: 'enforce' },
+      },
+      hooks: { audit: () => {} },
+    })
+    return { h, seen }
+  }
+  /** `route({ … rules })` with the plugin's key, set as written (no plugin is installed for the framework's types). */
+  const withWatch = <T extends object>(handler: T, rule: unknown): T => {
+    const meta: unknown = Reflect.get(handler, 'openapi')
+    Object.assign(Object(meta), { rules: { watch: rule } })
+    return handler
+  }
+
+  test('a missing credential (401) runs nothing of the plugins', async () => {
+    const { h, seen } = recorded([
+      endpoint('/secret', { GET: route({ security: ['bearer'] }, () => json(true)) }),
+    ])
+    expect((await send(h, '/secret')).status).toBe(401)
+    expect(seen).toEqual([])
+    const ok = await send(h, '/secret', { headers: { authorization: 'Bearer t' } })
+    expect(ok.status).toBe(200)
+    expect(seen).toEqual(['none', 'after 200 -'])
+  })
+
+  test("an endpoint picked by its version header: its version's rules, and after sees its lifecycle", async () => {
+    const { h, seen } = recorded([
+      endpoint('/v1/items', {
+        GET: withWatch(
+          route({ deprecated: '2026-12-01' }, () => json(1)),
+          'v1',
+        ),
+      }),
+      endpoint('/v2/items', {
+        GET: withWatch(
+          route({}, () => json(2)),
+          'v2',
+        ),
+      }),
+    ])
+    expect(await (await send(h, '/items', { headers: { 'api-version': '2' } })).json()).toBe(2)
+    expect(await (await send(h, '/items')).json()).toBe(1)
+    expect(seen).toEqual(['v2', 'after 200 -', 'v1', 'after 200 @1796083200'])
+  })
+
+  test("a timeout's 504 goes through the plugins' after, as any answer does", async () => {
+    const { h, seen } = recorded([
+      endpoint('/v1/slow', {
+        GET: route({ rules: { timeout: 5 } }, () => new Promise<Response>(() => {})),
+      }),
+    ])
+    expect((await send(h, '/slow')).status).toBe(504)
+    expect(seen).toEqual(['none', 'after 504 -'])
   })
 })

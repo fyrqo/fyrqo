@@ -17,7 +17,13 @@ import { type Address, certificateNames } from '../listen.ts'
 import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
 import { type Connection, createServer, type FyrqoServer } from '../server.ts'
-import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
+import {
+  drainAndClose,
+  onSignals,
+  type Running,
+  shutdownTimeout,
+  startOrClose,
+} from '../shutdown.ts'
 import { type TlsMaterial, tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
@@ -362,6 +368,12 @@ export async function serveNode(
   const admin = opts.admin
     ? await adminFront(server, opts.admin, opts.host, adminListener)
     : undefined
+  // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
+  await startOrClose(server, async () => {
+    for (const f of fronts) destroyFront(f)
+    admin?.closeAllConnections()
+    await Promise.all([...fronts.map(closeFront), admin ? closeAdmin(admin) : undefined])
+  })
   let unwatch = (): void => {}
   if (tls) {
     const pem = (path: string): Buffer => readFileSync(path)

@@ -15,7 +15,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'fyrqo-unused-'))
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 
 /** The framework modules (relative to `src`) the client bundle of an island with this code holds. */
-async function modules(name: string, code: string): Promise<string[]> {
+async function modules(name: string, code: string, server = false): Promise<string[]> {
   const entry = join(tmp, `${name}.tsx`)
   writeFileSync(entry, code)
   const result = await Bun.build({
@@ -24,7 +24,9 @@ async function modules(name: string, code: string): Promise<string[]> {
     format: 'esm',
     minify: false,
     define: builtInEnv(false),
-    plugins: [frameworkResolver(tmp), fyrqoPlugin({ mode: 'dom', root: tmp })],
+    plugins: server
+      ? [frameworkResolver(tmp)]
+      : [frameworkResolver(tmp), fyrqoPlugin({ mode: 'dom', root: tmp })],
   })
   if (!result.success) throw new Error(result.logs.map((l) => l.message).join('\n'))
   const text = await (result.outputs[0] as Blob).text()
@@ -119,4 +121,34 @@ export default function Count() {
       expect(within(found, others)).toEqual([])
     })
   }
+})
+
+/** A server entry as the build writes it (`createApp` of the generated `server-entry.js`), with `extra` passed in. */
+const serverEntry = (
+  imports: string,
+  extra: string,
+): string => `import { createHandler } from '@fyrqo/server'
+${imports}
+const routes = []
+export const app = createHandler({ routes, manifest: { islands: {}, loader: '' }${extra} })
+`
+
+describe('unused costs nothing on the server (RFC 0017, RFC 0031)', () => {
+  test('an app without plugins, onStart or onStop bundles none of their code', async () => {
+    const found = await modules('server-plain', serverEntry('', ''), true)
+    expect(found).toContain('server/handler.ts')
+    expect(within(found, ['server/plugins.ts', 'router/plugins.ts'])).toEqual([])
+  })
+
+  test('the entry of an app that has them passes them in, and only then are they there', async () => {
+    const found = await modules(
+      'server-plugins',
+      serverEntry(
+        "import { definePlugin, pluginHost, serverLifecycle } from '@fyrqo/server'",
+        ", plugins: pluginHost([definePlugin({ name: 'a' })], routes), lifecycle: serverLifecycle",
+      ),
+      true,
+    )
+    expect(within(found, ['server/plugins.ts'])).toEqual(['server/plugins.ts'])
+  })
 })

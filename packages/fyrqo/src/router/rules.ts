@@ -1,9 +1,9 @@
 /**
  * Route rules (RFC 0019 §7): one set of keys (`cache`, `rateLimit`, `headers`, `cors`, `bodyLimit`, `timeout`,
- * `revalidate`, `prerender`) at four levels. `rules` in the config by path, `export const rules` in a `+layout` (for
- * everything below it), a `+page` or a `+server`, and `rules` in one method's `route({ … })`. The levels apply in that
- * order and the most specific wins per key; `null` turns a key off at any level. What a handler sets on its response
- * still wins over all of them.
+ * `revalidate`, `prerender`, and each listed plugin's own, RFC 0031) at four levels. `rules` in the config by path,
+ * `export const rules` in a `+layout` (for everything below it), a `+page` or a `+server`, and `rules` in one method's
+ * `route({ … })` (a page's `action` for a POST to it). The levels apply in that order and the most specific wins per
+ * key; `null` turns a key off at any level. What a handler sets on its response still wins over all of them.
  *
  * Both runtimes take the levels resolved here: the TS server from the route modules, the Rust runtime from the build
  * (`RouteRuleSet`), so neither works precedence out on its own. The config's path rules match the request's path,
@@ -12,6 +12,7 @@
 import { duration } from '#config/duration'
 import { pathMatches } from '#config/paths'
 import type * as Spec from '#spec'
+import type { PluginRules } from './plugins.ts'
 import {
   type CacheHeader,
   cacheControlOf,
@@ -24,8 +25,14 @@ import type { RateLimit } from './types.ts'
 
 export type { RateLimit }
 
-/** The rules of a path, a layout, a route or a method. `null` turns a key off. */
-export interface Rules {
+/**
+ * The rules of a path, a layout, a route or a method: the built-in keys, and each installed plugin's own key (RFC 0031
+ * §1, typed by `fyrqo sync`). `null` turns a key off.
+ */
+export type Rules = [keyof PluginRules] extends [never] ? BuiltinRules : BuiltinRules & PluginRules
+
+/** The built-in rule keys. */
+export interface BuiltinRules {
   /** `Cache-Control` when the handler sets none: a string, the directives as an object, or `false` (`no-store`). */
   cache?: CacheHeader | null
   /** `limit` requests per `window` seconds, per `key`: past it, a 429 before anything of the route runs. */
@@ -66,6 +73,8 @@ export interface RuleLevel {
 
 /** What a module exports that the rules stand for: `rules`, and the shorthands of its keys. */
 export interface RuleExports {
+  /** A page's `action`: a POST to the page is a target of its own (`'action'`). */
+  action?: unknown
   rules?: Rules
   cache?: CacheHeader
   rateLimit?: RateLimit
@@ -74,6 +83,8 @@ export interface RuleExports {
 }
 
 const isKey = (k: string): k is RuleKey => RULE_KEYS.some((r) => r === k)
+/** A plugin's name, as `definePlugin` takes it: the shape of its key in `rules`. */
+export const PLUGIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -89,16 +100,27 @@ export function moduleRules(mod: RuleExports | undefined): Rules | undefined {
   return own ? { ...out, ...own } : Object.keys(out).length > 0 ? out : undefined
 }
 
-/** `rules` read from an untyped value (a literal the Rust build read, the config): the rules, or why not. */
-export function parseRules(v: unknown, where: string): Rules {
+/**
+ * `rules` read from an untyped value (a literal the Rust build read, the config): the rules, or why not. A key that is
+ * not a built-in one is a plugin's (RFC 0031), kept as written: with `plugins` (the listed plugins' names), one that
+ * names none of them is refused too.
+ */
+export function parseRules(v: unknown, where: string, plugins?: readonly string[]): Rules {
   if (!isRecord(v)) throw new Error(`${where}: \`rules\` is an object of route rules`)
   const out: Rules = {}
   const fail = (key: string, want: string): never => {
     throw new Error(`${where}: \`rules.${key}\` is ${want}`)
   }
   for (const [key, value] of Object.entries(v)) {
-    if (!isKey(key))
-      throw new Error(`${where}: \`rules.${key}\` is not a rule (${RULE_KEYS.join(', ')})`)
+    if (!isKey(key)) {
+      if (!PLUGIN_NAME.test(key) || (plugins && !plugins.includes(key)))
+        throw new Error(
+          `${where}: \`rules.${key}\` is not a rule (${[...RULE_KEYS, ...(plugins ?? [])].join(', ')})`,
+        )
+      // A plugin's value: its own schema checks it.
+      if (value !== undefined) Reflect.set(out, key, value)
+      continue
+    }
     if (value === undefined) continue
     if (value === null) {
       out[key] = null
@@ -262,6 +284,12 @@ export function resolveLevel(rules: Rules | undefined, from: string): ResolvedRu
         break
     }
   }
+  // The plugins' keys (RFC 0031) as written: `null` is a value of theirs too (their hooks off).
+  for (const [key, value] of Object.entries(rules ?? {}))
+    if (!isKey(key) && value !== undefined) {
+      out.plugins = { ...out.plugins, [key]: value }
+      out.from[key] = from
+    }
   return out
 }
 
@@ -301,6 +329,12 @@ export function overlay(base: ResolvedRules, next: Spec.RouteRules): ResolvedRul
       const h = next.headers
       if (h) out.headers = mergeHeaders(out.headers, h)
     } else setKey(out, next, key)
+  }
+  // The plugins' keys: the last level that sets one wins it.
+  for (const [key, value] of Object.entries(next.plugins ?? {})) {
+    out.plugins = { ...out.plugins, [key]: value }
+    const from = next.from?.[key]
+    if (from !== undefined) out.from[key] = from
   }
   return out
 }
@@ -371,16 +405,21 @@ export function routeLevels(
     endpoint?: RuleExports
   },
   target: 'page' | string,
-  /** A method's own rules; by default its `route({ rules })`, read from the handler. */
-  method: (target: string) => Rules | undefined = (m) =>
-    methodRules(route.endpoint ? Reflect.get(route.endpoint, m) : undefined),
+  /** A method's own rules; by default its `route({ rules })`, read from the handler (the page's `action`'s). */
+  method: (target: string) => Rules | undefined = (m) => {
+    const of = m === ACTION ? route.page : route.endpoint
+    return methodRules(of && Reflect.get(of, m))
+  },
 ): RuleLevel[] {
   const levels: RuleLevel[] = (route.ruleLayouts ?? route.layouts).map((l, i) => ({
     from: route.layoutIds?.[i] ?? `${route.id}#layout${i}`,
     rules: l.rules,
   }))
-  if (target === 'page') {
+  if (target === 'page' || target === ACTION) {
     levels.push({ from: ruleSource.page(route.id), rules: moduleRules(route.page) })
+    // A POST to the page: its `action`'s own `route({ rules })` over the page's.
+    if (target === ACTION)
+      levels.push({ from: ruleSource.method(route.id, 'POST'), rules: method(target) })
     return levels
   }
   levels.push({ from: ruleSource.endpoint(route.id), rules: moduleRules(route.endpoint) })
@@ -388,10 +427,16 @@ export function routeLevels(
   return levels
 }
 
-/** The config's `rules` as the runtimes take them: in order, without headers (those are in the header rules). */
-export function pathRules(config: Record<string, Rules> | undefined): Spec.RulesByPath[] {
+/**
+ * The config's `rules` as the runtimes take them: in order, without headers (those are in the header rules). A key
+ * that is not a built-in one must name a listed plugin (`plugins`).
+ */
+export function pathRules(
+  config: Record<string, Rules> | undefined,
+  plugins: readonly string[] = [],
+): Spec.RulesByPath[] {
   return Object.entries(config ?? {}).flatMap(([path, rules]) => {
-    const { headers: _, ...rest } = parseRules(rules, `rules['${path}']`)
+    const { headers: _, ...rest } = parseRules(rules, `rules['${path}']`, plugins)
     const resolved = resolveLevel(rest, path)
     return Object.keys(resolved.from).length > 0 ? [{ path, rules: resolved }] : []
   })
@@ -412,15 +457,19 @@ export function buildRules(
   return overlay(out, mergeRules(routeLevels(route, target, method)))
 }
 
+/** The target of a POST to a page (its `action`): the page's rules, then the action's own `route({ rules })`. */
+export const ACTION = 'action'
+
 /** The methods an endpoint (`+server.ts`) exports a handler for. */
 export const ENDPOINT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
 
-/** What a route answers: `'page'` for its page, and its endpoint's methods. */
-export function routeTargets(route: { page?: unknown; endpoint?: object }): string[] {
+/** What a route answers: `'page'` for its page, `'action'` for a POST to it, and its endpoint's methods. */
+export function routeTargets(route: { page?: object; endpoint?: object }): string[] {
   const methods = ENDPOINT_METHODS.filter(
     (m) => route.endpoint !== undefined && Reflect.get(route.endpoint, m) !== undefined,
   )
-  return [...(route.page ? ['page'] : []), ...methods]
+  const action = route.page !== undefined && Reflect.get(route.page, 'action') !== undefined
+  return [...(route.page ? ['page'] : []), ...(action ? [ACTION] : []), ...methods]
 }
 
 /** A layout's rules are named by its file under the routes folder, without the extension (`admin/+layout`). */
@@ -434,7 +483,7 @@ export function layoutSource(routesDir: string, file: string): string {
 /** What a route file says of the rules, read without running it (the Rust build, `fyrqo routes`). */
 export interface FileRules {
   exports: RuleExports
-  /** The endpoint's methods, each with its own `route({ rules })`. */
+  /** The endpoint's methods (a page's `action`), each with its own `route({ rules })`. */
   methods: Record<string, Rules | undefined>
 }
 
@@ -455,7 +504,9 @@ export function fileRoute(
   method: (target: string) => Rules | undefined
 } {
   const endpoint = r.endpoint ? read(r.endpoint) : undefined
+  const page = r.page ? read(r.page) : undefined
   const methods = Object.fromEntries(Object.keys(endpoint?.methods ?? {}).map((m) => [m, true]))
+  const action = page && ACTION in page.methods ? { action: true } : {}
   const layouts = r.ruleLayouts ?? r.layouts
   return {
     route: {
@@ -466,9 +517,9 @@ export function fileRoute(
         return rules ? { rules } : {}
       }),
       layoutIds: layouts.map((f) => layoutSource(routesDir, f)),
-      ...(r.page ? { page: read(r.page).exports } : {}),
+      ...(page ? { page: { ...page.exports, ...action } } : {}),
       ...(endpoint ? { endpoint: { ...endpoint.exports, ...methods } } : {}),
     },
-    method: (m) => endpoint?.methods[m],
+    method: (m) => (m === ACTION ? page?.methods[m] : endpoint?.methods[m]),
   }
 }

@@ -50,6 +50,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `adapter` | `any` | — | Deployment adapter. Default: `fyrqo/adapters/bun`. |
+| `plugins` | `any` | — | Plugins (`definePlugin()`), around the hooks, layouts and routes, in this order. None unless listed. |
 | `backend` | `object` | — | Which runtime serves the app, and which routes. |
 | `backend.runtime` | `"ts" \| "rust"` | `"ts"` | Chosen at build time; `--runtime` or `FYRQO_RUNTIME` override it. |
 | `backend.routes` | `object` | — | Which routes this build serves. None set: every route. A route left out is not built and answers 404; `--include` / `--exclude` or `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow it at deploy time. |

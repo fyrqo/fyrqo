@@ -299,6 +299,11 @@ struct Inner {
     i18n: Option<Arc<crate::i18n::I18n>>,
     /// `security.report`: the script inventory pages are compared with, and where reports go.
     monitor: Option<Arc<crate::inventory::Monitor>>,
+    /// The plugins (RFC 0031), in the config's order: empty, none of their code runs.
+    plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
+    /// `onStart` / `onStop` of the plugins and `src/hooks.ts`, and its one start (every caller awaits the same).
+    life: Arc<crate::plugin::Lifecycle>,
+    life_started: std::sync::OnceLock<Shared<BoxFuture<'static, std::result::Result<(), String>>>>,
 }
 
 /// A Fyrqo app: a WinterTC-style fetch handler (`app.fetch(request, platform)`).
@@ -336,6 +341,11 @@ pub struct AppBuilder {
     job_queue: Option<Arc<dyn crate::jobs::JobQueue>>,
     session_store: Option<Arc<dyn crate::session::SessionStore>>,
     pubsub: Option<Arc<dyn crate::pubsub::PubSub>>,
+    plugins: Vec<Arc<dyn crate::plugin::Plugin>>,
+    /// A plugin the generated app could not make (its options): `build` fails with it.
+    plugin_error: Option<String>,
+    on_start: Option<InitFn>,
+    on_stop: Option<InitFn>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -653,6 +663,31 @@ impl AppBuilder {
         self.init = Some(f);
         self
     }
+    /// `onStart` in `src/hooks.ts` (RFC 0031 §5): after the plugins' own, before the server accepts connections.
+    pub fn on_start(mut self, f: InitFn) -> Self {
+        self.on_start = Some(f);
+        self
+    }
+    /// `onStop` in `src/hooks.ts`: once the server stops accepting, before the plugins' own.
+    pub fn on_stop(mut self, f: InitFn) -> Self {
+        self.on_stop = Some(f);
+        self
+    }
+    /// A plugin (RFC 0031), after the ones added before it: its `before` runs after theirs, its `after` before.
+    pub fn plugin(mut self, p: Arc<dyn crate::plugin::Plugin>) -> Self {
+        self.plugins.push(p);
+        self
+    }
+    /// A plugin as a `#[fyrqo::plugin]` function made it from its options: an `Err` fails [`AppBuilder::build`].
+    pub fn made_plugin(mut self, made: std::result::Result<Arc<dyn crate::plugin::Plugin>, String>) -> Self {
+        match made {
+            Ok(p) => self.plugins.push(p),
+            Err(e) => {
+                self.plugin_error.get_or_insert(e);
+            }
+        }
+        self
+    }
     pub fn fallback(mut self, f: Fallback) -> Self {
         self.fallbacks.push(f);
         self
@@ -763,7 +798,11 @@ impl AppBuilder {
         self
     }
 
-    pub fn build(self) -> std::result::Result<App, String> {
+    pub fn build(mut self) -> std::result::Result<App, String> {
+        if let Some(e) = self.plugin_error.take() {
+            return Err(e);
+        }
+        crate::plugin::add_routes(&self.plugins, &mut self.routes)?;
         // `server.fetch`: the limits of the app's `fetch` calls (one app per process, as `platform::set_current`).
         crate::fetch::configure(crate::fetch::Limits::from_options(self.options.fetch.as_ref()));
         if let Some(c) = self.options.cors_options() {
@@ -864,6 +903,9 @@ impl AppBuilder {
                 index: Arc::new(Mutex::new(crate::cache::Indexes { tagged: IndexMap::new(), seed: self.seed })),
                 timers: Mutex::new(IndexMap::new()),
                 max_entries: max,
+                life: Arc::new(crate::plugin::Lifecycle::new(self.plugins.clone(), self.on_start, self.on_stop)),
+                plugins: self.plugins,
+                life_started: std::sync::OnceLock::new(),
             }),
         })
     }
@@ -1204,13 +1246,56 @@ impl App {
             .clone()
     }
 
+    /// Whether the app has `onStart` or `onStop` (in its plugins or `src/hooks.ts`): servers then call
+    /// [`App::start`] before they accept connections, and [`App::stop`] once they stop.
+    pub fn has_lifecycle(&self) -> bool {
+        self.inner.life.any()
+    }
+
+    /// The app as `onStart` and `onStop` see it.
+    fn running(&self, env: Value) -> crate::plugin::RunningApp {
+        crate::plugin::RunningApp {
+            env,
+            kv: self.inner.kv.clone(),
+            db: self.inner.db.clone(),
+            files: self.inner.files.clone(),
+        }
+    }
+
+    /// Runs `onStart` of the plugins, then of `src/hooks.ts` (RFC 0031 §5), once: every call awaits the same run.
+    /// `Err` names the one that failed; what had started is stopped again.
+    pub fn start(&self, env: Value) -> impl Future<Output = std::result::Result<(), String>> + use<> {
+        let life = self.inner.life.clone();
+        let app = self.running(env);
+        self.inner
+            .life_started
+            .get_or_init(move || {
+                let boxed: BoxFuture<'static, std::result::Result<(), String>> =
+                    Box::pin(async move { life.start(&app).await });
+                boxed.shared()
+            })
+            .clone()
+    }
+
+    /// Runs `onStop` of `src/hooks.ts`, then of the plugins, last first: what has started stops, once.
+    pub async fn stop(&self, env: Value) {
+        self.inner.life.stop(&self.running(env)).await;
+    }
+
     pub async fn fetch(&self, request: Request, platform: Arc<dyn Platform>) -> Response {
-        // Hosts that never called `init` (Workers, tests) run it with the first request.
-        if self.inner.init.is_some() && self.init(Value::object(Vec::<(String, Value)>::new())).await.is_err() {
+        let unavailable = || {
             let mut r =
                 crate::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
             r.headers_mut().insert(http::header::RETRY_AFTER, http::HeaderValue::from_static("5"));
-            return r;
+            r
+        };
+        // Hosts that never called `start` (Workers, tests) run it with the first request.
+        if self.inner.life.any() && self.start(Value::object(Vec::<(String, Value)>::new())).await.is_err() {
+            return unavailable();
+        }
+        // Hosts that never called `init` (Workers, tests) run it with the first request.
+        if self.inner.init.is_some() && self.init(Value::object(Vec::<(String, Value)>::new())).await.is_err() {
+            return unavailable();
         }
         let inner = self.inner.clone();
         let (parts, body) = request.into_parts();
@@ -1598,6 +1683,10 @@ impl Inner {
                 Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
             }
         };
+        // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
+        if !self.plugins.is_empty() {
+            response = self.leave_plugins(&route, &ctx, response).await;
+        }
         // `security.report`: which route's inventory the page is compared with, on whatever response the hooks gave.
         if self.monitor.is_some() {
             response.extensions_mut().insert(crate::inventory::Routed(Arc::from(route.pattern.as_str())));
@@ -1618,6 +1707,31 @@ impl Inner {
         match self.matcher.find(&versioned) {
             Ok(Some(f)) if f.0.endpoint.is_some() && self.served(&versioned, platform) => Some(f),
             _ => None,
+        }
+    }
+
+    /// The plugins (RFC 0031) for a routed request, just before its guards: `derive` and `before` in order. What
+    /// answers on the request's headers alone (429, 401, the CSRF 403, 413) comes first, so a refused request runs
+    /// nothing of theirs. The answer of a `before` that answered, with the headers the hooks set.
+    async fn enter_plugins(&self, rules: &crate::spec::RouteRules, ctx: &Arc<Ctx>) -> Result<Option<Response>> {
+        if self.plugins.is_empty() {
+            return Ok(None);
+        }
+        let values = crate::plugin::rule_values(&self.plugins, rules);
+        let answered = crate::plugin::enter(&self.plugins, &values, ctx).await?;
+        Ok(answered.map(|r| with_headers(r, &Self::out_headers(ctx))))
+    }
+
+    /// The `after` hooks of the plugins that entered this request, last first; a throw answers with the error page.
+    async fn leave_plugins(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, response: Response) -> Response {
+        let entered = ctx.plugins_entered.lock().map(|mut e| std::mem::take(&mut *e)).unwrap_or_default();
+        if entered.is_empty() {
+            return response;
+        }
+        let values = crate::plugin::rule_values(&self.plugins, &self.rules_of(route, ctx));
+        match crate::plugin::leave(&self.plugins, &values, ctx, &entered, response).await {
+            Ok(r) => r,
+            Err(e) => self.from_thrown(e, ctx, Some(route)).await,
         }
     }
 
@@ -1700,15 +1814,8 @@ impl Inner {
     }
 
     async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, by_version: bool) -> Result<Response> {
-        // The route's `search` schema (the page's, else the endpoint's), from operations.json.
-        if let Some(op) = self.operations.get(&format!("SEARCH {}", route.pattern)) {
-            let strict = matches!(self.options.invalid_search, Some(crate::spec::AppOptionsInvalidSearch::Status400));
-            match crate::schema::parse_search(op, ctx, strict) {
-                Ok(v) => {
-                    let _ = ctx.search.set(v);
-                }
-                Err(issues) => return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx))),
-            }
+        if let Some(r) = self.parse_search(route, ctx) {
+            return Ok(r);
         }
         let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
         let wants_page = wants_page(route, ctx);
@@ -1775,6 +1882,9 @@ impl Inner {
         if let Some(r) = Self::over_body_limit(&rules, ctx) {
             return Ok(answer(r));
         }
+        if let Some(r) = self.enter_plugins(&rules, ctx).await? {
+            return Ok(answer(r));
+        }
         // The route's guards, outermost layout first: `false` is a 403, a thrown redirect or error answers.
         let guards: Vec<&LoadFn> = route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf).collect();
         if !guards.is_empty() {
@@ -1817,6 +1927,20 @@ impl Inner {
             return self.render_page(route, ctx, HeaderMap::new()).await.map(answer);
         }
         Ok(text("Method Not Allowed", 405))
+    }
+
+    /// The route's `search` schema (the page's, else the endpoint's), from operations.json: sets `ctx.search`, or
+    /// the 400 of a search that does not match it.
+    fn parse_search(&self, route: &Route, ctx: &Arc<Ctx>) -> Option<Response> {
+        let op = self.operations.get(&format!("SEARCH {}", route.pattern))?;
+        let strict = matches!(self.options.invalid_search, Some(crate::spec::AppOptionsInvalidSearch::Status400));
+        match crate::schema::parse_search(op, ctx, strict) {
+            Ok(v) => {
+                let _ = ctx.search.set(v);
+                None
+            }
+            Err(issues) => Some(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx))),
+        }
     }
 
     /// Whether this request may be answered from the shared cache: not in dev, a GET or HEAD, not a build render,

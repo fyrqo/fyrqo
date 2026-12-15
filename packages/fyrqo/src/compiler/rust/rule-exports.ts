@@ -1,11 +1,12 @@
 /**
  * What a route file says of its route rules (RFC 0019 §7), read from its source without running it: `export const
- * rules` and the shorthands (`cache`, `rateLimit`, `revalidate`, `prerender`), and each method's `route({ rules })`.
+ * rules` and the shorthands (`cache`, `rateLimit`, `revalidate`, `prerender`), and each method's `route({ rules })`
+ * (a page's `action`'s too).
  * `fyrqo routes` shows them; a value that is not a literal is named in `computed` and left out.
  */
 import { parseSync } from 'oxc-parser'
 import type { Rules } from '#router'
-import { ENDPOINT_METHODS, type FileRules, parseRules } from '#router/rules'
+import { ACTION, ENDPOINT_METHODS, type FileRules, parseRules } from '#router/rules'
 import { type Node, unwrapTs } from './emit.ts'
 import { rulesValue } from './options.ts'
 
@@ -30,7 +31,8 @@ export function readRuleExports(file: string, source: string): FileRules & { com
       if (typeof name !== 'string') continue
       const init = v.init ? unwrapTs(v.init) : undefined
       if (SHORTHANDS.has(name)) readExport(out, name, init, file)
-      else if (ENDPOINT_METHODS.some((m) => m === name))
+      // A page's `action` is the method of a POST to it.
+      else if (ENDPOINT_METHODS.some((m) => m === name) || name === ACTION)
         out.methods[name] = methodRules(out, name, init, file)
     }
   }

@@ -45,7 +45,8 @@ const FORBIDDEN: [object, string, string][] = [
 /** Loads what a Worker bundle has and makes its handlers, as its global scope does. */
 async function globalScope(): Promise<void> {
   // The modules the generated server entry and Worker entry import (`@fyrqo/*` resolve to these areas).
-  const { createHandler, memorySessionStore } = await import('#server')
+  const { createHandler, memorySessionStore, definePlugin, pluginHost, serverLifecycle } =
+    await import('#server')
   const { jobsHost, job } = await import('#jobs')
   const { memoryKv, memoryPubSub, sqlite } = await import('#data')
   const { defineStore } = await import('#store')
@@ -169,7 +170,29 @@ async function globalScope(): Promise<void> {
     hooks: { ...hooks, drivers: { pubsub: () => memoryPubSub() } },
   }
 
-  for (const app of [onWorkers, ownDrivers, inMemory]) {
+  // Plugins (RFC 0031), with every hook and a route, and `onStart`/`onStop`: on Workers they start on the first
+  // request, never in the global scope (a `setTimeout` or `fetch` in `onStart` is allowed there).
+  const tenant = definePlugin({
+    name: 'tenant',
+    rules: { '~standard': { version: 1, vendor: 'x', validate: (value: unknown) => ({ value }) } },
+    derive: () => ({ tenant: 'a' }),
+    before: () => {},
+    after: ({ response }) => response,
+    routes: { '/_tenant': { GET: () => new Response('t') } },
+    onStart: () => void setTimeout(() => {}, 0),
+    onStop: () => {},
+  })
+  const plugins = pluginHost([tenant], routes)
+  const withPlugins: App = {
+    ...shared,
+    routes: [...routes, ...(plugins?.routes ?? [])],
+    options,
+    hooks: { ...hooks, onStart: () => fetch('data:,started'), onStop: () => {} },
+    plugins,
+    lifecycle: serverLifecycle,
+  }
+
+  for (const app of [onWorkers, ownDrivers, inMemory, withPlugins]) {
     createHandler(app)
     // The Worker entry's own start: `configure({ ...options, drivers })` for `platformContext()`.
     const drivers = app.hooks?.drivers

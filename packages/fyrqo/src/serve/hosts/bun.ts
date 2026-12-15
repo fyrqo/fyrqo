@@ -6,7 +6,13 @@ import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
 import type { Memory } from '../profile.ts'
 import { createServer, type FyrqoServer } from '../server.ts'
-import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
+import {
+  drainAndClose,
+  onSignals,
+  type Running,
+  shutdownTimeout,
+  startOrClose,
+} from '../shutdown.ts'
 import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
@@ -224,6 +230,11 @@ export async function serveBun(
   })
   const servers = openAll(server, opts, tls, worker)
   const admin = opts.admin ? openAdmin(server, opts.admin, opts.host, worker) : undefined
+  const listeners = [...servers, ...(admin ? [admin] : [])]
+  // `onStart` (RFC 0031 §5) once every listener is open; a throw closes them and stops the start.
+  await startOrClose(server, () => {
+    for (const s of listeners) void s.stop(true)
+  })
   const tcp = servers.find((s) => s.port !== undefined)
   let removeSignals = (): void => {}
   const running: Running = {
@@ -241,10 +252,10 @@ export async function serveBun(
         async () => {
           removeSignals()
           // Graceful: no new connections; resolves when open responses are done.
-          await Promise.all([...servers, ...(admin ? [admin] : [])].map((s) => s.stop(false)))
+          await Promise.all(listeners.map((s) => s.stop(false)))
         },
         () => {
-          for (const s of [...servers, ...(admin ? [admin] : [])]) void s.stop(true)
+          for (const s of listeners) void s.stop(true)
         },
       ),
   }

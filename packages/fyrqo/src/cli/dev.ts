@@ -21,7 +21,12 @@ import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { removeStaleSessions } from './sessions.ts'
 
-type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & { jobs?: JobsHost }
+type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
+  jobs?: JobsHost
+  /** `onStart` and `onStop` of the plugins and hooks (RFC 0031 §5). */
+  start?(env: Record<string, unknown>): Promise<void>
+  stop?(): Promise<void>
+}
 
 /**
  * Whether a change the watcher of `dir` reports is the app's. A file in `workDir` is Fyrqo's own:
@@ -107,7 +112,10 @@ export async function dev(
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, async () => {
       // Local bindings run in workerd: stop it (and let `waitUntil` work finish) before leaving.
-      await Promise.race([platform?.dispose().catch(() => {}), Bun.sleep(5000)])
+      await Promise.race([
+        Promise.all([handler?.stop?.(), platform?.dispose()]).catch(() => {}),
+        Bun.sleep(5000),
+      ])
       cleanup()
       process.exit(0)
     })
@@ -219,7 +227,11 @@ export async function dev(
       }
       // The dev client is in `head`, so a CSP asked for in dev lists its hash too.
       devHeaders = await resolveHeaderRules(config, manifest as ClientManifest, devOptions, 'dev')
-      handler = createApp(manifest, { ...devOptions, headers: devHeaders })
+      const next = createApp(manifest, { ...devOptions, headers: devHeaders })
+      // `onStop` of the last build's plugins and hooks, then `onStart` of this one's (RFC 0031 §5): one copy runs.
+      await handler?.stop?.()
+      handler = next
+      await next.start?.(process.env)
       // Jobs (`src/jobs`): this build's runner takes over from the last one's (a memory queue starts empty).
       await jobsRunner?.stop(0)
       await firstPlatform

@@ -5,7 +5,13 @@ import type { CpuClock } from '../capacity.ts'
 import { serveJobsOnly } from '../jobs.ts'
 import { type Address, addressText, certificateNames } from '../listen.ts'
 import { type Connection, createServer } from '../server.ts'
-import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
+import {
+  drainAndClose,
+  onSignals,
+  type Running,
+  shutdownTimeout,
+  startOrClose,
+} from '../shutdown.ts'
 import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
@@ -258,6 +264,7 @@ export async function serveDeno(
         false,
       )
     : undefined
+  await startOrClose(server, () => abort.abort()) // `onStart` (RFC 0031 §5), all listeners open
   const first = servers.find((ds) => ds.addr.port !== undefined)
   let removeSignals = (): void => {}
   const running: Running = {

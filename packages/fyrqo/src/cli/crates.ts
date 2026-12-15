@@ -59,6 +59,8 @@ export interface CrateInfo {
   /** `#[derive(fyrqo::Data)]` types: their exact TS (the derive's `ts()`). */
   data: DataType[]
   worker: WorkerEntries
+  /** `#[fyrqo::plugin]` functions (RFC 0031): the paths of the makers the generated app calls. */
+  plugins?: string[]
 }
 
 const packageName = (toml: string): string | undefined =>
@@ -119,6 +121,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
   const structs: RustStruct[] = []
   const data: DataType[] = []
   const worker: WorkerEntries = { scheduled: [], queues: [], objects: [] }
+  const plugins: string[] = []
   for (const file of rsFiles(src)) {
     const code = stripComments(readFileSync(file, 'utf8'))
     const mod = modulePath(src, file)
@@ -151,6 +154,11 @@ export function scanCrate(dir: string): CrateInfo | undefined {
         hook: m[1] === 'before' ? 'before' : 'after',
       })
     }
+    // Plugins' Rust halves: the generated app adds each one the config lists, with its options. Their makers are
+    // named as export wrappers are: a function is one or the other, so the names never meet.
+    const plugin = /#\[\s*fyrqo\s*::\s*plugin\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+fn\s+([A-Za-z_]\w*)/g
+    for (let m = plugin.exec(code); m; m = plugin.exec(code))
+      if (m[1]) plugins.push(path(`${EXPORT_WRAPPER_PREFIX}${m[1]}`))
     const attr = /#\[\s*(?:fyrqo\s*::\s*)?export\s*\]/g
     for (let m = attr.exec(code); m; m = attr.exec(code)) {
       const rest = code.slice(m.index + m[0].length)
@@ -207,7 +215,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
       structs.push({ name: m[2] as string, fields })
     }
   }
-  return { package: pkg, ident, dir, exports, structs, data, worker }
+  return { package: pkg, ident, dir, exports, structs, data, worker, plugins }
 }
 
 /** The folders of the app's crates: `backend.crate` and the project root when they have a manifest, and their workspace members. */

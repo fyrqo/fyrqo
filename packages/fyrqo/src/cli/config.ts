@@ -15,7 +15,7 @@ import type { Rules } from '#router'
 import { pathRules } from '#router/rules'
 import { basePrefix } from '#router/scan'
 import type { ServeOptions } from '#serve'
-import type { AppOptions, CorsOptions } from '#server'
+import type { AppOptions, CorsOptions, Plugin } from '#server'
 import type {
   ApiOptions,
   CdnOptions,
@@ -31,6 +31,7 @@ import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
 import type { OgOptions } from './og.ts'
 import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
+import { checkPlugins } from './plugins.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import { configSpec } from './schema.ts'
 import type { TypeScriptOptions } from './sources.ts'
@@ -217,6 +218,11 @@ export type ServerOptions = Omit<
 export interface FyrqoConfig {
   /** Deployment adapter. Default: `fyrqo/adapters/bun`. */
   adapter?: Adapter
+  /**
+   * Plugins (RFC 0031), around `src/hooks.ts`, the layouts and the routes: `derive` and `before` in this order,
+   * `after` in reverse. None unless listed.
+   */
+  plugins?: readonly Plugin[]
   /** Which runtime serves the app, and what it serves. */
   backend?: BackendOptions
   /** The production server: compression, limits, proxies, request ids, health, logs, shutdown. */
@@ -571,6 +577,8 @@ export interface ResolvedConfig {
   root: string
   stage: Stage
   adapter: Adapter | undefined
+  /** `plugins`, checked (each one's `validate` has run). */
+  plugins: readonly Plugin[]
   backend: {
     runtime: Runtime
     routes: SpecRouteLists | undefined
@@ -632,8 +640,10 @@ export interface ConfigOverrides {
   runtime?: string | undefined
 }
 
-/** Identity helper that types `fyrqo.config.ts`. */
-export function defineConfig(config: FyrqoConfig): FyrqoConfig {
+/** Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. */
+export function defineConfig<const P extends readonly Plugin[] = readonly []>(
+  config: FyrqoConfig & { plugins?: P },
+): FyrqoConfig & { plugins?: P } {
   return config
 }
 
@@ -1138,6 +1148,7 @@ export async function loadConfig(
     root,
     stage,
     adapter: config.adapter,
+    plugins: checkPlugins(config),
     backend: { runtime, routes, crate: config.backend?.crate ?? d.RUST_CRATE, cors },
     server: config.server ?? {},
     typescript: config.typescript ?? {},
@@ -1207,9 +1218,15 @@ export async function loadConfig(
   return resolved
 }
 
-/** `rules`, resolved into the app's options: what both runtimes read. */
+/**
+ * `rules`, resolved into the app's options: what both runtimes read. A plugin's key (RFC 0031) names a listed plugin;
+ * its value goes as written (JSON), and the plugin's schema checks it on the server.
+ */
 function ruleOptions(config: FyrqoConfig): Pick<AppOptions, 'rules'> {
-  const rules = pathRules(config.rules)
+  const rules = pathRules(
+    config.rules,
+    (config.plugins ?? []).map((p) => p.name),
+  )
   return rules.length > 0 ? { rules } : {}
 }
 

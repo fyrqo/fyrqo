@@ -101,6 +101,18 @@ export const tenant = definePlugin({
   with the precedence RFC 0019 §6 defines.
 - **Where plugins apply:** app-wide in the config, per service (§3), and through their `rules` key per path, layout,
   route or method (RFC 0019 §7). A plugin's rule key is typed only when the plugin is installed.
+- **Plugin rules are route rules:** a plugin's key is a key of the same `rules`, at the same four levels (the config
+  by path, layouts, the page or endpoint, the method; a page's `action` for a POST to it) with the same precedence:
+  the most specific level that sets it wins, and `null` turns the plugin's hooks off there. Both runtimes take it
+  resolved with the built-in keys (`RouteRules.plugins`, with its source in `from`), so neither works precedence out
+  on its own, and `fyrqo routes` shows it. A key in the config's path rules must name a listed plugin; a plugin may
+  not take a built-in key's name. The page `action` level applies to the built-in keys too.
+- **Where plugins enter:** just before the guards. What refuses a request on its URL and headers alone answers first:
+  the trailing-slash 308, `handle`, the search 400, the locale redirect, the rate limit's 429, the missing
+  credential's 401 (`api.securityCheck`), the cross-site form's 403 and the body limit's 413. A refused request runs
+  no plugin code; the app's `after` hooks still see it. The plugins' `after` runs outermost on any answer of a request
+  they entered, with the operation's `Deprecation`/`Sunset` headers, a `timeout`'s 504 or an error page. An endpoint
+  picked by its `Api-Version` header runs with its version's route rules.
 - **Types:** `fyrqo sync` writes `.fyrqo/types/plugins.d.ts`, which extends `RequestContext` with every installed
   plugin's `derive` result and `Rules` with its rule keys. A plugin that isn't installed adds nothing to the types.
 - **Both runtimes:** each built-in plugin has a Rust half in the `fyrqo` crate behind a Cargo feature, enabled only
@@ -196,8 +208,12 @@ server: {
 ### 5. Lifecycle hooks
 
 - `onStart` and `onStop` exist in `src/hooks.ts`, in a service's hooks, and in plugins.
-- `onStart` runs before the server accepts connections. A failure stops the start with the error.
-- `onStop` runs after the server stops accepting, within `server.shutdown.timeout`, in reverse order.
+- `onStart` runs once every listener of §4 is open (each address, TLS with its certificates, HTTP/3, the admin port),
+  before the server answers requests: those that arrive meanwhile wait, and readiness says `starting`. A failure
+  closes the listeners and stops the start with the error. Jobs start after it. Each worker process runs its own.
+- `onStop` runs when the server stops: it stops accepting, the open requests drain, `onStop` runs in reverse order,
+  and the connections still open are closed, all within `server.shutdown.timeout`.
+- Hosts without a start (Workers, functions) run `onStart` on the first request, never in a Worker's global scope.
 - Both runtimes.
 
 ### 6. Body codecs

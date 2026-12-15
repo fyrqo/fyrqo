@@ -1140,3 +1140,71 @@ test("a channel's `before` hooks and a crate's #[fyrqo::before]/#[fyrqo::after] 
   )
   expect(app.code).not.toContain('.handler("gate"')
 })
+
+test('plugin rules, plugins and onStart / onStop (RFC 0031): wired only where written', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
+  const files: Record<string, string> = {
+    'src/routes/(admin)/+layout.tsx':
+      'export const rules = { tenant: { required: true } }\nexport default function L(props) { return <main>{props.children}</main> }',
+    'src/routes/(admin)/+page.tsx':
+      "import { route } from 'fyrqo/openapi'\nexport const rules = { tenant: null }\nexport const action = route({ rules: { tenant: { required: false } } }, async function save(ctx) { return { ok: true } })\nexport default function H() { return <h1>Home</h1> }",
+    'src/routes/api/+server.ts':
+      "import { json } from 'fyrqo/server'\nimport { route } from 'fyrqo/openapi'\nexport const rules = { tenant: {} }\nexport const POST = route({ rules: { tenant: { required: true } } }, async function post(ctx) { return json({ t: ctx.tenant }) })\nexport function GET(ctx) { return json({ t: ctx.tenant }) }",
+    'src/routes/(admin)/team/+page.tsx': 'export default function T() { return <p>team</p> }',
+    'src/routes/plain/+server.ts':
+      "import { json } from 'fyrqo/server'\nexport function GET() { return json({}) }",
+    'src/hooks.ts':
+      'export async function onStart({ env }) { return env.DB }\nexport function onStop() { return 1 }',
+  }
+  for (const [f, s] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    writeFileSync(join(root, f), s)
+  }
+  const plugins = [{ maker: 'my_crate::__fyrqo_export_tenant', options: '{"header":"x"}' }]
+  const app = await compileRustApp({ root, srcDir: join(root, 'src'), plugins })
+  /** The rule set the build resolved for a route, as the Rust app gets it (`r.rules = rule_set("…")`). */
+  const ruleSet = (id: string): unknown => {
+    const at = new RegExp(
+      `r\\.id = ${JSON.stringify(id).replace(/[()]/g, '\\$&')}\\.to_string\\(\\); r\\.rules = fyrqo::app::rule_set\\(("(?:[^"\\\\]|\\\\.)*")\\);`,
+    ).exec(app.code)
+    return at?.[1] ? JSON.parse(JSON.parse(at[1])) : undefined
+  }
+  expect(app.code).toContain(
+    'b = b.made_plugin(my_crate::__fyrqo_export_tenant(fyrqo::serde_json::from_str("{\\"header\\":\\"x\\"}").unwrap_or_default()));',
+  )
+  // The plugins' keys go in the route rules' own levels (RFC 0019 §7): the most specific wins, with its source.
+  expect(ruleSet('(admin)')).toEqual({
+    methods: {},
+    page: { off: [], from: { tenant: '(admin)' }, plugins: { tenant: null } },
+    action: { off: [], from: { tenant: '(admin) POST' }, plugins: { tenant: { required: false } } },
+  })
+  expect(ruleSet('(admin)/team')).toEqual({
+    methods: {},
+    page: { off: [], from: { tenant: '(admin)/+layout' }, plugins: { tenant: { required: true } } },
+  })
+  expect(ruleSet('api')).toEqual({
+    methods: {
+      GET: { off: [], from: { tenant: 'api' }, plugins: { tenant: {} } },
+      POST: { off: [], from: { tenant: 'api POST' }, plugins: { tenant: { required: true } } },
+    },
+  })
+  // A method with rules and no hooks is the plain handler.
+  expect(app.code).not.toContain('with_hooks')
+  // `ctx.tenant`: what the plugins derived, read as any ctx key.
+  expect(app.code).toContain('.get("tenant")')
+  expect(app.code).toContain('b = b.on_start(fyrqo::app::error_fn(m_src_hooks::f_onStart));')
+  expect(app.code).toContain(
+    'b = b.on_stop(fyrqo::app::error_fn(|v| async move { m_src_hooks::f_onStop(v) }));',
+  )
+  // Nothing for routes without rules, and no plugin lines without plugins.
+  expect(ruleSet('plain')).toBeUndefined()
+  const bare = await compileRustApp({ root, srcDir: join(root, 'src') })
+  expect(bare.code).not.toContain('made_plugin')
+})
+
+test('rules a Rust build cannot read are not portable', () => {
+  fails(
+    'const level = { tenant: null }\nexport const rules = level\nexport default function P() { return <p /> }',
+    /Write `rules` as a literal/,
+  )
+})

@@ -118,8 +118,20 @@ describe('the shorthands', () => {
 })
 
 describe('parseRules', () => {
+  test("a plugin's key (RFC 0031) is kept as written; with the listed plugins, only theirs", () => {
+    // Typed as the built-in keys alone: no plugin is installed for the framework's own types.
+    const kept: unknown = parseRules({ tenant: { required: true }, audit: null }, 'x')
+    expect(kept).toEqual({ tenant: { required: true }, audit: null })
+    const listed: unknown = parseRules({ tenant: 1 }, 'x', ['tenant'])
+    expect(listed).toEqual({ tenant: 1 })
+    expect(() => parseRules({ tenat: 1 }, 'x', ['tenant'])).toThrow(
+      '`rules.tenat` is not a rule (cache, rateLimit, headers, cors, bodyLimit, timeout, revalidate, prerender, tenant)',
+    )
+  })
+
   test('unknown keys and wrong values are errors that say where', () => {
-    expect(() => parseRules({ cach: 1 }, 'src/x.ts')).toThrow('`rules.cach` is not a rule')
+    expect(() => parseRules({ cach: 1 }, 'src/x.ts', [])).toThrow('`rules.cach` is not a rule')
+    expect(() => parseRules({ 'no-name': 1 }, 'src/x.ts')).toThrow('`rules.no-name` is not a rule')
     expect(() => parseRules({ bodyLimit: 'big' }, 'src/x.ts')).toThrow(
       '`rules.bodyLimit` is a number',
     )

@@ -36,6 +36,7 @@ pub mod multipart;
 pub mod options;
 pub mod paths;
 pub mod platform;
+pub mod plugin;
 pub mod pubsub;
 pub mod random;
 pub mod rate_limit;
@@ -64,11 +65,12 @@ pub use error::{Error, Result, error, not_found, other, redirect};
 pub use fyrqo_macros::bindings as __bindings;
 /// `#[fyrqo::export]`: call this function from TypeScript (see `fyrqo-macros`).
 /// `#[derive(fyrqo::Data)]`: the exact TypeScript type and JSON Schema of a type.
-pub use fyrqo_macros::{Data, after, before, export, queue, routes, scheduled};
+pub use fyrqo_macros::{Data, after, before, export, plugin, queue, routes, scheduled};
 pub use http::{self, Method, StatusCode};
 pub use js::Value;
 pub use options::{AppOptions, ClientManifest};
 pub use platform::{Platform, TestPlatform};
+pub use plugin::{Plugin, RunningApp};
 pub use render::Render;
 pub use response::{html, json, json_status, text};
 #[doc(hidden)]

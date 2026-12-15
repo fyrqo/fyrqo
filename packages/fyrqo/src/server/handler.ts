@@ -75,6 +75,7 @@ import type {
   Locale,
   PageModule,
   Params,
+  PluginContext,
   RequestContext,
   RouteDef,
   RouteInfo,
@@ -88,6 +89,7 @@ import {
   revalidateRule,
   runAfter,
   runBefore,
+  withPluginValues,
 } from '#router'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation } from '#spec'
@@ -118,6 +120,7 @@ import { type AppJobs, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
 import { field, platformEnv, platformTls } from './platform.ts'
+import type { PluginHost, RunningApp, serverLifecycle } from './plugins.ts'
 import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
 import { limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
@@ -171,7 +174,8 @@ export type ResponseChecker = (
 ) => Response | Promise<Response>
 
 /** What `handle` in `src/hooks.ts` receives: the request, before routing. */
-export type HookContext = Omit<RequestContext, 'params' | 'search' | 'route'>
+// The context of `handle`, which runs before routing and the plugins: none of their values yet.
+export type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'>
 
 /**
  * Parses a query string with a route module's `search` schema: the value for `ctx.search`, or
@@ -248,6 +252,13 @@ export interface Hooks {
   /** Where `security.report` sends change reports (pages whose scripts or security headers left the inventory). */
   securityReport?: SecurityReporter
   init?: Init
+  /**
+   * Runs before the server accepts connections, after the plugins' own (RFC 0031 §5); a throw stops the start. On
+   * hosts without a start (Workers, functions), before the first request is answered.
+   */
+  onStart?: (app: RunningApp) => unknown
+  /** Runs after the server stops accepting, before the plugins' own, within `server.shutdown.timeout`. */
+  onStop?: (app: RunningApp) => unknown
   /** The app's own data drivers, in place of the `data` options of the same name (RFC 0023). */
   drivers?: Drivers
   /** The app's own CDN purge by tag, for any CDN: in place of `app.cdn` (RFC 0019 §7). TypeScript runtime only. */
@@ -276,11 +287,29 @@ export interface App {
   seed?: Record<string, CacheEntry>
   /** `src/jobs/<name>.ts` modules and the code that runs them (RFC 0023). */
   jobs?: AppJobs
+  /**
+   * `plugins` of the config (RFC 0031), around `src/hooks.ts`, the layouts and the routes, in order:
+   * `pluginHost(plugins, routes)`, whose `routes` the caller adds to `routes`. Made by the caller, so an app without
+   * plugins bundles none of their code.
+   */
+  plugins?: PluginHost | undefined
+  /**
+   * `serverLifecycle`, for an app with `onStart` or `onStop` (in its plugins or `src/hooks.ts`): the handler then
+   * has `start` and `stop`. Passed in, so an app without them bundles none of it.
+   */
+  lifecycle?: typeof serverLifecycle | undefined
 }
 
 export type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
   /** Runs `init` from `src/hooks.ts` once (later calls get the same promise); servers call it at start. */
   init?(env?: Record<string, unknown>): Promise<void>
+  /**
+   * Runs `onStart` of the plugins, then of `src/hooks.ts` (once; later calls get the same promise). Servers call it
+   * before they accept connections; it rejects when one throws. Set only when something has `onStart` or `onStop`.
+   */
+  start?(env?: Record<string, unknown>): Promise<void>
+  /** Runs `onStop` of `src/hooks.ts`, then of the plugins, last first. Servers call it once they stop accepting. */
+  stop?(): Promise<void>
   /** Whether this deployment serves `path` (its route lists); servers ask it before a prerendered page. */
   served(path: string, platform?: unknown): boolean
   /** The app's jobs (`src/jobs`): servers start their runner, Workers hand them queue batches and cron ticks. */
@@ -1670,11 +1699,9 @@ export function createHandler(app: App): Handler {
       const mod = Object.hasOwn(app.channels, name) ? app.channels[name] : undefined
       if (mod) {
         // Browsers send cookies with cross-site WebSockets and EventSources: refuse those.
-        const ctx: HookRequestContext = Object.assign(base, {
-          params: {},
-          search: {},
-          route: channelInfo(name),
-        })
+        const ctx: HookRequestContext = withPluginValues(
+          Object.assign(base, { params: {}, search: {}, route: channelInfo(name) }),
+        )
         if (crossSite(ctx, trusted))
           return new Response('Cross-site channel connection', { status: 403 })
         // Opening a connection runs the hooks a route would: `src/hooks.ts`'s `before`, then the channel's own. An
@@ -1733,11 +1760,13 @@ export function createHandler(app: App): Handler {
     }
     // The request's context itself, not a copy: a spread would read every getter on it, and the request id is one
     // so that a request nobody logs or reports draws none.
-    const ctx: HookRequestContext = Object.assign(base, {
-      params: found.params as Params,
-      search: {},
-      route: routeInfo(found.route),
-    })
+    const ctx: HookRequestContext = withPluginValues(
+      Object.assign(base, {
+        params: found.params as Params,
+        search: {},
+        route: routeInfo(found.route),
+      }),
+    )
     const { route } = found
     if (reports) routeOfRequest.set(request, route.pattern)
     const record = observed(request)
@@ -1821,6 +1850,11 @@ export function createHandler(app: App): Handler {
           if (limited instanceof Response) return answer(limited)
           ctx.request = limited
         }
+        // The plugins (RFC 0031) enter here, after what refuses a request on its headers alone (429, 401, the CSRF
+        // 403, 413): a refused request runs nothing of theirs. Their rules are the route rules' own levels.
+        const entering = app.plugins?.enter(ctx, own)
+        const entered = entering && (await entering)
+        if (entered) return answer(withHeaders(entered, headers))
         const guarding = guard(route, ctx, leaf)
         const guarded = guarding && (await guarding)
         if (guarded) return answer(withHeaders(guarded, headers))
@@ -1881,12 +1915,17 @@ export function createHandler(app: App): Handler {
       apiOptions?.version?.header,
     )
     const after = hooksOf(app.hooks?.after, route.layouts, layoutAfter, leafAfter)
-    if (after.length === 0) return response
-    try {
-      return await timed(request, 'hooks', () => runAfter(after, ctx, response))
-    } catch (e) {
-      return fromThrown(e, ctx, headers, route)
-    }
+    let out = response
+    if (after.length > 0)
+      try {
+        out = await timed(request, 'hooks', () => runAfter(after, ctx, response))
+      } catch (e) {
+        out = await fromThrown(e, ctx, headers, route)
+      }
+    // The plugins' `after` hooks (RFC 0031), outside the app's: those that entered, last first.
+    return app.plugins
+      ? app.plugins.leave(ctx, out, (e) => fromThrown(e, ctx, headers, route))
+      : out
   }
 
   let initialized: Promise<void> | undefined
@@ -1999,7 +2038,8 @@ export function createHandler(app: App): Handler {
   respond.served = isServed
   if (jobs) respond.jobs = jobs
   if (app.hooks?.init) respond.init = init
-  return respond
+  // `onStart` and `onStop` (RFC 0031 §5): passed in by an app that has them, so one without bundles none of it.
+  return app.lifecycle?.(respond, app, () => contextStores(data)) ?? respond
 }
 
 /** The host's `env` bindings on a platform object, if it has them. */
@@ -2009,12 +2049,8 @@ function envOf(platform: unknown): Record<string, unknown> {
 
 /** The context of a request no route matched (an error page for it): no params, `ctx.route.id` is `null`. */
 const NO_ROUTE: RouteInfo = Object.freeze({ id: null })
-const unrouted = (base: HookContext): RequestContext => ({
-  ...base,
-  params: {},
-  search: {},
-  route: NO_ROUTE,
-})
+const unrouted = (base: HookContext): RequestContext =>
+  withPluginValues({ ...base, params: {}, search: {}, route: NO_ROUTE })
 
 /** `ctx.route` of a channel connection: the channel's path. */
 const channelInfos = new Map<string, HookRequestContext['route']>()

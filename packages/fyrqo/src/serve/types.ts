@@ -14,6 +14,16 @@ export interface FetchApp {
 /** What an app may run once before it answers requests: `init` in `src/hooks.ts`. Readiness waits for it. */
 export interface Starts {
   init?(env: Record<string, unknown>): unknown
+  /**
+   * `onStart` of the plugins and `src/hooks.ts` (RFC 0031 §5): awaited once every listener is open, before any request
+   * is answered (one that comes meanwhile waits); a throw closes the listeners and stops the start.
+   */
+  start?(env: Record<string, unknown>): Promise<void>
+  /**
+   * `onStop`, last first: run once the server has stopped accepting and is idle, before the connections still open
+   * are closed, within `shutdown.timeout`.
+   */
+  stop?(): Promise<void>
   /** Whether this deployment serves the page at `path` (its route lists): a prerendered page it doesn't is no file. */
   served?(path: string, platform: unknown): boolean
   /** Background jobs (`src/jobs`): the server starts their runner once `init` has run, and stops it on shutdown. */

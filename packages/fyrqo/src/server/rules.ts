@@ -6,7 +6,14 @@
  */
 import { pathMatches } from '#config/paths'
 import type { RouteDef } from '#router'
-import { mergeRules, NO_RULES, overlay, type ResolvedRules, routeLevels } from '#router/rules'
+import {
+  ACTION,
+  mergeRules,
+  NO_RULES,
+  overlay,
+  type ResolvedRules,
+  routeLevels,
+} from '#router/rules'
 import type * as Spec from '#spec'
 import { checkCors } from './cors.ts'
 
@@ -14,9 +21,12 @@ import { checkCors } from './cors.ts'
 /** For `route`'s page (`'page'`) or one method of its endpoint, at `path`; `route` `null`: the path's alone. */
 export type RulesOf = (route: RouteDef | null, target: string, path: string) => ResolvedRules
 
-/** What answers a request to `route`: its page, or the method of its endpoint (`HEAD` is `GET`'s). */
+/**
+ * What answers a request to `route`: its page (its `action` for a POST), or the method of its endpoint (`HEAD` is
+ * `GET`'s).
+ */
 export function targetOf(route: RouteDef, method: string, wantsPage: boolean): string {
-  if (!route.endpoint || wantsPage) return 'page'
+  if (!route.endpoint || wantsPage) return method === 'POST' && route.page?.action ? ACTION : 'page'
   return method === 'HEAD' ? 'GET' : method
 }
 

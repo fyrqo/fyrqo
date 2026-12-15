@@ -1,5 +1,5 @@
 //! Route rules (RFC 0019 §7) on the Rust runtime: what a request's route and path say about its cache, rate limit,
-//! headers, CORS, body limit, timeout and response cache.
+//! headers, CORS, body limit, timeout and response cache, and the plugins' own keys (RFC 0031).
 //!
 //! The build resolves each route's levels (its layouts outside in, the route, the method) into a
 //! [`RouteRuleSet`](crate::spec::RouteRuleSet), so precedence is worked out once, in TypeScript
@@ -30,6 +30,13 @@ pub fn overlay(base: &RouteRules, next: &RouteRules) -> RouteRules {
         }
         out.off.retain(|k| k != key);
         take(&mut out, next, key);
+    }
+    // The plugins' keys (RFC 0031): the last level that sets one wins it (`null` too: their hooks off).
+    for (key, value) in &next.plugins {
+        out.plugins.insert(key.clone(), value.clone());
+        if let Some(from) = next.from.get(key) {
+            out.from.insert(key.clone(), from.clone());
+        }
     }
     out
 }

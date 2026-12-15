@@ -13,10 +13,14 @@ pub fn rule_set(json: &str) -> crate::spec::RouteRuleSet {
     serde_json::from_str(json).unwrap_or_default()
 }
 
-/// A route's own rules for its page (`page`) or one method: the build's, else those of its module's fields (an app
-/// made by hand: `rate_limit`, `revalidate`, `cache`).
+/// A route's own rules for its page (`page`; its `action` for a POST) or one method: the build's, else those of its
+/// module's fields (an app made by hand: `rate_limit`, `revalidate`, `cache`).
 fn own_rules(route: &Route, page: bool, method: &str) -> Option<RouteRules> {
-    let built = if page { route.rules.page.as_ref() } else { route.rules.methods.get(method) };
+    let built = match (page, method) {
+        (true, "POST") => route.rules.action.as_ref().or(route.rules.page.as_ref()),
+        (true, _) => route.rules.page.as_ref(),
+        (false, _) => route.rules.methods.get(method),
+    };
     if let Some(r) = built {
         return Some(r.clone());
     }

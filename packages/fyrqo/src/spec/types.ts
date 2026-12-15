@@ -558,6 +558,9 @@ export interface PathRule {
   exact?: boolean
 }
 
+/** A plugin's key in `rules`: any JSON value its schema takes, or `null`. */
+export type PluginRule = unknown
+
 /** A reader preference declared with `preference()` from `fyrqo/store`. */
 export interface Preference {
   /** Its key in the cookie. */
@@ -664,6 +667,8 @@ export interface RouteRules {
   revalidate?: RuleRevalidate
   /** Rendered once, at build time. */
   prerender?: boolean
+  /** The plugins' keys (RFC 0031), by plugin name: each one's value as written, `null` where it is turned off. */
+  plugins?: Record<string, PluginRule>
   /** The keys set to `null`: they turn off what a less specific level set. */
   off?: string[]
   /** Where each key came from: a config path, a layout, a route, a method. */
@@ -674,6 +679,8 @@ export interface RouteRules {
 export interface RouteRuleSet {
   /** The page's: its layouts', then its own. */
   page?: RouteRules
+  /** A POST to the page (its `action`): the page's, then the action's `route({ rules })`. */
+  action?: RouteRules
   /** The endpoint's, by method: its layouts', the endpoint's, then the method's. */
   methods?: Record<string, RouteRules>
 }

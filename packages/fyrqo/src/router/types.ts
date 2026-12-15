@@ -5,6 +5,7 @@ import type { JSX } from '#core'
 import type { Database, DriverInput, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
 import type { TlsPeer } from '#spec'
+import type { PluginValues } from './plugins.ts'
 
 export type { TlsPeer }
 
@@ -388,9 +389,12 @@ interface ContextBase<P, S, R = unknown> {
 /**
  * What loaders, actions and endpoints receive. Name the route to type `params` and `search`:
  * `RequestContext<'/blog/[slug]'>`. `RequestContext<{ slug: string }>` (params only) and plain
- * `RequestContext` work too.
+ * `RequestContext` work too. What the installed plugins' `derive` adds is on it (`ctx.tenant`).
  */
-export type RequestContext<R = Params> =
+export type RequestContext<R = Params> = OwnContext<R> & PluginValues
+
+/** `RequestContext` without what plugins add. */
+type OwnContext<R> =
   IsId<R> extends true
     ? R extends RouteId | LayoutId
       ? ContextBase<RouteParams<R>, SearchParams<R>, R>
@@ -519,6 +523,12 @@ export type BeforeResult = undefined | Response | { locals: Partial<Locals> }
 export type HookRequestContext = RequestContext & { route: RouteInfo<AnyRouteId | ChannelPath> }
 
 /**
+ * What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a
+ * plugin's types never depend on the app's list. Its own `derive` result is added to it.
+ */
+export type PluginContext = OwnContext<Params> & { route: RouteInfo<AnyRouteId | ChannelPath> }
+
+/**
  * A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel):
  * runs after routing and the guards, before the handler. It goes on (returns nothing), answers (returns a
  * `Response`), stops (`throw error(…)`, `throw redirect(…)`) or adds to `ctx.locals` (returns `{ locals: { user } }`).
@@ -554,7 +564,10 @@ export interface Idempotent {
 
 export interface PageModule {
   default: (props: DataPageProps<never>) => JSX.Element
-  /** Route rules for this page (RFC 0019 §7): over the config's and its layouts', under what the handler sets. */
+  /**
+   * Route rules for this page (RFC 0019 §7), and the plugins' keys (RFC 0031): over the config's and its layouts',
+   * under a POST's action's own and what the handler sets.
+   */
   rules?: Rules
   /** Limits requests to this page; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. */
   rateLimit?: RateLimit
@@ -632,7 +645,7 @@ export interface Fallback {
 
 export interface LayoutModule {
   default: (props: DataLayoutProps<never>) => JSX.Element
-  /** Route rules for every page and endpoint below this layout (RFC 0019 §7). */
+  /** Route rules for every page and endpoint below this layout (RFC 0019 §7), and the plugins' keys (RFC 0031). */
   rules?: Rules
   /** Covers every page and endpoint below this layout, before their own guards. */
   guard?: Guard
@@ -660,7 +673,10 @@ export interface EndpointModule {
   before?: readonly Before[]
   /** Run on the response, last first. */
   after?: readonly After[]
-  /** Route rules for every method (RFC 0019 §7); one method's own go in its `route({ rules })`. */
+  /**
+   * Route rules for every method (RFC 0019 §7), and the plugins' keys (RFC 0031); one method's own go in its
+   * `route({ rules })`.
+   */
   rules?: Rules
   /** Limits requests to this endpoint; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. */
   rateLimit?: RateLimit

@@ -65,6 +65,14 @@ test("fyrqo routes: each route's effective rules, and where each value came from
       'export const revalidate = settings.revalidate',
     ].join('\n'),
   )
+  file(
+    'admin/form/+page.tsx',
+    [
+      'export const rules = { tenant: { required: true } }',
+      'export const action = route({ rules: { tenant: null, bodyLimit: 10 } }, () => ({}))',
+      'export default () => null',
+    ].join('\n'),
+  )
   const paths = pathRules({ '/**': { cache: false } })
   const report = await routeReport(dir, undefined, undefined, paths)
   const text = formatRouteReport(report, undefined)
@@ -74,6 +82,10 @@ test("fyrqo routes: each route's effective rules, and where each value came from
   expect(text).toContain('    GET     rateLimit: 5 per 60s by ip  ← admin/api')
   expect(text).toContain('    POST    bodyLimit: 1024 bytes  ← admin/api POST')
   expect(text).toContain('    POST    timeout: off  ← admin/api POST')
+  // A plugin's key (RFC 0031) with the built-in ones; a page's action is a target of its own.
+  expect(text).toContain('    page    tenant: {"required":true}  ← admin/form')
+  expect(text).toContain('    action  bodyLimit: 10 bytes  ← admin/form POST')
+  expect(text).toContain('    action  tenant: off  ← admin/form POST')
   expect(text).toMatch(
     /\? revalidate \(.*admin\/api\/\+server\.ts\): not a literal, known when the route runs/,
   )

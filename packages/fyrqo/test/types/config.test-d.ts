@@ -32,8 +32,8 @@ import {
   underAssets,
 } from 'fyrqo/config'
 
-// defineConfig: the config as written, checked.
-expectTypeOf(defineConfig).toEqualTypeOf<(config: FyrqoConfig) => FyrqoConfig>()
+// defineConfig: the config as written, checked; its plugins keep their own types (for `fyrqo sync`).
+expectTypeOf(defineConfig({})).toExtend<FyrqoConfig>()
 export const config = defineConfig({ backend: { runtime: 'rust' }, port: 3000 })
 // @ts-expect-error the runtimes are ts and rust
 defineConfig({ backend: { runtime: 'go' } })

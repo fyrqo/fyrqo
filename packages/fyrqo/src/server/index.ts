@@ -40,6 +40,27 @@ export type { PageScript, SecurityReporter } from './inventory.ts'
 export { ANY_ROUTE, pageScripts } from './inventory.ts'
 export { platformTls } from './platform.ts'
 export type {
+  EnteredPlugin,
+  Lifecycle,
+  Plugin,
+  PluginBuild,
+  PluginBuildInfo,
+  PluginHandler,
+  PluginHost,
+  PluginRoute,
+  PluginRust,
+  PluginSpec,
+  RuleOf,
+  RuleSchema,
+  RunningApp,
+} from './plugins.ts'
+export {
+  definePlugin,
+  lifecycle,
+  pluginHost,
+  serverLifecycle,
+} from './plugins.ts'
+export type {
   IslandStrategy,
   IslandUse,
   RenderContext,

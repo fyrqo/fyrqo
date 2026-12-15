@@ -7,7 +7,7 @@ import type { PageModule } from '#router'
 import { serveBun } from '../../src/serve/hosts/bun.ts'
 import { serveNode } from '../../src/serve/hosts/node.ts'
 import { serve } from '../../src/serve/index.ts'
-import { type App, createHandler } from '../../src/server/index.ts'
+import { type App, createHandler, serverLifecycle } from '../../src/server/index.ts'
 
 /** Settled when the app's endless stream is cancelled: the host let go of a body the client stopped reading. */
 let cancelled = Promise.withResolvers<void>()
@@ -227,5 +227,79 @@ test('serve() picks the host it runs on', async () => {
     expect((await fetch(s.url)).status).toBe(200)
   } finally {
     await s.stop()
+  }
+})
+
+/** A port nothing listens on now: the test reaches a server before `host()` tells it where it listens. */
+async function freePort(): Promise<number> {
+  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
+  const port = probe.port ?? 0
+  await probe.stop(true)
+  return port
+}
+
+describe('onStart and onStop on the hosts (RFC 0031 §5)', () => {
+  const lifecycleApp = (seen: string[], options: { fail?: boolean; gate?: Promise<void> } = {}) =>
+    createHandler({
+      routes: [
+        { id: '/', pattern: '/', layouts: [], endpoint: { GET: () => new Response(seen.join()) } },
+      ],
+      manifest: { islands: {}, loader: '' },
+      lifecycle: serverLifecycle,
+      hooks: {
+        onStart: async ({ env }) => {
+          seen.push(`start ${typeof env}`)
+          await options.gate
+          if (options.fail) throw new Error('no database')
+          seen.push('started')
+        },
+        onStop: () => void seen.push('stop'),
+      },
+    })
+  const listening = { host: '127.0.0.1', workers: 1, shutdown: { signals: false as const } }
+
+  for (const [name, host] of [
+    ['bun', serveBun],
+    ['node', serveNode],
+  ] as const) {
+    test(`${name}: onStart once every listener is open; a request meanwhile waits for it`, async () => {
+      const seen: string[] = []
+      const gate = Promise.withResolvers<void>()
+      const [port, adminPort] = [await freePort(), await freePort()]
+      const starting = host(lifecycleApp(seen, { gate: gate.promise }), {
+        ...listening,
+        port,
+        admin: { port: adminPort },
+        health: true,
+      })
+      while (seen.length === 0) await Bun.sleep(5)
+      // onStart runs: the public and admin listeners are open, readiness says `starting`.
+      const ready = await fetch(`http://127.0.0.1:${adminPort}/_fyrqo/ready`)
+      expect(ready.status).toBe(503)
+      expect(await ready.json()).toEqual({ status: 'starting' })
+      const early = fetch(`http://127.0.0.1:${port}/`).then((r) => r.text())
+      await Bun.sleep(20)
+      gate.resolve()
+      const s = await starting
+      // The request that came during onStart was answered after it.
+      expect(await early).toBe('start object,started')
+      expect((await fetch(`http://127.0.0.1:${adminPort}/_fyrqo/ready`)).status).toBe(200)
+      await s.stop()
+      expect(seen).toEqual(['start object', 'started', 'stop'])
+    })
+
+    test(`${name}: a failed onStart closes the listeners and stops the start`, async () => {
+      const port = await freePort()
+      await expect(
+        host(lifecycleApp([], { fail: true }), {
+          ...listening,
+          port,
+          admin: { port: await freePort() },
+        }),
+      ).rejects.toThrow('onStart of src/hooks.ts failed: no database')
+      // The port is free again: nothing stays running.
+      const again = Bun.serve({ port, hostname: '127.0.0.1', fetch: () => new Response('') })
+      await again.stop(true)
+    })
   }
 })

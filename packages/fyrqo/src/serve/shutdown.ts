@@ -18,7 +18,9 @@ export interface Running {
 /**
  * Drains then closes. `closeListener` stops new connections and resolves once the host has
  * finished writing every open response; together with the server's own `idle()` (in-flight
- * requests and `waitUntil` tasks) that is a clean stop. Past `timeout`, `closeAll` drops the rest.
+ * requests, `waitUntil` tasks and jobs) that is a clean stop. `onStop` (RFC 0031 §5) runs once the
+ * server is idle, before the connections still open (keep-alive, WebSocket, a stream) are closed, with
+ * what is left of `timeout`. Past `timeout`, `closeAll` drops the rest.
  */
 export async function drainAndClose(
   server: FyrqoServer,
@@ -26,16 +28,47 @@ export async function drainAndClose(
   closeListener: () => Promise<void>,
   closeAll: () => void | Promise<void>,
 ): Promise<void> {
+  const deadline = Date.now() + timeout
+  const left = (): number => Math.max(0, deadline - Date.now())
   server.drain()
+  const closed = closeListener()
+  // A rejection waits for the end, as it did in the one race over both.
+  closed.catch(() => {})
+  await within(server.idle(), left())
+  await server.stop(left())
+  if (!(await within(closed, left()))) await closeAll()
+}
+
+/** Whether `work` settled within `ms` milliseconds; a rejection is thrown. */
+async function within(work: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const finished = await Promise.race([
-    Promise.all([closeListener(), server.idle()]).then(() => true),
-    new Promise<false>((resolve) => {
-      timer = setTimeout(() => resolve(false), timeout)
-    }),
-  ])
-  clearTimeout(timer)
-  if (!finished) await closeAll()
+  try {
+    return await Promise.race([
+      work.then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), ms)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * `onStart` (RFC 0031 §5), once every listener is open (the listen addresses and the admin port): a request that
+ * comes meanwhile waits for it, and readiness says `starting`. A throw closes the listeners and fails the start.
+ */
+export async function startOrClose(
+  server: FyrqoServer,
+  close: () => void | Promise<void>,
+): Promise<void> {
+  try {
+    await server.start()
+  } catch (e) {
+    server.drain()
+    await close()
+    throw e
+  }
 }
 
 /** Installs signal handlers that stop the server gracefully, then exit. Returns a remover. */

@@ -26,6 +26,10 @@ pub struct Ctx {
     pub(crate) cdn: Option<Arc<crate::spec::CdnOptions>>,
     /// Values hooks put here for loaders (`ctx.locals.user`).
     pub locals: Mutex<Object>,
+    /// What the plugins' `derive` put on the context (`ctx.tenant`, RFC 0031): read with [`Ctx::derived`].
+    pub derived: Mutex<Object>,
+    /// The plugins whose `after` runs on this request's answer (their index), in the order they entered.
+    pub(crate) plugins_entered: Mutex<Vec<usize>>,
     /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
     pub extensions: Mutex<http::Extensions>,
     pub(crate) out_headers: Mutex<HeaderMap>,
@@ -89,6 +93,8 @@ impl Ctx {
             rules: Arc::default(),
             cdn: None,
             locals: Mutex::new(Object::new()),
+            derived: Mutex::new(Object::new()),
+            plugins_entered: Mutex::new(Vec::new()),
             extensions: Mutex::new(parts.extensions),
             out_headers: Mutex::new(HeaderMap::new()),
             store: None,
@@ -142,6 +148,8 @@ impl Ctx {
             rules: self.rules.clone(),
             cdn: self.cdn.clone(),
             locals: Mutex::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()),
+            derived: Mutex::new(self.derived.lock().map(|l| l.clone()).unwrap_or_default()),
+            plugins_entered: Mutex::new(Vec::new()),
             extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
             out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
             store: self.store.clone(),
@@ -395,6 +403,10 @@ impl Ctx {
     /// `ctx.locals.<name>`.
     pub fn local(&self, name: &str) -> Value {
         self.locals.lock().ok().and_then(|l| l.get(name).cloned()).unwrap_or_default()
+    }
+    /// A value a plugin's `derive` put on the context (`ctx.tenant`), `undefined` without it.
+    pub fn derived(&self, name: &str) -> Value {
+        self.derived.lock().ok().and_then(|d| d.get(name).cloned()).unwrap_or_default()
     }
     pub fn set_local(&self, name: &str, value: Value) {
         if let Ok(mut l) = self.locals.lock() {
@@ -667,25 +679,33 @@ impl Ctx {
     }
     /// As a JS object, for compiled TS (`{ params, url, locals, ... }`).
     pub fn to_value(&self) -> Value {
-        Value::object([
-            ("params", Value::object(self.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
-            (
-                "url",
-                Value::object([
-                    ("href", Value::str(self.url.href())),
-                    ("pathname", Value::str(self.url.pathname.as_str())),
-                    ("search", Value::str(self.url.search.as_str())),
-                    ("origin", Value::str(self.url.origin())),
-                    ("host", Value::str(self.url.host.as_str())),
-                ]),
+        // What the plugins derived first: a key of the context's own is never one of theirs (`derive` refuses it).
+        let derived: Vec<(String, Value)> =
+            self.derived.lock().map(|d| d.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        Value::object(
+            derived.into_iter().chain(
+                [
+                    ("params", Value::object(self.params.iter().map(|(k, v)| (k.clone(), Value::str(v.as_str()))))),
+                    (
+                        "url",
+                        Value::object([
+                            ("href", Value::str(self.url.href())),
+                            ("pathname", Value::str(self.url.pathname.as_str())),
+                            ("search", Value::str(self.url.search.as_str())),
+                            ("origin", Value::str(self.url.origin())),
+                            ("host", Value::str(self.url.host.as_str())),
+                        ]),
+                    ),
+                    ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
+                    ("route", self.route_value()),
+                    ("search", self.search()),
+                    ("locale", Value::str(self.locale.as_str())),
+                    ("job", self.job.as_ref().map_or(Value::Undefined, crate::jobs::JobInfo::to_value)),
+                    ("tls", self.tls_value()),
+                ]
+                .map(|(k, v)| (k.to_string(), v)),
             ),
-            ("locals", Value::Object(Arc::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()))),
-            ("route", self.route_value()),
-            ("search", self.search()),
-            ("locale", Value::str(self.locale.as_str())),
-            ("job", self.job.as_ref().map_or(Value::Undefined, crate::jobs::JobInfo::to_value)),
-            ("tls", self.tls_value()),
-        ])
+        )
     }
 
     /// `ctx.tls.peer`: the client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`.

@@ -1415,6 +1415,10 @@
       },
       "required": ["path"]
     },
+    "PluginRule": {
+      "x-rust": "serde_json::Value",
+      "description": "A plugin's key in `rules`: any JSON value its schema takes, or `null`."
+    },
     "Preference": {
       "type": "object",
       "properties": {
@@ -1677,6 +1681,14 @@
           "type": "boolean",
           "description": "Rendered once, at build time."
         },
+        "plugins": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PluginRule"
+          },
+          "default": {},
+          "description": "The plugins' keys (RFC 0031), by plugin name: each one's value as written, `null` where it is turned off."
+        },
         "off": {
           "type": "array",
           "items": {
@@ -1702,6 +1714,10 @@
         "page": {
           "$ref": "#/$defs/RouteRules",
           "description": "The page's: its layouts', then its own."
+        },
+        "action": {
+          "$ref": "#/$defs/RouteRules",
+          "description": "A POST to the page (its `action`): the page's, then the action's `route({ rules })`."
         },
         "methods": {
           "type": "object",

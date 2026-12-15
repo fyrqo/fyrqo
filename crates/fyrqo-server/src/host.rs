@@ -141,6 +141,8 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         crate::capacity::watch(c);
     }
     if jobs_mode == crate::spec::JobsMode::Only {
+        // `onStart` (RFC 0031 §5) before `init` and the jobs; an `Err` stops the start.
+        server.on_start().await.map_err(std::io::Error::other)?;
         let jobs = Arc::new(crate::jobs::Jobs::default());
         start_init(&server, jobs.clone(), jobs_mode);
         return Ok(jobs_only(server, jobs, signals, limits.shutdown_timeout));
@@ -179,12 +181,22 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         bound.push(a);
         endpoints.push(Endpoint { secure: None, alt_svc: None, admin: true });
     }
-    // `init` starts now that the ports are open: readiness is 503 until it has run. The jobs start after it.
     let jobs = Arc::new(crate::jobs::Jobs::default());
-    start_init(&server, jobs.clone(), jobs_mode);
+    // `onStart` (RFC 0031 §5) once every listener is open (the listen addresses, HTTP/3, the admin port): made before
+    // they accept, so a request that comes meanwhile waits for this one start, and readiness says `starting`.
+    let starting = server.on_start();
     let shared = Arc::new(Shared { srv: server.clone(), builder: builder(limits), limits, proxied });
     let listeners = bound.into_iter().zip(endpoints).collect();
-    let done = tokio::spawn(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs));
+    let done = tokio::spawn(accept_loop(listeners, shared, signals, stop_rx, (quit_tx, quit_rx), jobs.clone()));
+    if let Err(e) = starting.await {
+        // A failed start closes the listeners again: nothing stays running.
+        let _ = stop_tx.send(true);
+        let _ = done.await;
+        return Err(std::io::Error::other(e));
+    }
+    // `init` starts now that the ports are open and `onStart` has run: readiness is 503 until it has. The jobs start
+    // after it.
+    start_init(&server, jobs, jobs_mode);
     Ok(Running { addr, addresses, admin: admin_addr, server, stop: stop_tx, done })
 }
 
@@ -212,9 +224,11 @@ fn jobs_only(
             _ = stop_rx.changed() => {}
             () = wait_signal(signals) => {}
         }
+        let deadline = tokio::time::Instant::now() + shutdown_timeout;
         srv.drain();
         jobs.stop(shutdown_timeout).await;
-        let _ = tokio::time::timeout(shutdown_timeout, srv.idle()).await;
+        let _ = tokio::time::timeout_at(deadline, srv.idle()).await;
+        let _ = tokio::time::timeout_at(deadline, srv.on_stop()).await;
     });
     Running { addr: SocketAddr::from(([0, 0, 0, 0], 0)), addresses: Vec::new(), admin: None, server, stop, done }
 }
@@ -389,19 +403,25 @@ async fn accept_loop(
         let _ = task.await;
     }
     let srv = &shared.srv;
-    srv.drain();
     let limits = shared.limits;
-    let finished = tokio::time::timeout(limits.shutdown_timeout, async {
-        let shutdown = async {
-            if let Ok(g) = Arc::try_unwrap(graceful) {
-                g.shutdown().await;
-            }
-        };
-        tokio::join!(shutdown, jobs.stop(limits.shutdown_timeout));
-        srv.idle().await;
+    let deadline = tokio::time::Instant::now() + limits.shutdown_timeout;
+    srv.drain();
+    // In-flight requests, `waitUntil` tasks and jobs first; then `onStop` (RFC 0031 §5), before the connections still
+    // open (keep-alive, WebSocket, a stream) close; all within the shutdown timeout.
+    let idle = tokio::time::timeout_at(deadline, async {
+        tokio::join!(jobs.stop(limits.shutdown_timeout), srv.idle());
     })
     .await;
-    if finished.is_err() {
+    if tokio::time::timeout_at(deadline, srv.on_stop()).await.is_err() {
+        eprintln!("[fyrqo] shutdown timeout: onStop did not finish in time");
+    }
+    let finished = tokio::time::timeout_at(deadline, async {
+        if let Ok(g) = Arc::try_unwrap(graceful) {
+            g.shutdown().await;
+        }
+    })
+    .await;
+    if idle.is_err() || finished.is_err() {
         eprintln!("[fyrqo] shutdown timeout: dropping open connections");
     }
 }

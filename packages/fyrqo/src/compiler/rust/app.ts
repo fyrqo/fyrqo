@@ -7,6 +7,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { CHANNELS_DIR, HOOKS_FILE, JOBS_DIR, ROUTES_DIR } from '#config/defaults'
 import type { RouteLists } from '#config/paths'
 import {
+  ACTION,
   buildRules,
   ENDPOINT_METHODS,
   type FileRules,
@@ -48,6 +49,8 @@ export interface RustAppOptions {
   rules?: readonly RulesByPath[] | undefined
   /** Crates with `#[fyrqo::export]` functions, for `rust:` imports. */
   crates?: { ident: string; exports: { name: string; wrapper: string }[] }[]
+  /** The plugins' Rust halves (RFC 0031): each `#[fyrqo::plugin]` maker, and its options as JSON text. */
+  plugins?: { maker: string; options: string }[]
   /** Cloudflare bindings by name → kind (`.fyrqo/cloudflare/bindings.json`), for `platform.env.X`. */
   bindings?: Record<string, string>
   /** The `ImageSource` of an image file (absolute path), as the TS build gives it on import. */
@@ -198,7 +201,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     const local = m.exports.get(method) ?? method
     const hooks = m.options.methods?.[local]
     const handler = `fyrqo::app::handler_fn(${f})`
-    if (!hooks) return handler
+    if (!hooks?.before && !hooks?.after) return handler
     const list = (which: 'before' | 'after') =>
       hooksOf({ ...m, options: { [which]: hooks[which] ?? [] } }, which).join(', ')
     return `fyrqo::app::with_hooks(${handler}, vec![${list('before')}], vec![${list('after')}])`
@@ -276,10 +279,10 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const fileRules = (file: string): FileRules => {
     const m = mod(file)
     const o = m.options
-    const methods = ENDPOINT_METHODS.filter((x) => m.exports.has(x)).map((x) => [
-      x,
-      o.methods?.[m.exports.get(x) ?? x]?.rules,
-    ])
+    // A page's `action` is the method of a POST to it.
+    const methods = [...ENDPOINT_METHODS, ACTION]
+      .filter((x) => m.exports.has(x))
+      .map((x) => [x, o.methods?.[m.exports.get(x) ?? x]?.rules])
     return {
       exports: {
         ...(o.rules ? { rules: o.rules } : {}),
@@ -301,9 +304,10 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       const rules = mergeRules(routeLevels(route, target, method))
       if (Object.keys(rules.from).length === 0) continue
       if (target === 'page') set.page = rules
+      else if (target === ACTION) set.action = rules
       else methods[target] = rules
     }
-    if (!set.page && Object.keys(methods).length === 0) return []
+    if (!set.page && !set.action && Object.keys(methods).length === 0) return []
     return [`r.rules = fyrqo::app::rule_set(${rustStr(JSON.stringify(set))});`]
   }
 
@@ -387,6 +391,23 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       )
     return `  b = b.job(${rustStr(basename(f, '.ts'))}, fyrqo::jobs::job_fn(${run}));\n`
   })
+  // The plugins' Rust halves, in the config's order, each made with its options.
+  const plugins = (options.plugins ?? [])
+    .map(
+      (p) =>
+        `  b = b.made_plugin(${p.maker}(fyrqo::serde_json::from_str(${rustStr(p.options)}).unwrap_or_default()));\n`,
+    )
+    .join('')
+  // `onStart` and `onStop` in src/hooks.ts (RFC 0031 §5): run with `{ env }`.
+  const lifecycleHooks = (['onStart', 'onStop'] as const)
+    .map((name) => {
+      const f = hooks ? exportFn(hooks, name) : undefined
+      if (!f) return ''
+      const async = hooks?.locals.get(hooks.exports.get(name) ?? '')?.async === true
+      const method = name === 'onStart' ? 'on_start' : 'on_stop'
+      return `  b = b.${method}(fyrqo::app::error_fn(${async ? f : `|v| async move { ${f}(v) }`}));\n`
+    })
+    .join('')
   const loading = scan.loading.map((l) => `    (${rustStr(l.pattern)}, ${renderOf(mod(l.file))})`)
 
   parts.push(`/// Every route, as \`fyrqo build\` found them in src/routes.
@@ -426,7 +447,7 @@ pub fn app() -> fyrqo::AppBuilder {
   for f in fallbacks() {
     b = b.fallback(f);
   }
-${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${globalHooks}${errorHook}${auditHook}${securityHook}${initHook}${channels.join('')}${jobs.join('')}  b
+${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${plugins}${globalHooks}${errorHook}${auditHook}${securityHook}${initHook}${lifecycleHooks}${channels.join('')}${jobs.join('')}  b
 }
 `)
   return {

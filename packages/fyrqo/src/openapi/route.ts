@@ -109,7 +109,10 @@ export interface RouteSpec<
   before?: H
   /** Run on the handler's response, last first. */
   after?: readonly After[]
-  /** Route rules for this method alone (RFC 0019 §7): over the endpoint's, its layouts' and the config's. */
+  /**
+   * Route rules for this method alone (RFC 0019 §7), and the plugins' keys (RFC 0031): over the endpoint's, its
+   * layouts' and the config's. A page's `action` has them too: a POST to the page.
+   */
   rules?: Rules
 }
 
