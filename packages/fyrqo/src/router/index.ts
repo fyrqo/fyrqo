@@ -33,6 +33,7 @@ export {
   revalidateOf,
   revalidateRule,
 } from './render-options.ts'
+export type { Rules } from './rules.ts'
 export { type ContextStores, contextStores } from './stores.ts'
 export type {
   ActionData,

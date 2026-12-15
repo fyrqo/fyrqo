@@ -2,6 +2,8 @@
 //! `@fyrqo/server` `createHandler`, answering the same requests with the same responses.
 
 mod cached;
+mod ruled;
+pub use ruled::rule_set;
 
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::cors::{is_preflight, preflight, with_cors};
@@ -169,6 +171,8 @@ pub struct EndpointModule {
 pub struct Route {
     pub id: String,
     pub pattern: String,
+    /// Its rules (RFC 0019 §7) as the build resolved them; empty, those of its modules' fields.
+    pub rules: crate::spec::RouteRuleSet,
     pub page: Option<PageModule>,
     pub layouts: Vec<Arc<LayoutModule>>,
     pub loading: Option<RenderFn>,
@@ -182,6 +186,7 @@ impl Route {
         Route {
             id: pattern.to_string(),
             pattern: pattern.to_string(),
+            rules: crate::spec::RouteRuleSet::default(),
             page: None,
             layouts: Vec::new(),
             loading: None,
@@ -241,6 +246,8 @@ impl HeadData {
 
 struct Inner {
     matcher: Matcher<Arc<Route>>,
+    /// `app.cdn`: purged by `revalidate_tag`, its tag header on the answers of routes with `revalidate.tags`.
+    cdn: Option<Arc<crate::spec::CdnOptions>>,
     hooks: Option<HookFn>,
     /// `before` and `after` from `src/hooks.ts`: around every route.
     before: Vec<BeforeFn>,
@@ -820,6 +827,8 @@ impl AppBuilder {
                     self.options.images.as_ref().map(Value::from_serde).unwrap_or_else(crate::image::default_options),
                 ),
                 i18n: self.options.i18n.clone().map(|o| Arc::new(crate::i18n::I18n::new(o))),
+                // `app.cdn`, off in dev: nothing there is on the CDN.
+                cdn: self.options.cdn.clone().filter(|_| !self.options.dev).map(Arc::new),
                 options: self.options,
                 trusted,
                 store: self.store.unwrap_or_else(|| Arc::new(MemoryCache::new(max))),
@@ -1190,11 +1199,11 @@ impl App {
         }
         let inner = self.inner.clone();
         let (parts, body) = request.into_parts();
-        let cors = inner.options.cors_options().cloned();
-        if let Some(c) = &cors
-            && is_preflight(&parts.method, &parts.headers)
+        // A preflight gets its path's CORS, and the route's for the method it asks about.
+        if is_preflight(&parts.method, &parts.headers)
+            && let Some(c) = inner.preflight_cors(parts.uri.path(), &parts.headers)
         {
-            return preflight(&parts.headers, c);
+            return preflight(&parts.headers, &c);
         }
         let scheme = parts.uri.scheme_str().unwrap_or("http").to_string();
         let host = parts
@@ -1244,6 +1253,8 @@ impl App {
         ctx.jobs = inner.jobs.clone();
         ctx.audit_sink = inner.audit.clone();
         ctx.on_error = inner.on_error.clone();
+        ctx.cdn = inner.cdn.clone();
+        let answered_by = ctx.rules.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.
         // A store that fails fails the request: `Err`, answered with a 500 in place of the route.
         let store = inner.session_store.as_deref();
@@ -1303,7 +1314,13 @@ impl App {
         // `security` and `headers` from the config; without them (an app made by hand), the default security headers.
         let defaulted =
             response.extensions().get::<crate::headers::Defaulted>().map(|d| d.0.clone()).unwrap_or_default();
-        crate::headers::apply_header_rules(response.headers_mut(), &path, rules, &defaulted);
+        // The route's rules: its headers after the config's, its CDN tags, its CORS (else the path's).
+        let own = answered_by.get().cloned();
+        if let Some(cdn) = inner.cdn.as_deref().filter(|_| method == Method::GET || method == Method::HEAD) {
+            response = ruled::with_cdn_tags(response, cdn, own.as_deref());
+        }
+        let rules = ruled::route_header_rules(rules, own.as_deref());
+        crate::headers::apply_header_rules(response.headers_mut(), &path, &rules, &defaulted);
         if let Some(n) = &nonce {
             crate::headers::apply_nonce(response.headers_mut(), n);
         }
@@ -1311,7 +1328,8 @@ impl App {
         if let Some(m) = &inner.monitor {
             response = crate::inventory::watch(m, &path, response, host);
         }
-        let mut response = match &cors {
+        let own = own.unwrap_or_else(|| Arc::new(inner.rules_at(None, true, "", &path)));
+        let mut response = match own.cors.as_ref().and_then(crate::spec::Toggle::on) {
             Some(c) => with_cors(&req_headers, response, c),
             None => response,
         };
@@ -1536,7 +1554,11 @@ impl Inner {
             let _ = o.route.set(route.pattern.clone());
         }
         let ctx = base.routed(params, Some(Arc::from(route.pattern.as_str())));
-        let response = match self.serve_route(&route, &ctx, by_version).await {
+        // `timeout`: past it, the 504 error page; the route's work is dropped. An endpoint picked by its version
+        // header has the rules of that version's route, and its 504 still gets the operation's headers below.
+        let rules = self.rules_of(&route, &ctx);
+        let serving = self.serve_route(&route, &ctx, by_version);
+        let response = match self.within_timeout(&rules, &ctx, &route, serving).await {
             Ok(r) => r,
             Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
         };
@@ -1673,7 +1695,8 @@ impl Inner {
             }
             return Ok(answer(r));
         }
-        let Leaf { guard: leaf, rate_limit: own_limit, idempotent, before, .. } = Leaf::of(route, wants_page);
+        let Leaf { guard: leaf, idempotent, before, .. } = Leaf::of(route, wants_page);
+        let rules = self.rules_of(route, ctx);
         // `export const idempotent`: a repeated `Idempotency-Key` gets the first answer.
         let scope = || {
             let who = ctx.known_session_id().or_else(|| ctx.platform.client_address()).unwrap_or_default();
@@ -1681,8 +1704,8 @@ impl Inner {
         };
         // Rate limits first: a refused request runs nothing of the app.
         let mut limits = crate::rate_limit::matching_rules(self.options.rate_limit.as_ref(), &ctx.url.pathname);
-        if let Some(r) = own_limit {
-            limits.push((route.id.clone(), r.clone()));
+        if let Some(r) = &rules.rate_limit {
+            limits.push((r.name.clone(), r.rule.clone()));
         }
         if !limits.is_empty()
             && let Some(kv) = &ctx.kv
@@ -1700,9 +1723,14 @@ impl Inner {
                 crate::rate_limit::append(&mut h, &limited);
             }
         }
-        // A missing credential is a 401 before the guards and hooks that would verify it.
+        // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
+        // both read headers only, and a client that may not call the operation learns nothing of its limits (as
+        // Fastify, whose auth runs in `onRequest`, before the body is parsed and its limit checked).
         if !wants_page && let Some(r) = self.unauthorized(route, ctx) {
             return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
+        }
+        if let Some(r) = Self::over_body_limit(&rules, ctx) {
+            return Ok(answer(r));
         }
         // The route's guards, outermost layout first: `false` is a 403, a thrown redirect or error answers.
         let guards: Vec<&LoadFn> = route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf).collect();
@@ -1720,7 +1748,7 @@ impl Inner {
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
                 // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
-                if let Some(rule) = self.cached_rule(route, true).filter(|_| !by_version && self.may_cache(get, ctx)) {
+                if let Some(rule) = self.cached_rule(route, ctx).filter(|_| !by_version && self.may_cache(get, ctx)) {
                     return self.from_cache(route, ctx, true, rule).await.map(answer);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
@@ -1740,7 +1768,7 @@ impl Inner {
             return Ok(with_headers(r, &Self::out_headers(ctx)));
         }
         if route.page.is_some() {
-            if let Some(rule) = self.cached_rule(route, false).filter(|_| self.may_cache(get, ctx)) {
+            if let Some(rule) = self.cached_rule(route, ctx).filter(|_| self.may_cache(get, ctx)) {
                 return self.from_cache(route, ctx, false, rule).await.map(answer);
             }
             if let (Some(ttl), Some(kv)) = (idempotent, &ctx.kv) {
@@ -1791,7 +1819,7 @@ impl Inner {
             let _ = ctx.input.set(input);
         }
         let mut r = ctx.timed(Phase::Handler, f(ctx.clone())).await?;
-        if let Some(cache) = &endpoint.cache
+        if let Some(cache) = &self.rules_of(route, ctx).cache
             && !r.headers().contains_key(header::CACHE_CONTROL)
         {
             set_header(r.headers_mut(), "cache-control", cache);
@@ -1904,7 +1932,8 @@ impl Inner {
             )
             .await?;
         if !response.headers().contains_key(header::CACHE_CONTROL) {
-            set_header(response.headers_mut(), "cache-control", page.cache.as_deref().unwrap_or(d::CACHE_PAGE));
+            let cache = self.rules_of(route, ctx).cache.clone();
+            set_header(response.headers_mut(), "cache-control", cache.as_deref().unwrap_or(d::CACHE_PAGE));
             // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
             response.extensions_mut().insert(crate::headers::Defaulted(vec!["cache-control"]));
         }
@@ -2486,7 +2515,6 @@ impl crate::api_rules::CredentialSource for CtxCredentials<'_> {
 /// What the module that answers (the page, or the endpoint) adds around its handler.
 struct Leaf<'a> {
     guard: Option<&'a LoadFn>,
-    rate_limit: Option<&'a crate::spec::RateLimitRule>,
     idempotent: Option<u64>,
     before: &'a [BeforeFn],
     after: &'a [AfterFn],
@@ -2495,21 +2523,13 @@ struct Leaf<'a> {
 impl<'a> Leaf<'a> {
     fn of(route: &'a Route, page: bool) -> Self {
         match (route.endpoint.as_ref().filter(|_| !page), route.page.as_ref()) {
-            (Some(e), _) => Leaf {
-                guard: e.guard.as_ref(),
-                rate_limit: e.rate_limit.as_ref(),
-                idempotent: e.idempotent,
-                before: &e.before,
-                after: &e.after,
-            },
-            (None, Some(p)) => Leaf {
-                guard: p.guard.as_ref(),
-                rate_limit: p.rate_limit.as_ref(),
-                idempotent: p.idempotent,
-                before: &p.before,
-                after: &p.after,
-            },
-            (None, None) => Leaf { guard: None, rate_limit: None, idempotent: None, before: &[], after: &[] },
+            (Some(e), _) => {
+                Leaf { guard: e.guard.as_ref(), idempotent: e.idempotent, before: &e.before, after: &e.after }
+            }
+            (None, Some(p)) => {
+                Leaf { guard: p.guard.as_ref(), idempotent: p.idempotent, before: &p.before, after: &p.after }
+            }
+            (None, None) => Leaf { guard: None, idempotent: None, before: &[], after: &[] },
         }
     }
 }

@@ -194,8 +194,10 @@ const conventions = (
   jobsDir: string
   apiBase: string | undefined
   routes: ResolvedConfig['backend']['routes']
+  rules: ResolvedConfig['app']['rules']
 } => ({
   routesDir: config.routesDir,
+  rules: config.app.rules,
   apiBase: config.api.base,
   routes: config.backend.routes,
   jobsDir: config.jobsDir,
@@ -246,6 +248,7 @@ export async function writeRustCrate(
     image: (file) => describeImage(file, readFileSync(file), config.images).source,
   })
   for (const i of app.clientOnlyIslands) log(`rust: island rendered in the browser only: ${i}`)
+  for (const w of app.tsOnly) log(`rust: warning: ${w}`)
   const dir = config.rust.genDir
   mkdirSync(join(dir, 'src'), { recursive: true })
   writeFileSync(

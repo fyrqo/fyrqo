@@ -11,11 +11,14 @@ import { isCookieName } from '#config/http'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions, DriverOptions } from '#data'
 import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec } from '#openapi'
+import type { Rules } from '#router'
+import { pathRules } from '#router/rules'
 import { basePrefix } from '#router/scan'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
 import type {
   ApiOptions,
+  CdnOptions,
   JobsOptions,
   PathRule,
   SecurityCheck,
@@ -251,7 +254,15 @@ export interface FyrqoConfig {
     transports?: ('websocket' | 'sse')[]
   }
   /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. */
-  app?: Omit<AppOptions, 'dev' | 'routes' | 'cors' | 'data' | 'headers' | 'jobs' | 'api'> & {
+  app?: Omit<
+    AppOptions,
+    'dev' | 'routes' | 'cors' | 'data' | 'headers' | 'jobs' | 'api' | 'rules' | 'cdn'
+  > & {
+    /**
+     * Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too, with
+     * the credentials from the environment variables `env` names. For another CDN, export `cdn` from src/hooks.ts.
+     */
+    cdn?: CdnOptions
     /**
      * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package
      * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`.
@@ -265,6 +276,11 @@ export interface FyrqoConfig {
    * An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`.
    */
   headers?: HeadersConfig
+  /**
+   * Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`.
+   * Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off.
+   */
+  rules?: Record<string, Rules>
   /**
    * The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch
    * icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page.
@@ -572,6 +588,8 @@ export interface ResolvedConfig {
   /** `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. */
   beforePaint: { modules: string[]; maxBytes: number }
   headers: HeadersConfig
+  /** `rules` as written: the header rules and the static hosts read them; `app.rules` has them resolved. */
+  rules: Record<string, Rules>
   security: SecurityConfig
   icon?: ResolvedIcon
   pwa?: ResolvedPwa
@@ -1064,6 +1082,7 @@ function appChecks(config: FyrqoConfig, file: string): void {
   movedCacheOptions(config.app, file)
   sessionStoreObject(config.app, file)
   driverObjects(config.data, file)
+  cdnPurgeFunction(config.app, file)
 }
 
 /** `fyrqo.config.ts` in `root` as written, checked against the options; `{}` without one. */
@@ -1135,9 +1154,11 @@ export async function loadConfig(
       ...(config.jobs ? { jobs: jobOptions(config.jobs) } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),
       ...(api.enforced ? { api: api.enforced } : {}),
+      ...ruleOptions(config),
     },
     beforePaint: { modules: beforePaint, maxBytes: beforePaintMaxBytes },
     headers: config.headers ?? {},
+    rules: config.rules ?? {},
     security: config.security ?? {},
     ...(icon ? { icon } : {}),
     ...(pwa ? { pwa } : {}),
@@ -1183,4 +1204,40 @@ export async function loadConfig(
   }
   checkOutDir(resolved, resolved.outDir)
   return resolved
+}
+
+/** `fyrqo.config.ts` at `root`, checked; `{}` when there is none. */
+async function readConfigFile(root: string): Promise<FyrqoConfig> {
+  for (const name of [CONFIG_FILE]) {
+    const file = join(root, name)
+    if (!existsSync(file)) continue
+    const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
+    const config = mod.default ?? {}
+    if (config.backend && 'mode' in config.backend)
+      throw new Error(
+        `[fyrqo] ${name}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
+      )
+    appChecks(config, name)
+    assertValid(config, configSpec, name)
+    return config
+  }
+  return {}
+}
+
+/** `rules`, resolved into the app's options: what both runtimes read. */
+function ruleOptions(config: FyrqoConfig): Pick<AppOptions, 'rules'> {
+  const rules = pathRules(config.rules)
+  return rules.length > 0 ? { rules } : {}
+}
+
+/**
+ * A `purge` function in `app.cdn` is refused with where it goes: the options reach the built server as JSON, where it
+ * would be lost. `cdn` in src/hooks.ts is bundled into the server instead.
+ */
+function cdnPurgeFunction(app: FyrqoConfig['app'], file: string): void {
+  const cdn: unknown = app?.cdn
+  if (typeof cdn === 'object' && cdn !== null && typeof Reflect.get(cdn, 'purge') === 'function')
+    throw new Error(
+      `[fyrqo] ${file}: \`app.cdn.purge\` is a function. The options reach the built server as JSON, where it would be lost: export it from src/hooks.ts instead, \`export const cdn = { purge, tagHeader } satisfies CdnPurge\` (\`import type { CdnPurge } from 'fyrqo/server'\`).`,
+    )
 }

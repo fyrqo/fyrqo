@@ -12,6 +12,7 @@ import {
   type HookLocals,
   type HookRequestContext,
   type RequestContext,
+  type Rules,
   routed,
   runAfter,
   runBefore,
@@ -108,6 +109,8 @@ export interface RouteSpec<
   before?: H
   /** Run on the handler's response, last first. */
   after?: readonly After[]
+  /** Route rules for this method alone (RFC 0019 §7): over the endpoint's, its layouts' and the config's. */
+  rules?: Rules
 }
 
 type Ok = 200 | 201 | 202 | 203 | 204 | 206

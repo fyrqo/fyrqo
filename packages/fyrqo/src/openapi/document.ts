@@ -5,9 +5,11 @@
  */
 
 import { lifecycleHeaders } from '#config/api'
+import { RATE_LIMIT_KEY } from '#config/defaults'
 import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
 import type { RouteDef } from '#router'
+import type { RouteRules } from '#spec'
 import { Problem, type RouteHandler, responseSpec, routeSchemas, searchSchema } from './route.ts'
 import type { JsonSchema, Schema } from './schema.ts'
 import { resolveSchema, type SchemaSource } from './source.ts'
@@ -128,10 +130,60 @@ const camel = (path: string): string =>
     .map((w) => w[0]?.toUpperCase() + w.slice(1))
     .join('')
 
-/** The OpenAPI 3.2 document for `routes`. */
+/** What the document shows of an operation's route rules: its rate limit and its `Cache-Control`. */
+type OperationRules = Pick<RouteRules, 'cache' | 'rateLimit'>
+
+/**
+ * What an operation's route rules say to its callers (RFC 0019 §7): its rate limit (`x-rate-limit`, and the 429 with
+ * the `RateLimit` headers) and its `Cache-Control`, on the success answers.
+ */
+function describeRules(
+  op: Record<string, unknown>,
+  responses: Record<string, unknown>,
+  rules: OperationRules | undefined,
+): void {
+  const limit = rules?.rateLimit?.rule
+  if (limit) {
+    const header = (description: string) => ({ description, schema: { type: 'string' } })
+    responses['429'] ??= {
+      description: STATUS_TITLES[429] ?? 'Too Many Requests',
+      headers: {
+        RateLimit: header('What is left of the limit, and when it resets.'),
+        'RateLimit-Policy': header('The limit: requests (`q`) per window of seconds (`w`).'),
+        'Retry-After': header('Seconds until a request may be made again.'),
+      },
+    }
+  }
+  const cache = rules?.cache
+  if (cache)
+    for (const [code, response] of Object.entries(responses))
+      if (
+        (code.startsWith('2') || code === 'default') &&
+        response &&
+        typeof response === 'object'
+      ) {
+        const headers: unknown = Reflect.get(response, 'headers')
+        Reflect.set(response, 'headers', {
+          ...(headers && typeof headers === 'object' ? headers : {}),
+          'Cache-Control': { schema: { type: 'string' }, example: cache },
+        })
+      }
+  if (limit)
+    op['x-rate-limit'] = {
+      limit: limit.limit,
+      window: limit.window,
+      key: limit.key ?? RATE_LIMIT_KEY,
+    }
+}
+
+/**
+ * The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, for its rate limit and its
+ * `Cache-Control`.
+ */
 export function openapiDocument(
   routes: RouteDef[],
   options: OpenApiOptions,
+  rules?: (route: RouteDef, method: string) => OperationRules,
 ): Record<string, unknown> {
   const components: Record<string, JsonSchema> = {}
   const emit = (schema: Schema<unknown>): JsonSchema => {
@@ -223,6 +275,7 @@ export function openapiDocument(
           content: { 'application/problem+json': { schema: emit(Problem) } },
         }
       if (Object.keys(responses).length === 0) responses.default = { description: 'Response' }
+      describeRules(op, responses, rules?.(r, method))
       op.responses = responses
       if (spec.security) op.security = requirements(spec.security)
       paths[path] ??= {}

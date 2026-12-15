@@ -27,6 +27,8 @@ const ALLOWED: Record<string, string> = {
     "`security.report` posts change reports to the URL it names (off unless set), through the app's `fetch`",
   'packages/fyrqo/src/server/outbound.ts':
     "the app's own `fetch` in server code (RFC 0025), within `server.fetch` (its hosts limited by `allow`)",
+  'packages/fyrqo/src/server/cdn.ts':
+    "`revalidateTag()` purges the host's CDN (`app.cdn`: on with the Cloudflare, Vercel and Netlify adapters), through the outbound `fetch`",
   // The browser, to the app's own server
   'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',
   'packages/fyrqo/src/i18n/swap.ts': 'the same page in another locale',

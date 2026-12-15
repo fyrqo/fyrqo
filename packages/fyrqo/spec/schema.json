@@ -197,6 +197,18 @@
         "api": {
           "$ref": "#/$defs/ApiOptions"
         },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RulesByPath",
+            "description": "`rules` from the config: the rules of the paths a pattern matches, in order."
+          },
+          "description": "`rules` from `fyrqo.config.ts`, by path in order (their headers are in `headers`): under the rules of the layouts, the route and the method."
+        },
+        "cdn": {
+          "$ref": "#/$defs/CdnOptions",
+          "description": "Purging the CDN by tag: `revalidateTag()` also drops the host CDN's copies. A failed purge is logged, never thrown."
+        },
         "dev": {
           "type": "boolean",
           "default": false,
@@ -268,6 +280,52 @@
       },
       "required": ["driver"],
       "description": "Where the responses of routes with `revalidate` are cached."
+    },
+    "CdnHost": {
+      "type": "string",
+      "enum": ["cloudflare", "vercel", "netlify"]
+    },
+    "CdnOptions": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "$ref": "#/$defs/CdnHost",
+          "description": "Whose purge API `revalidateTag()` calls, and whose tag header the answers carry."
+        },
+        "tagHeader": {
+          "type": "string",
+          "description": "The response header that tags cached answers. Default per host: `Cache-Tag`, `Vercel-Cache-Tag`, `Netlify-Cache-Tag`."
+        },
+        "env": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string",
+              "description": "The API token."
+            },
+            "zone": {
+              "type": "string",
+              "description": "Cloudflare: the zone id."
+            },
+            "project": {
+              "type": "string",
+              "description": "Vercel: the project id or name."
+            },
+            "team": {
+              "type": "string",
+              "description": "Vercel: the team id."
+            },
+            "site": {
+              "type": "string",
+              "description": "Netlify: the site id."
+            }
+          },
+          "default": {},
+          "description": "The names of the environment variables that hold the credentials, in place of the defaults."
+        }
+      },
+      "required": ["host"],
+      "description": "Purging the CDN by tag: `revalidateTag()` also drops the host CDN's copies. A failed purge is logged, never thrown."
     },
     "ClientFrame": {
       "anyOf": [
@@ -1256,6 +1314,20 @@
         }
       }
     },
+    "NamedRateLimit": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "What the count is kept under: where the limit was set (`/api/**`, `admin/+layout`, `users/+server POST`)."
+        },
+        "rule": {
+          "$ref": "#/$defs/RateLimitRule"
+        }
+      },
+      "required": ["name", "rule"],
+      "description": "A route rule's rate limit, with the name its count is kept under."
+    },
     "Operation": {
       "type": "object",
       "properties": {
@@ -1531,6 +1603,158 @@
         }
       },
       "description": "Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time."
+    },
+    "RouteRules": {
+      "type": "object",
+      "properties": {
+        "cache": {
+          "type": "string",
+          "description": "`Cache-Control` of the answer when the handler sets none."
+        },
+        "rateLimit": {
+          "$ref": "#/$defs/NamedRateLimit"
+        },
+        "headers": {
+          "$ref": "#/$defs/RuleHeaders"
+        },
+        "cors": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CorsOptions"
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Cross-origin access for this path or route, in place of `backend.cors`."
+        },
+        "bodyLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Largest request body, in bytes (413 above)."
+        },
+        "timeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds the route may take to answer (504 past it)."
+        },
+        "revalidate": {
+          "$ref": "#/$defs/RuleRevalidate"
+        },
+        "prerender": {
+          "type": "boolean",
+          "description": "Rendered once, at build time."
+        },
+        "off": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "The keys set to `null`: they turn off what a less specific level set."
+        },
+        "from": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Where each key came from: a config path, a layout, a route, a method."
+        }
+      },
+      "description": "Route rules (RFC 0019 §7), resolved: one level, or several merged with the most specific winning per key."
+    },
+    "RouteRuleSet": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "$ref": "#/$defs/RouteRules",
+          "description": "The page's: its layouts', then its own."
+        },
+        "methods": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RouteRules"
+          },
+          "default": {},
+          "description": "The endpoint's, by method: its layouts', the endpoint's, then the method's."
+        }
+      },
+      "description": "A route's rules as the build resolved them (layouts outside in, the route, the method): the config's path rules go under them per request."
+    },
+    "RuleHeaders": {
+      "type": "object",
+      "properties": {
+        "set": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Headers to set, by name."
+        },
+        "remove": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Headers to remove, by name."
+        }
+      },
+      "description": "The `headers` of a route's rules (its layouts', its own, its method's), merged by name."
+    },
+    "RuleRevalidate": {
+      "type": "object",
+      "properties": {
+        "after": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds a copy is fresh."
+        },
+        "every": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds between timed refreshes."
+        },
+        "stale": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "const": false
+            }
+          ],
+          "description": "Seconds past fresh a stale copy may be served; `false`: never. Default `app.revalidate.stale`."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Names `revalidateTag()` drops the copies by."
+        }
+      },
+      "description": "`revalidate` as an object (`60` is `{ after: 60 }`)."
+    },
+    "RulesByPath": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The path pattern, as `headers` takes it (`/api`, `/api/**`, `/docs/*`)."
+        },
+        "rules": {
+          "$ref": "#/$defs/RouteRules"
+        }
+      },
+      "required": ["path", "rules"],
+      "description": "`rules` from the config: the rules of the paths a pattern matches, in order."
     },
     "ScriptInventory": {
       "type": "object",

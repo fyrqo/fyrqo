@@ -25,6 +25,8 @@ export interface ResponseCacheOptions {
   report: (error: unknown, ctx: RequestContext, key: string) => void
   /** A response the handler holds whole, so it can tag it for conditional requests. */
   buffered: (body: string, init: ResponseInit) => Response
+  /** `app.cdn`: `revalidateTag()` purges the CDN's copies of a tag too. */
+  purge?: ((tags: readonly string[]) => Promise<void>) | undefined
 }
 
 /** A route answered from the cache: its rule, its own `Cache-Control`, and how it renders. */
@@ -153,7 +155,7 @@ export function responseCache(o: ResponseCacheOptions): {
   const regenerating = new Map<string, Promise<CacheEntry | null>>()
   const tagged = new Map<string, readonly string[]>()
   const seed = new Map(Object.entries(o.seed ?? {}))
-  const cache: AppCache = { store, renders: regenerating, tagged, seed }
+  const cache: AppCache = { store, renders: regenerating, tagged, seed, purge: o.purge }
   registerCache(cache)
   /**
    * The write to the store on its way for a copy, with the delete that follows it when an invalidation came

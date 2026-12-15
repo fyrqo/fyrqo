@@ -58,7 +58,7 @@ export const AREAS = {
     diff: 'diff.ts',
   },
   realtime: { client: 'client.ts', server: 'server.ts', cloudflare: 'cloudflare.ts' },
-  router: { scan: 'scan.ts' },
+  router: { rules: 'rules.ts', scan: 'scan.ts' },
   serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },
   server: { runtime: 'runtime.ts', cookies: 'cookies.ts', session: 'session.ts' },
   spec: {},

@@ -16,7 +16,7 @@ fyrqo <command> [options]
 | `fyrqo dev` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust` |
-| `fyrqo routes` | Lists every route (page, endpoint or both) and whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it; warns about a path that matches no route |
+| `fyrqo routes` | Lists every route (page, endpoint or both), whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, and its effective [route rules](/docs/routing#route-rules) for its page and each method, with where each value came from; warns about a path that matches no route |
 | `fyrqo jobs` | Lists the [jobs](/docs/jobs) of the last build: their options, schedule and next run |
 | `fyrqo jobs failed` | The dead letters (`--limit <n>`, default 100), with the `database` driver: what every instance shares |
 | `fyrqo jobs retry <id>` | Queues a dead letter again, its attempts counted from zero |

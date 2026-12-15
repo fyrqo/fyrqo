@@ -380,8 +380,26 @@ export const POST = route({ body: Order, rules: { rateLimit: { limit: 10, window
   build's copy of a `prerender` + `revalidate` route as the cache's first entry. `cache` is a string, `false` or the
   typed directives above (without `staleIfError`, `vary` and `cdn` yet), and wins over the header `revalidate`
   derives. `app.revalidate.stale` is the default `stale`; `app.cache: { store, maxEntries, maxHosts }` replaces
-  `app.isr`. Both runtimes. The `rules` model, precedence across levels, CDN purges by tag and `fyrqo routes` are
-  still to come.
+  `app.isr`. Both runtimes.
+- **Built (the `rules` model):** `rules` in the config by path (`**` added to the one path syntax: any number of
+  segments), `export const rules` in a `+layout` (covering the pages and the endpoints below it), `+page` and
+  `+server`, and `rules` in a method's `route({ … })`, with the precedence and `null` above. The keys reuse the
+  existing option types: `cache`, `rateLimit` (`{ limit, window, key }`, `window` in seconds, `key` `ip`, `session`
+  or `global`), `headers`, `cors` (in place of `backend.cors`, preflights included), `bodyLimit` (bytes, a 413),
+  `timeout` (milliseconds or `'30s'`, the 504 error page), `revalidate` and `prerender`. The module exports
+  `cache`, `rateLimit`, `revalidate` and `prerender` and the `headers` config are shorthands. A rate limit counts per
+  place it was written (`/api/**`, `admin/+layout`, the route). The build resolves a route's levels once and gives
+  them to the Rust runtime with the route; the path rules go under them per request on both runtimes.
+  `revalidateTag()` purges a CDN by tag only when the app asks: `app.cdn: { host }` for Cloudflare, Vercel or
+  Netlify (credentials from environment variables; both runtimes), or `cdn` in `src/hooks.ts` with the app's own
+  purge for any CDN (TS runtime; a Rust build warns). Never inferred from the adapter (the framework turns on nothing
+  the app didn't ask for); a failure is logged, and tagged answers carry the tag header. `fyrqo routes` prints each route's effective rules per page and method with where each
+  value came from; the OpenAPI document has `x-rate-limit`, the 429 and `Cache-Control` per operation. On static
+  hosts, path rules' `cache` and `headers` go into `_headers`; a rate limit is a build error and `cors`, `bodyLimit`
+  and `timeout` are warnings naming the rule (decided against an error: options combine as written, security
+  aside). Not built: duration strings for `window` and sizes for `bodyLimit`, `key: 'user'`, a header or a
+  function, `skip`, other rate-limit stores, `CDN-Cache-Control`, `staleIfError`, `vary`, `cache.server` with a
+  key function, and Fastly.
 - **Rate limits:** the RFC 0018 design, under this model.
   - `key`: `'ip'`, `'user'`, `'session'`, a header, or a function.
   - `store`: memory, `ctx.kv`, Durable Objects, Cloudflare's rate-limiting binding, Redis/Valkey, or the app's
@@ -428,7 +446,8 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
 3. Before and after hooks (global, layout, route, method), typed `locals`, `background` and `ctx.defer`.
 4. Route rules: the model and precedence, typed `cache`, the server response cache with stores, tags and
    `invalidateTag`, rate limits, `fyrqo routes`. Done: typed `cache`, the response cache for pages and endpoints
-   with stores, tags and `revalidateTag` (the render options in §7), and rate limits (RFC 0018).
+   with stores, tags and `revalidateTag` (the render options in §7), rate limits (RFC 0018), and the `rules` model
+   with its precedence, CDN purges by tag, `fyrqo routes` with the effective rules, and the static adapter's checks.
 5. Typed errors, response validation in development, and client `timeout`, `retry` and hooks.
 6. `clients` from OpenAPI documents, and `fyrqo api diff`. Done: `clients` (a URL, a file or a package; any OpenAPI
    3.0 to 3.2 document) typed through `Clients` and `ClientSchemas`, a URL's document fetched only by `fyrqo sync` and

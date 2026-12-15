@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathRules } from '#router/rules'
 import { formatRouteReport, routeReport } from '../../src/cli/routes.ts'
 
 afterEach(() => {
@@ -42,4 +43,38 @@ test('the deploy-time lists narrow the report as they narrow the server', async 
   process.env.FYRQO_ROUTES_EXCLUDE = '/about'
   const report = await routeReport(app(), undefined)
   expect(report.routes.filter((r) => !r.served).map((r) => r.pattern)).toEqual(['/about'])
+})
+
+test("fyrqo routes: each route's effective rules, and where each value came from", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fyrqo-routes-'))
+  const file = (path: string, source: string): void => {
+    mkdirSync(join(dir, path, '..'), { recursive: true })
+    writeFileSync(join(dir, path), source)
+  }
+  file(
+    'admin/+layout.tsx',
+    "export const rules = { timeout: '2s', cache: 'private' }\nexport default () => null\n",
+  )
+  file('admin/+page.tsx', 'export const cache = false\nexport default () => null\n')
+  file(
+    'admin/api/+server.ts',
+    [
+      'export const rules = { rateLimit: { limit: 5, window: 60 } }',
+      'export function GET() { return new Response() }',
+      'export const POST = route({ rules: { bodyLimit: 1024, timeout: null } }, () => new Response())',
+      'export const revalidate = settings.revalidate',
+    ].join('\n'),
+  )
+  const paths = pathRules({ '/**': { cache: false } })
+  const report = await routeReport(dir, undefined, undefined, paths)
+  const text = formatRouteReport(report, undefined)
+  expect(text).toContain('    page    cache: no-store  ← admin\n')
+  expect(text).toContain('    page    timeout: 2000 ms  ← admin/+layout')
+  expect(text).toContain('    GET     cache: private  ← admin/+layout')
+  expect(text).toContain('    GET     rateLimit: 5 per 60s by ip  ← admin/api')
+  expect(text).toContain('    POST    bodyLimit: 1024 bytes  ← admin/api POST')
+  expect(text).toContain('    POST    timeout: off  ← admin/api POST')
+  expect(text).toMatch(
+    /\? revalidate \(.*admin\/api\/\+server\.ts\): not a literal, known when the route runs/,
+  )
 })

@@ -220,8 +220,12 @@ expectTypeOf(checkResponse).toEqualTypeOf<
 // The document and its generated types.
 expectTypeOf<typeof OPENAPI_VERSION>().toEqualTypeOf<'3.2.1'>()
 expectTypeOf(openapiPath).toEqualTypeOf<(pattern: string) => string>()
-expectTypeOf(openapiDocument).toEqualTypeOf<
+expectTypeOf(openapiDocument).toExtend<
   (routes: RouteDef[], options: OpenApiOptions) => Record<string, unknown>
+>()
+// Each operation's route rules (RFC 0019 §7): its rate limit and `Cache-Control` go into the document.
+expectTypeOf<Parameters<typeof openapiDocument>[2]>().toExtend<
+  ((route: RouteDef, method: string) => { cache?: string }) | undefined
 >()
 expectTypeOf<OpenApiOptions['info']>().toExtend<{ title: string; version: string }>()
 expectTypeOf<SecurityScheme['type']>().toEqualTypeOf<

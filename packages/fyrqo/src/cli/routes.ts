@@ -1,31 +1,59 @@
+import { readFileSync } from 'node:fs'
+import { readRuleExports } from '#compiler/rust'
 import { readEnv } from '#config'
-import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE } from '#config/defaults'
+import { ENV_ROUTES_EXCLUDE, ENV_ROUTES_INCLUDE, RATE_LIMIT_KEY } from '#config/defaults'
 import { deployLists, describeLists, type RouteLists, routeKept, unmatched } from '#config/paths'
+import { buildRules, fileRoute, type ResolvedRules, RULE_KEYS, routeTargets } from '#router/rules'
 import { scanRoutes } from '#router/scan'
+import type { RulesByPath } from '#spec'
 
 /** One route as `fyrqo routes` shows it. */
 export interface RouteLine {
   pattern: string
   kind: 'page' | 'endpoint' | 'page + endpoint'
   served: boolean
+  /** Its effective rules, for its page (`page`) and each method, each value with where it came from. */
+  rules: { target: string; rules: ResolvedRules }[]
+  /** Rule exports that are not literals: their values are known only once the route runs. */
+  computed: string[]
 }
 
-/** Every route the app has, and whether `backend.routes`, narrowed by the deploy-time lists, serves it. */
+/**
+ * Every route the app has, whether `backend.routes`, narrowed by the deploy-time lists, serves it, and its rules:
+ * the config's path rules that match its pattern, its layouts', its own, its methods' (RFC 0019 §7).
+ */
 export async function routeReport(
   routesDir: string,
   lists: RouteLists | undefined,
   apiBase?: string,
+  paths?: readonly RulesByPath[],
 ): Promise<{ routes: RouteLine[]; unmatched: string[] }> {
   const { routes } = await scanRoutes(routesDir, { apiBase })
   const deployed = deployLists(readEnv(ENV_ROUTES_INCLUDE), readEnv(ENV_ROUTES_EXCLUDE))
+  const files = new Map<string, ReturnType<typeof readRuleExports>>()
+  const read = (file: string) => {
+    let found = files.get(file)
+    if (!found) {
+      found = readRuleExports(file, readFileSync(file, 'utf8'))
+      files.set(file, found)
+    }
+    return found
+  }
   const lines = routes
-    .map(
-      (r): RouteLine => ({
+    .map((r): RouteLine => {
+      const { route, method } = fileRoute(r, routesDir, read)
+      const own = [r.page, r.endpoint, ...r.layouts].filter((f) => f !== undefined)
+      return {
         pattern: r.pattern,
         kind: r.page && r.endpoint ? 'page + endpoint' : r.page ? 'page' : 'endpoint',
         served: routeKept(lists, r.pattern) && routeKept(deployed, r.pattern),
-      }),
-    )
+        rules: routeTargets(route).map((target) => ({
+          target,
+          rules: buildRules(route, target, paths, method),
+        })),
+        computed: own.flatMap((f) => read(f).computed.map((name) => `${name} (${f})`)),
+      }
+    })
     .sort((a, b) => a.pattern.localeCompare(b.pattern))
   return {
     routes: lines,
@@ -42,10 +70,11 @@ export function formatRouteReport(
   lists: RouteLists | undefined,
 ): string {
   const width = Math.max(5, ...report.routes.map((r) => r.pattern.length))
-  const rows = report.routes.map(
-    (r) =>
-      `${r.served ? '✓' : '·'} ${r.pattern.padEnd(width)}  ${r.kind}${r.served ? '' : '  (left out)'}`,
-  )
+  const rows = report.routes.flatMap((r) => [
+    `${r.served ? '✓' : '·'} ${r.pattern.padEnd(width)}  ${r.kind}${r.served ? '' : '  (left out)'}`,
+    ...r.rules.flatMap(({ target, rules }) => ruleLines(target, rules)),
+    ...r.computed.map((c) => `    ? ${c}: not a literal, known when the route runs`),
+  ])
   const served = report.routes.filter((r) => r.served).length
   return [
     ...rows,
@@ -53,4 +82,47 @@ export function formatRouteReport(
     `${served} of ${report.routes.length} routes served${lists ? ` (backend.routes: ${describeLists(lists)})` : ''}`,
     ...report.unmatched.map((p) => `! "${p}" matches no route`),
   ].join('\n')
+}
+
+/** One line per rule of a page or method: its value, and where it came from. */
+function ruleLines(target: string, rules: ResolvedRules): string[] {
+  return RULE_KEYS.filter((key) => rules.from[key] !== undefined).map((key) => {
+    const value = rules.off.includes(key) ? 'off' : describeRule(rules, key)
+    return `    ${target.padEnd(7)} ${key}: ${value}  ← ${rules.from[key]}`
+  })
+}
+
+/** A rule's value in words. */
+function describeRule(rules: ResolvedRules, key: (typeof RULE_KEYS)[number]): string {
+  switch (key) {
+    case 'rateLimit': {
+      const r = rules.rateLimit?.rule
+      return r ? `${r.limit} per ${r.window}s by ${r.key ?? RATE_LIMIT_KEY}` : ''
+    }
+    case 'headers': {
+      const h = rules.headers
+      const set = Object.entries(h?.set ?? {}).map(([k, v]) => `${k}: ${v}`)
+      return [...set, ...(h?.remove ?? []).map((k) => `${k}: removed`)].join('; ')
+    }
+    case 'cors': {
+      const c = rules.cors
+      return c ? `origins ${c.origins.join(', ')}` : 'off'
+    }
+    case 'bodyLimit':
+      return `${rules.bodyLimit} bytes`
+    case 'timeout':
+      return `${rules.timeout} ms`
+    case 'revalidate': {
+      const r = rules.revalidate
+      const parts = [
+        r?.after !== undefined ? `after ${r.after}s` : '',
+        r?.every !== undefined ? `every ${r.every}s` : '',
+        r?.stale !== undefined ? `stale ${r.stale === false ? 'never' : `${r.stale}s`}` : '',
+        r?.tags?.length ? `tags ${r.tags.join(', ')}` : '',
+      ]
+      return parts.filter(Boolean).join(', ') || 'until invalidated'
+    }
+    default:
+      return String(rules[key])
+  }
 }

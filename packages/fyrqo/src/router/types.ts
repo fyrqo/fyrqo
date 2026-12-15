@@ -5,6 +5,7 @@ import type { JSX } from '#core'
 import type { Database, DriverInput, FileStore, KvStore } from '#data'
 import type { Jobs } from '#jobs'
 import type { CacheHeader, Prerender, Revalidate } from './render-options.ts'
+import type { Rules } from './rules.ts'
 
 export type Params = Record<string, string>
 
@@ -539,7 +540,9 @@ export interface Idempotent {
 
 export interface PageModule {
   default: (props: DataPageProps<never>) => JSX.Element
-  /** Limits requests to this page; past the limit, a 429 before anything runs. */
+  /** Route rules for this page (RFC 0019 §7): over the config's and its layouts', under what the handler sets. */
+  rules?: Rules
+  /** Limits requests to this page; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. */
   rateLimit?: RateLimit
   /** The action runs once per `Idempotency-Key`: a repeat gets the first answer. */
   idempotent?: Idempotent
@@ -615,6 +618,8 @@ export interface Fallback {
 
 export interface LayoutModule {
   default: (props: DataLayoutProps<never>) => JSX.Element
+  /** Route rules for every page and endpoint below this layout (RFC 0019 §7). */
+  rules?: Rules
   /** Covers every page and endpoint below this layout, before their own guards. */
   guard?: Guard
   loader?: (ctx: RequestContext) => unknown
@@ -641,7 +646,9 @@ export interface EndpointModule {
   before?: readonly Before[]
   /** Run on the response, last first. */
   after?: readonly After[]
-  /** Limits requests to this endpoint; past the limit, a 429 before anything runs. */
+  /** Route rules for every method (RFC 0019 §7); one method's own go in its `route({ rules })`. */
+  rules?: Rules
+  /** Limits requests to this endpoint; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. */
   rateLimit?: RateLimit
   /** Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. */
   idempotent?: Idempotent
@@ -663,6 +670,13 @@ export interface RouteDef {
   pattern: AnyRouteId
   page?: PageModule
   layouts: LayoutModule[]
+  /** An endpoint alone: the layouts above it, which don't wrap it but whose `rules` cover it (RFC 0019 §7). */
+  ruleLayouts?: LayoutModule[]
+  /**
+   * Each layout's file under `src/routes` (of `ruleLayouts`, else `layouts`), without its extension
+   * (`admin/+layout`): where its rules come from.
+   */
+  layoutIds?: string[]
   endpoint?: EndpointModule
   /** Nearest `+error` at or above the route. */
   error?: Boundary

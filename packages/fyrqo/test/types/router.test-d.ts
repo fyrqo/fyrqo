@@ -68,6 +68,7 @@ import {
   type RoutePageProps,
   type RouteParams,
   type Routes,
+  type Rules,
   requestLocals,
   revalidateOf,
   revalidateRule,
@@ -278,3 +279,15 @@ expectTypeOf(prerenderEntries).returns.toEqualTypeOf<
 
 // hostPlatform: what the host passed, typed as the app's Platform.
 expectTypeOf(hostPlatform).toEqualTypeOf<(platform: unknown) => Platform>()
+
+// Route rules (RFC 0019 §7): the same keys at every level; `null` turns one off.
+expectTypeOf<Rules['timeout']>().toEqualTypeOf<number | string | null | undefined>()
+expectTypeOf<Rules['bodyLimit']>().toEqualTypeOf<number | null | undefined>()
+expectTypeOf<{
+  rateLimit: { limit: 5; window: 60; key: 'session' }
+  cors: false
+  cache: null
+}>().toExtend<Rules>()
+// @ts-expect-error: not a rule
+expectTypeOf<{ cach: 'no-store' }>().toExtend<Rules>()
+expectTypeOf<NonNullable<PageModule['rules']>>().toEqualTypeOf<Rules>()

@@ -3,9 +3,19 @@
  * `route()` or `implement()` handler) without compiling them: literals and names only, or a `PortableError`.
  */
 
-import { cacheControlOf, cacheHeaderOf, type RevalidateOptions, revalidateOf } from '#router'
+import {
+  cacheControlOf,
+  cacheHeaderOf,
+  type RevalidateOptions,
+  type Rules,
+  revalidateOf,
+} from '#router'
+import type { RateLimit } from '#router/rules'
+import { parseRules } from '#router/rules'
 import { type Node, type Scope, unwrapTs } from './emit.ts'
 import { PortableError } from './errors.ts'
+import type { ModuleKind } from './kind.ts'
+import type { ModuleScan } from './module.ts'
 
 /** A hook named in `before` or `after`: a function of the module, run in the background or not. */
 export interface HookRef {
@@ -71,6 +81,31 @@ export function hookRefs(init: Node | null, name: string, file: string, source: 
       return { name: hook, background: true }
     return fail(e)
   })
+}
+
+/** An exported `const` the build reads as an option of the module (`rateLimit`, `rules`, `before`…), into `options`. */
+export function readOption(
+  options: ModuleScan['options'],
+  name: string,
+  init: Node | null,
+  kind: ModuleKind,
+  file: string,
+  source: string,
+): void {
+  if (name === 'prerender' || name === 'revalidate' || name === 'cache')
+    Object.assign(options, renderOptionOf(name, init, file, source))
+  const ssr = name === 'ssr' ? literalOf(init) : undefined
+  if (typeof ssr === 'boolean') options.ssr = ssr
+  // The schema itself reaches the Rust runtime through operations.json.
+  if (name === 'search') options.search = true
+  if (name === 'rateLimit') options.rateLimit = rateLimitOf(init, file, source)
+  const routed = kind !== 'job' && kind !== 'module'
+  // The route's rules (RFC 0019 §7): a literal the build merges with its layouts' and methods'.
+  if (name === 'rules' && routed) options.rules = rulesLiteral(init, file, source)
+  // A channel's `before` runs when a connection opens; nothing answers a channel's connection to `after`.
+  if ((name === 'before' || (name === 'after' && kind !== 'channel')) && routed)
+    options[name] = hookRefs(init, name, file, source)
+  if (name === 'idempotent') options.idempotent = idempotentOf(init, file, source)
 }
 
 /** Whether `name` is a hook of the module, and which. */
@@ -162,7 +197,7 @@ export function renderOptionOf(
 }
 
 /** `export const rateLimit`'s object literal: numbers for `limit` and `window`, a string for `key`. */
-export function rateLimitOf(n: Node | null | undefined, file: string, source: string) {
+export function rateLimitOf(n: Node | null | undefined, file: string, source: string): RateLimit {
   const e = n ? unwrapTs(n) : undefined
   const fail = (): never => {
     throw new PortableError(
@@ -181,8 +216,49 @@ export function rateLimitOf(n: Node | null | undefined, file: string, source: st
   }
   const { limit, window, key } = out
   if (typeof limit !== 'number' || typeof window !== 'number') return fail()
-  if (key !== undefined && key !== 'ip' && key !== 'session' && key !== 'global') return fail()
-  return { limit, window, ...(typeof key === 'string' ? { key } : {}) }
+  const known = key === 'ip' || key === 'session' || key === 'global' ? key : undefined
+  if (key !== undefined && known === undefined) return fail()
+  return { limit, window, ...(known ? { key: known } : {}) }
+}
+
+/** `export const rules` (or a method's `route({ rules })`) as a literal: the rules, checked (RFC 0019 §7). */
+export function rulesLiteral(n: Node | null | undefined, file: string, source: string): Rules {
+  const e = n ? unwrapTs(n) : undefined
+  const fail = (why: string): never => {
+    throw new PortableError(
+      `Write \`rules\` as a literal (${why}): \`{ cache: { public: true, maxAge: 60 }, rateLimit: { limit: 5, window: 60 } }\`.`,
+      file,
+      source,
+      e?.start ?? 0,
+    )
+  }
+  const value = rulesValue(e)
+  if (value === undefined)
+    return fail('numbers, strings, booleans, `null`, arrays and objects of them')
+  try {
+    return parseRules(value, file)
+  } catch (err) {
+    return fail(err instanceof Error ? err.message : String(err))
+  }
+}
+
+/** A literal as `literalValue` reads it, with `null` too (a rule turned off). */
+export function rulesValue(n: Node | null | undefined): unknown {
+  if (!n) return undefined
+  const e = unwrapTs(n)
+  if (e.type === 'Literal' && e.value === null) return null
+  if (e.type !== 'ObjectExpression') return literalValue(e)
+  const out: Record<string, unknown> = {}
+  const props: Node[] = e.properties
+  for (const p of props) {
+    if (p.type !== 'Property' || p.computed) return undefined
+    const key: unknown = p.key.type === 'Identifier' ? p.key.name : p.key.value
+    if (typeof key !== 'string') return undefined
+    const v = rulesValue(p.value)
+    if (v === undefined) return undefined
+    out[key] = v
+  }
+  return out
 }
 
 /** `export const idempotent`'s object literal: `{}` or `{ ttl: <seconds> }`. */
@@ -222,11 +298,11 @@ export function routeHooks(
   file: string,
   source: string,
   pageAction = false,
-): { before?: HookRef[]; after?: HookRef[] } {
+): { before?: HookRef[]; after?: HookRef[]; rules?: Rules } {
   const spec =
     init?.type === 'CallExpression' && init.arguments[0] ? unwrapTs(init.arguments[0]) : undefined
   if (spec?.type !== 'ObjectExpression') return {}
-  const out: { before?: HookRef[]; after?: HookRef[] } = {}
+  const out: { before?: HookRef[]; after?: HookRef[]; rules?: Rules } = {}
   const props: Node[] = spec.properties
   for (const p of props) {
     const key: unknown = p.type === 'Property' && !p.computed ? p.key?.name : undefined
@@ -238,6 +314,8 @@ export function routeHooks(
         p.start,
       )
     if (key === 'before' || key === 'after') out[key] = hookRefs(p.value, key, file, source)
+    // The method's own route rules (RFC 0019 §7): read as a literal, like the module's.
+    if (key === 'rules') out.rules = rulesLiteral(p.value, file, source)
   }
   return out
 }

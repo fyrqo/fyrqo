@@ -258,6 +258,13 @@ const basicCases: Case[] = [
   { path: '/api/greeting', headers: { 'api-version': '3' } },
   { path: '/api/greeting', headers: { 'api-version': '../x' } },
   { path: '/api/greeting' },
+  // Route rules: the config's path rules, the route's over them, the method's over both, the handler's header
+  // over all; a body over the method's limit, and its rate limit (2 a minute) counted under the method.
+  { path: '/api/rules' },
+  { path: '/api/rules', method: 'POST', headers: json, body: '{"note":"hi"}' },
+  { path: '/api/rules', method: 'POST', headers: json, body: '{"note":"far too long a note"}' },
+  { path: '/api/rules', method: 'POST', headers: json, body: '{"note":"again"}' },
+  { path: '/api/rules', method: 'POST', headers: json, body: '{"note":"past"}' },
 ]
 /** examples/i18n: every locale, the redirects and 404s of locale routing, preferences. */
 const translated = dir.endsWith(join('examples', 'i18n'))

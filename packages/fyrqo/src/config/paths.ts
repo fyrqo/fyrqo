@@ -17,9 +17,23 @@ export interface RouteLists {
   exclude?: readonly PathPattern[] | undefined
 }
 
+/** A pattern without its trailing `/**`: a base covers what is under it already (`/api/**` is `/api`). */
+const canonical = (path: string): string => {
+  const out = path.replace(/(?:\/\*\*)+\/*$/, '')
+  return out === '' ? '/' : out
+}
+
 /** A pattern's segments; `/*` is the root, so every path. */
 const segments = (path: string): string[] =>
-  path === '/*' ? [] : path.split('/').filter((s) => s !== '')
+  path === '/*'
+    ? []
+    : canonical(path)
+        .split('/')
+        .filter((s) => s !== '')
+
+/** A pattern segment as a regex: `**` any number of segments, else the segment with `*` any run but `/`. */
+const segmentRegex = (s: string): string =>
+  s === '**' ? '(?:/[^/]*)*' : `/${s.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}`
 
 /** Patterns as regexes, made once each: patterns come from the config, so there are as many as it has. */
 const compiled = new Map<string, RegExp>()
@@ -29,10 +43,11 @@ export function pathMatches(pattern: string, path: string, exact = false): boole
   const key = (exact ? '=' : '') + pattern
   let re = compiled.get(key)
   if (!re) {
-    // Segments: `*` alone or in a segment is any run of characters but `/`; then the paths under it, or none.
+    // Segments: `*` alone or in a segment is any run of characters but `/`, `/**` any number of segments; then the
+    // paths under it, or none. Kept small: the browser's store bundles it.
     const base = (pattern === '/*' ? '' : pattern.replace(/\/+$/, ''))
       .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*/g, '[^/]*')
+      .replace(/\/\*\*(?=\/|$)|\*/g, (m) => (m === '*' ? '[^/]*' : '(?:/[^/]*)*'))
     re = new RegExp(`^${base}${exact ? '/?' : '(?:/.*)?'}$`)
     compiled.set(key, re)
   }
@@ -75,6 +90,8 @@ export function overlap(a: PathPattern, b: PathPattern): boolean {
   const y = patternOf(b)
   const xs = segments(x.path)
   const ys = segments(y.path)
+  // `**` stands for any number of segments: either could take the other's path.
+  if (xs.includes('**') || ys.includes('**')) return true
   if ((x.exact && xs.length < ys.length) || (y.exact && ys.length < xs.length)) return false
   if (x.exact && y.exact && xs.length !== ys.length) return false
   const n = Math.min(xs.length, ys.length)
@@ -89,13 +106,10 @@ export function overlap(a: PathPattern, b: PathPattern): boolean {
 /** The pattern as a regular expression's source, anchored (`^…$`), for hosts that take routes as regexes. */
 export function pathRegex(p: PathPattern): string {
   const { path, exact } = patternOf(p)
-  const literal = (text: string): string => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
   const parts = segments(path)
   // A last `*` is the paths under the base: one or more segments, the rest of the path.
   const under = !exact && parts.at(-1) === '*'
-  const body = (under ? parts.slice(0, -1) : parts)
-    .map((s) => `/${literal(s).replaceAll('*', '[^/]*')}`)
-    .join('')
+  const body = (under ? parts.slice(0, -1) : parts).map(segmentRegex).join('')
   if (under) return `^${body}/.*$`
   if (exact) return `^${body || '/'}$`
   return body ? `^${body}(?:/.*)?$` : '^/.*$'
@@ -108,6 +122,15 @@ export function pathRegex(p: PathPattern): string {
 export function hostPaths(p: PathPattern): string[] {
   const { path, exact } = patternOf(p)
   const parts = segments(path)
+  // `**` inside: the path without it, and with a splat in its place (`*` takes any run of characters there).
+  const deep = parts.indexOf('**')
+  if (deep >= 0) {
+    const without = [...parts.slice(0, deep), ...parts.slice(deep + 1)]
+    const splat = [...parts.slice(0, deep), '\u0000', ...parts.slice(deep + 1)]
+    const at = (xs: string[]): string[] =>
+      hostPaths({ path: `/${xs.join('/')}`, exact }).map((h) => h.replace('/\u0000', '/*'))
+    return [...new Set([...at(without), ...at(splat)])]
+  }
   const under = !exact && parts.at(-1) === '*'
   let n = 0
   const base = `/${(under ? parts.slice(0, -1) : parts).map((s) => (s === '*' ? `:p${++n}` : s)).join('/')}`
@@ -167,6 +190,8 @@ const mayMatch = (want: string, got: RouteSegment): boolean =>
 function covers(p: PathPattern, route: RouteSegment[]): boolean {
   const { path, exact } = patternOf(p)
   const want = segments(path)
+  // `**` inside: whether it covers depends on the depth; never assumed.
+  if (want.includes('**')) return false
   if (route.length < want.length || (exact && route.length !== want.length)) return false
   return want.every((w, i) => {
     const got = route[i]
@@ -179,6 +204,8 @@ function covers(p: PathPattern, route: RouteSegment[]): boolean {
 function reaches(p: PathPattern, route: RouteSegment[]): boolean {
   const { path, exact } = patternOf(p)
   const want = segments(path)
+  // `**` inside: any depth, so it may reach the route; the request's path decides.
+  if (want.includes('**')) return true
   const rest = route.findIndex((s) => 'rest' in s)
   if (rest >= 0)
     return want.slice(0, rest).every((w, i) => mayMatch(w, route[i] ?? { param: true }))

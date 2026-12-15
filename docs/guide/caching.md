@@ -52,4 +52,51 @@ The static adapter also writes a `_headers` file (Cloudflare Pages, Netlify) tha
 
 `export const revalidate = 60` on a page or `GET` endpoint keeps a rendered copy on the server and refreshes it, with an `x-fyrqo-cache: HIT | STALE | MISS` header and a `Cache-Control` that tells CDNs the same rules (`cache` replaces it). `{ after, every, stale, tags }` says when it goes stale, refreshes it on a timer, how long a stale copy may still be served (`stale: false`: never), and the names `revalidateTag()` drops it by. With `prerender` too, the build renders the first copy. See [Cached and refreshed](/docs/rendering#cached-and-refreshed-revalidate).
 
+`revalidate` is a [route rule](/docs/routing#route-rules): a layout or the config's `rules` can set it for many
+routes at once.
+
+### Purging the CDN by tag
+
+`revalidateTag('news')` drops the server's copies. It purges a CDN only when the app asks: nothing is purged, logged
+or added to the answers until you set it up, whatever the adapter.
+
+`app.cdn: { host: 'cloudflare' | 'vercel' | 'netlify' }` turns on a built-in host: `revalidateTag()` drops that CDN's
+copies too, through its purge API, on both runtimes. The answers of routes with `revalidate.tags` then carry the
+host's tag header (`Cache-Tag`, `Vercel-Cache-Tag`, `Netlify-Cache-Tag`; `app.cdn.tagHeader` names another), so the
+CDN knows what to drop.
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ adapter: cloudflare(), app: { cdn: { host: 'cloudflare' } } })
+```
+
+| Host | Credentials (environment variables) |
+| --- | --- |
+| Cloudflare | `CLOUDFLARE_API_TOKEN` (a token with the Cache Purge permission), `CLOUDFLARE_ZONE_ID` |
+| Vercel | `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`, `VERCEL_TEAM_ID` (none for a personal account) |
+| Netlify | `NETLIFY_PURGE_API_TOKEN`, `NETLIFY_SITE_ID` |
+
+`app.cdn.env` names other variables (`env: { token: 'CF_PURGE_TOKEN' }`). The call goes through the app's
+[`fetch`](/docs/rust-backend#outbound-http), so `server.fetch.allow` must let the host's API through when it is set. A
+purge that fails (a missing variable, an error from the API) is logged and never fails the request that asked.
+
+For any other CDN (Fastly, Akamai, your own), export `cdn` from `src/hooks.ts` with your own purge. It takes the place
+of `app.cdn`, gets the tags, and is logged the same way when it fails. Its `tagHeader` is the header the tagged answers
+carry; without one they carry none. It runs on the TypeScript runtime only: a Rust build warns that it is left out.
+
+```ts
+// src/hooks.ts
+import type { CdnPurge } from 'fyrqo/server'
+
+export const cdn = {
+  tagHeader: 'Surrogate-Key',
+  purge: async (tags) => {
+    await fetch('https://cdn.example/purge', { method: 'POST', body: JSON.stringify({ tags }) })
+  },
+} satisfies CdnPurge
+```
+
+It lives in the hooks and not in the config because the config reaches the built server as JSON, where a function
+would be lost.
+
 The copy is shared, so it is rendered without the visitor: the stored render sees the URL (host, path, query string), the route's params, the typed query and the locale, and neither cookies, other request headers nor the `ctx.locals` the hooks filled. A response that is not `200`, sets a cookie or is `private` or `no-store` is never stored. Hooks take a single request out of the cache by calling `ctx.setHeader('cache-control', 'private')` (or `no-store`), or by setting a cookie, before `resolve(ctx)`: the decision is made before the cache is read. See [what a cached copy is made from](/docs/rendering#what-a-cached-copy-is-made-from).

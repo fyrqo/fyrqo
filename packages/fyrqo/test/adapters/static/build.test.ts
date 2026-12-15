@@ -194,3 +194,29 @@ test('the build says which routes a static host leaves out, and why', async () =
     'static: not served by a static host (a server adapter serves them):\n  /api/login  POST',
   )
 })
+
+describe('route rules on a static host', () => {
+  test('a rate limit stops the build, named where it is set: the paths would be open', async () => {
+    const ctx = app(`[
+      { id: 'admin', pattern: '/admin', layouts: [{ rules: { rateLimit: { limit: 5, window: 60 } } }],
+        layoutIds: ['admin/+layout'], page: {} },
+    ]`)
+    await expect(staticAdapter().build({ ...ctx, log: () => {} })).rejects.toThrow(
+      "/admin: `rateLimit` (from admin/+layout): a static host can't limit requests",
+    )
+  })
+
+  test('the other server-only rules are warnings naming the rule', async () => {
+    const ctx = app(`[
+      { id: 'about', pattern: '/about', layouts: [], page: { rules: { timeout: 1000, bodyLimit: 10 } } },
+    ]`)
+    const logged: string[] = []
+    await staticAdapter().build({ ...ctx, log: (m) => logged.push(m) })
+    expect(logged).toContain(
+      'static: /about: `timeout` (from about) needs a server; a static host serves the files without it',
+    )
+    expect(logged).toContain(
+      'static: /about: `bodyLimit` (from about) needs a server; a static host serves the files without it',
+    )
+  })
+})

@@ -22,20 +22,15 @@ impl Inner {
         }
     }
 
-    /// The rule and `cache` of the page (`endpoint` false) or GET endpoint answering, when it has `revalidate`.
-    pub(super) fn cached_rule(&self, route: &Route, endpoint: bool) -> Option<(Rule, Option<String>)> {
-        let (revalidate, cache) = if endpoint {
-            let e = route.endpoint.as_ref()?;
-            (e.revalidate.as_ref()?, e.cache.clone())
-        } else {
-            let p = route.page.as_ref()?;
-            (p.revalidate.as_ref()?, p.cache.clone())
-        };
+    /// The rule and `cache` of the page or GET endpoint answering `ctx`, when its rules have `revalidate`.
+    pub(super) fn cached_rule(&self, route: &Route, ctx: &Ctx) -> Option<(Rule, Option<String>)> {
+        let rules = self.rules_of(route, ctx);
+        let revalidate = rules.revalidate.as_ref()?;
         // A route that says its answer is personal (`private`, `no-store`) is never in the shared cache.
-        if crate::cache::not_shared(cache.as_deref()) {
+        if crate::cache::not_shared(rules.cache.as_deref()) {
             return None;
         }
-        Some((revalidate.rule(self.default_stale()), cache))
+        Some((crate::rules::revalidate_of(revalidate).rule(self.default_stale()), rules.cache.clone()))
     }
 
     /// Serves a cached page or GET endpoint answer from the cache, rendering it when there is no copy to serve.
@@ -114,7 +109,7 @@ impl Inner {
 
     /// Refreshes `key` on the host's timer, `every` seconds from now; nothing on a host that keeps no time.
     pub(super) fn arm(self: &Arc<Self>, key: &str, route: &Arc<Route>, ctx: &Arc<Ctx>, endpoint: bool) {
-        let Some(every) = self.cached_rule(route, endpoint).and_then(|(r, _)| r.every) else { return };
+        let Some(every) = self.cached_rule(route, ctx).and_then(|(r, _)| r.every) else { return };
         let id = self.renders.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         {
             let mut timers = self.timers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -172,7 +167,7 @@ impl Inner {
             return r.clone();
         }
         let id = self.renders.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if let Some((rule, _)) = self.cached_rule(&route, endpoint).filter(|(r, _)| !r.tags.is_empty())
+        if let Some((rule, _)) = self.cached_rule(&route, &ctx).filter(|(r, _)| !r.tags.is_empty())
             && let Ok(mut index) = self.index.lock()
         {
             index.tagged.shift_remove(&key);

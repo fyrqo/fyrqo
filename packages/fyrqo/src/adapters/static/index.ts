@@ -13,6 +13,8 @@ import { prefixRoot, sitemap, staticPages } from '#i18n/static'
 import { builtJobs } from '#jobs'
 import type { RouteDef } from '#router'
 import { buildPath, fileFor, prerenderEntries } from '#router'
+import { buildRules, routeTargets } from '#router/rules'
+import type { RateLimitRule, RulesByPath } from '#spec'
 
 export interface StaticAdapterOptions {
   /** Output directory, relative to `outDir`. Default `static`. */
@@ -42,7 +44,59 @@ interface Job extends NativeRenderJob {
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>
   routes: RouteDef[]
-  options?: { i18n?: Parameters<typeof sitemap>[0] }
+  options?: {
+    i18n?: Parameters<typeof sitemap>[0]
+    rules?: RulesByPath[]
+    rateLimit?: Record<string, RateLimitRule>
+  }
+}
+
+/** Route rules a static host can't follow (it runs no code): `cors`, `bodyLimit` and `timeout` need a server. */
+const SERVER_RULES = ['cors', 'bodyLimit', 'timeout'] as const
+
+/**
+ * The rules a static host can't follow, by where they are set. A rate limit is an error: the paths it guards would
+ * be open (a security setting). The others are warnings naming the rule: the files are served without it.
+ * (`revalidate` is warned of with the render options; `headers` and `cache` go into `_headers`.)
+ */
+function staticRuleProblems(
+  routes: readonly RouteDef[],
+  options: ServerEntry['options'],
+): { errors: string[]; warnings: string[] } {
+  const errors = new Set<string>()
+  const warnings = new Set<string>()
+  for (const path of Object.keys(options?.rateLimit ?? {}))
+    errors.add(`rateLimit['${path}']: a static host can't limit requests`)
+  for (const p of options?.rules ?? []) {
+    if (p.rules.rateLimit)
+      errors.add(`rules['${p.path}'].rateLimit: a static host can't limit requests`)
+    for (const key of SERVER_RULES)
+      if (p.rules[key] !== undefined) warnings.add(`rules['${p.path}'].${key} needs a server`)
+  }
+  for (const route of routes)
+    for (const target of routeTargets(route)) {
+      const rules = buildRules(route, target, [])
+      const at = (key: string) =>
+        `${route.pattern}: \`${key}\` (from ${rules.from[key] || 'the route'})`
+      if (rules.rateLimit) errors.add(`${at('rateLimit')}: a static host can't limit requests`)
+      for (const key of SERVER_RULES)
+        if (rules[key] !== undefined) warnings.add(`${at(key)} needs a server`)
+    }
+  return { errors: [...errors], warnings: [...warnings] }
+}
+
+/** Stops the build on a rate limit (the paths would be open), and warns of the other server-only rules. */
+function checkStaticRules(
+  routes: readonly RouteDef[],
+  options: ServerEntry['options'],
+  log: (message: string) => void,
+): void {
+  const { errors, warnings } = staticRuleProblems(routes, options)
+  if (errors.length > 0)
+    throw new Error(
+      `static: rate limits need a server (use a server adapter, or remove them):\n${errors.map((e) => `  ${e}`).join('\n')}`,
+    )
+  for (const w of warnings) log(`static: ${w}; a static host serves the files without it`)
 }
 
 /** File a URL path is written to (re-exported from `@fyrqo/router`). */
@@ -93,9 +147,10 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
     async build(ctx) {
       // Emptied first: it must be a folder of its own inside outDir.
       const out = outputFolder(ctx.outDir, options.dir ?? 'static', 'static adapter')
+      const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry
+      checkStaticRules(routes, app, ctx.log)
       rmSync(out, { recursive: true, force: true })
       cpSync(ctx.clientDir, out, { recursive: true })
-      const { handler, routes, options: app } = (await import(ctx.serverEntry)) as ServerEntry
       const i18n = app?.i18n
       const origin = options.origin ?? 'http://localhost'
 

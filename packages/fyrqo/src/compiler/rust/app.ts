@@ -6,7 +6,17 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { CHANNELS_DIR, HOOKS_FILE, JOBS_DIR, ROUTES_DIR } from '#config/defaults'
 import type { RouteLists } from '#config/paths'
-import { type BoundaryFile, scanRoutes } from '#router/scan'
+import {
+  buildRules,
+  ENDPOINT_METHODS,
+  type FileRules,
+  fileRoute,
+  mergeRules,
+  routeLevels,
+  routeTargets,
+} from '#router/rules'
+import { type BoundaryFile, type RouteFile, scanRoutes } from '#router/scan'
+import type { RouteRuleSet, RulesByPath } from '#spec'
 import { rustStr } from './emit.ts'
 import {
   crateHookPath,
@@ -34,6 +44,8 @@ export interface RustAppOptions {
   apiBase?: string | undefined
   /** `backend.routes`: the routes they leave out are not compiled. */
   routes?: RouteLists | undefined
+  /** `rules` from the config, resolved: what a route prerenders depends on them too. */
+  rules?: readonly RulesByPath[] | undefined
   /** Crates with `#[fyrqo::export]` functions, for `rust:` imports. */
   crates?: { ident: string; exports: { name: string; wrapper: string }[] }[]
   /** Cloudflare bindings by name → kind (`.fyrqo/cloudflare/bindings.json`), for `platform.env.X`. */
@@ -53,6 +65,8 @@ export interface RustApp {
   clientOnlyIslands: string[]
   /** Prerender pages the Rust build leaves to the server, with the reason. */
   prerenderSkipped: string[]
+  /** What of the app runs on the TypeScript runtime only (`cdn` in src/hooks.ts), for a warning. */
+  tsOnly: string[]
 }
 
 const EXTENSIONS = ['', '.ts', '.tsx', '/index.ts', '/index.tsx']
@@ -105,7 +119,7 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   for (const r of scan.routes) {
     if (r.page) load(r.page)
     if (r.endpoint) load(r.endpoint)
-    for (const l of r.layouts) load(l)
+    for (const l of r.ruleLayouts ?? r.layouts) load(l)
     if (r.loading) load(r.loading)
     for (const b of [r.error, r.notFound]) if (b) [b.file, ...b.layouts].forEach(load)
   }
@@ -198,37 +212,17 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     const f = exportFn(m, name)
     return f ? `Some(fyrqo::app::load_fn(${f}))` : 'None'
   }
-  /** `p.rate_limit = …;` from `export const rateLimit`, or nothing. */
-  const rateLimitOf = (m: ModuleScan, v: string): string[] => {
+  /**
+   * `p.idempotent = …;` from `export const idempotent`, or nothing. (`rateLimit`, `revalidate` and `cache` are route
+   * rules: they reach the runtime in the route's `rules`.)
+   */
+  const idempotentOf = (m: ModuleScan, v: string): string[] => {
     const i = m.options.idempotent
-    const once =
-      i === undefined
-        ? []
-        : [
-            `${v}.idempotent = Some(${i === null ? 'fyrqo::defaults::IDEMPOTENCY_TTL' : `${Math.floor(i)}u64`});`,
-          ]
-    const r = m.options.rateLimit
-    if (!r) return once
-    const key = r.key
-      ? `Some(fyrqo::spec::RateLimitKey::${r.key[0]?.toUpperCase()}${r.key.slice(1)})`
-      : 'None'
-    return [
-      ...once,
-      `${v}.rate_limit = Some(fyrqo::spec::RateLimitRule { limit: ${Math.floor(r.limit)}, window: ${Math.floor(r.window)}, key: ${key} });`,
-    ]
-  }
-  /** `revalidate` and `cache` of a page (`p`) or an endpoint (`e`). */
-  const renderOptionLines = (m: ModuleScan, v: string): string[] => {
-    const out: string[] = []
-    const r = m.options.revalidate
-    const num = (n: number | undefined): string => (n === undefined ? 'None' : `Some(${n}f64)`)
-    if (r)
-      out.push(
-        `${v}.revalidate = Some(fyrqo::Revalidate { after: ${num(r.after)}, every: ${num(r.every)}, stale: ${num(r.stale === false ? 0 : r.stale)}, tags: vec![${(r.tags ?? []).map((t) => `${rustStr(t)}.to_string()`).join(', ')}] });`,
-      )
-    if (m.options.cache !== undefined)
-      out.push(`${v}.cache = Some(${rustStr(m.options.cache)}.to_string());`)
-    return out
+    return i === undefined
+      ? []
+      : [
+          `${v}.idempotent = Some(${i === null ? 'fyrqo::defaults::IDEMPOTENCY_TTL' : `${Math.floor(i)}u64`});`,
+        ]
   }
   const page = (file: string): string => {
     const m = mod(file)
@@ -241,11 +235,10 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     lines.push(
       `p.action = ${loadOf(m, 'action')};`,
       `p.head = ${headOf(m)};`,
-      ...rateLimitOf(m, 'p'),
+      ...idempotentOf(m, 'p'),
     )
     if (m.options.prerender) lines.push('p.prerender = true;')
     if (m.options.search) lines.push('p.search = true;')
-    lines.push(...renderOptionLines(m, 'p'))
     if (m.clientOnly) {
       const name = m.exports.get('default') ?? 'default'
       lines.push(
@@ -267,10 +260,9 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
       'let mut e = fyrqo::EndpointModule::default();',
       `e.guard = ${loadOf(m, 'guard')};`,
       ...hookLines(m, 'e'),
-      ...rateLimitOf(m, 'e'),
-      ...renderOptionLines(m, 'e'),
+      ...idempotentOf(m, 'e'),
     ]
-    for (const method of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+    for (const method of ENDPOINT_METHODS) {
       const f = exportFn(m, method)
       if (f)
         lines.push(
@@ -280,10 +272,46 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
     return `{ ${lines.join(' ')} e }`
   }
 
+  /** What a module says of the route rules: `export const rules`, the shorthands, its methods' `route({ rules })`. */
+  const fileRules = (file: string): FileRules => {
+    const m = mod(file)
+    const o = m.options
+    const methods = ENDPOINT_METHODS.filter((x) => m.exports.has(x)).map((x) => [
+      x,
+      o.methods?.[m.exports.get(x) ?? x]?.rules,
+    ])
+    return {
+      exports: {
+        ...(o.rules ? { rules: o.rules } : {}),
+        ...(o.cache !== undefined ? { cache: o.cache } : {}),
+        ...(o.rateLimit ? { rateLimit: o.rateLimit } : {}),
+        ...(o.revalidate ? { revalidate: o.revalidate } : {}),
+        ...(o.prerender !== undefined ? { prerender: o.prerender } : {}),
+      },
+      methods: Object.fromEntries(methods),
+    }
+  }
+  const ruleRoute = (r: RouteFile) => fileRoute(r, routesDir, fileRules)
+  /** `r.rules = …;`: the route's rules as the build resolved them (layouts, the route, each method). */
+  const ruleLines = (r: RouteFile): string[] => {
+    const { route, method } = ruleRoute(r)
+    const methods: RouteRuleSet['methods'] = {}
+    const set: RouteRuleSet = { methods }
+    for (const target of routeTargets(route)) {
+      const rules = mergeRules(routeLevels(route, target, method))
+      if (Object.keys(rules.from).length === 0) continue
+      if (target === 'page') set.page = rules
+      else methods[target] = rules
+    }
+    if (!set.page && Object.keys(methods).length === 0) return []
+    return [`r.rules = fyrqo::app::rule_set(${rustStr(JSON.stringify(set))});`]
+  }
+
   const routes = scan.routes.map((r) => {
     const lines = [
       `let mut r = fyrqo::Route::new(${rustStr(r.pattern)});`,
       `r.id = ${rustStr(r.id)}.to_string();`,
+      ...ruleLines(r),
     ]
     if (r.page) lines.push(`r.page = Some(${page(r.page)});`)
     if (r.endpoint) lines.push(`r.endpoint = Some(${endpoint(r.endpoint)});`)
@@ -302,10 +330,13 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
   const skipped: string[] = []
   for (const r of scan.routes) {
     const m = r.page ? mod(r.page) : undefined
-    if (!m?.options.prerender) continue
+    // The page's rules: `export const prerender`, a layout's or the config's `rules`.
+    const { route, method } = ruleRoute(r)
+    const rules = m ? buildRules(route, 'page', options.rules, method) : undefined
+    if (!m || !rules?.prerender) continue
     if (m.exports.has('action'))
       skipped.push(`${r.pattern} has an \`action\` (form posts need the server)`)
-    else if (m.options.revalidate !== undefined)
+    else if (rules.revalidate !== undefined)
       skipped.push(`${r.pattern} has \`revalidate\` (its built copy starts the cache)`)
     // A dynamic page's `entries()` run at build time: `fyrqo build` renders them with the binary.
     else if (!r.pattern.includes('[')) prerender.push(r.pattern)
@@ -403,5 +434,8 @@ ${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${globalHooks
     files: [...modules.keys()],
     clientOnlyIslands,
     prerenderSkipped: skipped,
+    tsOnly: hooks?.options.cdn
+      ? ['`cdn` in src/hooks.ts: the custom CDN purge runs only on the TypeScript runtime']
+      : [],
   }
 }

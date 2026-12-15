@@ -32,6 +32,9 @@ impl std::fmt::Debug for Body {
     }
 }
 
+/// What [`Body::bytes`] fails with past its limit.
+pub const TOO_LARGE: &str = "body too large";
+
 impl Body {
     pub fn stream<S>(s: S) -> Body
     where
@@ -41,12 +44,13 @@ impl Body {
     }
 
     /// The whole body, read to the end. `limit`: fail past this many bytes.
+    /// The body, at most `limit` bytes (past it, [`TOO_LARGE`]).
     pub async fn bytes(self, limit: Option<usize>) -> Result<Bytes, BoxError> {
         match self {
             Body::Empty => Ok(Bytes::new()),
             Body::Full(b) => {
                 if limit.is_some_and(|l| b.len() > l) {
-                    return Err("body too large".into());
+                    return Err(TOO_LARGE.into());
                 }
                 Ok(b)
             }
@@ -55,7 +59,7 @@ impl Body {
                 while let Some(chunk) = s.next().await {
                     out.extend_from_slice(&chunk?);
                     if limit.is_some_and(|l| out.len() > l) {
-                        return Err("body too large".into());
+                        return Err(TOO_LARGE.into());
                     }
                 }
                 Ok(Bytes::from(out))
