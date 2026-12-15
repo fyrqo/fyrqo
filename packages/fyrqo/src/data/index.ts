@@ -14,6 +14,7 @@ import { encode, expired, expiresAt } from './values.ts'
 
 export {
   createData,
+  createPubSub,
   type Data,
   type DriverInput,
   type DriverSource,
@@ -21,6 +22,7 @@ export {
   deferredDb,
   deferredKv,
 } from './drivers.ts'
+export { memoryPubSub, type PubSub } from './pubsub.ts'
 export { sqlite, sqliteKv } from './sqlite.ts'
 export type { Database, FileStore, KvStore, RunResult, SqlStatement, StoredFile } from './types.ts'
 

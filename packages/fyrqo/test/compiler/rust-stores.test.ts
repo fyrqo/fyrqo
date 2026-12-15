@@ -63,7 +63,7 @@ const fails = (run: () => unknown, message: RegExp): void => {
 test('a store module becomes a definition, its first values and functions over its slots', () => {
   const code = emitModule(storeScan(), { resolve: () => undefined })
   expect(code).toContain(
-    'pub static ST_cartStore: fyrqo::store::Def = fyrqo::store::Def { id: "cart", scope: fyrqo::store::Scope::Request, handoff: fyrqo::store::Handoff::All, fields: &[("items", 0usize), ("note", 1usize)], setup: super::m_src_stores_cart::st_cartStore__setup };',
+    'pub static ST_cartStore: fyrqo::store::Def = fyrqo::store::Def { id: "cart", scope: fyrqo::store::Scope::Request, handoff: fyrqo::store::Handoff::All, fields: &[("items", 0usize), ("note", 1usize)], setup: super::m_src_stores_cart::st_cartStore__setup, sync: false, version: 1_f64 };',
   )
   expect(code).toContain('pub fn st_cartStore__setup() -> fyrqo::Result<fyrqo::store::Slots>')
   expect(code).toContain('Ok(fyrqo::store::Slots::new(vec![__slot0, __slot1]))')

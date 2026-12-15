@@ -130,6 +130,12 @@ export interface StoreOptions<T> {
    * fields that may (server-only fields such as tokens never reach the HTML).
    */
   handoff?: boolean | (keyof T & string)[]
+  /**
+   * `true` on an `app` store: every server instance (process, server or isolate) keeps it in step through the app's
+   * pub/sub adapter (`drivers.pubsub` in src/hooks.ts). Each change is published, and of two changes to one field the
+   * later one wins on every instance. Without an adapter it warns, and each instance keeps its own. Default `false`.
+   */
+  sync?: boolean
 }
 
 /** A field that differs from the baseline, by path (`email`, `address.city`): what it was and what it is. */
@@ -140,7 +146,8 @@ export interface Change {
 
 export type Changes = Record<string, Change>
 
-type Fields = [string, Field][]
+/** A store's fields: its signals and `reactive` objects, by name. */
+export type Fields = [string, Field][]
 
 /** What a store gives the `history()` it is created with. */
 export interface HistoryHost {
@@ -270,8 +277,21 @@ export function defineStore<T extends object>(
   return { id, setup, options }
 }
 
+/**
+ * @internal How the server keeps `sync` stores in step with its other instances (`store/sync.ts`), given each server
+ * instance of a store: its instance id, options, fields, and where data from outside goes.
+ */
+export type StoreSync = (
+  id: string,
+  options: StoreOptions<never>,
+  fields: Fields,
+  arrive: (data: Data, from: string) => void,
+) => void
+
 interface Registry {
   stores: Map<string, object>
+  /** The server's: `sync` stores reach the other instances through it. */
+  sync?: StoreSync | undefined
   serverState?: Data | null
   /** Development only: the page's stores, published as `globalThis.__FYRQO_STORES__`. */
   devtools?: Map<string, object>
@@ -281,6 +301,11 @@ function registry(): Registry {
   const g = globalThis as { [STORES_KEY]?: Registry }
   g[STORES_KEY] ??= { stores: new Map() }
   return g[STORES_KEY]
+}
+
+/** @internal The server sets how `sync` stores reach its other instances. */
+export function setStoreSync(sync: StoreSync | undefined): void {
+  registry().sync = sync
 }
 
 function serverSnapshot(id: string): Data | undefined {
@@ -535,6 +560,8 @@ function create<T extends object>(
         })
     }
     if (request) fromSession(id, request, fields, arrive)
+    // Across server instances (`sync`): the server's own code, never loaded in the browser.
+    browser || registry().sync?.(id, def.options, fields, arrive)
     const hydrated = signal(!reading)
     // The baseline: the data the store started with (the server's, then the saved copy's), then each `$commit`.
     const baseline = signal(values(fields))

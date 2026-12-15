@@ -61,7 +61,7 @@ export const AREAS = {
   serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },
   server: { runtime: 'runtime.ts', cookies: 'cookies.ts', session: 'session.ts' },
   spec: {},
-  store: { 'before-paint': 'before-paint.ts' },
+  store: { 'before-paint': 'before-paint.ts', sync: 'sync.ts' },
   'adapters/aws-lambda': {},
   'adapters/bun': {},
   'adapters/cloudflare': { config: 'config.ts', runtime: 'runtime.ts' },

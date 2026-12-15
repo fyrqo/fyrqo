@@ -26,6 +26,9 @@ const PLATFORM_ICONS = 'The sizes the platform asks for.'
 const CHANNEL_PROTOCOL =
   "Part of the protocol between Fyrqo's realtime client and server, which ship together."
 
+const PUBSUB_TOPICS =
+  'What every instance of the app subscribes to, on either runtime, so they must agree. An app that shares its broker with others namespaces the topics in its `PubSub` adapter.'
+
 const SCHEMA_RULE =
   'A JSON Schema rule: a value valid on one runtime is valid on the other. A different rule is a `pattern`.'
 
@@ -175,6 +178,8 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_CHANNELS_BINDING: fixed('The binding of the Durable Object class above.'),
   CHANNEL_PREFIX: fixed(CHANNEL_PROTOCOL),
   CHANNEL_TOKEN_HEADER: fixed(CHANNEL_PROTOCOL),
+  PUBSUB_STORE_TOPIC: fixed(PUBSUB_TOPICS),
+  PUBSUB_CHANNEL_TOPIC: fixed(PUBSUB_TOPICS),
   CHANNEL_LOCALS_HEADER: fixed(CHANNEL_PROTOCOL),
   PRERENDER_HEADER: fixed(OWN_PARTS),
   CACHE_STATE_HEADER: fixed(OWN_PARTS),

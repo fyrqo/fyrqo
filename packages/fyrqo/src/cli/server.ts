@@ -5,10 +5,12 @@ export type {
   Drivers,
   FileStore,
   KvStore,
+  PubSub,
   RunResult,
   SqlStatement,
   StoredFile,
 } from '#data'
+export { memoryPubSub } from '#data'
 export type {
   After,
   AppDatabase,

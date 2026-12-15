@@ -480,6 +480,10 @@ export const CHANNEL_LOCALS_HEADER = 'x-fyrqo-channel-locals'
 /** Random bytes in an SSE session's POST token (hex on the wire). */
 export const CHANNEL_TOKEN_BYTES = 32
 
+// Pub/sub between server instances (`drivers.pubsub`): the topics of `sync` stores (`<prefix><id>`) and channels
+export const PUBSUB_STORE_TOPIC = 'fyrqo:store:'
+export const PUBSUB_CHANNEL_TOPIC = 'fyrqo:ch:'
+
 // Reader preferences (`preference()` from fyrqo/store; RFC 0007 §7a)
 /** The one cookie every declared preference is kept in, readable on the server. */
 export const PREFERENCES_COOKIE = 'fyrqo-prefs'

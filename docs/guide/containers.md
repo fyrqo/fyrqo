@@ -283,14 +283,16 @@ work on any replica, as long as every replica has the same `SESSION_SECRET`. The
 | rate limits | each replica counts on its own, so a client gets up to `limit` requests on each replica | through `ctx.kv`, as above |
 | idempotency keys | a retry that lands on another replica runs again | through `ctx.kv`, as above |
 | sessions with `store: 'kv'` | a session exists on one replica only | use the default cookie sessions, or share `ctx.kv` |
-| realtime channels | a message reaches the clients of its own replica only | none yet: run one replica for channels |
+| realtime channels | a message reaches the clients of its own replica only | `drivers.pubsub`, a broker every replica shares ([across instances](/docs/realtime#across-instances)) |
+| `app` stores | each replica has its own copy | `sync: true` and `drivers.pubsub` ([across server instances](/docs/state-management#across-server-instances)) |
 | jobs (`memory` driver) | each replica runs its own queue and its own schedules, so a schedule runs once per replica | `jobs.driver: 'database'` on a database every replica shares |
 
 `sqlite` is shared by the processes of one pod (a file), not by pods. Kubernetes volumes that several pods write to
 at once are not a place for SQLite. Drivers for a network store (Postgres, Redis, …) are the app's own, through the
 driver interfaces of [RFC 0023](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md),
-which `ctx.kv` and `ctx.db` don't take yet. A pub/sub adapter for channels across instances is on the
-[roadmap](/docs/roadmap). Until then, keep what needs shared state on one replica, or in your own code.
+which `ctx.kv` and `ctx.db` don't take yet. Channels and `app` stores reach every replica through a pub/sub
+broker the app brings (`drivers.pubsub`); keep anything else that needs shared state on one replica, or in your own
+code.
 
 Splitting HTTP from jobs works on Kubernetes as two Deployments of the same image: one with `--jobs off`
 (`FYRQO_JOBS=off`) for HTTP, and one with `--jobs only` for the jobs. See

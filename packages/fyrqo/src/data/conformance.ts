@@ -1,12 +1,13 @@
 /**
- * The conformance checks of `fyrqo/test/drivers` (RFC 0023): what every `KvStore`, `Database` and `FileStore`
- * must do, so a driver of your own behaves as the built-in ones do. The built-in drivers pass them, and the Rust
+ * The conformance checks of `fyrqo/test/drivers` (RFC 0023): what every `KvStore`, `Database`, `FileStore` and
+ * `PubSub` must do, so a driver of your own behaves as the built-in ones do. The built-in drivers pass them, and the Rust
  * runtime's (`fyrqo::data::conformance`) run checks of the same names.
  *
  * Each check is `{ name, run }` for any test runner. It uses keys and tables of its own (`fyrqo-conformance-…`),
  * removes what it wrote, and throws an `Error` that says what differed.
  */
 
+import type { PubSub } from './pubsub.ts'
 import type { Database, FileStore, KvStore, RunResult } from './types.ts'
 
 /** One check: give it to your test runner (`for (const c of kvConformance(make)) test(c.name, c.run)`). */
@@ -367,6 +368,140 @@ export function fileStoreConformance(make: Make<FileStore>): ConformanceCheck[] 
         key('c'),
       ])
       same('list(a prefix with no keys)', await files.list(key('z')), [])
+    }),
+  ]
+}
+
+export interface PubSubConformanceOptions {
+  /** How long a check waits for a message to arrive (ms). Default 2000. */
+  timeout?: number
+  /** How long a check waits for a message that must not arrive (ms). Default 50. */
+  settle?: number
+}
+
+/** What one subscription heard, and a wait for the next messages. */
+interface Heard {
+  messages: string[]
+  /** Resolves once `n` messages have arrived; fails after the timeout. */
+  until(n: number, what: string): Promise<void>
+  stop: () => void
+}
+
+/**
+ * The checks a `PubSub` passes: delivery to every subscriber (on another client too), topics kept apart, order per
+ * publisher, text as sent, unsubscribe. `make` gives a client of the same broker each time: two calls are two
+ * instances of the app.
+ */
+export function pubsubConformance(
+  make: Make<PubSub>,
+  options: PubSubConformanceOptions = {},
+): ConformanceCheck[] {
+  const timeout = options.timeout ?? 2000
+  const settle = options.settle ?? 50
+  const listen = (ps: PubSub, topic: string): Heard => {
+    const messages: string[] = []
+    let wake: (() => void) | undefined
+    const stop = ps.subscribe(topic, (m) => {
+      messages.push(m)
+      wake?.()
+    })
+    const until = async (n: number, what: string): Promise<void> => {
+      const end = Date.now() + timeout
+      while (messages.length < n) {
+        const left = end - Date.now()
+        if (left <= 0)
+          fail(what, `expected ${n} message(s) within ${timeout} ms, got ${messages.length}`)
+        await new Promise<void>((r) => {
+          wake = r
+          setTimeout(r, Math.min(left, 20))
+        })
+      }
+    }
+    return { messages, until, stop }
+  }
+  const on = (name: string, body: (ps: PubSub, topic: (t: string) => string) => Promise<void>) => ({
+    name: `pubsub: ${name}`,
+    run: async () => {
+      const prefix = unique()
+      await body(await make(), (t) => `${prefix}:${t}`)
+    },
+  })
+  return [
+    on(
+      "a message reaches every subscriber of its topic, the publisher's own too",
+      async (ps, topic) => {
+        const a = listen(ps, topic('t'))
+        const b = listen(ps, topic('t'))
+        const other = listen(await make(), topic('t'))
+        try {
+          await ps.publish(topic('t'), 'hello')
+          await a.until(1, 'the first subscriber')
+          await b.until(1, 'the second subscriber')
+          await other.until(1, 'a subscriber on another client')
+          same(
+            'what each heard',
+            [a.messages, b.messages, other.messages],
+            [['hello'], ['hello'], ['hello']],
+          )
+        } finally {
+          for (const h of [a, b, other]) h.stop()
+        }
+      },
+    ),
+    on('a message reaches only the subscribers of its topic', async (ps, topic) => {
+      const mine = listen(ps, topic('mine'))
+      const theirs = listen(ps, topic('theirs'))
+      try {
+        await ps.publish(topic('mine'), 'x')
+        await mine.until(1, 'the subscriber of the topic')
+        await wait(settle)
+        same('what a subscriber of another topic heard', theirs.messages, [])
+      } finally {
+        mine.stop()
+        theirs.stop()
+      }
+    }),
+    on('messages of one publisher arrive in the order sent', async (ps, topic) => {
+      const sub = listen(await make(), topic('order'))
+      try {
+        const sent = Array.from({ length: 20 }, (_, i) => `m${i}`)
+        for (const m of sent) await ps.publish(topic('order'), m)
+        await sub.until(sent.length, 'the subscriber')
+        same('the order heard', sub.messages, sent)
+      } finally {
+        sub.stop()
+      }
+    }),
+    on('text arrives as it was sent', async (ps, topic) => {
+      const sent = [
+        '',
+        ' ',
+        'line\nbreak',
+        '{"json":[1,"two"]}',
+        'quotes " and \\ ü ✓ 😀',
+        'x'.repeat(65_536),
+      ]
+      const sub = listen(ps, topic('text'))
+      try {
+        for (const m of sent) await ps.publish(topic('text'), m)
+        await sub.until(sent.length, 'the subscriber')
+        same('the text heard', sub.messages, sent)
+      } finally {
+        sub.stop()
+      }
+    }),
+    on('after unsubscribe nothing arrives', async (ps, topic) => {
+      const gone = listen(ps, topic('t'))
+      const kept = listen(ps, topic('t'))
+      try {
+        gone.stop()
+        await ps.publish(topic('t'), 'after')
+        await kept.until(1, 'the subscriber still there')
+        await wait(settle)
+        same('what the unsubscribed handler heard', gone.messages, [])
+      } finally {
+        kept.stop()
+      }
     }),
   ]
 }

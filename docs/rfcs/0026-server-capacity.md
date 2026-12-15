@@ -122,5 +122,5 @@ last release fails.
 
 - Should the reserve also watch memory (refuse new work when the machine is short), or is that RFC 0017's bounds?
 - The regression margin for the benchmark on shared CI machines, whose speed varies from run to run.
-- Realtime with more than one TypeScript worker needs the pub/sub adapter from the roadmap: until it exists, is
-  `workers: 1` forced for apps with channels, or are channels served by one designated worker?
+- Realtime with more than one TypeScript worker (resolved): workers share channel rooms through `drivers.pubsub`
+  (RFC 0016); without one, the start warning says each worker keeps its own, and how to share them.

@@ -127,6 +127,8 @@ describe('workers', () => {
     expect(w).toContain('the response cache')
     expect(w).toContain("driver: 'sqlite'")
     expect(w).toContain('server.workers: 1')
+    // Channels share through the app's broker.
+    expect(w).toContain('drivers.pubsub')
   })
 })
 

@@ -60,7 +60,11 @@ Channel names are typed from `src/channels` (`.fyrqo/types/routes.d.ts`): `conne
 | Cloudflare Workers (TS or Rust) | yes, on Durable Objects | yes, on Durable Objects |
 | Tauri app with the Rust runtime | IPC, no network | |
 
-Rooms live in the server's memory: run one instance, or use sticky sessions. A pub/sub adapter for several instances is on the [roadmap](/docs/roadmap).
+Rooms live in the server's memory, one hub per channel per instance. Several instances share them through a pub/sub broker (below), or keep one instance, or sticky sessions.
+
+### Across instances
+
+With `drivers.pubsub` in `src/hooks.ts` (the same broker as [`sync` stores](/docs/state-management#across-server-instances): your own Redis, Valkey or NATS client, or `memoryPubSub()` in tests), `to(room).emit` and `broadcast` on one instance reach the channel's connections on every other, once each: an instance ignores its own messages, since its connections already have the frame. `to('conn:<id>')` for a connection on another instance finds it there. `presence(room)` and `join` see the instance's own connections only. The messages, on the topic `fyrqo:ch:<channel>`, are the same bytes on the Rust runtime (`App::builder().pubsub(…)`), so TS and Rust instances can share a broker. On Cloudflare Workers, Durable Objects already reach every instance, so the broker isn't used for channels there.
 
 **On Cloudflare Workers** channels run on Durable Objects, one per room, with no setup: the build adds the `FYRQO_CHANNELS` binding and the `FyrqoChannels` class to the Worker. A connection lives in the object of the room it connected with (`connect(name, { room })`; without one, the channel's own object). There, rooms, presence and `to()` work as on any host, and idle sockets hibernate, so a quiet room costs nothing. Across objects, `to(room)` reaches the members that connected with that room, and `broadcast` reaches every room; `presence(room)` and `join(room)` see only the connection's own object. `ctx.locals` cross into the object as JSON, so keep them serializable. The Rust runtime does the same with its own `FyrqoChannels` class, compiled into the Worker. `cloudflareAdapter({ realtime: 'isolate' })` keeps channels in the isolate instead (as on Pages; SSE only with the Rust runtime), and `fyrqo dev` runs them in-process.
 

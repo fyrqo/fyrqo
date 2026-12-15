@@ -1,12 +1,14 @@
 /**
  * Channels on the TS runtime: `src/channels/<name>.ts` modules served at `/_fyrqo/ch/<name>`
  * over WebSocket, or Server-Sent Events plus POST where WebSockets aren't available. Rooms,
- * broadcast and presence live in an in-memory hub per process.
+ * broadcast and presence live in an in-memory hub per process; with `drivers.pubsub`, rooms and
+ * broadcasts reach the hubs of the other instances too (`./relay.ts`).
  */
 
 import { CHANNEL_TOKEN_BYTES, REALTIME_MAX_QUEUED_BYTES } from '#config/defaults'
 import { problemJson } from '#config/http'
 import { randomHex, sameSecret } from '#config/text'
+import type { PubSub } from '#data'
 import { resolveSchema } from '#openapi'
 import type { Before, Platform } from '#router'
 import type { RealtimeOptions } from '#spec'
@@ -19,6 +21,7 @@ import {
   problemOf,
   type ServerFrame,
 } from './protocol.ts'
+import { pubsubRelay } from './relay.ts'
 
 /** What a channel handler receives: this connection, its rooms, and the request it came from. */
 export interface Conn {
@@ -96,8 +99,12 @@ export class Session {
   }
 
   send(frame: ServerFrame): void {
+    this.write(JSON.stringify(frame))
+  }
+
+  /** Sends a frame already written as JSON text (one relayed from another instance). */
+  write(text: string): void {
     if (this.closed) return
-    const text = JSON.stringify(frame)
     if (this.buffer) this.buffer.push(text)
     else this.sink?.(text)
   }
@@ -183,11 +190,14 @@ export class Session {
 
 /**
  * Where a hub's messages go beyond its own connections: on Cloudflare, each room is a Durable
- * Object, so `to(room)` and `broadcast` also reach the other rooms' objects.
+ * Object, so `to(room)` and `broadcast` also reach the other rooms' objects; with `drivers.pubsub`,
+ * the other instances.
  */
 export interface Relay {
   room(room: string, frame: ServerFrame): void
   all(frame: ServerFrame): void
+  /** Whether `to('conn:<id>')` for a connection this hub doesn't have goes through it too. */
+  readonly conns?: boolean
 }
 
 /** Connections, rooms and presence of one channel (one Durable Object on Cloudflare). */
@@ -213,8 +223,16 @@ export class Hub {
   }
   /** Sends to the room's connections here; `relayed` is false when the frame came from a relay. */
   toRoom(room: string, frame: ServerFrame, relayed = true): void {
-    for (const s of this.rooms.get(room) ?? []) s.send(frame)
-    if (relayed && !room.startsWith('conn:')) this.relay?.room(room, frame)
+    const here = this.rooms.get(room)
+    for (const s of here ?? []) s.send(frame)
+    // A connection's own room is relayed only to find it on another instance.
+    const conn = room.startsWith('conn:')
+    if (relayed && (!conn || (this.relay?.conns && !here))) this.relay?.room(room, frame)
+  }
+  /** A frame from another instance: to this hub's connections of `room`, or all of them (`null`). */
+  deliver(room: string | null, text: string): void {
+    const to = room === null ? this.sessions.values() : (this.rooms.get(room) ?? [])
+    for (const s of to) s.write(text)
   }
   toAll(frame: ServerFrame, relayed = true): void {
     for (const s of this.sessions.values()) s.send(frame)
@@ -255,6 +273,8 @@ export class Hub {
 }
 
 const hubs = new Map<string, Hub>()
+/** The pub/sub subscription of each channel's hub, by channel name. */
+const subscriptions = new Map<string, () => void>()
 
 /** The room a connection asked for (`connect(name, { room })`), joined before `join` runs. */
 export const ROOM_PARAM = 'room'
@@ -291,12 +311,18 @@ export async function open(
   return s
 }
 
-function hubFor(name: string): Hub {
-  let hub = hubs.get(name)
-  if (!hub) {
-    hub = new Hub()
-    hubs.set(name, hub)
-  }
+/** The process's hub of channel `name`, relayed through `pubsub` when the app has one. */
+function hubFor(name: string, pubsub?: () => PubSub | undefined): Hub {
+  const known = hubs.get(name)
+  if (known) return known
+  const ps = pubsub?.()
+  let hub: Hub
+  if (ps) {
+    const made = pubsubRelay(ps, name, (room, text) => hub.deliver(room, text))
+    hub = new Hub(made.relay)
+    subscriptions.set(name, made.stop)
+  } else hub = new Hub()
+  hubs.set(name, hub)
   return hub
 }
 
@@ -322,6 +348,8 @@ export interface ChannelRequest {
   upgrade?: UpgradeWebSocket | undefined
   /** The hub to use instead of this process's one for the channel (a Durable Object's). */
   hub?: Hub
+  /** The app's broker (`drivers.pubsub`): the process's hub reaches the other instances through it. */
+  pubsub?: () => PubSub | undefined
   /**
    * Takes the server end of a `WebSocketPair` instead of `accept()` and listeners: the Durable
    * Object host accepts it for hibernation and delivers its messages itself.
@@ -334,6 +362,9 @@ export interface ChannelRequest {
 /** @internal */
 export const problemResponse = (status: number, detail: string): Response =>
   problemJson(problemOf(status, detail), status)
+
+/** The hub a request's connection joins: the one it brings (a Durable Object's), else the process's. */
+const hubOf = (r: ChannelRequest): Hub => r.hub ?? hubFor(r.name, r.pubsub)
 
 /** Serves one channel request: a WebSocket upgrade, an SSE stream, or a POSTed frame. */
 export async function serveChannel(r: ChannelRequest): Promise<Response> {
@@ -366,7 +397,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     ).WebSocketPair
     if (!r.upgrade && !pair)
       return problemResponse(426, 'This host cannot upgrade to WebSocket; use SSE')
-    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, r.hub)
+    const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, hubOf(r))
     if (opened instanceof Response) return opened
     const s = opened
     if (pair && r.hibernate) {
@@ -401,7 +432,7 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
     return response
   }
   if (!transports.includes('sse')) return problemResponse(400, 'SSE is not offered')
-  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, r.hub, true)
+  const opened = await open(r.name, r.mod, r.locals, r.url, r.platform, hubOf(r), true)
   if (opened instanceof Response) return opened
   const s = opened
   const enc = new TextEncoder()
@@ -444,6 +475,8 @@ export async function serveChannel(r: ChannelRequest): Promise<Response> {
 
 /** Test helper: drops all hubs. */
 export function resetChannels(): void {
+  for (const stop of subscriptions.values()) stop()
+  subscriptions.clear()
   hubs.clear()
 }
 

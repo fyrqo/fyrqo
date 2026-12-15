@@ -86,6 +86,54 @@ defineStore('drawer', setup, { scope: 'browser' })            // none: the serve
 
 The request's instance follows it across `await` through AsyncLocalStorage (Bun, Node, Deno, and Cloudflare with `nodejs_compat`). Where the runtime has none, a hook or loader sees it only until its first `await`.
 
+### Across server instances
+
+An `app` store is one copy per server instance. With `sync: true`, every instance keeps it in step through a pub/sub broker the app brings: each change is published, and changes from the other instances are applied.
+
+```ts
+defineStore('flags', setup, { scope: 'app', sync: true, handoff: false })
+```
+
+The broker is `drivers.pubsub` in `src/hooks.ts`: any object with `publish(topic, message)`, `subscribe(topic, handler)` (returning the unsubscribe) and, optionally, `close()` for your own shutdown code. Fyrqo ships no broker client: Redis, Valkey, NATS or Postgres `LISTEN`/`NOTIFY` are your choice and your dependency. For example, with your own Redis client:
+
+```ts
+// src/hooks.ts
+import { createClient } from 'redis'
+import type { Drivers, PubSub } from 'fyrqo/server'
+
+function redisPubSub(url: string): PubSub {
+  const pub = createClient({ url })
+  const sub = pub.duplicate()
+  const ready = Promise.all([pub.connect(), sub.connect()])
+  return {
+    async publish(topic, message) {
+      await ready
+      await pub.publish(topic, message)
+    },
+    subscribe(topic, handler) {
+      const on = ready.then(() => sub.subscribe(topic, handler))
+      return () => void on.then(() => sub.unsubscribe(topic, handler))
+    },
+    async close() {
+      await Promise.all([pub.quit(), sub.quit()])
+    },
+  }
+}
+
+export const drivers = { pubsub: ({ env }) => redisPubSub(String(env.REDIS_URL)) } satisfies Drivers
+```
+
+`memoryPubSub()` from `fyrqo/server` is the in-process one, for one instance and for tests; `pubsubConformance` from `fyrqo/test/drivers` checks an adapter of yours behaves as it does (`for (const c of pubsubConformance(() => mine)) test(c.name, c.run)`).
+
+- **Messages are text**, JSON with the changed fields in the [serialized form](#server-browser-handoff), so a `Date` or a `Map` arrives as one. Only the fields a change touched travel. A store `id` (with `:<key>` for a keyed instance) is its topic, `fyrqo:store:<id>`; if your broker serves other apps too, prefix the topics in your adapter.
+- **Of two changes to one field, the later wins, on every instance.** A change carries a time (later than every change its instance has seen) and the instance's id, which decides a tie. A change made after another arrived is later than it, so it wins everywhere; two made at once end the same on every instance, whatever order the messages arrive in. Fields are decided one by one.
+- **No echo:** an instance ignores its own messages, and a change that arrived is not published again.
+- **Versions:** an instance takes changes of its own `persist.version` only, so during a deploy the previous release's shape is not applied.
+- **`$queue` stays per instance:** it orders the steps of one instance, and two instances may each run one at the same time. A read-modify-write that must be one across instances belongs in your database.
+- **A new instance starts from `setup`** (or its `persist` copy) and hears the changes made after it subscribed. For state every instance must start from, pair `sync` with `persist` on a shared driver.
+- **Without `drivers.pubsub`**, a `sync` store warns once and each instance keeps its own; `sync` on a store that isn't `app` warns and does nothing.
+- On the Rust runtime the same: `App::builder().pubsub(Arc::new(MyBroker))` takes any `fyrqo::pubsub::PubSub`, `fyrqo::pubsub::MemoryPubSub` is the in-process one, and the messages are the same bytes, so TS and Rust instances can share a broker. [Channels](/docs/realtime#across-instances) use the same broker for their rooms.
+
 ### Stores on the Rust runtime
 
 With the [Rust backend](/docs/rust-backend), a store written in portable TS compiles to Rust with the same scopes, and a page that uses one renders the same HTML and hands the browser the same bytes of `fyrqo-state` as on the TS runtime.
@@ -102,7 +150,7 @@ What compiles:
 - in the setup: `const` signals (`signal(value)`), computeds (`computed(() => …)`), plain values, and functions (actions), then `return { … }`, where getters (`get total() { … }`) and members written in place (`count: signal(0)`, `add(x) { … }`) work too;
 - actions that read and write the store's signals (`items.value = …`, `n.value++`, `+=`), call its computeds and its other actions, and return a value; `batch(fn)` and `untrack(fn)` run `fn` where they are;
 - where it is used: `const cart = useStore(def)` or `useStore(def, { key })` in a component, a loader, an action, an endpoint or a hook; then `cart.field.value` (and `.peek()`), `cart.field.value = v`, computeds, getters, plain values, actions, `$id`, `$snapshot()`, `$patch()` and `$reset()`;
-- the options `scope`, `handoff`, `reconcile`, `guard`, `writable` and `persist` (saving is the browser's), and `routes`, which the Rust runtime does not check.
+- the options `scope`, `handoff`, `reconcile`, `guard`, `writable`, `persist` (saving is the browser's), `sync` ([across instances](#across-server-instances)), and `routes`, which the Rust runtime does not check.
 
 Not yet, each a compile error that names it and points to `portable: false` (the TS runtime only): async actions and `$queue`, `resource`, `reactive`, `linked` and other helpers in a setup, effects in a setup, `history`, an `app` store saved by a `persist.storage` driver, `schema` on a `session` store, `provideStore`, and every other `$` member. A `session` copy holding what a Rust value can't (a `Date`, a `Map`, a `Set`) starts the store from its defaults on the Rust runtime.
 

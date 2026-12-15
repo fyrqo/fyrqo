@@ -6,6 +6,7 @@
  *
  * Also `preference()` of `fyrqo/store`, read from the render context.
  */
+import { STORE_VERSION } from '#config/defaults'
 import { type EmitContext, Emitter, type Node, rustStr, type Scope, unwrapTs } from './emit.ts'
 import { PortableError } from './errors.ts'
 import type { Decl, ModuleScan } from './module.ts'
@@ -66,6 +67,10 @@ export interface StoreDecl {
   shape: StoreShape
   scope: 'Request' | 'Session' | 'App' | 'Browser'
   handoff: Handoff
+  /** `sync: true`: kept in step with the other server instances. */
+  sync: boolean
+  /** `persist.version`: changes from other instances are taken from the same version only. */
+  version: number
   /** Each signal's first value (`signal(init)`), by slot. */
   slots: { local: string; init: Node | undefined }[]
   /** Computeds, getters and actions: the Rust function and the JS function it compiles. */
@@ -215,7 +220,7 @@ function options(
   node: Node | undefined,
   at: Node,
   fail: (n: Node, message: string) => never,
-): Pick<StoreDecl, 'scope' | 'handoff'> {
+): Pick<StoreDecl, 'scope' | 'handoff' | 'sync' | 'version'> {
   const o = node ? unwrapTs(node) : undefined
   if (o && o.type !== 'ObjectExpression')
     fail(o, "A store's options are portable as an object literal.")
@@ -266,6 +271,7 @@ function options(
         'writable',
         'routes',
         'history',
+        'sync',
       ].includes(name)
     )
       fail(p, `\`${name}\` is not a store option the Rust build knows.`)
@@ -282,7 +288,22 @@ function options(
         : fail(x ?? hv, '`handoff` lists fields as string literals.')
     })
   else if (hv) fail(hv, '`handoff` is portable as `true`, `false` or a list of fields.')
-  return { scope, handoff }
+  const sync = lit('sync') ?? false
+  if (typeof sync !== 'boolean')
+    return fail(props.get('sync') ?? at, '`sync` is `true` or `false`.')
+  return { scope, handoff, sync, version: persistVersion(props.get('persist'), fail) }
+}
+
+/** `persist.version` when the store gives one as a number, else the default. */
+function persistVersion(p: Node | undefined, fail: (n: Node, message: string) => never): number {
+  const v = p ? unwrapTs(p.value) : undefined
+  const list: Node[] = v?.type === 'ObjectExpression' ? v.properties : []
+  const given = list.find((x) => x.key?.name === 'version')
+  if (!given) return STORE_VERSION
+  const n = unwrapTs(given.value)
+  return n.type === 'Literal' && typeof n.value === 'number'
+    ? n.value
+    : fail(n, '`persist.version` is portable as a number literal.')
 }
 
 /** An array literal's items (`null` for a hole). */
@@ -305,7 +326,7 @@ export function emitStore(decl: StoreDecl, ctx: EmitContext, module: Scope): str
   const fields = decl.fields.map(([k, slot]) => `(${rustStr(k)}, ${slot}usize)`).join(', ')
   const setup = `${decl.shape.def.replace(/::ST_([^:]+)$/, '::st_$1')}__setup`
   out.push(
-    `pub static ${own(decl.shape.def)}: fyrqo::store::Def = fyrqo::store::Def { id: ${rustStr(decl.shape.id)}, scope: fyrqo::store::Scope::${decl.scope}, handoff: ${handoff}, fields: &[${fields}], setup: ${setup} };`,
+    `pub static ${own(decl.shape.def)}: fyrqo::store::Def = fyrqo::store::Def { id: ${rustStr(decl.shape.id)}, scope: fyrqo::store::Scope::${decl.scope}, handoff: ${handoff}, fields: &[${fields}], setup: ${setup}, sync: ${decl.sync}, version: ${decl.version}_f64 };`,
   )
   // The setup's plain values, read where they are used (as module constants are).
   const values = module.child()

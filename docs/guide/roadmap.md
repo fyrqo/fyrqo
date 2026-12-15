@@ -258,7 +258,6 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 ## Next for runtimes
 
-- Pub/sub adapters (Redis/Valkey) for rooms across server instances
 - WebTransport, and a server-side WebRTC peer on the Rust runtime
 - `#[fyrqo::api]` for Rust-first endpoints; AsyncAPI for channels
 

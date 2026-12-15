@@ -328,6 +328,7 @@ pub struct AppBuilder {
     jobs_manifest: Option<crate::spec::JobsManifest>,
     job_queue: Option<Arc<dyn crate::jobs::JobQueue>>,
     session_store: Option<Arc<dyn crate::session::SessionStore>>,
+    pubsub: Option<Arc<dyn crate::pubsub::PubSub>>,
 }
 
 /// Wraps a typed loader/action into a [`LoadFn`].
@@ -742,6 +743,13 @@ impl AppBuilder {
         self
     }
 
+    /// The broker between the app's server instances (`drivers.pubsub` in src/hooks.ts): `app` stores with
+    /// `sync: true` and channel rooms reach every instance through it. None by default: each keeps its own.
+    pub fn pubsub(mut self, pubsub: Arc<dyn crate::pubsub::PubSub>) -> Self {
+        self.pubsub = Some(pubsub);
+        self
+    }
+
     /// Input schemas for `route()` endpoints (`operations.json`): validated before the handler.
     pub fn operations(mut self, operations: HashMap<String, crate::schema::Operation>) -> Self {
         self.operations = operations;
@@ -824,9 +832,15 @@ impl AppBuilder {
                 operations: self.operations,
                 channels: {
                     let mut schemas = self.channel_schemas;
+                    // `sync` stores and rooms reach the other instances through the app's broker, if it has one.
+                    crate::store::set_pubsub(self.pubsub.clone());
+                    let pubsub = self.pubsub;
                     self.channels
                         .into_iter()
-                        .map(|c| {
+                        .map(|mut c| {
+                            if let Some(ps) = &pubsub {
+                                c.relay_through(ps.clone());
+                            }
                             let c = match schemas.remove(&c.name) {
                                 Some(s) if c.schemas.is_none() => c.schemas(s),
                                 _ => c,

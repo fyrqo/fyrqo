@@ -2,7 +2,8 @@
 
 - Start date: 2026-12-11
 - Author(s): axxra
-- Status: accepted (the maintainer approved the plan that includes it, 2026-12-11)
+- Status: implemented (2026-12-15; accepted 2026-12-11). The last part, `sync` across server instances, takes the
+  app's pub/sub broker (`drivers.pubsub`), and realtime rooms use the same broker (see Decided)
 - Tracking issue:
 
 ## Summary
@@ -341,7 +342,7 @@ defineStore('flags', setup, { scope: 'app', handoff: false }) // one per server 
   saved is the app's choice.
 - **Across instances:** `app` state lives in one process or isolate. That's documented plainly: on Workers it's
   per isolate, and with three servers there are three copies. For state shared by every instance, `sync` takes an
-  adapter: `ctx.kv`, the pub/sub adapter (Redis/Valkey, on the roadmap), Durable Objects, or the app's own.
+  adapter: `ctx.kv`, the pub/sub adapter (the app's broker: Redis/Valkey, NATS…), Durable Objects, or the app's own.
 - **Concurrent requests:** signal writes are synchronous, so a single update can't interleave with another.
   `$queue(async (s) => …)` runs async read-modify-write steps on one instance one at a time, for `app` and
   `session` stores.
@@ -521,7 +522,28 @@ Docs land with each step (see Docs). The generated API reference comes first, be
   when the response is ready (before the session cookie is written), only if it changed. So it takes no `persist`:
   the session store is its storage. Changes made while a page streams after its first bytes aren't saved.
 - **An `app` store saves on the server only to an explicit `persist.storage` driver**, and syncs between threads
-  only with `sync: true`; across servers, `sync` with an adapter waits for the pub/sub adapters (RFC 0025).
+  only with `sync: true`; across servers, with the store option `sync: true` and the app's broker (below).
+- **`sync: true` across server instances** is a store option of its own, not `persist.sync` (which is tabs, and
+  threads): an `app` store kept in step needs no storage. The broker is `drivers.pubsub` in `src/hooks.ts` (the
+  driver pattern of RFC 0023; the config is JSON and can't hold an object), `App::builder().pubsub(…)` in Rust: a
+  `PubSub` with `publish(topic, message)`, `subscribe(topic, handler) → unsubscribe` and an optional `close()`. Fyrqo
+  ships `memoryPubSub()` and the conformance checks (`pubsubConformance`), never a broker client.
+  - **Messages are text**, not bytes: what is sent is JSON, every broker carries text as it is (Postgres `NOTIFY`
+    carries nothing else), and bytes would be decoded back to the same text at each end.
+  - **The message** (`fyrqo:store:<id>`): `{"f":1,"i":<instance>,"t":<time>,"v":<persist.version>,"d":<changed
+    fields, serialized>}`, the same bytes on both runtimes (fixtures in `test/spec/fixtures/pubsub.json`).
+  - **Last write wins per field, by `(t, i)`**: `t` is later than every change the instance has seen (a hybrid
+    clock), `i` breaks a tie. Every instance ends with the same value whatever order messages arrive in, and a change
+    made after another arrived wins over it. This is the thread sync's rule (a time and a tie-breaker per tab), with an
+    instance id in place of the random fraction, so both runtimes compare the same values.
+  - **No echo**: an instance ignores its own `i`, and a change applied from a message isn't published again.
+  - **Only the same `version`**: during a deploy, the previous release's shape isn't applied.
+  - **`$queue` stays per instance**; a new instance starts from `setup` (or its `persist` copy).
+  - **Without a broker** `sync` warns once and stays per instance; on another scope than `app` it warns and does
+    nothing.
+- **Realtime rooms use the same broker** (`fyrqo:ch:<channel>`, `{"f":1,"i":…,"r":<room or null>,"m":<frame>}`):
+  `to(room)` and `broadcast` reach every instance, `to('conn:<id>')` finds a connection on another one, and
+  `presence` stays the instance's own. On Workers, Durable Objects already span instances.
 - **`scope: 'browser'`** gives the server a fresh instance per use, never registered or handed off.
 - **Stores in the Rust runtime** (`fyrqo::store`): a store module in portable TS compiles to a definition, its
   signals' first values, and its computeds, getters, plain values and synchronous actions as functions over the
