@@ -1104,6 +1104,27 @@ export const configSpec: Spec = {
           type: 'any',
           doc: "A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own.",
         },
+        webhooks: {
+          type: 'record',
+          doc: "The webhooks the app sends, by event name: the document's `webhooks`, each with its payload's schema. Sign deliveries with `sign()` from `fyrqo/server`.",
+          of: {
+            type: 'object',
+            keys: {
+              payload: {
+                type: 'any',
+                doc: "The JSON body's schema: `s.*`, JSON Schema, or another library's.",
+              },
+              summary: { type: 'string', doc: 'One line.' },
+              description: { type: 'string', doc: 'Markdown.' },
+              tags: { type: 'array', of: { type: 'string' }, doc: 'Tags.' },
+              operationId: {
+                type: 'string',
+                doc: 'Default: the event name in camel case (`order.paid` → `orderPaid`).',
+              },
+              deprecated: { type: 'boolean', doc: 'Marked deprecated.' },
+            },
+          },
+        },
         openapi: {
           type: 'object',
           doc: 'The OpenAPI 3.2 document.',

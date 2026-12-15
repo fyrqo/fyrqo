@@ -695,6 +695,7 @@ dependencies = [
  "fyrqo-macros",
  "getrandom 0.4.4",
  "hkdf",
+ "hmac",
  "http",
  "http-body",
  "indexmap",

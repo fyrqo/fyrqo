@@ -21,6 +21,7 @@ export {
   operationSchemas,
   type SecurityScheme,
   schemaGaps,
+  type WebhookSpec,
 } from './document.ts'
 export type { FromSchema } from './from-schema.ts'
 export type {

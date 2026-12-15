@@ -1878,7 +1878,9 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | `revalidateTag` | Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so the next request renders it fresh. |
 | `runtime` | One function, two implementations. |
 | `sequence` | Combines `before` hooks into one, run in order; the first that answers ends it. |
+| `sign` | Signs a webhook delivery (Standard Webhooks). |
 | `sleep` | Resolves with `value` after `ms` milliseconds. |
+| `verifyWebhook` | Verifies a webhook delivery (Standard Webhooks) and gives its payload. |
 
 #### `background`
 
@@ -2018,6 +2020,15 @@ function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) =>
 }>
 ```
 
+#### `sign`
+
+Signs a webhook delivery (Standard Webhooks): the `webhook-id`, `webhook-timestamp` and `webhook-signature`
+headers to send with `payload`, the exact body. `secret` is `whsec_` and the base64 key.
+
+```ts
+function sign(payload: string | Uint8Array, secret: string, options?: SignOptions): Promise<WebhookHeaders>
+```
+
 #### `sleep`
 
 Resolves with `value` after `ms` milliseconds. Portable: the Rust build uses the host's
@@ -2025,6 +2036,17 @@ timers, so demos and retries behave the same on both runtimes.
 
 ```ts
 function sleep<T = undefined>(ms: number, value?: T): Promise<T>
+```
+
+#### `verifyWebhook`
+
+Verifies a webhook delivery (Standard Webhooks) and gives its payload. `secret`: one, or several while rotating
+(any may match). Throws an `HttpError`: 400 for missing or malformed headers or a body that isn't JSON, 401 for a
+timestamp outside the tolerance or no matching signature, 409 for a delivery already received. In order: headers,
+timestamp, signature, body, replay.
+
+```ts
+function verifyWebhook<T = unknown>(request: Request, secret: string | readonly string[], options?: VerifyWebhookOptions): Promise<WebhookEvent<T>>
 ```
 
 ### Types of `fyrqo/server`
@@ -2067,9 +2089,13 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SessionSettings` | `app.session` as a handler made in code takes it. |
 | `SessionStore` | Where sessions' data lives when it is not in the cookie. |
+| `SignOptions` | `sign()`'s options. |
 | `SqlStatement` | One statement of a `batch`. |
 | `StoredFile` | A stored file. |
 | `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
+| `VerifyWebhookOptions` | `verifyWebhook()`'s options. |
+| `WebhookEvent` | A delivery that passed. |
+| `WebhookHeaders` | The headers of a signed delivery, to send with its body (a type, so it is a `HeadersInit` as is). |
 
 #### `After`
 
@@ -2450,6 +2476,15 @@ the store could not say.
 | `set` | `(id: string, data: SessionValues, options: { ttl: number; }): Promise<void>` | Keeps `data` as the data of session `id` for `ttl` seconds from now (at least 1), replacing what was there. |
 | `delete` | `(id: string): Promise<void>` | Ends session `id`: the next `get` of it answers `null`. |
 
+#### `SignOptions`
+
+`sign()`'s options.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id?` | `string` | The delivery's id. Default: `msg_` and 128 random bits. A retry of the same message keeps its id. |
+| `timestamp?` | `number` | Unix seconds. Default: now. |
+
 #### `SqlStatement`
 
 One statement of a `batch`: SQL with `?` placeholders, and its values.
@@ -2480,6 +2515,38 @@ A `Response` that remembers the type of its JSON body, for the typed API client
 | Member | Type | What it is |
 | --- | --- | --- |
 | `~data?` | `() => T` |  |
+
+#### `VerifyWebhookOptions`
+
+`verifyWebhook()`'s options.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `tolerance?` | `number` | Seconds the timestamp may be from now, either way. Default: 300. |
+| `store?` | `KvStore \| false` | Where deliveries are remembered against replays: `ctx.kv` (shared by every instance) or any `KvStore`; `false` for no check. Default: this process's memory, bounded. |
+
+#### `WebhookEvent`
+
+A delivery that passed: its id (the key to process a message once), timestamp, body and parsed payload.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `id` | `string` |  |
+| `timestamp` | `number` | Unix seconds. |
+| `body` | `string` | The body as received. |
+| `payload` | `T` | The body as JSON. |
+
+#### `WebhookHeaders`
+
+The headers of a signed delivery, to send with its body (a type, so it is a `HeadersInit` as is).
+
+```ts
+type WebhookHeaders = {
+    'webhook-id': string;
+    'webhook-timestamp': string;
+    'webhook-signature': string;
+}
+```
 
 <!-- api:end -->
 
@@ -2669,6 +2736,7 @@ What `types` and `devPlatform` receive.
 | --- | --- | --- |
 | `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
 | `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
+| `webhooks?` | `Record<string, WebhookSpec>` | The webhooks the app sends, by event name (`'order.paid': { payload: Order }`): listed, with their payload schemas, in the document's `webhooks`. Sign each delivery with `sign()` from `fyrqo/server`. |
 | `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
 | `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in `preview` and production builds (which then carry none of it). |
 | `docs?` | `Omit<ApiDocsOptions, 'tryIt'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
@@ -3002,6 +3070,7 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `ApiPaths` | Filled in by the generated `.fyrqo/types/api.d.ts`. |
 | `ApiResult` | What a call with `throw. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
+| `ApiWebhooks` | The payload of each webhook the document lists (`api.webhooks`), by event name. |
 | `BackoffOptions` |  |
 | `Body` | The validated body of an operation, `undefined` without one. |
 | `CallOptions` | What one call may add, whatever the endpoint. |
@@ -3058,6 +3127,16 @@ Named schemas (`components.schemas`), filled in by the generated declarations.
 
 ```ts
 interface ApiSchemas {
+}
+```
+
+#### `ApiWebhooks`
+
+The payload of each webhook the document lists (`api.webhooks`), by event name: `verifyWebhook<ApiWebhooks['order.paid']>`.
+Filled in by the generated declarations.
+
+```ts
+interface ApiWebhooks {
 }
 ```
 
@@ -3748,6 +3827,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `SecurityScheme` |  |
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
 | `TypeOnly` | `type<T>()`. |
+| `WebhookSpec` | An outgoing webhook event (`api.webhooks`). |
 
 #### `ApiErrorOf`
 
@@ -3897,6 +3977,7 @@ type ObjectOutput<S extends Shape> = Simplify<{
 | `security?` | `Record<string, SecurityScheme>` | `components.securitySchemes`; operations name them in `security`. |
 | `include?` | `string[]` | Path globs (`/api/*`) or tag names to include; default: every endpoint. |
 | `exclude?` | `string[]` | Path globs or tag names to leave out. |
+| `webhooks?` | `Record<string, WebhookSpec>` | Outgoing webhooks by event name (`order.paid`): the document's `webhooks` (`api.webhooks`). |
 
 #### `Params`
 
@@ -4055,6 +4136,19 @@ A `route()` endpoint with its input and response types (for the typed client).
 | Member | Type | What it is |
 | --- | --- | --- |
 | `~typeOnly` | `true` |  |
+
+#### `WebhookSpec`
+
+An outgoing webhook event (`api.webhooks`): what the app sends, signed with `sign()` (Standard Webhooks).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `payload` | `SchemaSource` | The JSON body's schema: `s.*`, JSON Schema, or another library's (RFC 0021). |
+| `summary?` | `string` |  |
+| `description?` | `string` |  |
+| `tags?` | `string[]` |  |
+| `operationId?` | `string` | Default: the event name in camel case (`order.paid` → `orderPaid`). |
+| `deprecated?` | `boolean` |  |
 
 <!-- api:end -->
 

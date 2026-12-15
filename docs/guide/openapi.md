@@ -249,3 +249,84 @@ await api.post('/api/orders', { body, retry: false })
 The typed client's size is budgeted: `createClient` is {{size:client}} brotli, {{size:client-retry}} with `backoff()` ([budgets](/docs/budgets)).
 
 A `+server.ts` or `+page.tsx` can also export `search` (an `s.object`): the query string is then parsed into `ctx.search` for every method, and the schema appears in the document. See [Search params](/docs/routing#search-params).
+
+## Webhooks
+
+Fyrqo signs and verifies webhooks as the [Standard Webhooks](https://www.standardwebhooks.com) specification writes them, so they work with any sender or receiver that follows it. Each delivery carries three headers: `webhook-id`, `webhook-timestamp` (Unix seconds) and `webhook-signature`, which is `v1,` followed by the base64 HMAC-SHA256 of `id.timestamp.body`. A secret is `whsec_` followed by base64 key bytes (24 to 64 bytes is the spec's range). Both functions come from `fyrqo/server`, use Web Crypto, and work on both runtimes.
+
+### Sending
+
+```ts title="src/jobs/notify.ts"
+import { sign } from 'fyrqo/server'
+
+const body = JSON.stringify({ type: 'order.paid', timestamp: new Date().toISOString(), data: order })
+await fetch(endpoint.url, {
+  method: 'POST',
+  body,
+  headers: { 'content-type': 'application/json', ...(await sign(body, endpoint.secret)) },
+})
+```
+
+`sign(payload, secret, { id, timestamp })` returns the three headers for `payload`, which must be the exact body you send (a string or bytes). `id` defaults to `msg_` and 128 random bits, and `timestamp` to now. When you retry a delivery, keep its `id` and sign it again: the receiver uses the id to tell a retry from a new message.
+
+List the events you send in `api.webhooks`, and the OpenAPI document gets a `webhooks` section with each payload's schema and the three headers:
+
+```ts title="fyrqo.config.ts"
+import { s } from 'fyrqo/openapi'
+
+const Order = s.object({ id: s.string(), total: s.number() }).named('Order')
+
+export default defineConfig({
+  api: {
+    openapi: { enabled: true },
+    webhooks: {
+      'order.paid': {
+        summary: 'An order was paid',
+        payload: s.object({ type: s.literal('order.paid'), timestamp: s.string(), data: Order }),
+      },
+    },
+  },
+})
+```
+
+Each event is a `post` with a JSON body. A payload can be `s.*`, JSON Schema, or another library's schema, as an endpoint's can. `operationId` defaults to the event name in camel case (`orderPaid`). The generated `.fyrqo/types/api.d.ts` also types each payload by event name, as `ApiWebhooks` in `fyrqo/client`.
+
+### Receiving
+
+```ts title="src/routes/api/hooks/+server.ts"
+import { json, verifyWebhook } from 'fyrqo/server'
+import type { RequestContext } from 'fyrqo/server'
+
+export async function POST(ctx: RequestContext) {
+  const event = await verifyWebhook<{ type: string; data: unknown }>(
+    ctx.request,
+    ctx.platform.env.WEBHOOK_SECRET,
+    { store: ctx.kv },
+  )
+  if (await alreadyProcessed(event.id)) return json({ ok: true })
+  await handle(event.payload)
+  return json({ ok: true })
+}
+```
+
+`verifyWebhook(request, secret, options)` returns `{ id, timestamp, body, payload }`, where `payload` is the body parsed as JSON. It reads a copy of the request, so the handler can still read the body. A delivery that fails a check throws an `HttpError`, as `error()` does, so the sender gets the status without any code of yours. The checks run in this order:
+
+| Check | Status |
+| --- | --- |
+| a missing or empty `webhook-id`, `webhook-timestamp` or `webhook-signature`, or a timestamp that isn't a whole number of seconds | `400` |
+| a timestamp more than `tolerance` seconds from now, either way (default 300, as in the Standard Webhooks libraries) | `401` |
+| no `v1` signature in the header matches any of the secrets | `401` |
+| a body that isn't JSON | `400` |
+| the same delivery received before | `409` |
+
+- **Signatures** are compared in constant time. The header may hold several signatures separated by spaces, and any one may match. Entries of other schemes (`v1a`, `v2a`) or malformed entries are skipped.
+- **Rotating a secret:** pass a list, `verifyWebhook(request, [newSecret, oldSecret])`, while senders switch over. A delivery signed with any of them passes.
+- **Replays:** a delivery is its id and timestamp. Both are signed, so a copied request can't change either, and a copy that arrives while its timestamp is still within the window gets a `409`. A sender's retry of the same message is signed again with a new timestamp, so it passes. Deduplicate by `event.id` in your own data, inside the transaction that handles the event, if you must process a message only once.
+- **Where deliveries are remembered:**
+  - by default, in the process's memory, at most 10,000 at a time (the oldest are dropped first);
+  - `store: ctx.kv`, or any `KvStore`, when several instances serve the endpoint, each delivery kept only until its timestamp leaves the window;
+  - `store: false` turns the replay check off.
+
+  A store has no atomic insert-if-absent, so two copies that arrive at the same instant may both pass. A secret that isn't `whsec_` and base64, or an empty list, is a mistake in the app and fails the request with a `500`.
+
+In portable code (the Rust runtime), `verifyWebhook` takes `ctx.request` and an object literal whose `store` is `ctx.kv` or `false`, and `sign` signs a text body. A store of your own is TS-only. The two runtimes are tested against the same vectors, starting with the Standard Webhooks reference libraries' own.

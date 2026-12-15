@@ -1,0 +1,447 @@
+{
+  "source": "The first sign case is the Standard Webhooks reference libraries' own vector (libraries/go/webhook_test.go, TestWebhookSign, in github.com/standard-webhooks/standard-webhooks); the rest were made with it and are checked by both runtimes.",
+  "sign": [
+    {
+      "name": "the Standard Webhooks reference vector",
+      "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+      "timestamp": 1614265330,
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "payload": "{\"test\": 2432232314}",
+      "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+    },
+    {
+      "name": "a secret without the whsec_ prefix",
+      "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+      "timestamp": 1614265330,
+      "secret": "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "payload": "{\"test\": 2432232314}",
+      "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+    },
+    {
+      "name": "a 64-byte key and a UTF-8 body",
+      "id": "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W",
+      "timestamp": 1674087231,
+      "secret": "whsec_AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vA==",
+      "payload": "{\"type\":\"contact.created\",\"data\":{\"name\":\"Zoë ✓\"}}",
+      "signature": "v1,3yW4AhVlaBZmPMT8yPZSx7p+I8VrtAdBGEdTFHWRJi4="
+    },
+    {
+      "name": "an empty body",
+      "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+      "timestamp": 1614265330,
+      "secret": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+      "payload": "",
+      "signature": "v1,v48jdbgvh29KJz2Qc+ghw8G6vG3nAKnujWBg8oM/62A="
+    }
+  ],
+  "verify": [
+    {
+      "name": "a valid delivery",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "ok": true,
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": 1614265330
+      }
+    },
+    {
+      "name": "at the edge of the window, in the past",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265630,
+      "expect": {
+        "ok": true,
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": 1614265330
+      }
+    },
+    {
+      "name": "at the edge of the window, in the future",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265030,
+      "expect": {
+        "ok": true,
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": 1614265330
+      }
+    },
+    {
+      "name": "an expired timestamp",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265631,
+      "expect": {
+        "status": 401,
+        "message": "Webhook timestamp outside the tolerance"
+      }
+    },
+    {
+      "name": "a timestamp from the future",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265029,
+      "expect": {
+        "status": 401,
+        "message": "Webhook timestamp outside the tolerance"
+      }
+    },
+    {
+      "name": "a narrower tolerance",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265341,
+      "tolerance": 10,
+      "expect": {
+        "status": 401,
+        "message": "Webhook timestamp outside the tolerance"
+      }
+    },
+    {
+      "name": "a wrong signature",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,Ceo5qEr07ixe2NLpvHk3FH9bwy/WavXrAFQ/9tdO6mc="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 401,
+        "message": "No matching webhook signature"
+      }
+    },
+    {
+      "name": "signed with another secret",
+      "secrets": [
+        "whsec_YW4gb2xkIGtleSBvZiB0aGlydHktdHdvIGJ5dGVzISE="
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 401,
+        "message": "No matching webhook signature"
+      }
+    },
+    {
+      "name": "a tampered body",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232315}",
+      "now": 1614265330,
+      "expect": {
+        "status": 401,
+        "message": "No matching webhook signature"
+      }
+    },
+    {
+      "name": "a tampered id",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_other",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 401,
+        "message": "No matching webhook signature"
+      }
+    },
+    {
+      "name": "a tampered timestamp",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265331",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 401,
+        "message": "No matching webhook signature"
+      }
+    },
+    {
+      "name": "rotated secrets: the new one matches",
+      "secrets": [
+        "whsec_YW4gb2xkIGtleSBvZiB0aGlydHktdHdvIGJ5dGVzISE=",
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "ok": true,
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": 1614265330
+      }
+    },
+    {
+      "name": "rotated secrets: the old one matches",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+        "whsec_YW4gb2xkIGtleSBvZiB0aGlydHktdHdvIGJ5dGVzISE="
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,AG7F7atalHHK2+aFBUGW0dY1W28he4SXxC2JVXpuXo4="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "ok": true,
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": 1614265330
+      }
+    },
+    {
+      "name": "several signatures, the second matches",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,Ceo5qEr07ixe2NLpvHk3FH9bwy/WavXrAFQ/9tdO6mc= v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "ok": true,
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": 1614265330
+      }
+    },
+    {
+      "name": "malformed entries around a match (the reference libraries' case)",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": ",,, v1,not,base64  v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "ok": true,
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": 1614265330
+      }
+    },
+    {
+      "name": "only another scheme",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1a,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 401,
+        "message": "No matching webhook signature"
+      }
+    },
+    {
+      "name": "an empty signature",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": "v1,"
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 401,
+        "message": "No matching webhook signature"
+      }
+    },
+    {
+      "name": "no webhook-signature",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": null
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 400,
+        "message": "Missing webhook headers"
+      }
+    },
+    {
+      "name": "an empty webhook-signature",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330",
+        "signature": ""
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 400,
+        "message": "Missing webhook headers"
+      }
+    },
+    {
+      "name": "no webhook-timestamp",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": null,
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 400,
+        "message": "Missing webhook headers"
+      }
+    },
+    {
+      "name": "no webhook-id",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": null,
+        "timestamp": "1614265330",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 400,
+        "message": "Missing webhook headers"
+      }
+    },
+    {
+      "name": "a timestamp that is not a number",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330.5",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 400,
+        "message": "Malformed webhook-timestamp"
+      }
+    },
+    {
+      "name": "a timestamp of thirteen digits",
+      "secrets": [
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+      ],
+      "headers": {
+        "id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "timestamp": "1614265330000",
+        "signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+      },
+      "body": "{\"test\": 2432232314}",
+      "now": 1614265330,
+      "expect": {
+        "status": 400,
+        "message": "Malformed webhook-timestamp"
+      }
+    }
+  ],
+  "badSecrets": [
+    "",
+    "whsec_",
+    "whsec_not base64!",
+    "whsec_abc",
+    "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaS-"
+  ]
+}

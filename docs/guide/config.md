@@ -292,6 +292,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `api.base` | `string` | — | Serves every endpoint under this prefix without moving its folder (`/v1`). Pages stay where their folders put them. |
 | `api.validateResponses` | `boolean (or per stage)` | `{"dev":true,"production":false}` | Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Both runtimes. |
 | `api.toJsonSchema` | `any` | — | A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own. |
+| `api.webhooks` | `object of object` | — | The webhooks the app sends, by event name: the document's `webhooks`, each with its payload's schema. Sign deliveries with `sign()` from `fyrqo/server`. |
 | `api.openapi` | `object` | — | The OpenAPI 3.2 document. |
 | `api.openapi.enabled` | `boolean (or per stage)` | `false` | Generate the document. |
 | `api.openapi.serve` | `boolean (or per stage)` | `true` | Serve it over HTTP (else only written at build time). |
@@ -446,6 +447,9 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `PERMISSIONS_POLICY` | `["camera=()","microphone=()","geolocation=()","payment=()…` | `security.permissionsPolicy` (the value `true` stands for) |
 | `CSP_DIRECTIVES` | `["default-src 'self'","script-src 'self'","style-src 'sel…` | `security.csp` (the policy `true` stands for) |
 | `IDEMPOTENCY_TTL` | `86400` | `export const idempotent = { ttl }` in the route |
+| `WEBHOOK_TOLERANCE` | `300` | `verifyWebhook(request, secret, { tolerance })` |
+| `WEBHOOK_REPLAY_MAX_ENTRIES` | `10000` | `verifyWebhook(request, secret, { store })`: a store of the app's own (`ctx.kv`) keeps as many as it holds |
+| `WEBHOOK_ID_PREFIX` | `"msg_"` | `sign(payload, secret, { id })` |
 | `LOG_REDACT` | `["token","access_token","refresh_token","id_token","code"…` | `server.logs.redact` adds names to these |
 | `STRICT_CSP_DIRECTIVES` | `["base-uri 'none'","require-trusted-types-for 'script'","…` | `security.csp` directives change them under `preset: 'strict'` |
 | `STORE_VERSION` | `1` | `persist.version` in `defineStore` |

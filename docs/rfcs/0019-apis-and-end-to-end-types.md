@@ -434,7 +434,7 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
 7. `services`: config, build, dev, the isolation check and generated service types.
 8. Uploads, ranges, pagination and typed streams.
 9. Security schemes, versions and deprecation headers.
-10. Webhooks.
+10. Webhooks. Done: `sign`, `verifyWebhook` and `api.webhooks`, on both runtimes.
 11. `testClient`.
 12. The contract package (`--contract`), `api.implements` and `fyrqo api verify`, with a tested example of a
     contracts package used by three repositories.
@@ -486,3 +486,17 @@ section includes one example repository per topology, each tested in CI.
   failures, timeouts and 408/425/429/500/502/503/504, full jitter, `Retry-After` up to a bound, limits in
   `defaults.ts`). Hooks are `onRequest` (each try), `onResponse` (may replace the answer) and `onError` (once per
   failed call), each a function or a list.
+- **Webhooks (§5):** Standard Webhooks, as its spec and reference libraries write them. `sign(payload, secret, { id,
+  timestamp })` in `fyrqo/server` returns the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers
+  (`v1,` and the base64 HMAC-SHA256 of `id.timestamp.body`, the key the bytes of a `whsec_` base64 secret).
+  `verifyWebhook(request, secret | secrets, { tolerance, store })` returns `{ id, timestamp, body, payload }` and,
+  like `error()`, throws an `HttpError`: `400` for missing or malformed headers or a body that isn't JSON, `401` for a
+  timestamp outside the tolerance (`WEBHOOK_TOLERANCE`, 300 s either way) or no matching signature (compared in
+  constant time, any of the header's space-separated `v1` entries against any secret, for rotation), `409` for a
+  replay. A replay is a delivery's id and timestamp seen before, not its id alone: the spec's senders keep the id
+  and sign each retry anew, so refusing a seen id would refuse the retry of a message whose handler failed. Seen
+  deliveries live in `store` (`ctx.kv` or any `KvStore`; `false` for none) until their timestamp leaves the window,
+  or by default in the process's memory, at most `WEBHOOK_REPLAY_MAX_ENTRIES` (RFC 0017). `api.webhooks` lists the
+  events in the document's `webhooks` (one `post` each, the payload schema and the three headers) and types them as
+  `ApiWebhooks`. The Rust runtime has `fyrqo::webhooks`, and compiles both calls in portable code; both test the
+  vectors of `crates/fyrqo/tests/fixtures/webhooks.json`, the first the reference libraries' own.

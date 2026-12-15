@@ -25,6 +25,7 @@ const emptied = (why: string): Bound => ({ emptied: why })
  */
 export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
+  'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'config/paths.ts:compiled': keys(
     'One regex per path pattern the config and the app write (headers, rateLimit, route lists, a store’s routes); never a request’s path.',
   ),
@@ -58,6 +59,7 @@ export const BOUNDS: Record<string, Bound> = {
     'One response cache per app the process serves; its renders, tags and build copies are bounded by `app.cache.maxEntries` or leave when done.',
   ),
   'server/cache.ts:hosts': limit('CACHE_MAX_HOSTS'),
+  'server/webhooks.ts:seen': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'server/cache.ts:locales': keys("The app's locales (`i18n.locales`)."),
   'server/outbound.ts:origins': emptied(
     'The origins `fetch` calls are in flight to or waiting for; one leaves when its last call ends.',

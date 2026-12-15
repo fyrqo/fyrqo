@@ -74,6 +74,11 @@ export const CLASSES: Record<string, DefaultClass> = {
   PERMISSIONS_POLICY: option('`security.permissionsPolicy` (the value `true` stands for)'),
   CSP_DIRECTIVES: option('`security.csp` (the policy `true` stands for)'),
   IDEMPOTENCY_TTL: option('`export const idempotent = { ttl }` in the route'),
+  WEBHOOK_TOLERANCE: option('`verifyWebhook(request, secret, { tolerance })`'),
+  WEBHOOK_REPLAY_MAX_ENTRIES: option(
+    "`verifyWebhook(request, secret, { store })`: a store of the app's own (`ctx.kv`) keeps as many as it holds",
+  ),
+  WEBHOOK_ID_PREFIX: option('`sign(payload, secret, { id })`'),
   LOG_REDACT: option('`server.logs.redact` adds names to these'),
   STRICT_CSP_DIRECTIVES: option("`security.csp` directives change them under `preset: 'strict'`"),
   STORE_VERSION: option('`persist.version` in `defineStore`'),

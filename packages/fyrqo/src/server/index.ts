@@ -49,3 +49,10 @@ export {
 } from './runtime.ts'
 export type { SessionSettings, SessionStore } from './session.ts'
 export { kvSessionStore, memorySessionStore } from './session.ts'
+export type {
+  SignOptions,
+  VerifyWebhookOptions,
+  WebhookEvent,
+  WebhookHeaders,
+} from './webhooks.ts'
+export { sign, verifyWebhook } from './webhooks.ts'

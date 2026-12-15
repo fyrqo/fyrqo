@@ -312,6 +312,18 @@ export const SESSION_KV_PREFIX = 'fyrqo:session:'
 export const RATE_LIMIT_KEY = 'ip'
 /** Seconds the first answer to an `Idempotency-Key` is kept for repeats (`export const idempotent`). */
 export const IDEMPOTENCY_TTL = 86_400
+/**
+ * Seconds a webhook's `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): the
+ * Standard Webhooks reference libraries' five minutes.
+ */
+export const WEBHOOK_TOLERANCE = 300
+/**
+ * Deliveries `verifyWebhook` remembers in memory against replays, per process, when it is given no `store`; past it,
+ * the oldest are forgotten first (RFC 0017).
+ */
+export const WEBHOOK_REPLAY_MAX_ENTRIES = 10_000
+/** What `sign()` starts a webhook's id with, before 128 random bits in hex (`sign(…, { id })` sets one). */
+export const WEBHOOK_ID_PREFIX = 'msg_'
 export const REDIRECT_STATUS = 303
 
 // Islands

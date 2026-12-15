@@ -27,6 +27,7 @@ import {
   responseNames,
   responseRead,
 } from './fetch.ts'
+import { webhookCall } from './webhooks.ts'
 
 export { unwrapTs }
 
@@ -1101,6 +1102,8 @@ export class Emitter {
       }
       case 'revalidatePath':
       case 'revalidateTag':
+      case 'sign':
+      case 'verifyWebhook':
         return this.fail(e, `\`${name}()\` must be awaited: \`await ${name}(…)\`.`)
       default:
         return this.fail(e, `\`${name}\` is not portable.`)
@@ -1389,6 +1392,8 @@ export class Emitter {
         }
         if (b?.kind === 'builtin' && b.name === 'sleep')
           return this.builtinCall('sleep', arg, scope)
+        if (b?.kind === 'builtin' && (b.name === 'sign' || b.name === 'verifyWebhook'))
+          return webhookCall(this, b.name, arg, scope)
         if (b?.kind === 'rust') return this.call(arg, scope)
       }
       // await ctx.kvs.<name>.get(k) …, ctx.dbs.<name>.query(sql, params) …: the named stores.

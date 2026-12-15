@@ -357,6 +357,9 @@ pub const VERCEL_STATIC_HEADERS: &[&str] = &[
 ];
 pub const VIEW_TRANSITIONS: bool = true;
 pub const VIEWPORT: &str = "width=device-width, initial-scale=1";
+pub const WEBHOOK_ID_PREFIX: &str = "msg_";
+pub const WEBHOOK_REPLAY_MAX_ENTRIES: u64 = 10_000;
+pub const WEBHOOK_TOLERANCE: u64 = 300;
 pub const WORK_DIR: &str = ".fyrqo";
 pub const WORKER_ENTRY: &str = "worker.ts";
 pub const WORKER_RESTART_DELAY: u64 = 1_000;
