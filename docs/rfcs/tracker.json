@@ -396,7 +396,9 @@
       "rfc": "0018",
       "id": "ops-guides",
       "feature": "container, Kubernetes and air-gapped guides",
-      "status": "todo"
+      "status": "done",
+      "commit": "f79cff2",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0018",
@@ -408,7 +410,9 @@
       "rfc": "0018",
       "id": "support-policy",
       "feature": "support policy and SECURITY.md targets",
-      "status": "todo"
+      "status": "done",
+      "commit": "f79cff2",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0018",

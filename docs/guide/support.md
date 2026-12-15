@@ -1,0 +1,66 @@
+---
+title: Support policy
+description: Which Fyrqo versions get fixes and security fixes, how breaking changes and deprecations are handled, the security response targets, and the runtimes and browsers each release is tested on.
+section: Project
+order: 4
+---
+
+# Support policy
+
+Fyrqo ships two npm packages, `fyrqo` and `create-fyrqo`, each with its own version. The Rust crates (`fyrqo`,
+`fyrqo-server`, `fyrqo-macros`, `fyrqo-worker`, `fyrqo-tauri`) follow `fyrqo`'s version.
+
+## Versions
+
+Versions follow [semver](https://semver.org).
+
+- **Before 1.0:** a minor version may change APIs. Each change comes with a changeset and migration notes in the
+  changelog.
+- **From 1.0:** only a major version breaks an API. Each major comes with migration notes and, where the change can
+  be made by a tool, a codemod in `fyrqo migrate` (as `fyrqo migrate one-package` did for the move to one package).
+
+## Supported versions
+
+| Version | Bug fixes | Security fixes |
+| --- | --- | --- |
+| The latest `0.x` minor | yes | yes |
+| Older `0.x` minors | no | no |
+
+Before 1.0, a fix lands in the next release of the latest minor. Upgrade to the latest minor to get it.
+
+From 1.0, each major gets 18 months of long-term support (LTS) with security fixes.
+
+## Deprecations
+
+A deprecated API warns in development (`fyrqo dev`) for at least one minor version before it is removed. The
+changelog says what replaces it.
+
+## Security response
+
+Report a vulnerability privately, as [SECURITY.md](https://github.com/fyrqo/fyrqo/blob/main/SECURITY.md) explains:
+not in a public issue.
+
+| Step | Target |
+| --- | --- |
+| Acknowledgement of a report | 2 business days |
+| Fix or mitigation of a critical issue | 7 days |
+| Disclosure | a GitHub security advisory, with a CVE id |
+
+Reporters are credited in the advisory, unless they prefer otherwise.
+
+## Runtimes
+
+Supported means tested in CI, on every pull request that touches the code a runtime runs:
+
+| Runtime | Versions | What CI runs |
+| --- | --- | --- |
+| Bun | 1.4 and later (`engines` of `fyrqo`) | the latest Bun release: the build, the unit tests and the Bun server |
+| Node | 22 | the Node adapter, and the hosts that run on Node (Netlify, AWS Lambda) |
+| Deno | 2 | the Deno adapter, on the latest 2.x |
+| Rust | stable; the crates declare 1.89 as their minimum (`fyrqo-worker`: 1.91) | the crates and the Rust runtime on the latest stable Rust |
+| Browsers | Baseline Widely available | the browser tests, in Chrome |
+
+Other versions may work (the Node adapter's output runs on Node 20 and later), but aren't tested. CI doesn't build
+the crates with their minimum Rust version.
+
+Dropping a runtime version from this table is a breaking change.

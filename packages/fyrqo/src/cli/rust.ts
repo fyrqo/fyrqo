@@ -77,8 +77,8 @@ export function serverFeatures(server: { profile?: unknown; tls?: unknown }, cod
   const p = server.profile
   const heap = typeof p === 'object' && p !== null && Reflect.get(p, 'heap') === true
   const tls = typeof server.tls === 'object' && server.tls !== null
-  const fetch = code.includes(FETCH_CALL)
-  return [...(heap ? ['memory-profile'] : []), ...(tls ? ['tls'] : []), ...(fetch ? ['fetch'] : [])]
+  const calls = code.includes(FETCH_CALL)
+  return [...(heap ? ['memory-profile'] : []), ...(tls ? ['tls'] : []), ...(calls ? ['fetch'] : [])]
 }
 
 /** A dependency line with cargo features added: `{ path = … }` or a version requirement, as `fyrqoDep` wrote it. */

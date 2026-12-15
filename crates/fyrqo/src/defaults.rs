@@ -282,6 +282,7 @@ pub const RUNTIME: &str = "ts";
 pub const RUST_BINARY: &str = "app";
 pub const RUST_CRATE: &str = "server";
 pub const RUST_DOCKER_IMAGE: &str = "gcr.io/distroless/cc-debian12";
+pub const RUST_DOCKER_USER: &str = "65532:65532";
 pub const RUST_RELEASE: bool = true;
 pub const RUST_TARGET_DIR: &str = "~/.cache/fyrqo/cargo-target";
 pub const RUST_WORKER_CRATE: &str = "0.9";

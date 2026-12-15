@@ -1,0 +1,162 @@
+/**
+ * Nothing calls home (RFC 0018, docs/guide/air-gapped.md): every place in the `fyrqo` package and the crates that
+ * can open a connection is listed here, with why. The TS sources are parsed, so a `fetch` in a string or a comment,
+ * a method named `fetch` or a property key is not one; a reference to the global `fetch`, `WebSocket`,
+ * `EventSource`, `XMLHttpRequest`, `RTCPeerConnection` or `navigator.sendBeacon`, or an import of a Node network
+ * module, is. A new one fails until it is reviewed and added; one that goes away fails until it is removed here.
+ *
+ * Code the build writes out as text is not parsed here: the PWA service worker (`cli/pwa.ts`, which fetches the
+ * app's own pages and files) and the generated Worker entries. They are reviewed with those files.
+ */
+import { expect, test } from 'bun:test'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { parseSync } from 'oxc-parser'
+
+const ROOT = join(import.meta.dir, '..')
+
+/** The files that can connect, and to what. The air-gapped page says the same in prose. */
+const ALLOWED: Record<string, string> = {
+  // Servers: they accept connections, and import the Node modules to do so.
+  'packages/fyrqo/src/serve/hosts/node.ts':
+    'the Node server (`node:http`, `node:http2`, `node:net`)',
+  // Run time, opt-in
+  'packages/fyrqo/src/serve/server.ts':
+    'the OTLP exporter posts to the collector `server.telemetry` names (off unless set)',
+  'packages/fyrqo/src/server/outbound.ts':
+    "the app's own `fetch` in server code (RFC 0025), within `server.fetch` (its hosts limited by `allow`)",
+  // The browser, to the app's own server
+  'packages/fyrqo/src/dom/router.ts': 'client navigation and prefetching',
+  'packages/fyrqo/src/i18n/swap.ts': 'the same page in another locale',
+  'packages/fyrqo/src/realtime/client.ts': 'realtime channels (WebSocket, then SSE)',
+  'packages/fyrqo/src/realtime/rtc.ts':
+    "`peer()`: WebRTC between the app's visitors, through the ICE servers the app passes (none by default)",
+  'packages/fyrqo/src/openapi/client.ts': 'the typed API client, to the base URL the app gives it',
+  // Development and tests only
+  'packages/fyrqo/src/cli/dev-client.ts': '`fyrqo dev`: the page reloads from the dev server',
+  'packages/fyrqo/src/adapters/cloudflare/dev.ts':
+    '`fyrqo dev` on Cloudflare: cron runs on the local Worker',
+  'packages/fyrqo/src/adapters/cloudflare/dev-worker.ts':
+    '`fyrqo dev` on Cloudflare: the local Worker',
+  'packages/fyrqo/src/cli/testing/app.ts':
+    "`fyrqo/test`'s `loadApp`: requests to the app under test",
+  'packages/fyrqo/src/cli/testing/fetch.ts': "`fyrqo/test`'s fetch mock, which wraps the real one",
+  // Rust
+  'crates/fyrqo-server/src/otlp.rs': 'the OTLP exporter (off unless `server.telemetry` is set)',
+  'crates/fyrqo-server/src/outbound.rs':
+    "the app's own `fetch`, compiled to Rust: the HTTP client, built only when the app calls `fetch`",
+  'crates/fyrqo-worker/src/outbound.rs':
+    "the app's own `fetch` on the Rust Worker, through `worker::Fetch`",
+}
+
+const GLOBALS = new Set([
+  'fetch',
+  'WebSocket',
+  'EventSource',
+  'XMLHttpRequest',
+  'RTCPeerConnection',
+])
+const MODULE = /^(?:node:)?(?:http|https|http2|net|tls|dns|dgram)(?:\/|$)/
+/** Properties of these objects that reach the network: `globalThis.fetch`, `navigator.sendBeacon`. */
+const HOLDERS = new Set(['globalThis', 'window', 'self', 'navigator'])
+/** Keys that hold types or names, never a value read at run time. */
+const TYPE_KEYS = new Set(['typeAnnotation', 'returnType', 'typeParameters', 'typeArguments'])
+
+interface SyntaxNode {
+  type: string
+  [key: string]: unknown
+}
+
+const isNode = (v: unknown): v is SyntaxNode =>
+  typeof v === 'object' && v !== null && 'type' in v && typeof v.type === 'string'
+
+const nameOf = (v: unknown): string | undefined =>
+  isNode(v) && v.type === 'Identifier' && typeof v.name === 'string' ? v.name : undefined
+
+/** Whether a TS source can open a connection. */
+function connects(file: string, source: string): boolean {
+  const { program } = parseSync(file, source)
+  let found = false
+  const visit = (node: SyntaxNode): void => {
+    if (found || (node.type.startsWith('TS') && !node.type.endsWith('Expression'))) return
+    const t = node.type
+    if (t === 'Identifier' && GLOBALS.has(String(node.name))) found = true
+    const source =
+      isNode(node.source) && typeof node.source.value === 'string' ? node.source.value : ''
+    const typeOnly = node.importKind === 'type'
+    if ((t === 'ImportDeclaration' || t === 'ImportExpression') && !typeOnly && MODULE.test(source))
+      found = true
+    if (t === 'ImportDeclaration' || (t === 'ExportNamedDeclaration' && node.exportKind === 'type'))
+      return
+    for (const [key, child] of Object.entries(node)) {
+      if (TYPE_KEYS.has(key)) continue
+      // A name, not a reference: `a.fetch`, `{ fetch: … }`, `fetch() {}` (unless computed, or `{ fetch }`).
+      if (key === 'property' && t === 'MemberExpression' && node.computed !== true) {
+        const holder = nameOf(node.object)
+        const name = nameOf(child)
+        if (holder && name && HOLDERS.has(holder) && (GLOBALS.has(name) || name === 'sendBeacon'))
+          found = true
+        continue
+      }
+      if (key === 'key' && node.computed !== true && node.shorthand !== true) continue
+      // Declared names (`const fetch = …`, `function fetch() {}`) and labels.
+      if (key === 'label' || key === 'id') continue
+      for (const c of Array.isArray(child) ? child : [child]) if (isNode(c)) visit(c)
+    }
+  }
+  for (const statement of program.body) if (isNode(statement)) visit(statement)
+  return found
+}
+
+const files = (dir: string, ext: RegExp): string[] =>
+  readdirSync(dir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => ext.test(f) && !f.endsWith('.d.ts'))
+    .map((f) => relative(ROOT, join(dir, f)))
+
+/** Rust code that dials out: a TCP or UDP connect, an HTTP client. Servers bind and accept instead. */
+const RUST_CONNECTS =
+  /TcpStream::connect|UdpSocket::connect|client::conn|client::legacy|reqwest::|ureq::|Endpoint::client|worker::Fetch/
+
+test('every place that can open a connection is reviewed', () => {
+  const ts = [
+    ...files(join(ROOT, 'packages', 'fyrqo', 'src'), /\.tsx?$/),
+    ...files(join(ROOT, 'packages', 'create-fyrqo', 'src'), /\.ts$/),
+  ].filter((f) => connects(f, readFileSync(join(ROOT, f), 'utf8')))
+  const rust = files(join(ROOT, 'crates'), /\/src\/.*\.rs$/).filter((f) =>
+    RUST_CONNECTS.test(
+      // Code, not its comments (`//!` docs name the clients they talk about).
+      readFileSync(join(ROOT, f), 'utf8')
+        .split('\n')
+        .filter((l) => !l.trimStart().startsWith('//'))
+        .join('\n'),
+    ),
+  )
+  expect([...ts, ...rust].sort()).toEqual(Object.keys(ALLOWED).sort())
+})
+
+test('the parser sees references, not names', () => {
+  const yes = [
+    'await fetch(url)',
+    'const f = options.fetch ?? fetch',
+    'const x = { fetch }',
+    'globalThis.fetch(url)',
+    'navigator.sendBeacon(url, body)',
+    'new WebSocket(url)',
+    "import { request } from 'node:https'",
+    "const net = await import('node:net')",
+  ]
+  const no = [
+    'server.fetch(request)',
+    'const app = { fetch(request) { return request } }',
+    'const app = { fetch: handler }',
+    'class A { async fetch(r) { return r } }',
+    "const s = 'fetch(url)'",
+    '// fetch(url)',
+    'let f: typeof fetch',
+    'interface Host { fetch(r: Request): Promise<Response> }',
+    "import type { Socket } from 'node:net'",
+    "import { readFile } from 'node:fs'",
+  ]
+  for (const code of yes) expect(connects('a.ts', code), code).toBe(true)
+  for (const code of no) expect(connects('a.ts', code), code).toBe(false)
+})

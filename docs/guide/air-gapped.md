@@ -1,0 +1,137 @@
+---
+title: Air-gapped installs
+description: What needs the network to install, build and run a Fyrqo app, and how to do each from a private npm registry, vendored crates or a proxy.
+section: Deploy
+order: 9
+---
+
+# Air-gapped installs
+
+A built Fyrqo app needs no network: the server makes no outbound call that you didn't configure. Installing
+packages does need one, and so do Rust builds. Each can come from a mirror inside your network.
+
+## What needs the network
+
+| Step | Reaches | Inside a closed network |
+| --- | --- | --- |
+| `bun install`, `bun create fyrqo`, `fyrqo add` | the npm registry | a private registry ([below](#npm-packages)) |
+| `fyrqo build --runtime rust`, `rust:` imports, the Rust Worker | crates.io, through Cargo | vendored crates or a crates mirror ([below](#rust-crates)) |
+| Rust Worker and `rust:` imports on edge hosts | the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`, installed once | install them from your mirror of the Rust toolchain |
+| Deploying to Cloudflare, Vercel or Netlify | that host | not an air-gapped target |
+| `fyrqo build` itself | nothing | |
+| The built server | nothing, unless you configure it ([below](#at-run-time)) | |
+
+**The build is local.** `fyrqo build` makes no network call of its own. Everything it uses is an npm package you
+installed: the image codecs (`@jsquash/*`), the icon renderer (`@resvg/resvg-wasm`), the preview images (`satori`)
+and their font (`@fontsource/inter`). Nothing is fetched from a font or icon CDN.
+
+**Your own code can still reach out.** A prerendered page runs its loaders at build time. If a loader fetches from
+an API, the build reaches that API.
+
+## npm packages
+
+Point Bun at your registry (Verdaccio, Nexus, Artifactory, …) in `bunfig.toml`:
+
+```toml title="bunfig.toml"
+[install]
+registry = "https://npm.internal.example/"
+```
+
+Bun also reads `registry=` and per-scope registries from `.npmrc`. Then install from the lockfile, so nothing is
+resolved again:
+
+```bash
+bun install --frozen-lockfile
+```
+
+`fyrqo` itself depends on one package, `oxc-parser`. Each optional feature needs packages of its own, which
+`fyrqo add <feature>` installs: features `images`, `icons`, `og`, `cloudflare`, `tauri`. Mirror those you use, and
+the app's own dependencies.
+
+**The image doesn't need the registry.** The server bundle includes the npm packages it uses. Build the image where
+the registry is reachable, then copy only the image into the closed network. See
+[Containers & Kubernetes](/docs/containers).
+
+## Rust crates
+
+`fyrqo build --runtime rust` writes a Cargo crate to `.fyrqo/rust` and runs `cargo build` from the folder you run
+`fyrqo build` in. Cargo reads its configuration from that folder, so an app-level `.cargo/config.toml` decides
+where crates come from. `rust:` imports build `.fyrqo/addon` (Bun and Node) or `.fyrqo/wasm` (edge hosts) the same
+way.
+
+**Vendored crates.** On a machine with network, build once so the crates exist. Then copy every crate they need
+into the app:
+
+```bash
+fyrqo build --runtime rust
+cargo vendor --manifest-path .fyrqo/rust/Cargo.toml vendor/crates
+# with `rust:` imports, add: --sync .fyrqo/addon/Cargo.toml
+```
+
+`cargo vendor` prints the configuration that uses them. Commit it with `vendor/crates`:
+
+```toml title=".cargo/config.toml"
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor/crates"
+```
+
+**A crates mirror** works the same way, with your registry in place of the folder:
+
+```toml title=".cargo/config.toml"
+[source.crates-io]
+replace-with = "internal"
+
+[source.internal]
+registry = "sparse+https://crates.internal.example/index/"
+```
+
+Build with `CARGO_NET_OFFLINE=true`. A crate missing from the vendor folder then fails the build, instead of
+sending Cargo to the network:
+
+```bash
+CARGO_NET_OFFLINE=true fyrqo build --runtime rust
+```
+
+The generated crate pins the `fyrqo` and `fyrqo-server` crates to the exact version of the `fyrqo` package. Vendor
+again after an upgrade. To build against a local copy of those two crates instead, set `rust.fyrqo` to the
+`crates` folder of a Fyrqo checkout. Their own dependencies still come from vendoring or your mirror.
+
+## Proxies
+
+If the network is reached through a proxy, not cut off, both tools use the usual variables:
+
+```bash
+HTTPS_PROXY=http://proxy.internal.example:3128 NO_PROXY=.internal.example bun install --frozen-lockfile
+```
+
+Cargo reads `HTTPS_PROXY` too, or `http.proxy` in `.cargo/config.toml`.
+
+## At run time
+
+The server connects out in two cases, both yours to configure:
+
+- **`server.telemetry`** sends spans and metrics to the OpenTelemetry collector you name. Keep the collector inside
+  the network, next to the app.
+- **`fetch` in your server code** (loaders, actions, endpoints, hooks) reaches the URLs it is given, on both
+  runtimes. [`server.fetch.allow`](/docs/rust-backend#outbound-http) limits the hosts it may reach, redirects
+  included: list your internal services, and a call anywhere else fails.
+
+Nothing else connects anywhere. No telemetry, no update checks, no license checks, no fonts or scripts from a CDN.
+
+What Fyrqo runs in the browser only talks to the app's own server:
+
+- client navigation and prefetching;
+- realtime channels;
+- switching to the same page in another locale;
+- the service worker of a [PWA](/docs/pwa).
+
+Two go where you point them: the typed API client (`createClient` from
+[`fyrqo/client`](/docs/openapi#typed-client)), to the base URL you give it, and `peer()` (WebRTC), between
+visitors' browsers through the ICE servers you pass (none by default).
+
+A test (`scripts/network.test.ts`) keeps this true. It parses the source of the `fyrqo` package and the server
+crates, and lists every place that can open a connection. A new one fails the test until it is reviewed and added
+with a reason.

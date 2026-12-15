@@ -192,6 +192,9 @@ livenessProbe: { httpGet: { path: /_fyrqo/health, port: 3000 } }
 readinessProbe: { httpGet: { path: /_fyrqo/ready, port: 3000 } }
 ```
 
+[Containers & Kubernetes](/docs/containers) has the Dockerfiles, a full manifest, the shutdown timing and what
+several replicas share. For a network with no internet access, see [Air-gapped installs](/docs/air-gapped).
+
 `server.metrics: true` serves Prometheus metrics at `/_fyrqo/metrics` (`metrics.path`):
 
 | Metric | Type | Labels |
