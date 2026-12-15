@@ -68,7 +68,7 @@
         },
         "etag": {
           "type": "boolean",
-          "description": "A weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `true`."
+          "description": "`true`: a weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `false`."
         },
         "head": {
           "type": "string",
@@ -91,6 +91,10 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000."
+        },
+        "csrf": {
+          "type": "boolean",
+          "description": "Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some)."
         },
         "trustedOrigins": {
           "type": "array",
@@ -156,7 +160,7 @@
             "$ref": "#/$defs/HeaderRule",
             "description": "Headers for the responses whose path matches. Rules apply in order; a later one wins for a header. They fill in headers the response lacks and replace the framework defaults, but not headers the app set itself."
           },
-          "description": "Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`)."
+          "description": "Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, none: no security header is sent unless the config asks for it."
         },
         "images": {
           "$ref": "#/$defs/ImageOptions",
@@ -478,7 +482,7 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Default `true`."
+          "description": "Default `true`: giving the object turns compression on."
         },
         "encodings": {
           "type": "array",
@@ -1956,10 +1960,10 @@
               "$ref": "#/$defs/CompressionOptions"
             },
             {
-              "const": false
+              "type": "boolean"
             }
           ],
-          "description": "Compression of text responses. On by default."
+          "description": "Compression of text responses: `true` or settings turn it on. Off by default."
         },
         "limits": {
           "$ref": "#/$defs/LimitOptions",
@@ -2412,7 +2416,7 @@
         },
         "etag": {
           "type": "boolean",
-          "description": "An `ETag` from the size and date of each file, and a 304 when the request has it. Default `true`."
+          "description": "`true`: an `ETag` from the size and date of each file, and a 304 when the request has it. Default `false`."
         },
         "lastModified": {
           "type": "boolean",

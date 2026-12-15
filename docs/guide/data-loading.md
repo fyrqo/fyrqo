@@ -84,7 +84,7 @@ export default function Subscribe({ form }: PageProps<'/subscribe'>) {
 `form` is what the action returned (a returned `Response`, like the redirect, is left out of its type), and `undefined` until the form is posted.
 
 > [!IMPORTANT]
-> Actions reject cross-site submissions: a `POST` whose `Origin` header doesn't match the site gets a `403`. Pages without an `action` answer `405` to non-GET requests.
+> Actions reject cross-site submissions: a `POST` whose `Origin` header doesn't match the site gets a `403` (`app.trustedOrigins` allows some sites, `app.csrf: false` turns the check off; see [Security](/docs/security#cross-site-form-posts)). Pages without an `action` answer `405` to non-GET requests.
 
 ### Typed forms
 

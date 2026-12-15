@@ -78,7 +78,9 @@ fn main() -> std::io::Result<()> {
     let options = ServeOptions::from_json(
         &serde_json::json!({
             "host": "127.0.0.1",
-            "static": { "dir": std::env::var("CONFORMANCE_STATIC").unwrap_or_default() },
+            // Compression and the static files' `ETag` are opt-in: the checks cover both.
+            "static": { "dir": std::env::var("CONFORMANCE_STATIC").unwrap_or_default(), "etag": true },
+            "compression": true,
             "health": true,
             "requestId": true,
             "trustProxy": 1,

@@ -73,6 +73,8 @@ export const CLASSES: Record<string, DefaultClass> = {
   CLOUDFLARE_HTML_HANDLING: option('`assets.html_handling` in your Wrangler config'),
   CACHE_PAGE: option('`export const cache` in a page, or `headers` in the config'),
   REDIRECT_STATUS: option('`redirect(url, status)`'),
+  CONTENT_TYPE_OPTIONS: option("`security.contentTypeOptions` (the value `preset: 'strict'` sets)"),
+  REFERRER_POLICY: option("`security.referrerPolicy` (the value `preset: 'strict'` sets)"),
   FRAME_OPTIONS: option('`security.frameOptions` (the value `true` stands for)'),
   CROSS_ORIGIN_OPENER_POLICY: option(
     '`security.crossOriginOpenerPolicy` (the value `true` stands for)',

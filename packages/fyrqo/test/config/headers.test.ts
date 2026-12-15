@@ -53,14 +53,24 @@ describe('security', () => {
     expect(policy).toBe('camera=(), microphone=(), geolocation=(), payment=(), usb=()')
   })
 
-  test('by default only nosniff and the referrer policy', () => {
-    expect(securityRule(undefined, 'production', []).set).toEqual({
-      'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'strict-origin-when-cross-origin',
-    })
+  test('by default none; nosniff and a referrer policy when asked, or with the strict preset', () => {
+    expect(securityRule(undefined, 'production', []).set).toEqual({})
     expect(
       securityRule({ contentTypeOptions: false, referrerPolicy: false }, 'production', []).set,
     ).toEqual({})
+    expect(
+      securityRule(
+        { contentTypeOptions: 'nosniff', referrerPolicy: 'no-referrer' },
+        'production',
+        [],
+      ).set,
+    ).toEqual({ 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' })
+    const strict = securityRule({ preset: 'strict' }, 'production', []).set
+    expect(strict['X-Content-Type-Options']).toBe('nosniff')
+    expect(strict['Referrer-Policy']).toBe('strict-origin-when-cross-origin')
+    // A key the app sets wins over the preset.
+    const own = securityRule({ preset: 'strict', referrerPolicy: false }, 'production', []).set
+    expect(own['Referrer-Policy']).toBeUndefined()
   })
 
   test('every header when asked for, with the defaults', () => {

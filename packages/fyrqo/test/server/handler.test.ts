@@ -31,6 +31,8 @@ const manifest = {
 }
 const get = (path: string, init?: RequestInit): Request =>
   new Request(`http://localhost${path}`, { headers: { accept: 'text/html' }, ...init })
+/** `security: { contentTypeOptions: 'nosniff' }` as the build resolves it: no security header is sent unasked. */
+const NOSNIFF = [{ path: '/*', set: { 'X-Content-Type-Options': 'nosniff' }, remove: [] }]
 
 describe('ssr runtime', () => {
   test('escapes values and attributes', () => {
@@ -84,7 +86,10 @@ describe('handler', () => {
     const html = await res.text()
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('text/html')
-    expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+    // No security header and no `ETag` unless the app asks (RFC 0031).
+    expect(res.headers.get('x-content-type-options')).toBeNull()
+    expect(res.headers.get('referrer-policy')).toBeNull()
+    expect(res.headers.get('etag')).toBeNull()
     expect(html).toContain('<title>Home</title>')
     expect(html).toContain('<meta name="description" content="Fast">')
     expect(html).toContain('<main><h1 class="t">Hello &lt;World&gt;</h1></main>')
@@ -316,6 +321,7 @@ describe('handler', () => {
     const handler = createHandler({
       routes: [{ id: '/blog/[slug]', pattern: '/blog/[slug]', page, layouts: [] }],
       manifest,
+      options: { headers: NOSNIFF },
     })
     const bad = await handler(get('/blog/%E0'))
     expect(bad.status).toBe(400)
@@ -431,7 +437,7 @@ test('a WebSocket upgrade (101) passes through untouched: header rules, CORS, ho
   const handler = createHandler({
     routes: [],
     manifest: { islands: {}, loader: '' },
-    options: { cors: { origins: ['https://app.example'] } },
+    options: { cors: { origins: ['https://app.example'] }, headers: NOSNIFF },
     hooks: {
       handle: ({ ctx }) => {
         // A header set during the request is copied onto a thrown response, never by rebuilding a 101.

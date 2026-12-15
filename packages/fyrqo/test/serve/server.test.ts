@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { createServer } from '../../src/serve/server.ts'
-import type { LogEntry, Platform } from '../../src/serve/types.ts'
+import type { LogEntry, Platform, ServeOptions } from '../../src/serve/types.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'fyrqo-server-'))
 writeFileSync(join(dir, 'robots.txt'), 'User-agent: *')
@@ -136,30 +136,27 @@ describe('server pipeline', () => {
     )
     expect(ok.status).toBe(200)
   })
-  test('app errors become a plain 500; compression applies to app responses', async () => {
+  test('app errors become a plain 500; compression (opt-in) applies to app responses', async () => {
     const boom = createServer(() => {
       throw new Error('boom')
     })
     const res = await boom.fetch(new Request('http://x/'))
     expect(res.status).toBe(500)
     expect(await res.text()).toBe('Internal Server Error')
-    const text = createServer(
-      () => new Response('a'.repeat(2000), { headers: { 'content-type': 'text/plain' } }),
-    )
-    expect(
-      (
-        await text.fetch(new Request('http://x/', { headers: { 'accept-encoding': 'br' } }))
-      ).headers.get('content-encoding'),
-    ).toBe('br')
-    const none = createServer(
-      () => new Response('a'.repeat(2000), { headers: { 'content-type': 'text/plain' } }),
-      { compression: false },
-    )
-    expect(
-      (
-        await none.fetch(new Request('http://x/', { headers: { 'accept-encoding': 'br' } }))
-      ).headers.get('content-encoding'),
-    ).toBeNull()
+    const encoding = async (compression?: ServeOptions['compression']): Promise<string | null> => {
+      const s = createServer(
+        () => new Response('a'.repeat(2000), { headers: { 'content-type': 'text/plain' } }),
+        compression === undefined ? {} : { compression },
+      )
+      const r = await s.fetch(new Request('http://x/', { headers: { 'accept-encoding': 'br' } }))
+      return r.headers.get('content-encoding')
+    }
+    // Off unless `true` or settings turn it on (RFC 0031); settings with `enabled: false` stay off.
+    expect(await encoding()).toBeNull()
+    expect(await encoding(false)).toBeNull()
+    expect(await encoding(true)).toBe('br')
+    expect(await encoding({ encodings: ['gzip', 'br'] })).toBe('br')
+    expect(await encoding({ enabled: false })).toBeNull()
   })
   test('a POST to a hashed asset path cannot replace the asset for later GETs', async () => {
     const asset = `console.log('real asset')${'/*pad*/'.repeat(200)}`
@@ -171,7 +168,7 @@ describe('server pipeline', () => {
           status: 404,
           headers: { 'content-type': 'text/html' },
         }),
-      { static: { dir } },
+      { static: { dir }, compression: true },
     )
     const at = (method: string): Request =>
       new Request('http://x/_fyrqo/app-abc.js', {

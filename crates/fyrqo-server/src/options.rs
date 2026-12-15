@@ -11,12 +11,17 @@ impl ServeOptions {
         serde_json::from_str(json)
     }
 
-    /// Compression settings, unless turned off (`false`, or `enabled: false`).
+    /// Compression settings when turned on (`true`, or settings without `enabled: false`); off by default.
     pub fn compression(&self) -> Option<CompressionOptions> {
-        match &self.compression {
-            Some(fyrqo::spec::Toggle::Off) => None,
-            Some(fyrqo::spec::Toggle::On(c)) => (c.enabled != Some(false)).then(|| c.clone()),
-            None => Some(CompressionOptions::default()),
+        match self.compression.as_ref().unwrap_or(&serde_json::Value::Bool(fyrqo::defaults::COMPRESSION)) {
+            serde_json::Value::Bool(on) => on.then(CompressionOptions::default),
+            settings => match serde_json::from_value::<CompressionOptions>(settings.clone()) {
+                Ok(c) => (c.enabled != Some(false)).then_some(c),
+                Err(e) => {
+                    eprintln!("[fyrqo] server.compression is not valid, so responses are not compressed: {e}");
+                    None
+                }
+            },
         }
     }
 

@@ -33,16 +33,34 @@ or per request from a loader with `setHeader('cache-control', …)`, which wins.
 
 ### ETag and 304
 
-Every page and `json()` response gets a weak `ETag` from its content, and static files one from their size and date. When the browser revalidates (`If-None-Match`) and nothing changed, the answer is an empty `304 Not Modified`, so revalidating costs a few hundred bytes instead of the whole page. Pages marked `no-store`, errors and streamed responses don't get one. `HEAD` requests get the headers without a body on every runtime.
+`ETag`s are off unless the config asks: a CDN in front often makes its own, and hashing every body costs CPU.
 
-To send neither the header nor the 304: `app.etag: false` for pages and `json()` responses (no hash of the body is
-taken then), and `server.static.etag: false` with `server.static.lastModified: false` for static files.
+```ts
+export default defineConfig({
+  app: { etag: true }, // pages and json() responses
+  server: { static: { etag: true } }, // static files, from their size and date
+})
+```
+
+With `app.etag: true`, every page and `json()` response gets a weak `ETag` from its content. When the browser revalidates (`If-None-Match`) and nothing changed, the answer is an empty `304 Not Modified`, so revalidating costs a few hundred bytes instead of the whole page. Pages marked `no-store`, errors and streamed responses don't get one. Without it, no hash of the body is taken and `If-None-Match` is not answered. `HEAD` requests get the headers without a body on every runtime.
+
+Static files get `Last-Modified` either way, with a 304 for `If-Modified-Since`; `server.static.lastModified: false`
+turns that off.
 
 ## Compression
 
+Fyrqo's own servers (`fyrqo/serve` and the Rust server) compress only when the config asks, since a reverse proxy or
+CDN in front usually does it already:
+
+```ts
+export default defineConfig({
+  server: { compression: true }, // or settings: { encodings: ['br', 'gzip'], minBytes: 512, … }
+})
+```
+
 | Adapter | Compression |
 | --- | --- |
-| `bun`, `node` | brotli (or gzip) for text responses, negotiated with `Accept-Encoding` |
+| `bun`, `node` | with `server.compression`: brotli (or gzip) for text responses, negotiated with `Accept-Encoding` |
 | `static`, `cloudflare`, `vercel`, `netlify` | compressed by the host's CDN |
 | `deno`, `aws-lambda` | handled by the platform or its CDN |
 

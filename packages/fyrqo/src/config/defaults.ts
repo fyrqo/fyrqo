@@ -182,6 +182,8 @@ export const LOG_REDACT = [
 ]
 /** What a redacted value is written as. */
 export const LOG_REDACTED = '[redacted]'
+/** `server.compression`: off unless the app turns it on (`true` or settings). */
+export const COMPRESSION = false
 /** Responses under this many bytes are sent uncompressed. */
 export const COMPRESS_MIN_BYTES = 512
 export const COMPRESS_ENCODINGS = ['br', 'gzip'] as const
@@ -222,8 +224,8 @@ export const BUDGET_CSS = 20
 export const CACHE_IMMUTABLE = 'public, max-age=31536000, immutable'
 export const CACHE_REVALIDATE = 'public, max-age=0, must-revalidate'
 export const CACHE_PAGE = 'no-cache'
-/** Static files get an `ETag` from their size and date (`server.static.etag`). */
-export const STATIC_ETAG = true
+/** Static files get no `ETag` unless asked (`server.static.etag: true`: one from their size and date). */
+export const STATIC_ETAG = false
 /** Static files get `Last-Modified` (`server.static.lastModified`). */
 export const STATIC_LAST_MODIFIED = true
 /** Serve `/about` from `about.html`. */
@@ -244,8 +246,10 @@ export const VIEWPORT = 'width=device-width, initial-scale=1'
  * store's saved copy (`store()`) alone is about 2 KB, the deserializer of typed data (under 1 KB compressed).
  */
 export const BEFORE_PAINT_MAX_BYTES = 4096
-/** Pages and `json()` responses get a weak `ETag`, and a 304 when it matches (`app.etag`). */
-export const ETAG = true
+/** `app.etag: true`: pages and `json()` responses get a weak `ETag`, and a 304 when it matches. Off unless set. */
+export const ETAG = false
+/** Form posts from other sites are refused with 403 (`app.csrf`; `false` lets them through). */
+export const CSRF = true
 
 // Rendering
 /** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */
@@ -280,10 +284,7 @@ export const CDN_NETLIFY_TOKEN_ENV = 'NETLIFY_PURGE_API_TOKEN'
 export const CDN_NETLIFY_SITE_ENV = 'NETLIFY_SITE_ID'
 /** Seconds the first answer to an `Idempotency-Key` is kept for repeats (`export const idempotent`). */
 export const IDEMPOTENCY_TTL = 86_400
-/**
- * Seconds a webhook's `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): the
- * Standard Webhooks reference libraries' five minutes.
- */
+/** Seconds a `webhook-timestamp` may be from now, either way (`verifyWebhook(…, { tolerance })`): Standard Webhooks' 5 min. */
 export const WEBHOOK_TOLERANCE = 300
 /**
  * Deliveries `verifyWebhook` remembers in memory against replays, per process, when it is given no `store`; past it,
@@ -329,7 +330,7 @@ export const NAV_PREFETCH_MAX_BYTES = 8_000_000
 /** Milliseconds the client router waits for its own step out of an overlay's history entry before going on without it. */
 export const NAV_STEP_TIMEOUT = 1000
 
-// Security headers (`security` in fyrqo.config.ts). The first two are on by default; the others when asked for.
+// Security headers (`security` in fyrqo.config.ts): none is sent unless asked for, or `preset: 'strict'` sets it.
 export const CONTENT_TYPE_OPTIONS = 'nosniff'
 export const REFERRER_POLICY = 'strict-origin-when-cross-origin'
 export const FRAME_OPTIONS = 'SAMEORIGIN'

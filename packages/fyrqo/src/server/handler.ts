@@ -5,6 +5,7 @@ import {
   CACHE_MAX_ENTRIES,
   CACHE_PAGE,
   CHANNEL_PREFIX,
+  CSRF,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
   ETAG,
@@ -29,7 +30,6 @@ import {
   type HeaderRule,
   inlineScripts,
   policyKey,
-  securityRule,
   wantsNonce,
   withNonce,
 } from '#config/headers'
@@ -873,8 +873,8 @@ export function createHandler(app: App): Handler {
   configureFetch(app.options?.fetch)
   const dev = app.options?.dev ?? false
   const cors = app.options?.cors || null
-  // Without rules from the build (an app made by hand), the default security headers.
-  const headerRules = app.options?.headers ?? [securityRule(undefined, 'production', [])]
+  // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
+  const headerRules = app.options?.headers ?? []
   if (cors) checkCors(cors)
   /** Route rules (RFC 0019 §7): `backend.cors`, the config's path rules, then each route's own. */
   const rulesFor = rulesOf({ rules: app.options?.rules, cors: cors ?? undefined })
@@ -985,6 +985,8 @@ export function createHandler(app: App): Handler {
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
+  /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
+  const csrf = app.options?.csrf ?? CSRF
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
   const trusted = [
     ...(app.options?.trustedOrigins ?? []),
@@ -1302,7 +1304,7 @@ export function createHandler(app: App): Handler {
     if (method !== 'GET' && method !== 'HEAD') {
       if (!page.action)
         return new Response('Method Not Allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
-      if (crossSite(ctx, trusted)) {
+      if (csrf && crossSite(ctx, trusted)) {
         ctx.audit('csrf.refused', { path: ctx.url.pathname })
         return new Response('Cross-site form submission', { status: 403 })
       }
@@ -1818,7 +1820,7 @@ export function createHandler(app: App): Handler {
         if (route.endpoint && !wantsPage) {
           // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
           // without CORS. Refuse cross-site form submissions to endpoints too.
-          if (isForm(request) && crossSite(ctx, trusted)) {
+          if (csrf && isForm(request) && crossSite(ctx, trusted)) {
             ctx.audit('csrf.refused', { path: ctx.url.pathname })
             return new Response('Cross-site form submission', { status: 403 })
           }

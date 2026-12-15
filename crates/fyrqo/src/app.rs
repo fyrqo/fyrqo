@@ -869,8 +869,6 @@ impl AppBuilder {
     }
 }
 
-static DEFAULT_RULES: std::sync::LazyLock<Vec<crate::spec::HeaderRule>> =
-    std::sync::LazyLock::new(crate::headers::default_rules);
 const ENDPOINT_METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 fn header_str<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -893,6 +891,11 @@ fn is_form(method: &Method, h: &HeaderMap) -> bool {
     }
     let t = header_str(h, "content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     t.is_empty() || t == "application/x-www-form-urlencoded" || t == "multipart/form-data" || t == "text/plain"
+}
+
+/// A form post `app.csrf` refuses: from another site, unless it is turned off (`false`) or the origin is trusted.
+fn refused_post(options: &AppOptions, ctx: &Ctx, trusted: &[String]) -> bool {
+    options.csrf.unwrap_or(d::CSRF) && cross_site(ctx, trusted)
 }
 
 fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
@@ -1281,7 +1284,8 @@ impl App {
         ctx.stores = Arc::new(crate::store::Stores::with_session(ctx.session.clone()));
         let stores = ctx.stores.clone();
         let now_ms = ctx.platform.now_ms();
-        let rules = inner.options.headers.as_deref().unwrap_or(&DEFAULT_RULES);
+        // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
+        let rules = inner.options.headers.as_deref().unwrap_or(&[]);
         // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
         let nonce: Option<Arc<str>> = crate::headers::wants_nonce(rules).then(|| {
             let mut bytes = [0u8; 16];
@@ -1751,7 +1755,7 @@ impl Inner {
             return Ok(answer(r));
         }
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
-            if is_form(&ctx.method, &ctx.headers) && cross_site(ctx, &self.trusted) {
+            if is_form(&ctx.method, &ctx.headers) && refused_post(&self.options, ctx, &self.trusted) {
                 ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
                 return Ok(text("Cross-site form submission", 403));
             }
@@ -1863,7 +1867,7 @@ impl Inner {
                 set_header(r.headers_mut(), "allow", "GET, HEAD");
                 return Ok(r);
             };
-            if cross_site(ctx, &self.trusted) {
+            if refused_post(&self.options, ctx, &self.trusted) {
                 ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
                 return Ok(text("Cross-site form submission", 403));
             }

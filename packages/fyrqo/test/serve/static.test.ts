@@ -83,25 +83,31 @@ for (const [name, files] of [
         expect(await serve(get(p))).toBeNull()
       expect(await serve(get('/about', {}, 'POST'))).toBeNull()
     })
-    test('ETag and Last-Modified give 304s', async () => {
-      const first = await serve(get('/data.bin'))
+    test('ETag (opt-in) and Last-Modified give 304s', async () => {
+      // By default no ETag, and If-None-Match is not answered; the date still is.
+      const plain = await serve(get('/data.bin', { 'if-none-match': '*' }))
+      expect(plain?.status).toBe(200)
+      expect(plain?.headers.get('etag')).toBeNull()
+      expect(plain?.headers.get('last-modified')).toBe('Thu, 01 Jan 2026 00:00:00 GMT')
+      const tagged = (r: Request) => serve(r, { etag: true })
+      const first = await tagged(get('/data.bin'))
       const tag = first?.headers.get('etag') as string
       expect(tag).toMatch(/^W\/"/)
-      expect((await serve(get('/data.bin', { 'if-none-match': tag })))?.status).toBe(304)
+      expect((await tagged(get('/data.bin', { 'if-none-match': tag })))?.status).toBe(304)
       expect(
-        (await serve(get('/data.bin', { 'if-none-match': `"x", ${tag.slice(2)}` })))?.status,
+        (await tagged(get('/data.bin', { 'if-none-match': `"x", ${tag.slice(2)}` })))?.status,
       ).toBe(304)
-      expect((await serve(get('/data.bin', { 'if-none-match': '"other"' })))?.status).toBe(200)
+      expect((await tagged(get('/data.bin', { 'if-none-match': '"other"' })))?.status).toBe(200)
       const lm = first?.headers.get('last-modified') as string
       expect(lm).toBe('Thu, 01 Jan 2026 00:00:00 GMT')
-      expect((await serve(get('/data.bin', { 'if-modified-since': lm })))?.status).toBe(304)
+      expect((await tagged(get('/data.bin', { 'if-modified-since': lm })))?.status).toBe(304)
       expect(
-        (await serve(get('/data.bin', { 'if-modified-since': 'Wed, 31 Dec 2025 00:00:00 GMT' })))
+        (await tagged(get('/data.bin', { 'if-modified-since': 'Wed, 31 Dec 2025 00:00:00 GMT' })))
           ?.status,
       ).toBe(200)
       // If-None-Match wins over If-Modified-Since.
       expect(
-        (await serve(get('/data.bin', { 'if-none-match': '"other"', 'if-modified-since': lm })))
+        (await tagged(get('/data.bin', { 'if-none-match': '"other"', 'if-modified-since': lm })))
           ?.status,
       ).toBe(200)
     })
@@ -118,14 +124,15 @@ for (const [name, files] of [
       expect(bad?.status).toBe(416)
       expect(bad?.headers.get('content-range')).toBe('bytes */10')
       expect((await serve(get('/data.bin', { range: 'bytes=0-1,4-5' })))?.status).toBe(200)
-      const whole = await serve(get('/data.bin'))
+      const whole = await serve(get('/data.bin'), { etag: true })
       const tag = whole?.headers.get('etag') as string
       const modified = whole?.headers.get('last-modified') as string
       // File ETags are weak: If-Range compares strongly, so they never resume a download.
       expect(tag.startsWith('W/')).toBe(true)
-      expect((await serve(get('/data.bin', { range: 'bytes=0-1', 'if-range': tag })))?.status).toBe(
-        200,
-      )
+      expect(
+        (await serve(get('/data.bin', { range: 'bytes=0-1', 'if-range': tag }), { etag: true }))
+          ?.status,
+      ).toBe(200)
       expect(
         (await serve(get('/data.bin', { range: 'bytes=0-1', 'if-range': '"old"' })))?.status,
       ).toBe(200)

@@ -83,7 +83,8 @@ async fn a_post_to_a_hashed_asset_path_cannot_replace_the_asset() {
     std::fs::create_dir_all(dir.join("_fyrqo")).unwrap();
     let asset = format!("console.log('real asset');{}", "/*pad*/".repeat(200));
     std::fs::write(dir.join("_fyrqo/app-abc.js"), &asset).unwrap();
-    let s = server(app(), serde_json::json!({ "static": { "dir": dir.to_string_lossy() } }));
+    // Compression on (it is opt-in): the asset goes through the compressed copies' cache.
+    let s = server(app(), serde_json::json!({ "static": { "dir": dir.to_string_lossy() }, "compression": true }));
     let headers = [("host", "ok.test"), ("accept", "text/html"), ("accept-encoding", "gzip")];
     let posted = s.fetch(request("POST", "/_fyrqo/app-abc.js", &headers), None).await;
     assert_eq!(posted.status(), 404);
@@ -94,6 +95,11 @@ async fn a_post_to_a_hashed_asset_path_cannot_replace_the_asset() {
     let mut body = String::new();
     std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&gz[..]), &mut body).unwrap();
     assert_eq!(body, asset);
+    // Without `compression`, the same request gets the file as it is (RFC 0031).
+    let plain = server(app(), serde_json::json!({ "static": { "dir": dir.to_string_lossy() } }));
+    let r = plain.fetch(request("GET", "/_fyrqo/app-abc.js", &headers), None).await;
+    assert!(!r.headers().contains_key("content-encoding"));
+    assert_eq!(&r.into_body().bytes(None).await.unwrap()[..], asset.as_bytes());
     let _ = std::fs::remove_dir_all(dir);
 }
 

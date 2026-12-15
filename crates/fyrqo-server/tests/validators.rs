@@ -1,5 +1,6 @@
-//! `server.static.etag` and `server.static.lastModified`: a static file's validators are on by default and each
-//! has a switch (RFC 0020). Off means the header is not sent and the request's is not answered.
+//! `server.static.etag` and `server.static.lastModified`: a static file's validators, each with a switch (RFC 0020).
+//! `Last-Modified` is on by default, the `ETag` opt-in (RFC 0031). Off means the header is not sent and the
+//! request's is not answered.
 
 use fyrqo::{App, Body, Request};
 use fyrqo_server::{ServeOptions, Server};
@@ -24,8 +25,8 @@ async fn a_static_files_validators_can_be_turned_off() {
     std::fs::write(dir.join("notes.txt"), "0123456789").unwrap();
     let at = dir.to_string_lossy();
 
-    // By default: both headers, and a 304 for either.
-    let on = server(&serde_json::json!({ "static": { "dir": at } }));
+    // `etag: true`: both headers, and a 304 for either.
+    let on = server(&serde_json::json!({ "static": { "dir": at, "etag": true } }));
     let r = on.fetch(get(&[]), None).await;
     let tag = r.headers()["etag"].to_str().unwrap().to_string();
     let date = r.headers()["last-modified"].to_str().unwrap().to_string();
@@ -33,8 +34,8 @@ async fn a_static_files_validators_can_be_turned_off() {
     assert_eq!(on.fetch(get(&[("if-modified-since", &date)]), None).await.status(), 304);
     assert_eq!(on.fetch(get(&[("range", "bytes=0-3"), ("if-range", &date)]), None).await.status(), 206);
 
-    // The ETag off: the date still works.
-    let dated = server(&serde_json::json!({ "static": { "dir": at, "etag": false } }));
+    // By default, no ETag: the date still works.
+    let dated = server(&serde_json::json!({ "static": { "dir": at } }));
     let r = dated.fetch(get(&[("if-none-match", &tag)]), None).await;
     assert_eq!(r.status(), 200);
     assert!(!r.headers().contains_key("etag"));

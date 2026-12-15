@@ -92,8 +92,8 @@ export interface LogEntry {
 }
 
 export interface ServeOptions extends Omit<Spec.ServeOptions, 'compression' | 'logs' | 'env'> {
-  /** Compression of text responses. On by default. */
-  compression?: CompressionOptions | false
+  /** Compression of text responses: `true` or settings turn it on. Off by default. */
+  compression?: CompressionOptions | boolean
   /** Access logs. Off by default. */
   logs?:
     | Env<boolean>

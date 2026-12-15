@@ -10,7 +10,7 @@ import {
   STATIC_RANGES,
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
-import { applyHeaderRules, securityRule } from '#config/headers'
+import { applyHeaderRules } from '#config/headers'
 import { noneMatch } from '#config/http'
 import type { Files } from './files.ts'
 import type { StaticOptions } from './types.ts'
@@ -149,8 +149,6 @@ function pagePath(file: string, index: string | false): string {
 }
 
 const CACHE_DEFAULT: ReadonlySet<string> = new Set(['cache-control'])
-/** Without rules from the build, the default security headers. */
-const DEFAULT_RULES = [securityRule(undefined, 'production', [])]
 
 function respond(
   request: Request,
@@ -175,7 +173,7 @@ function respond(
   if (tag) headers.set('etag', tag)
   if (dated) headers.set('last-modified', new Date(info.mtimeMs).toUTCString())
   // `security` and `headers` from the config; the cache-control above is a default they may replace.
-  applyHeaderRules(headers, pathname, options.headers ?? DEFAULT_RULES, CACHE_DEFAULT)
+  applyHeaderRules(headers, pathname, options.headers ?? [], CACHE_DEFAULT)
   const inm = tag ? request.headers.get('if-none-match') : null
   const ims = dated ? request.headers.get('if-modified-since') : null
   const unchanged =

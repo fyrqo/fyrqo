@@ -1,7 +1,6 @@
 //! Response headers from the config (`headers` and `security`), applied as `@fyrqo/config/headers` applies them in
 //! the TS runtime: the same path matching, the same order, the same precedence.
 
-use crate::defaults as d;
 use crate::spec::HeaderRule;
 use http::{HeaderMap, HeaderName, HeaderValue};
 
@@ -34,14 +33,6 @@ pub fn policy_key(rules: &[HeaderRule], path: &str) -> String {
         .map(|(i, _)| i.to_string())
         .collect::<Vec<_>>()
         .join(",")
-}
-
-/// The rules without a build to resolve them: the default security headers for every path.
-pub fn default_rules() -> Vec<HeaderRule> {
-    let mut set = indexmap::IndexMap::new();
-    set.insert("X-Content-Type-Options".to_string(), d::CONTENT_TYPE_OPTIONS.to_string());
-    set.insert("Referrer-Policy".to_string(), d::REFERRER_POLICY.to_string());
-    vec![HeaderRule { path: "/*".into(), set, remove: Vec::new() }]
 }
 
 /// Whether the rules hold a policy with `security.cspNonce`'s source, to replace per request.

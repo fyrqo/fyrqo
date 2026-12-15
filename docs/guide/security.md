@@ -60,8 +60,8 @@ export default defineConfig({
 
 | Key | Header | Default |
 | --- | --- | --- |
-| `contentTypeOptions` | `X-Content-Type-Options` | `nosniff` |
-| `referrerPolicy` | `Referrer-Policy` | `strict-origin-when-cross-origin` |
+| `contentTypeOptions` | `X-Content-Type-Options` | off (`'nosniff'` sends it) |
+| `referrerPolicy` | `Referrer-Policy` | off (a policy sends it: `'strict-origin-when-cross-origin'`, …) |
 | `csp` | `Content-Security-Policy` | off |
 | `hsts` | `Strict-Transport-Security` | off (`true`: two years, with subdomains) |
 | `frameOptions` | `X-Frame-Options` (and CSP `frame-ancestors`) | off (`true`: `SAMEORIGIN`) |
@@ -69,9 +69,10 @@ export default defineConfig({
 | `crossOriginResourcePolicy` | `Cross-Origin-Resource-Policy` | off (`true`: `same-origin`) |
 | `permissionsPolicy` | `Permissions-Policy` | off (`true`: no camera, microphone, geolocation, payment, USB, topics) |
 
-`false` leaves a header out. The first two break nothing, so they are on. The others are yours to turn on: a CSP can
-block a third-party script your pages rely on, and browsers remember HSTS for as long as it says, so turn it on once
-HTTPS is there to stay.
+Fyrqo sends none of these unless the config asks: a proxy or CDN in front may set them already, and each one is the
+app's choice. `false`, or leaving a key out, sends nothing. A CSP can block a third-party script your pages rely on,
+and browsers remember HSTS for as long as it says, so turn it on once HTTPS is there to stay. `preset: 'strict'`,
+below, turns them all on.
 
 ### The strict preset
 
@@ -91,11 +92,34 @@ Every key you don't set takes its strictest value:
 - `crossOriginOpenerPolicy` and `crossOriginResourcePolicy`: `same-origin`;
 - `permissionsPolicy: true`;
 - `hsts` with `includeSubDomains` and `preload`;
+- `contentTypeOptions: 'nosniff'` and `referrerPolicy: 'strict-origin-when-cross-origin'`;
 - `sri: true`;
 - `report: true`: pages whose scripts or security headers change are reported ([below](#script-inventory-and-change-reports)).
 
 A key you set wins. Directives in a `csp` object change the strict policy: `{ 'trusted-types': ['fyrqo', 'dompurify'] }`
 adds a policy of yours. `hsts: false` leaves HSTS out until HTTPS is there to stay.
+
+## Cross-site form posts
+
+A form on another site can post to yours with your visitor's cookies (CSRF). Fyrqo refuses such posts with a `403`,
+on pages with an `action` and on endpoints, on both runtimes: a `POST` (or other method) whose `Origin` is not the
+site's, or without `Origin` but with `Sec-Fetch-Site: cross-site`, when its body is a form
+(`application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`) or has no type. JSON can't be sent across
+sites without CORS, so it is not checked. Each refusal is a `csrf.refused` [audit event](/docs/sessions).
+
+This is on by default, as in SvelteKit and Next.js. Two options change it:
+
+```ts
+export default defineConfig({
+  app: {
+    trustedOrigins: ['https://checkout.example.com'], // these sites may post forms here
+    csrf: false, // or: no check at all (an API behind its own tokens, a check of your own in src/hooks.ts)
+  },
+})
+```
+
+The origins of [`cors`](/docs/api-mode) may post too. Realtime channels refuse cross-site connections whatever `csrf`
+says: a WebSocket carries the visitor's cookies.
 
 ## Content Security Policy
 

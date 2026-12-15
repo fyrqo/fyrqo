@@ -94,8 +94,9 @@ fn send_on(app: &App, r: Request, p: Arc<dyn Platform>) -> (u16, fyrqo::http::He
 
 const HTML: (&str, &str) = ("accept", "text/html");
 
+/// RFC 0031 §2: no security header and no `ETag` unless the app asks.
 #[test]
-fn pages_render_inside_layouts_with_head_and_security_headers() {
+fn pages_render_inside_layouts_with_head_and_no_header_unasked() {
     let a = app(AppOptions::default());
     let (status, h, body) = send(&a, req("GET", "/blog/hi", &[HTML], ""));
     assert_eq!(status, 200);
@@ -103,14 +104,18 @@ fn pages_render_inside_layouts_with_head_and_security_headers() {
     assert!(body.contains("<title>Post &lt;hi&gt;</title>"));
     assert!(body.contains("<main>Post &lt;hi&gt;</main></body></html>"));
     assert!(body.contains("<script type=\"speculationrules\">{\"prerender\":[{\"where\":{\"and\":[{\"href_matches\":\"/*\"},{\"not\":{\"selector_matches\":\"[data-no-prerender]\"}}]},\"eagerness\":\"moderate\"}]}</script>"));
-    assert_eq!(h["x-content-type-options"], "nosniff");
+    assert!(!h.contains_key("x-content-type-options") && !h.contains_key("referrer-policy"), "{h:?}");
     assert_eq!(h["cache-control"], "no-cache");
+    assert!(!h.contains_key("etag"), "{h:?}");
+    let tagged = app(AppOptions { etag: Some(true), ..AppOptions::default() });
+    let (_, h, _) = send(&tagged, req("GET", "/blog/hi", &[HTML], ""));
     assert!(h["etag"].to_str().unwrap().starts_with("W/\""));
 }
 
-/// RFC 0020: what a page gets without being asked has a switch (`app.viewport`, `app.etag`, `app.islands.preload`).
+/// RFC 0020: what a page gets without being asked has a switch (`app.viewport`, `app.islands.preload`); the `ETag` is
+/// opt-in (`app.etag`, RFC 0031).
 #[test]
-fn the_viewport_tag_the_etag_and_island_preloads_can_be_turned_off() {
+fn the_viewport_tag_and_island_preloads_can_be_turned_off_and_the_etag_on() {
     use fyrqo::spec::Toggle;
     let with = |options: AppOptions| {
         let manifest: fyrqo::spec::ClientManifest =
@@ -130,13 +135,16 @@ fn the_viewport_tag_the_etag_and_island_preloads_can_be_turned_off() {
         "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
     const PRELOAD: &str = "<link rel=\"modulepreload\" href=\"/_fyrqo/like.js\">";
 
-    // By default: all three, and the 304 that an ETag brings.
-    let (status, h, _) = with(AppOptions::default());
-    assert_eq!(status, 304);
-    assert!(h.contains_key("etag"));
-    let (_, _, body) = with(AppOptions { etag: Some(false), ..AppOptions::default() });
+    // By default: the tag and the preload, and no ETag: the request's validator is not answered.
+    let (status, h, body) = with(AppOptions::default());
+    assert_eq!(status, 200);
+    assert!(!h.contains_key("etag"));
     assert!(body.contains(VIEWPORT), "{body}");
     assert!(body.contains(PRELOAD), "{body}");
+    // `app.etag: true`: the ETag, and the 304 it brings.
+    let (status, h, _) = with(AppOptions { etag: Some(true), ..AppOptions::default() });
+    assert_eq!(status, 304);
+    assert!(h.contains_key("etag"));
 
     // Off: none of them, and the request's validator is not answered.
     let islands: fyrqo::spec::IslandOptions = serde_json::from_value(serde_json::json!({ "preload": false })).unwrap();
@@ -163,7 +171,7 @@ fn the_viewport_tag_the_etag_and_island_preloads_can_be_turned_off() {
 
 #[test]
 fn etag_304_head_and_trailing_slash() {
-    let a = app(AppOptions::default());
+    let a = app(AppOptions { etag: Some(true), ..AppOptions::default() });
     let (_, h, _) = send(&a, req("GET", "/blog/hi", &[HTML], ""));
     let tag = h["etag"].to_str().unwrap().to_string();
     let (status, _, body) = send(&a, req("GET", "/blog/hi", &[HTML, ("if-none-match", &tag)], ""));
@@ -256,6 +264,13 @@ fn forms_actions_and_csrf() {
     let trusted = app(AppOptions { trusted_origins: vec!["https://pay.test".into()], ..AppOptions::default() });
     let (status, _, _) = send(&trusted, req("POST", "/form", &[HTML, form, ("origin", "https://pay.test")], "x=1"));
     assert_eq!(status, 200);
+    // `app.csrf: false`: every site may post, to pages and to endpoints.
+    let open = app(AppOptions { csrf: Some(false), ..AppOptions::default() });
+    let (status, _, _) = send(&open, req("POST", "/form", &[HTML, form, ("origin", "https://evil.test")], "x=1"));
+    assert_eq!(status, 200);
+    // Reaches the endpoint, which reads JSON: a 400 of its own, not the 403.
+    let (status, _, _) = send(&open, req("POST", "/api/echo", &[form, ("sec-fetch-site", "cross-site")], "x=1"));
+    assert_eq!(status, 400);
     let (status, h, _) = send(&a, req("POST", "/blog/hi", &[HTML, form], ""));
     assert_eq!(status, 405);
     assert_eq!(h["allow"], "GET, HEAD");

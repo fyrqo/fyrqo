@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CACHE_IMMUTABLE } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
-import { type HeaderRule, pathMatches, resolveHeaders, securityRule } from '#config/headers'
+import { type HeaderRule, pathMatches, resolveHeaders } from '#config/headers'
 import type { HeadersContext } from './index.ts'
 
 /** The rules for files a host serves itself: long-lived caching for hashed build files, then the build's. */
@@ -12,7 +12,7 @@ export function staticRules(ctx: HeadersContext): HeaderRule[] {
       path: `${ctx.immutable?.prefix ?? ASSETS_PREFIX}*`,
       set: { 'Cache-Control': ctx.immutable?.cacheControl ?? CACHE_IMMUTABLE },
     },
-    ...(ctx.headers ?? [securityRule(undefined, 'production', [])]),
+    ...(ctx.headers ?? []),
   ]
 }
 

@@ -272,11 +272,8 @@ async fn respond(
         set(&mut h, "last-modified", &http_date(mtime / 1000));
     }
     // `security` and `headers` from the config; the cache-control above is a default they may replace.
-    match &o.headers {
-        Some(rules) => fyrqo::headers::apply_header_rules(&mut h, pathname, rules, &["cache-control"]),
-        None => {
-            fyrqo::headers::apply_header_rules(&mut h, pathname, &fyrqo::headers::default_rules(), &["cache-control"])
-        }
+    if let Some(rules) = &o.headers {
+        fyrqo::headers::apply_header_rules(&mut h, pathname, rules, &["cache-control"]);
     }
     let get = |k: &str| req.get(k).and_then(|v| v.to_str().ok());
     let inm = tag.as_deref().and_then(|t| get("if-none-match").map(|inm| (inm, t)));

@@ -35,7 +35,18 @@ const routes: RouteDef[] = [
 ]
 
 describe('conditional requests and HEAD', () => {
-  const handler = createHandler({ routes, manifest })
+  // `app.etag: true`: ETags are opt-in (RFC 0031).
+  const handler = createHandler({ routes, manifest, options: { etag: true } })
+
+  test('by default no ETag, and If-None-Match is not answered', async () => {
+    const plain = createHandler({ routes, manifest })
+    const page = await plain(
+      new Request('http://x/', { headers: { ...html, 'if-none-match': '*' } }),
+    )
+    expect(page.status).toBe(200)
+    expect(page.headers.get('etag')).toBeNull()
+    expect((await plain(new Request('http://x/api'))).headers.get('etag')).toBeNull()
+  })
 
   test('pages and JSON get a weak ETag; If-None-Match answers 304 with no body', async () => {
     const page = await handler(new Request('http://x/', { headers: html }))
@@ -199,6 +210,25 @@ describe('cross-site form submissions (CSRF)', () => {
     // Webhooks and curl send neither Origin nor Sec-Fetch-Site.
     expect((await post('/api/delete', form)).status).toBe(200)
     expect(posted).toEqual(['action', 'action', 'action', 'endpoint', 'endpoint'])
+  })
+
+  test('`app.csrf: false` lets every site post, to actions and endpoints alike', async () => {
+    const open = createHandler({ routes: csrfRoutes, manifest, options: { csrf: false } })
+    posted.length = 0
+    const cross = { ...form, origin: 'https://evil.example' }
+    expect(
+      (await open(new Request('http://x/form', { method: 'POST', headers: cross, body: 'a=1' })))
+        .status,
+    ).toBe(303)
+    const endpoint = await open(
+      new Request('http://x/api/delete', {
+        method: 'POST',
+        headers: { ...form, 'sec-fetch-site': 'cross-site' },
+        body: 'a=1',
+      }),
+    )
+    expect(endpoint.status).toBe(200)
+    expect(posted).toEqual(['action', 'endpoint'])
   })
 })
 
