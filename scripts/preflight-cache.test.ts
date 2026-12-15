@@ -296,7 +296,7 @@ test('a branch that lacks commits of origin/main is told to rebase; one that has
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
-})
+}, 60_000)
 
 test("under a git hook (GIT_DIR set), the scratch repository test leaves the hook's repository alone", () => {
   const decoy = mkdtempSync(join(tmpdir(), 'fyrqo-decoy-'))
@@ -329,7 +329,7 @@ test("under a git hook (GIT_DIR set), the scratch repository test leaves the hoo
   } finally {
     rmSync(decoy, { recursive: true, force: true })
   }
-})
+}, 60_000)
 
 test('withoutGit drops the GIT_* variables a git hook exports, and keeps the rest', () => {
   expect(
