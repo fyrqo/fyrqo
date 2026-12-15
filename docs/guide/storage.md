@@ -1,6 +1,6 @@
 ---
 title: Storage
-description: ctx.kv, ctx.db and ctx.files, a key-value store, SQL database and file store with the same API on both runtimes, from SQLite and a folder to Cloudflare KV, D1 and R2.
+description: ctx.kv, ctx.db and ctx.files, a key-value store, SQL database and file store with the same API on both runtimes, from SQLite and a folder to Cloudflare KV, D1 and R2, named stores, transactions and batches, and drivers of your own with a conformance suite.
 section: Data & server
 order: 12
 ---
@@ -20,6 +20,8 @@ export async function GET(ctx: RequestContext) {
 
 - `ctx.kv.get(key)`, `set(key, value, { ttl })` (seconds), `delete(key)`: JSON values.
 - `ctx.db.query(sql, params)` returns rows as objects; `run(sql, params)` returns `{ changes, lastInsertRowid }`. Use `?` placeholders.
+- `ctx.db.batch(statements)` and `transaction(fn)` write atomically, and `ctx.db.dialect` names the SQL ([Transactions and batches](#transactions-and-batches)).
+- `ctx.kvs.<name>` and `ctx.dbs.<name>` are more stores, by name ([Named stores](#named-stores)), and any store can be a driver of your own ([Your own driver](#your-own-driver)).
 
 | Driver | `kv` | `db` | Where |
 | --- | --- | --- | --- |
@@ -38,6 +40,153 @@ export default defineConfig({
 ```
 
 `ctx.db` is off unless configured. Workers KV keeps values at least 60 seconds when a `ttl` is set.
+
+## Transactions and batches
+
+`batch` runs statements in order, all of them or none. It is portable (both runtimes, SQLite and D1):
+
+```ts title="src/routes/api/orders/+server.ts"
+export async function POST(ctx: RequestContext) {
+  const { id, items } = await ctx.request.json()
+  await ctx.db.batch([
+    { sql: 'INSERT INTO orders (id) VALUES (?)', params: [id] },
+    ...items.map((sku: string) => ({ sql: 'UPDATE stock SET n = n - 1 WHERE sku = ?', params: [sku] })),
+  ])
+  return new Response(null, { status: 201 })
+}
+```
+
+`transaction(fn)` is for writes that depend on reads: it commits when `fn` resolves and rolls back when it throws
+(the error goes on). Run the statements on `tx`, not `ctx.db`: the SQLite driver holds its connection for the
+transaction, so a statement on `ctx.db` waits until it ends, and one made inside `fn` would wait forever. A
+`transaction` inside one is a savepoint, undone alone.
+
+```ts
+const balance = await ctx.db.transaction(async (tx) => {
+  const [row] = await tx.query<{ n: number }>('SELECT n FROM accounts WHERE id = ?', [from])
+  if (!row || row.n < amount) throw error(409, 'Not enough')
+  await tx.run('UPDATE accounts SET n = n - ? WHERE id = ?', [amount, from])
+  await tx.run('UPDATE accounts SET n = n + ? WHERE id = ?', [amount, to])
+  return row.n - amount
+})
+```
+
+| | `batch` | `transaction` | `dialect` |
+| --- | --- | --- | --- |
+| `sqlite` | yes | yes | `'sqlite'` |
+| `d1` | yes (D1's own batch) | — (D1 has none: use `batch`) | `'sqlite'` |
+| your own driver | if it has one | if it has one | its own (`'postgres'`…) |
+
+Each is optional in the `Database` interface, so code that runs on any driver checks first, as a query builder on top
+does: `if (ctx.db.transaction) …`, `ctx.db.dialect === 'postgres'`. On the Rust runtime `batch` and `dialect`
+compile; `transaction(fn)` is TS-only for now (the build says so), and Rust code calls
+`Database::transaction` directly.
+
+## Named stores
+
+`kvs` and `dbs` add stores by name, next to `ctx.kv` and `ctx.db`: separate data, the same drivers.
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  data: {
+    db: { driver: 'sqlite', path: 'data/app.db' },
+    dbs: { analytics: { driver: 'sqlite', path: 'data/analytics.db' } },
+    kvs: { cache: { driver: 'cloudflare-kv', binding: 'CACHE' } },
+  },
+})
+```
+
+```ts
+await ctx.dbs.analytics.run('INSERT INTO views (path) VALUES (?)', [ctx.url.pathname])
+await ctx.kvs.cache.set(`page:${slug}`, html, { ttl: 300 })
+```
+
+`fyrqo sync` writes their names into `.fyrqo/types/data.d.ts`, so `ctx.dbs.analytics` is typed and
+`ctx.dbs.typo` is an error. Both runtimes have them (`ctx.kvs("cache")?` and `ctx.dbs("analytics")?` in Rust).
+
+## Your own driver
+
+`KvStore`, `Database` and `FileStore` (from `fyrqo/server`) are the interfaces every store implements, built-in or
+not. A driver of your own (a package's, or your code over any client) is exported as `drivers` from
+`src/hooks.ts`; each one takes the place of the `data` option of the same name, and `kvs` and `dbs` add named ones:
+
+```ts title="src/hooks.ts"
+import type { Drivers } from 'fyrqo/server'
+import { postgres } from '@acme/fyrqo-postgres' // any package, or your own file
+import { redisKv } from './lib/redis-kv.ts'
+
+export const drivers = {
+  // A function is called once, on first use, with the host's variables and bindings.
+  db: ({ env }) => postgres({ url: String(env.DATABASE_URL) }),
+  kvs: { sessions: redisKv(String(process.env.REDIS_URL)) },
+} satisfies Drivers
+```
+
+- **Typed.** `ctx.db` has the type of the driver, extra methods included (`ctx.db.listen(…)` for a driver that has
+  one), with no cast: `fyrqo sync` (and `dev`, `build`) records `drivers` in `.fyrqo/types/data.d.ts`. Write
+  `satisfies Drivers`, not `: Drivers`, so the driver's own type is kept.
+- **Everywhere the app runs.** `src/hooks.ts` is bundled into the server: `fyrqo dev`, the built server, and every
+  JS adapter (Bun, Node, Deno, Cloudflare, Vercel, Netlify, AWS Lambda). On Cloudflare, `platformContext()` in
+  `src/worker.ts` gets the same drivers. Sessions with `store: 'kv'`, rate limits, idempotency keys and the
+  `database` [job queue](/docs/jobs) use `ctx.kv` and `ctx.db`, so they use your driver too.
+- **Why not `fyrqo.config.ts`.** The config's options reach the built server as JSON, where an object loses its
+  methods; a driver there is refused when the config is read, with where it goes. Secrets stay out of the build too:
+  a driver function reads them when the server starts.
+- **A function or an object.** A function gets `{ env }`: the host's bindings (Workers `env`) over the process
+  environment, and runs at the first request or job, when they are known. An object is used as it is: open its
+  connection lazily, since the module is also loaded by the build.
+- A driver that isn't a store (a `Database` without `run`…) fails on first use, naming what it lacks; a `data`
+  option and a driver of the same name is a warning, and the driver wins.
+
+`ctx.db` stays a thin SQL interface: `?` placeholders, rows as objects. A driver for another database translates the
+placeholders (Postgres' `$1`) and says its `dialect`; an ORM or query builder gets its own connection, or wraps
+`ctx.db`. Fyrqo ships the interfaces and the built-in drivers (memory, SQLite, a folder, and Cloudflare's KV, D1 and
+R2), not drivers for other products: those are their own packages.
+
+### On the Rust runtime
+
+A driver is a Rust type implementing the same traits, `fyrqo::data::KvStore`, `Database` (with optional `dialect`,
+`batch` and `transaction`) or `FileStore`, given to the app where it is built:
+
+```rust
+let app = App::builder()
+    .db(Arc::new(acme_postgres::Postgres::connect(&url)?))
+    .named_kv("sessions", Arc::new(MyRedis::new(redis)))
+    // routes, options…
+    .build()?;
+```
+
+`drivers` in `src/hooks.ts` is TypeScript, so the compiled Rust server can't have it: a `--runtime rust` build of an
+app that exports it stops with an error that says so, and so does the portability check of a TS app
+([`portable`](/docs/config), on by default). An app with a driver of its own sets `portable: false` until naming a
+Rust driver in the config, for the compiled server, lands: the next step of
+[RFC 0023](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0023-data-drivers-and-jobs.md).
+
+### Testing a driver
+
+`fyrqo/test/drivers` has the checks the built-in drivers pass, for any test runner. Run them on yours:
+
+```ts title="test/postgres.test.ts"
+import { test } from 'bun:test'
+import { databaseConformance, kvConformance } from 'fyrqo/test/drivers'
+import { postgres } from '../src/index.ts'
+
+for (const c of databaseConformance(() => postgres({ url: process.env.TEST_DATABASE_URL }))) test(c.name, c.run)
+for (const c of kvConformance(() => redisKv(process.env.TEST_REDIS_URL), { ttl: 1 })) test(c.name, c.run)
+```
+
+- `kvConformance(make, { ttl })`: JSON values round-trip, reads are copies, `set` replaces, keys are exact, `delete`
+  of a missing key is fine, a `ttl` expires (`ttl: false` skips the wait, for a store whose shortest TTL is long),
+  and a value that isn't JSON rejects.
+- `databaseConformance(make)`: rows are objects in column order, values and `NULL` round-trip, `run` counts changes,
+  bad SQL rejects, and, when the driver has them, a transaction commits, rolls back, and keeps other statements
+  out, a batch reports each statement and changes nothing when one fails, and `dialect` is a name.
+- `fileStoreConformance(make)`: string, byte, buffer and stream bodies, size, type, etag, `text()`, `json()`, a `put`
+  that replaces, `delete`, and `list` by prefix, sorted.
+
+Each check uses keys and tables of its own and removes what it wrote. On the Rust side,
+`fyrqo::data::conformance::{kv_store, database, file_store}` run the checks of the same names on a trait object
+and return the ones that failed.
 
 ## Files
 

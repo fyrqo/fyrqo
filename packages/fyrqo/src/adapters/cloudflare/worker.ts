@@ -126,7 +126,7 @@ export function workerEntry(
   jobs?: { crons: string[]; queue?: string },
 ): string {
   const lines = [
-    'import { handler, options } from __SERVER_ENTRY__',
+    'import { handler, options, drivers } from __SERVER_ENTRY__',
     `import { configure } from ${JSON.stringify(join(import.meta.dir, 'runtime.ts'))}`,
   ]
   if (userWorker) {
@@ -138,7 +138,7 @@ export function workerEntry(
   lines.push(
     '',
     '// `platformContext()` in src/worker.ts builds ctx.kv / ctx.db from the same options as loaders.',
-    'configure(options)',
+    'configure({ ...options, drivers })',
     '',
     'export default {',
     '  fetch(request, env, ctx) {',

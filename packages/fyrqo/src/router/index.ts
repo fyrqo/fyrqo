@@ -33,9 +33,15 @@ export {
   revalidateOf,
   revalidateRule,
 } from './render-options.ts'
+export { type ContextStores, contextStores } from './stores.ts'
 export type {
   ActionData,
   After,
+  AppDatabase,
+  AppDbs,
+  AppFiles,
+  AppKv,
+  AppKvs,
   AuditEvent,
   Before,
   BeforeResult,
@@ -44,6 +50,7 @@ export type {
   Cookies,
   DataLayoutProps,
   DataPageProps,
+  DataRegistry,
   EndpointHandler,
   EndpointId,
   EndpointModule,

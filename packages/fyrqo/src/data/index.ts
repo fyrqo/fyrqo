@@ -6,40 +6,23 @@
  * `kvCache` keeps the response cache in Workers KV.
  */
 
-import { DATA_FILES_DIR, KV_DRIVER, SQLITE_PATH } from '#config/defaults'
+import { DATA_FILES_DIR } from '#config/defaults'
 import type { DataOptions, DriverOptions } from '#spec'
+import { bind } from './sqlite.ts'
+import type { Database, FileStore, KvStore, RunResult, StoredFile } from './types.ts'
+import { encode, expired, expiresAt } from './values.ts'
 
-/** JSON values, with an optional time to live in seconds. */
-export interface KvStore {
-  get<T = unknown>(key: string): Promise<T | null>
-  set(key: string, value: unknown, options?: { ttl?: number }): Promise<void>
-  delete(key: string): Promise<void>
-}
-
-export interface RunResult {
-  changes: number
-  lastInsertRowid: number
-}
-
-/** SQL with `?` placeholders; rows come back as objects. */
-export interface Database {
-  query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>
-  run(sql: string, params?: unknown[]): Promise<RunResult>
-}
-
-/** A stored file: its bytes as a stream, and what is known about it. */
-export interface StoredFile {
-  body: ReadableStream<Uint8Array>
-  size: number
-  /** The content type it was stored with. */
-  type?: string
-  /** Changes whenever the file does (for `ETag`). */
-  etag: string
-  /** The body as text (once: it reads `body`). Portable to the Rust runtime. */
-  text(): Promise<string>
-  /** The body parsed as JSON (once). Portable to the Rust runtime. */
-  json<T = unknown>(): Promise<T>
-}
+export {
+  createData,
+  type Data,
+  type DriverInput,
+  type DriverSource,
+  type Drivers,
+  deferredDb,
+  deferredKv,
+} from './drivers.ts'
+export { sqlite, sqliteKv } from './sqlite.ts'
+export type { Database, FileStore, KvStore, RunResult, SqlStatement, StoredFile } from './types.ts'
 
 /** `text()` and `json()` over a file's body stream. */
 function readers(body: ReadableStream<Uint8Array>): Pick<StoredFile, 'text' | 'json'> {
@@ -47,19 +30,6 @@ function readers(body: ReadableStream<Uint8Array>): Pick<StoredFile, 'text' | 'j
     text: () => new Response(body).text(),
     json: <T>() => new Response(body).json() as Promise<T>,
   }
-}
-
-/** Files by key (`avatars/ann.png`): R2 on Workers, a folder on servers. */
-export interface FileStore {
-  get(key: string): Promise<StoredFile | null>
-  put(
-    key: string,
-    body: ReadableStream<Uint8Array> | ArrayBuffer | Uint8Array | string,
-    options?: { type?: string },
-  ): Promise<void>
-  delete(key: string): Promise<void>
-  /** Keys starting with `prefix`, sorted. */
-  list(prefix?: string): Promise<string[]>
 }
 
 export type { DataOptions, DriverOptions }
@@ -96,13 +66,17 @@ interface R2Binding {
     cursor?: string
   }>
 }
+interface D1Bound {
+  all(): Promise<{ results: unknown[] }>
+  run(): Promise<{ meta: D1Meta }>
+}
+interface D1Meta {
+  changes?: number
+  last_row_id?: number
+}
 interface D1Binding {
-  prepare(sql: string): {
-    bind(...values: unknown[]): {
-      all(): Promise<{ results: unknown[] }>
-      run(): Promise<{ meta: { changes?: number; last_row_id?: number } }>
-    }
-  }
+  prepare(sql: string): { bind(...values: unknown[]): D1Bound }
+  batch(statements: D1Bound[]): Promise<{ meta: D1Meta }[]>
 }
 
 function binding<T>(bindings: Bindings, name: string | undefined, what: string): T {
@@ -130,24 +104,30 @@ export function cloudflareKv(bindings: Bindings, name?: string): KvStore {
   }
 }
 
-/** D1: rows as objects; `run` gives `{ changes, lastInsertRowid }`. */
+const d1Result = (meta: D1Meta): RunResult => ({
+  changes: meta.changes ?? 0,
+  lastInsertRowid: meta.last_row_id ?? 0,
+})
+
+/** D1: rows as objects; `run` gives `{ changes, lastInsertRowid }`; `batch` is D1's own (atomic). */
 export function d1(bindings: Bindings, name?: string): Database {
   const db = (): D1Binding => binding(bindings, name, 'db')
+  const prepared = (sql: string, params: readonly unknown[] = []): D1Bound =>
+    db()
+      .prepare(sql)
+      .bind(...bind(params))
   return {
-    async query<T>(sql: string, params: unknown[] = []) {
-      return (
-        await db()
-          .prepare(sql)
-          .bind(...bind(params))
-          .all()
-      ).results as T[]
+    dialect: 'sqlite',
+    async query<T>(sql: string, params: readonly unknown[] = []) {
+      return (await prepared(sql, params).all()).results as T[]
     },
     async run(sql, params = []) {
-      const { meta } = await db()
-        .prepare(sql)
-        .bind(...bind(params))
-        .run()
-      return { changes: meta.changes ?? 0, lastInsertRowid: meta.last_row_id ?? 0 }
+      return d1Result((await prepared(sql, params).run()).meta)
+    },
+    async batch(statements) {
+      if (statements.length === 0) return []
+      const results = await db().batch(statements.map((s) => prepared(s.sql, s.params)))
+      return results.map((r) => d1Result(r.meta))
     },
   }
 }
@@ -341,17 +321,6 @@ export function kvCache<T = CachedPage>(
   }
 }
 
-const encode = (value: unknown): string => {
-  const text = JSON.stringify(value)
-  if (text === undefined) throw new Error('ctx.kv: the value is not JSON-serializable')
-  return text
-}
-
-const expiresAt = (ttl: number | undefined): number | null =>
-  ttl !== undefined && Number.isFinite(ttl) && ttl > 0 ? Date.now() + ttl * 1000 : null
-
-const expired = (expires: number | null): boolean => expires !== null && expires <= Date.now()
-
 /** KV in memory, per process. */
 export function memoryKv(): KvStore {
   const map = new Map<string, { text: string; expires: number | null }>()
@@ -371,144 +340,5 @@ export function memoryKv(): KvStore {
     async delete(key) {
       map.delete(key)
     },
-  }
-}
-
-interface Statement {
-  all(...params: unknown[]): unknown[]
-  run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint }
-}
-interface Connection {
-  prepare(sql: string): Statement
-}
-
-const bind = (params: unknown[]): unknown[] =>
-  params.map((p) => (p === undefined ? null : typeof p === 'boolean' ? (p ? 1 : 0) : p))
-
-async function connect(path: string): Promise<Connection> {
-  // Module names built at run time (bundlers fold plain constants): each runtime loads its own,
-  // and edge bundles never see them.
-  if (typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined') {
-    const name = ['bun', 'sqlite'].join(':')
-    const { Database } = (await import(name)) as { Database: new (path: string) => Connection }
-    return new Database(path)
-  }
-  const name = ['node', 'sqlite'].join(':')
-  const { DatabaseSync } = (await import(name)) as {
-    DatabaseSync: new (path: string) => Connection
-  }
-  return new DatabaseSync(path)
-}
-
-/** A SQLite database (`:memory:` for a temporary one). Opened on first use. */
-export function sqlite(path = SQLITE_PATH): Database {
-  let conn: Promise<Connection> | undefined
-  const db = (): Promise<Connection> => {
-    conn ??= connect(path)
-    return conn
-  }
-  return {
-    async query<T>(sql: string, params: unknown[] = []) {
-      // Plain objects, column order kept (like the Rust driver).
-      return (await db())
-        .prepare(sql)
-        .all(...bind(params))
-        .map((r) => ({ ...(r as object) })) as T[]
-    },
-    async run(sql, params = []) {
-      const r = (await db()).prepare(sql).run(...bind(params))
-      return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) }
-    },
-  }
-}
-
-/** KV in a SQLite table (`fyrqo_kv`), so values survive restarts. */
-export function sqliteKv(path = SQLITE_PATH): KvStore {
-  const db = sqlite(path)
-  let ready: Promise<unknown> | undefined
-  const init = (): Promise<unknown> => {
-    ready ??= db.run(
-      'CREATE TABLE IF NOT EXISTS fyrqo_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires REAL)',
-    )
-    return ready
-  }
-  const kv: KvStore = {
-    async get(key) {
-      await init()
-      const [row] = await db.query<{ value: string; expires: number | null }>(
-        'SELECT value, expires FROM fyrqo_kv WHERE key = ?',
-        [key],
-      )
-      if (!row) return null
-      if (expired(row.expires)) {
-        // Only the row that was read: a refresh written since then keeps its new value.
-        await db.run('DELETE FROM fyrqo_kv WHERE key = ? AND expires = ?', [key, row.expires])
-        return null
-      }
-      return JSON.parse(row.value)
-    },
-    async set(key, value, options) {
-      await init()
-      await db.run('INSERT OR REPLACE INTO fyrqo_kv (key, value, expires) VALUES (?, ?, ?)', [
-        key,
-        encode(value),
-        expiresAt(options?.ttl),
-      ])
-    },
-    async delete(key) {
-      await init()
-      await db.run('DELETE FROM fyrqo_kv WHERE key = ?', [key])
-    },
-  }
-  return kv
-}
-
-const noFiles = (): Promise<never> =>
-  Promise.reject(new Error('ctx.files is not configured: set `data.files` in fyrqo.config.ts'))
-const unconfiguredFiles: FileStore = { get: noFiles, put: noFiles, delete: noFiles, list: noFiles }
-
-const unconfigured: Database = {
-  query: () =>
-    Promise.reject(new Error('ctx.db is not configured: set `data.db` in fyrqo.config.ts')),
-  run: () =>
-    Promise.reject(new Error('ctx.db is not configured: set `data.db` in fyrqo.config.ts')),
-}
-
-/**
- * The stores `data` options describe (the Rust runtime reads the same options). `bindings`
- * gives the platform's `env` for the Workers drivers.
- */
-export function createData(
-  options: DataOptions = {},
-  bindings: Bindings = () => undefined,
-): { kv: KvStore; db: Database; files: FileStore } {
-  const kvDriver = options.kv?.driver ?? KV_DRIVER
-  if (kvDriver !== 'memory' && kvDriver !== 'sqlite' && kvDriver !== 'cloudflare-kv')
-    throw new Error(`data.kv: unknown driver "${kvDriver}"`)
-  const dbDriver = options.db?.driver
-  if (dbDriver !== undefined && dbDriver !== 'sqlite' && dbDriver !== 'd1')
-    throw new Error(`data.db: unknown driver "${dbDriver}"`)
-  const filesDriver = options.files?.driver
-  if (filesDriver !== undefined && filesDriver !== 'r2' && filesDriver !== 'fs')
-    throw new Error(`data.files: unknown driver "${filesDriver}"`)
-  return {
-    kv:
-      kvDriver === 'sqlite'
-        ? sqliteKv(options.kv?.path)
-        : kvDriver === 'cloudflare-kv'
-          ? cloudflareKv(bindings, options.kv?.binding)
-          : memoryKv(),
-    db:
-      dbDriver === 'sqlite'
-        ? sqlite(options.db?.path)
-        : dbDriver === 'd1'
-          ? d1(bindings, options.db?.binding)
-          : unconfigured,
-    files:
-      filesDriver === 'r2'
-        ? r2(bindings, options.files?.binding)
-        : filesDriver === 'fs'
-          ? fsFiles(options.files?.path)
-          : unconfiguredFiles,
   }
 }

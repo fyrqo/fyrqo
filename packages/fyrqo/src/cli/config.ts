@@ -8,7 +8,7 @@ import { SQLITE_PATH } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
-import type { DataOptions } from '#data'
+import type { DataOptions, DriverOptions } from '#data'
 import type { JsonSchemaConverter, OpenApiOptions } from '#openapi'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
@@ -791,7 +791,17 @@ function resolveDataPaths(root: string, data: DataOptions): DataOptions {
     data.files?.driver === 'fs'
       ? fix({ ...data.files, path: data.files.path ?? d.DATA_FILES_DIR })
       : data.files
-  return { ...(kv ? { kv } : {}), ...(db ? { db } : {}), ...(files ? { files } : {}) }
+  const each = (stores: Record<string, DriverOptions> | undefined) =>
+    stores && Object.fromEntries(Object.entries(stores).map(([n, o]) => [n, fix(o) ?? o]))
+  const kvs = each(data.kvs)
+  const dbs = each(data.dbs)
+  return {
+    ...(kv ? { kv } : {}),
+    ...(db ? { db } : {}),
+    ...(files ? { files } : {}),
+    ...(kvs ? { kvs } : {}),
+    ...(dbs ? { dbs } : {}),
+  }
 }
 
 /** `images`: every option resolved, defaults from `defaults.ts`. */
@@ -870,10 +880,42 @@ function sessionStoreObject(app: unknown, file: string): void {
     )
 }
 
-/** The checks on `app` that `assertValid`'s schema can't make. */
-function appChecks(app: unknown, file: string): void {
-  movedCacheOptions(app, file)
-  sessionStoreObject(app, file)
+/**
+ * A driver object in `data` is refused with where it goes: the options reach the built server as JSON, where it
+ * would lose its methods. `drivers` in src/hooks.ts is bundled into every server instead.
+ */
+function driverObjects(data: unknown, file: string): void {
+  /** A function, a class instance, or an object with methods: not options. */
+  const isDriverObject = (v: unknown): boolean =>
+    typeof v === 'function' ||
+    (typeof v === 'object' &&
+      v !== null &&
+      (![Object.prototype, null].includes(Object.getPrototypeOf(v)) ||
+        Object.values(v).some((x) => typeof x === 'function')))
+  if (typeof data !== 'object' || data === null) return
+  const slots: [string, unknown][] = []
+  for (const key of ['kv', 'db', 'files']) slots.push([key, Reflect.get(data, key)])
+  for (const group of ['kvs', 'dbs']) {
+    const named: unknown = Reflect.get(data, group)
+    if (typeof named === 'object' && named !== null)
+      for (const [name, v] of Object.entries(named)) slots.push([`${group}.${name}`, v])
+  }
+  for (const [where, slot] of slots) {
+    const driver: unknown =
+      typeof slot === 'object' && slot !== null ? Reflect.get(slot, 'driver') : undefined
+    const object = isDriverObject(slot) || isDriverObject(driver)
+    if (object)
+      throw new Error(
+        `[fyrqo] ${file}: \`data.${where}\` is a driver object. The options reach the built server as JSON, where it would lose its methods: export it from src/hooks.ts instead, \`export const drivers = { ${where.includes('.') ? `${where.split('.')[0]}: { ${where.split('.')[1]}: … }` : `${where}: …`} } satisfies Drivers\` (\`import type { Drivers } from 'fyrqo/server'\`).`,
+      )
+  }
+}
+
+/** The checks on the config that `assertValid`'s schema can't make. */
+function appChecks(config: FyrqoConfig, file: string): void {
+  movedCacheOptions(config.app, file)
+  sessionStoreObject(config.app, file)
+  driverObjects(config.data, file)
 }
 
 /** Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. */
@@ -892,7 +934,7 @@ export async function loadConfig(
         throw new Error(
           `[fyrqo] ${name}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
         )
-      appChecks(config.app, name)
+      appChecks(config, name)
       assertValid(config, configSpec, name)
       break
     }

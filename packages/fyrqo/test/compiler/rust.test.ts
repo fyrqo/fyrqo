@@ -198,6 +198,55 @@ test('ctx.kv / ctx.db calls and try/catch', () => {
   expect(code).toMatch(/return Err\(__err\d+\);/)
 })
 
+test('named stores, batches and the dialect compile; a transaction says what is portable', () => {
+  const code = emitEndpoint(`
+    import { json } from 'fyrqo/server'
+    export async function POST(ctx) {
+      await ctx.kvs.cache.set('k', 1, { ttl: 5 })
+      const hit = await ctx.kvs.cache.get('k')
+      await ctx.kvs.cache.delete('k')
+      const rows = await ctx.dbs.analytics.query('SELECT ?', [1])
+      await ctx.dbs.analytics.run('DELETE FROM t')
+      const done = await ctx.db.batch([{ sql: 'INSERT INTO t VALUES (?)', params: [1] }])
+      await ctx.dbs.analytics.batch([{ sql: 'DELETE FROM t' }])
+      const dialects = [ctx.db.dialect, ctx.dbs.analytics.dialect]
+      return json({ hit, rows, done, dialects })
+    }`)
+  expect(code).toContain('ctx.kvs("cache")?.set(&')
+  expect(code).toContain('ctx.kvs("cache")?.get(&')
+  expect(code).toContain('ctx.kvs("cache")?.delete(&')
+  expect(code).toContain('ctx.dbs("analytics")?.query(&')
+  expect(code).toContain('ctx.dbs("analytics")?.run(&')
+  expect(code).toContain('&fyrqo::Value::array(Vec::new())).await?')
+  expect(code).toContain('ctx.db_batch(&')
+  expect(code).toContain('ctx.dbs("analytics")?.batch(&')
+  expect(code).toContain('ctx.db_dialect()?')
+  expect(code).toContain('ctx.dbs("analytics")?.dialect()')
+  const transaction = (call: string) => () =>
+    emitEndpoint(`export async function POST(ctx) { await ${call}(async (tx) => tx.run('x')) }`)
+  for (const call of ['ctx.db.transaction', 'ctx.dbs.analytics.transaction'])
+    expect(transaction(call)).toThrow('runs on the TS runtime only for now: use `ctx.db.batch(')
+  expect(() =>
+    emitEndpoint(`export async function GET(ctx) { await ctx.kvs.cache.list() }`),
+  ).toThrow('`ctx.kvs.<name>.list()` is not part of the portable storage API.')
+})
+
+test('drivers in src/hooks.ts are a build error for the Rust runtime that says what to do', () => {
+  expect(() =>
+    scanModule(
+      '/app/src/hooks.ts',
+      'src/hooks.ts',
+      `export const drivers = { db: () => ({ query: async () => [], run: async () => ({}) }) }`,
+    ),
+  ).toThrow(
+    '`drivers` in src/hooks.ts are TS-runtime drivers. On the Rust runtime a driver is a Rust type',
+  )
+  // Elsewhere the name means nothing special.
+  expect(() =>
+    scanModule('/app/src/lib/x.ts', 'src/lib/x.ts', 'export const drivers = []'),
+  ).not.toThrow()
+})
+
 test('ctx.cookies and ctx.session compile to the Rust context', () => {
   const code = emitEndpoint(`
     import { json } from 'fyrqo/server'

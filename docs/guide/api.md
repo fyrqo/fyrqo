@@ -2032,6 +2032,7 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | Type | What it is |
 | --- | --- |
 | `After` | An `after` hook. |
+| `AppDatabase` | `ctx.db`. |
 | `AuditSink` | `audit` in `src/hooks.ts`. |
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
 | `BeforeResult` | What a `before` hook returns. |
@@ -2039,14 +2040,20 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `CacheEntry` | A cached response. |
 | `CacheHeader` | `export const cache`. |
 | `CacheStore` | Where cached responses live. |
+| `Database` | SQL with `?` placeholders; rows come back as objects, columns in the order of the query. |
+| `DriverInput` | What a driver function in `drivers` is given. |
+| `Drivers` | `drivers` in `src/hooks.ts`. |
+| `DriverSource` | A driver, or a function that makes it. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
+| `FileStore` | Files by key (`avatars/ann.png`). |
 | `Handle` |  |
 | `HandleError` | `handleError` in `src/hooks.ts`. |
 | `HookContext` | What `handle` in `src/hooks.ts` receives. |
 | `HookLocals` | What a list of `before` hooks adds to `ctx.locals`, all together. |
 | `HookRequestContext` | What hooks get. |
 | `Init` | `init` in `src/hooks.ts`. |
+| `KvStore` | JSON values, with an optional time to live in seconds. |
 | `Platform` | What the host passes with each request. |
 | `Prerender` | `export const prerender`. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
@@ -2056,9 +2063,12 @@ function sleep<T = undefined>(ms: number, value?: T): Promise<T>
 | `RouteInfo` | `ctx.route`. |
 | `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
+| `RunResult` | What `run` and each statement of `batch` report. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SessionSettings` | `app.session` as a handler made in code takes it. |
 | `SessionStore` | Where sessions' data lives when it is not in the cookie. |
+| `SqlStatement` | One statement of a `batch`. |
+| `StoredFile` | A stored file. |
 | `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
 
 #### `After`
@@ -2071,6 +2081,14 @@ type After = (input: {
     ctx: HookRequestContext;
     response: Response;
 }) => Response | undefined | void | Promise<Response | undefined | void>
+```
+
+#### `AppDatabase`
+
+`ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included).
+
+```ts
+type AppDatabase = Slot<'db', Database>
 ```
 
 #### `AuditSink`
@@ -2148,6 +2166,57 @@ this over Redis, Cloudflare KV, a database... to share them between instances (`
 | `delete` | `(key: string): void \| Promise<void>` |  |
 | `keys?` | `(): Iterable<string> \| Promise<Iterable<string>>` | Optional: lets `revalidatePath('/blog')` also drop `/blog?page=2` and friends. |
 
+#### `Database`
+
+SQL with `?` placeholders; rows come back as objects, columns in the order of the query. `transaction`, `batch`
+and `dialect` are optional: check before use (`if (ctx.db.transaction)`), as a query builder on top does.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `query` | `<T = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<T[]>` | The rows of a query. |
+| `run` | `(sql: string, params?: readonly unknown[]): Promise<RunResult>` | Runs a statement: how many rows it changed, and the last inserted row id. |
+| `dialect?` | `string` | The SQL it speaks (`sqlite`, `postgres`, `mysql`…), so a query builder or an ORM on top can adapt. |
+| `transaction?` | `<T>(fn: (tx: Database) => Promise<T>): Promise<T>` | Runs `fn` in a transaction: committed when it resolves, rolled back when it throws (and the error goes on). Statements inside go through `tx`, not `ctx.db`: on the built-in SQLite driver, `ctx.db` waits until the transaction ends. Not on D1, which has `batch`. |
+| `batch?` | `(statements: readonly SqlStatement[]): Promise<RunResult[]>` | Runs statements in order, atomically: all of them, or none when one fails. |
+
+#### `DriverInput`
+
+What a driver function in `drivers` is given.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `env` | `Record<string, unknown>` | The host's bindings (Workers `env`) over the process environment (Bun, Node, Deno). |
+
+#### `Drivers`
+
+`drivers` in `src/hooks.ts`: the app's own drivers, any object implementing the interface. Each takes the place
+of the `data` option of the same name, and `kvs` and `dbs` add named stores (`ctx.kvs.cache`). TS runtime only:
+on the Rust runtime a driver is a Rust type implementing the same traits.
+
+```ts
+export const drivers = {
+  db: ({ env }) => postgres(env.DATABASE_URL),
+  kvs: { cache: redisKv(redis) },
+} satisfies Drivers
+```
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `kv?` | `DriverSource<KvStore>` | `ctx.kv`, in place of `data.kv`. |
+| `db?` | `DriverSource<Database>` | `ctx.db`, in place of `data.db`. |
+| `files?` | `DriverSource<FileStore>` | `ctx.files`, in place of `data.files`. |
+| `kvs?` | `Record<string, DriverSource<KvStore>>` | Named KV stores, `ctx.kvs.<name>`, next to those of `data.kvs`. |
+| `dbs?` | `Record<string, DriverSource<Database>>` | Named databases, `ctx.dbs.<name>`, next to those of `data.dbs`. |
+
+#### `DriverSource`
+
+A driver, or a function that makes it: called once, on first use, when the host's bindings are known (on
+Workers they arrive with the first request).
+
+```ts
+type DriverSource<T> = T | ((input: DriverInput) => T)
+```
+
 #### `EndpointHandler`
 
 An endpoint function: `EndpointHandler<'/api/users/[id]'>` types `ctx.params` and `ctx.search`.
@@ -2167,6 +2236,17 @@ type EndpointId = {
     } ? K : never;
 }[RouteId]
 ```
+
+#### `FileStore`
+
+Files by key (`avatars/ann.png`): R2 on Workers, a folder on servers.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `get` | `(key: string): Promise<StoredFile \| null>` | The file at `key`, or `null`. |
+| `put` | `(key: string, body: ReadableStream<Uint8Array> \| ArrayBuffer \| Uint8Array \| string, options?: { type?: string; }): Promise<void>` | Stores `body` at `key`, with its content type when given (a `put` without one forgets the old one). |
+| `delete` | `(key: string): Promise<void>` | Removes `key`; a key that isn't there is no error. |
+| `list` | `(prefix?: string): Promise<string[]>` | Keys starting with `prefix`, sorted. |
 
 #### `HandleError`
 
@@ -2230,6 +2310,16 @@ type Init = (input: {
     env: Record<string, unknown>;
 }) => unknown
 ```
+
+#### `KvStore`
+
+JSON values, with an optional time to live in seconds.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `get` | `<T = unknown>(key: string): Promise<T \| null>` | The value stored at `key` (a copy), or `null` when there is none or it expired. |
+| `set` | `(key: string, value: unknown, options?: { ttl?: number; }): Promise<void>` | Stores `value` as JSON; it expires after `ttl` seconds when given. A value that isn't JSON rejects. |
+| `delete` | `(key: string): Promise<void>` | Removes `key`; a key that isn't there is no error. |
 
 #### `Platform`
 
@@ -2319,6 +2409,15 @@ The params of a route or layout, as the matcher fills them in.
 type RouteParams<R extends string> = R extends RouteId ? Get<Get<Routes, R>, 'params'> : R extends LayoutId ? Get<Get<Layouts, R>, 'params'> : never
 ```
 
+#### `RunResult`
+
+What `run` and each statement of `batch` report.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `changes` | `number` | Rows the statement inserted, changed or deleted. |
+| `lastInsertRowid` | `number` | The row id of the last insert (SQLite and D1); drivers without one give 0. |
+
 #### `SearchParams`
 
 `ctx.search` / `props.search` of a route: what its module's `search` schema parses to (the
@@ -2350,6 +2449,28 @@ the store could not say.
 | `get` | `(id: string): Promise<SessionValues \| null>` | The data of session `id`, or `null` when there is none: never stored, ended, or past its `ttl`. |
 | `set` | `(id: string, data: SessionValues, options: { ttl: number; }): Promise<void>` | Keeps `data` as the data of session `id` for `ttl` seconds from now (at least 1), replacing what was there. |
 | `delete` | `(id: string): Promise<void>` | Ends session `id`: the next `get` of it answers `null`. |
+
+#### `SqlStatement`
+
+One statement of a `batch`: SQL with `?` placeholders, and its values.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `sql` | `string` |  |
+| `params?` | `readonly unknown[]` |  |
+
+#### `StoredFile`
+
+A stored file: its bytes as a stream, and what is known about it.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `body` | `ReadableStream<Uint8Array>` |  |
+| `size` | `number` |  |
+| `type?` | `string` | The content type it was stored with. |
+| `etag` | `string` | Changes whenever the file does (for `ETag`). |
+| `text` | `(): Promise<string>` | The body as text (once: it reads `body`). Portable to the Rust runtime. |
+| `json` | `<T = unknown>(): Promise<T>` | The body parsed as JSON (once). Portable to the Rust runtime. |
 
 #### `TypedResponse`
 
@@ -4272,9 +4393,11 @@ What a job's `run` receives.
 | `job` | `JobInfo` |  |
 | `requestId` | `string` | The request that sent it, for logs and error reports; the job's id for a scheduled run. |
 | `platform` | `Platform` | Host bindings (Cloudflare `env`, the server's `env`). |
-| `kv` | `KvStore` |  |
-| `db` | `Database` |  |
-| `files` | `FileStore` |  |
+| `kv` | `AppKv` | The stores loaders get (`ctx.kv`, `ctx.db`…), typed as theirs. |
+| `db` | `AppDatabase` |  |
+| `files` | `AppFiles` |  |
+| `kvs` | `AppKvs` |  |
+| `dbs` | `AppDbs` |  |
 | `jobs` | `Jobs` |  |
 | `signal` | `AbortSignal` | Aborted when the run's `timeout` passes. |
 
@@ -4888,9 +5011,11 @@ type ContextJobs = Jobs | Record<string, Job>
 | `search?` | `Record<string, unknown>` |  |
 | `locals?` | `Record<string, unknown>` |  |
 | `platform?` | `Platform` |  |
-| `kv?` | `KvStore` | Default: in memory, fresh for each context. |
-| `db?` | `Database` | Default: a temporary SQLite database, fresh for each context. |
-| `files?` | `FileStore` | Default: in memory, fresh for each context. |
+| `kv?` | `AppKv` | Default: in memory, fresh for each context. |
+| `db?` | `AppDatabase` | Default: a temporary SQLite database, fresh for each context. Give your own driver to test with it. |
+| `files?` | `AppFiles` | Default: in memory, fresh for each context. |
+| `kvs?` | `AppKvs` | `ctx.kvs`, the named KV stores. Default: none. |
+| `dbs?` | `AppDbs` | `ctx.dbs`, the named databases. Default: none. |
 | `jobs?` | `ContextJobs` | The app's jobs, by name (`{ 'send-receipt': sendReceipt }`, each module's default export): sends are checked by their schemas and queued in memory, and `runJobs(ctx)` runs them with this context's stores. Or a `Jobs` of your own. Default: each send is recorded, and nothing runs. `ctx.jobs.sent()` lists the sends either way. |
 | `locale?` | `string` |  |
 | `session?` | `Partial<SessionValues>` | What `ctx.session` holds. A session is always there in tests, configured or not. |
@@ -5070,6 +5195,80 @@ How a test signs a visitor in (`testClient(app).as(values)`): the app's session 
 | `initial?` | `Record<string, unknown>` | Field values to start from (after `setup`, as if the visitor had set them). |
 | `server?` | `Record<string, unknown>` | A server snapshot, as a page would carry it (`{ [storeId]: { field: value } }` is built from this). |
 | `storage?` | `StorageDriver` | For a persisted store: where it reads and writes. Default: fresh memory storage. |
+
+<!-- api:end -->
+
+## `fyrqo/test/drivers`
+
+The conformance checks a data driver passes to behave as the built-in ones do, for any test runner. See
+[Testing a driver](/docs/storage#testing-a-driver).
+
+<!-- api:start fyrqo/test/drivers (generated by scripts/gen-api-docs.ts) -->
+
+### Exports of `fyrqo/test/drivers`
+
+| Export | What it does |
+| --- | --- |
+| `databaseConformance` | The checks a `Database` passes. |
+| `fileStoreConformance` | The checks a `FileStore` passes. |
+| `kvConformance` | The checks a `KvStore` passes. |
+
+#### `databaseConformance`
+
+The checks a `Database` passes: rows as objects in column order, values, `run` results, errors, and the
+optional `transaction`, `batch` and `dialect` when the driver has them. Plain SQL with `?` placeholders: a driver
+for another dialect translates them, as it does for every query.
+
+```ts
+function databaseConformance(make: Make<Database>): ConformanceCheck[]
+```
+
+#### `fileStoreConformance`
+
+The checks a `FileStore` passes: bodies of every kind, size, type, etag, `text()`, `json()`, delete and list.
+
+```ts
+function fileStoreConformance(make: Make<FileStore>): ConformanceCheck[]
+```
+
+#### `kvConformance`
+
+The checks a `KvStore` passes: JSON values, copies, overwrite, delete, expiry, refused values.
+
+```ts
+function kvConformance(make: Make<KvStore>, options?: KvConformanceOptions): ConformanceCheck[]
+```
+
+### Types of `fyrqo/test/drivers`
+
+| Type | What it is |
+| --- | --- |
+| `ConformanceCheck` | One check. |
+| `KvConformanceOptions` |  |
+| `Make` | Makes the store a check runs on. |
+
+#### `ConformanceCheck`
+
+One check: give it to your test runner (`for (const c of kvConformance(make)) test(c.name, c.run)`).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `name` | `string` |  |
+| `run` | `() => Promise<void>` |  |
+
+#### `KvConformanceOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `ttl?` | `number \| false` | The `ttl` (seconds) the expiry check sets, then waits out; `false` skips the wait (a store whose shortest TTL is long, like Workers KV's 60 seconds). Default 0.05. |
+
+#### `Make`
+
+Makes the store a check runs on: a new one each time, or the same.
+
+```ts
+type Make<T> = () => T | Promise<T>
+```
 
 <!-- api:end -->
 
@@ -5320,11 +5519,11 @@ The types of Cloudflare bindings. See [Cloudflare](/docs/cloudflare).
 
 | Export | What it does |
 | --- | --- |
-| `platformContext` | `ctx.kv`, `ctx.db` and `ctx.platform` for Worker code outside a request (queue, scheduled, Durable Objects). |
+| `platformContext` | `ctx.kv`, `ctx.db`, the named stores and `ctx.platform` for Worker code outside a request (queue, scheduled, Durable Objects). |
 
 #### `platformContext`
 
-`ctx.kv`, `ctx.db` and `ctx.platform` for Worker code outside a request (queue, scheduled, Durable Objects).
+`ctx.kv`, `ctx.db`, the named stores and `ctx.platform` for Worker code outside a request (queue, scheduled, Durable Objects).
 
 ```ts
 function platformContext<E extends object, C = undefined>(env: E, ctx?: C): PlatformContext<E, C>
@@ -5344,6 +5543,8 @@ What `platformContext` returns: the stores loaders get, and the platform they ca
 | --- | --- | --- |
 | `kv` | `KvStore` |  |
 | `db` | `Database` |  |
+| `kvs` | `Readonly<Record<string, KvStore>>` |  |
+| `dbs` | `Readonly<Record<string, Database>>` |  |
 | `platform` | `{ env: E; ctx: C; }` |  |
 
 <!-- api:end -->
@@ -5363,6 +5564,7 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 | `cacheControlOf` | The `Cache-Control` value of `export const cache`, or `undefined` when it is not set. |
 | `cacheHeaderOf` | `export const cache` read from a literal (the Rust build). |
 | `compilePattern` | Converts a route pattern into a regex. |
+| `contextStores` | The app's stores for a context (a driver made on first use is made now). |
 | `createMatcher` | Builds a matcher that prefers static segments over params over rest params. |
 | `createPrefixMatcher` | Builds a test for "this pathname is inside the folder with this pattern". |
 | `derivedCacheControl` | The `Cache-Control` a cached route sends when it sets no `cache`, so CDNs keep it by the same rules. |
@@ -5424,6 +5626,14 @@ function compilePattern(pattern: string): {
     score: number[];
     slots: number[];
 }
+```
+
+#### `contextStores`
+
+The app's stores for a context (a driver made on first use is made now).
+
+```ts
+function contextStores(data: Data): ContextStores
 ```
 
 #### `createMatcher`
@@ -5558,16 +5768,23 @@ function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) =>
 | --- | --- |
 | `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
 | `After` | An `after` hook. |
+| `AppDatabase` | `ctx.db`. |
+| `AppDbs` | `ctx.dbs`. |
+| `AppFiles` | `ctx.files`. |
+| `AppKv` | `ctx.kv`. |
+| `AppKvs` | `ctx.kvs`. |
 | `AuditEvent` | What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets. |
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
 | `BeforeResult` | What a `before` hook returns. |
 | `Boundary` | An error page plus the layouts that wrap it. |
 | `CacheDirectives` | `export const cache` as an object. |
 | `CacheHeader` | `export const cache`. |
+| `ContextStores` | What a request's or a job's context holds of the app's stores. |
 | `CookieOptions` | Options of a cookie set with `ctx.cookies.set`. |
 | `Cookies` | `ctx.cookies`. |
 | `DataLayoutProps` | Props of a layout typed by hand. |
 | `DataPageProps` | Props of a page typed by hand. |
+| `DataRegistry` | The app's stores, for the types of `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. |
 | `EndpointHandler` | An endpoint function. |
 | `EndpointId` | Ids of routes with a `+server` endpoint. |
 | `EndpointModule` |  |
@@ -5637,6 +5854,46 @@ type After = (input: {
 }) => Response | undefined | void | Promise<Response | undefined | void>
 ```
 
+#### `AppDatabase`
+
+`ctx.db`: the `Database` of `data.db`, or the type of `drivers.db` (its own methods included).
+
+```ts
+type AppDatabase = Slot<'db', Database>
+```
+
+#### `AppDbs`
+
+`ctx.dbs`: the named databases (`data.dbs`, `drivers.dbs`).
+
+```ts
+type AppDbs = Named<'dbs', Database>
+```
+
+#### `AppFiles`
+
+`ctx.files`: the `FileStore` of `data.files`, or the type of `drivers.files`.
+
+```ts
+type AppFiles = Slot<'files', FileStore>
+```
+
+#### `AppKv`
+
+`ctx.kv`: the `KvStore` of `data.kv`, or the type of `drivers.kv`.
+
+```ts
+type AppKv = Slot<'kv', KvStore>
+```
+
+#### `AppKvs`
+
+`ctx.kvs`: the named KV stores (`data.kvs`, `drivers.kvs`).
+
+```ts
+type AppKvs = Named<'kvs', KvStore>
+```
+
 #### `AuditEvent`
 
 What `ctx.audit` writes, and what `audit` in `src/hooks.ts` gets.
@@ -5704,6 +5961,18 @@ An error page plus the layouts that wrap it.
 type CacheHeader = string | false | CacheDirectives
 ```
 
+#### `ContextStores`
+
+What a request's or a job's context holds of the app's stores.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `kv` | `AppKv` |  |
+| `db` | `AppDatabase` |  |
+| `files` | `AppFiles` |  |
+| `kvs` | `AppKvs` |  |
+| `dbs` | `AppDbs` |  |
+
 #### `CookieOptions`
 
 Options of a cookie set with `ctx.cookies.set`.
@@ -5750,6 +6019,17 @@ Props of a page typed by hand: `PageProps<Data, Params>` (shared components, old
 | `url` | `URL` |  |
 | `form?` | `unknown` | Result of this page's `action` after a form POST. |
 | `search?` | `Record<string, unknown>` | The parsed `search` of the page (typed when you name the route: `PageProps<'/x'>`). |
+
+#### `DataRegistry`
+
+The app's stores, for the types of `ctx.kv`, `ctx.db`, `ctx.files`, `ctx.kvs` and `ctx.dbs`. Empty here;
+`fyrqo sync` fills it in from `drivers` in `src/hooks.ts` and the `data` options (`.fyrqo/types/data.d.ts`), so
+a driver's own methods are there without a cast.
+
+```ts
+interface DataRegistry {
+}
+```
 
 #### `EndpointHandler`
 

@@ -87,6 +87,12 @@ test('response validation: on in dev and tests, off in a production build', asyn
   expect(await (await testClient(production).fetch('/api/count')).json()).toEqual({ n: 'one' })
 })
 
+test('drivers in src/hooks.ts: the built app uses them', async () => {
+  await using built = await loadApp(import.meta.dir)
+  const res = await testClient(built).fetch('/api/drivers')
+  expect(await res.json()).toEqual({ rows: [{ sql: 'SELECT 1', home: 'string' }], dialect: 'echo' })
+})
+
 test('clock and mockFetch', async () => {
   const start = Date.now()
   clock.advance('2h')

@@ -1,5 +1,17 @@
 export type {
+  Database,
+  DriverInput,
+  DriverSource,
+  Drivers,
+  FileStore,
+  KvStore,
+  RunResult,
+  SqlStatement,
+  StoredFile,
+} from '#data'
+export type {
   After,
+  AppDatabase,
   Before,
   BeforeResult,
   CacheDirectives,

@@ -104,6 +104,26 @@ describe('loadConfig', () => {
     const named = project(`export default { app: { session: { store: 'kv' } } }`)
     expect((await loadConfig(named)).app.session?.store).toBe('kv')
   })
+
+  test('a driver object in `data` is refused with where it goes; named stores keep their options', async () => {
+    const db = project(`export default { data: { db: { query() {}, run() {} } } }`)
+    await expect(loadConfig(db)).rejects.toThrow(
+      '`data.db` is a driver object. The options reach the built server as JSON, where it would lose its methods: export it from src/hooks.ts instead, `export const drivers = { db: … } satisfies Drivers`',
+    )
+    const inDriver = project(
+      `class Pg { query() {} }\nexport default { data: { dbs: { reports: { driver: new Pg() } } } }`,
+    )
+    await expect(loadConfig(inDriver)).rejects.toThrow('`data.dbs.reports` is a driver object.')
+    await expect(
+      loadConfig(project(`export default { data: { kv: () => ({}) } }`)),
+    ).rejects.toThrow('`data.kv` is a driver object.')
+    const ok = project(
+      `export default { data: { kvs: { cache: { driver: 'sqlite', path: 'cache.db' } }, dbs: { a: { driver: 'sqlite', path: ':memory:' } } } }`,
+    )
+    const data = (await loadConfig(ok)).app.data
+    expect(data?.kvs?.cache).toEqual({ driver: 'sqlite', path: join(ok, 'cache.db') })
+    expect(data?.dbs?.a).toEqual({ driver: 'sqlite', path: ':memory:' })
+  })
   test('an outDir the build would empty with the project in it is refused', async () => {
     for (const [outDir, why] of [
       ['.', 'is the project folder or contains it'],

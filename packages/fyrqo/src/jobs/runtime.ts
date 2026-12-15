@@ -12,9 +12,9 @@ import {
   JOBS_MAX_QUEUED,
 } from '#config/defaults'
 import { duration } from '#config/duration'
-import type { Database, FileStore, KvStore } from '#data'
+import { type Data, type Database, deferredDb } from '#data'
 import { resolveSchema } from '#openapi'
-import { hostPlatform } from '#router'
+import { contextStores, hostPlatform } from '#router'
 import type { JobDriver, JobRecord, JobSpec, JobsOptions } from '#spec'
 import { databaseQueue } from './database.ts'
 import {
@@ -66,7 +66,7 @@ export interface JobsRuntimeOptions {
   /** The jobs, by name: each module's default export. */
   jobs: Record<string, Job>
   options?: JobsConfig | undefined
-  data: { kv: KvStore; db: Database; files: FileStore }
+  data: Data
   /** A queue for drivers this module doesn't make (`cloudflare-queues`, made by its host). */
   queue?: JobQueue
   /** Told of a job that became a dead letter (`handleError`). */
@@ -156,7 +156,9 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
   const warn = o.warn ?? ((m: string) => console.warn(m))
   const specs: Record<string, JobSpec> = {}
   for (const [name, def] of Object.entries(o.jobs)) specs[name] = resolveJob(name, def, warn)
-  const queue = queueOf(o.options, o.data.db, o.queue)
+  // `ctx.db` is made on first use: a driver of the app's may need the host's bindings.
+  const db = deferredDb(() => o.data.db)
+  const queue = queueOf(o.options, db, o.queue)
   const driver =
     typeof o.options?.driver === 'object' ? 'custom' : (o.options?.driver ?? JOBS_DRIVER)
   const maxBytes = o.options?.maxPayloadBytes ?? JOBS_MAX_PAYLOAD_BYTES
@@ -203,9 +205,7 @@ export function createJobs(o: JobsRuntimeOptions): JobsRuntime {
       job: jobInfo(job, specs[job.name]),
       requestId,
       platform: hostPlatform(platform),
-      kv: o.data.kv,
-      db: o.data.db,
-      files: o.data.files,
+      ...contextStores(o.data),
       jobs: client(platform, requestId),
       signal,
     }

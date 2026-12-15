@@ -265,6 +265,7 @@ struct Inner {
     files: Option<Arc<dyn crate::data::FileStore>>,
     /// Where sessions' data lives: the app's own, or `ctx.kv`'s for `store: 'kv'`; `None` keeps it in the cookie.
     session_store: Option<Arc<dyn crate::session::SessionStore>>,
+    named: Arc<crate::data::Named>,
     /// `route()` input schemas by `"METHOD /pattern"`.
     operations: HashMap<String, crate::schema::Operation>,
     /// `src/channels/<name>.ts`, by name.
@@ -316,6 +317,7 @@ pub struct AppBuilder {
     kv: Option<Arc<dyn crate::data::KvStore>>,
     db: Option<Arc<dyn crate::data::Database>>,
     files: Option<Arc<dyn crate::data::FileStore>>,
+    named: crate::data::Named,
     operations: HashMap<String, crate::schema::Operation>,
     channels: Vec<crate::realtime::Channel>,
     channel_schemas: HashMap<String, crate::realtime::ContractSchemas>,
@@ -682,6 +684,18 @@ impl AppBuilder {
         self
     }
 
+    /// A named KV store: `ctx.kvs.<name>` (`data.kvs`). Any `KvStore`: a built-in one, or a driver of your own.
+    pub fn named_kv(mut self, name: impl Into<String>, kv: Arc<dyn crate::data::KvStore>) -> Self {
+        self.named.kvs.insert(name.into(), kv);
+        self
+    }
+
+    /// A named database: `ctx.dbs.<name>` (`data.dbs`). Any `Database`: a built-in one, or a driver of your own.
+    pub fn named_db(mut self, name: impl Into<String>, db: Arc<dyn crate::data::Database>) -> Self {
+        self.named.dbs.insert(name.into(), db);
+        self
+    }
+
     /// A realtime channel (`src/channels/<name>.ts`), served at `/_fyrqo/ch/<name>`.
     pub fn channel(mut self, channel: crate::realtime::Channel) -> Self {
         self.channels.push(channel);
@@ -753,8 +767,14 @@ impl AppBuilder {
                 Arc::new(crate::session::KvSessionStore::new(kv.clone()))
             })
         });
+        let named = Arc::new(self.named);
         let jobs = (!self.job_fns.is_empty()).then(|| {
-            let stores = crate::jobs::Stores { kv: Some(kv.clone()), db: self.db.clone(), files: self.files.clone() };
+            let stores = crate::jobs::Stores {
+                kv: Some(kv.clone()),
+                db: self.db.clone(),
+                files: self.files.clone(),
+                named: named.clone(),
+            };
             let manifest = self.jobs_manifest.unwrap_or_default();
             let jobs =
                 crate::jobs::Jobs::new(manifest, self.job_fns, self.options.jobs.as_ref(), stores, self.job_queue);
@@ -786,6 +806,7 @@ impl AppBuilder {
                 jobs,
                 db: self.db,
                 files: self.files,
+                named,
                 operations: self.operations,
                 channels: {
                     let mut schemas = self.channel_schemas;
@@ -1190,6 +1211,7 @@ impl App {
         ctx.kv = Some(inner.kv.clone());
         ctx.db = inner.db.clone();
         ctx.files = inner.files.clone();
+        ctx.named = inner.named.clone();
         ctx.jobs = inner.jobs.clone();
         ctx.audit_sink = inner.audit.clone();
         ctx.on_error = inner.on_error.clone();

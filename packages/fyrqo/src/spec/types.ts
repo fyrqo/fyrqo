@@ -30,7 +30,7 @@ export interface AppOptions {
   routes?: RouteLists
   /** Cross-origin access for browsers on other origins. Off unless set. */
   cors?: CorsOptions | false
-  /** `ctx.kv`, `ctx.db` and `ctx.files` drivers. */
+  /** `ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`. */
   data?: DataOptions
   /** Fixed documents served at a path, after hooks (so hooks can guard them). */
   builtins?: Builtin[]
@@ -192,7 +192,7 @@ export type Css =
       href: string
     }
 
-/** `ctx.kv`, `ctx.db` and `ctx.files` drivers. */
+/** `ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`. */
 export interface DataOptions {
   /** Key-value store. Default: in memory. */
   kv?: DriverOptions
@@ -200,6 +200,10 @@ export interface DataOptions {
   db?: DriverOptions
   /** File store (`ctx.files`). Off unless set. */
   files?: DriverOptions
+  /** More key-value stores, by name: `ctx.kvs.<name>`. */
+  kvs?: Record<string, DriverOptions>
+  /** More SQL databases, by name: `ctx.dbs.<name>`. */
+  dbs?: Record<string, DriverOptions>
 }
 
 /** `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only). */

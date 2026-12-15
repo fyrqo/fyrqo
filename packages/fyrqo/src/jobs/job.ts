@@ -12,9 +12,8 @@ import {
   JOB_TIMEOUT,
 } from '#config/defaults'
 import { duration } from '#config/duration'
-import type { Database, FileStore, KvStore } from '#data'
 import { type InferSource, resolveSchema, type SchemaSource, type TypeOnly } from '#openapi'
-import type { Platform } from '#router'
+import type { AppDatabase, AppDbs, AppFiles, AppKv, AppKvs, Platform } from '#router'
 import type { Backoff, JobSpec } from '#spec'
 import { CronError, parseCron } from './cron.ts'
 import { knownZone } from './zone.ts'
@@ -100,9 +99,12 @@ export interface JobContext {
   requestId: string
   /** Host bindings (Cloudflare `env`, the server's `env`). */
   platform: Platform
-  kv: KvStore
-  db: Database
-  files: FileStore
+  /** The stores loaders get (`ctx.kv`, `ctx.db`…), typed as theirs. */
+  kv: AppKv
+  db: AppDatabase
+  files: AppFiles
+  kvs: AppKvs
+  dbs: AppDbs
   jobs: Jobs
   /** Aborted when the run's `timeout` passes. */
   signal: AbortSignal

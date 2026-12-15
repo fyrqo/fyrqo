@@ -3,7 +3,7 @@
  * the generated entry, which passes `jobsHost` when the app has a `src/jobs` module: an app without jobs bundles none.
  */
 import { readEnv } from '#config'
-import type { Database, DataOptions, FileStore, KvStore } from '#data'
+import type { Data } from '#data'
 import type { Job, JobContext, Jobs, JobsConfig, JobsHost, jobsHost } from '#jobs'
 import { waitUntil } from './cache.ts'
 import { platformEnv } from './platform.ts'
@@ -24,8 +24,9 @@ export const noJobs: Jobs = { send: none, failed: async () => [], retry: async (
 export function appJobs(o: {
   jobs: AppJobs | undefined
   options: JobsConfig | undefined
-  data: { kv: KvStore; db: Database; files: FileStore }
-  dataOptions: DataOptions | undefined
+  data: Data
+  /** `data.db` or `drivers.db` is set. */
+  hasDb: boolean
   bindings: () => Record<string, unknown> | undefined
   bind: (platform: unknown) => void
   report: (error: unknown, ctx: JobContext) => void
@@ -39,7 +40,7 @@ export function appJobs(o: {
     bindings: o.bindings,
     bind: o.bind,
     waitUntil,
-    hasDb: o.dataOptions?.db !== undefined,
+    hasDb: o.hasDb,
     report: o.report,
     dev: o.dev,
   })

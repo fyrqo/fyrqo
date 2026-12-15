@@ -252,7 +252,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `realtime.maxMessageBytes` | `number` | `65536` | Largest accepted message, in bytes. |
 | `realtime.maxQueuedBytes` | `number` | `1048576` | Bytes of outgoing frames one connection may have waiting. A client further behind (a phone in a tunnel, a stalled tab) is disconnected and reconnects: it is not buffered without end. |
 | `realtime.transports` | `"websocket" \| "sse"[]` | `["websocket","sse"]` | Transports offered (clients fall back from WebSocket to SSE). |
-| `data` | `object` | — | `ctx.kv`, `ctx.db` and `ctx.files` drivers, the same on the TS and Rust runtimes. |
+| `data` | `object` | — | `ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers, the same on the TS and Rust runtimes. Your own drivers are `drivers` in `src/hooks.ts`. |
 | `data.kv` | `object` | — | Key-value store. Default: in memory. |
 | `data.kv.driver` | `"memory" \| "sqlite" \| "cloudflare-kv"` | `"memory"` | Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare). |
 | `data.kv.path` | `string` | `":memory:"` | SQLite file. |
@@ -265,6 +265,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `data.files.driver` | `"r2" \| "fs"` | — | Where files live (`r2`: Cloudflare R2 on Workers; `fs`: a folder on servers). |
 | `data.files.path` | `string` | `".data/files"` | Folder of the `fs` store, relative to the root. |
 | `data.files.binding` | `string` | — | R2 binding name (`r2`). |
+| `data.kvs` | `object of object` | — | More key-value stores, by name: `ctx.kvs.<name>`. Your own drivers are `drivers` in `src/hooks.ts`. |
+| `data.dbs` | `object of object` | — | More SQL databases, by name: `ctx.dbs.<name>`. |
 | `jobs` | `object` | — | Background jobs and schedules (`src/jobs/<name>.ts`), the same on the TS and Rust runtimes. |
 | `jobs.dir` | `string` | `"jobs"` | The folder of the jobs, in `srcDir`. |
 | `jobs.driver` | `"memory" \| "database" \| "cloudflare-queues"` | `"memory"` | Where queued jobs wait: `memory` (per process, lost on restart), `database` (a table in `ctx.db`, shared by every instance), `cloudflare-queues` (the Worker's own queue). |

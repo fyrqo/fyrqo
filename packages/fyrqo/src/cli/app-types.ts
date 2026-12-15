@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeIfChanged } from '#config/fs'
-import { routesRs, routeTypes, scanRoutes } from '#router/scan'
+import type { DataOptions } from '#data'
+import { importPath, routesRs, routeTypes, scanRoutes } from '#router/scan'
 
 export { writeIfChanged }
 
@@ -22,9 +23,10 @@ ${IMAGE_EXTENSIONS.map(
 `,
 ).join('')}`
 
-/** Writes the app's generated declarations that do not depend on Rust or OpenAPI. */
-export function writeAppTypes(workDir: string): void {
-  writeIfChanged(join(workDir, 'types', 'assets.d.ts'), ASSETS_DTS)
+/** What `types/data.d.ts` is written from: the hooks module (with its extension), if any, and the `data` options. */
+export interface DataTypesInput {
+  hooksFile: string | undefined
+  data: DataOptions | undefined
 }
 
 /** What `writeRouteTypes` reads besides the routes. */
@@ -40,6 +42,45 @@ export interface RouteTypeSources {
   hooksFile?: string
 }
 
+const names = (stores: Record<string, unknown> | undefined): string => {
+  const list = Object.keys(stores ?? {}).sort()
+  return list.length ? list.map((n) => JSON.stringify(n)).join(' | ') : 'never'
+}
+
+/**
+ * The text of `types/data.d.ts`: `drivers` of the hooks module and the names of the `data` options' stores, so
+ * `ctx.db` has the type of the app's driver and `ctx.kvs.cache` is known. Module contents are reached through
+ * `typeof import()`: editing a driver never rewrites the file.
+ */
+export function dataTypes(outDir: string, input: DataTypesInput): string {
+  const hooks = input.hooksFile
+    ? `    hooks: typeof import(${JSON.stringify(importPath(outDir, input.hooksFile))})\n`
+    : ''
+  return `// Written by fyrqo from src/hooks.ts and the data options. Do not edit.
+export {}
+
+declare module 'fyrqo/router' {
+  interface DataRegistry {
+${hooks}    kvs: ${names(input.data?.kvs)}
+    dbs: ${names(input.data?.dbs)}
+  }
+}
+`
+}
+
+/** Writes the app's generated declarations that do not depend on Rust or OpenAPI. */
+export function writeAppTypes(workDir: string, data?: DataTypesInput): void {
+  writeIfChanged(join(workDir, 'types', 'assets.d.ts'), ASSETS_DTS)
+  if (data) {
+    const outDir = join(workDir, 'types')
+    writeIfChanged(join(outDir, 'data.d.ts'), dataTypes(outDir, data))
+  }
+}
+
+/** The hooks module of the app (`src/hooks.ts`, `.js`, or what `hooksFile` names), with its extension. */
+export const hooksModule = (hooksFile: string): string | undefined =>
+  ['.ts', '.js'].map((ext) => hooksFile + ext).find((f) => existsSync(f))
+
 /**
  * `types/routes.d.ts` in the work folder: route ids, params, and the modules `PageProps<'/x'>` reads its
  * types from. Rewritten only when route files, channels, jobs or the hooks file are added, removed or renamed.
@@ -53,9 +94,7 @@ export async function writeRouteTypes(
   const scan = existsSync(routesDir)
     ? await scanRoutes(routesDir, { apiBase: sources.apiBase })
     : { routes: [], fallbacks: [], loading: [] }
-  const hooks = sources.hooksFile
-    ? ['.ts', '.js'].map((ext) => `${sources.hooksFile}${ext}`).find((f) => existsSync(f))
-    : undefined
+  const hooks = sources.hooksFile ? hooksModule(sources.hooksFile) : undefined
   const text = routeTypes(scan, {
     routesDir,
     outDir,

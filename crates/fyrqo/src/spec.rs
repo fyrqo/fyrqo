@@ -89,7 +89,7 @@ pub struct AppOptions {
     /// Cross-origin access for browsers on other origins. Off unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cors: Option<Toggle<CorsOptions>>,
-    /// `ctx.kv`, `ctx.db` and `ctx.files` drivers.
+    /// `ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<DataOptions>,
     /// Fixed documents served at a path, after hooks (so hooks can guard them).
@@ -292,7 +292,7 @@ pub enum Css {
     Href { href: String },
 }
 
-/// `ctx.kv`, `ctx.db` and `ctx.files` drivers.
+/// `ctx.kv`, `ctx.db`, `ctx.files` and the named stores. Drivers of your own are `drivers` in `src/hooks.ts`.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct DataOptions {
     /// Key-value store. Default: in memory.
@@ -304,6 +304,12 @@ pub struct DataOptions {
     /// File store (`ctx.files`). Off unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<DriverOptions>,
+    /// More key-value stores, by name: `ctx.kvs.<name>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kvs: Option<IndexMap<String, DriverOptions>>,
+    /// More SQL databases, by name: `ctx.dbs.<name>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dbs: Option<IndexMap<String, DriverOptions>>,
 }
 
 /// `memory` (KV only), `sqlite`, `fs` (files only), or on Workers `cloudflare-kv` (KV and the response cache) / `d1` (database only) / `r2` (files only).

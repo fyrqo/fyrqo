@@ -25,6 +25,8 @@ export class PortableError extends Error {
 
 /** Why something isn't portable, and what to do instead. */
 export const HINT = {
+  drivers:
+    '`drivers` in src/hooks.ts are TS-runtime drivers. On the Rust runtime a driver is a Rust type implementing `fyrqo::data::KvStore`, `Database` or `FileStore` (see the Storage guide); for an app that stays on the TS runtime set `portable: false`, or use the built-in drivers of the `data` options.',
   npm: 'Server code that runs in Rust can only use Fyrqo built-ins and `rust:` imports. Move this into a Rust crate (`#[fyrqo::export]`) and import it with `import { f } from "rust:crate"`, or set `portable: false` (TS runtime only).',
   date: 'Date arithmetic is not portable: use `fyrqo/fmt` helpers, or compute it in a `rust:` function.',
   closure:

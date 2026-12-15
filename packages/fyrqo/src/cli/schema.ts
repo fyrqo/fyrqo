@@ -574,6 +574,37 @@ export const serverSpec: Spec = {
   },
 }
 
+/** A built-in KV store (`data.kv`, each of `data.kvs`). */
+const kvStore: Spec = {
+  type: 'object',
+  doc: 'Key-value store. Default: in memory.',
+  keys: {
+    driver: {
+      type: 'enum',
+      values: ['memory', 'sqlite', 'cloudflare-kv'],
+      doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
+      default: d.KV_DRIVER,
+    },
+    path: str('SQLite file.', d.SQLITE_PATH),
+    binding: str('Workers KV binding name (`cloudflare-kv`).'),
+  },
+}
+
+/** A built-in database (`data.db`, each of `data.dbs`). */
+const database: Spec = {
+  type: 'object',
+  doc: 'SQL database. Off unless set.',
+  keys: {
+    driver: {
+      type: 'enum',
+      values: ['sqlite', 'd1'],
+      doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
+    },
+    path: str('SQLite file.', d.SQLITE_PATH),
+    binding: str('D1 binding name (`d1`).'),
+  },
+}
+
 export const configSpec: Spec = {
   type: 'object',
   keys: {
@@ -965,35 +996,10 @@ export const configSpec: Spec = {
     },
     data: {
       type: 'object',
-      doc: '`ctx.kv`, `ctx.db` and `ctx.files` drivers, the same on the TS and Rust runtimes.',
+      doc: '`ctx.kv`, `ctx.db`, `ctx.files` and the named stores: built-in drivers, the same on the TS and Rust runtimes. Your own drivers are `drivers` in `src/hooks.ts`.',
       keys: {
-        kv: {
-          type: 'object',
-          doc: 'Key-value store. Default: in memory.',
-          keys: {
-            driver: {
-              type: 'enum',
-              values: ['memory', 'sqlite', 'cloudflare-kv'],
-              doc: 'Where values live (`cloudflare-kv`: Workers KV, both runtimes on Cloudflare).',
-              default: d.KV_DRIVER,
-            },
-            path: str('SQLite file.', d.SQLITE_PATH),
-            binding: str('Workers KV binding name (`cloudflare-kv`).'),
-          },
-        },
-        db: {
-          type: 'object',
-          doc: 'SQL database. Off unless set.',
-          keys: {
-            driver: {
-              type: 'enum',
-              values: ['sqlite', 'd1'],
-              doc: 'The database driver (`d1`: Cloudflare D1, both runtimes on Cloudflare).',
-            },
-            path: str('SQLite file.', d.SQLITE_PATH),
-            binding: str('D1 binding name (`d1`).'),
-          },
-        },
+        kv: kvStore,
+        db: database,
         files: {
           type: 'object',
           doc: 'File store (`ctx.files`). Off unless set.',
@@ -1006,6 +1012,16 @@ export const configSpec: Spec = {
             path: str('Folder of the `fs` store, relative to the root.', d.DATA_FILES_DIR),
             binding: str('R2 binding name (`r2`).'),
           },
+        },
+        kvs: {
+          type: 'record',
+          of: kvStore,
+          doc: 'More key-value stores, by name: `ctx.kvs.<name>`. Your own drivers are `drivers` in `src/hooks.ts`.',
+        },
+        dbs: {
+          type: 'record',
+          of: database,
+          doc: 'More SQL databases, by name: `ctx.dbs.<name>`.',
         },
       },
     },

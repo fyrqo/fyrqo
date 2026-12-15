@@ -10,7 +10,7 @@ import {
 import { FEATURE_PACKAGES } from '#config/packages'
 import type { RouteDef } from '#router'
 import { add } from './add.ts'
-import { writeAppTypes, writeRouteTypes } from './app-types.ts'
+import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { build, channelFiles, checkBudgets } from './build.ts'
 import { loadConfig } from './config.ts'
 import { findCrates } from './crates.ts'
@@ -109,7 +109,10 @@ export async function run(args: string[]): Promise<void> {
       relative(root, join(config.workDir, ...path))
         .split(sep)
         .join('/')
-    writeAppTypes(config.workDir)
+    writeAppTypes(config.workDir, {
+      hooksFile: hooksModule(config.hooksFile),
+      data: config.app.data,
+    })
     if (config.routes.types) {
       const r = await writeRouteTypes(config.workDir, config.routesDir, {
         channels: channelFiles(config.channelsDir),
