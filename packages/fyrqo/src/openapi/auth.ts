@@ -92,7 +92,8 @@ export function credentials(hook: AuthHook): ClientAuth {
             .clone()
             .json()
             .then(
-              (p: { type?: unknown } | null) => p?.type === MISSING_CREDENTIAL_TYPE,
+              // `json()` is `unknown` under some hosts' types (Workers): read the field without assuming a shape.
+              (p: unknown) => Reflect.get(Object(p), 'type') === MISSING_CREDENTIAL_TYPE,
               () => false,
             )
         }
