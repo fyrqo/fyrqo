@@ -482,7 +482,9 @@
       "rfc": "0019",
       "id": "route-rules",
       "feature": "the route rules model (rules in config, layouts, routes and methods, with precedence), CDN purge by tag, fyrqo routes showing the effective rules of each route",
-      "status": "todo"
+      "status": "done",
+      "commit": "a96e435",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0019",

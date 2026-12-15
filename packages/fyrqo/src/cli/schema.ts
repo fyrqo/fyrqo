@@ -49,6 +49,85 @@ const cors: Spec = {
   },
 }
 
+const NULL: Spec = { type: 'enum', values: [null] }
+/** A rule's value, or `null` to turn the key off. */
+const orNull = (spec: Spec, doc: string): Spec => ({ type: 'union', of: [spec, NULL], doc })
+
+/** The keys of a route rule (RFC 0019 §7), as `rules` in the config takes them. */
+const routeRules: Spec = {
+  type: 'object',
+  doc: 'The rules of the paths this pattern matches; `null` turns a key off.',
+  keys: {
+    cache: orNull(
+      {
+        type: 'union',
+        of: [
+          { type: 'string' },
+          { type: 'enum', values: [false] },
+          {
+            type: 'object',
+            keys: {
+              public: { type: 'boolean' },
+              private: { type: 'boolean' },
+              noStore: { type: 'boolean' },
+              noCache: { type: 'boolean' },
+              mustRevalidate: { type: 'boolean' },
+              immutable: { type: 'boolean' },
+              maxAge: { type: 'number' },
+              sMaxAge: { type: 'number' },
+              staleWhileRevalidate: { type: 'number' },
+            },
+          },
+        ],
+      },
+      '`Cache-Control` when the handler sets none: a string, `false` (`no-store`) or `{ public: true, maxAge: 60 }`.',
+    ),
+    rateLimit: orNull(
+      {
+        type: 'object',
+        keys: {
+          limit: num('Requests allowed per window.'),
+          window: num('The window, in seconds.'),
+          key: { type: 'enum', values: ['ip', 'session', 'global'], default: d.RATE_LIMIT_KEY },
+        },
+      },
+      'One limit for the paths (the most specific level wins): past it, a 429 with the `RateLimit` headers. A build error on the static adapter.',
+    ),
+    headers: orNull(
+      { type: 'record', of: { type: 'union', of: [{ type: 'string' }, NULL] } },
+      'Response headers by name, merged by name with the other levels; `null` removes one.',
+    ),
+    cors: orNull(
+      { type: 'union', of: [cors, { type: 'enum', values: [false] }] },
+      'Cross-origin access for these paths, in place of `backend.cors`.',
+    ),
+    bodyLimit: orNull({ type: 'number' }, 'Largest request body, in bytes (413 above).'),
+    timeout: orNull(
+      { type: 'union', of: [{ type: 'number' }, { type: 'string' }] },
+      "Milliseconds (or `'30s'`) the route may take to answer: a 504 past it.",
+    ),
+    revalidate: orNull(
+      {
+        type: 'union',
+        of: [
+          { type: 'number' },
+          {
+            type: 'object',
+            keys: {
+              after: { type: 'number' },
+              every: { type: 'number' },
+              stale: { type: 'union', of: [{ type: 'number' }, { type: 'enum', values: [false] }] },
+              tags: { type: 'array', of: { type: 'string' } },
+            },
+          },
+        ],
+      },
+      'Keep the answers in the response cache and refresh them: seconds, or `{ after, every, stale, tags }`.',
+    ),
+    prerender: orNull({ type: 'boolean' }, 'Render the pages once, at build time.'),
+  },
+}
+
 const navigation: Spec = {
   type: 'union',
   doc: '`document`: normal page loads, 0 KB of JS. `client`: in-place navigation with navigation state.',
@@ -186,6 +265,33 @@ export const appSpec: Spec = {
         },
       },
       doc: "Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes.",
+    },
+    cdn: {
+      type: 'object',
+      doc: 'Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too (a failure is logged). Both runtimes. For another CDN, export `cdn` from src/hooks.ts (TypeScript runtime only).',
+      keys: {
+        host: {
+          type: 'enum',
+          values: ['cloudflare', 'vercel', 'netlify'],
+          doc: 'Whose purge API to call. Never inferred from the adapter.',
+        },
+        tagHeader: str(
+          `The response header that tags the answers of routes with \`revalidate.tags\`. Default \`${d.CDN_CLOUDFLARE_TAG_HEADER}\`, \`${d.CDN_VERCEL_TAG_HEADER}\` or \`${d.CDN_NETLIFY_TAG_HEADER}\`, by host.`,
+        ),
+        env: {
+          type: 'object',
+          doc: 'The environment variables that hold the credentials.',
+          keys: {
+            token: str(
+              `The API token. Default \`${d.CDN_CLOUDFLARE_TOKEN_ENV}\`, \`${d.CDN_VERCEL_TOKEN_ENV}\` or \`${d.CDN_NETLIFY_TOKEN_ENV}\`, by host.`,
+            ),
+            zone: str('Cloudflare: the zone id.', d.CDN_CLOUDFLARE_ZONE_ENV),
+            project: str('Vercel: the project id or name.', d.CDN_VERCEL_PROJECT_ENV),
+            team: str('Vercel: the team id.', d.CDN_VERCEL_TEAM_ENV),
+            site: str('Netlify: the site id.', d.CDN_NETLIFY_SITE_ENV),
+          },
+        },
+      },
     },
     revalidate: {
       type: 'object',
@@ -645,13 +751,18 @@ export const configSpec: Spec = {
     },
     app: appSpec,
     server: serverSpec,
+    rules: {
+      type: 'record',
+      of: routeRules,
+      doc: "Route rules by path (`{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`), in order: `cache`, `rateLimit`, `headers`, `cors`, `bodyLimit`, `timeout`, `revalidate`, `prerender`. A layout's, a route's and a method's `rules` go over them; the most specific wins per key, `null` turns one off. `**` is any depth. Both runtimes.",
+    },
     headers: {
       type: 'record',
       of: {
         type: 'record',
         of: { type: 'union', of: [{ type: 'string' }, { type: 'enum', values: [null] }] },
       },
-      doc: "Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes.",
+      doc: "Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one): the same as the `headers` of `rules`. A base path (`/docs` and what is under it), `*` for one segment, `**` for any number. Rules apply in order, after `security`, on every host and both runtimes.",
     },
     icon: {
       type: 'union',

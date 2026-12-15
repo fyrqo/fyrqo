@@ -120,6 +120,9 @@ The server connects out in three cases, all yours to configure:
   included: list your internal services, and a call anywhere else fails.
 - **`security.report: 'https://…'`** posts [change reports](/docs/security#change-reports) to the URL you name,
   through the same `fetch`. `true` sends them to your hook or the console instead.
+- **`app.cdn`**, when you set it, purges that host's CDN by tag when `revalidateTag()` runs (Cloudflare, Vercel,
+  Netlify). It goes through the same `fetch`. Without it nothing is purged. See
+  [Purging the CDN by tag](/docs/caching#purging-the-cdn-by-tag).
 
 Nothing else connects anywhere. No telemetry, no update checks, no license checks, no fonts or scripts from a CDN.
 

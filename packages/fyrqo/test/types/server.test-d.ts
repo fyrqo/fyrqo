@@ -11,6 +11,7 @@ import {
   type CacheEntry,
   type CacheHeader,
   type CacheStore,
+  type CdnPurge,
   defer,
   type EndpointHandler,
   type EndpointId,
@@ -132,6 +133,11 @@ expectTypeOf<HandleError>()
   .toEqualTypeOf<'request' | 'stream' | 'regenerate' | 'error-page' | 'background' | 'job'>()
 expectTypeOf<Init>().toEqualTypeOf<(input: { env: Record<string, unknown> }) => unknown>()
 expectTypeOf<AuditSink>().toEqualTypeOf<(event: router.AuditEvent) => unknown>()
+// `cdn`: the app's own purge by tag, for any CDN; the tag header is optional.
+expectTypeOf<CdnPurge['purge']>().toEqualTypeOf<(tags: readonly string[]) => Promise<void>>()
+expectTypeOf<{ purge: () => Promise<void> }>().toExtend<CdnPurge>()
+// @ts-expect-error a purge is asynchronous
+expectTypeOf<{ purge: () => void }>().toExtend<CdnPurge>()
 // @ts-expect-error a handle answers with a Response
 export const noAnswer: Handle = () => 'ok'
 

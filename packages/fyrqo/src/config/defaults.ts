@@ -250,7 +250,6 @@ export const ETAG = true
 // Rendering
 /** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */
 export const RENDER_TIMEOUT = 10_000
-
 /** `session.cookie`: the session cookie's name (`__Host-`: Secure, Path=/, no Domain; dropped in `fyrqo dev`). */
 export const SESSION_COOKIE = '__Host-fyrqo-session'
 /** `session.maxAge`: seconds a session lasts from when it starts (absolute timeout). */
@@ -265,6 +264,20 @@ export const SESSION_STORE = 'cookie'
 export const SESSION_KV_PREFIX = 'fyrqo:session:'
 /** `rateLimit` rules count per client address unless they say otherwise. */
 export const RATE_LIMIT_KEY = 'ip'
+/** `app.cdn`: each host's purge API (`{zone}`: the zone id), tag header and credential variables (`env`). */
+export const CDN_PURGE_CLOUDFLARE = 'https://api.cloudflare.com/client/v4/zones/{zone}/purge_cache'
+export const CDN_PURGE_VERCEL = 'https://api.vercel.com/v1/edge-cache/invalidate-by-tags'
+export const CDN_PURGE_NETLIFY = 'https://api.netlify.com/api/v1/purge'
+export const CDN_CLOUDFLARE_TAG_HEADER = 'Cache-Tag'
+export const CDN_VERCEL_TAG_HEADER = 'Vercel-Cache-Tag'
+export const CDN_NETLIFY_TAG_HEADER = 'Netlify-Cache-Tag'
+export const CDN_CLOUDFLARE_TOKEN_ENV = 'CLOUDFLARE_API_TOKEN'
+export const CDN_CLOUDFLARE_ZONE_ENV = 'CLOUDFLARE_ZONE_ID'
+export const CDN_VERCEL_TOKEN_ENV = 'VERCEL_TOKEN'
+export const CDN_VERCEL_PROJECT_ENV = 'VERCEL_PROJECT_ID'
+export const CDN_VERCEL_TEAM_ENV = 'VERCEL_TEAM_ID'
+export const CDN_NETLIFY_TOKEN_ENV = 'NETLIFY_PURGE_API_TOKEN'
+export const CDN_NETLIFY_SITE_ENV = 'NETLIFY_SITE_ID'
 /** Seconds the first answer to an `Idempotency-Key` is kept for repeats (`export const idempotent`). */
 export const IDEMPOTENCY_TTL = 86_400
 /**

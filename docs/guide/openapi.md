@@ -402,7 +402,8 @@ To send a token with every call instead, `onRequest` sets it (see [hooks](#timeo
   A request to `/users` with `Api-Version: 2` is answered by `src/routes/v2/users`, when that endpoint exists; otherwise the path is routed as it is (so `/health` keeps working, and an unknown version is a 404). `default` is the version of a request without the header; without it, such a request is routed as its path says. A path version wins: `/v1/users` stays version 1 whatever the header says.
   - `path` (default `'/v{version}'`) says where the versions are, below `api.base`: `'/api/v{version}'` for `src/routes/api/v2/…`, `'/{version}'` for date folders such as `src/routes/2026-12-01/…`. A version is letters, digits, `_`, `.` and `-`, a letter or digit first.
   - Every endpoint answer gets `Vary: Api-Version`, so caches keep the versions apart, and an endpoint picked by the header is never served from the [response cache](/docs/caching), which keys on the URL.
-  - A browser on another origin sends the header after a CORS preflight: when `backend.cors.headers` lists the allowed headers, add it there.
+  - A browser on another origin sends the header after a CORS preflight: when `backend.cors.headers` lists the allowed headers, add it there. The preflight itself has no version header, so it gets the CORS of the version a request without one would get (`default`).
+  - The endpoint picked by the header has its own [route rules](/docs/routing#route-rules) (its layouts', its own, its method's), over the config's `rules` for the URL requested.
 
 ## Deprecation and sunset
 

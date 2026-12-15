@@ -1,17 +1,71 @@
 import { type HeaderRule, headerRules, scriptHash, securityRule } from '#config/headers'
+import { cacheControlOf, type Rules } from '#router'
 import { type AppOptions, type ClientManifest, inlineScriptBodies } from '#server'
 import type { ResolvedConfig } from './config.ts'
 
 /**
  * `security` and `headers` from the config as the rules every host applies: the security rule first (with the CSP
- * hashes of every inline script this build writes), then the app's rules in order.
+ * hashes of every inline script this build writes), then the app's rules in order, then the `headers` of `rules`.
  */
 export async function resolveHeaderRules(
-  config: Pick<ResolvedConfig, 'security' | 'headers' | 'stage'>,
+  config: Pick<ResolvedConfig, 'security' | 'headers' | 'stage'> & {
+    rules?: Record<string, Rules>
+  },
   manifest: ClientManifest,
   options: AppOptions,
   stage = config.stage,
 ): Promise<Required<HeaderRule>[]> {
   const hashes = await Promise.all(inlineScriptBodies(manifest, options).map(scriptHash))
-  return [securityRule(config.security, stage, hashes), ...headerRules(config.headers)]
+  const own = headerRules(config.headers)
+  return [
+    securityRule(config.security, stage, hashes),
+    ...own,
+    ...ruleHeaderRules(config.rules, own),
+  ]
+}
+
+/**
+ * The `headers` of the config's `rules` as header rules, after `before` (the `headers` option, their shorthand).
+ * `headers: null` removes, on its paths, every header the rules before it set.
+ */
+export function ruleHeaderRules(
+  rules: Record<string, Rules> | undefined,
+  before: readonly HeaderRule[],
+): Required<HeaderRule>[] {
+  const names = new Set(before.flatMap((r) => Object.keys(r.set ?? {})))
+  const out: Required<HeaderRule>[] = []
+  for (const [path, r] of Object.entries(rules ?? {})) {
+    if (r.headers === undefined) continue
+    if (r.headers === null) {
+      out.push({ path, set: {}, remove: [...names] })
+      continue
+    }
+    for (const rule of headerRules({ [path]: r.headers })) {
+      for (const name of Object.keys(rule.set)) names.add(name)
+      out.push(rule)
+    }
+  }
+  return out
+}
+
+/**
+ * The `cache` of the config's `rules` as `Cache-Control` rules for the files a host serves itself (prerendered
+ * pages, `public/`); the build's own hashed files keep `immutable`. A server answers its routes by the rules
+ * themselves: these are for the files.
+ */
+export function ruleCacheRules(
+  rules: Record<string, Rules> | undefined,
+  immutable: { prefix: string; cacheControl: string },
+): Required<HeaderRule>[] {
+  const out: Required<HeaderRule>[] = Object.entries(rules ?? {}).flatMap(([path, r]) => {
+    const value = r.cache === null ? undefined : cacheControlOf(r.cache)
+    return value === undefined ? [] : [{ path, set: { 'Cache-Control': value }, remove: [] }]
+  })
+  if (out.length > 0)
+    out.push({
+      path: `${immutable.prefix}*`,
+      set: { 'Cache-Control': immutable.cacheControl },
+      remove: [],
+    })
+  return out
 }

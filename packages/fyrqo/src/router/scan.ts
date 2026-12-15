@@ -16,6 +16,8 @@ export interface RouteFile {
   endpoint?: string
   /** Layout files from the root down to this route. */
   layouts: string[]
+  /** An endpoint alone: the layouts above it, which don't wrap it but whose `rules` cover it (RFC 0019 §7). */
+  ruleLayouts?: string[]
   /** Nearest `+error` at or above this route. */
   error?: BoundaryFile
   /** Nearest `+404` at or above this route. */
@@ -138,11 +140,13 @@ export async function scanRoutes(dir: string, options: ScanOptions = {}): Promis
       entries.push([pattern, { page: both.page }], [mounted, { endpoint: both.endpoint }])
     else entries.push([mounted, both])
     for (const [at, entry] of entries) {
+      const chain = layoutChain(routeDir)
       const route: RouteFile = {
         id: routeDir || '/',
         pattern: at,
         ...entry,
-        layouts: entry.page ? layoutChain(routeDir) : [],
+        layouts: entry.page ? chain : [],
+        ...(!entry.page && chain.length > 0 ? { ruleLayouts: chain } : {}),
       }
       const nearestLoading = nearest(loading, routeDir)
       if (nearestLoading && entry.page) route.loading = nearestLoading.file

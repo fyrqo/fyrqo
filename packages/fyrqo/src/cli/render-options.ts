@@ -1,5 +1,7 @@
 import { hasMethods } from '#config/guards'
 import type { RouteDef } from '#router'
+import { buildRules } from '#router/rules'
+import type { RulesByPath } from '#spec'
 
 /** Where the build's routes are going: a serverless host (no timers), a static host (no server). */
 export interface RenderHost {
@@ -17,6 +19,7 @@ export function checkRenderOptions(
   routes: readonly RouteDef[],
   host: RenderHost,
   warn: (message: string) => void,
+  paths?: readonly RulesByPath[],
 ): void {
   for (const route of routes) {
     for (const mod of [route.page, route.endpoint]) {
@@ -32,10 +35,11 @@ export function checkRenderOptions(
           warn(
             `[fyrqo] ${route.pattern}: \`${name}\` applies to GET answers, and this endpoint has no GET.`,
           )
-    for (const mod of [route.page, endpoint?.GET ? endpoint : undefined]) {
-      const revalidate = mod?.revalidate
+    for (const target of [route.page ? 'page' : '', endpoint?.GET ? 'GET' : ''].filter(Boolean)) {
+      // The route's rules: `export const revalidate`, a layout's or the config's `rules`.
+      const revalidate = buildRules(route, target, paths).revalidate
       if (revalidate === undefined) continue
-      const every = typeof revalidate === 'object' ? revalidate.every : undefined
+      const every = revalidate.every
       if (every !== undefined && host.serverless)
         warn(
           `[fyrqo] ${route.pattern}: \`revalidate.every\` needs a server that keeps time, and ${host.serverless} has none. A copy is refreshed by the first request after ${every} s, and by revalidatePath() / revalidateTag().`,

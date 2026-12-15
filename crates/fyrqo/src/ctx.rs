@@ -19,7 +19,11 @@ pub struct Ctx {
     pub(crate) route_id: Option<Arc<str>>,
     pub platform: Arc<dyn Platform>,
     pub(crate) body: Mutex<Option<Body>>,
-    body_limit: Option<usize>,
+    /// The route rules of this request (RFC 0019 §7), once routed: its body limit, and what `App::fetch` puts on the
+    /// answer (headers, CORS, the CDN's tags). Shared by the copies made past routing.
+    pub(crate) rules: Arc<std::sync::OnceLock<Arc<crate::spec::RouteRules>>>,
+    /// `app.cdn`: where `revalidate_tag` purges the CDN's copies too.
+    pub(crate) cdn: Option<Arc<crate::spec::CdnOptions>>,
     /// Values hooks put here for loaders (`ctx.locals.user`).
     pub locals: Mutex<Object>,
     /// Typed values for Rust code (`ctx.extensions.lock().insert(user)`).
@@ -82,7 +86,8 @@ impl Ctx {
             route_id: None,
             platform,
             body: Mutex::new(Some(body)),
-            body_limit: None,
+            rules: Arc::default(),
+            cdn: None,
             locals: Mutex::new(Object::new()),
             extensions: Mutex::new(parts.extensions),
             out_headers: Mutex::new(HeaderMap::new()),
@@ -134,7 +139,8 @@ impl Ctx {
             route_id,
             platform: self.platform.clone(),
             body: Mutex::new(self.body.lock().ok().and_then(|mut b| b.take())),
-            body_limit: self.body_limit,
+            rules: self.rules.clone(),
+            cdn: self.cdn.clone(),
             locals: Mutex::new(self.locals.lock().map(|l| l.clone()).unwrap_or_default()),
             extensions: Mutex::new(self.extensions.lock().map(|e| e.clone()).unwrap_or_default()),
             out_headers: Mutex::new(self.out_headers.lock().map(|h| h.clone()).unwrap_or_default()),
@@ -416,8 +422,15 @@ impl Ctx {
         }
     }
     /// Drops every cached copy whose route lists `tag` in `revalidate.tags`: `revalidateTag('news')`. A render of
-    /// such a copy on its way is not cached. The tags are this instance's.
+    /// such a copy on its way is not cached. The tags are this instance's. With `app.cdn`, the CDN's copies are
+    /// purged too (a failure is logged).
     pub async fn revalidate_tag(&self, tag: &str) {
+        self.drop_tag(tag).await;
+        if let Some(cdn) = &self.cdn {
+            crate::cdn::purge(cdn, &[tag.to_string()], self.platform.clone()).await;
+        }
+    }
+    async fn drop_tag(&self, tag: &str) {
         let keys: Vec<String> = self
             .cache_index
             .as_ref()
@@ -592,10 +605,14 @@ impl Ctx {
         Ctx::new(parts, Url::new("http", "localhost", "/"), Body::default(), platform)
     }
 
-    /// The request body (once).
+    /// The request body (once). Past the route's `bodyLimit`, a 413.
     pub async fn bytes(&self) -> Result<Bytes> {
         let body = self.body.lock().ok().and_then(|mut b| b.take()).unwrap_or_default();
-        body.bytes(self.body_limit).await.map_err(|e| Error::Other(e.to_string()))
+        let limit = self.rules.get().and_then(|r| r.body_limit).and_then(|n| usize::try_from(n).ok());
+        body.bytes(limit).await.map_err(|e| match limit {
+            Some(_) if e.to_string() == crate::body::TOO_LARGE => crate::error(413, "Payload Too Large"),
+            _ => Error::Other(e.to_string()),
+        })
     }
     /// The body as text, decoded as `request.text()` decodes it (a leading byte-order mark is dropped).
     pub async fn text(&self) -> Result<String> {

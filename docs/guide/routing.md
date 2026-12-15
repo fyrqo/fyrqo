@@ -98,6 +98,83 @@ export default function Layout(props: LayoutProps<'/'>) {
 
 Layouts nest from the routes root down. They can also export `loader` and `head`. A page's `head` overrides its layouts' values. A layout's id is its folder, route groups kept: `LayoutProps<'/(app)'>`.
 
+## Route rules
+
+How a route is served (its cache, rate limit, headers, CORS, body limit, timeout, response cache and prerendering) is
+one set of rules, which you write at any of four levels:
+
+```ts
+// fyrqo.config.ts: by path, applied in order
+export default defineConfig({
+  rules: {
+    '/**': { cache: 'no-cache' },
+    '/api/**': { rateLimit: { limit: 100, window: 60 }, bodyLimit: 1_000_000, timeout: '10s' },
+    '/feeds/**': { cache: { public: true, maxAge: 300 }, headers: { 'X-Robots-Tag': 'noindex' } },
+  },
+})
+```
+
+```ts
+// src/routes/admin/+layout.tsx: everything below it, its endpoints too
+export const rules = { cache: 'private', rateLimit: { limit: 20, window: 60, key: 'session' } }
+```
+
+```ts
+// src/routes/api/upload/+server.ts: the route, and one of its methods
+export const rules = { timeout: '30s' }
+
+export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: { origins: ['https://app.example.com'] } } }, handler)
+```
+
+| Key | What | Default |
+| --- | --- | --- |
+| `cache` | `Cache-Control` when the handler sets none: a string, the directives as an object, `false` for `no-store` | pages `no-cache` |
+| `rateLimit` | `{ limit, window, key }`: past `limit` requests per `window` seconds, a 429 before anything of the route runs | none |
+| `headers` | Response headers by name; `null` removes one | none |
+| `cors` | Cross-origin access in place of `backend.cors`; `false` turns it off | `backend.cors` |
+| `bodyLimit` | Largest request body in bytes: a 413 above it (within `server.limits.bodyBytes`, which the server checks first) | none |
+| `timeout` | Milliseconds (or `'30s'`) the route may take to answer: the 504 error page past it | none |
+| `revalidate` | The [response cache](/docs/caching#cached-routes-revalidate): `60`, or `{ after, every, stale, tags }` | none |
+| `prerender` | Rendered at build time | `false` |
+
+- **Precedence.** The config's path rules, then the layouts from the outside in, then the route (`+page` or
+  `+server`), then the method. The most specific level wins, key by key. `headers` merge by name.
+- **`null` turns a key off** at any level: `rules: { rateLimit: null }` in a route frees it of the limit `/api/**`
+  sets, and `headers: { 'X-Robots-Tag': null }` removes one header.
+- **The handler still wins.** A header your code sets on its response (`setHeader` in a loader, a `+server.ts`
+  response, hooks) is kept over every rule.
+- **Shorthands.** `export const cache`, `rateLimit`, `revalidate` and `prerender` are the same as those keys of
+  `rules` in the module (`rules` wins when both set one), and the `headers` option is a path rule's `headers`.
+- **Paths** are written as in `headers`: a base path covers what is under it, `*` is one segment, and `**` is any
+  number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`).
+- A rate limit counts per place it was written: the config path (`/api/**`), the layout (`admin/+layout`), the route.
+  The config's `rateLimit` option still adds its own limits on top.
+- **With the API's [security and versions](/docs/openapi#versions).** A request is refused in this order: a rate
+  limit's 429, then under `api.securityCheck: 'enforce'` a missing credential's 401, then a body limit's 413, before
+  any guard or hook runs. The 401 comes first because both only read headers, and a caller that may not call the
+  operation learns nothing of its limits, nor has a body without `Content-Length` read. An endpoint picked by its
+  version header (`Api-Version: 2` at `/users`) has the rules of its version's route (`v2/+layout`, `v2/users/+server`,
+  its method) over the config's rules for the URL requested (`/users`), and its `timeout`'s 504 carries the
+  operation's `Deprecation`, `Sunset` and `Vary`. A preflight has no version header, so it gets the CORS of the
+  version a request without one would get (`api.version.default`).
+- Both runtimes follow the same rules: the build resolves the levels once, and the Rust runtime gets them with the
+  route.
+- On the static adapter, `cache` and `headers` go into `_headers`; a rate limit is a build error (the paths would be
+  open), and `cors`, `bodyLimit` and `timeout` are warnings naming the rule.
+
+`fyrqo routes` prints each route's effective rules, for its page and each method, and where each value came from:
+
+```text
+✓ /admin/users  page + endpoint
+    page    cache: private  ← admin/+layout
+    GET     rateLimit: 20 per 60s by session  ← admin/+layout
+    POST    bodyLimit: 1000000 bytes  ← /api/**
+```
+
+A rule export that is not a literal (computed from other values) is listed as such: it is known when the route runs.
+The OpenAPI document shows each operation's rate limit (`x-rate-limit`, and the 429 with its `RateLimit` headers) and
+its `Cache-Control`.
+
 ## Typed routes
 
 `fyrqo dev`, `fyrqo build` and `fyrqo sync` write `.fyrqo/types/routes.d.ts`: every route id with its params, and the page, layout and endpoint modules behind it. Types take a route id and read the rest from the files:

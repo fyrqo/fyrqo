@@ -176,6 +176,129 @@ const ApiOptions = s
   .named('ApiOptions')
   .describe('What the runtimes enforce of `api`: security schemes and versions (RFC 0019).')
 
+// ---------------------------------------------------------------- route rules (RFC 0019 §7)
+
+const NamedRateLimit = s
+  .object({
+    name: s
+      .string()
+      .describe(
+        'What the count is kept under: where the limit was set (`/api/**`, `admin/+layout`, `users/+server POST`).',
+      ),
+    rule: RateLimitRule,
+  })
+  .named('NamedRateLimit')
+  .describe("A route rule's rate limit, with the name its count is kept under.")
+
+const RuleHeaders = s
+  .object({
+    set: s.record(s.string()).default({}).describe('Headers to set, by name.'),
+    remove: s.array(s.string()).default([]).describe('Headers to remove, by name.'),
+  })
+  .named('RuleHeaders')
+  .describe(
+    "The `headers` of a route's rules (its layouts', its own, its method's), merged by name.",
+  )
+
+const RuleRevalidate = s
+  .object({
+    after: s.number().min(0).optional().describe('Seconds a copy is fresh.'),
+    every: s.number().min(0).optional().describe('Seconds between timed refreshes.'),
+    stale: s
+      .union([s.number().min(0), s.literal(false)])
+      .optional()
+      .describe(
+        'Seconds past fresh a stale copy may be served; `false`: never. Default `app.revalidate.stale`.',
+      ),
+    tags: s.array(s.string()).default([]).describe('Names `revalidateTag()` drops the copies by.'),
+  })
+  .named('RuleRevalidate')
+  .describe('`revalidate` as an object (`60` is `{ after: 60 }`).')
+
+const RouteRules = s
+  .object({
+    cache: s
+      .string()
+      .optional()
+      .describe('`Cache-Control` of the answer when the handler sets none.'),
+    rateLimit: NamedRateLimit.optional(),
+    headers: RuleHeaders.optional(),
+    cors: s
+      .union([CorsOptions, s.literal(false)])
+      .optional()
+      .describe('Cross-origin access for this path or route, in place of `backend.cors`.'),
+    bodyLimit: u64().optional().describe('Largest request body, in bytes (413 above).'),
+    timeout: u64().optional().describe('Milliseconds the route may take to answer (504 past it).'),
+    revalidate: RuleRevalidate.optional(),
+    prerender: s.boolean().optional().describe('Rendered once, at build time.'),
+    off: s
+      .array(s.string())
+      .default([])
+      .describe('The keys set to `null`: they turn off what a less specific level set.'),
+    from: s
+      .record(s.string())
+      .default({})
+      .describe('Where each key came from: a config path, a layout, a route, a method.'),
+  })
+  .named('RouteRules')
+  .describe(
+    'Route rules (RFC 0019 §7), resolved: one level, or several merged with the most specific winning per key.',
+  )
+
+const RulesByPath = s
+  .object({
+    path: s
+      .string()
+      .describe('The path pattern, as `headers` takes it (`/api`, `/api/**`, `/docs/*`).'),
+    rules: RouteRules,
+  })
+  .named('RulesByPath')
+  .describe('`rules` from the config: the rules of the paths a pattern matches, in order.')
+
+const RouteRuleSet = s
+  .object({
+    page: RouteRules.optional().describe("The page's: its layouts', then its own."),
+    methods: s
+      .record(RouteRules)
+      .default({})
+      .describe("The endpoint's, by method: its layouts', the endpoint's, then the method's."),
+  })
+  .named('RouteRuleSet')
+  .describe(
+    "A route's rules as the build resolved them (layouts outside in, the route, the method): the config's path rules go under them per request.",
+  )
+
+const CdnHost = s.enum(['cloudflare', 'vercel', 'netlify']).named('CdnHost')
+
+const CdnOptions = s
+  .object({
+    host: CdnHost.describe(
+      'Whose purge API `revalidateTag()` calls, and whose tag header the answers carry.',
+    ),
+    tagHeader: s
+      .string()
+      .optional()
+      .describe(
+        'The response header that tags cached answers. Default per host: `Cache-Tag`, `Vercel-Cache-Tag`, `Netlify-Cache-Tag`.',
+      ),
+    env: s
+      .object({
+        token: s.string().optional().describe('The API token.'),
+        zone: s.string().optional().describe('Cloudflare: the zone id.'),
+        project: s.string().optional().describe('Vercel: the project id or name.'),
+        team: s.string().optional().describe('Vercel: the team id.'),
+        site: s.string().optional().describe('Netlify: the site id.'),
+      })
+      .default({})
+      .describe(
+        'The names of the environment variables that hold the credentials, in place of the defaults.',
+      ),
+  })
+  .named('CdnOptions')
+  .describe(
+    "Purging the CDN by tag: `revalidateTag()` also drops the host CDN's copies. A failed purge is logged, never thrown.",
+  )
+
 const FetchOptions = s
   .object({
     timeoutMs: u64()
@@ -829,6 +952,13 @@ const AppOptions = s
         "Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own.",
       ),
     api: ApiOptions.optional(),
+    rules: s
+      .array(RulesByPath)
+      .optional()
+      .describe(
+        '`rules` from `fyrqo.config.ts`, by path in order (their headers are in `headers`): under the rules of the layouts, the route and the method.',
+      ),
+    cdn: CdnOptions.optional(),
     dev: s.boolean().default(false).describe('Set by `fyrqo dev`.'),
   })
   .named('AppOptions')
@@ -1338,6 +1468,7 @@ export const SPEC = {
   AppOptions: { schema: AppOptions, crate: 'fyrqo' },
   ClientManifest: { schema: ClientManifest, crate: 'fyrqo' },
   Operation: { schema: Operation, crate: 'fyrqo' },
+  RouteRuleSet: { schema: RouteRuleSet, crate: 'fyrqo' },
   ContractSchemas: { schema: ContractSchemas, crate: 'fyrqo' },
   ServeOptions: { schema: ServeOptions, crate: 'fyrqo-server' },
   JobsManifest: { schema: JobsManifest, crate: 'fyrqo' },
@@ -1393,6 +1524,14 @@ export const NAMED = [
   SessionOptions,
   RateLimitRule,
   RateLimitKey,
+  NamedRateLimit,
+  RuleHeaders,
+  RuleRevalidate,
+  RouteRules,
+  RulesByPath,
+  RouteRuleSet,
+  CdnHost,
+  CdnOptions,
   JsonSchema,
   Levels,
   LimitOptions,

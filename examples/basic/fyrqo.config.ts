@@ -27,4 +27,11 @@ export default defineConfig({
   // `fetch` in server code (/api/upstream): a smaller body cap than the default, which the parity script reaches.
   server: { profile: true, fetch: { responseBytes: 100_000 } },
   budgets: { clientJs: 6 },
+  // Route rules by path (RFC 0019 §7): /api/rules sets its own over these.
+  rules: {
+    '/api/rules/**': {
+      cache: 'no-store',
+      headers: { 'X-Rules': 'path', 'X-Path': 'yes', 'X-Robots-Tag': 'noindex' },
+    },
+  },
 })

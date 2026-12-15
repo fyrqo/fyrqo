@@ -263,7 +263,10 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
     const config = await loadConfig(root, 'production', overrides)
     const lists = config.backend.routes
     console.log(
-      formatRouteReport(await routeReport(config.routesDir, lists, config.api.base), lists),
+      formatRouteReport(
+        await routeReport(config.routesDir, lists, config.api.base, config.app.rules),
+        lists,
+      ),
     )
     return
   }
@@ -293,8 +296,11 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       routes: RouteDef[]
     }
     const serverless = serverlessHost(config)
-    checkRenderOptions(routes, { ...(serverless ? { serverless } : {}), static: isStatic }, (m) =>
-      console.warn(`  ${m}`),
+    checkRenderOptions(
+      routes,
+      { ...(serverless ? { serverless } : {}), static: isStatic },
+      (m) => console.warn(`  ${m}`),
+      config.app.rules,
     )
     const storeNote = storeObjectNote(config.app.cache)
     if (storeNote) console.warn(`  ${storeNote}`)
@@ -339,7 +345,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       assetsPrefix: config.assetsPrefix,
       serverEntry: result.serverEntry,
       prerendered,
-      headers: result.headers,
+      headers: result.fileHeaders,
       immutable: {
         prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
         cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,

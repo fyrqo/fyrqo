@@ -93,6 +93,15 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.session.secretEnv` | `string` | `"SESSION_SECRET"` | The environment variable (or platform binding) holding the session keys, comma-separated: the first encrypts, any decrypts, so keys rotate without signing anyone out. 32+ characters each. |
 | `app.session.store` | `"cookie" \| "kv"` | `"cookie"` | Where the data is: `cookie`, encrypted in the cookie (nothing to set up); `kv`, in `ctx.kv` under the session's id with only the id in the cookie, so a session can be ended on the server (delete its key) and hold more than a cookie can. A `SessionStore` of your own goes where the handler is made (`createApp`, TS runtime; `App::builder().session_store(…)` in Rust). |
 | `app.rateLimit` | `object of object` | — | Rate limits by path (`{ '/login': { limit: 5, window: 60 } }`; a path covers what is under it), counted in `ctx.kv`: past the limit, a 429 with the IETF `RateLimit` headers and `Retry-After`. A route's `export const rateLimit` adds its own. Both runtimes. |
+| `app.cdn` | `object` | — | Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too (a failure is logged). Both runtimes. For another CDN, export `cdn` from src/hooks.ts (TypeScript runtime only). |
+| `app.cdn.host` | `"cloudflare" \| "vercel" \| "netlify"` | — | Whose purge API to call. Never inferred from the adapter. |
+| `app.cdn.tagHeader` | `string` | — | The response header that tags the answers of routes with `revalidate.tags`. Default `Cache-Tag`, `Vercel-Cache-Tag` or `Netlify-Cache-Tag`, by host. |
+| `app.cdn.env` | `object` | — | The environment variables that hold the credentials. |
+| `app.cdn.env.token` | `string` | — | The API token. Default `CLOUDFLARE_API_TOKEN`, `VERCEL_TOKEN` or `NETLIFY_PURGE_API_TOKEN`, by host. |
+| `app.cdn.env.zone` | `string` | `"CLOUDFLARE_ZONE_ID"` | Cloudflare: the zone id. |
+| `app.cdn.env.project` | `string` | `"VERCEL_PROJECT_ID"` | Vercel: the project id or name. |
+| `app.cdn.env.team` | `string` | `"VERCEL_TEAM_ID"` | Vercel: the team id. |
+| `app.cdn.env.site` | `string` | `"NETLIFY_SITE_ID"` | Netlify: the site id. |
 | `app.revalidate` | `object` | — | Defaults for the routes' `export const revalidate`. |
 | `app.revalidate.stale` | `number \| boolean` | `86400` | Seconds past `after` a stale copy may be served while a fresh one renders, for routes that don't set `stale`. `false`: never serve a stale copy; the request waits for the fresh one. |
 | `app.cache` | `object` | — | The response cache of routes with `revalidate`. |
@@ -174,7 +183,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.tls.key` | `string` | — | Its private key: a PEM file. |
 | `server.tls.http3` | `boolean` | `true` | HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start. |
 | `server.tls.reload` | `number` | `60` | Seconds between checks for a renewed certificate, used without a restart. `0`: never. |
-| `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one). An exact path, or a prefix ending in `*`. Rules apply in order, after `security`, on every host and both runtimes. |
+| `rules` | `object of object` | — | Route rules by path (`{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`), in order: `cache`, `rateLimit`, `headers`, `cors`, `bodyLimit`, `timeout`, `revalidate`, `prerender`. A layout's, a route's and a method's `rules` go over them; the most specific wins per key, `null` turns one off. `**` is any depth. Both runtimes. |
+| `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one): the same as the `headers` of `rules`. A base path (`/docs` and what is under it), `*` for one segment, `**` for any number. Rules apply in order, after `security`, on every host and both runtimes. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |
 | `icon.src` | `string` | — | The source image: an SVG, or a PNG of at least 512×512. |
 | `icon.background` | `string` | `"#ffffff"` | Hex color behind the icon where it must be opaque (Apple touch, maskable and iOS icons). |
@@ -498,6 +508,9 @@ These can't be changed, and this is why.
 
 | Default | Value | Why it is fixed |
 | --- | --- | --- |
+| `CDN_PURGE_CLOUDFLARE` | `"https://api.cloudflare.com/client/v4/zones/{zone}/purge_…` | Cloudflare's purge-by-tag API (`app.cdn`). |
+| `CDN_PURGE_VERCEL` | `"https://api.vercel.com/v1/edge-cache/invalidate-by-tags"` | Vercel's invalidate-by-tag API (`app.cdn`). |
+| `CDN_PURGE_NETLIFY` | `"https://api.netlify.com/api/v1/purge"` | Netlify's purge API (`app.cdn`). |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
 | `OTLP_BATCH` | `512` | Half of what most collectors accept in one request by default; a smaller batch only adds requests. |

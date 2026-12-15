@@ -11,6 +11,7 @@ import {
   TIMING_HEADER,
 } from '../packages/fyrqo/src/config/defaults.ts'
 import type { ClientManifest } from '../packages/fyrqo/src/spec/types.ts'
+import { apiCases, type Case, json } from './rust-parity-api.ts'
 
 const dir = resolve(process.argv[2] ?? 'examples/basic')
 const skipBuild = process.argv.includes('--no-build')
@@ -79,14 +80,7 @@ const { proc, origin } = await startLocal(
   '/_fyrqo/health',
 )
 
-interface Case {
-  path: string
-  method?: string
-  headers?: Record<string, string>
-  body?: string
-}
 const html = { accept: 'text/html' }
-const json = { 'content-type': 'application/json' }
 /** examples/basic covers every feature; other examples (rust-app) get a short list. */
 const basic = dir.endsWith(join('examples', 'basic'))
 const rustAppCases: Case[] = [
@@ -244,20 +238,7 @@ const basicCases: Case[] = [
   // derived Cache-Control.
   { path: '/api/edition' },
   { path: '/api/edition' },
-  // Security (`api.securityCheck: 'enforce'`), versions and deprecation (RFC 0019): a 401 with both challenges, then each credential; the version
-  // header picks the folder, a path version wins, an unknown one is the path's own 404. `Deprecation` and `Sunset`
-  // on every answer of /api/v1/greeting, `Vary: Api-Version` on every endpoint's.
-  { path: '/api/v1/greeting' },
-  { path: '/api/v1/greeting', headers: { authorization: 'Bearer' } },
-  { path: '/api/v1/greeting', headers: { authorization: 'bearer t0ken' } },
-  { path: '/api/v1/greeting', headers: { 'x-api-key': 'k' } },
-  { path: '/api/greeting', headers: { 'api-version': '1' } },
-  { path: '/api/greeting', headers: { 'api-version': '1', authorization: 'Bearer t' } },
-  { path: '/api/greeting?name=Ada', headers: { 'api-version': '2' } },
-  { path: '/api/v2/greeting', headers: { 'api-version': '1' } },
-  { path: '/api/greeting', headers: { 'api-version': '3' } },
-  { path: '/api/greeting', headers: { 'api-version': '../x' } },
-  { path: '/api/greeting' },
+  ...apiCases,
 ]
 /** examples/i18n: every locale, the redirects and 404s of locale routing, preferences. */
 const translated = dir.endsWith(join('examples', 'i18n'))

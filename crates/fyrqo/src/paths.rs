@@ -2,7 +2,8 @@
 //! `fyrqo/config/paths` has it in TS: the same cases in `tests/fixtures/paths.json` hold both to it.
 //!
 //! A pattern is a base: `/api` is `/api` and every path under it, by whole segments (never `/apiary`). `/` and
-//! `/*` are every path. Elsewhere `*` is any one segment, and inside a segment any run of characters. `exact`
+//! `/*` are every path. Elsewhere `*` is any one segment, and inside a segment any run of characters. `**` is any
+//! number of segments, none included; at the end it adds nothing to the base (`/api/**` is `/api`). `exact`
 //! matches the pattern's own path alone.
 
 use crate::spec::{PathRule, RouteLists};
@@ -41,12 +42,19 @@ fn segment_matches(want: &str, got: &str) -> bool {
 
 /// True if `path` is the pattern's path or under it; with `exact`, that path alone.
 pub fn path_matches(pattern: &str, path: &str, exact: bool) -> bool {
-    let want = segments(pattern);
-    let got = segments(path);
-    if got.len() < want.len() || (exact && got.len() != want.len()) {
-        return false;
+    // `**` takes any number of segments: a last one is the base and everything under it, `exact` or not.
+    matches_from(&segments(pattern), &segments(path), exact)
+}
+
+/// The pattern's segments from here against the path's: `**` takes any number of them.
+fn matches_from(want: &[&str], got: &[&str], exact: bool) -> bool {
+    match want.split_first() {
+        None => !exact || got.is_empty(),
+        Some((&"**", rest)) => (0..=got.len()).any(|i| matches_from(rest, &got[i..], exact)),
+        Some((w, rest)) => {
+            got.split_first().is_some_and(|(g, more)| segment_matches(w, g) && matches_from(rest, more, exact))
+        }
     }
-    want.iter().zip(got.iter()).all(|(w, g)| segment_matches(w, g))
 }
 
 /// True if `path` matches one of `rules`.

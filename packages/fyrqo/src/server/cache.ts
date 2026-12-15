@@ -100,6 +100,8 @@ export interface AppCache {
   tagged: Map<string, readonly string[]>
   /** Copies the build rendered (`prerender` with `revalidate`), by path, until first used or invalidated. */
   seed: Map<string, CacheEntry>
+  /** `app.cdn`: drops the CDN's copies of these tags too (never throws: a failure is logged). */
+  purge?: ((tags: readonly string[]) => Promise<void>) | undefined
 }
 
 /** Every app's cache, so `revalidatePath` and `revalidateTag` reach them all. */
@@ -170,7 +172,8 @@ export async function revalidatePath(path: string): Promise<void> {
 /**
  * Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so
  * the next request renders it fresh. A render of such a copy on its way when it is called is not cached. The tags
- * are this instance's: with a store shared between instances, call it where the copies were made.
+ * are this instance's: with a store shared between instances, call it where the copies were made. With `app.cdn`,
+ * the host's CDN drops its copies of the tag too (a failed purge is logged, not thrown).
  */
 export async function revalidateTag(tag: string): Promise<void> {
   const drop: [AppCache, string[]][] = []
@@ -184,6 +187,7 @@ export async function revalidateTag(tag: string): Promise<void> {
     drop.push([app, keys])
   }
   for (const [app, keys] of drop) for (const key of keys) await app.store.delete(key)
+  for (const app of apps) if (app.purge) await app.purge([tag])
 }
 
 /** `path` under a locale's prefix: `/blog` → `/es/blog`, `/` → `/es`. */

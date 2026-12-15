@@ -162,9 +162,20 @@ test('compiles an app: routes, layouts, endpoints, hooks, prerender list', async
   expect(app.code).toMatch(/e\.guard = Some\(fyrqo::app::load_fn\(/)
   expect(app.code).toContain('p.guard = None;')
   expect(app.code).toContain('e.idempotent = Some(fyrqo::defaults::IDEMPOTENCY_TTL);')
-  expect(app.code).toContain(
-    'e.rate_limit = Some(fyrqo::spec::RateLimitRule { limit: 5, window: 60, key: Some(fyrqo::spec::RateLimitKey::Session) });',
+  // `rateLimit` is a route rule: the build resolves the route's rules for each method (RFC 0019 §7).
+  const rules = app.code.match(
+    /r\.id = "api"\.to_string\(\); r\.rules = fyrqo::app::rule_set\((".*?[^\\]")\);/,
   )
+  expect(JSON.parse(JSON.parse(rules?.[1] ?? '""'))).toEqual({
+    methods: {
+      GET: {
+        off: [],
+        from: { rateLimit: 'api' },
+        rateLimit: { name: 'api', rule: { limit: 5, window: 60, key: 'session' } },
+      },
+    },
+  })
+  expect(app.code).not.toContain('e.rate_limit')
   expect(app.code).toContain('pub const PRERENDER: &[&str] = &["/"];')
   expect(app.files.length).toBe(5)
 })
@@ -245,6 +256,26 @@ test('drivers in src/hooks.ts are a build error for the Rust runtime that says w
   expect(() =>
     scanModule('/app/src/lib/x.ts', 'src/lib/x.ts', 'export const drivers = []'),
   ).not.toThrow()
+})
+
+test("the app's own CDN purge (cdn in src/hooks.ts) is left out of the Rust build, with a warning", async () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-rs-'))
+  const files: Record<string, string> = {
+    'src/routes/+page.tsx': 'export default function H() { return <h1>Home</h1> }',
+    'src/hooks.ts': [
+      "export const cdn = { tagHeader: 'Surrogate-Key', purge: async (tags) => { await fetch('https://cdn.test', { method: 'POST', body: JSON.stringify(tags) }) } }",
+      'export async function handle({ ctx, resolve }) { return resolve(ctx) }',
+    ].join('\n'),
+  }
+  for (const [f, s] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    writeFileSync(join(root, f), s)
+  }
+  const app = await compileRustApp({ root, srcDir: join(root, 'src') })
+  expect(app.tsOnly).toEqual([
+    '`cdn` in src/hooks.ts: the custom CDN purge runs only on the TypeScript runtime',
+  ])
+  expect(app.code).not.toContain('Surrogate-Key')
 })
 
 test('ctx.cookies and ctx.session compile to the Rust context', () => {

@@ -73,7 +73,6 @@ import type {
   RouteInfo,
 } from '#router'
 import {
-  cacheControlOf,
   contextStores,
   createMatcher,
   createPrefixMatcher,
@@ -94,6 +93,7 @@ import {
   notShared,
   waitUntil,
 } from './cache.ts'
+import { type CdnPurge, cdnTagHeader, purgeCdn, purgeOwn, withCdnTags } from './cdn.ts'
 import { lifecycleOf, type Operation, operationOf, unauthorized, versionPath } from './contract.ts'
 import { cookieNamed, createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
@@ -113,6 +113,7 @@ import { configureFetch } from './outbound.ts'
 import { field, platformEnv } from './platform.ts'
 import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
+import { limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
 import {
   collectState,
   escapeHtml,
@@ -242,6 +243,8 @@ export interface Hooks {
   init?: Init
   /** The app's own data drivers, in place of the `data` options of the same name (RFC 0023). */
   drivers?: Drivers
+  /** The app's own CDN purge by tag, for any CDN: in place of `app.cdn` (RFC 0019 §7). TypeScript runtime only. */
+  cdn?: CdnPurge
 }
 
 export interface App {
@@ -873,6 +876,14 @@ export function createHandler(app: App): Handler {
   // Without rules from the build (an app made by hand), the default security headers.
   const headerRules = app.options?.headers ?? [securityRule(undefined, 'production', [])]
   if (cors) checkCors(cors)
+  /** Route rules (RFC 0019 §7): `backend.cors`, the config's path rules, then each route's own. */
+  const rulesFor = rulesOf({ rules: app.options?.rules, cors: cors ?? undefined })
+  /** The rules a routed request was answered by: its headers and CORS go on the answer, last. */
+  const answeredBy = new WeakMap<Request, Spec.RouteRules>()
+  // Off unless the app asks (`app.cdn`, or `cdn` in src/hooks.ts, which wins), and never in dev.
+  const cdn = app.options?.dev ? undefined : app.options?.cdn
+  const ownCdn = app.options?.dev ? undefined : app.hooks?.cdn
+  const cdnTag = ownCdn ? ownCdn.tagHeader : cdn ? cdnTagHeader(cdn) : undefined
   /** `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts. */
   const nonces = wantsNonce(headerRules)
   /** `security.report`: pages compared with the build's inventory, after the response. */
@@ -1021,6 +1032,17 @@ export function createHandler(app: App): Handler {
     seed: app.seed,
     report: (e, ctx, key) => report(e, ctx, 'regenerate', 200, `regenerating ${key} failed`),
     buffered,
+    ...(ownCdn
+      ? { purge: (tags: readonly string[]) => purgeOwn(ownCdn, tags) }
+      : cdn
+        ? {
+            purge: (tags: readonly string[]) =>
+              purgeCdn(cdn, tags, (name) => {
+                const v = bindings?.[name] ?? readEnv(name)
+                return typeof v === 'string' ? v : undefined
+              }),
+          }
+        : {}),
   })
   const defaultStale = app.options?.revalidate?.stale ?? REVALIDATE_STALE
 
@@ -1051,10 +1073,11 @@ export function createHandler(app: App): Handler {
     ctx: RequestContext,
     requestHeaders: Headers,
     endpoint: EndpointModule | undefined,
+    own: Spec.RouteRules,
   ): CachedRoute | undefined {
     const leaf = endpoint ?? route.page
-    const rule = revalidateRule(leaf?.revalidate, defaultStale)
-    const cacheControl = cacheControlOf(leaf?.cache)
+    const rule = revalidateRule(own.revalidate, defaultStale)
+    const cacheControl = own.cache
     const method = ctx.request.method
     if (
       !rule ||
@@ -1080,11 +1103,12 @@ export function createHandler(app: App): Handler {
             route,
             endpoint,
             shared(ctx, request, new Headers()),
+            undefined,
             callEndpoint,
           )
         },
         alone: async () =>
-          withHeaders(await checkedAnswer(app, route, endpoint, ctx), requestHeaders),
+          withHeaders(await checkedAnswer(app, route, endpoint, ctx, cacheControl), requestHeaders),
       }
     const page = route.page
     if (!page) return undefined
@@ -1104,9 +1128,11 @@ export function createHandler(app: App): Handler {
           shared(ctx, request, headers),
           headers,
           route.loading,
+          cacheControl,
         )
       },
-      alone: () => renderPage(page, route.layouts, ctx, requestHeaders, route.loading),
+      alone: () =>
+        renderPage(page, route.layouts, ctx, requestHeaders, route.loading, cacheControl),
     }
   }
 
@@ -1266,7 +1292,9 @@ export function createHandler(app: App): Handler {
     layouts: LayoutModule[],
     ctx: RequestContext,
     headers: Headers,
-    loading?: LoadingModule,
+    loading: LoadingModule | undefined,
+    /** `Cache-Control` from the route's rules, else the framework's default for pages. */
+    cache: string | undefined,
   ): Promise<Response> {
     let form: unknown
     let status = 200
@@ -1329,7 +1357,7 @@ export function createHandler(app: App): Handler {
       },
     )
     if (!response.headers.has('cache-control')) {
-      response.headers.set('cache-control', cacheControlOf(page.cache) ?? CACHE_PAGE)
+      response.headers.set('cache-control', cache ?? CACHE_PAGE)
       // Only the framework's default: a `headers` rule in the config may replace it (`page.cache` too).
       defaulted.set(response, new Set(['cache-control']))
     }
@@ -1663,14 +1691,12 @@ export function createHandler(app: App): Handler {
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
     let found: ReturnType<typeof match>
-    // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
-    const versioned = versionPath(apiOptions?.version, request, url.pathname)
     let byVersion = false
     try {
-      const picked = versioned === undefined ? null : match(versioned)
-      byVersion =
-        versioned !== undefined && !!picked?.route.endpoint && isServed(versioned, base.platform)
-      found = picked && byVersion ? picked : match(loc ? loc.path : url.pathname)
+      // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
+      const picked = versionPick(request, url.pathname, base.platform)
+      byVersion = picked !== null
+      found = picked ?? match(loc ? loc.path : url.pathname)
     } catch (e) {
       // `/blog/%E0`: a malformed escape in a param is the client's error (400), as in Rust.
       if (!(e instanceof URIError)) throw e
@@ -1697,14 +1723,20 @@ export function createHandler(app: App): Handler {
     const record = observed(request)
     if (record) record.route = route.pattern
     let leafAfter: readonly After[] | undefined
-    /** The endpoint's operation for this method, once the request is known to be for it; `null` for a page. */
-    let operation: Operation | undefined | null = null
+    const read = request.method === 'GET' || request.method === 'HEAD'
+    const wantsPage = route.page !== undefined && read && wantsHtml(request)
+    // The route's rules (RFC 0019 §7): the config's path rules, its layouts', its own, its method's. An endpoint
+    // picked by its version header has its version's route, so its rules.
+    const own = rulesFor(route, targetOf(route, request.method, wantsPage), url.pathname)
+    answeredBy.set(request, own)
+    /**
+     * The endpoint's operation for this method; `null` for a page. Known before anything answers: the search's
+     * 400 and a timeout's 504 are the endpoint's answers too, as on the Rust runtime.
+     */
+    const operation: Operation | undefined | null =
+      route.endpoint && !wantsPage ? operationOf(route.endpoint, request.method) : null
     const routed = async (): Promise<Response> => {
       try {
-        const read = request.method === 'GET' || request.method === 'HEAD'
-        const wantsPage = route.page && read && wantsHtml(request)
-        // Known before the search is parsed: its 400 is the endpoint's answer too, as on the Rust runtime.
-        if (route.endpoint && !wantsPage) operation = operationOf(route.endpoint, request.method)
         // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
         const schema = route.page?.search ?? route.endpoint?.search
         if (schema !== undefined) {
@@ -1731,10 +1763,10 @@ export function createHandler(app: App): Handler {
         const leaf = route.endpoint && !wantsPage ? route.endpoint : route.page
         // Rate limits first: a refused request runs nothing of the app.
         const limits =
-          app.options?.rateLimit || leaf?.rateLimit
+          app.options?.rateLimit || own.rateLimit
             ? matchingRules(app.options?.rateLimit, url.pathname)
             : undefined
-        if (limits && leaf?.rateLimit) limits.push([route.id, leaf.rateLimit])
+        if (limits && own.rateLimit) limits.push([own.rateLimit.name, own.rateLimit.rule])
         if (limits && limits.length > 0) {
           const limited = await checkRateLimits(
             limits,
@@ -1750,9 +1782,18 @@ export function createHandler(app: App): Handler {
           }
           for (const [k, v] of limited.headers) headers.append(k, v)
         }
-        // A missing credential is a 401 before the guards and hooks that would verify it.
+        // A missing credential is a 401 before the guards and hooks that would verify it, and before `bodyLimit`:
+        // the check reads headers only, a body without `Content-Length` is not read for a client that may not call
+        // the operation, and that client learns nothing of its limits (as Fastify, whose auth runs in `onRequest`,
+        // before the body is parsed and its limit checked).
         const denied = operation && unauthorized(apiOptions, operation, ctx)
         if (denied) return answer(withHeaders(denied, headers))
+        // `bodyLimit`: a body over it is refused before anything of the app reads it.
+        if (own.bodyLimit !== undefined) {
+          const limited = await limitBody(ctx.request, own.bodyLimit)
+          if (limited instanceof Response) return answer(limited)
+          ctx.request = limited
+        }
         const guarding = guard(route, ctx, leaf)
         const guarded = guarding && (await guarding)
         if (guarded) return answer(withHeaders(guarded, headers))
@@ -1784,25 +1825,40 @@ export function createHandler(app: App): Handler {
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
           // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
-          const fromCache = byVersion ? undefined : cachedRoute(route, ctx, headers, endpoint)
+          const fromCache = byVersion ? undefined : cachedRoute(route, ctx, headers, endpoint, own)
           if (fromCache) return answer(await cached.serve(fromCache, ctx))
           return answer(
-            withHeaders(await once(() => checkedAnswer(app, route, endpoint, ctx)), headers),
+            withHeaders(
+              await once(() => checkedAnswer(app, route, endpoint, ctx, own.cache)),
+              headers,
+            ),
           )
         }
-        const fromCache = cachedRoute(route, ctx, headers, undefined)
+        const fromCache = cachedRoute(route, ctx, headers, undefined, own)
         if (fromCache) return answer(await cached.serve(fromCache, ctx))
         const page = route.page
         if (page)
           return answer(
-            await once(() => renderPage(page, route.layouts, ctx, headers, route.loading)),
+            await once(() =>
+              renderPage(page, route.layouts, ctx, headers, route.loading, own.cache),
+            ),
           )
         return new Response('Method Not Allowed', { status: 405 })
       } catch (e) {
         return fromThrown(e, ctx, headers, route)
       }
     }
-    const response = endpointAnswer(await routed(), operation, apiOptions?.version?.header)
+    // `timeout`: past it, the 504 error page; the route's work goes on, its answer unused. Either is the
+    // endpoint's answer: its operation's `Deprecation`, `Sunset` and `Vary` on the version header.
+    const response = endpointAnswer(
+      own.timeout === undefined
+        ? await routed()
+        : await within(routed(), own.timeout, () =>
+            fromThrown(error(504, 'Gateway Timeout'), ctx, headers, route),
+          ),
+      operation,
+      apiOptions?.version?.header,
+    )
     const after = hooksOf(app.hooks?.after, route.layouts, layoutAfter, leafAfter)
     if (after.length === 0) return response
     try {
@@ -1820,26 +1876,70 @@ export function createHandler(app: App): Handler {
       : Promise.resolve()
     return initialized
   }
+  /**
+   * `api.version`: the served endpoint of the version the request's header (or the default) names at `path`;
+   * `null` when there is none, and the path is routed as it is.
+   */
+  const versionPick = (
+    request: Request,
+    path: string,
+    platform: unknown,
+  ): ReturnType<typeof match> => {
+    const versioned = versionPath(apiOptions?.version, request, path)
+    const picked = versioned === undefined ? null : match(versioned)
+    return versioned !== undefined && picked?.route.endpoint && isServed(versioned, platform)
+      ? picked
+      : null
+  }
+  /** The CORS of a preflight: its path's, and the route's for the method it asks about. */
+  const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
+    const path = new URL(request.url).pathname
+    let found: ReturnType<typeof match> | undefined
+    try {
+      // Under `api.version`, the route a request with these headers gets: a browser's preflight has no version
+      // header, so the default version's.
+      found = versionPick(request, path, platform) ?? match(path)
+    } catch {
+      found = undefined
+    }
+    const asked = (request.headers.get('access-control-request-method') ?? '').toUpperCase()
+    const route = found?.route ?? null
+    const target = route?.endpoint && Reflect.get(route.endpoint, asked) ? asked : 'page'
+    return rulesFor(route, target, path).cors || undefined
+  }
   const respond: Handler = async (request, platform) => {
     // On hosts that never call `init` first (Workers, functions), the first request runs it.
     if (app.hooks?.init) await init(envOf(platform))
     // A preflight is not a request of the app's: nothing to time or route, as on the Rust runtime.
-    const record = cors && isPreflight(request) ? undefined : observe(request, platform, dev)
+    const corsAsked = isPreflight(request) ? preflightCors(request, platform) : undefined
+    if (corsAsked) return preflight(request, corsAsked)
+    const record = observe(request, platform, dev)
     const response = await answer(request, platform)
     return record ? withObserved(response, record) : response
   }
   const answer = async (request: Request, platform: unknown): Promise<Response> => {
     try {
-      if (cors && isPreflight(request)) return preflight(request, cors)
       const nonce = nonces ? newNonce() : undefined
       let response = finish(
         request,
         await handle(request, platform, nonce),
         app.options?.etag ?? ETAG,
       )
-      if (headerRules.length > 0) response = withHeaderRules(request, response, headerRules, nonce)
+      const own = answeredBy.get(request)
+      const tags = own?.revalidate?.tags
+      if (
+        cdnTag &&
+        tags &&
+        tags.length > 0 &&
+        (request.method === 'GET' || request.method === 'HEAD')
+      )
+        response = withCdnTags(response, cdnTag, tags)
+      const rules = routeHeaderRules(headerRules, own)
+      if (rules.length > 0) response = withHeaderRules(request, response, rules, nonce)
       if (reports) reportChanges(reports, request, response, platform)
-      return cors ? withCors(request, response, cors) : response
+      // The route's CORS, else its path's (a request no route answered).
+      const allowed = own ? own.cors : rulesFor(null, 'page', new URL(request.url).pathname).cors
+      return allowed ? withCors(request, response, allowed) : response
     } catch (e) {
       if (e instanceof Response) return e
       console.error('[fyrqo]', e)
@@ -1983,10 +2083,13 @@ async function runGuards(
   return undefined
 }
 
-/** An endpoint's answer, with its `export const cache` when the handler set no `Cache-Control`. */
-async function answerEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
+/** An endpoint's answer, with the `cache` of its rules when the handler set no `Cache-Control`. */
+async function answerEndpoint(
+  mod: EndpointModule,
+  ctx: RequestContext,
+  cache: string | undefined,
+): Promise<Response> {
   const response = await callEndpoint(mod, ctx)
-  const cache = cacheControlOf(mod.cache)
   if (cache === undefined || response.headers.has('cache-control')) return response
   try {
     response.headers.set('cache-control', cache)
@@ -2005,9 +2108,10 @@ async function checkedAnswer(
   route: RouteDef,
   mod: EndpointModule,
   ctx: RequestContext,
-  call = answerEndpoint,
+  cache: string | undefined,
+  call: typeof answerEndpoint = answerEndpoint,
 ): Promise<Response> {
-  const response = await call(mod, ctx)
+  const response = await call(mod, ctx, cache)
   const method = ctx.request.method
   return app.checkResponse && method !== 'HEAD'
     ? app.checkResponse(Reflect.get(mod, method), `${method} ${route.pattern}`, response)

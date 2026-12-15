@@ -5,7 +5,8 @@
  */
 import { type Program, parseSync } from 'oxc-parser'
 import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
-import type { RevalidateOptions } from '#router'
+import type { RevalidateOptions, Rules } from '#router'
+import type { RateLimit } from '#router/rules'
 import { findIslands } from '../islands.ts'
 import {
   type Binding,
@@ -22,13 +23,9 @@ import { jobRun, type ModuleKind, moduleKind, runtimePair, rustModName } from '.
 import {
   describesApi,
   type HookRef,
-  hookRefs,
   hookRole,
-  idempotentOf,
   isFnNode,
-  literalOf,
-  rateLimitOf,
-  renderOptionOf,
+  readOption,
   routeHandler,
   routeHooks,
 } from './options.ts'
@@ -65,7 +62,11 @@ export interface ModuleScan {
     ssr?: boolean
     search?: boolean
     /** `export const rateLimit = { limit, window, key }`, as literals. */
-    rateLimit?: { limit: number; window: number; key?: string }
+    rateLimit?: RateLimit
+    /** `export const rules = { … }` (RFC 0019 §7), as a literal. */
+    rules?: Rules
+    /** `export const cdn` in src/hooks.ts: the app's own CDN purge, which runs on the TypeScript runtime only. */
+    cdn?: boolean
     /** `export const idempotent = { ttl }`: the literal `ttl`, or `null` for the default. */
     idempotent?: number | null
     /** `export const before = [auth, background(log)]`: the hooks, by local name (RFC 0019 §6). */
@@ -73,7 +74,7 @@ export interface ModuleScan {
     /** `export const after = [headers, background(audit)]`. */
     after?: HookRef[]
     /** `export const POST = route({ before, after, … }, …)`: a method's own hooks, by exported local name. */
-    methods?: Record<string, { before?: HookRef[]; after?: HookRef[] }>
+    methods?: Record<string, { before?: HookRef[]; after?: HookRef[]; rules?: Rules }>
   }
 }
 
@@ -145,13 +146,17 @@ export function scanModule(
         const name = v.id.name as string
         if (exported && kind === 'hooks' && name === 'drivers')
           throw new PortableError(HINT.drivers, file, source, v.start)
+        if (exported && kind === 'hooks' && name === 'cdn') {
+          scan.options.cdn = true
+          continue
+        }
         const init = v.init ? unwrapTs(v.init) : null
         // A page's `action` may be a `route()` or `implement()` too (RFC 0019): its spec is `ACTION <pattern>`.
         const action = kind === 'page' && name === 'action'
         const routed = d.kind === 'const' && (kind === 'endpoint' || action) && routeHandler(init)
         if (routed) {
           const hooks = routeHooks(init, file, source, action)
-          if (hooks.before || hooks.after)
+          if (hooks.before || hooks.after || hooks.rules)
             scan.options.methods = { ...scan.options.methods, [name]: hooks }
           scan.locals.set(name, {
             name,
@@ -181,23 +186,8 @@ export function scanModule(
             node: v,
             init,
           })
-          if (exported && d.kind === 'const') {
-            if (name === 'prerender' || name === 'revalidate' || name === 'cache')
-              Object.assign(scan.options, renderOptionOf(name, init, file, source))
-            if (name === 'ssr' && typeof literalOf(init) === 'boolean')
-              scan.options.ssr = literalOf(init) as boolean
-            // The schema itself reaches the Rust runtime through operations.json.
-            if (name === 'search') scan.options.search = true
-            if (name === 'rateLimit') scan.options.rateLimit = rateLimitOf(init, file, source)
-            // A channel's `before` runs when a connection opens; nothing answers a channel's connection to `after`.
-            if (
-              (name === 'before' || (name === 'after' && kind !== 'channel')) &&
-              kind !== 'job' &&
-              kind !== 'module'
-            )
-              scan.options[name] = hookRefs(init, name, file, source)
-            if (name === 'idempotent') scan.options.idempotent = idempotentOf(init, file, source)
-          }
+          if (exported && d.kind === 'const')
+            readOption(scan.options, name, init, kind, file, source)
         }
         if (exported) scan.exports.set(name, name)
       }
@@ -513,7 +503,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
           )
       continue
     }
-    for (const h of Object.values(scan.options.methods?.[d.name] ?? {}).flat())
+    const { rules: _, ...methodHooks } = scan.options.methods?.[d.name] ?? {}
+    for (const h of Object.values(methodHooks).flat())
       if (scan.locals.get(h.name)?.kind !== 'fn')
         throw new PortableError(
           `\`${h.name}\` in \`${d.name}\`'s hooks must be a function declared in this module to be portable.`,

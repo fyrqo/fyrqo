@@ -14,7 +14,7 @@ import { brotliCompressSync } from 'node:zlib'
 import type { BuildMetafile, BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
-import { API_SECURITY_CHECK, SOURCEMAP_DIR } from '#config/defaults'
+import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
@@ -33,6 +33,7 @@ import {
 import { patternsError } from '#openapi/portable'
 import { type Contract, type ContractSchemas, contractSchemas } from '#realtime'
 import type { RouteDef } from '#router'
+import { buildRules, layoutSource } from '#router/rules'
 import {
   type BoundaryFile,
   endpointPrefixes,
@@ -68,7 +69,7 @@ import {
   writeEnvTypes,
 } from './env.ts'
 import { beforePaintScripts, type ReflectedStore, reflectModule } from './head-scripts.ts'
-import { resolveHeaderRules } from './headers.ts'
+import { resolveHeaderRules, ruleCacheRules } from './headers.ts'
 import {
   appI18nOptions,
   compileCatalogs,
@@ -187,8 +188,10 @@ export interface BuildResult {
   cssBytes: number
   /** Documents served at fixed paths (OpenAPI, API docs): part of the app options. */
   builtins: Builtin[]
-  /** Response header rules (`security` and `headers`), as every host applies them. */
+  /** Response header rules (`security`, `headers` and the headers of `rules`), as every host applies them. */
   headers: Required<HeaderRule>[]
+  /** The same, with the `cache` of `rules` for the files a host serves itself (`_headers`, the file server). */
+  fileHeaders: Required<HeaderRule>[]
   /** The page `head`: the config's, plus the icon and PWA tags. */
   head: string
   /** Every source file the bundler read (absolute paths): what `fyrqo dev` watches. */
@@ -255,6 +258,11 @@ async function writeServerEntry(
     if (r.page) parts.push(`page: ${name(r.page)}`)
     if (r.endpoint) parts.push(`endpoint: ${name(r.endpoint)}`)
     parts.push(`layouts: [${r.layouts.map(name).join(', ')}]`)
+    // An endpoint alone: the layouts above it are not rendered, but their rules cover it.
+    if (r.ruleLayouts) parts.push(`ruleLayouts: [${r.ruleLayouts.map(name).join(', ')}]`)
+    // Where each layout's rules come from: a rate limit's count is named by its layout.
+    const chain = (r.ruleLayouts ?? r.layouts).map((l) => layoutSource(config.routesDir, l))
+    if (chain.length > 0) parts.push(`layoutIds: ${JSON.stringify(chain)}`)
     if (r.loading) parts.push(`loading: ${name(r.loading)}`)
     return `  { ${boundaries(r, parts).join(', ')} }`
   })
@@ -386,7 +394,8 @@ async function apiArtifacts(
     }
   }
   if (!api.document) return { builtins: [] }
-  const doc = openapiDocument(routes, api.document)
+  // Each operation's rate limit and `Cache-Control`, from its route rules (RFC 0019 §7).
+  const doc = openapiDocument(routes, api.document, (r, m) => buildRules(r, m, config.app.rules))
   const json = JSON.stringify(doc)
   const builtins: Builtin[] = []
   if (api.openapiPath)
@@ -1039,12 +1048,20 @@ export async function build(
   const serverless = serverlessNote(config)
   if (serverless) console.warn(`  ${serverless}`)
   for (const note of serverlessJobsNotes(config, jobFiles(config).length)) console.warn(`  ${note}`)
+  // Files a host serves itself get the `cache` of the config's `rules` too (a server answers its routes by them).
+  const fileHeaders = [
+    ...headers,
+    ...ruleCacheRules(config.rules, {
+      prefix: immutablePrefix ?? ASSETS_PREFIX,
+      cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
+    }),
+  ]
   const serveOptions = {
     ...config.server,
     static: {
       ...config.server.static,
       ...(immutablePrefix === undefined ? {} : { immutablePrefix }),
-      headers,
+      headers: fileHeaders,
     },
     // Checked when the server starts, on both runtimes.
     ...(requiredEnv.length > 0 ? { requiredEnv } : {}),
@@ -1109,6 +1126,7 @@ export default {
     cssBytes,
     builtins: api.builtins,
     headers,
+    fileHeaders,
     head,
     inputs: [...inputs].filter((f) => !f.startsWith(genDir)),
     clientInputs: [...clientInputs].filter((f) => !f.startsWith(genDir)).sort(),

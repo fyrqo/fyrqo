@@ -38,6 +38,7 @@ export type {
   AuditSink,
   CacheEntry,
   CacheStore,
+  CdnPurge,
   Handle,
   HandleError,
   HookContext,

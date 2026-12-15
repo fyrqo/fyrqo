@@ -69,6 +69,10 @@ export interface AppOptions {
   /** Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own. */
   rateLimit?: Record<string, RateLimitRule>
   api?: ApiOptions
+  /** `rules` from `fyrqo.config.ts`, by path in order (their headers are in `headers`): under the rules of the layouts, the route and the method. */
+  rules?: RulesByPath[]
+  /** Purging the CDN by tag: `revalidateTag()` also drops the host CDN's copies. A failed purge is logged, never thrown. */
+  cdn?: CdnOptions
   /** Set by `fyrqo dev`. */
   dev?: boolean
 }
@@ -102,6 +106,29 @@ export interface CacheStoreOptions {
   binding?: string
   /** Key prefix of the cached responses in a shared store (`cloudflare-kv`). Default `cache:`. Two apps that share one namespace need a prefix each. */
   prefix?: string
+}
+
+export type CdnHost = 'cloudflare' | 'vercel' | 'netlify'
+
+/** Purging the CDN by tag: `revalidateTag()` also drops the host CDN's copies. A failed purge is logged, never thrown. */
+export interface CdnOptions {
+  /** Whose purge API `revalidateTag()` calls, and whose tag header the answers carry. */
+  host: CdnHost
+  /** The response header that tags cached answers. Default per host: `Cache-Tag`, `Vercel-Cache-Tag`, `Netlify-Cache-Tag`. */
+  tagHeader?: string
+  /** The names of the environment variables that hold the credentials, in place of the defaults. */
+  env?: {
+    /** The API token. */
+    token?: string
+    /** Cloudflare: the zone id. */
+    zone?: string
+    /** Vercel: the project id or name. */
+    project?: string
+    /** Vercel: the team id. */
+    team?: string
+    /** Netlify: the site id. */
+    site?: string
+  }
 }
 
 /** Client → server realtime frame (JSON, the same over every transport). */
@@ -485,6 +512,13 @@ export interface LimitOptions {
   keepAliveTimeout?: number
 }
 
+/** A route rule's rate limit, with the name its count is kept under. */
+export interface NamedRateLimit {
+  /** What the count is kept under: where the limit was set (`/api/**`, `admin/+layout`, `users/+server POST`). */
+  name: string
+  rule: RateLimitRule
+}
+
 /** The schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation). */
 export interface Operation {
   params?: JsonSchema
@@ -598,6 +632,62 @@ export interface RouteLists {
   include?: PathRule[]
   /** The routes under these paths are not served, after `include`. */
   exclude?: PathRule[]
+}
+
+/** Route rules (RFC 0019 §7), resolved: one level, or several merged with the most specific winning per key. */
+export interface RouteRules {
+  /** `Cache-Control` of the answer when the handler sets none. */
+  cache?: string
+  rateLimit?: NamedRateLimit
+  headers?: RuleHeaders
+  /** Cross-origin access for this path or route, in place of `backend.cors`. */
+  cors?: CorsOptions | false
+  /** Largest request body, in bytes (413 above). */
+  bodyLimit?: number
+  /** Milliseconds the route may take to answer (504 past it). */
+  timeout?: number
+  revalidate?: RuleRevalidate
+  /** Rendered once, at build time. */
+  prerender?: boolean
+  /** The keys set to `null`: they turn off what a less specific level set. */
+  off?: string[]
+  /** Where each key came from: a config path, a layout, a route, a method. */
+  from?: Record<string, string>
+}
+
+/** A route's rules as the build resolved them (layouts outside in, the route, the method): the config's path rules go under them per request. */
+export interface RouteRuleSet {
+  /** The page's: its layouts', then its own. */
+  page?: RouteRules
+  /** The endpoint's, by method: its layouts', the endpoint's, then the method's. */
+  methods?: Record<string, RouteRules>
+}
+
+/** The `headers` of a route's rules (its layouts', its own, its method's), merged by name. */
+export interface RuleHeaders {
+  /** Headers to set, by name. */
+  set?: Record<string, string>
+  /** Headers to remove, by name. */
+  remove?: string[]
+}
+
+/** `revalidate` as an object (`60` is `{ after: 60 }`). */
+export interface RuleRevalidate {
+  /** Seconds a copy is fresh. */
+  after?: number
+  /** Seconds between timed refreshes. */
+  every?: number
+  /** Seconds past fresh a stale copy may be served; `false`: never. Default `app.revalidate.stale`. */
+  stale?: number | false
+  /** Names `revalidateTag()` drops the copies by. */
+  tags?: string[]
+}
+
+/** `rules` from the config: the rules of the paths a pattern matches, in order. */
+export interface RulesByPath {
+  /** The path pattern, as `headers` takes it (`/api`, `/api/**`, `/docs/*`). */
+  path: string
+  rules: RouteRules
 }
 
 /** `security/scripts.json`: every script each page can run and the security headers it gets (PCI DSS 4.0, requirements 6.4.3 and 11.6.1). */

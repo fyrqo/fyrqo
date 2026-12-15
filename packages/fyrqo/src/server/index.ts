@@ -3,6 +3,7 @@ export { background, sequence } from '#router'
 export type { SecurityReport } from '#spec'
 export type { CacheEntry, CacheStore } from './cache.ts'
 export { memoryCache, revalidatePath, revalidateTag } from './cache.ts'
+export type { CdnPurge } from './cdn.ts'
 export type { CorsOptions } from './cors.ts'
 export type {
   App,

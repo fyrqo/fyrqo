@@ -5,13 +5,14 @@ import { checkOutputFiles, renderNative } from '#adapters/utils'
 import { PRERENDER_HEADER } from '#config/defaults'
 import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
 import { buildPath, fileFor, prerenderEntries, type RouteDef } from '#router'
+import { buildRules } from '#router/rules'
 import type { CacheEntry } from '#server'
-import type { I18nOptions } from '#spec'
+import type { I18nOptions, RulesByPath } from '#spec'
 
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>
   routes: RouteDef[]
-  options?: { i18n?: I18nOptions }
+  options?: { i18n?: I18nOptions; rules?: RulesByPath[] }
 }
 
 /** The files of a prerendered page: one per locale with `i18n`. */
@@ -30,22 +31,25 @@ export interface PrerenderPage {
 }
 
 /**
- * The pages and GET endpoints of the routes that `export const prerender = true` (or `{ entries }`): a static
- * pattern as it is, a dynamic one once per `entries()` item. Both runtimes prerender this list. Pages with an
- * `action` are left to the server; with `revalidate`, the copy built here is where the cache starts.
+ * The pages and GET endpoints of the routes whose rules say `prerender` (`export const prerender = true` or
+ * `{ entries }`, a layout's or the config's `rules`): a static pattern as it is, a dynamic one once per `entries()`
+ * item. Both runtimes prerender this list. Pages with an `action` are left to the server; with `revalidate`, the copy
+ * built here is where the cache starts.
  */
 export async function prerenderList(
   routes: readonly RouteDef[],
   log: (message: string) => void,
+  paths?: readonly RulesByPath[],
 ): Promise<PrerenderPage[]> {
   const pages: PrerenderPage[] = []
   for (const route of routes) {
     const leaves = [
-      { mod: route.page, endpoint: false },
-      { mod: route.endpoint?.GET ? route.endpoint : undefined, endpoint: true },
+      { mod: route.page, endpoint: false, target: 'page' },
+      { mod: route.endpoint?.GET ? route.endpoint : undefined, endpoint: true, target: 'GET' },
     ]
-    for (const { mod, endpoint } of leaves) {
-      if (!mod?.prerender) continue
+    for (const { mod, endpoint, target } of leaves) {
+      const rules = mod ? buildRules(route, target, paths) : undefined
+      if (!mod || !rules?.prerender) continue
       if (!endpoint && route.page?.action) {
         log(
           `prerender: ${route.pattern} has an \`action\` (form posts need the server), so it isn't prerendered`,
@@ -56,7 +60,7 @@ export async function prerenderList(
         path,
         route: route.pattern,
         ...(endpoint ? { endpoint } : {}),
-        ...(mod.revalidate === undefined ? {} : { seed: true }),
+        ...(rules.revalidate === undefined ? {} : { seed: true }),
       })
       const entries = prerenderEntries(mod.prerender)
       if (!route.pattern.includes('[')) pages.push(at(route.pattern))
@@ -118,7 +122,7 @@ export async function prerenderPages(
     `${serverEntry}?t=${Date.now()}`
   )) as ServerEntry
   const i18n = options?.i18n
-  const pages = await prerenderList(routes, log)
+  const pages = await prerenderList(routes, log, options?.rules)
   const all = jobsOf(pages, i18n)
   const files = all.filter((j) => !j.seed)
   const seeds = all.filter((j) => j.seed && seedKey(j) !== undefined)

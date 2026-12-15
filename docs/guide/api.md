@@ -2001,7 +2001,8 @@ function revalidatePath(path: string): Promise<void>
 
 Drops every cached copy whose route lists `tag` in `revalidate.tags`, in every app this instance serves, so
 the next request renders it fresh. A render of such a copy on its way when it is called is not cached. The tags
-are this instance's: with a store shared between instances, call it where the copies were made.
+are this instance's: with a store shared between instances, call it where the copies were made. With `app.cdn`,
+the host's CDN drops its copies of the tag too (a failed purge is logged, not thrown).
 
 ```ts
 function revalidateTag(tag: string): Promise<void>
@@ -2073,6 +2074,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `CacheEntry` | A cached response. |
 | `CacheHeader` | `export const cache`. |
 | `CacheStore` | Where cached responses live. |
+| `CdnPurge` | `cdn` in src/hooks.ts. |
 | `Database` | SQL with `?` placeholders; rows come back as objects, columns in the order of the query. |
 | `DriverInput` | What a driver function in `drivers` is given. |
 | `Drivers` | `drivers` in `src/hooks.ts`. |
@@ -2205,6 +2207,15 @@ this over Redis, Cloudflare KV, a database... to share them between instances (`
 | `set` | `(key: string, entry: CacheEntry, options?: { ttl?: number; }): void \| Promise<void>` | `ttl`: seconds the entry can still be served (fresh, then stale), for stores that expire. |
 | `delete` | `(key: string): void \| Promise<void>` |  |
 | `keys?` | `(): Iterable<string> \| Promise<Iterable<string>>` | Optional: lets `revalidatePath('/blog')` also drop `/blog?page=2` and friends. |
+
+#### `CdnPurge`
+
+`cdn` in src/hooks.ts: the app's own purge by tag, for any CDN (TypeScript runtime only).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `purge` | `(tags: readonly string[]) => Promise<void>` | Drops the CDN's copies of these tags. A rejection is logged, never thrown. |
+| `tagHeader?` | `string` | The response header that tags the answers of routes with `revalidate.tags` (`Surrogate-Key`…). None without it. |
 
 #### `Database`
 
@@ -2852,8 +2863,9 @@ A running dev platform (see `Adapter.devPlatform`).
 | `data?` | `DataOptions` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `jobs?` | `JobsOptions & { dir?: string; }` | Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds. |
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
-| `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs' \| 'api'> & { /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
+| `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs' \| 'api' \| 'rules' \| 'cdn'> & { /** * Purging a CDN by tag, off unless set: `revalidateTag()` drops the copies of the host `host` names too, with * the credentials from the environment variables `env` names. For another CDN, export `cdn` from src/hooks.ts. */ cdn?: CdnOptions; /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
 | `headers?` | `HeadersConfig` | Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`. An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`. |
+| `rules?` | `Record<string, Rules>` | Route rules by path (RFC 0019 §7): `{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`. Applied in order; a layout's, a route's and a method's own `rules` go over them, and `null` turns a key off. |
 | `icon?` | `string \| IconConfig` | The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page. |
 | `og?` | `boolean \| OgOptions` | Link preview images for every prerendered page, and their `og:` / `twitter:` tags. `true` for the built-in card. |
 | `pwa?` | `boolean \| PwaConfig` | Installable and offline: a web app manifest and a service worker. `true` for the defaults. |
@@ -2945,6 +2957,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `app` | `Omit<AppOptions, 'dev'>` |  |
 | `beforePaint` | `{ modules: string[]; maxBytes: number; }` | `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. |
 | `headers` | `HeadersConfig` |  |
+| `rules` | `Record<string, Rules>` | `rules` as written: the header rules and the static hosts read them; `app.rules` has them resolved. |
 | `security` | `SecurityConfig` |  |
 | `icon?` | `ResolvedIcon` |  |
 | `pwa?` | `ResolvedPwa` |  |
@@ -3681,10 +3694,11 @@ const OPENAPI_VERSION = "3.2.1"
 
 #### `openapiDocument`
 
-The OpenAPI 3.2 document for `routes`.
+The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, for its rate limit and its
+`Cache-Control`.
 
 ```ts
-function openapiDocument(routes: RouteDef[], options: OpenApiOptions): Record<string, unknown>
+function openapiDocument(routes: RouteDef[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules): Record<string, unknown>
 ```
 
 #### `openapiPath`
@@ -4338,6 +4352,7 @@ type RoutePaths = {
 | `responses?` | `Rs` | Response schemas by status code (or `default`). |
 | `before?` | `H` | Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed on the handler's `ctx.locals`. |
 | `after?` | `readonly After[]` | Run on the handler's response, last first. |
+| `rules?` | `Rules` | Route rules for this method alone (RFC 0019 §7): over the endpoint's, its layouts' and the config's. |
 
 #### `RouteTypes`
 
@@ -6197,6 +6212,7 @@ function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) =>
 | `RoutePageProps` | Props of the page of route `R`, inferred from its module. |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `Routes` | The routes of the app, by id (the URL pattern. |
+| `Rules` | The rules of a path, a layout, a route or a method. |
 | `SearchInput` | What `href(route, params, { search })` accepts for a route's search. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SearchValue` | A value `href` can put in a query string. |
@@ -6435,7 +6451,8 @@ type EndpointId = {
 | `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
 | `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
-| `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. |
+| `rules?` | `Rules` | Route rules for every method (RFC 0019 §7); one method's own go in its `route({ rules })`. |
+| `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. |
 | `idempotent?` | `Idempotent` | Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. |
 | `search?` | `unknown` | The query string's schema, parsed into `ctx.search`. |
 | `prerender?` | `Prerender` | Write the `GET` answer to a file at build: `true`, or `{ entries }` with a dynamic route's params. |
@@ -6551,6 +6568,7 @@ type LayoutId = keyof Layouts & string
 | Member | Type | What it is |
 | --- | --- | --- |
 | `default` | `(props: DataLayoutProps<never>) => JSX.Element` |  |
+| `rules?` | `Rules` | Route rules for every page and endpoint below this layout (RFC 0019 §7). |
 | `guard?` | `Guard` | Covers every page and endpoint below this layout, before their own guards. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `PageModule['head']` |  |
@@ -6645,7 +6663,8 @@ type PageId = {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `default` | `(props: DataPageProps<never>) => JSX.Element` |  |
-| `rateLimit?` | `RateLimit` | Limits requests to this page; past the limit, a 429 before anything runs. |
+| `rules?` | `Rules` | Route rules for this page (RFC 0019 §7): over the config's and its layouts', under what the handler sets. |
+| `rateLimit?` | `RateLimit` | Limits requests to this page; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. |
 | `idempotent?` | `Idempotent` | The action runs once per `Idempotency-Key`: a repeat gets the first answer. |
 | `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
@@ -6742,6 +6761,8 @@ A route as compiled into the server bundle.
 | `pattern` | `AnyRouteId` | URL pattern, e.g. `/blog/[slug]`: the route's id (`ctx.route.id`, `href()`). |
 | `page?` | `PageModule` |  |
 | `layouts` | `LayoutModule[]` |  |
+| `ruleLayouts?` | `LayoutModule[]` | An endpoint alone: the layouts above it, which don't wrap it but whose `rules` cover it (RFC 0019 §7). |
+| `layoutIds?` | `string[]` | Each layout's file under `src/routes` (of `ruleLayouts`, else `layouts`), without its extension (`admin/+layout`): where its rules come from. |
 | `endpoint?` | `EndpointModule` |  |
 | `error?` | `Boundary` | Nearest `+error` at or above the route. |
 | `notFound?` | `Boundary` | Nearest `+404` at or above the route. |
@@ -6818,6 +6839,21 @@ The routes of the app, by id (the URL pattern: `'/blog/[slug]'`). Empty here; `f
 interface Routes {
 }
 ```
+
+#### `Rules`
+
+The rules of a path, a layout, a route or a method. `null` turns a key off.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `cache?` | `CacheHeader \| null` | `Cache-Control` when the handler sets none: a string, the directives as an object, or `false` (`no-store`). |
+| `rateLimit?` | `RateLimit \| null` | `limit` requests per `window` seconds, per `key`: past it, a 429 before anything of the route runs. |
+| `headers?` | `Record<string, string \| null> \| null` | Response headers by name; `null` removes one. Merged by name across the levels; `headers: null` drops theirs. |
+| `cors?` | `Spec.CorsOptions \| false \| null` | Cross-origin access, in place of `backend.cors`; `false`: none. |
+| `bodyLimit?` | `number \| null` | Largest request body, in bytes: a 413 above it. |
+| `timeout?` | `number \| string \| null` | Milliseconds (or `'30s'`) the route may take to answer: a 504 past it. |
+| `revalidate?` | `Revalidate \| null` | Keep the answer in the response cache and refresh it (`export const revalidate`). |
+| `prerender?` | `Prerender \| null` | Render once, at build time (`export const prerender`). |
 
 #### `SearchInput`
 

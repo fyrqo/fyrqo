@@ -166,6 +166,12 @@ pub struct AppOptions {
     pub rate_limit: Option<IndexMap<String, RateLimitRule>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api: Option<ApiOptions>,
+    /// `rules` from `fyrqo.config.ts`, by path in order (their headers are in `headers`): under the rules of the layouts, the route and the method.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<RulesByPath>>,
+    /// Purging the CDN by tag: `revalidateTag()` also drops the host CDN's copies. A failed purge is logged, never thrown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cdn: Option<CdnOptions>,
     /// Set by `fyrqo dev`.
     #[serde(default)]
     pub dev: bool,
@@ -250,6 +256,60 @@ pub struct CacheStoreOptions {
     /// Key prefix of the cached responses in a shared store (`cloudflare-kv`). Default `cache:`. Two apps that share one namespace need a prefix each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum CdnHost {
+    #[serde(rename = "cloudflare")]
+    Cloudflare,
+    #[serde(rename = "vercel")]
+    Vercel,
+    #[serde(rename = "netlify")]
+    Netlify,
+}
+
+impl CdnHost {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CdnHost::Cloudflare => "cloudflare",
+            CdnHost::Vercel => "vercel",
+            CdnHost::Netlify => "netlify",
+        }
+    }
+}
+
+/// Purging the CDN by tag: `revalidateTag()` also drops the host CDN's copies. A failed purge is logged, never thrown.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct CdnOptions {
+    /// Whose purge API `revalidateTag()` calls, and whose tag header the answers carry.
+    pub host: CdnHost,
+    /// The response header that tags cached answers. Default per host: `Cache-Tag`, `Vercel-Cache-Tag`, `Netlify-Cache-Tag`.
+    #[serde(rename = "tagHeader", default, skip_serializing_if = "Option::is_none")]
+    pub tag_header: Option<String>,
+    /// The names of the environment variables that hold the credentials, in place of the defaults.
+    #[serde(default)]
+    pub env: CdnOptionsEnv,
+}
+
+/// The names of the environment variables that hold the credentials, in place of the defaults.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct CdnOptionsEnv {
+    /// The API token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// Cloudflare: the zone id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// Vercel: the project id or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Vercel: the team id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// Netlify: the site id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
 }
 
 /// `manifest.json`: what the client build produced.
@@ -812,6 +872,15 @@ pub struct JobSpec {
     pub timezone: Option<String>,
 }
 
+/// A route rule's rate limit, with the name its count is kept under.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct NamedRateLimit {
+    /// What the count is kept under: where the limit was set (`/api/**`, `admin/+layout`, `users/+server POST`).
+    #[serde(default)]
+    pub name: String,
+    pub rule: RateLimitRule,
+}
+
 /// The schemas of one `route()`: an entry of `operations.json` (`"GET /api/users/[id]"` → operation).
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct Operation {
@@ -996,6 +1065,86 @@ pub struct RouteLists {
     /// The routes under these paths are not served, after `include`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<Vec<PathRule>>,
+}
+
+/// Route rules (RFC 0019 §7), resolved: one level, or several merged with the most specific winning per key.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct RouteRules {
+    /// `Cache-Control` of the answer when the handler sets none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<String>,
+    #[serde(rename = "rateLimit", default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit: Option<NamedRateLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<RuleHeaders>,
+    /// Cross-origin access for this path or route, in place of `backend.cors`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cors: Option<Toggle<CorsOptions>>,
+    /// Largest request body, in bytes (413 above).
+    #[serde(rename = "bodyLimit", default, skip_serializing_if = "Option::is_none")]
+    pub body_limit: Option<u64>,
+    /// Milliseconds the route may take to answer (504 past it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revalidate: Option<RuleRevalidate>,
+    /// Rendered once, at build time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prerender: Option<bool>,
+    /// The keys set to `null`: they turn off what a less specific level set.
+    #[serde(default)]
+    pub off: Vec<String>,
+    /// Where each key came from: a config path, a layout, a route, a method.
+    #[serde(default)]
+    pub from: IndexMap<String, String>,
+}
+
+/// A route's rules as the build resolved them (layouts outside in, the route, the method): the config's path rules go under them per request.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct RouteRuleSet {
+    /// The page's: its layouts', then its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<RouteRules>,
+    /// The endpoint's, by method: its layouts', the endpoint's, then the method's.
+    #[serde(default)]
+    pub methods: IndexMap<String, RouteRules>,
+}
+
+/// The `headers` of a route's rules (its layouts', its own, its method's), merged by name.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct RuleHeaders {
+    /// Headers to set, by name.
+    #[serde(default)]
+    pub set: IndexMap<String, String>,
+    /// Headers to remove, by name.
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+/// `revalidate` as an object (`60` is `{ after: 60 }`).
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct RuleRevalidate {
+    /// Seconds a copy is fresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<f64>,
+    /// Seconds between timed refreshes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<f64>,
+    /// Seconds past fresh a stale copy may be served; `false`: never. Default `app.revalidate.stale`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale: Option<Toggle<f64>>,
+    /// Names `revalidateTag()` drops the copies by.
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// `rules` from the config: the rules of the paths a pattern matches, in order.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct RulesByPath {
+    /// The path pattern, as `headers` takes it (`/api`, `/api/**`, `/docs/*`).
+    #[serde(default)]
+    pub path: String,
+    pub rules: RouteRules,
 }
 
 /// `security/scripts.json`: every script each page can run and the security headers it gets (PCI DSS 4.0, requirements 6.4.3 and 11.6.1).

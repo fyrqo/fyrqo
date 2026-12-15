@@ -26,5 +26,21 @@
   { "pattern": "/feeds/a*a", "path": "/feeds/a", "matches": false },
   { "pattern": "/assets*", "path": "/assets-v2/app.js", "matches": true },
   { "pattern": "/feed.xml", "path": "/feed.xml", "matches": true },
-  { "pattern": "/feed.xml", "path": "/feed.xml/x", "matches": true }
+  { "pattern": "/feed.xml", "path": "/feed.xml/x", "matches": true },
+  { "pattern": "/**", "path": "/", "matches": true },
+  { "pattern": "/**", "path": "/a/b/c", "matches": true },
+  { "pattern": "/api/**", "path": "/api", "matches": true },
+  { "pattern": "/api/**", "path": "/api/users/1", "matches": true },
+  { "pattern": "/api/**", "path": "/apiary", "matches": false },
+  { "pattern": "/api/**", "path": "/api", "exact": true, "matches": true },
+  { "pattern": "/api/**", "path": "/api/users/1", "exact": true, "matches": true },
+  { "pattern": "/docs/**/edit", "path": "/docs/edit", "matches": true },
+  { "pattern": "/docs/**/edit", "path": "/docs/a/b/edit", "matches": true },
+  { "pattern": "/docs/**/edit", "path": "/docs/a/b/edit/x", "matches": true },
+  { "pattern": "/docs/**/edit", "path": "/docs/a/b/view", "matches": false },
+  { "pattern": "/docs/**/edit", "path": "/docs/a/edit", "exact": true, "matches": true },
+  { "pattern": "/docs/**/edit", "path": "/docs/a/edit/x", "exact": true, "matches": false },
+  { "pattern": "/**/*.xml", "path": "/feeds/news.xml", "matches": true },
+  { "pattern": "/**/*.xml", "path": "/news.xml", "matches": true },
+  { "pattern": "/**/*.xml", "path": "/feeds/news.json", "matches": false }
 ]
