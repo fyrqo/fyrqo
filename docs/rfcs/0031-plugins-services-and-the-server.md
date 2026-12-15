@@ -125,6 +125,7 @@ export const tenant = definePlugin({
 | `X-Content-Type-Options`, `Referrer-Policy` | sent | the `securityHeaders()` plugin |
 | HTTP/3 when TLS is on | on | `tls: { http3: true }` |
 | Cross-site form posts | refused | refused; `csrf: false` turns it off |
+| Trailing slash | 308 from `/about/` to `/about`, no switch | unchanged by default; `trailingSlash: 'always'` redirects the other way, `'ignore'` serves both with a canonical link without the slash |
 | Body limit, header and request timeouts | 10 MB, 30 s, 60 s | unchanged, configurable |
 
 Each change is in the changeset with the one line that brings the old behaviour back.
