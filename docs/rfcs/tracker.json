@@ -516,7 +516,9 @@
       "rfc": "0019",
       "id": "security-versions",
       "feature": "security schemes, versions and deprecation headers",
-      "status": "todo"
+      "status": "done",
+      "commit": "8acb986",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0019",
