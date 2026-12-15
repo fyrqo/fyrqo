@@ -109,17 +109,20 @@ test('clock and mockFetch', async () => {
 })
 
 test('jobs: what the app sent waits, and runs once the clock says it is due', async () => {
+  // Midday, before the app loads (its schedules start from then): the ten minutes below never cross the nightly
+  // schedule's 02:00 tick, whatever time the test runs at.
+  clock.set('2030-01-01T12:00:00Z')
   await using built = await loadApp(import.meta.dir)
   const app = testClient(built)
-  await app.fetch('/api/signup', { method: 'POST', body: JSON.stringify({ email: 'ann@example.com' }) })
-  expect(await built.jobs.sent()).toMatchObject([
-    { name: 'welcome', payload: { email: 'ann@example.com' } },
-  ])
-  expect(await runJobs(built)).toEqual([]) // sent with a delay of ten minutes
   try {
+    await app.fetch('/api/signup', { method: 'POST', body: JSON.stringify({ email: 'ann@example.com' }) })
+    expect(await built.jobs.sent()).toMatchObject([
+      { name: 'welcome', payload: { email: 'ann@example.com' } },
+    ])
+    expect(await runJobs(built)).toEqual([]) // sent with a delay of ten minutes
     clock.advance('10m')
     expect(await runJobs(built)).toMatchObject([{ name: 'welcome', outcome: 'done' }])
-    clock.set('2030-01-01T02:00:30Z') // past the nightly schedule's tick
+    clock.set('2030-01-02T02:00:30Z') // past the nightly schedule's next tick
     expect(await runJobs(built)).toMatchObject([{ name: 'nightly', outcome: 'done' }])
   } finally {
     clock.restore()
