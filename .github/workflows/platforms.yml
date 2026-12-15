@@ -1,0 +1,35 @@
+name: Platforms
+
+# The examples built on macOS and Windows, after a merge to main: what differs there (paths, line endings) changes
+# rarely. Their own workflow, not a CI job: their runners are the scarce ones (a job waits a quarter of an hour for
+# one, then is cancelled), and Release publishes only when the CI run of its commit succeeded.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  examples:
+    name: Build examples
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+        working-directory: examples/basic
+      - run: bun run build
+        working-directory: examples/blog
