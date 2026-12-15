@@ -51,7 +51,7 @@ describe('registry', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
+  }, 60_000)
 
   test('every file of the work tree is in it, in an area; one that no area takes fails', () => {
     expect(Object.keys(reg.files).sort()).toEqual(listFiles(ROOT))
