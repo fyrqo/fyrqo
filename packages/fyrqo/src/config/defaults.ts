@@ -284,10 +284,7 @@ export const REDIRECT_STATUS = 303
 // Islands
 /** How far outside the viewport a `client:visible` island starts loading (IntersectionObserver `rootMargin`). */
 export const ISLAND_VISIBLE_MARGIN = '200px'
-/**
- * Milliseconds an island waiting for an idle moment waits at most: `requestIdleCallback` may not
- * run on a busy page or in a hidden tab, so a timer bounds it.
- */
+/** Most ms an island waits for an idle moment: `requestIdleCallback` may not run on a busy page or a hidden tab. */
 export const ISLAND_IDLE_TIMEOUT = 2000
 /** Milliseconds before an idle island hydrates in browsers without `requestIdleCallback`. */
 export const ISLAND_IDLE_FALLBACK = 200
