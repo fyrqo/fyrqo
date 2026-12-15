@@ -40,6 +40,8 @@ export type {
   HandleError,
   HookContext,
   Init,
+  SecurityReport,
+  SecurityReporter,
   SessionSettings,
   SessionStore,
   SignOptions,

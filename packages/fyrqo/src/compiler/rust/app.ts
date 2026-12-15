@@ -319,30 +319,18 @@ export async function compileRustApp(options: RustAppOptions): Promise<RustApp> 
         ...hooksOf(hooks, 'after').map((h) => `  b = b.after(${h});\n`),
       ].join('')
     : ''
-  // `handleError`: async, or a plain function wrapped into one.
-  const onError = hooks ? exportFn(hooks, 'handleError') : undefined
-  const onErrorAsync = hooks
-    ? hooks.locals.get(hooks.exports.get('handleError') ?? '')?.async === true
-    : false
-  const errorHook = onError
-    ? `  b = b.on_error(fyrqo::app::error_fn(${onErrorAsync ? onError : `|v| async move { ${onError}(v) }`}));\n`
-    : ''
-  // `audit`: same, for `ctx.audit` events.
-  const audit = hooks ? exportFn(hooks, 'audit') : undefined
-  const auditAsync = hooks
-    ? hooks.locals.get(hooks.exports.get('audit') ?? '')?.async === true
-    : false
-  const auditHook = audit
-    ? `  b = b.audit(fyrqo::app::error_fn(${auditAsync ? audit : `|v| async move { ${audit}(v) }`}));\n`
-    : ''
-  // `init`: same, run once before the first request.
-  const init = hooks ? exportFn(hooks, 'init') : undefined
-  const initAsync = hooks
-    ? hooks.locals.get(hooks.exports.get('init') ?? '')?.async === true
-    : false
-  const initHook = init
-    ? `  b = b.init(fyrqo::app::error_fn(${initAsync ? init : `|v| async move { ${init}(v) }`}));\n`
-    : ''
+  /** A hook of `src/hooks.ts` taking one value (`handleError`, `audit`…): async, or a plain function wrapped into one. */
+  const valueHook = (name: string, method: string): string => {
+    const fn = hooks ? exportFn(hooks, name) : undefined
+    if (!hooks || !fn) return ''
+    const isAsync = hooks.locals.get(hooks.exports.get(name) ?? '')?.async === true
+    return `  b = b.${method}(fyrqo::app::error_fn(${isAsync ? fn : `|v| async move { ${fn}(v) }`}));\n`
+  }
+  const errorHook = valueHook('handleError', 'on_error')
+  // `ctx.audit` events, `security.report`'s change reports, and `init`, run once before the first request.
+  const auditHook = valueHook('audit', 'audit')
+  const securityHook = valueHook('securityReport', 'security_report')
+  const initHook = valueHook('init', 'init')
   const channels = channelFiles.map((f) => {
     const m = mod(f)
     const name = basename(f, '.ts')
@@ -407,7 +395,7 @@ pub fn app() -> fyrqo::AppBuilder {
   for f in fallbacks() {
     b = b.fallback(f);
   }
-${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${globalHooks}${errorHook}${auditHook}${initHook}${channels.join('')}${jobs.join('')}  b
+${handle ? `  b = b.hooks(fyrqo::app::hook_fn(${handle}));\n` : ''}${globalHooks}${errorHook}${auditHook}${securityHook}${initHook}${channels.join('')}${jobs.join('')}  b
 }
 `)
   return {

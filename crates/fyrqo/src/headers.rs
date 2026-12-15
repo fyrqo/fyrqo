@@ -63,9 +63,9 @@ pub fn apply_nonce(headers: &mut HeaderMap, nonce: &str) {
     }
 }
 
-/// Applies the rules that match `path`, in order; a later rule wins for a header. A header is set when the response
-/// lacks it or when it is one of the framework's `defaults`; headers the app set itself are kept. Removing always applies.
-pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRule], defaults: &[&str]) {
+/// What the rules that match `path` say about each header, by its name in lower case: the value of the last rule that
+/// sets it, or `None` when the last rule to name it removes it (`resolveHeaders` in TS).
+pub fn resolve_headers(rules: &[HeaderRule], path: &str) -> Vec<(String, Option<String>)> {
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     let mut put = |name: String, value: Option<String>| match out.iter_mut().find(|(n, _)| *n == name) {
         Some(entry) => entry.1 = value,
@@ -79,7 +79,13 @@ pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRu
             put(name.to_ascii_lowercase(), None);
         }
     }
-    for (name, value) in out {
+    out
+}
+
+/// Applies the rules that match `path`, in order; a later rule wins for a header. A header is set when the response
+/// lacks it or when it is one of the framework's `defaults`; headers the app set itself are kept. Removing always applies.
+pub fn apply_header_rules(headers: &mut HeaderMap, path: &str, rules: &[HeaderRule], defaults: &[&str]) {
+    for (name, value) in resolve_headers(rules, path) {
         let Ok(key) = HeaderName::from_bytes(name.as_bytes()) else { continue };
         match value {
             None => {

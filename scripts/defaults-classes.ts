@@ -44,6 +44,9 @@ export const CLASSES: Record<string, DefaultClass> = {
     'Half of what most collectors accept in one request by default; a smaller batch only adds requests.',
   ),
   OTLP_QUEUE: fixed('Bounds the memory spans can take while the collector is away (RFC 0017).'),
+  SECURITY_REPORT_MAX_ENTRIES: fixed(
+    'Bounds the memory change reports take (RFC 0017): each difference is reported once per process, and a thousand distinct ones already say the pages changed.',
+  ),
   BACKGROUND_MAX_TASKS: fixed(
     'Bounds the memory deferred work can take (RFC 0017); past it a response waits for its own deferred work, so nothing is dropped.',
   ),

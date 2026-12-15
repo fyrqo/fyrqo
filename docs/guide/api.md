@@ -2087,6 +2087,8 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
 | `RunResult` | What `run` and each statement of `batch` report. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
+| `SecurityReport` | A change report. |
+| `SecurityReporter` | `securityReport` in `src/hooks.ts`. |
 | `SessionSettings` | `app.session` as a handler made in code takes it. |
 | `SessionStore` | Where sessions' data lives when it is not in the cookie. |
 | `SignOptions` | `sign()`'s options. |
@@ -2451,6 +2453,27 @@ page's when it exports one, else the endpoint's), `{}` without one.
 
 ```ts
 type SearchParams<R extends string> = [SearchSchema<R>] extends [undefined] ? Record<string, never> : SchemaTypes<SearchSchema<R>, 'output'>
+```
+
+#### `SecurityReport`
+
+A change report: what one response had that the inventory does not list. The same JSON on both runtimes.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `build` | `string` | The inventory's `build`. |
+| `route` | `string` | The route id; `*` when no route matched. |
+| `path` | `string` | The request's path. |
+| `at` | `string` | When, as an ISO 8601 time. |
+| `scripts` | `ReportedScript[]` | Scripts in the page that the route's inventory doesn't list. |
+| `headers` | `ReportedHeader[]` | Security headers whose value differs from the inventory (a nonce reads `{fyrqo}`). |
+
+#### `SecurityReporter`
+
+`securityReport` in `src/hooks.ts`: where change reports go (your monitoring, a ticket).
+
+```ts
+type SecurityReporter = (report: SecurityReport) => unknown
 ```
 
 #### `SessionSettings`

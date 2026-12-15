@@ -933,7 +933,7 @@ export const configSpec: Spec = {
         preset: {
           type: 'enum',
           values: ['strict'],
-          doc: "`strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, and `sri`. Set an option to change it.",
+          doc: "`strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `sri` and `report`. Set an option to change it.",
         },
         crossOriginResourcePolicy: {
           type: 'union',
@@ -973,6 +973,17 @@ export const configSpec: Spec = {
           of: [{ type: 'string' }, { type: 'enum', values: [false] }],
           doc: '`Referrer-Policy`.',
           default: d.REFERRER_POLICY,
+        },
+        report: {
+          type: 'union',
+          of: [{ type: 'boolean' }, { type: 'string' }],
+          doc: "Change reporting (PCI DSS 11.6.1): a response whose scripts or security headers differ from the build's inventory (`security/scripts.json`) is reported once per route and difference, to `securityReport` in `src/hooks.ts`, to this URL (a JSON `POST`), or else the console. `true`: the hook or the console. Never in dev; the strict preset turns it on.",
+          default: false,
+        },
+        scripts: {
+          type: 'record',
+          of: { type: 'string' },
+          doc: "Scripts of the app's own that pages may run, for the inventory: a URL (`https://js.example.com/v3`) or an inline script's `sha256-…` → why the page needs it.",
         },
       },
     },

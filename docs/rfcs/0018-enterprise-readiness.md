@@ -68,6 +68,19 @@ An enterprise review asks the same questions every time. Where Fyrqo stands toda
   - In the strict preset, a production response whose scripts or security headers differ from the inventory is
     reported to `security.report` (a URL or a hook). That is the change-detection mechanism PCI asks for on
     payment pages.
+  - Built (2026-12-15), on both runtimes:
+    - The inventory groups scripts by route id. Inline scripts are listed by the `sha256-…` the CSP lists, files
+      by URL with the `sha384-…` SRI checks. An island is listed on the routes whose page, layouts or boundaries
+      import it, with the chunks it imports. `*` lists every script of the build, for pages no route matched. The
+      state handoff is listed under `unlisted`, with why: it is data, not code.
+    - `security.report` is `true` (the `securityReport` hook in `src/hooks.ts`, else the console), a URL (a JSON
+      `POST`), or `false`. The strict preset sets `true`. Setting it turns reports on outside the preset too.
+    - Scripts of the app's own (a payment provider's) are declared with why in `security.scripts`.
+    - Headers are compared with the rules the inventory holds (the build's resolved `security` and `headers`),
+      resolved for the request's path, not the route's pattern: a rule for one URL under a dynamic route is exact.
+    - Each difference is reported once per route and process, with at most `SECURITY_REPORT_MAX_ENTRIES`
+      remembered. Reports come after the response, through `waitUntil`; the response is never held or changed.
+    - Pages served as files (prerendered pages on a static host or the file server) are not compared.
 - Unchanged: text and attributes are escaped by default; raw HTML needs the explicit `innerHTML` prop.
 
 ### 2. Cookies and sessions

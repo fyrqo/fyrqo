@@ -300,6 +300,7 @@ pub const SCHEMA_FORMAT_URI: &str = "^[a-zA-Z][a-zA-Z0-9+.-]*:[^\\t\\n\\v\\f\\r 
 pub const SCHEMA_FORMAT_UUID: &str = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 pub const SCHEMA_NUMERIC: &str = "^-?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$";
 pub const SCHEMA_PATTERN_CACHE: u64 = 256;
+pub const SECURITY_REPORT_MAX_ENTRIES: u64 = 1_000;
 pub const SERVER_HOST: &str = "0.0.0.0";
 pub const SERVER_ONLY_DIR: &str = "server";
 pub const SERVER_PORT: u64 = 3_000;

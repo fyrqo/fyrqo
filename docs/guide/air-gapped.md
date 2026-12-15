@@ -111,13 +111,15 @@ Cargo reads `HTTPS_PROXY` too, or `http.proxy` in `.cargo/config.toml`.
 
 ## At run time
 
-The server connects out in two cases, both yours to configure:
+The server connects out in three cases, all yours to configure:
 
 - **`server.telemetry`** sends spans and metrics to the OpenTelemetry collector you name. Keep the collector inside
   the network, next to the app.
 - **`fetch` in your server code** (loaders, actions, endpoints, hooks) reaches the URLs it is given, on both
   runtimes. [`server.fetch.allow`](/docs/rust-backend#outbound-http) limits the hosts it may reach, redirects
   included: list your internal services, and a call anywhere else fails.
+- **`security.report: 'https://…'`** posts [change reports](/docs/security#change-reports) to the URL you name,
+  through the same `fetch`. `true` sends them to your hook or the console instead.
 
 Nothing else connects anywhere. No telemetry, no update checks, no license checks, no fonts or scripts from a CDN.
 

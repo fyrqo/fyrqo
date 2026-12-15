@@ -46,6 +46,8 @@ export interface AppOptions {
   i18n?: I18nOptions
   /** Reader preferences: rendered into `<html>` on the server, set before paint on prerendered pages. */
   preferences?: PreferencesOptions
+  /** `security.report`: responses whose scripts or security headers differ from the inventory are reported, once per route and difference. */
+  securityReport?: SecurityReportOptions
   /** `ctx.session`: data kept for a visitor in an encrypted, signed cookie (AES-256-GCM). */
   session?: SessionOptions
   /** Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds. */
@@ -343,6 +345,18 @@ export interface ImageSource {
   files?: Record<string, Record<string, string>>
 }
 
+/** A script a page can run. */
+export interface InventoryScript {
+  /** `sha256-…` of an inline script's text, as a CSP lists it; `sha384-…` of a file the build wrote, as `integrity` checks it. None for another site's file. */
+  hash?: string
+  /** A file: the URL a page loads it from (`<script src>`, an island's module, a chunk they import). */
+  src?: string
+  /** Why a script is on a page: what Fyrqo wrote it for, or `app` (the app's `security.scripts`). */
+  reason: ScriptReason
+  /** The app's own reason (`security.scripts`). */
+  why?: string
+}
+
 /** Islands: the size of props that gets a warning in dev. */
 export interface IslandOptions {
   /** Bytes of an island's props, as JSON, past which the dev server warns: they are in the HTML of every page that renders the island. `0`: never. Default 16 384. */
@@ -535,6 +549,24 @@ export interface RealtimeOptions {
   transports?: Transport[]
 }
 
+export interface ReportedHeader {
+  /** In lower case. */
+  name: string
+  /** What the inventory says; none: absent. */
+  expected?: string
+  /** What the response had; none: absent. */
+  actual?: string
+}
+
+export interface ReportedScript {
+  /** An inline script's `sha256-…`: its text is not in the inventory. */
+  hash?: string
+  /** A file's URL: not in the route's inventory, or with another `integrity`. */
+  src?: string
+  /** The tag's `integrity`, if it had one. */
+  integrity?: string
+}
+
 /** Defaults for the routes' `export const revalidate`. */
 export interface RevalidateDefaults {
   /** Seconds past `after` a stale copy may still be served while a fresh one renders, for routes that don't set `stale`; `false`: never serve a stale copy. Default 86 400. */
@@ -547,6 +579,59 @@ export interface RouteLists {
   include?: PathRule[]
   /** The routes under these paths are not served, after `include`. */
   exclude?: PathRule[]
+}
+
+/** `security/scripts.json`: every script each page can run and the security headers it gets (PCI DSS 4.0, requirements 6.4.3 and 11.6.1). */
+export interface ScriptInventory {
+  /** The format: `1`. */
+  version: number
+  /** A hash of the rest: it changes whenever a script or a header does. */
+  build: string
+  /** What each `reason` is, in words: the justification a review asks for. */
+  reasons?: Record<string, string>
+  /** Route id (`/checkout`, `/blog/[slug]`) → every script its pages can run. `*`: every script of the build, for pages no route matched. */
+  routes?: Record<string, InventoryScript[]>
+  /** The security headers each path gets (CSP, HSTS, framing, COOP, CORP, `Permissions-Policy`, `Referrer-Policy`, `X-Content-Type-Options`), as rules applied in order. A nonce reads `{fyrqo}`. */
+  headers?: HeaderRule[]
+  /** Scripts Fyrqo writes that are not listed, and why (data, not code). */
+  unlisted?: UnlistedScript[]
+}
+
+/** Why a script is on a page: what Fyrqo wrote it for, or `app` (the app's `security.scripts`). */
+export type ScriptReason =
+  | 'loader'
+  | 'island'
+  | 'router'
+  | 'before-paint'
+  | 'preference'
+  | 'locale'
+  | 'import-map'
+  | 'speculation-rules'
+  | 'streaming'
+  | 'head'
+  | 'app'
+
+/** A change report: what one response had that the inventory does not list. The same JSON on both runtimes. */
+export interface SecurityReport {
+  /** The inventory's `build`. */
+  build: string
+  /** The route id; `*` when no route matched. */
+  route: string
+  /** The request's path. */
+  path: string
+  /** When, as an ISO 8601 time. */
+  at: string
+  /** Scripts in the page that the route's inventory doesn't list. */
+  scripts: ReportedScript[]
+  /** Security headers whose value differs from the inventory (a nonce reads `{fyrqo}`). */
+  headers: ReportedHeader[]
+}
+
+/** `security.report`: responses whose scripts or security headers differ from the inventory are reported, once per route and difference. */
+export interface SecurityReportOptions {
+  /** Where each report is posted, as JSON. */
+  url?: string
+  inventory: ScriptInventory
 }
 
 /** `serve.json`: the `server` options, the same keys for `@fyrqo/serve` and `fyrqo-server`. */
@@ -743,3 +828,9 @@ export interface TlsOptions {
 }
 
 export type Transport = 'websocket' | 'sse'
+
+export interface UnlistedScript {
+  /** The script, as a selector. */
+  script: string
+  why: string
+}

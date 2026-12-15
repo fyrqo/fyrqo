@@ -85,6 +85,7 @@ import {
 } from './i18n/index.ts'
 import { type ManifestIcon, webIcons } from './icons.ts'
 import { ImagePipeline } from './images/index.ts'
+import { clientImports, scriptInventory, writeInventory } from './inventory.ts'
 import { jobFiles, jobsEntry, writeJobsManifest } from './jobs-build.ts'
 import { moduleFiles } from './modules.ts'
 import { checkOutDir } from './out-dir.ts'
@@ -219,7 +220,10 @@ export function exportsSearch(file: string): boolean {
 }
 
 /** Writes the generated server entry that statically imports every route module. */
-async function writeServerEntry(config: ResolvedConfig, genDir: string): Promise<string> {
+async function writeServerEntry(
+  config: ResolvedConfig,
+  genDir: string,
+): Promise<{ file: string; scan: ScanResult }> {
   // Translated: locale resolution and links, which the handler is given (apps without `i18n` bundle none).
   const i18n = config.i18n ? "import * as i18n from '@fyrqo/i18n/resolve'" : ''
   const scan = await scanRoutes(config.routesDir, {
@@ -311,7 +315,7 @@ export function createApp(manifest, options, seed) {
   const file = join(genDir, 'server-entry.js')
   mkdirSync(genDir, { recursive: true })
   writeFileSync(file, code)
-  return file
+  return { file, scan }
 }
 
 /** Whether any route file's text has `needle` (cheap: read, not imported; whatever the files are named). */
@@ -583,7 +587,7 @@ export async function build(
   // 1. Server bundle. Compiling it also discovers islands and imported CSS.
   const islands = new Map<string, string>()
   const cssFiles: string[] = []
-  const entry = await writeServerEntry(config, genDir)
+  const { file: entry, scan: routeScan } = await writeServerEntry(config, genDir)
   const rustLoader = await prepareRust(config, serverDir, options)
   const server = await Bun.build({
     entrypoints: [entry],
@@ -594,8 +598,8 @@ export async function build(
     sourcemap: dev ? 'inline' : config.sourcemap === false ? 'none' : 'linked',
     format: 'esm',
     minify: !dev,
-    // The files it read: what the dev server watches.
-    metafile: dev,
+    // The files it read (what the dev server watches), and which islands each route reaches (the script inventory).
+    metafile: true,
     define: {
       ...builtInEnv(dev),
       ...imageDefine,
@@ -640,6 +644,8 @@ export async function build(
   }
   let routerUrl: string | undefined
   let routerMoved: [string, string] | undefined
+  /** The client files' imports, by URL: the chunks each island and the router load (the script inventory). */
+  let clientGraph = new Map<string, string[]>()
   /** Text files of the browser build: searched for the values of server variables. */
   const browserFiles: { file: string; text: string }[] = []
   const clientInputs = new Set<string>()
@@ -754,6 +760,14 @@ export async function build(
       routerUrl = `${assetsPrefix}${basename(out.path)}`
       routerMoved = [out.path, target]
     }
+    clientGraph = clientImports(
+      client.metafile,
+      new Map(
+        routerMoved && routerUrl
+          ? [[relative(clientDir, routerMoved[0]).split('\\').join('/'), routerUrl]]
+          : [],
+      ),
+    )
     for (const o of client.outputs) {
       if (!o.path.endsWith('.js')) continue
       const bytes = await o.arrayBuffer()
@@ -903,8 +917,10 @@ export async function build(
     manifest.build = Bun.hash(JSON.stringify(parts)).toString(36)
   }
   // Subresource Integrity: a hash of every script and stylesheet, for the tags and for `import()` (an import map).
-  if (resolveSecurity(config.security).sri && !dev)
-    Object.assign(manifest, integrityOf(clientDir, assetsPrefix))
+  // The script inventory lists the same hashes.
+  const security = resolveSecurity(config.security)
+  const fileHashes = dev ? undefined : integrityOf(clientDir, assetsPrefix)
+  if (security.sri && fileHashes) Object.assign(manifest, fileHashes)
   // 6. OpenAPI document, API reference page, validation schemas for the Rust runtime; the jobs' options for it.
   const api = await apiArtifacts(config, serverDir, outDir)
   await writeJobsManifest(serverDir, join(serverDir, 'app.js'))
@@ -963,7 +979,35 @@ export async function build(
     baseOptions,
     dev ? 'dev' : config.stage,
   )
-  const appOptions = { ...baseOptions, headers }
+  // The script inventory, and what `security.report` compares pages with (never in dev).
+  const inventory = fileHashes
+    ? await scriptInventory({
+        routes: routeScan.routes,
+        server: server.metafile,
+        cwd: process.cwd(),
+        islands,
+        manifest,
+        imports: clientGraph,
+        files: fileHashes.integrity ?? {},
+        options: baseOptions,
+        rules: headers,
+        declared: security.scripts,
+      })
+    : undefined
+  if (inventory) writeInventory(outDir, inventory)
+  const report = security.report
+  const appOptions = {
+    ...baseOptions,
+    headers,
+    ...(inventory && report
+      ? {
+          securityReport: {
+            ...(typeof report === 'string' ? { url: report } : {}),
+            inventory,
+          },
+        }
+      : {}),
+  }
   // Files get the same rules; the host adds `dir` when it starts.
   const requiredEnv = requiredServerEnv(config.env)
   // The file server caches the build's files for good wherever `assetsPrefix` puts them; `/_fyrqo/` is its default.
