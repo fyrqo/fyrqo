@@ -91,6 +91,7 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
+import { bindCodecs, type Codec, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation } from '#spec'
 import { installStoreSync } from '#store/sync'
@@ -103,9 +104,11 @@ import {
   waitUntil,
 } from './cache.ts'
 import { type CdnPurge, cdnTagHeader, purgeCdn, purgeOwn, withCdnTags } from './cdn.ts'
+import { checkCodecs, requestCodecs, responseType } from './codecs.ts'
 import { lifecycleOf, type Operation, operationOf, unauthorized, versionPath } from './contract.ts'
 import { cookieNamed, createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
+import { clientGone, goneResponse } from './disconnect.ts'
 import {
   htmlLang,
   type I18nRuntime,
@@ -263,6 +266,11 @@ export interface Hooks {
   drivers?: Drivers
   /** The app's own CDN purge by tag, for any CDN: in place of `app.cdn` (RFC 0019 §7). TypeScript runtime only. */
   cdn?: CdnPurge
+  /**
+   * More body types than JSON, forms, text and bytes (RFC 0031 §6): a request body is read by its `Content-Type`,
+   * and the data an endpoint returns (rather than a `Response`) is written by `Accept`.
+   */
+  codecs?: readonly Codec[]
 }
 
 export interface App {
@@ -383,9 +391,10 @@ export function redirect(
 }
 
 /** Responses whose whole body the handler holds, so it can tag them for conditional requests. */
-const bodies = new WeakMap<Response, string>()
+/** The bodies of buffered responses: what an ETag is computed over. */
+const bodies = new WeakMap<Response, string | Uint8Array>()
 
-function buffered(body: string, init: ResponseInit): Response {
+function buffered(body: string | Uint8Array<ArrayBuffer>, init: ResponseInit): Response {
   const response = new Response(body, init)
   bodies.set(response, body)
   return response
@@ -623,6 +632,23 @@ export function etag(body: string): string {
   return `W/"${body.length.toString(36)}-${(h >>> 0).toString(36)}"`
 }
 
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+/**
+ * The ETag of a buffered body: of its text, and of a body of bytes (a codec's) the text they are when UTF-8, else
+ * the bytes themselves, one unit each, so binary bodies that differ never share a tag. As `html::etag_bytes` in Rust.
+ */
+function etagOf(body: string | Uint8Array): string {
+  if (typeof body === 'string') return etag(body)
+  try {
+    return etag(strictUtf8.decode(body))
+  } catch {
+    let h = 0x811c9dc5
+    for (const b of body) h = Math.imul(h ^ b, 0x01000193)
+    return `W/"${body.length.toString(36)}-${(h >>> 0).toString(36)}"`
+  }
+}
+
 /** Headers the framework set as defaults on a response, which `headers` rules may replace. */
 const defaulted = new WeakMap<Response, Set<string>>()
 
@@ -712,7 +738,7 @@ function finish(request: Request, response: Response, tagged: boolean): Response
     !response.headers.has('etag') &&
     !response.headers.get('cache-control')?.includes('no-store')
   ) {
-    const tag = etag(body)
+    const tag = etagOf(body)
     response.headers.set('etag', tag)
     if (noneMatch(request.headers.get('if-none-match'), tag)) {
       const headers = new Headers(response.headers)
@@ -966,6 +992,8 @@ export function createHandler(app: App): Handler {
     status: number,
     label: string,
   ): void => {
+    // A stream cut short by its client: not the app's error (a request's is answered in `fromThrown`).
+    if (where === 'stream' && clientGone(error, ctx.request)) return
     console.error(`[fyrqo] ${label} (request ${ctx.requestId}):`, error)
     const hook = app.hooks?.handleError
     if (!hook) return
@@ -984,6 +1012,12 @@ export function createHandler(app: App): Handler {
   // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
   const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
   installStoreSync(pubsub)
+  // `codecs` in src/hooks.ts: checked now, bound to each endpoint's context (`route()` reads bodies with them).
+  const codecs = app.hooks?.codecs === undefined ? undefined : checkCodecs(app.hooks.codecs)
+  const withCodecs = <C extends RequestContext>(ctx: C): C => {
+    if (codecs) bindCodecs(ctx, requestCodecs(codecs, ctx.request, { json, buffered }))
+    return ctx
+  }
   const jobs = appJobs({
     jobs: app.jobs,
     options: app.options?.jobs,
@@ -1131,18 +1165,23 @@ export function createHandler(app: App): Handler {
     )
       return undefined
     const url = ctx.request.url
-    if (endpoint)
+    if (endpoint) {
+      // With codecs, data is written by `Accept`: one copy per type, rendered in that type; none when Accept names
+      // no type the app writes (the 406 is the request's own).
+      const type = codecs && responseType(codecs, ctx.request.headers.get('accept'))
+      if (type === undefined && codecs) return undefined
       return {
         rule,
         cacheControl,
         endpoint: true,
+        ...(type ? { type } : {}),
         render: () => {
-          const request = new Request(url)
+          const request = new Request(url, type ? { headers: { accept: type } } : {})
           return checkedAnswer(
             app,
             route,
             endpoint,
-            shared(ctx, request, new Headers()),
+            withCodecs(shared(ctx, request, new Headers())),
             undefined,
             callEndpoint,
           )
@@ -1150,6 +1189,7 @@ export function createHandler(app: App): Handler {
         alone: async () =>
           withHeaders(await checkedAnswer(app, route, endpoint, ctx, cacheControl), requestHeaders),
       }
+    }
     const page = route.page
     if (!page) return undefined
     return {
@@ -1481,6 +1521,7 @@ export function createHandler(app: App): Handler {
     route: RouteDef | null,
   ): Promise<Response> {
     if (thrown instanceof Response) return withHeaders(thrown, headers)
+    if (clientGone(thrown, ctx.request)) return goneResponse(ctx.request, dev)
     const e =
       thrown instanceof RenderTimeoutError
         ? new HttpError(504, 'The page took too long to load')
@@ -1879,6 +1920,7 @@ export function createHandler(app: App): Handler {
         if (route.endpoint && !wantsPage) {
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
+          withCodecs(ctx)
           // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
           const fromCache = byVersion ? undefined : cachedRoute(route, ctx, headers, endpoint, own)
           if (fromCache) return answer(await cached.serve(fromCache, ctx))
@@ -2004,6 +2046,7 @@ export function createHandler(app: App): Handler {
       return allowed ? withCors(request, response, allowed) : response
     } catch (e) {
       if (e instanceof Response) return e
+      if (clientGone(e, request)) return goneResponse(request, dev)
       console.error('[fyrqo]', e)
       // Still with the security headers: an error page is a page.
       const failed = plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
@@ -2019,7 +2062,7 @@ export function createHandler(app: App): Handler {
   ): void => {
     if (!(response.headers.get('content-type') ?? '').startsWith('text/html')) return
     const own = bodies.get(response)
-    let html: string | Promise<string> | undefined = own
+    let html: string | Promise<string> | undefined = typeof own === 'string' ? own : undefined
     // A streamed page: a copy of its body, read as the visitor's is sent.
     if (html === undefined && response.body && !response.bodyUsed)
       try {
@@ -2180,7 +2223,12 @@ async function checkedAnswer(
 async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
   const method = ctx.request.method as (typeof ENDPOINT_METHODS)[number] | 'HEAD'
   const fn = method === 'HEAD' ? mod.GET : mod[method]
-  if (fn) return timed(ctx.request, 'handler', async () => fn(ctx))
-  const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
-  return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+  if (!fn) {
+    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
+    return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+  }
+  const out = await timed(ctx.request, 'handler', async () => fn(ctx))
+  // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
+  const codecs = out instanceof Response ? undefined : codecsOf(ctx)
+  return codecs ? codecs.respond(out) : out
 }

@@ -195,3 +195,35 @@ test('counts are singular for one', () => {
     '<dt>Rate limit</dt><dd>1 request per 60 s</dd>',
   )
 })
+
+test("the page names every media type of a body and a response: JSON and the codecs' (RFC 0031 §6)", () => {
+  const schema = { type: 'array', items: { type: 'integer' } }
+  const coded = {
+    openapi: '3.2.1',
+    info: { title: 'Lines', version: '1' },
+    paths: {
+      '/api/lines': {
+        post: {
+          operationId: 'postLines',
+          requestBody: {
+            required: true,
+            content: { 'application/json': { schema }, 'application/x-ndjson': { schema } },
+          },
+          responses: {
+            200: {
+              description: 'OK',
+              content: { 'application/json': { schema }, 'application/x-ndjson': { schema } },
+            },
+          },
+        },
+      },
+    },
+  }
+  const html = renderApiDocs(coded)
+  // One body section for the schema both types share, naming both.
+  expect(html.match(/Request body <small>/g)?.length).toBe(1)
+  expect(html).toContain(
+    'Request body <small>application/json · application/x-ndjson · required</small>',
+  )
+  expect(html).toContain('OK <small>application/json · application/x-ndjson</small>')
+})

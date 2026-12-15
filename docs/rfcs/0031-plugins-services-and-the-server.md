@@ -224,6 +224,22 @@ server: {
 - **Packaging:** Fyrqo ships the interface and a conformance suite (`fyrqo/test/drivers`). MessagePack, CBOR and XML
   codecs are the app's or a package's. The Protocol Buffers codec comes with gRPC (§8).
 - **Rust:** a codec trait. Codecs without a Rust half run on the TypeScript runtime only, and a Rust build warns.
+- **Order:** decoding comes after everything that refuses a request on its headers: 308, 429, 401, the CSRF 403,
+  413, then the plugins, the guards and the hooks. A decode error answers 400 (415 for a type no one reads) where a
+  JSON parse error would, so a caller with no credential gets the 401 whatever its body.
+- **`bodyLimit`** counts the bytes received, before decoding. A codec never reads past the limit, and the answer is
+  the 413.
+- **Plugins** run before the decode: `derive` and `before` see the request as sent. Their `after` sees the encoded
+  answer.
+- **ETags and compression** apply to the encoded answer: with `app.etag` the tag is over the encoded body (by its
+  bytes when it isn't UTF-8), and compression wraps it when `compression.types` names its type. `406` when `Accept`
+  names nothing the app writes. No default type.
+- **Versions:** codecs are the app's, so an endpoint picked by `Api-Version` uses them, with its own schema.
+- **The response cache** keeps one copy of an endpoint per type `Accept` picks (`Vary: Accept`); an `Accept` that
+  picks none is answered alone. Without codecs the keys are as before. Every `after` hook, a `route()`'s own
+  included, sees the encoded answer.
+- **The document** lists the codecs' types beside JSON for request bodies and JSON responses, and the reference page
+  shows them.
 
 ### 7. The API reference page
 

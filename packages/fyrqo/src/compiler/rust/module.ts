@@ -8,6 +8,7 @@ import { EXPORT_WRAPPER_PREFIX } from '#config/defaults'
 import type { RevalidateOptions, Rules } from '#router'
 import type { RateLimit } from '#router/rules'
 import { findIslands } from '../islands.ts'
+import { isCodecLiteral } from './codecs.ts'
 import {
   type Binding,
   type EmitContext,
@@ -345,7 +346,12 @@ export interface EmitOptions {
    * it. Without it (portability checks), image imports are `undefined`.
    */
   image?: (scan: ModuleScan, source: string) => unknown
+  /** The app has `codecs` in src/hooks.ts: an endpoint may return data, written by `Accept`. */
+  codecs?: boolean
 }
+
+const isHooksCodecs = (scan: ModuleScan, name: string): boolean =>
+  scan.kind === 'hooks' && scan.exports.get('codecs') === name
 
 /**
  * The Rust path of a hook `name` imports from a crate (`import { auth } from 'rust:server'`, a `#[fyrqo::before]`
@@ -386,6 +392,7 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
     source: scan.source,
     uses: new Set(),
     ...(options.bindings ? { bindings: options.bindings } : {}),
+    ...(options.codecs ? { codecs: true } : {}),
   }
   const scope = new Scope()
   const out: string[] = []
@@ -516,6 +523,8 @@ export function emitModule(scan: ModuleScan, options: EmitOptions): string {
         )
     // Schemas (`const User = s.object(…)`) only describe routes: nothing to run.
     if (d.kind === 'const' && describesApi(d.init, scope)) continue
+    // Body codecs are the TS runtime's: `codecs` in src/hooks.ts, and each `{ type, decode, encode }` (RFC 0031 §6).
+    if (d.kind === 'const' && (isCodecLiteral(d.init) || isHooksCodecs(scan, d.name))) continue
     // Preferences are the reader's: read from the render context, nothing to run here.
     if (preferenceName(scan, d) !== undefined) continue
     const store = storeOf(scan, d)

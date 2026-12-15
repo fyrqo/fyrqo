@@ -104,13 +104,7 @@ impl Inner {
     pub(super) fn over_body_limit(rules: &RouteRules, ctx: &Ctx) -> Option<Response> {
         let limit = rules.body_limit?;
         let length = ctx.header("content-length")?.trim().parse::<u64>().ok()?;
-        (length > limit).then(|| {
-            let mut r = crate::text("Payload Too Large", 413);
-            let h = r.headers_mut();
-            h.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
-            h.insert(http::header::CONNECTION, HeaderValue::from_static("close"));
-            r
-        })
+        (length > limit).then(crate::response::payload_too_large)
     }
 
     /// `run`, or the 504 error page past the route's `timeout`.

@@ -133,6 +133,101 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
 
 Lookahead and lookbehind (`(?=`, `(?!`, `(?<=`, `(?<!`), backreferences (`\1`, `\k<name>`), Unicode property escapes (`\p{L}`), `\c`, `\0`, `[\b]`, the empty classes `[]` and `[^]`, an unescaped `[` inside a class, and `&&`, `--` or `~~` in a class are outside it: `regex-lite` can't compile them. Every `pattern` in a `route()`, `search` or channel schema is checked when you build, and one outside the subset stops the build with its operation and schema path. A TS-only app (`portable: false`) keeps them: its validator is JavaScript's. `\d`, `\w` and `\b` are ASCII on both runtimes; `\s` also matches non-ASCII spaces (such as U+00A0) in JavaScript only, so spell out `[ \t\r\n]` when that matters. Likewise `.` stops at `\n` on both but at `\r` only in JavaScript.
 
+## Body codecs
+
+JSON, form data, `text/*` and raw bytes are read and written out of the box. For another body type, list a codec in `codecs` of `src/hooks.ts`: a `type`, how to `decode` a request body of that type, and how to `encode` data into it.
+
+```ts title="src/hooks.ts"
+import type { Codec } from 'fyrqo/server'
+
+/** One JSON value per line. */
+const ndjson = {
+  type: 'application/x-ndjson',
+  decode(body: Uint8Array) {
+    const lines = new TextDecoder().decode(body).split('\n').filter((l) => l.trim() !== '')
+    return lines.map((line, i) => {
+      try {
+        return JSON.parse(line)
+      } catch {
+        throw new Error(`line ${i + 1} is not JSON`)
+      }
+    })
+  },
+  encode: (data: unknown) => (Array.isArray(data) ? data : [data]).map((v) => `${JSON.stringify(v)}\n`).join(''),
+} satisfies Codec
+
+export const codecs = [ndjson]
+```
+
+```ts title="src/routes/api/lines/+server.ts"
+export const POST = route({ body: s.array(s.object({ n: s.integer() })) }, async (_ctx, { body }) =>
+  body.map((line) => ({ n: line.n * 2 })),
+)
+```
+
+- **Requests:** a body whose `Content-Type` is a codec's type is decoded by it, then validated like a JSON body. A `decode` that throws answers `400`, with `Invalid application/x-ndjson: line 2 is not JSON` at `/body`.
+- **Responses:** a handler that returns data instead of a `Response` is answered in the type `Accept` asks for. JSON is offered first, so no `Accept` or `*/*` gets JSON. Each type takes the q value of the most specific range that names it (`application/x-ndjson`, then `application/*`, then `*/*`), and the highest wins; `q=0` refuses one. When `Accept` names none of the types, the answer is a `406` problem that lists them. `undefined` is a `204`. Such answers carry `Vary: Accept`. `json(data)` and other `Response`s go out as they are.
+- **Unknown types:** behave as they always did, with one addition: where a route declares a `body` schema, a body of a type neither a codec nor the server reads is a `415` problem that lists the types it does read. An endpoint that reads its own body (`ctx.request`) gets every type, as before.
+- **Off by default:** an app without `codecs` reads and writes bodies as before. Codecs are a mechanism: Fyrqo ships none for MessagePack, CBOR or XML. Use a library's, or write one.
+
+**Testing a codec.** `codecConformance` from `fyrqo/test/drivers` runs the checks a codec must pass through a real handler: a round trip, a decode error that answers 400 and says why, `Accept` by q value, and the 415.
+
+```ts title="test/ndjson.test.ts"
+import { test } from 'bun:test'
+import { codecConformance } from 'fyrqo/test/drivers'
+import { ndjson } from '../src/codecs.ts'
+
+const checks = codecConformance(() => ndjson, { samples: [[{ n: 1 }, 'two', null]], invalid: '{"n":1}\nnope\n' })
+for (const c of checks) test(c.name, c.run)
+```
+
+**On the Rust server**, a codec is a type implementing `fyrqo::codec::Codec` in one of the app's crates, marked with its type. `fyrqo build` registers it on the server and leaves the TS codec of that type out of the compiled code. A handler that returns data is compiled to `fyrqo::codec::data(value)` and written by `Accept` the same way, with the same bytes and problems.
+
+```rust title="server/src/codecs.rs"
+use fyrqo::Value;
+use fyrqo::codec::Codec;
+
+#[fyrqo::codec("application/x-ndjson")]
+#[derive(Default)]
+pub struct Ndjson;
+
+impl Codec for Ndjson {
+    fn media_type(&self) -> &str {
+        "application/x-ndjson"
+    }
+    fn decode(&self, body: &[u8]) -> Result<Value, String> {
+        let text = String::from_utf8_lossy(body);
+        let mut out = Vec::new();
+        for (i, line) in text.split('\n').filter(|l| !l.trim().is_empty()).enumerate() {
+            let v: fyrqo::serde_json::Value =
+                fyrqo::serde_json::from_str(line).map_err(|_| format!("line {} is not JSON", i + 1))?;
+            out.push(Value::from(v));
+        }
+        Ok(Value::array(out))
+    }
+    fn encode(&self, data: &Value) -> Result<Vec<u8>, String> {
+        let items = match data {
+            Value::Array(a) => a.to_vec(),
+            v => vec![v.clone()],
+        };
+        Ok(items.iter().map(|v| format!("{}\n", v.to_json().unwrap_or_default())).collect::<String>().into_bytes())
+    }
+}
+```
+
+A TS codec with no Rust codec of its type still builds: it runs on the TS runtime only, and `fyrqo build` warns, naming it. On the Rust server a body of that type is then a `415` where a route declares a body, and `Accept` can't pick it. A hand-written Rust app registers codecs with `App::builder().codec(Arc::new(Ndjson))`, and `fyrqo::codec::conformance::codec(codec, samples, invalid)` runs the checks of the same names and returns the ones that failed.
+
+**With the other server features.** Both runtimes do the same:
+
+- **Order:** a request is refused on its headers before its body is decoded: the trailing-slash `308`, the rate limit's `429`, the missing credential's `401`, the cross-site form's `403` (CSRF, a codec for a form type included), `bodyLimit`'s `413`, then the plugins, the guards and the hooks. A body that doesn't decode is then a `400`, and a type no one reads a `415`, where a JSON parse error would be. A caller with no credential gets the `401`, whatever its body.
+- **`bodyLimit`** counts the bytes received, before decoding. A body without `Content-Length` is cut at the limit as it is read, and a codec never sees bytes past it: the answer is the `413`.
+- **Plugins** run before the body is decoded: a plugin's `derive` and `before` see the request as sent (`ctx.request`), not `route()`'s input. Their `after` sees the encoded answer, with its `Content-Type`.
+- **ETags and compression** (both opt-in) work on the encoded answer. With `app.etag`, a `GET` answered in a codec's type is tagged over the encoded body (JSON's tag is JSON's), and `If-None-Match` gets a `304`. A body that isn't UTF-8 is tagged by its bytes. `server.compression` compresses the encoded body when its type matches `compression.types`. The default list is text and JSON, so add your type (`/^application\/x-ndjson/`).
+- **Versions:** codecs are the app's, not a route's. An endpoint picked by `Api-Version` reads and writes with them and validates against its own version's schema.
+- **The document:** the OpenAPI document lists each codec's type beside `application/json` for every request body and every JSON response, with the same schema. The reference page names them all. A handler that returns `json(data)` still answers JSON whatever `Accept` says.
+- **Caching:** the response cache (`revalidate`) keeps one copy of an endpoint per type `Accept` picks, each rendered in that type, and every one carries `Vary: Accept`. `revalidatePath` and tags drop them all. A request whose `Accept` names no type the app writes gets its `406`, never a copy. An app without codecs keys its copies as before.
+- **A `route()`'s own `after`** sees the encoded answer (its `Content-Type`, headers and body), as the layouts', the hooks' and the plugins' `after` do.
+
 ## The document and the reference page
 
 Both are off until enabled:
@@ -334,6 +429,8 @@ await api.post('/api/orders', { body, retry: false })
   - after a network failure, a timeout, or a `408`, `425`, `429`, `500`, `502`, `503` or `504`;
   - up to `limit` times (2), waiting a random time below a ceiling that starts at `delay` (300 ms) and doubles up to `maxDelay` (10 s), so clients that failed together don't retry together;
   - a `Retry-After` header (seconds or an HTTP-date, RFC 9110 §10.2.3) replaces the wait. One longer than `maxRetryAfter` (60 s) is not waited for: the call fails with that answer.
+
+  Without `retry` nothing is retried: a call is sent once.
 
   `backoff({ limit, methods, statuses, delay, maxDelay, maxRetryAfter })` changes any of them. A call's `retry` replaces the client's, and `retry: false` turns it off. Aborting the call's `signal` stops a retry and the wait before it.
 - **Hooks** take one function or a list:

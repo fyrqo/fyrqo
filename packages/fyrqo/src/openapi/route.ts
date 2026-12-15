@@ -18,6 +18,7 @@ import {
   runAfter,
   runBefore,
 } from '#router'
+import { codecsOf } from '#router/codecs'
 import { type FormInvalid, type FormOutcome, formState } from './form.ts'
 import { s } from './schema.ts'
 import {
@@ -165,8 +166,16 @@ export interface TypedRouteHandler<P, Q, B, R, Rs = Record<never, never>> extend
   readonly '~form'?: FormOutcome<FormInvalid<InferInput<B>>, Response>
 }
 
-/** The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`. */
-export type ResponseData<T> = Awaited<T> extends { readonly '~data'?: () => infer D } ? D : unknown
+/**
+ * The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when
+ * the handler returns data (written by `Accept`, with `codecs` in `src/hooks.ts`).
+ */
+export type ResponseData<T> =
+  Awaited<T> extends Response
+    ? Awaited<T> extends { readonly '~data'?: () => infer D }
+      ? D
+      : unknown
+    : Awaited<T>
 
 /** What a schema parses to (keys with a default always set), `{}` without one. */
 type In<S> = S extends { readonly '~output': infer O }
@@ -240,9 +249,25 @@ export function invalid(issues: Issue[]): Response {
 const isForm = (type: string): boolean =>
   type.includes('application/x-www-form-urlencoded') || type.includes('multipart/form-data')
 
-async function readBody(
-  request: Request,
-): Promise<{ value: unknown; strings: boolean; issue?: string }> {
+/** A request body as `route()` reads it: its value, whether its fields are text, and what was wrong with it. */
+interface ReadBody {
+  value: unknown
+  strings: boolean
+  issue?: string
+  /** No codec reads its type (with `codecs` in `src/hooks.ts`): the 415 to answer. */
+  unsupported?: Response
+}
+
+async function readBody(ctx: RequestContext): Promise<ReadBody> {
+  const request = ctx.request
+  // The app's codecs first (`codecs` in src/hooks.ts); the built-in types as before.
+  const coded = await codecsOf(ctx)?.read(request)
+  if (coded)
+    return 'value' in coded
+      ? { value: coded.value, strings: false }
+      : 'issue' in coded
+        ? { value: undefined, strings: false, issue: coded.issue }
+        : { value: undefined, strings: false, unsupported: coded.unsupported }
   const type = request.headers.get('content-type') ?? ''
   if (isForm(type)) {
     const form = await request.formData()
@@ -343,6 +368,8 @@ interface Read {
   issues: Issue[]
   /** The body as it was sent (form fields as text), before validation. */
   raw?: unknown
+  /** A body of a type no codec reads: answered 415 before anything else. */
+  unsupported?: Response
 }
 
 /** `f(r)`: now when `r` is a value, once it settles when a promise. A synchronous validator costs no microtask. */
@@ -358,6 +385,7 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
   const issues: Issue[] = []
   const input = { params: ctx.params as unknown, query: {} as unknown, body: undefined as unknown }
   let raw: unknown
+  let unsupported: Response | undefined
   const into =
     (key: keyof Read['input']) =>
     (r: { value: unknown; issues: Issue[] }): void => {
@@ -367,8 +395,10 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
   const { params, query, body } = sources
   const readBodyNow = (): void | Promise<void> =>
     body &&
-    readBody(ctx.request).then((b) => {
+    readBody(ctx).then((b) => {
       raw = b.value
+      unsupported = b.unsupported
+      if (b.unsupported) return
       if (b.issue) issues.push({ path: '/body', message: b.issue })
       else if (b.value === undefined) {
         if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
@@ -383,7 +413,10 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
             query.check(rawQuery(query.json, ctx.url.searchParams), '/query', true),
             into('query'),
           ),
-        () => then(readBodyNow(), () => ({ input, issues, raw })),
+        () =>
+          then(readBodyNow(), () =>
+            unsupported ? { input, issues, raw, unsupported } : { input, issues, raw },
+          ),
       ),
   )
 }
@@ -449,6 +482,12 @@ export function routeSchemas(
 }
 
 /**
+ * What a `route()` handler returns: a `Response`, or (from an async handler) data the server writes by `Accept`,
+ * with `codecs` in `src/hooks.ts`. Not `undefined`: a handler that forgets to return is a type error.
+ */
+type Returned = NonNullable<unknown> | null
+
+/**
  * An endpoint with typed, validated input:
  * `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
  */
@@ -457,14 +496,14 @@ export function route<
   Q extends SchemaSource | undefined = undefined,
   B extends SchemaSource | undefined = undefined,
   Rs extends Responses = Record<never, never>,
-  Res extends Response = Response,
+  Res extends Returned = Response,
   H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[],
 >(
   spec: RouteSpec<P, Q, B, Rs, H>,
   handler: (
     ctx: HookRequestContext & { locals: HookLocals<H[number]> },
     input: RouteInput<P, Q, B>,
-  ) => Res | Promise<Res>,
+  ) => Promise<Res> | (Res & Response),
 ): TypedRouteHandler<
   P,
   Q,
@@ -478,7 +517,7 @@ export function route<
   Q extends SchemaSource | undefined,
   B extends SchemaSource | undefined,
   Rs extends Responses,
-  Res extends Response,
+  Res extends Returned,
   H extends readonly MethodBefore<P, Q, B>[],
 >(
   spec: RouteSpec<P, Q, B, Rs, H>,
@@ -521,12 +560,16 @@ export function validated<
           hooked,
         )
       : undefined
-    const out = early ?? (await handler(hooked, typed))
+    let out = early ?? (await handler(hooked, typed))
+    // Data rather than a `Response`, as an endpoint: written by `Accept` with the app's codecs, before `after`.
+    const codecs = out instanceof Response ? undefined : codecsOf(ctx)
+    if (codecs) out = await codecs.respond(out)
     return spec.after && out instanceof Response ? runAfter(spec.after, hooked, out) : out
   }
   const fn = (async (ctx: RequestContext) => {
     const r = read(ctx)
-    const { input, issues } = r instanceof Promise ? await r : r
+    const { input, issues, unsupported } = r instanceof Promise ? await r : r
+    if (unsupported) return unsupported
     return issues.length > 0 ? invalid(issues) : run(ctx, input)
   }) as RouteHandler
   fn.openapi = spec

@@ -201,3 +201,41 @@ test('allow: a host, a host and port, or a domain and its subdomains', () => {
   expect(allowedHost(u('https://example.com/'), ['*.example.com'])).toBe(false)
   expect(allowedHost(u('https://evilexample.com/'), ['*.example.com'])).toBe(false)
 })
+
+test('no retry by default (RFC 0031 §9): a failure the app sees is the only try the upstream saw', async () => {
+  let hits = 0
+  const busy = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch() {
+      hits++
+      return new Response('busy', { status: 503 })
+    },
+  })
+  // Reads each request, then closes the connection without an answer.
+  let tries = 0
+  const { createServer } = await import('node:net')
+  const closing = createServer((socket) =>
+    socket.once('data', () => {
+      tries++
+      socket.destroy()
+    }),
+  )
+  await new Promise<void>((done) => closing.listen(0, '127.0.0.1', done))
+  const port = (closing.address() as { port: number }).port
+  try {
+    for (const method of ['GET', 'POST']) {
+      const before = hits
+      expect((await fetch(`http://127.0.0.1:${busy.port}/`, { method })).status).toBe(503)
+      expect(hits - before).toBe(1)
+      const was = tries
+      expect((await thrown(fetch(`http://127.0.0.1:${port}/`, { method }))).message).toBe(
+        'fetch failed',
+      )
+      expect(tries - was).toBe(1)
+    }
+  } finally {
+    busy.stop(true)
+    closing.close()
+  }
+})

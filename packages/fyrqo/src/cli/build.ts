@@ -17,6 +17,7 @@ import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defa
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
+import { mediaType } from '#config/http'
 import { PREFERENCES_KEY, REFLECT_KEY } from '#config/keys'
 import { missingPackages } from '#config/packages'
 import { describeLists, type RouteLists, unmatched } from '#config/paths'
@@ -318,6 +319,8 @@ ${fallbacks.join(',\n')}
 ${channels.length ? `export const channels = { ${channelMap} }\n` : ''}${jobs.exports}
 /** \`drivers\` in src/hooks.ts: the app's own data drivers (RFC 0023). */
 export const drivers = ${hooks ? 'hooks.drivers' : 'undefined'}
+/** \`codecs\` in src/hooks.ts: their media types go in the OpenAPI document (RFC 0031 §6). */
+export const codecs = ${hooks ? 'hooks.codecs' : 'undefined'}
 export const loading = [
 ${scan.loading.map((l) => `  { pattern: ${JSON.stringify(l.pattern)}, page: ${name(l.file)} }`).join(',\n')}
 ]
@@ -367,9 +370,12 @@ async function apiArtifacts(
   // `route({ security })` names schemes of `api.security`: checked against them.
   const secured = api.enforced?.security !== undefined || routesUse(config.routesDir, 'security')
   if (!api.document && !portable && !contracts && !secured) return { builtins: [] }
-  const { routes, channels } = (await import(`${join(serverDir, 'app.js')}?api=${Date.now()}`)) as {
+  const { routes, channels, codecs } = (await import(
+    `${join(serverDir, 'app.js')}?api=${Date.now()}`
+  )) as {
     routes: RouteDef[]
     channels?: Record<string, { contract?: Contract }>
+    codecs?: unknown
   }
   const undeclared = undeclaredSchemes(routes, api.enforced?.security ?? {})
   // Enforced (`api.securityCheck: 'enforce'`), no request could pass such a route; documented, it is a gap in it.
@@ -408,7 +414,12 @@ async function apiArtifacts(
   }
   if (!api.document) return { builtins: [] }
   // Each operation's rate limit and `Cache-Control`, from its route rules (RFC 0019 §7).
-  const doc = openapiDocument(routes, api.document, (r, m) => buildRules(r, m, config.app.rules))
+  const doc = openapiDocument(
+    routes,
+    api.document,
+    (r, m) => buildRules(r, m, config.app.rules),
+    codecTypes(codecs),
+  )
   const json = JSON.stringify(doc)
   const builtins: Builtin[] = []
   if (api.openapiPath)
@@ -421,6 +432,16 @@ async function apiArtifacts(
   }
   builtins.push(...(await apiDocsPages(config, doc, outDir)))
   return { builtins }
+}
+
+/** The media types of `codecs` in src/hooks.ts, as the server matches them (the server checks the list itself). */
+function codecTypes(codecs: unknown): string[] {
+  if (!Array.isArray(codecs)) return []
+  const list: unknown[] = codecs
+  return list.flatMap((c) => {
+    const type: unknown = typeof c === 'object' && c !== null ? Reflect.get(c, 'type') : undefined
+    return typeof type === 'string' ? [mediaType(type)] : []
+  })
 }
 
 /** `src/channels/<name>.ts` (the modules in `dir`, the app's `channelsDir`): one realtime channel each. */

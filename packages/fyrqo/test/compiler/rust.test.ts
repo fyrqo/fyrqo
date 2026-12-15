@@ -1131,6 +1131,7 @@ test("a channel's `before` hooks and a crate's #[fyrqo::before]/#[fyrqo::after] 
       structs: [],
       data: [],
       worker: { scheduled: [], queues: [], objects: [] },
+      codecs: [],
     },
   ]
   const app = await compileRustApp({ root, srcDir: join(root, 'src'), crates })

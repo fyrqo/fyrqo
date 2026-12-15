@@ -8,7 +8,7 @@ pub use ruled::rule_set;
 use crate::cache::{CacheEntry, CacheStore, MemoryCache, Revalidate};
 use crate::cors::{is_preflight, preflight, with_cors};
 use crate::defaults as d;
-use crate::html::{SWAP_SCRIPT, escape, etag, tag, with_nonce};
+use crate::html::{SWAP_SCRIPT, escape, tag, with_nonce};
 use crate::http_rules::none_match;
 use crate::js::Value;
 use crate::options::{AppOptions, ClientManifest, Css};
@@ -275,6 +275,8 @@ struct Inner {
     named: Arc<crate::data::Named>,
     /// `route()` input schemas by `"METHOD /pattern"`.
     operations: HashMap<String, crate::schema::Operation>,
+    /// `codecs` (RFC 0031 §6): `None` without them, so bodies and answers are as they always were.
+    codecs: Option<crate::codec::Codecs>,
     /// `src/channels/<name>.ts`, by name.
     channels: HashMap<String, Arc<crate::realtime::Channel>>,
     /// `src/jobs/<name>.ts`: `ctx.jobs`, and what the hosts run.
@@ -334,6 +336,7 @@ pub struct AppBuilder {
     files: Option<Arc<dyn crate::data::FileStore>>,
     named: crate::data::Named,
     operations: HashMap<String, crate::schema::Operation>,
+    codecs: Option<Vec<Arc<dyn crate::codec::Codec>>>,
     channels: Vec<crate::realtime::Channel>,
     channel_schemas: HashMap<String, crate::realtime::ContractSchemas>,
     job_fns: HashMap<String, crate::jobs::JobFn>,
@@ -419,10 +422,12 @@ pub fn with_hooks(handler: HandlerFn, before: Vec<BeforeFn>, after: Vec<AfterFn>
     Arc::new(move |ctx: Arc<Ctx>| {
         let (handler, hooks) = (handler.clone(), hooks.clone());
         Box::pin(async move {
-            let mut r = match run_befores(&hooks.0, &ctx).await? {
+            let r = match run_befores(&hooks.0, &ctx).await? {
                 Some(r) => r,
                 None => handler(ctx.clone()).await?,
             };
+            // Data returned rather than a `Response` (`codecs`): written by `Accept` before the `after` hooks see it.
+            let mut r = crate::codec::answer_for(&ctx, r)?;
             for hook in hooks.1.iter().rev() {
                 r = hook(ctx.clone(), r).await?;
             }
@@ -798,6 +803,20 @@ impl AppBuilder {
         self
     }
 
+    /// A body codec (RFC 0031 §6): request bodies of its type are decoded for `route()`, and the data an endpoint
+    /// returns is written in its type when `Accept` asks. An app with codecs also answers 415 for a body type no
+    /// one reads where a route declares a body, and 406 when `Accept` names no type it writes.
+    pub fn codec(mut self, codec: Arc<dyn crate::codec::Codec>) -> Self {
+        self.codecs.get_or_insert_with(Vec::new).push(codec);
+        self
+    }
+
+    /// The app's codecs, all at once (`codecs` in `src/hooks.ts`): an empty list still turns them on, JSON alone.
+    pub fn codecs(mut self, codecs: Vec<Arc<dyn crate::codec::Codec>>) -> Self {
+        self.codecs.get_or_insert_with(Vec::new).extend(codecs);
+        self
+    }
+
     pub fn build(mut self) -> std::result::Result<App, String> {
         if let Some(e) = self.plugin_error.take() {
             return Err(e);
@@ -878,6 +897,7 @@ impl AppBuilder {
                 files: self.files,
                 named,
                 operations: self.operations,
+                codecs: self.codecs.map(Into::into),
                 channels: {
                     let mut schemas = self.channel_schemas;
                     // `sync` stores and rooms reach the other instances through the app's broker, if it has one.
@@ -1547,7 +1567,7 @@ impl Inner {
             && !r.headers().contains_key(header::ETAG)
             && !header_str(r.headers(), "cache-control").is_some_and(|c| c.contains("no-store"));
         if tagged && let Body::Full(bytes) = r.body() {
-            let tag_value = etag(&String::from_utf8_lossy(bytes));
+            let tag_value = crate::html::etag_bytes(bytes);
             set_header(r.headers_mut(), "etag", &tag_value);
             if none_match(header_str(req, "if-none-match"), &tag_value) {
                 let mut headers = r.headers().clone();
@@ -1897,7 +1917,11 @@ impl Inner {
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
                 // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
-                if let Some(rule) = self.cached_rule(route, ctx).filter(|_| !by_version && self.may_cache(get, ctx)) {
+                // With codecs, one copy per type `Accept` picks; none when it picks none (the 406 is this request's).
+                if let Some(rule) = self
+                    .cached_rule(route, ctx)
+                    .filter(|_| !by_version && self.may_cache(get, ctx) && self.cache_variant(ctx).is_some())
+                {
                     return self.from_cache(route, ctx, true, rule).await.map(answer);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
@@ -1974,14 +1998,25 @@ impl Inner {
         let f = endpoint.handlers.get(method).ok_or_else(crate::not_found)?;
         let operation = format!("{method} {}", route.pattern);
         let op = self.operations.get(&operation);
+        let codecs = self.codecs.as_deref();
+        if let Some(c) = &self.codecs {
+            let _ = ctx.codecs.set(c.clone());
+        }
         if let Some(op) = op {
-            let (input, issues) = crate::schema::read_input(op, ctx).await;
+            let (input, issues) = match crate::schema::read_input_with(op, ctx, codecs).await {
+                Ok(read) => read,
+                Err(unsupported) => return Ok(with_headers(unsupported, &Self::out_headers(ctx))),
+            };
             if !issues.is_empty() {
                 return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
             }
             let _ = ctx.input.set(input);
         }
         let mut r = ctx.timed(Phase::Handler, f(ctx.clone())).await?;
+        // Data rather than a `Response` (`codecs`): written by `Accept`.
+        if let Some(codecs) = codecs {
+            r = crate::codec::answer(codecs, ctx.header("accept"), r)?;
+        }
         if let Some(cache) = &self.rules_of(route, ctx).cache
             && !r.headers().contains_key(header::CACHE_CONTROL)
         {
@@ -2024,7 +2059,10 @@ impl Inner {
             // invalid input renders the page again, with the values and field errors as `form`, and a 400.
             form = match self.operations.get(&format!("ACTION {}", route.pattern)) {
                 Some(op) => {
-                    let (input, issues, raw) = crate::schema::read_input_raw(op, ctx).await;
+                    let (input, issues, raw) = match crate::schema::read_form_input(op, ctx).await {
+                        Ok(read) => read,
+                        Err(too_large) => return Ok(too_large),
+                    };
                     if issues.is_empty() {
                         let _ = ctx.input.set(input);
                         action(ctx.clone()).await?

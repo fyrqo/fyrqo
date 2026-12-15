@@ -284,3 +284,32 @@ pub fn queue(attr: TokenStream, item: TokenStream) -> TokenStream {
     }
     worker_entry("queue", item)
 }
+
+/// A body codec of the app (RFC 0031 §6): `#[fyrqo::codec("application/x-ndjson")]` on a `pub struct` that
+/// implements `fyrqo::codec::Codec` and `Default`. The build registers it on the Rust server and matches it, by this
+/// type, with the codecs `src/hooks.ts` lists; at start the server checks the codec's `media_type()` is this type.
+#[proc_macro_attribute]
+pub fn codec(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if syn::parse::<syn::LitStr>(attr).is_err() {
+        return syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "#[fyrqo::codec(\"type\")] needs the media type it reads and writes",
+        )
+        .to_compile_error()
+        .into();
+    }
+    let s = match syn::parse::<syn::ItemStruct>(item) {
+        Ok(s) => s,
+        Err(e) => return e.to_compile_error().into(),
+    };
+    let name = &s.ident;
+    // The registration the build writes needs both: say so here, at the type, rather than in generated code.
+    quote! {
+        #s
+        const _: () = {
+            fn __fyrqo_codec<T: ::fyrqo::codec::Codec + ::core::default::Default>() {}
+            let _ = __fyrqo_codec::<#name>;
+        };
+    }
+    .into()
+}

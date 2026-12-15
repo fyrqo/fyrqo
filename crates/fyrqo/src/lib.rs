@@ -15,6 +15,7 @@ pub mod body;
 pub mod bridge;
 pub mod cache;
 pub mod cdn;
+pub mod codec;
 pub mod cors;
 pub mod ctx;
 pub mod data;
@@ -65,7 +66,7 @@ pub use error::{Error, Result, error, not_found, other, redirect};
 pub use fyrqo_macros::bindings as __bindings;
 /// `#[fyrqo::export]`: call this function from TypeScript (see `fyrqo-macros`).
 /// `#[derive(fyrqo::Data)]`: the exact TypeScript type and JSON Schema of a type.
-pub use fyrqo_macros::{Data, after, before, export, plugin, queue, routes, scheduled};
+pub use fyrqo_macros::{Data, after, before, codec, export, plugin, queue, routes, scheduled};
 pub use http::{self, Method, StatusCode};
 pub use js::Value;
 pub use options::{AppOptions, ClientManifest};

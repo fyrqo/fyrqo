@@ -106,6 +106,34 @@ const rustAppCases: Case[] = [
   { path: '/api/tenant', headers: { 'x-tenant-id': 'acme' } },
   { path: '/api/tenant/open' },
   { path: '/api/tenant/open', headers: { 'x-tenant-id': 'acme' } },
+  // Body codecs (RFC 0031 §6): NDJSON in src/hooks.ts and in server/src/codecs.rs. Read by Content-Type, written by
+  // Accept, and the same 400, 406 and 415 problems.
+  ...[
+    { type: 'application/json', accept: 'application/x-ndjson', body: '[{"n":1},{"n":2}]' },
+    { type: 'application/x-ndjson', accept: '', body: '{"n":1}\n{"n":2}\n' },
+    {
+      type: 'application/x-ndjson',
+      accept: 'application/json;q=0.5, */*;q=0.9',
+      body: '{"n":3}\n',
+    },
+    { type: 'application/x-ndjson', accept: '', body: '{"n":1}\nnope\n' },
+    { type: 'application/x-ndjson', accept: '', body: '{"n":"one"}\n' },
+    { type: 'application/xml', accept: '', body: '<n>1</n>' },
+    { type: 'application/json', accept: 'application/*;q=0, text/html', body: '[]' },
+    // Over the route's `bodyLimit` (256 bytes): the 413, before the codec decodes anything.
+    { type: 'application/x-ndjson', accept: '', body: '{"n":1}\n'.repeat(40) },
+  ].map(
+    (c): Case => ({
+      path: '/api/lines',
+      method: 'POST',
+      headers: { 'content-type': c.type, ...(c.accept ? { accept: c.accept } : {}) },
+      body: c.body,
+    }),
+  ),
+  // The response cache keeps one copy per type `Accept` picks: JSON, then NDJSON, then each again from its copy.
+  ...['', 'application/x-ndjson', 'application/json', 'application/x-ndjson'].map(
+    (accept): Case => ({ path: '/api/lines', ...(accept ? { headers: { accept } } : {}) }),
+  ),
 ]
 const basicCases: Case[] = [
   { path: '/', headers: html },

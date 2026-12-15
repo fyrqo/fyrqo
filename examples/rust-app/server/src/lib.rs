@@ -1,6 +1,8 @@
 //! Rust the TS app calls: `import { greet } from 'rust:rust_app_server'`.
 //! In `fyrqo dev` it runs as a native addon; `fyrqo build` links it into the server binary.
 
+pub mod codecs;
+
 /// A greeting (any Rust crate can be used here).
 #[fyrqo::export]
 pub fn greet(name: &str) -> String {

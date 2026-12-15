@@ -42,6 +42,7 @@ export type {
   TlsPeer,
 } from '#router'
 export { background, href, sequence } from '#router'
+export type { Codec } from '#router/codecs'
 export type {
   AuditSink,
   CacheEntry,

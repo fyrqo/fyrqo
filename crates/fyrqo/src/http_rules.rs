@@ -49,6 +49,91 @@ pub fn is_request_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
 }
 
+/// A `Content-Type` (or `Accept` range) without its parameters, lowercase: `application/json`; `""` for none.
+pub fn media_type(header: Option<&str>) -> String {
+    header.unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase()
+}
+
+/// A weight as RFC 9110 §12.4.2 writes it (`0`, `0.5`, `1.000`), else `None`.
+fn weight(v: &str) -> Option<f64> {
+    let (int, frac) = v.split_once('.').unwrap_or((v, ""));
+    let ok = frac.len() <= 3
+        && frac.bytes().all(|b| b.is_ascii_digit())
+        && (int == "0" || (int == "1" && frac.bytes().all(|b| b == b'0')));
+    if ok { v.parse().ok() } else { None }
+}
+
+/// The ranges of an `Accept` header (RFC 9110 §12.5.1): type, weight, place. A missing or empty one accepts any.
+fn ranges(accept: Option<&str>) -> Vec<(String, f64, usize)> {
+    let list = match accept.map(str::trim) {
+        Some(a) if !a.is_empty() => a,
+        _ => "*/*",
+    };
+    let mut out = Vec::new();
+    for (at, part) in list.split(',').enumerate() {
+        let mut parts = part.split(';');
+        let mut ty = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+        // `*` alone, as some clients send it, is `*/*`.
+        if ty == "*" {
+            ty = "*/*".to_string();
+        }
+        let valid = ty.split_once('/').is_some_and(|(a, b)| {
+            let token = |s: &str| !s.is_empty() && !s.contains('/') && !s.contains(char::is_whitespace);
+            token(a) && token(b)
+        });
+        if !valid {
+            continue;
+        }
+        let mut q = Some(1.0);
+        for p in parts {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            if k.trim().eq_ignore_ascii_case("q") {
+                q = weight(v.trim());
+            }
+        }
+        // A weight that isn't one (`q=2`, `q=x`) drops the range rather than guessing.
+        if let Some(q) = q {
+            out.push((ty, q, at));
+        }
+    }
+    out
+}
+
+/// Content negotiation (RFC 9110 §12.5.1): which of `offered` (the server's preferred first) `accept` asks for, by
+/// index; `None` when it accepts none. As `negotiate` in `config/http.ts`: each offer takes the weight of its most
+/// specific range; the highest weight wins, then the more specific range, then the range listed first, then the
+/// server's order. `tests/fixtures/negotiation.json` holds the cases both runtimes pass.
+pub fn negotiate(accept: Option<&str>, offered: &[&str]) -> Option<usize> {
+    let list = ranges(accept);
+    let mut best: Option<(usize, (f64, i32, usize))> = None;
+    for (i, offer) in offered.iter().enumerate() {
+        let ty = media_type(Some(offer));
+        let main = ty.split('/').next().unwrap_or("");
+        let wildcard = format!("{main}/*");
+        let mut found: Option<(f64, i32, usize)> = None;
+        for (range, q, at) in &list {
+            let s = if *range == ty {
+                2
+            } else if *range == wildcard {
+                1
+            } else if range == "*/*" {
+                0
+            } else {
+                continue;
+            };
+            if found.is_none_or(|f| s > f.1) {
+                found = Some((*q, s, *at));
+            }
+        }
+        let Some(m) = found.filter(|m| m.0 > 0.0) else { continue };
+        let better = best.is_none_or(|(_, k)| m.0 > k.0 || (m.0 == k.0 && (m.1 > k.1 || (m.1 == k.1 && m.2 < k.2))));
+        if better {
+            best = Some((i, m));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
 /// RFC 9110 reason phrases, for problem titles and the OpenAPI document's response descriptions.
 pub const STATUS_TITLES: &[(u16, &str)] = &[
     (200, "OK"),
@@ -66,6 +151,7 @@ pub const STATUS_TITLES: &[(u16, &str)] = &[
     (403, "Forbidden"),
     (404, "Not Found"),
     (405, "Method Not Allowed"),
+    (406, "Not Acceptable"),
     (408, "Request Timeout"),
     (409, "Conflict"),
     (410, "Gone"),

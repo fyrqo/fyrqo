@@ -168,6 +168,24 @@ describe('timeout', () => {
 })
 
 describe('retry', () => {
+  test('none unless the app sets `retry` (RFC 0031 §9): one try, whatever the failure', async () => {
+    const { fetch, seen } = scripted([
+      problemJson(503, { title: 'Busy' }, { 'retry-after': '0' }),
+      problemJson(503, { title: 'Busy' }),
+    ])
+    const api = createClient<Record<never, never>>({ baseUrl: 'http://x', fetch })
+    await expect(api.call(getUser, { params: { id: 'u1' } })).rejects.toThrow('Busy')
+    expect(seen).toHaveLength(1)
+    let tries = 0
+    const failing = ((_url: string, _init: RequestInit) => {
+      tries++
+      return Promise.reject(new TypeError('fetch failed'))
+    }) as typeof globalThis.fetch
+    const offline = createClient<Record<never, never>>({ baseUrl: 'http://x', fetch: failing })
+    await expect(offline.call(getUser, { params: { id: 'u1' } })).rejects.toThrow('fetch failed')
+    expect(tries).toBe(1)
+  })
+
   test('retryable statuses of idempotent methods, waiting what Retry-After asks', async () => {
     draw(0)
     const { fetch, seen } = scripted([

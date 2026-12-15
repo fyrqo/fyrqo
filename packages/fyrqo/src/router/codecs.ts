@@ -1,0 +1,38 @@
+/**
+ * Body codecs (RFC 0031 §6): more body types than the built-in JSON, form data, `text/*` and bytes. The app lists
+ * them as `codecs` in `src/hooks.ts`; the server reads a request body by its `Content-Type` and writes the data an
+ * endpoint returns (rather than a `Response`) by `Accept`. The server binds them to each endpoint's context here, so
+ * `route()` reads its body with them without depending on the server.
+ */
+
+/**
+ * A body type: `type` is its media type (`application/msgpack`), matched without parameters and case aside.
+ * `decode` turns a request body into the value `route()` validates; what it throws answers 400 with its message.
+ * `encode` turns the data an endpoint returns into the response body.
+ */
+export interface Codec<T = unknown> {
+  readonly type: string
+  decode(body: Uint8Array): T | Promise<T>
+  encode(data: T): string | Uint8Array | Promise<string | Uint8Array>
+}
+
+/** How a request body is read: its value, why it could not be decoded, or the answer for a type none reads. */
+export type BodyRead = { value: unknown } | { issue: string } | { unsupported: Response }
+
+/** The app's codecs for one request. */
+export interface RequestCodecs {
+  /** The body by its codec; `undefined` for the built-in types, which are read as they always were. */
+  read(request: Request): Promise<BodyRead | undefined>
+  /** The data an endpoint returned, as the response `Accept` asks for. */
+  respond(data: unknown): Promise<Response>
+}
+
+const bound = new WeakMap<object, RequestCodecs>()
+
+/** Gives an endpoint's context the app's codecs (the server does, when the app has `codecs`). */
+export function bindCodecs(ctx: object, codecs: RequestCodecs): void {
+  bound.set(ctx, codecs)
+}
+
+/** The codecs bound to an endpoint's context, if the app has any. */
+export const codecsOf = (ctx: object): RequestCodecs | undefined => bound.get(ctx)

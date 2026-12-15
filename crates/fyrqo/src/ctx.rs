@@ -78,6 +78,9 @@ pub struct Ctx {
     /// What this request tells the server in front (its route, its phases), when asked or in dev. Shared by the copies
     /// made past routing.
     pub(crate) observed: Option<Arc<crate::timing::Observed>>,
+    /// The app's body codecs (RFC 0031 §6), set when an endpoint is called: a `route()`'s own `after` hooks get the
+    /// data its handler returned written by `Accept`, as on the TS runtime.
+    pub(crate) codecs: std::sync::OnceLock<crate::codec::Codecs>,
 }
 
 impl Ctx {
@@ -118,6 +121,7 @@ impl Ctx {
             audit_sink: None,
             on_error: None,
             observed: None,
+            codecs: std::sync::OnceLock::new(),
         }
     }
 
@@ -173,6 +177,7 @@ impl Ctx {
             audit_sink: self.audit_sink.clone(),
             on_error: self.on_error.clone(),
             observed: self.observed.clone(),
+            codecs: self.codecs.clone(),
         })
     }
 

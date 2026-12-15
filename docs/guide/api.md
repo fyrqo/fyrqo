@@ -2084,6 +2084,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `CacheHeader` | `export const cache`. |
 | `CacheStore` | Where cached responses live. |
 | `CdnPurge` | `cdn` in src/hooks.ts. |
+| `Codec` | A body type. |
 | `Database` | SQL with `?` placeholders; rows come back as objects, columns in the order of the query. |
 | `DriverInput` | What a driver function in `drivers` is given. |
 | `Drivers` | `drivers` in `src/hooks.ts`. |
@@ -2247,6 +2248,18 @@ this over Redis, Cloudflare KV, a database... to share them between instances (`
 | --- | --- | --- |
 | `purge` | `(tags: readonly string[]) => Promise<void>` | Drops the CDN's copies of these tags. A rejection is logged, never thrown. |
 | `tagHeader?` | `string` | The response header that tags the answers of routes with `revalidate.tags` (`Surrogate-Key`…). None without it. |
+
+#### `Codec`
+
+A body type: `type` is its media type (`application/msgpack`), matched without parameters and case aside.
+`decode` turns a request body into the value `route()` validates; what it throws answers 400 with its message.
+`encode` turns the data an endpoint returns into the response body.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `type` | `string` |  |
+| `decode` | `(body: Uint8Array): T \| Promise<T>` |  |
+| `encode` | `(data: T): string \| Uint8Array \| Promise<string \| Uint8Array>` |  |
 
 #### `Database`
 
@@ -3885,10 +3898,11 @@ const OPENAPI_VERSION = "3.2.1"
 #### `openapiDocument`
 
 The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, for its rate limit and its
-`Cache-Control`.
+`Cache-Control`. `codecTypes`: the media types of the app's body codecs (`codecs` in `src/hooks.ts`, RFC 0031 §6),
+listed beside JSON for every request body and every JSON response, with the same schema.
 
 ```ts
-function openapiDocument(routes: RouteDef[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules): Record<string, unknown>
+function openapiDocument(routes: RouteDef[], options: OpenApiOptions, rules?: (route: RouteDef, method: string) => OperationRules, codecTypes?: readonly string[]): Record<string, unknown>
 ```
 
 #### `openapiPath`
@@ -3986,9 +4000,9 @@ An endpoint with typed, validated input:
 `export const GET = route({ params: s.object({ id: s.string() }) }, async (ctx, { params }) => json(…))`
 
 ```ts
-function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Response = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[]>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: HookRequestContext & {
+function route<P extends SchemaSource | undefined = undefined, Q extends SchemaSource | undefined = undefined, B extends SchemaSource | undefined = undefined, Rs extends Responses = Record<never, never>, Res extends Returned = Response, H extends readonly MethodBefore<P, Q, B>[] = readonly MethodBefore<P, Q, B>[]>(spec: RouteSpec<P, Q, B, Rs, H>, handler: (ctx: HookRequestContext & {
     locals: HookLocals<H[number]>;
-}, input: RouteInput<P, Q, B>) => Res | Promise<Res>): TypedRouteHandler<P, Q, B, [
+}, input: RouteInput<P, Q, B>) => Promise<Res> | (Res & Response)): TypedRouteHandler<P, Q, B, [
     OkBody<Rs>
 ] extends [undefined] ? ResponseData<Res> : OkBody<Rs>, ResponseTypes<Rs>>
 ```
@@ -4177,7 +4191,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `ProblemDetails` |  |
 | `Query` | The validated query of an operation. |
 | `RequestOf` | Everything a call sends. |
-| `ResponseData` | The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`. |
+| `ResponseData` | The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when the handler returns data (written by `Accept`, with `codecs` in `src/hooks.ts`). |
 | `ResponseOf` | The body of a response. |
 | `ResponseTypes` | Each declared response's body, by status (`{ 200. |
 | `RouteHandler` | What an endpoint built with `route()` carries for the document generator. |
@@ -4469,12 +4483,13 @@ Everything a call sends.
 
 #### `ResponseData`
 
-The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`.
+The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`, and the data itself when
+the handler returns data (written by `Accept`, with `codecs` in `src/hooks.ts`).
 
 ```ts
-type ResponseData<T> = Awaited<T> extends {
+type ResponseData<T> = Awaited<T> extends Response ? Awaited<T> extends {
     readonly '~data'?: () => infer D;
-} ? D : unknown
+} ? D : unknown : Awaited<T>
 ```
 
 #### `ResponseOf`
@@ -5791,10 +5806,19 @@ The conformance checks a data driver passes to behave as the built-in ones do, f
 
 | Export | What it does |
 | --- | --- |
+| `codecConformance` | The checks a body codec passes. |
 | `databaseConformance` | The checks a `Database` passes. |
 | `fileStoreConformance` | The checks a `FileStore` passes. |
 | `kvConformance` | The checks a `KvStore` passes. |
 | `pubsubConformance` | The checks a `PubSub` passes. |
+
+#### `codecConformance`
+
+The checks a body codec passes. `for (const c of codecConformance(() => msgpack, { samples, invalid })) test(c.name, c.run)`
+
+```ts
+function codecConformance(make: Make<Codec>, options: CodecConformanceOptions): ConformanceCheck[]
+```
 
 #### `databaseConformance`
 
@@ -5836,10 +5860,18 @@ function pubsubConformance(make: Make<PubSub>, options?: PubSubConformanceOption
 
 | Type | What it is |
 | --- | --- |
+| `CodecConformanceOptions` |  |
 | `ConformanceCheck` | One check. |
 | `KvConformanceOptions` |  |
 | `Make` | Makes the store a check runs on. |
 | `PubSubConformanceOptions` |  |
+
+#### `CodecConformanceOptions`
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `samples` | `readonly unknown[]` | Values the codec round-trips, each JSON (what `route()` validates): one at least. |
+| `invalid` | `Uint8Array \| string` | A body the codec can't decode: `decode` throws an `Error` that says why. |
 
 #### `ConformanceCheck`
 

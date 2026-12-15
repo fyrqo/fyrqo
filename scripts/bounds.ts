@@ -72,6 +72,7 @@ export const BOUNDS: Record<string, Bound> = {
   'server/webhooks.ts:seen': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
   'server/inventory.ts:reported': limit('SECURITY_REPORT_MAX_ENTRIES'),
   'server/cache.ts:locales': keys("The app's locales (`i18n.locales`)."),
+  'server/cache.ts:variants': keys("The app's codec types (`codecs` in src/hooks.ts)."),
   'server/outbound.ts:origins': emptied(
     'The origins `fetch` calls are in flight to or waiting for; one leaves when its last call ends.',
   ),
