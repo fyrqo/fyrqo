@@ -364,12 +364,29 @@ const jump = (left: number, top: number): void => scrollTo({ left, top, behavior
 let owed: [number, number] | undefined
 const reached = (at: [number, number]): boolean =>
   Math.abs(scrollX - at[0]) < 1 && Math.abs(scrollY - at[1]) < 1
+// The page is watched as it grows only while a position is owed. An observer of <html> for the page's whole life
+// turns a height an app changes in its own ResizeObserver callback into a "ResizeObserver loop" error (<html> is
+// never deeper than what changed), which error monitors record.
+let growing: ResizeObserver | undefined
+function owe(at: [number, number] | undefined): void {
+  owed = at
+  if (!at) {
+    growing?.disconnect()
+    return
+  }
+  growing ??= new ResizeObserver(() => {
+    if (!owed) return
+    jump(owed[0], owed[1])
+    if (reached(owed)) owe(undefined)
+  })
+  growing.observe(document.documentElement)
+}
 
 function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): void {
-  owed = undefined
+  owe(undefined)
   if (saved) {
     jump(saved[0], saved[1])
-    if (!reached(saved)) owed = saved
+    if (!reached(saved)) owe(saved)
     return
   }
   if (keep) return
@@ -380,7 +397,7 @@ function scroll(to: URL, saved: [number, number] | undefined, keep: boolean): vo
 }
 
 function saveScroll(): void {
-  if (owed && reached(owed)) owed = undefined
+  if (owed && reached(owed)) owe(undefined)
   history.replaceState({ ...entry(), fyrqoScroll: owed ?? [scrollX, scrollY] }, '')
 }
 
@@ -762,15 +779,9 @@ else {
 // (`persisted`): it comes back as it was, scroll included, and Chrome evicts a page that writes history while it is
 // put away (Lighthouse: "Page prevented back/forward cache restoration").
 window.addEventListener('pagehide', (e) => e.persisted || noteScroll())
-// The position owed is tried again each time the page grows, and given up once the visitor scrolls themselves.
-if (typeof ResizeObserver === 'function')
-  new ResizeObserver(() => {
-    if (!owed) return
-    jump(owed[0], owed[1])
-    if (reached(owed)) owed = undefined
-  }).observe(document.documentElement)
+// The position owed is tried again each time the page grows (`growing`), and given up once the visitor scrolls themselves.
 for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
-  addEventListener(type, () => (owed = undefined), { capture: true, passive: true })
+  addEventListener(type, () => owe(undefined), { capture: true, passive: true })
 
 // Restored from the back/forward cache: nothing is loading any more.
 addEventListener('pageshow', (e) => {
