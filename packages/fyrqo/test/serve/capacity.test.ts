@@ -142,7 +142,10 @@ async function pidsOf(
   host: 'bun' | 'node',
   restart = false,
 ): Promise<Set<string>> {
-  const port = 42_000 + Math.floor(Math.random() * 8_000)
+  // A port the OS gives: one picked at random can be held by an outgoing connection.
+  const probe = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
+  const port = probe.port
+  probe.stop(true)
   const script = join(work, `${host}.ts`)
   const call =
     host === 'bun'

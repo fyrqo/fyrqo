@@ -8,9 +8,10 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import { chromium } from 'playwright-core'
+import { freePort } from '../scripts/local-server.ts'
 
 const example = join(import.meta.dir, '..', 'examples', 'i18n')
-const port = 4900 + Math.floor(Math.random() * 300)
+const port = freePort()
 const origin = `http://localhost:${port}`
 let server: ReturnType<typeof Bun.spawn>
 let browser: Browser

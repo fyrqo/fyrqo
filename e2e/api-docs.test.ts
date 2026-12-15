@@ -8,9 +8,10 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import type { Browser, Page } from 'playwright-core'
 import { chromium } from 'playwright-core'
+import { freePort } from '../scripts/local-server.ts'
 
 const example = join(import.meta.dir, '..', 'examples', 'basic')
-const port = 4900 + Math.floor(Math.random() * 300)
+const port = freePort()
 const origin = `http://localhost:${port}`
 const ID = '0e1d2c3b-4a59-4687-9a1b-2c3d4e5f6a7b'
 const KEY = 'k-only-for-greeting-7f3a'
