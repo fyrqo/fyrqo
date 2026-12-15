@@ -508,7 +508,9 @@
       "rfc": "0019",
       "id": "webhooks",
       "feature": "webhooks",
-      "status": "todo"
+      "status": "done",
+      "commit": "f40e1c8",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0019",
