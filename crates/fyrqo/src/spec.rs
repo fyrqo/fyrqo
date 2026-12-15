@@ -107,6 +107,9 @@ pub struct AppOptions {
     /// Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000.
     #[serde(rename = "renderTimeout", default, skip_serializing_if = "Option::is_none")]
     pub render_timeout: Option<u64>,
+    /// Default `never`.
+    #[serde(rename = "trailingSlash", default, skip_serializing_if = "Option::is_none")]
+    pub trailing_slash: Option<TrailingSlash>,
     /// Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub csrf: Option<bool>,
@@ -1351,6 +1354,28 @@ impl SessionOptionsStore {
         match self {
             SessionOptionsStore::Cookie => "cookie",
             SessionOptionsStore::Kv => "kv",
+        }
+    }
+}
+
+/// `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (files and channels aside). `ignore`: both serve the page, whose canonical link is the URL without the slash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum TrailingSlash {
+    #[serde(rename = "never")]
+    Never,
+    #[serde(rename = "always")]
+    Always,
+    #[serde(rename = "ignore")]
+    Ignore,
+}
+
+impl TrailingSlash {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TrailingSlash::Never => "never",
+            TrailingSlash::Always => "always",
+            TrailingSlash::Ignore => "ignore",
         }
     }
 }

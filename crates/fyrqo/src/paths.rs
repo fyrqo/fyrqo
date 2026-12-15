@@ -83,6 +83,38 @@ pub fn served(lists: Option<&RouteLists>, path: &str) -> bool {
     !lists.exclude.as_deref().is_some_and(|exclude| matches_any(exclude, path))
 }
 
+/// What `app.trailingSlash` makes of a request path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Slash {
+    /// A 308 to this path.
+    Redirect(String),
+    /// Routes see this path in its place (the one without the slash).
+    Path(String),
+}
+
+/// `app.trailingSlash` (`never`, `always` or `ignore`) on a request path, as `trailingSlash` in
+/// `fyrqo/config/paths` has it (the same cases in `tests/fixtures/trailing-slash.json`). `always`
+/// leaves files (a dot in the last segment) and realtime channels alone; `None` leaves the path as it is.
+pub fn trailing_slash(path: &str, mode: &str) -> Option<Slash> {
+    if path == "/" {
+        return None;
+    }
+    // A path, never a URL: `//evil.example/a/` must not become a protocol-relative `Location`, so leading slashes
+    // (and backslashes) collapse to one.
+    let bare = format!("/{}", path.trim_start_matches(['/', '\\']).trim_end_matches('/'));
+    if path.ends_with('/') {
+        return Some(if mode == "never" { Slash::Redirect(bare) } else { Slash::Path(bare) });
+    }
+    let file = path.rsplit('/').next().is_some_and(|last| last.contains('.'));
+    (mode == "always" && !file && !path.starts_with(crate::defaults::CHANNEL_PREFIX))
+        .then(|| Slash::Redirect(format!("{bare}/")))
+}
+
+/// The app's `trailingSlash`, or the default.
+pub fn slash_mode(mode: Option<crate::spec::TrailingSlash>) -> &'static str {
+    mode.map_or(crate::defaults::TRAILING_SLASH, crate::spec::TrailingSlash::as_str)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +139,24 @@ mod tests {
                 c.path,
                 c.exact
             );
+        }
+    }
+
+    #[test]
+    fn the_shared_trailing_slash_cases() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            path: String,
+            mode: String,
+            out: Option<serde_json::Value>,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!("../tests/fixtures/trailing-slash.json")).unwrap();
+        for c in cases {
+            let want = c.out.map(|o| match (o.get("redirect"), o.get("path")) {
+                (Some(r), _) => Slash::Redirect(r.as_str().unwrap_or_default().to_string()),
+                (_, p) => Slash::Path(p.and_then(|p| p.as_str()).unwrap_or_default().to_string()),
+            });
+            assert_eq!(trailing_slash(&c.path, &c.mode), want, "{} {}", c.path, c.mode);
         }
     }
 }

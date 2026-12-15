@@ -190,6 +190,12 @@ export const appSpec: Spec = {
     ),
     navigation,
     renderTimeout: num('Milliseconds a page may wait for its data.', d.RENDER_TIMEOUT),
+    trailingSlash: {
+      type: 'enum',
+      values: ['never', 'always', 'ignore'],
+      doc: "`never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (paths with a file extension and realtime channels aside). `ignore`: both URLs serve the page, and its canonical link is the one without the slash. Fyrqo's servers do the same for prerendered pages; on Cloudflare the static files follow `never` or `always`.",
+      default: d.TRAILING_SLASH,
+    },
     csrf: bool(
       'Refuse form posts from other sites with 403. `false` lets every site post (`trustedOrigins` lets some).',
       d.CSRF,

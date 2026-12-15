@@ -62,7 +62,7 @@ Keep your Wrangler config (`wrangler.json`, `wrangler.jsonc` or `wrangler.toml`)
 | `main`, `assets.directory`, `assets.not_found_handling` (`none`: a miss renders `+404`) | Fyrqo. Setting them yourself is a build error |
 | `compatibility_date` | The newer of yours and the date Fyrqo is tested at (an older one is raised, with a note) |
 | `compatibility_flags` | Yours, plus `nodejs_compat` (streaming uses `AsyncLocalStorage`) |
-| `assets.binding`, `assets.run_worker_first`, `assets.html_handling` | You, else Fyrqo (`ASSETS`, `false`, `drop-trailing-slash`) |
+| `assets.binding`, `assets.run_worker_first`, `assets.html_handling` | You, else Fyrqo (`ASSETS`, `false`, `drop-trailing-slash`, or `force-trailing-slash` with `app.trailingSlash: 'always'`) |
 | `FYRQO_CHANNELS` and its migration | Fyrqo, when the app has channels (see [Channels](#channels-on-durable-objects)) |
 | Everything else (bindings, `vars`, `routes`, `triggers`, …) | You, passed through |
 

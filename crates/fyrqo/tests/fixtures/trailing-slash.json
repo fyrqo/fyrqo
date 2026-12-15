@@ -1,0 +1,18 @@
+[
+  { "path": "/", "mode": "never", "out": null },
+  { "path": "/", "mode": "always", "out": null },
+  { "path": "/", "mode": "ignore", "out": null },
+  { "path": "/about/", "mode": "never", "out": { "redirect": "/about" } },
+  { "path": "/about", "mode": "never", "out": null },
+  { "path": "/a/b//", "mode": "never", "out": { "redirect": "/a/b" } },
+  { "path": "//evil.example/a/", "mode": "never", "out": { "redirect": "/evil.example/a" } },
+  { "path": "/about", "mode": "always", "out": { "redirect": "/about/" } },
+  { "path": "/about/", "mode": "always", "out": { "path": "/about" } },
+  { "path": "//evil.example/a", "mode": "always", "out": { "redirect": "/evil.example/a/" } },
+  { "path": "/feed.xml", "mode": "always", "out": null },
+  { "path": "/v1.2/users", "mode": "always", "out": { "redirect": "/v1.2/users/" } },
+  { "path": "/_fyrqo/ch/chat", "mode": "always", "out": null },
+  { "path": "/about", "mode": "ignore", "out": null },
+  { "path": "/about/", "mode": "ignore", "out": { "path": "/about" } },
+  { "path": "/feed.xml", "mode": "ignore", "out": null }
+]

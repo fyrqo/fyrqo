@@ -366,6 +366,7 @@ pub const TEST_START_TIMEOUT: u64 = 30_000;
 pub const TIMING_HEADER: &str = "x-fyrqo-timing";
 pub const TLS_HTTP3: bool = true;
 pub const TLS_RELOAD: u64 = 60;
+pub const TRAILING_SLASH: &str = "never";
 pub const TSCONFIG: &str = "tsconfig.json";
 pub const VERCEL_STATIC_HEADERS: &[&str] = &[
     "accept-ranges",

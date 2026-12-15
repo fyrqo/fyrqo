@@ -111,6 +111,19 @@ for (const [name, files] of [
           ?.status,
       ).toBe(200)
     })
+    test('trailingSlash: prerendered pages follow the app, files stay where they are', async () => {
+      // never (the default): `/about/` is the app's, which redirects it.
+      expect(await serve(get('/about/'))).toBeNull()
+      const always = { trailingSlash: 'always' as const }
+      const moved = await serve(get('/about?a=1'), always)
+      expect([moved?.status, moved?.headers.get('location')]).toEqual([308, '/about/?a=1'])
+      expect(await (await serve(get('/about/'), always))?.text()).toBe('<h1>about</h1>')
+      expect((await serve(get('/data.bin'), always))?.status).toBe(200)
+      expect(await serve(get('/data.bin/'), always)).toBeNull()
+      const ignore = { trailingSlash: 'ignore' as const }
+      for (const path of ['/about', '/about/'])
+        expect(await (await serve(get(path), ignore))?.text()).toBe('<h1>about</h1>')
+    })
     test('ranges: 206, suffix, open-ended, 416, If-Range, multi-range falls back to 200', async () => {
       const part = await serve(get('/data.bin', { range: 'bytes=2-5' }))
       expect(part?.status).toBe(206)

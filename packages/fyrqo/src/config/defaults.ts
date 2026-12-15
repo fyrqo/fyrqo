@@ -250,6 +250,8 @@ export const BEFORE_PAINT_MAX_BYTES = 4096
 export const ETAG = false
 /** Form posts from other sites are refused with 403 (`app.csrf`; `false` lets them through). */
 export const CSRF = true
+/** `/about/` gets a 308 to `/about` (`app.trailingSlash`: `'always'` adds the slash, `'ignore'` serves both). */
+export const TRAILING_SLASH = 'never' as const
 
 // Rendering
 /** Milliseconds a page may wait for its data before 504 / keeping a streamed fallback. */

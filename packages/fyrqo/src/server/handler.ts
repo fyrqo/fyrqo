@@ -21,6 +21,7 @@ import {
   REQUEST_ID_HEADER,
   REVALIDATE_STALE,
   SPECULATION_EAGERNESS,
+  TRAILING_SLASH,
   VIEWPORT,
 } from '#config/defaults'
 import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults-hosts'
@@ -43,7 +44,7 @@ import {
   STORES_KEY,
   URL_KEY,
 } from '#config/keys'
-import { deployLists, type RouteLists, servedByAll } from '#config/paths'
+import { deployLists, type RouteLists, servedByAll, trailingSlash } from '#config/paths'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { currentScope, type JSX, Suspense } from '#core'
@@ -985,6 +986,8 @@ export function createHandler(app: App): Handler {
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
+  /** `app.trailingSlash`: where `/about/` and `/about` lead. */
+  const slashes = app.options?.trailingSlash ?? TRAILING_SLASH
   /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
   const csrf = app.options?.csrf ?? CSRF
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
@@ -1183,6 +1186,16 @@ export function createHandler(app: App): Handler {
       ...(propsWarn !== undefined ? { propsWarn } : {}),
     }
     const prerender = ctx.request.headers.get(PRERENDER_HEADER) === '1'
+    // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
+    // `i18n`, its own canonical link does).
+    if (slashes === 'ignore' && !i18n && !(head.links ?? []).some((l) => l.rel === 'canonical'))
+      head.links = [
+        ...(head.links ?? []),
+        {
+          rel: 'canonical',
+          href: `${prerender ? '' : ctx.url.origin}${ctx.url.pathname}${ctx.url.search}`,
+        },
+      ]
     let extras: PageExtras | undefined
     // The render's scope: the request's (its URL, stores and session), the state this render hands to the browser,
     // and translation and preferences.
@@ -1461,17 +1474,15 @@ export function createHandler(app: App): Handler {
     // A host's (or an outside scheduler's) cron tick, when the app has jobs and the secret is set.
     const cron = jobs?.cron(request, platform, envReader(platform))
     if (cron) return cron
-    if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
-      // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
-      // protocol-relative `Location`, so leading slashes collapse to one.
-      const path = `/${url.pathname.replace(/^[/\\]+/, '').replace(/\/+$/, '')}`
-      return redirect(path + url.search, 308)
-    }
+    // `app.trailingSlash`: a 308 to the other form, or (`always`, `ignore`) routes see the path without its slash.
+    const slash = trailingSlash(url.pathname, slashes)
+    if (slash && 'redirect' in slash) return redirect(slash.redirect + url.search, 308)
+    if (slash) url.pathname = slash.path
     const headers = new Headers()
     // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
     const loc = i18n
       ? i18n.rt.resolveLocale(i18n.o, {
-          url: request.url,
+          url: url.href,
           cookie: request.headers.get('cookie'),
           acceptLanguage: request.headers.get('accept-language'),
           userAgent: request.headers.get('user-agent'),

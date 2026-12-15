@@ -21,3 +21,9 @@ What changes for you, with the one line that brings each old behaviour back:
 New: `app.csrf` (default `true`). `app: { csrf: false }` lets form posts from any site reach pages with an `action` and
 endpoints. `app.trustedOrigins` still lets in only the sites it lists. Realtime channels still refuse cross-site
 connections.
+
+New: `app.trailingSlash` (`'never'`, `'always'` or `'ignore'`), on both runtimes. The default, `'never'`, is the 308
+from `/about/` to `/about` that every app had, so nothing changes. `'always'` sends `/about` to `/about/`; `'ignore'`
+serves both and gives each page a canonical link to the URL without the slash. Prerendered pages on `fyrqo/serve` and
+the Rust server follow it, Cloudflare's `assets.html_handling` follows `'never'` and `'always'`, and the Vercel build adds a CDN
+redirect for `'always'`.

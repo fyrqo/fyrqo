@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AdapterContext, bundle, headerRoutes, remotePattern } from '#adapters/utils'
 import { unremovable } from '#adapters/utils/rules'
-import { JOBS_CRON_PATH } from '#config/defaults'
+import { CHANNEL_PREFIX, JOBS_CRON_PATH } from '#config/defaults'
 import { VERCEL_STATIC_HEADERS } from '#config/defaults-hosts'
 import { builtJobs, hostCrons, jobsManifest } from '#jobs'
 import { fileFor } from '#router'
@@ -112,6 +112,18 @@ export function vercelAdapter(options: VercelAdapterOptions = {}): {
             routes: [
               // Hashed build files: cached for good, before anything else.
               ...headerRoutes(ctx).slice(0, 1),
+              // `app.trailingSlash: 'always'`: prerendered pages are files the function never sees, so the CDN
+              // sends `/about` to `/about/` itself (files with a dot and realtime channels aside, as the app does).
+              // With a slash, every request reaches the function, which applies the app's rule.
+              ...(ctx.trailingSlash === 'always'
+                ? [
+                    {
+                      src: `^/((?!${CHANNEL_PREFIX.slice(1)})(?:[^/]+/)*[^/.]+)$`,
+                      status: 308,
+                      headers: { Location: '/$1/' },
+                    },
+                  ]
+                : []),
               { handle: 'filesystem' },
               { src: '^/(.*)$', dest: '/render' },
               // Files served from the CDN (public files, prerendered pages) get the app's header

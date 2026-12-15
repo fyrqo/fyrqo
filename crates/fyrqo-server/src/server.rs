@@ -718,7 +718,7 @@ impl Server {
         };
         if let Some(s) = &self.options.r#static
             && s.dir.as_deref().is_some_and(|d| !d.is_empty())
-            && let Some(file) = serve_static(&parts.method, &path, &parts.headers, s, &|page| {
+            && let Some(file) = serve_static(&parts.method, &path, &search_of(&parts.uri), &parts.headers, s, &|page| {
                 self.app.served(page, &|name| self.env.get(name).cloned().or_else(|| std::env::var(name).ok()))
             })
             .await
@@ -752,4 +752,9 @@ impl Server {
         }
         (response, id, ip, log_path)
     }
+}
+
+/// The request's query string as `url.search` has it: `?a=1`, or empty.
+fn search_of(uri: &http::Uri) -> String {
+    uri.query().map_or(String::new(), |q| format!("?{q}"))
 }

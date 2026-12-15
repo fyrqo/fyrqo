@@ -30,6 +30,8 @@ export interface AppOptions {
   navigation?: 'document' | 'client' | ClientNavigation
   /** Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000. */
   renderTimeout?: number
+  /** Default `never`. */
+  trailingSlash?: TrailingSlash
   /** Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some). */
   csrf?: boolean
   /** Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403. */
@@ -934,8 +936,10 @@ export interface StaticOptions {
   dotfiles?: boolean
   /** Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`. */
   types?: Record<string, string>
-  /** Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers. */
+  /** Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, none. */
   headers?: HeaderRule[]
+  /** Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`. */
+  trailingSlash?: TrailingSlash
 }
 
 /** HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. */
@@ -949,6 +953,9 @@ export interface TlsOptions {
   /** Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never. */
   reload?: number
 }
+
+/** `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (files and channels aside). `ignore`: both serve the page, whose canonical link is the URL without the slash. */
+export type TrailingSlash = 'never' | 'always' | 'ignore'
 
 export type Transport = 'websocket' | 'sse'
 

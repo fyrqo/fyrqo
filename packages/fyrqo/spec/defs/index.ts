@@ -864,6 +864,13 @@ const JobsOptions = s
   .named('JobsOptions')
   .describe('Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.')
 
+const TrailingSlash = s
+  .enum(['never', 'always', 'ignore'])
+  .named('TrailingSlash')
+  .describe(
+    '`never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (files and channels aside). `ignore`: both serve the page, whose canonical link is the URL without the slash.',
+  )
+
 const AppOptions = s
   .object({
     lang: s.string().optional().describe('`<html lang>`. Default `en`.'),
@@ -904,6 +911,7 @@ const AppOptions = s
       .describe(
         'Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000.',
       ),
+    trailingSlash: TrailingSlash.optional().describe('Default `never`.'),
     csrf: s
       .boolean()
       .optional()
@@ -1094,8 +1102,11 @@ const StaticOptions = s
       .array(HeaderRule)
       .optional()
       .describe(
-        'Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers.',
+        'Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, none.',
       ),
+    trailingSlash: TrailingSlash.optional().describe(
+      "Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`.",
+    ),
   })
   .named('StaticOptions')
 
@@ -1504,6 +1515,7 @@ export const NAMED = [
   ClientNavigation,
   CompressionOptions,
   CacheOptions,
+  TrailingSlash,
   CacheStoreOptions,
   RevalidateDefaults,
   ContractSchemas,

@@ -210,9 +210,12 @@ pub struct StaticOptions {
     /// Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`.
     #[serde(default)]
     pub types: HashMap<String, String>,
-    /// Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers.
+    /// Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<Vec<fyrqo::spec::HeaderRule>>,
+    /// Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`.
+    #[serde(rename = "trailingSlash", default, skip_serializing_if = "Option::is_none")]
+    pub trailing_slash: Option<fyrqo::spec::TrailingSlash>,
 }
 
 /// HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.

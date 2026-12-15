@@ -79,6 +79,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
+| `app.trailingSlash` | `"never" \| "always" \| "ignore"` | `"never"` | `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (paths with a file extension and realtime channels aside). `ignore`: both URLs serve the page, and its canonical link is the one without the slash. Fyrqo's servers do the same for prerendered pages; on Cloudflare the static files follow `never` or `always`. |
 | `app.csrf` | `boolean` | `true` | Refuse form posts from other sites with 403. `false` lets every site post (`trustedOrigins` lets some). |
 | `app.trustedOrigins` | `string[]` | — | Other origins allowed to submit forms here. |
 | `app.islands` | `object` | — | Islands. |
@@ -425,6 +426,7 @@ that none is left.
 | A preload for the stylesheet's basic-Latin fonts | `fontPreloads: 0` |
 | `fetchpriority="high"` on the first large image of a page | `images.priority: false` |
 | A 403 for a form posted from another site (CSRF) | `app.csrf: false` (or `app.trustedOrigins` for some sites) |
+| A 308 from `/about/` to `/about` | `app.trailingSlash: 'ignore'` (both serve the page) or `'always'` (the other way) |
 | `Last-Modified`, and a 304, on static files | `server.static.lastModified: false` |
 | `Range` requests on static files | `server.static.ranges: false` |
 | Route types written to the work folder | `routes.types: false` |

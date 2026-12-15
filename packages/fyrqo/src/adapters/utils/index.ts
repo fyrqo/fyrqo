@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
 import type { HeaderRule } from '#config/headers'
-import { hostPaths, overlap, pathRegex } from '#config/paths'
+import { hostPaths, overlap, pathRegex, type TrailingSlash } from '#config/paths'
 import { fileRules, staticRules } from './rules.ts'
 
 export interface AdapterContext extends HeadersContext {
@@ -18,6 +18,8 @@ export interface AdapterContext extends HeadersContext {
   workDir?: string
   /** URL prefix of the files the build wrote (`assetsPrefix` in the config). Default `/_fyrqo/`. */
   assetsPrefix?: string
+  /** `app.trailingSlash`, for hosts that serve the static files themselves. Default `never`. */
+  trailingSlash?: TrailingSlash
   /** `images`: the runtime loader and what it may ask for. */
   images?: { loader: string; widths: number[]; quality: number; remote: string[] }
   log: (message: string) => void

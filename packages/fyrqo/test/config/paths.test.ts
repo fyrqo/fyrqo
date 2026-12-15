@@ -7,11 +7,31 @@ import {
   pathRegex,
   routeKept,
   served,
+  type TrailingSlash,
+  trailingSlash,
   unmatched,
 } from '../../src/config/paths.ts'
 
 const cases: { pattern: string; path: string; exact?: boolean; matches: boolean }[] = JSON.parse(
   readFileSync(join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/paths.json'), 'utf8'),
+)
+
+const slashes: {
+  path: string
+  mode: TrailingSlash
+  out: { redirect: string } | { path: string } | null
+}[] = JSON.parse(
+  readFileSync(
+    join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures/trailing-slash.json'),
+    'utf8',
+  ),
+)
+
+test.each(slashes)(
+  'trailingSlash $mode $path (the same cases in crates/fyrqo/src/paths.rs)',
+  (c) => {
+    expect(trailingSlash(c.path, c.mode)).toEqual(c.out)
+  },
 )
 
 describe('one path rule for every option (crates/fyrqo/src/paths.rs takes the same cases)', () => {

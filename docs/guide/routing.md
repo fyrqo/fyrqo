@@ -231,3 +231,20 @@ With [`i18n`](/docs/i18n), routes are still written once, without a locale. The 
 ## Trailing slashes
 
 `/about/` permanently redirects (308) to `/about`, so every page has exactly one URL. The `Location` is a path on the same site (`/about`, with the query kept), never a full URL, and leading slashes collapse to one, so `//example.com/` can't send anyone to another site.
+
+`app.trailingSlash` picks the rule:
+
+| Value | `/about/` | `/about` |
+| --- | --- | --- |
+| `'never'` (default) | 308 to `/about` | the page |
+| `'always'` | the page | 308 to `/about/` |
+| `'ignore'` | the page | the page |
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ app: { trailingSlash: 'always' } })
+```
+
+Routes are matched without the slash in every mode, so `src/routes/about/+page.tsx` serves both forms and `ctx.url.pathname` is `/about`. With `'always'`, paths whose last segment has a dot (`/feed.xml`) and realtime channels keep no slash. With `'ignore'`, each page gets a `<link rel="canonical">` to the URL without the slash, unless it sets its own (with [`i18n`](/docs/i18n), its own canonical link already has no slash), so search engines index one URL.
+
+Prerendered pages follow the same rule on Fyrqo's servers (`fyrqo/serve` and the Rust server). On Cloudflare, `'always'` sets `assets.html_handling` to `force-trailing-slash`; Cloudflare can't serve both forms, so `'ignore'` keeps `drop-trailing-slash` for the static files. On Vercel, `'always'` adds a CDN route that sends prerendered pages to the URL with the slash, and the function applies the rule to everything else. Netlify and other static hosts decide for themselves.

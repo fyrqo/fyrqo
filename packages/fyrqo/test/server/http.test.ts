@@ -138,6 +138,56 @@ describe('hooks: handle', () => {
   })
 })
 
+describe('app.trailingSlash', () => {
+  const slashRoutes: RouteDef[] = [
+    {
+      id: '/about',
+      pattern: '/about',
+      layouts: [],
+      page: { default: () => new SSRNode('<p>about</p>') as never },
+    },
+    { id: '/feed.xml', pattern: '/feed.xml', layouts: [], endpoint: { GET: () => json({}) } },
+  ]
+  const slashed = (trailingSlash?: 'never' | 'always' | 'ignore') =>
+    createHandler({
+      routes: slashRoutes,
+      manifest,
+      ...(trailingSlash ? { options: { trailingSlash } } : {}),
+    })
+  const get = (h: ReturnType<typeof createHandler>, path: string) =>
+    h(new Request(`http://x${path}`, { headers: html }))
+  const canonical = /<link rel="canonical" href="([^"]*)">/
+
+  test('never (the default): a 308 to the URL without the slash', async () => {
+    for (const h of [slashed(), slashed('never')]) {
+      const r = await get(h, '/about/?a=1')
+      expect([r.status, r.headers.get('location')]).toEqual([308, '/about?a=1'])
+      expect((await get(h, '/about')).status).toBe(200)
+    }
+  })
+
+  test('always: a 308 to the URL with the slash, which serves the page; files stay as they are', async () => {
+    const h = slashed('always')
+    const r = await get(h, '/about?a=1')
+    expect([r.status, r.headers.get('location')]).toEqual([308, '/about/?a=1'])
+    const page = await get(h, '/about/')
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain('<p>about</p>')
+    expect((await get(h, '/feed.xml')).status).toBe(200)
+  })
+
+  test('ignore: both URLs serve the page, whose canonical link has no slash', async () => {
+    const h = slashed('ignore')
+    for (const path of ['/about', '/about/']) {
+      const r = await get(h, `${path}?a=1`)
+      expect(r.status).toBe(200)
+      expect(canonical.exec(await r.text())?.[1]).toBe('http://x/about?a=1')
+    }
+    // The other modes name no canonical link of their own.
+    expect(canonical.test(await (await get(slashed('always'), '/about/')).text())).toBe(false)
+  })
+})
+
 describe('cross-site form submissions (CSRF)', () => {
   const posted: string[] = []
   const csrfRoutes: RouteDef[] = [

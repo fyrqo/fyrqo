@@ -1062,6 +1062,8 @@ export async function build(
       ...config.server.static,
       ...(immutablePrefix === undefined ? {} : { immutablePrefix }),
       headers: fileHeaders,
+      // Prerendered pages follow the app's rule, as rendered ones do.
+      ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
     },
     // Checked when the server starts, on both runtimes.
     ...(requiredEnv.length > 0 ? { requiredEnv } : {}),

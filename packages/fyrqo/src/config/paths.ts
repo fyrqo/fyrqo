@@ -8,6 +8,30 @@
  * path alone.
  */
 
+import { CHANNEL_PREFIX } from './defaults.ts'
+
+/** `app.trailingSlash`: where `/about/` and `/about` lead. */
+export type TrailingSlash = 'never' | 'always' | 'ignore'
+
+/**
+ * What `app.trailingSlash` makes of a request path, on both runtimes (crates/fyrqo/src/paths.rs, the same cases in
+ * crates/fyrqo/tests/fixtures/trailing-slash.json): `{ redirect }`, the path to send a 308 to; `{ path }`, the
+ * path routes see in its place (the one without the slash); or `null`, the path as it is. `always` leaves files
+ * (`/feed.xml`, a dot in the last segment) and realtime channels (`/_fyrqo/ch/`) alone.
+ */
+export function trailingSlash(
+  path: string,
+  mode: TrailingSlash,
+): { redirect: string } | { path: string } | null {
+  if (path === '/') return null
+  // A path, never a URL: `//evil.example/a/` must not become a protocol-relative `Location`, so leading slashes
+  // (and backslashes) collapse to one.
+  const bare = `/${path.replace(/^[/\\]+/, '').replace(/\/+$/, '')}`
+  if (path.endsWith('/')) return mode === 'never' ? { redirect: bare } : { path: bare }
+  if (mode !== 'always' || path.startsWith(CHANNEL_PREFIX) || /\.[^/]*$/.test(path)) return null
+  return { redirect: `${bare}/` }
+}
+
 /** A path in a rule: a base path, or `{ path, exact: true }` for that path alone. */
 export type PathPattern = string | { path: string; exact?: boolean | undefined }
 

@@ -184,6 +184,31 @@ fn etag_304_head_and_trailing_slash() {
     assert_eq!(h["location"], "/blog/hi?x=1");
 }
 
+/// `app.trailingSlash`: `never` (the default) and `always` redirect to the other form, `ignore` serves both with a
+/// canonical link to the one without the slash.
+#[test]
+fn trailing_slash_never_always_ignore() {
+    use fyrqo::spec::TrailingSlash;
+    let with = |mode: Option<TrailingSlash>| app(AppOptions { trailing_slash: mode, ..AppOptions::default() });
+    let location = |h: &fyrqo::http::HeaderMap| h["location"].to_str().unwrap().to_string();
+    for a in [with(None), with(Some(TrailingSlash::Never))] {
+        let (status, h, _) = send(&a, req("GET", "/blog/hi/?a=1", &[HTML], ""));
+        assert_eq!((status, location(&h).as_str()), (308, "/blog/hi?a=1"));
+    }
+    let a = with(Some(TrailingSlash::Always));
+    let (status, h, _) = send(&a, req("GET", "/blog/hi?a=1", &[HTML], ""));
+    assert_eq!((status, location(&h).as_str()), (308, "/blog/hi/?a=1"));
+    let (status, _, body) = send(&a, req("GET", "/blog/hi/", &[HTML], ""));
+    assert_eq!(status, 200);
+    assert!(body.contains("<main>Post &lt;hi&gt;</main>") && !body.contains("canonical"), "{body}");
+    let a = with(Some(TrailingSlash::Ignore));
+    for path in ["/blog/hi?a=1", "/blog/hi/?a=1"] {
+        let (status, _, body) = send(&a, req("GET", path, &[HTML], ""));
+        assert_eq!(status, 200);
+        assert!(body.contains("<link rel=\"canonical\" href=\"http://site.test/blog/hi?a=1\">"), "{body}");
+    }
+}
+
 #[test]
 fn errors_html_json_and_dev_messages() {
     let a = app(AppOptions::default());

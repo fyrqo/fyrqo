@@ -898,6 +898,18 @@ fn refused_post(options: &AppOptions, ctx: &Ctx, trusted: &[String]) -> bool {
     options.csrf.unwrap_or(d::CSRF) && cross_site(ctx, trusted)
 }
 
+/// `app.trailingSlash` on the request's URL: the 308 to answer, or (`always`, `ignore`) the path routes see in place of
+/// the one with the slash.
+fn slash_redirect(url: &mut Url, mode: &str) -> Option<String> {
+    match crate::paths::trailing_slash(&url.pathname, mode)? {
+        crate::paths::Slash::Redirect(to) => Some(format!("{to}{}", url.search)),
+        crate::paths::Slash::Path(path) => {
+            url.pathname = path;
+            None
+        }
+    }
+}
+
 fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
     if let Some(origin) = ctx.header("origin") {
         return origin != ctx.url.origin() && !trusted.iter().any(|t| t == origin);
@@ -1216,10 +1228,13 @@ impl App {
             .or_else(|| header_str(&parts.headers, "host").map(str::to_string))
             .unwrap_or_else(|| "localhost".into());
         let target = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
-        let url = Url::new(&scheme, &host, &target);
+        let mut url = Url::new(&scheme, &host, &target);
         if let Some(r) = cron(inner.jobs.as_ref(), &url, &parts.headers, &platform).await {
             return r;
         }
+        // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
+        // apply), and routes see the path without its slash.
+        let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
         crate::platform::set_current(platform.clone());
@@ -1296,7 +1311,10 @@ impl App {
         let ctx = Arc::new(ctx);
         let path = target.split('?').next().unwrap_or("/").to_string();
         let mut answer = match &session {
-            Ok(_) => inner.handle(ctx).await,
+            Ok(_) => match slash {
+                Some(to) => redirect(&to, 308),
+                None => inner.handle(ctx).await,
+            },
             Err(e) => inner.store_failed(e),
         };
         if let Ok(Some((cfg, state))) = session {
@@ -1454,13 +1472,6 @@ impl Inner {
     }
 
     async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
-        let p = &ctx.url.pathname;
-        if p.len() > 1 && p.ends_with('/') {
-            // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
-            // protocol-relative `Location`.
-            let path = crate::url::local_path(p.trim_end_matches('/'));
-            return redirect(&format!("{path}{}", ctx.url.search), 308);
-        }
         let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
         match hook(ctx.clone(), Next { app: self.clone() }).await {
             Ok(r) => r,
@@ -2099,6 +2110,16 @@ impl Inner {
         head: &mut HeadData,
         prerender: bool,
     ) -> (Option<PageExtras>, Option<crate::i18n::Page>, Vec<(String, String)>) {
+        // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
+        // `i18n`, its own canonical link does).
+        if self.i18n.is_none()
+            && crate::paths::slash_mode(self.options.trailing_slash) == "ignore"
+            && !head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"))
+        {
+            let origin = if prerender { String::new() } else { ctx.url.origin() };
+            let href = format!("{origin}{}{}", ctx.url.pathname, ctx.url.search);
+            head.links.push(vec![("rel".into(), "canonical".into()), ("href".into(), href)]);
+        }
         let prefs = self.options.preferences.as_ref().filter(|p| !p.declared.is_empty());
         if self.i18n.is_none() && prefs.is_none() {
             return (None, None, Vec::new());

@@ -112,6 +112,42 @@ async fn the_trailing_slash_redirect_stays_on_this_site() {
     }
 }
 
+async fn get(s: &Server, target: &str) -> fyrqo::Response {
+    s.fetch(request("GET", target, &[("host", "ok.test"), ("accept", "text/html")]), None).await
+}
+
+/// `app.trailingSlash`, which the build writes to `server.static`: prerendered pages follow it, files stay where they
+/// are, and under `never` (the default) a path with a slash is the app's to redirect.
+#[tokio::test]
+async fn prerendered_pages_follow_the_trailing_slash_rule() {
+    let dir = std::env::temp_dir().join(format!("fyrqo-slash-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("about.html"), "<h1>about</h1>").unwrap();
+    std::fs::write(dir.join("notes.txt"), "notes").unwrap();
+    let at = dir.to_string_lossy();
+    let with = |mode: &str| server(app(), serde_json::json!({ "static": { "dir": at, "trailingSlash": mode } }));
+    let location = |r: &fyrqo::Response| r.headers().get("location").map(|v| v.to_str().unwrap().to_string());
+
+    let never = server(app(), serde_json::json!({ "static": { "dir": at } }));
+    let r = get(&never, "/about/?a=1").await;
+    assert_eq!((r.status().as_u16(), location(&r).as_deref()), (308, Some("/about?a=1")));
+    assert_eq!(get(&never, "/about").await.status(), 200);
+
+    let always = with("always");
+    let r = get(&always, "/about?a=1").await;
+    assert_eq!((r.status().as_u16(), location(&r).as_deref()), (308, Some("/about/?a=1")));
+    let r = get(&always, "/about/").await;
+    assert_eq!(&r.into_body().bytes(None).await.unwrap()[..], b"<h1>about</h1>");
+    assert_eq!(get(&always, "/notes.txt").await.status(), 200);
+
+    let ignore = with("ignore");
+    for target in ["/about", "/about/"] {
+        let r = get(&ignore, target).await;
+        assert_eq!(&r.into_body().bytes(None).await.unwrap()[..], b"<h1>about</h1>", "{target}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn channel_app(ran: Arc<AtomicUsize>, transports: &[&str]) -> App {
     let bank = fyrqo::realtime::Channel::new("bank").handler(
         "act",

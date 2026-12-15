@@ -20,6 +20,8 @@ interface Seen {
   api: Headers
   /** The status of a form posted to an endpoint from another site. */
   crossSitePost: number
+  /** The status of `/api/ping/`, with its trailing slash. */
+  slashed: number
   /** The route types were written. */
   types: boolean
 }
@@ -65,6 +67,11 @@ const OPT_OUTS: { does: string; option: string; shows: (s: Seen) => boolean }[] 
     does: 'Cross-site form posts refused with 403',
     option: 'app.csrf',
     shows: (s) => s.crossSitePost === 403,
+  },
+  {
+    does: 'A 308 from a path with a trailing slash to the one without',
+    option: 'app.trailingSlash',
+    shows: (s) => s.slashed === 308,
   },
   {
     does: '`Last-Modified` (and 304) on static files',
@@ -119,7 +126,7 @@ const OPT_INS: { does: string; option: string; shows: (s: Seen) => boolean }[] =
 
 /** Every entry of `OPT_OUTS` turned off, and every entry of `OPT_INS` turned on. */
 const FLIPPED = `export default {
-  app: { viewport: false, viewTransitions: false, prerender: false, etag: true, csrf: false, islands: { preload: false } },
+  app: { viewport: false, viewTransitions: false, prerender: false, etag: true, csrf: false, trailingSlash: 'ignore', islands: { preload: false } },
   fontPreloads: 0,
   images: { priority: false },
   server: { compression: true, static: { etag: true, lastModified: false, ranges: false } },
@@ -200,6 +207,7 @@ export default function Home() {
         }),
       )
     ).status,
+    slashed: (await get('/api/ping/')).status,
     types: existsSync(join(root, '.fyrqo', 'types', 'routes.d.ts')),
   }
 }
