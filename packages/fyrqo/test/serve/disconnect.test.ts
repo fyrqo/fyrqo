@@ -2,6 +2,9 @@
  * RFC 0031 §9: a client that goes away mid-request aborts the handler's signal (`ctx.request.signal`), and the
  * outbound `fetch` made with it, on every TS host. A real socket is closed while the handler waits on an upstream
  * that never answers; the upstream sees its call aborted, and the handler sees its signal abort.
+ *
+ * That abort is not an error of the app's: it reaches neither `handleError` nor the error log. An error the handler
+ * throws after the client left, other than the abort, is reported as any other.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -23,8 +26,13 @@ const seen = new Map<
     started: Resolvers
     aborted: Resolvers
     handler: Resolvers
+    /** `handleError` was called: with the error's message. */
+    reported: ReturnType<typeof Promise.withResolvers<string>>
+    reports: string[]
   }
 >()
+/** The app's `console.error` lines, in order. */
+const logged: string[] = []
 const of = (id: string) => {
   let s = seen.get(id)
   if (!s) {
@@ -32,6 +40,8 @@ const of = (id: string) => {
       started: Promise.withResolvers(),
       aborted: Promise.withResolvers(),
       handler: Promise.withResolvers(),
+      reported: Promise.withResolvers<string>(),
+      reports: [],
     }
     seen.set(id, s)
   }
@@ -49,6 +59,16 @@ beforeAll(() => {
       // The handler says its own signal aborted.
       if (url.pathname === '/handler-aborted') {
         of(id).handler.resolve()
+        return new Response('ok')
+      }
+      const message = url.searchParams.get('m') ?? ''
+      if (url.pathname === '/reported') {
+        of(id).reports.push(message)
+        of(id).reported.resolve(message)
+        return new Response('ok')
+      }
+      if (url.pathname === '/logged') {
+        logged.push(message)
         return new Response('ok')
       }
       request.signal.addEventListener('abort', () => of(id).aborted.resolve())
@@ -72,9 +92,30 @@ const wait = async (ctx) => {
   if (ctx.request.body) await ctx.request.text()
   return outbound(${JSON.stringify(up)} + '/hang?id=' + id, { signal: ctx.request.signal })
 }
+// After the client left, the handler fails on its own: that error is the app's.
+const boom = async (ctx) => {
+  const id = ctx.url.searchParams.get('id')
+  try {
+    await outbound(${JSON.stringify(up)} + '/hang?id=' + id, { signal: ctx.request.signal })
+  } catch {}
+  throw new Error('failed after the disconnect ' + id)
+}
+const tell = (path, id, m) =>
+  void globalThis.fetch(${JSON.stringify(up)} + path + '?id=' + id + '&m=' + encodeURIComponent(m)).catch(() => {})
+const error = console.error
+console.error = (...args) => {
+  tell('/logged', '', args.map((a) => (a instanceof Error ? a.name + ': ' + a.message : String(a))).join(' '))
+  error(...args)
+}
 export const app = createHandler({
-  routes: [{ id: '/wait', pattern: '/wait', layouts: [], endpoint: { GET: wait, POST: wait } }],
+  routes: [
+    { id: '/wait', pattern: '/wait', layouts: [], endpoint: { GET: wait, POST: wait } },
+    { id: '/boom', pattern: '/boom', layouts: [], endpoint: { GET: boom } },
+  ],
   manifest: { islands: {}, entry: '', css: [] },
+  hooks: {
+    handleError: ({ error, ctx }) => tell('/reported', ctx.url.searchParams.get('id'), String(error?.message ?? error)),
+  },
 })
 `
 
@@ -182,4 +223,23 @@ for (const [name, start] of HOSTS)
         expect(await within(of(id).aborted.promise)).toBeUndefined()
         expect(await within(of(id).handler.promise)).toBeUndefined()
       })
+    test('the abort is not an error of the app: no handleError, nothing in the error log', async () => {
+      logged.length = 0
+      const id = await disconnectMidHandler(running.port, REQUESTS.GET ?? String)
+      expect(await within(of(id).aborted.promise)).toBeUndefined()
+      // The handler's call rejects with the abort, and the server is past it: a report would be on its way.
+      expect(await within(of(id).reported.promise, 500)).toBe('timed out')
+      expect(of(id).reports).toEqual([])
+      expect(logged.filter((l) => l.includes('/wait'))).toEqual([])
+    })
+    test('an error the handler throws after the client left is still reported', async () => {
+      logged.length = 0
+      const id = await disconnectMidHandler(
+        running.port,
+        (id) => `GET /boom?id=${id} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`,
+      )
+      expect(await within(of(id).reported.promise)).toBe(`failed after the disconnect ${id}`)
+      await Bun.sleep(50)
+      expect(logged.some((l) => l.includes(`failed after the disconnect ${id}`))).toBe(true)
+    })
   })

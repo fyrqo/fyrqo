@@ -384,8 +384,20 @@ impl Drop for OnDrop {
     }
 }
 
+/// `handleError` calls, by message.
+fn reports() -> (Arc<std::sync::Mutex<Vec<String>>>, fyrqo::app::ErrorFn) {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let f = fyrqo::app::error_fn(move |v: Value| {
+        s.lock().unwrap().push(v.get("error").get("message").to_js_string());
+        async { Ok(Value::Undefined) }
+    });
+    (seen, f)
+}
+
 /// RFC 0031 §9: a client that goes away mid-request ends the handler (on the Rust runtime a request's signal is its
-/// future: dropped with the connection), and so the outbound call it waits on, which the upstream sees closed.
+/// future: dropped with the connection), and so the outbound call it waits on, which the upstream sees closed. That
+/// is not an error of the app's: `handleError` is not told.
 #[tokio::test]
 async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
     use tokio::io::AsyncWriteExt;
@@ -429,7 +441,8 @@ async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
         }),
     );
     route.endpoint = Some(endpoint);
-    let app = fyrqo::App::builder().route(route).build().unwrap();
+    let (reported, on_error) = reports();
+    let app = fyrqo::App::builder().route(route).on_error(on_error).build().unwrap();
     let srv = fyrqo_server::serve(
         Arc::new(app),
         ServeOptions::from_json(r#"{ "shutdown": { "signals": false, "timeout": 100 } }"#).unwrap(),
@@ -449,8 +462,62 @@ async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
         .await
         .expect("the outbound call is still open after its client left")
         .unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(*reported.lock().unwrap(), Vec::<String>::new(), "a client that left is not the app's error");
     srv.stop().await;
     up.stop().await;
+}
+
+/// The app's own error after its client left is still reported. On the Rust server the handler ends with the
+/// connection, so what fails then is work it handed off (`ctx.defer`): that failure goes to `handleError` as ever.
+#[tokio::test]
+async fn an_error_after_the_client_left_is_still_reported() {
+    use tokio::io::AsyncWriteExt;
+    let (left_tx, left_rx) = tokio::sync::oneshot::channel::<()>();
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let pending = Arc::new(std::sync::Mutex::new(Some((left_rx, started_tx))));
+    let mut route = fyrqo::Route::new("/wait");
+    let mut endpoint = fyrqo::EndpointModule::default();
+    endpoint.handlers.insert(
+        "GET".into(),
+        fyrqo::app::handler_fn(move |ctx| {
+            let pair = pending.lock().unwrap().take();
+            async move {
+                let (left, started) = pair.expect("one request");
+                // Fails once the client is gone.
+                ctx.defer(Box::pin(async move {
+                    let _ = left.await;
+                    Err(fyrqo::other("the database is down"))
+                }))
+                .await;
+                let _ = started.send(());
+                futures_util::future::pending::<()>().await;
+                Ok(fyrqo::text("never", 200))
+            }
+        }),
+    );
+    route.endpoint = Some(endpoint);
+    let (reported, on_error) = reports();
+    let app = fyrqo::App::builder().route(route).on_error(on_error).build().unwrap();
+    let srv = fyrqo_server::serve(
+        Arc::new(app),
+        ServeOptions::from_json(r#"{ "shutdown": { "signals": false, "timeout": 100 } }"#).unwrap(),
+        local(),
+    )
+    .await
+    .unwrap();
+    let mut client = tokio::net::TcpStream::connect(srv.addr).await.unwrap();
+    client.write_all(b"GET /wait HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), started_rx).await.unwrap().unwrap();
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let _ = left_tx.send(());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while reported.lock().unwrap().is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(*reported.lock().unwrap(), vec!["the database is down".to_string()]);
+    srv.stop().await;
 }
 
 /// RFC 0031 §9: `fetch` never retries by default. A failure the app sees is the only try the upstream saw: a 503,

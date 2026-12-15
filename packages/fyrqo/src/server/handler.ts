@@ -108,6 +108,7 @@ import { lifecycleOf, type Operation, operationOf, unauthorized, versionPath } f
 import { checkCodecs, requestCodecs } from './codecs.ts'
 import { cookieNamed, createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
+import { clientGone, goneResponse } from './disconnect.ts'
 import {
   htmlLang,
   type I18nRuntime,
@@ -973,6 +974,8 @@ export function createHandler(app: App): Handler {
     status: number,
     label: string,
   ): void => {
+    // A stream cut short by its client: not the app's error (a request's is answered in `fromThrown`).
+    if (where === 'stream' && clientGone(error, ctx.request)) return
     console.error(`[fyrqo] ${label} (request ${ctx.requestId}):`, error)
     const hook = app.hooks?.handleError
     if (!hook) return
@@ -1494,6 +1497,7 @@ export function createHandler(app: App): Handler {
     route: RouteDef | null,
   ): Promise<Response> {
     if (thrown instanceof Response) return withHeaders(thrown, headers)
+    if (clientGone(thrown, ctx.request)) return goneResponse(ctx.request, dev)
     const e =
       thrown instanceof RenderTimeoutError
         ? new HttpError(504, 'The page took too long to load')
@@ -2018,6 +2022,7 @@ export function createHandler(app: App): Handler {
       return allowed ? withCors(request, response, allowed) : response
     } catch (e) {
       if (e instanceof Response) return e
+      if (clientGone(e, request)) return goneResponse(request, dev)
       console.error('[fyrqo]', e)
       // Still with the security headers: an error page is a page.
       const failed = plainError(500, dev && e instanceof Error ? e.message : 'Something went wrong')
