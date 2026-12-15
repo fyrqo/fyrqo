@@ -15,3 +15,16 @@ test('every action in the workflows is pinned to a commit, with its version besi
     }
   expect(loose).toEqual([])
 })
+
+test('the CI run Release waits on uses Linux runners only, so a macOS or Windows queue cannot hold a release', () => {
+  const ci = readFileSync(join(dir, 'ci.yml'), 'utf8')
+  const release = readFileSync(join(dir, 'release.yml'), 'utf8')
+  // Release's gate reads the conclusion of ci.yml's run for its commit (a cancelled job fails that run).
+  expect(release).toContain('actions/workflows/ci.yml/runs')
+  expect(ci).not.toMatch(/macos-|windows-/)
+  for (const m of ci.matchAll(/^\s*runs-on:\s*(.+)$/gm)) expect(m[1]?.trim()).toBe('ubuntu-latest')
+  // The other systems still build, after a merge, in their own workflow.
+  const platforms = readFileSync(join(dir, 'platforms.yml'), 'utf8')
+  expect(platforms).toContain('macos-latest')
+  expect(platforms).toContain('windows-latest')
+})
