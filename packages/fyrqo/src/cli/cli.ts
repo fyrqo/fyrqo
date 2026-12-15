@@ -28,6 +28,7 @@ import { jobsCommand } from './jobs-command.ts'
 import { migrateTypedRoutes } from './migrate.ts'
 import { generatePreviews } from './og.ts'
 import { migrateOnePackage } from './one-package.ts'
+import { writePluginTypes } from './plugins.ts'
 import { prerenderPages } from './prerender.ts'
 import { preview } from './preview.ts'
 import { checkRenderOptions, storeObjectNote } from './render-options.ts'
@@ -127,6 +128,11 @@ export async function run(args: string[]): Promise<void> {
       },
       Object.keys(config.app.api?.security ?? {}),
     )
+    writePluginTypes(config.workDir, root, config.plugins)
+    if (config.plugins.length > 0)
+      console.log(
+        `  ${shown('types', 'plugins.d.ts')}: ${config.plugins.length} plugin${config.plugins.length === 1 ? '' : 's'}`,
+      )
     if (config.routes.types) {
       const r = await writeRouteTypes(config.workDir, config.routesDir, {
         channels: channelFiles(config.channelsDir),

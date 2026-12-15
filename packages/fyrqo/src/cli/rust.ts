@@ -34,6 +34,7 @@ import {
 import { type BuildEnv, publicEnv } from './env.ts'
 import { extract, localizeOptions } from './i18n/index.ts'
 import { describeImage } from './images/index.ts'
+import { rustPlugins } from './plugins.ts'
 import { prerenderPages } from './prerender.ts'
 import {
   RUST_USER_WORKER,
@@ -237,11 +238,14 @@ export async function writeRustCrate(
 ): Promise<string> {
   const crates = findCrates(config.root, config.backend.crate)
   const bindings = cloudflareBindings(config.workDir)
+  // The plugins' Rust halves; one without a half is a warning that names it (RFC 0031 §1).
+  const plugins = rustPlugins(config.plugins, crates, (m) => log(`rust: ${m}`))
   const app = await compileRustApp({
     root: config.root,
     srcDir: config.srcDir,
     ...conventions(config),
     crates,
+    plugins,
     ...(bindings ? { bindings } : {}),
     // The binary is built by `fyrqo build`, next to the production bundle: never the dev stage.
     ...sourceTransform(config, env, false),

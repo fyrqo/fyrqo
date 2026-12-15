@@ -1,5 +1,5 @@
 //! `#[fyrqo::export]`: makes a function callable from TypeScript. `#[fyrqo::before]` and `#[fyrqo::after]` do the
-//! same for hooks.
+//! same for hooks, and `#[fyrqo::plugin]` makes a plugin's Rust half (RFC 0031).
 //!
 //! The function is kept as written. Next to it, the macro generates
 //! `__fyrqo_export_<name>(args: Vec<serde_json::Value>)`, a JSON-in/JSON-out wrapper that the
@@ -184,6 +184,48 @@ fn hook(which: &str, attr: TokenStream, item: TokenStream) -> TokenStream {
                 ));
                 #call
             })
+        }
+    }
+    .into()
+}
+
+/// A plugin's Rust half (RFC 0031): `#[fyrqo::plugin] pub fn tenant(options: TenantOptions) -> Tenant`, where
+/// `Tenant: fyrqo::Plugin` and `TenantOptions: Deserialize` (or no parameter). Its TypeScript half names it
+/// (`definePlugin({ rust: { plugin: 'my_crate::tenant', options } })`); the generated app calls the maker the macro
+/// adds with those options, so the Rust server runs the plugin in the same place in the list.
+#[proc_macro_attribute]
+pub fn plugin(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if !attr.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "#[fyrqo::plugin] takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    let f = parse_macro_input!(item as ItemFn);
+    let shape = "pub fn name(options: Options) -> impl fyrqo::Plugin (the options are optional)";
+    if f.sig.asyncness.is_some() || !matches!(f.vis, syn::Visibility::Public(_)) || f.sig.inputs.len() > 1 {
+        return syn::Error::new_spanned(&f.sig, format!("#[fyrqo::plugin] needs `{shape}`")).to_compile_error().into();
+    }
+    let name = &f.sig.ident;
+    // Named as an export's wrapper is: one function is either, so the names never meet.
+    let maker = format_ident!("{}{}", EXPORT_WRAPPER_PREFIX, name);
+    let make = if f.sig.inputs.is_empty() {
+        quote! { let _ = __options; #name() }
+    } else {
+        quote! {
+            #name(::fyrqo::serde_json::from_value(__options).map_err(|e| {
+                ::std::format!("the options of plugin {}: {}", ::std::stringify!(#name), e)
+            })?)
+        }
+    };
+    quote! {
+        #f
+
+        #[doc(hidden)]
+        #[allow(clippy::all)]
+        pub fn #maker(
+            __options: ::fyrqo::serde_json::Value,
+        ) -> ::std::result::Result<::std::sync::Arc<dyn ::fyrqo::Plugin>, ::std::string::String> {
+            ::std::result::Result::Ok(::std::sync::Arc::new({ #make }))
         }
     }
     .into()

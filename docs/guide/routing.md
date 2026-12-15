@@ -138,7 +138,11 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
 | `prerender` | Rendered at build time | `false` |
 
 - **Precedence.** The config's path rules, then the layouts from the outside in, then the route (`+page` or
-  `+server`), then the method. The most specific level wins, key by key. `headers` merge by name.
+  `+server`), then the method (for a POST to a page, its `action`'s `route({ rules })`). The most specific level
+  wins, key by key. `headers` merge by name.
+- **[Plugins](/docs/plugins#rules)' keys.** A listed plugin with `rules` adds its own key, at these same levels with
+  the same precedence; in the config's path rules a key must be a built-in one or name a listed plugin. The plugins
+  run after the refusals below, just before the guards.
 - **`null` turns a key off** at any level: `rules: { rateLimit: null }` in a route frees it of the limit `/api/**`
   sets, and `headers: { 'X-Robots-Tag': null }` removes one header.
 - **The handler still wins.** A header your code sets on its response (`setHeader` in a loader, a `+server.ts`
@@ -152,7 +156,7 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
 - **With the API's [security and versions](/docs/openapi#versions).** A request is refused in this order: the
   [trailing slash](#trailing-slashes) 308, a rate limit's 429, then under `api.securityCheck: 'enforce'` a missing
   credential's 401, then a [cross-site form post](/docs/security#cross-site-form-posts)'s 403, then a body limit's
-  413, before any guard or hook runs. Rules and versions match the path without the trailing slash. The 401 comes first because both only read headers, and a caller that may not call the
+  413, before any plugin, guard or hook runs. Rules and versions match the path without the trailing slash. The 401 comes first because both only read headers, and a caller that may not call the
   operation learns nothing of its limits, nor has a body without `Content-Length` read. An endpoint picked by its
   version header (`Api-Version: 2` at `/users`) has the rules of its version's route (`v2/+layout`, `v2/users/+server`,
   its method) over the config's rules for the URL requested (`/users`), and its `timeout`'s 504 carries the

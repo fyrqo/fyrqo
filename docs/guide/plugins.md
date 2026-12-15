@@ -1,0 +1,334 @@
+---
+title: Plugins
+description: definePlugin() adds before and after hooks, typed values on ctx, a key in rules, routes, onStart and onStop, build steps and config checks; plugins listed in fyrqo.config.ts run around the app, on both runtimes.
+section: Data & server
+order: 16
+---
+
+# Plugins
+
+A plugin is a value made with `definePlugin()` and listed in `plugins` in `fyrqo.config.ts`. It can add:
+
+- `before` and `after` hooks, with the same signatures as the [hooks](/docs/middleware) in `src/hooks.ts`;
+- typed values on `ctx` (`derive`);
+- a key in `rules`, checked by a schema;
+- routes;
+- `onStart` and `onStop`;
+- build steps;
+- a check of the config (`validate`).
+
+Nothing runs unless you list it. An app with no plugins runs none of this code.
+
+```ts title="src/plugins/tenant.ts"
+import { s } from 'fyrqo/openapi'
+import { definePlugin, json } from 'fyrqo/server'
+
+export const tenant = (options: { header: string }) =>
+  definePlugin({
+    name: 'tenant',
+    // Its key in `rules`: typed and checked at every level.
+    rules: s.object({ required: s.boolean() }),
+    // Put on `ctx` for everything inside the plugin: `ctx.tenant`, typed.
+    derive: (ctx) => ({ tenant: ctx.request.headers.get(options.header) ?? 'public' }),
+    before: (ctx, rule) => {
+      if (rule?.required && ctx.tenant === 'public')
+        return json({ message: `${options.header} is required` }, { status: 400 })
+    },
+    after: ({ ctx, response }) => {
+      response.headers.set('x-tenant', ctx.tenant)
+    },
+  })
+```
+
+```ts title="fyrqo.config.ts"
+import { defineConfig } from 'fyrqo/config'
+import { tenant } from './src/plugins/tenant.ts'
+
+export default defineConfig({
+  plugins: [tenant({ header: 'x-tenant-id' })],
+})
+```
+
+The config itself reaches the built server as JSON, and functions don't survive JSON. So the build does not serialize `plugins`. It reads the `plugins: [...]` expression of `fyrqo.config.ts`, with the imports and top-level declarations it uses, and bundles that code into the server, the way `src/hooks.ts` is bundled. The server runs the same plugin values the config made. The rest of the config (the adapter, build options) is not bundled. `fyrqo dev` and `fyrqo preview` run the same bundle.
+
+## Order
+
+`derive` and `before` run in the order of the list. `after` runs in reverse, the way middleware nests:
+
+```
+tenant.derive → tenant.before → audit.derive → audit.before
+  → src/hooks.ts before → layouts' before → route's before → method's before → handler
+  → method's after → route's after → layouts' after → src/hooks.ts after
+→ audit.after → tenant.after
+```
+
+Plugins wrap `src/hooks.ts`, the layouts, the routes and the methods. They run for routed requests, which includes their own routes. `handle` in `src/hooks.ts` runs before routing, so it is outside every plugin, and its `ctx` has no plugin values. Channel connections and the error page of a URL that no route matches run no plugin, so their `ctx` has no plugin values either.
+
+### What answers before the plugins
+
+The plugins enter just before the guards. What refuses a request on its URL and headers alone answers first, so a refused request runs no plugin code (no `derive`, `before` or `after`):
+
+```
+trailing slash 308 → handle → routing → search 400 → locale redirect
+  → rate limit 429 → missing credential 401 → cross-site form 403 → body limit 413
+  → plugins → guards → hooks → handler
+```
+
+- **Guards see the plugins' values.** A guard can read `ctx.tenant`.
+- **The app's `after` hooks still see refusals.** A 429 or 401 passes through `src/hooks.ts`'s `after`, as on an app without plugins. The plugins' `after` does not run, since they never entered.
+- **The plugins' `after` is outermost.** It sees the response as the client gets it from the route: the `Deprecation` and `Sunset` headers of a deprecated operation, a `504` from `timeout`, an error page.
+
+- **A `before` that answers.** It skips what is inside. The `after` hooks of the plugins already entered still run, including its own.
+- **`locals`.** A `before` may return `{ locals }`, as hooks do.
+- **Errors.** A plugin that throws answers with the error page.
+
+## derive
+
+`derive(ctx)` returns an object, and its keys are added to `ctx` for everything inside: later plugins, hooks, guards, loaders, actions and handlers.
+
+A key that `ctx` already has is an error, never an overwrite. That covers `ctx`'s own keys (`params`, `locals`, …) and another plugin's. `derive` runs before the plugin's `before`, and it still runs when the plugin's rule is `null`, so the type always holds.
+
+## Rules
+
+A plugin with `rules` (any Standard Schema: `s`, Zod, Valibot) owns that key in `rules`, the same [route rules](/docs/routing) the built-in keys (`cache`, `rateLimit`, `bodyLimit`, …) live in. You set it at the same four levels:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  plugins: [tenant({ header: 'x-tenant-id' })],
+  rules: { '/api/*': { tenant: { required: true }, rateLimit: { limit: 100, window: 60 } } },
+})
+```
+
+```ts title="src/routes/(admin)/+layout.tsx"
+export const rules = { tenant: { required: true } }
+```
+
+```ts title="src/routes/api/status/+server.ts"
+import { route } from 'fyrqo/openapi'
+
+export const rules = { tenant: null } // off here
+
+export const POST = route({ rules: { tenant: { required: true } } }, handler) // this method only
+```
+
+- **Levels.** From outer to inner: the config's `rules` by path, layouts (outermost first), then the page or endpoint (`export const rules`), then the method (`route({ rules })`; for a page's `POST`, its `action`'s). These are the route rules' own levels.
+- **Precedence.** The most specific level that sets a key wins, as for every key. `fyrqo routes` shows a plugin's rule and the level it came from with the built-in ones.
+- **Config values.** A path rule in the config is JSON, and its key must name a listed plugin; an unknown key is an error that lists the keys there are.
+- **Names.** A plugin can't be named after a built-in key (`cache`, `cors`, …): `definePlugin` refuses it.
+- **API versions.** An endpoint picked by its `Api-Version` header gets the rules of the version's route, the plugins' keys included.
+- **`undefined`.** No level sets the key: `before` and `after` get `undefined`.
+- **`null`.** Turns the plugin's `before` and `after` off for that request. Its `derive` still runs.
+- **Checking.** The value is checked against the plugin's schema, once per route and method. The hooks get the parsed value, with defaults applied. A value the schema refuses answers with the error page, naming the plugin and the route.
+
+## Types
+
+`fyrqo sync` (and every build) writes `.fyrqo/types/plugins.d.ts` from the `plugins` in your config:
+
+- `ctx` (`RequestContext`) gets what each installed plugin's `derive` returns;
+- `Rules` gets each plugin's key, with its schema's type.
+
+A plugin you have not listed adds nothing. `ctx.auditor` from an unlisted plugin is a type error, and so is a `rules` key no listed plugin owns. Use `satisfies Rules` to check a module's `rules`:
+
+```ts
+import type { Rules } from 'fyrqo/server'
+
+export const rules = { tenant: { required: true } } satisfies Rules
+```
+
+Inside its own hooks, a plugin's `ctx` has its own `derive`, not the other plugins' (`PluginContext & D`). A plugin can't depend on another plugin's types.
+
+## Routes, lifecycle, build steps, checks
+
+```ts
+definePlugin({
+  name: 'health',
+  routes: {
+    '/_health': (ctx) => Response.json({ ok: true }), // GET (and HEAD)
+    '/_health/flush': { POST: flush }, // by method
+  },
+  onStart: async ({ env, kv, db }) => { /* open connections, warm caches */ },
+  onStop: async ({ env }) => { /* close them */ },
+  build: { files: ({ runtime, dev }) => ({ '.well-known/health.json': '{"v":1}' }) },
+  validate: (config) => (config.port === 80 ? 'port 80 needs privileges' : undefined),
+})
+```
+
+- **`routes`.** Served as endpoints, with the plugins around them. A URL an app route or another plugin already has stops the start with an error, and so does a plugin name listed twice.
+- **`onStart`.** Runs in the list's order, after which `onStart` in `src/hooks.ts` runs. If one throws, the server does not start: what already started is stopped again, last first, and the error names the plugin.
+- **Listeners first.** `fyrqo/serve` (Bun, Node, Deno) and the Rust server open every listener first: each [`server.listen`](/docs/deployment#where-it-listens) address, HTTPS (its certificate loaded, mutual TLS set up), HTTP/3 and the admin port. Then `onStart` runs. Requests that arrive meanwhile wait for it, the readiness endpoint answers `503` with `{"status":"starting"}`, and the health endpoint answers. A failed `onStart` closes every listener. Jobs and schedules start after `onStart`. With several worker processes, each one runs `onStart` for itself.
+- **`onStop`.** Runs when the server stops (a signal or `stop()`): it stops accepting, the open requests drain, then `onStop` runs, `src/hooks.ts` first, then the plugins in reverse, and the connections still open are closed last. All of it fits in `server.shutdown.timeout`. A failure is logged and the rest still run.
+- **Hosts that never start.** On Workers and serverless functions, the first request runs `onStart`, never the Worker's global scope (where Workers refuse timers, random values and `fetch`). If it fails, that instance answers `503` with `Retry-After`. `fyrqo dev` stops the old app and starts the new one on each rebuild.
+- **`build.files`.** Writes files into the client output, served as static files on both runtimes. A path outside the output is an error.
+- **`validate`.** Gets the config as written when it is read. A message it returns is a warning naming the plugin. A throw stops the build or the dev server.
+
+`onStart` and `onStop` can also be exported from `src/hooks.ts` without any plugin.
+
+## Rust
+
+On a Rust build (`backend.runtime: 'rust'`), a plugin runs on the Rust server through its Rust half. The half is a type that implements `fyrqo::Plugin`, in a crate the build links, made by a `#[fyrqo::plugin]` function:
+
+```rust title="server/src/lib.rs"
+use std::sync::Arc;
+use fyrqo::{BoxFuture, Ctx, Value, plugin::Before};
+
+#[derive(serde::Deserialize)]
+pub struct TenantOptions { pub header: String }
+pub struct Tenant { header: String }
+
+#[fyrqo::plugin]
+pub fn tenant(options: TenantOptions) -> Tenant {
+    Tenant { header: options.header }
+}
+
+impl fyrqo::Plugin for Tenant {
+    fn name(&self) -> &str { "tenant" }
+    fn derive<'a>(&'a self, ctx: &'a Arc<Ctx>) -> BoxFuture<'a, fyrqo::Result<Value>> {
+        let t = ctx.headers.get(self.header.as_str()).and_then(|v| v.to_str().ok()).unwrap_or("public");
+        let out = Value::object([("tenant", Value::str(t))]);
+        Box::pin(async move { Ok(out) })
+    }
+    // before(ctx, rule), after(ctx, rule, response), routes(), on_start(app), on_stop(app): defaults do nothing.
+}
+```
+
+The TS half names it, with the options it is made with (JSON):
+
+```ts
+definePlugin({ name: 'tenant', /* … */ rust: { plugin: 'my_crate::tenant', options } })
+```
+
+- **Same contract.** The Rust side keeps the same order, the same rules (the four levels, `null`, what answers before the plugins) and the same lifecycle. Compiled routes read `ctx.tenant` as they read any `ctx` key, and a Rust hook reads it with `ctx.derived("tenant")`.
+- **Literal rules.** On a Rust build, `rules` must be written as literals.
+- **Rule values.** The Rust half gets each rule as written. Defaults a TS schema would add are not applied there, so write a rule's values out when both runtimes read it.
+- **No Rust half.** A plugin without one gets a warning on a Rust build, naming it, and the Rust server runs without it. It is never an error.
+- **Unknown path.** A `rust.plugin` path that no linked crate has is an error.
+
+`examples/rust-app` has the `tenant` plugin in both languages, with parity cases comparing the two servers.
+
+## Testing a plugin
+
+`pluginConformance` from `fyrqo/test` runs a plugin through the API's promises, in the style of the [driver checks](/docs/storage). It checks:
+
+- the order;
+- that what `derive` returns is on `ctx` inside;
+- the rule at each level;
+- that `null` turns it off;
+- that a refused rule answers with the error page;
+- that `onStart` and `onStop` run once each.
+
+```ts
+import { test } from 'bun:test'
+import { pluginConformance } from 'fyrqo/test'
+import { tenant } from '../src/plugins/tenant.ts'
+
+for (const c of pluginConformance(tenant({ header: 'x-tenant-id' }), {
+  request: { headers: { 'x-tenant-id': 'acme' } },
+  rule: { required: true },
+  invalidRule: { required: 'yes' },
+}))
+  test(c.name, c.run)
+```
+
+## API
+
+<!-- api:start fyrqo/server: definePlugin, Plugin, PluginSpec, PluginRoute, PluginBuild, PluginBuildInfo, PluginRust, RunningApp, Rules (generated by scripts/gen-api-docs.ts) -->
+
+### `definePlugin`
+
+Makes a plugin: `export const tenant = definePlugin({ name: 'tenant', derive, before, … })`. A factory that takes
+options and returns one types them: `export const tenant = (o: TenantOptions) => definePlugin({ … })`.
+
+```ts
+function definePlugin<const N extends string, D extends object = Record<never, never>, S extends RuleSchema | undefined = undefined>(spec: PluginSpec<N, D, S>): Plugin<N, D, RuleOf<S>>
+```
+
+### `Plugin`
+
+A plugin: what `definePlugin()` returns, and what `plugins` lists.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `name` | `N` |  |
+| `rules?` | `RuleSchema \| undefined` |  |
+| `derive?` | `(ctx: PluginContext): D \| Promise<D>` |  |
+| `before?` | `(ctx: PluginContext & D, rule: R \| undefined): PluginBeforeResult` |  |
+| `after?` | `(input: { ctx: PluginContext & D; response: Response; rule: R \| undefined; }): PluginAfterResult` |  |
+| `routes?` | `Readonly<Record<string, PluginRoute<PluginContext & D>>> \| undefined` |  |
+| `onStart?` | `(app: RunningApp): unknown` |  |
+| `onStop?` | `(app: RunningApp): unknown` |  |
+| `build?` | `PluginBuild \| undefined` |  |
+| `validate?` | `(config: Readonly<Record<string, unknown>>): Findings` |  |
+| `rust?` | `PluginRust \| undefined` |  |
+
+### `PluginSpec`
+
+What `definePlugin()` takes.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `name` | `N` | The plugin's name: its key in `rules`, and how messages name it. Letters, digits and `_`, and not a built-in rule key (`cache`, `rateLimit`, …). |
+| `rules?` | `S` | The schema of its key in `rules` (`s.object({ required: s.boolean() })`): typed and checked at every level. |
+| `derive?` | `(ctx: PluginContext) => D \| Promise<D>` | Values put on `ctx` for everything inside the plugin (`ctx.tenant`), typed. Runs before its `before`. |
+| `before?` | `(ctx: PluginContext & D, rule: RuleOf<S> \| undefined) => PluginBeforeResult` | Runs after routing, before what is inside it: the effective value of its rule for this request is `rule` (`undefined` when no level sets it). Returns nothing to go on, a `Response` to answer, or `{ locals }`. |
+| `after?` | `(input: { ctx: PluginContext & D; response: Response; rule: RuleOf<S> \| undefined; }) => PluginAfterResult` | Runs on the response, plugins last first: may return another. |
+| `routes?` | `Readonly<Record<string, PluginRoute<PluginContext & D>>>` | Routes the plugin serves, by URL pattern (`'/_tenant/[id]'`): one handler (`GET`), or handlers by method. |
+| `onStart?` | `(app: RunningApp) => unknown` | Runs before the server accepts connections, in the list's order; a throw stops the start. |
+| `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
+| `build?` | `PluginBuild` | Build steps: files to emit. |
+| `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
+| `rust?` | `PluginRust` | Its Rust half. Without one, a Rust build warns and runs without the plugin. |
+
+### `PluginRoute`
+
+A plugin's route: one handler (`GET` and `HEAD`), or handlers by method.
+
+```ts
+type PluginRoute<C> = PluginHandler<C> | Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS', PluginHandler<C>>>
+```
+
+### `PluginBuild`
+
+A plugin's build steps (`fyrqo build`, and `fyrqo dev`'s builds).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `files?` | `(info: PluginBuildInfo) => Record<string, string \| Uint8Array> \| Promise<Record<string, string \| Uint8Array>>` | Files to write into the client output, by path under it (`'.well-known/tenant.json'`): served as static files on both runtimes. |
+
+### `PluginBuildInfo`
+
+What a plugin's build step is told.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `root` | `string` | The app's root folder. |
+| `runtime` | `'ts' \| 'rust'` | The runtime this build is for. |
+| `dev` | `boolean` | `fyrqo dev`'s builds. |
+
+### `PluginRust`
+
+A plugin's Rust half, for the Rust runtime: a `#[fyrqo::plugin]` function by path (`'my_crate::tenant'`) in a crate
+the build links, and the options it is made with (JSON).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `plugin` | `string` |  |
+| `options?` | `unknown` |  |
+
+### `RunningApp`
+
+The app as `onStart` and `onStop` see it: the host's environment and the app's stores.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `env` | `Readonly<Record<string, unknown>>` | The host's environment bindings (`process.env` on a server, a Worker's `env`). |
+
+### `Rules`
+
+The rules of a path, a layout, a route or a method: the built-in keys, and each installed plugin's own key (RFC 0031
+§1, typed by `fyrqo sync`). `null` turns a key off.
+
+```ts
+type Rules = [keyof PluginRules] extends [never] ? BuiltinRules : BuiltinRules & PluginRules
+```
+
+<!-- api:end -->

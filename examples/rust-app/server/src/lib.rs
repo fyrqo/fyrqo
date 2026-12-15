@@ -22,3 +22,64 @@ pub async fn stats(text: String) -> Result<Stats, String> {
     }
     Ok(Stats { words: text.split_whitespace().count(), chars: text.chars().count() })
 }
+
+/// The tenant plugin's options, as its TS half passes them (`rust.options`).
+#[derive(serde::Deserialize)]
+pub struct TenantOptions {
+    pub header: String,
+}
+
+/// The Rust half of `src/plugins/tenant.ts` (RFC 0031): the same `derive`, rule and `after`, so both runtimes answer
+/// alike.
+pub struct Tenant {
+    header: String,
+}
+
+/// Makes the plugin from its options; the build calls it where `plugins` lists the TS half.
+#[fyrqo::plugin]
+pub fn tenant(options: TenantOptions) -> Tenant {
+    Tenant { header: options.header }
+}
+
+impl fyrqo::Plugin for Tenant {
+    fn name(&self) -> &str {
+        "tenant"
+    }
+
+    fn derive<'a>(&'a self, ctx: &'a std::sync::Arc<fyrqo::Ctx>) -> fyrqo::BoxFuture<'a, fyrqo::Result<fyrqo::Value>> {
+        let tenant = ctx.headers.get(self.header.as_str()).and_then(|v| v.to_str().ok()).unwrap_or("public");
+        let derived = fyrqo::Value::object([("tenant", fyrqo::Value::str(tenant))]);
+        Box::pin(async move { Ok(derived) })
+    }
+
+    fn before<'a>(
+        &'a self,
+        ctx: &'a std::sync::Arc<fyrqo::Ctx>,
+        rule: &'a fyrqo::Value,
+    ) -> fyrqo::BoxFuture<'a, fyrqo::Result<fyrqo::plugin::Before>> {
+        Box::pin(async move {
+            if rule.get("required").truthy() && ctx.derived("tenant").to_js_string() == "public" {
+                let message = format!("{} is required", self.header);
+                return Ok(fyrqo::plugin::Before::Answer(fyrqo::json_status(
+                    &fyrqo::serde_json::json!({ "message": message }),
+                    400,
+                )));
+            }
+            Ok(fyrqo::plugin::Before::Next(fyrqo::Value::Undefined))
+        })
+    }
+
+    fn after<'a>(
+        &'a self,
+        ctx: &'a std::sync::Arc<fyrqo::Ctx>,
+        _rule: &'a fyrqo::Value,
+        mut response: fyrqo::Response,
+    ) -> fyrqo::BoxFuture<'a, fyrqo::Result<fyrqo::Response>> {
+        Box::pin(async move {
+            if let Ok(v) = fyrqo::http::HeaderValue::from_str(&ctx.derived("tenant").to_js_string()) {
+                response.headers_mut().insert("x-tenant", v);
+            }
+            Ok(response)
+        })
+    }
+}

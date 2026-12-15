@@ -668,12 +668,10 @@ A read-only reactive value.
 
 What loaders, actions and endpoints receive. Name the route to type `params` and `search`:
 `RequestContext<'/blog/[slug]'>`. `RequestContext<{ slug: string }>` (params only) and plain
-`RequestContext` work too.
+`RequestContext` work too. What the installed plugins' `derive` adds is on it (`ctx.tenant`).
 
 ```ts
-type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>, R> : ContextBase<never, never> & {
-    'unknown route': R;
-} : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
+type RequestContext<R = Params> = OwnContext<R> & PluginValues
 ```
 
 #### `RouteId`
@@ -1866,6 +1864,7 @@ Responses, errors and the request handler. See [Data loading](/docs/data-loading
 | --- | --- |
 | `background` | Runs a hook after the response has been sent, never delaying it. |
 | `defer` | Returns a loader value that streams. |
+| `definePlugin` | Makes a plugin. |
 | `error` | Creates an `HttpError` to throw. |
 | `href` | A link to a route, checked by the compiler. |
 | `HttpError` | Throw from a loader, action or endpoint to respond with an HTTP error. |
@@ -1900,6 +1899,15 @@ Returns a loader value that streams: the page is sent without waiting for it, an
 
 ```ts
 function defer<T>(promise: PromiseLike<T>): Promise<T>
+```
+
+#### `definePlugin`
+
+Makes a plugin: `export const tenant = definePlugin({ name: 'tenant', derive, before, … })`. A factory that takes
+options and returns one types them: `export const tenant = (o: TenantOptions) => definePlugin({ … })`.
+
+```ts
+function definePlugin<const N extends string, D extends object = Record<never, never>, S extends RuleSchema | undefined = undefined>(spec: PluginSpec<N, D, S>): Plugin<N, D, RuleOf<S>>
 ```
 
 #### `error`
@@ -2090,6 +2098,15 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `Init` | `init` in `src/hooks.ts`. |
 | `KvStore` | JSON values, with an optional time to live in seconds. |
 | `Platform` | What the host passes with each request. |
+| `Plugin` | A plugin. |
+| `PluginBuild` | A plugin's build steps (`fyrqo build`, and `fyrqo dev`'s builds). |
+| `PluginBuildInfo` | What a plugin's build step is told. |
+| `PluginContext` | What a plugin's hooks get (`definePlugin`). |
+| `PluginRoute` | A plugin's route. |
+| `PluginRules` | The rule keys of a list of plugins. |
+| `PluginRust` | A plugin's Rust half, for the Rust runtime. |
+| `PluginSpec` | What `definePlugin()` takes. |
+| `PluginValues` | What a list of plugins adds to `ctx` together. |
 | `Prerender` | `export const prerender`. |
 | `PubSub` | A topic-based broker. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
@@ -2099,6 +2116,9 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `RouteInfo` | `ctx.route`. |
 | `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
 | `RouteParams` | The params of a route or layout, as the matcher fills them in. |
+| `Rules` | The rules of a path, a layout, a route or a method. |
+| `RuleSchema` | A Standard Schema (`s.object(…)`, Zod, Valibot…). |
+| `RunningApp` | The app as `onStart` and `onStop` see it. |
 | `RunResult` | What `run` and each statement of `batch` report. |
 | `SearchParams` | `ctx.search` / `props.search` of a route. |
 | `SecurityReport` | A change report. |
@@ -2330,7 +2350,7 @@ type HandleError = (input: {
 What `handle` in `src/hooks.ts` receives: the request, before routing.
 
 ```ts
-type HookContext = Omit<RequestContext, 'params' | 'search' | 'route'>
+type HookContext = Omit<PluginContext, 'params' | 'search' | 'route'>
 ```
 
 #### `HookLocals`
@@ -2385,6 +2405,113 @@ interface Platform {
 }
 ```
 
+#### `Plugin`
+
+A plugin: what `definePlugin()` returns, and what `plugins` lists.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `name` | `N` |  |
+| `rules?` | `RuleSchema \| undefined` |  |
+| `derive?` | `(ctx: PluginContext): D \| Promise<D>` |  |
+| `before?` | `(ctx: PluginContext & D, rule: R \| undefined): PluginBeforeResult` |  |
+| `after?` | `(input: { ctx: PluginContext & D; response: Response; rule: R \| undefined; }): PluginAfterResult` |  |
+| `routes?` | `Readonly<Record<string, PluginRoute<PluginContext & D>>> \| undefined` |  |
+| `onStart?` | `(app: RunningApp): unknown` |  |
+| `onStop?` | `(app: RunningApp): unknown` |  |
+| `build?` | `PluginBuild \| undefined` |  |
+| `validate?` | `(config: Readonly<Record<string, unknown>>): Findings` |  |
+| `rust?` | `PluginRust \| undefined` |  |
+
+#### `PluginBuild`
+
+A plugin's build steps (`fyrqo build`, and `fyrqo dev`'s builds).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `files?` | `(info: PluginBuildInfo) => Record<string, string \| Uint8Array> \| Promise<Record<string, string \| Uint8Array>>` | Files to write into the client output, by path under it (`'.well-known/tenant.json'`): served as static files on both runtimes. |
+
+#### `PluginBuildInfo`
+
+What a plugin's build step is told.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `root` | `string` | The app's root folder. |
+| `runtime` | `'ts' \| 'rust'` | The runtime this build is for. |
+| `dev` | `boolean` | `fyrqo dev`'s builds. |
+
+#### `PluginContext`
+
+What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a
+plugin's types never depend on the app's list. Its own `derive` result is added to it.
+
+```ts
+type PluginContext = OwnContext<Params> & {
+    route: RouteInfo<AnyRouteId | ChannelPath>;
+}
+```
+
+#### `PluginRoute`
+
+A plugin's route: one handler (`GET` and `HEAD`), or handlers by method.
+
+```ts
+type PluginRoute<C> = PluginHandler<C> | Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS', PluginHandler<C>>>
+```
+
+#### `PluginRules`
+
+The rule keys of a list of plugins: each plugin's name, with the type of its `rules` schema. `null` turns it off
+for a path, a layout, a route or a method. None without plugins written down: a key no installed plugin has is a
+type error, as a misspelt built-in key is.
+
+```ts
+type PluginRules<P = Installed> = [P] extends [never] ? Record<never, never> : {
+    [K in P as TypesOf<K> extends {
+        name: infer N extends string;
+    } ? N : never]?: RuleOf<K> | null;
+}
+```
+
+#### `PluginRust`
+
+A plugin's Rust half, for the Rust runtime: a `#[fyrqo::plugin]` function by path (`'my_crate::tenant'`) in a crate
+the build links, and the options it is made with (JSON).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `plugin` | `string` |  |
+| `options?` | `unknown` |  |
+
+#### `PluginSpec`
+
+What `definePlugin()` takes.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `name` | `N` | The plugin's name: its key in `rules`, and how messages name it. Letters, digits and `_`, and not a built-in rule key (`cache`, `rateLimit`, …). |
+| `rules?` | `S` | The schema of its key in `rules` (`s.object({ required: s.boolean() })`): typed and checked at every level. |
+| `derive?` | `(ctx: PluginContext) => D \| Promise<D>` | Values put on `ctx` for everything inside the plugin (`ctx.tenant`), typed. Runs before its `before`. |
+| `before?` | `(ctx: PluginContext & D, rule: RuleOf<S> \| undefined) => PluginBeforeResult` | Runs after routing, before what is inside it: the effective value of its rule for this request is `rule` (`undefined` when no level sets it). Returns nothing to go on, a `Response` to answer, or `{ locals }`. |
+| `after?` | `(input: { ctx: PluginContext & D; response: Response; rule: RuleOf<S> \| undefined; }) => PluginAfterResult` | Runs on the response, plugins last first: may return another. |
+| `routes?` | `Readonly<Record<string, PluginRoute<PluginContext & D>>>` | Routes the plugin serves, by URL pattern (`'/_tenant/[id]'`): one handler (`GET`), or handlers by method. |
+| `onStart?` | `(app: RunningApp) => unknown` | Runs before the server accepts connections, in the list's order; a throw stops the start. |
+| `onStop?` | `(app: RunningApp) => unknown` | Runs after the server stops accepting, in reverse order, within `server.shutdown.timeout`. |
+| `build?` | `PluginBuild` | Build steps: files to emit. |
+| `validate?` | `(config: Readonly<Record<string, unknown>>) => Findings` | Checks the config as written (`fyrqo.config.ts`) when it is read: returned messages are warnings; a throw stops the build or the dev server with its message. |
+| `rust?` | `PluginRust` | Its Rust half. Without one, a Rust build warns and runs without the plugin. |
+
+#### `PluginValues`
+
+What a list of plugins adds to `ctx` together: `PluginValues<typeof tenant | typeof sessions>`.
+
+```ts
+type PluginValues<P = Installed> = [P] extends [never] ? unknown : Intersect<TypesOf<P> extends {
+    derive: infer D;
+} ? (unknown extends D ? unknown : D) : unknown>
+```
+
 #### `Prerender`
 
 `export const prerender`: `true`, or `{ entries }` naming a dynamic route's params.
@@ -2409,12 +2536,10 @@ A topic-based broker: each message published to a topic reaches every subscriber
 
 What loaders, actions and endpoints receive. Name the route to type `params` and `search`:
 `RequestContext<'/blog/[slug]'>`. `RequestContext<{ slug: string }>` (params only) and plain
-`RequestContext` work too.
+`RequestContext` work too. What the installed plugins' `derive` adds is on it (`ctx.tenant`).
 
 ```ts
-type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>, R> : ContextBase<never, never> & {
-    'unknown route': R;
-} : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
+type RequestContext<R = Params> = OwnContext<R> & PluginValues
 ```
 
 #### `Revalidate`
@@ -2471,6 +2596,31 @@ The params of a route or layout, as the matcher fills them in.
 ```ts
 type RouteParams<R extends string> = R extends RouteId ? Get<Get<Routes, R>, 'params'> : R extends LayoutId ? Get<Get<Layouts, R>, 'params'> : never
 ```
+
+#### `Rules`
+
+The rules of a path, a layout, a route or a method: the built-in keys, and each installed plugin's own key (RFC 0031
+§1, typed by `fyrqo sync`). `null` turns a key off.
+
+```ts
+type Rules = [keyof PluginRules] extends [never] ? BuiltinRules : BuiltinRules & PluginRules
+```
+
+#### `RuleSchema`
+
+A Standard Schema (`s.object(…)`, Zod, Valibot…): the shape of a plugin's key in `rules`.
+
+```ts
+type RuleSchema = StandardSchemaV1
+```
+
+#### `RunningApp`
+
+The app as `onStart` and `onStop` see it: the host's environment and the app's stores.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `env` | `Readonly<Record<string, unknown>>` | The host's environment bindings (`process.env` on a server, a Worker's `env`). |
 
 #### `RunResult`
 
@@ -2627,7 +2777,7 @@ type WebhookHeaders = {
 | Export | What it does |
 | --- | --- |
 | `checkAdapter` | Fails clearly when the adapter cannot deploy the chosen runtime. |
-| `defineConfig` | Identity helper that types `fyrqo.config.ts`. |
+| `defineConfig` | Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`. |
 | `loadConfig` | Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. |
 | `resolveAssetsPrefix` | `assetsPrefix`, checked. |
 | `resolveBackend` | Runtime. |
@@ -2646,10 +2796,14 @@ function checkAdapter(adapter: Adapter | undefined, runtime: Runtime): void
 
 #### `defineConfig`
 
-Identity helper that types `fyrqo.config.ts`.
+Identity helper that types `fyrqo.config.ts`; it keeps each plugin's own types, for `fyrqo sync`.
 
 ```ts
-function defineConfig(config: FyrqoConfig): FyrqoConfig
+function defineConfig<const P extends readonly Plugin[] = readonly []>(config: FyrqoConfig & {
+    plugins?: P;
+}): FyrqoConfig & {
+    plugins?: P;
+}
 ```
 
 #### `loadConfig`
@@ -2861,6 +3015,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | Member | Type | What it is |
 | --- | --- | --- |
 | `adapter?` | `Adapter` | Deployment adapter. Default: `fyrqo/adapters/bun`. |
+| `plugins?` | `readonly Plugin[]` | Plugins (RFC 0031), around `src/hooks.ts`, the layouts and the routes: `derive` and `before` in this order, `after` in reverse. None unless listed. |
 | `backend?` | `BackendOptions` | Which runtime serves the app, and what it serves. |
 | `server?` | `ServerOptions` | The production server: compression, limits, proxies, request ids, health, logs, shutdown. |
 | `typescript?` | `TypeScriptOptions` | Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. |
@@ -2955,6 +3110,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `root` | `string` |  |
 | `stage` | `Stage` |  |
 | `adapter` | `Adapter \| undefined` |  |
+| `plugins` | `readonly Plugin[]` | `plugins`, checked (each one's `validate` has run). |
 | `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
@@ -4362,7 +4518,7 @@ type RoutePaths = {
 | `responses?` | `Rs` | Response schemas by status code (or `default`). |
 | `before?` | `H` | Run after validation, before the handler, with the typed input (RFC 0019 §6). The `locals` they return are typed on the handler's `ctx.locals`. |
 | `after?` | `readonly After[]` | Run on the handler's response, last first. |
-| `rules?` | `Rules` | Route rules for this method alone (RFC 0019 §7): over the endpoint's, its layouts' and the config's. |
+| `rules?` | `Rules` | Route rules for this method alone (RFC 0019 §7), and the plugins' keys (RFC 0031): over the endpoint's, its layouts' and the config's. A page's `action` has them too: a POST to the page. |
 
 #### `RouteTypes`
 
@@ -5156,6 +5312,7 @@ in-process, time and fetch. See [Testing](/docs/testing).
 | `memoryFiles` | Files kept in memory, for tests (`ctx.files`). |
 | `memorySession` | A session in memory, for tests. |
 | `mockFetch` | Answers `fetch` calls from a table, for `resource` and for server code that calls other services. |
+| `pluginConformance` | The checks a plugin passes. |
 | `render` | Renders a component in the test's DOM (`fyrqo/test/dom`). |
 | `runJobs` | Runs the jobs that are due now, as a server's runner would have by now. |
 | `testClient` | Calls the app in-process, through real routing, hooks, validation and rules, with no port. |
@@ -5260,6 +5417,14 @@ request no key matches fails with a 501 that names it, so a missing mock is neve
 function mockFetch<P = ApiPaths & RoutePaths>(routes: MockRoutes<P>): MockedFetch
 ```
 
+#### `pluginConformance`
+
+The checks a plugin passes: order, derive, rules, lifecycle.
+
+```ts
+function pluginConformance(plugin: Plugin, options?: PluginConformanceOptions): ConformanceCheck[]
+```
+
 #### `render`
 
 Renders a component in the test's DOM (`fyrqo/test/dom`): `render(<Counter start={2} />)`. Its signals are
@@ -5343,6 +5508,7 @@ function within(root: Element): Queries
 | `MockedFetch` |  |
 | `MockMatch` | What a matched key gives a function answer. |
 | `MockRoutes` | The table `mockFetch` answers from. |
+| `PluginConformanceOptions` | What the checks run the plugin with. |
 | `Queries` |  |
 | `Rendered` | A rendered component, with queries over what it rendered. |
 | `SentJob` | A job the code under test sent. |
@@ -5466,6 +5632,17 @@ type MockRoutes<P = ApiPaths & RoutePaths> = {
     [Key in OperationKey<P>]?: MockAnswer<ResponseOf<P, Key>>;
 } & Record<string, MockAnswer>
 ```
+
+#### `PluginConformanceOptions`
+
+What the checks run the plugin with.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `request?` | `RequestInit` | The request the checks send (to `/x`, an endpoint); default a plain `GET`. Headers the plugin needs go here. |
+| `rule?` | `unknown` | A value of its key in `rules` that its schema takes: the rules checks run with it. |
+| `invalidRule?` | `unknown` | A value its schema refuses: the request then answers with the error page. |
+| `env?` | `Record<string, unknown>` | The environment `onStart` and `onStop` get. |
 
 #### `Queries`
 
@@ -5976,6 +6153,7 @@ Route matching and the route types, for tools and adapters. Apps import `href` a
 | `runBefore` | Runs `before` hooks in order. |
 | `searchString` | `?a=1&b=2` (`URLSearchParams` encoding), or `''` when nothing is set. |
 | `sequence` | Combines `before` hooks into one, run in order; the first that answers ends it. |
+| `withPluginValues` | A request's context typed with what the plugins' `derive` adds (`PluginValues`), the way `requestLocals` types `locals`. |
 
 #### `background`
 
@@ -6158,6 +6336,16 @@ function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) =>
 }>
 ```
 
+#### `withPluginValues`
+
+A request's context typed with what the plugins' `derive` adds (`PluginValues`), the way `requestLocals` types
+`locals`: the one place the framework states it. The values are on it once the plugins ran, before any hook, guard,
+loader or handler reads them. Channel connections and the error page of a URL no route matched run no plugin.
+
+```ts
+function withPluginValues<C extends object>(ctx: C): C & PluginValues
+```
+
 ### Types of `fyrqo/router`
 
 | Type | What it is |
@@ -6173,6 +6361,7 @@ function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) =>
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
 | `BeforeResult` | What a `before` hook returns. |
 | `Boundary` | An error page plus the layouts that wrap it. |
+| `BuiltinRules` | The built-in rule keys. |
 | `CacheDirectives` | `export const cache` as an object. |
 | `CacheHeader` | `export const cache`. |
 | `ContextStores` | What a request's or a job's context holds of the app's stores. |
@@ -6209,6 +6398,11 @@ function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) =>
 | `PageProps` | Props of a page. |
 | `Params` |  |
 | `Platform` | What the host passes with each request. |
+| `PluginContext` | What a plugin's hooks get (`definePlugin`). |
+| `PluginRegistry` | The app's plugins, as `fyrqo sync` writes them down. |
+| `PluginRules` | The rule keys of a list of plugins. |
+| `PluginTypes` | What a plugin carries for the types alone. |
+| `PluginValues` | What a list of plugins adds to `ctx` together. |
 | `Prerender` | `export const prerender`. |
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `Revalidate` | `export const revalidate`. |
@@ -6334,6 +6528,21 @@ An error page plus the layouts that wrap it.
 | --- | --- | --- |
 | `page` | `ErrorModule` |  |
 | `layouts` | `LayoutModule[]` |  |
+
+#### `BuiltinRules`
+
+The built-in rule keys.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `cache?` | `CacheHeader \| null` | `Cache-Control` when the handler sets none: a string, the directives as an object, or `false` (`no-store`). |
+| `rateLimit?` | `RateLimit \| null` | `limit` requests per `window` seconds, per `key`: past it, a 429 before anything of the route runs. |
+| `headers?` | `Record<string, string \| null> \| null` | Response headers by name; `null` removes one. Merged by name across the levels; `headers: null` drops theirs. |
+| `cors?` | `Spec.CorsOptions \| false \| null` | Cross-origin access, in place of `backend.cors`; `false`: none. |
+| `bodyLimit?` | `number \| null` | Largest request body, in bytes: a 413 above it. |
+| `timeout?` | `number \| string \| null` | Milliseconds (or `'30s'`) the route may take to answer: a 504 past it. |
+| `revalidate?` | `Revalidate \| null` | Keep the answer in the response cache and refresh it (`export const revalidate`). |
+| `prerender?` | `Prerender \| null` | Render once, at build time (`export const prerender`). |
 
 #### `CacheDirectives`
 
@@ -6462,7 +6671,7 @@ type EndpointId = {
 | `guard?` | `Guard` | Runs before every method's handler: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
 | `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
 | `after?` | `readonly After[]` | Run on the response, last first. |
-| `rules?` | `Rules` | Route rules for every method (RFC 0019 §7); one method's own go in its `route({ rules })`. |
+| `rules?` | `Rules` | Route rules for every method (RFC 0019 §7), and the plugins' keys (RFC 0031); one method's own go in its `route({ rules })`. |
 | `rateLimit?` | `RateLimit` | Limits requests to this endpoint; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. |
 | `idempotent?` | `Idempotent` | Unsafe methods run once per `Idempotency-Key`: a repeat gets the first answer. |
 | `search?` | `unknown` | The query string's schema, parsed into `ctx.search`. |
@@ -6579,7 +6788,7 @@ type LayoutId = keyof Layouts & string
 | Member | Type | What it is |
 | --- | --- | --- |
 | `default` | `(props: DataLayoutProps<never>) => JSX.Element` |  |
-| `rules?` | `Rules` | Route rules for every page and endpoint below this layout (RFC 0019 §7). |
+| `rules?` | `Rules` | Route rules for every page and endpoint below this layout (RFC 0019 §7), and the plugins' keys (RFC 0031). |
 | `guard?` | `Guard` | Covers every page and endpoint below this layout, before their own guards. |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `PageModule['head']` |  |
@@ -6674,7 +6883,7 @@ type PageId = {
 | Member | Type | What it is |
 | --- | --- | --- |
 | `default` | `(props: DataPageProps<never>) => JSX.Element` |  |
-| `rules?` | `Rules` | Route rules for this page (RFC 0019 §7): over the config's and its layouts', under what the handler sets. |
+| `rules?` | `Rules` | Route rules for this page (RFC 0019 §7), and the plugins' keys (RFC 0031): over the config's and its layouts', under a POST's action's own and what the handler sets. |
 | `rateLimit?` | `RateLimit` | Limits requests to this page; past the limit, a 429 before anything runs. The same as `rules.rateLimit`. |
 | `idempotent?` | `Idempotent` | The action runs once per `Idempotency-Key`: a repeat gets the first answer. |
 | `guard?` | `Guard` | Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. |
@@ -6710,6 +6919,58 @@ interface Platform {
 }
 ```
 
+#### `PluginContext`
+
+What a plugin's hooks get (`definePlugin`): a routed request's context without what other plugins add, so a
+plugin's types never depend on the app's list. Its own `derive` result is added to it.
+
+```ts
+type PluginContext = OwnContext<Params> & {
+    route: RouteInfo<AnyRouteId | ChannelPath>;
+}
+```
+
+#### `PluginRegistry`
+
+The app's plugins, as `fyrqo sync` writes them down: `{ plugins: typeof config.plugins }`. Empty without any.
+
+```ts
+interface PluginRegistry {
+}
+```
+
+#### `PluginRules`
+
+The rule keys of a list of plugins: each plugin's name, with the type of its `rules` schema. `null` turns it off
+for a path, a layout, a route or a method. None without plugins written down: a key no installed plugin has is a
+type error, as a misspelt built-in key is.
+
+```ts
+type PluginRules<P = Installed> = [P] extends [never] ? Record<never, never> : {
+    [K in P as TypesOf<K> extends {
+        name: infer N extends string;
+    } ? N : never]?: RuleOf<K> | null;
+}
+```
+
+#### `PluginTypes`
+
+What a plugin carries for the types alone: its name, what its `derive` adds to `ctx`, and its rule's type.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `~types?` | `{ readonly name: N; readonly derive: D; readonly rule: R; }` |  |
+
+#### `PluginValues`
+
+What a list of plugins adds to `ctx` together: `PluginValues<typeof tenant | typeof sessions>`.
+
+```ts
+type PluginValues<P = Installed> = [P] extends [never] ? unknown : Intersect<TypesOf<P> extends {
+    derive: infer D;
+} ? (unknown extends D ? unknown : D) : unknown>
+```
+
 #### `Prerender`
 
 `export const prerender`: `true`, or `{ entries }` naming a dynamic route's params.
@@ -6724,12 +6985,10 @@ type Prerender = boolean | {
 
 What loaders, actions and endpoints receive. Name the route to type `params` and `search`:
 `RequestContext<'/blog/[slug]'>`. `RequestContext<{ slug: string }>` (params only) and plain
-`RequestContext` work too.
+`RequestContext` work too. What the installed plugins' `derive` adds is on it (`ctx.tenant`).
 
 ```ts
-type RequestContext<R = Params> = IsId<R> extends true ? R extends RouteId | LayoutId ? ContextBase<RouteParams<R>, SearchParams<R>, R> : ContextBase<never, never> & {
-    'unknown route': R;
-} : ContextBase<R extends Params ? R : Params, Record<string, unknown>>
+type RequestContext<R = Params> = OwnContext<R> & PluginValues
 ```
 
 #### `Revalidate`
@@ -6853,18 +7112,12 @@ interface Routes {
 
 #### `Rules`
 
-The rules of a path, a layout, a route or a method. `null` turns a key off.
+The rules of a path, a layout, a route or a method: the built-in keys, and each installed plugin's own key (RFC 0031
+§1, typed by `fyrqo sync`). `null` turns a key off.
 
-| Member | Type | What it is |
-| --- | --- | --- |
-| `cache?` | `CacheHeader \| null` | `Cache-Control` when the handler sets none: a string, the directives as an object, or `false` (`no-store`). |
-| `rateLimit?` | `RateLimit \| null` | `limit` requests per `window` seconds, per `key`: past it, a 429 before anything of the route runs. |
-| `headers?` | `Record<string, string \| null> \| null` | Response headers by name; `null` removes one. Merged by name across the levels; `headers: null` drops theirs. |
-| `cors?` | `Spec.CorsOptions \| false \| null` | Cross-origin access, in place of `backend.cors`; `false`: none. |
-| `bodyLimit?` | `number \| null` | Largest request body, in bytes: a 413 above it. |
-| `timeout?` | `number \| string \| null` | Milliseconds (or `'30s'`) the route may take to answer: a 504 past it. |
-| `revalidate?` | `Revalidate \| null` | Keep the answer in the response cache and refresh it (`export const revalidate`). |
-| `prerender?` | `Prerender \| null` | Render once, at build time (`export const prerender`). |
+```ts
+type Rules = [keyof PluginRules] extends [never] ? BuiltinRules : BuiltinRules & PluginRules
+```
 
 #### `SearchInput`
 

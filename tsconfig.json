@@ -26,6 +26,7 @@
     "examples/*/.fyrqo/types/routes.d.ts",
     "examples/*/.fyrqo/types/data.d.ts",
     "examples/*/.fyrqo/types/security.d.ts",
+    "examples/*/.fyrqo/types/plugins.d.ts",
     "**/test/**/fixtures",
     "scripts/workers-env.d.ts"
   ],

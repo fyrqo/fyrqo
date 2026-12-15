@@ -215,6 +215,12 @@ const RuleRevalidate = s
   .named('RuleRevalidate')
   .describe('`revalidate` as an object (`60` is `{ after: 60 }`).')
 
+/** A plugin's value in `rules` (RFC 0031): checked by the plugin's own schema, so Rust keeps it as JSON. */
+const PluginRule = s
+  .json<unknown>({ 'x-rust': 'serde_json::Value' })
+  .named('PluginRule')
+  .describe("A plugin's key in `rules`: any JSON value its schema takes, or `null`.")
+
 const RouteRules = s
   .object({
     cache: s
@@ -231,6 +237,12 @@ const RouteRules = s
     timeout: u64().optional().describe('Milliseconds the route may take to answer (504 past it).'),
     revalidate: RuleRevalidate.optional(),
     prerender: s.boolean().optional().describe('Rendered once, at build time.'),
+    plugins: s
+      .record(PluginRule)
+      .default({})
+      .describe(
+        "The plugins' keys (RFC 0031), by plugin name: each one's value as written, `null` where it is turned off.",
+      ),
     off: s
       .array(s.string())
       .default([])
@@ -258,6 +270,9 @@ const RulesByPath = s
 const RouteRuleSet = s
   .object({
     page: RouteRules.optional().describe("The page's: its layouts', then its own."),
+    action: RouteRules.optional().describe(
+      "A POST to the page (its `action`): the page's, then the action's `route({ rules })`.",
+    ),
     methods: s
       .record(RouteRules)
       .default({})
@@ -1630,6 +1645,7 @@ export const NAMED = [
   NamedRateLimit,
   RuleHeaders,
   RuleRevalidate,
+  PluginRule,
   RouteRules,
   RulesByPath,
   RouteRuleSet,

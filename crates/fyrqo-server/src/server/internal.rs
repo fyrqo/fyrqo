@@ -45,6 +45,9 @@ impl Server {
         if self.ready_path.as_deref() == Some(path) {
             let status = if self.draining() {
                 "draining"
+            } else if self.life_starting.load(Ordering::SeqCst) {
+                // `onStart` (RFC 0031 §5) is running: the listeners are open, the app isn't ready yet.
+                "starting"
             } else {
                 match self.state.load(Ordering::SeqCst) {
                     READY => "ready",

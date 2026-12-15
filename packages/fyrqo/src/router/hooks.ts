@@ -2,6 +2,8 @@
  * Before and after hooks (RFC 0019 §6): plain functions, exported as `before` and `after` from `src/hooks.ts`
  * (every request), a layout (every route below it), a page or endpoint, or given to one method in `route()`.
  */
+
+import type { PluginValues } from './plugins.ts'
 import type {
   After,
   Before,
@@ -67,6 +69,16 @@ const hasLocals = (v: unknown): v is { locals: Partial<Locals> } =>
 export function requestLocals(seed?: Record<string, unknown>): RouteLocals
 export function requestLocals(seed: Record<string, unknown> = {}): Record<string, unknown> {
   return { ...seed }
+}
+
+/**
+ * A request's context typed with what the plugins' `derive` adds (`PluginValues`), the way `requestLocals` types
+ * `locals`: the one place the framework states it. The values are on it once the plugins ran, before any hook, guard,
+ * loader or handler reads them. Channel connections and the error page of a URL no route matched run no plugin.
+ */
+export function withPluginValues<C extends object>(ctx: C): C & PluginValues
+export function withPluginValues(ctx: object): object {
+  return ctx
 }
 
 const hasRoute = (ctx: RequestContext): ctx is HookRequestContext => ctx.route.id !== null

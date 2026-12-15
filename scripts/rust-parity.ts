@@ -101,6 +101,11 @@ const rustAppCases: Case[] = [
   { path: '/cart?add=%3C/script%3E%E2%80%A8', headers: html },
   { path: '/api/cart' },
   { path: '/api/cart?add=ink' },
+  // The tenant plugin (RFC 0031): `ctx.tenant` from a header, its rule (`required`, and `null` off), its `after`.
+  { path: '/api/tenant' },
+  { path: '/api/tenant', headers: { 'x-tenant-id': 'acme' } },
+  { path: '/api/tenant/open' },
+  { path: '/api/tenant/open', headers: { 'x-tenant-id': 'acme' } },
 ]
 const basicCases: Case[] = [
   { path: '/', headers: html },
@@ -349,6 +354,8 @@ for (const c of cases) {
     'www-authenticate',
     'deprecation',
     'sunset',
+    // Set by the tenant plugin of examples/rust-app (RFC 0031).
+    'x-tenant',
     ...(translated || basic ? ['vary'] : []),
   ]) {
     // The Rust server compresses: its own `Vary: accept-encoding` is not the app's.

@@ -1097,6 +1097,9 @@ pub struct RouteRules {
     /// Rendered once, at build time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prerender: Option<bool>,
+    /// The plugins' keys (RFC 0031), by plugin name: each one's value as written, `null` where it is turned off.
+    #[serde(default)]
+    pub plugins: IndexMap<String, serde_json::Value>,
     /// The keys set to `null`: they turn off what a less specific level set.
     #[serde(default)]
     pub off: Vec<String>,
@@ -1111,6 +1114,9 @@ pub struct RouteRuleSet {
     /// The page's: its layouts', then its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<RouteRules>,
+    /// A POST to the page (its `action`): the page's, then the action's `route({ rules })`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<RouteRules>,
     /// The endpoint's, by method: its layouts', the endpoint's, then the method's.
     #[serde(default)]
     pub methods: IndexMap<String, RouteRules>,

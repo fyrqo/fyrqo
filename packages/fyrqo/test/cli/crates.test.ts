@@ -97,6 +97,26 @@ test('an export whose parameter takes a closure (`->`) keeps its other parameter
   }
 })
 
+test('#[fyrqo::plugin] functions: the makers the generated app calls (RFC 0031)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fyrqo-crates-plugin-'))
+  mkdirSync(join(root, 'src'), { recursive: true })
+  writeFileSync(join(root, 'Cargo.toml'), '[package]\nname = "my-plugins"\nversion = "0.1.0"\n')
+  writeFileSync(
+    join(root, 'src/lib.rs'),
+    '#[fyrqo::plugin]\npub fn tenant(o: Options) -> Tenant { Tenant }\n#[fyrqo::plugin]\n#[allow(dead_code)]\npub fn audit() -> Audit { Audit }\nfn helper() {}\n',
+  )
+  try {
+    const c = scanCrate(root)
+    expect(c?.plugins).toEqual([
+      'my_plugins::__fyrqo_export_tenant',
+      'my_plugins::__fyrqo_export_audit',
+    ])
+    expect(c?.exports).toEqual([])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('the generated declarations and dispatch', () => {
   const crates = findCrates(crate(), 'server')
   const dts = rustDts(crates)

@@ -5,6 +5,7 @@ export {
   runAfter,
   runBefore,
   sequence,
+  withPluginValues,
 } from './hooks.ts'
 export type { HrefArgs, HrefOptions } from './href.ts'
 export { href, searchString } from './href.ts'
@@ -17,6 +18,7 @@ export {
   fileFor,
 } from './match.ts'
 export { hostPlatform } from './platform.ts'
+export type { PluginRegistry, PluginRules, PluginTypes, PluginValues } from './plugins.ts'
 export type {
   CacheDirectives,
   CacheHeader,
@@ -33,7 +35,7 @@ export {
   revalidateOf,
   revalidateRule,
 } from './render-options.ts'
-export type { Rules } from './rules.ts'
+export type { BuiltinRules, Rules } from './rules.ts'
 export { type ContextStores, contextStores } from './stores.ts'
 export type {
   ActionData,
@@ -77,6 +79,7 @@ export type {
   PageProps,
   Params,
   Platform,
+  PluginContext,
   RequestContext,
   RouteDef,
   RouteId,

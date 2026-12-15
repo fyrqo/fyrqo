@@ -53,6 +53,13 @@ export interface FyrqoServer {
   readonly inflight: number
   /** Resolves when no request is in flight and every `waitUntil` task has settled. */
   idle(): Promise<void>
+  /**
+   * Runs the app's `onStart` (RFC 0031 §5): hosts await it once every listener is open, and readiness says `starting`
+   * meanwhile; it rejects when one throws.
+   */
+  start(): Promise<void>
+  /** Runs the app's `onStop`, waiting at most `ms` milliseconds for it. */
+  stop(ms: number): Promise<void>
 }
 
 /** What the host knows of a request's connection. */
@@ -261,6 +268,8 @@ export function createServer(
   // `init` in `src/hooks.ts`: run once, now; readiness and every request wait for it. One that fails keeps the
   // instance out of rotation (503) instead of serving half started.
   let state: 'starting' | 'ready' | 'failed' = app.init ? 'starting' : 'ready'
+  // `onStart` (RFC 0031 §5) running: the listeners are open, readiness says `starting` until it is done.
+  let starting = false
   const initialized: Promise<void> = app.init
     ? Promise.resolve()
         .then(() => app.init?.(env))
@@ -279,8 +288,11 @@ export function createServer(
   // (`--jobs off`), and stops when the server drains: running jobs get the shutdown timeout, then go back to the queue.
   let jobs: { stop(grace: number): Promise<void> } | undefined
   let jobsStopped: Promise<void> | undefined
+  // They wait for `onStart` too (RFC 0031 §5), when the app has one: a job may use what it opened.
+  let waitingFor = app.start ? 2 : 1
   const startJobs = (): void => {
-    if (!app.jobs || draining) return
+    waitingFor--
+    if (waitingFor > 0 || !app.jobs || draining) return
     if ((options.jobs ?? JOBS_MODE) === 'off') {
       app.jobs.queueOnly()
       if (app.jobs.driver === 'memory')
@@ -380,7 +392,7 @@ export function createServer(
         { status: draining ? 503 : 200, headers: { 'cache-control': 'no-store' } },
       )
     if (readyPath && url.pathname === readyPath && read) {
-      const status = draining ? 'draining' : state
+      const status = draining ? 'draining' : starting ? 'starting' : state
       return Response.json(
         { status },
         { status: status === 'ready' ? 200 : 503, headers: { 'cache-control': 'no-store' } },
@@ -498,6 +510,28 @@ export function createServer(
       for (const t of timers) clearTimeout(t)
       timers.clear()
       jobsStopped ??= jobs?.stop(options.shutdown?.timeout ?? SHUTDOWN_TIMEOUT)
+    },
+    async start() {
+      if (!app.start) return
+      starting = true
+      try {
+        await app.start(env)
+      } finally {
+        starting = false
+      }
+      startJobs()
+    },
+    async stop(ms) {
+      if (!app.stop) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const done = await Promise.race([
+        app.stop().then(() => true),
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), ms)
+        }),
+      ])
+      clearTimeout(timer)
+      if (!done) console.error('[fyrqo] shutdown timeout: onStop did not finish in time')
     },
     idle() {
       return new Promise<void>((resolve) => {

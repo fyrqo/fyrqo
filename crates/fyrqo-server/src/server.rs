@@ -46,10 +46,23 @@ pub trait Fetch: Send + Sync + 'static {
     fn served(&self, _path: &str, _env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
         true
     }
+    /// `onStart` of the app's plugins and hooks (RFC 0031 §5): run before the server accepts connections.
+    fn on_start(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// `onStop`, last first: run once the server has stopped accepting.
+    fn on_stop(&self, _env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
     /// The app's jobs (`src/jobs`): the server runs them.
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         None
     }
+}
+
+/// The server's `env` as the app's hooks get it: `{ NAME: value }`.
+fn env_value(env: &HashMap<String, String>) -> fyrqo::Value {
+    fyrqo::Value::object(env.iter().map(|(k, v)| (k.clone(), fyrqo::Value::String(v.as_str().into()))))
 }
 
 impl Fetch for fyrqo::App {
@@ -61,11 +74,18 @@ impl Fetch for fyrqo::App {
         fyrqo::App::has_init(self)
     }
     fn init(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
-        let env = fyrqo::Value::object(env.iter().map(|(k, v)| (k.clone(), fyrqo::Value::String(v.as_str().into()))));
-        Box::pin(fyrqo::App::init(self, env))
+        Box::pin(fyrqo::App::init(self, env_value(env)))
     }
     fn served(&self, path: &str, env: &(dyn Fn(&str) -> Option<String> + Sync)) -> bool {
         self.served_with(path, env)
+    }
+    fn on_start(&self, env: &HashMap<String, String>) -> BoxFuture<'static, Result<(), String>> {
+        Box::pin(fyrqo::App::start(self, env_value(env)))
+    }
+    fn on_stop(&self, env: &HashMap<String, String>) -> BoxFuture<'static, ()> {
+        let app = self.clone();
+        let env = env_value(env);
+        Box::pin(async move { app.stop(env).await })
     }
     fn jobs(&self) -> Option<Arc<fyrqo::jobs::Jobs>> {
         fyrqo::App::jobs(self).cloned()
@@ -148,6 +168,9 @@ pub struct Server {
     /// `telemetry`: the exporter, the share of new traces recorded, the send interval, and when counting began.
     pub(crate) telemetry: Option<Telemetry>,
     state: std::sync::atomic::AtomicU8,
+    /// `onStart` (RFC 0031 §5) is running: readiness says `starting`, and requests wait for `life_done`.
+    life_starting: AtomicBool,
+    life_done: tokio::sync::Notify,
     /// The client every request's `fetch` shares (RFC 0025).
     pub(crate) outbound: Arc<crate::outbound::Client>,
     logs: Option<LogWriter>,
@@ -307,6 +330,8 @@ impl Server {
             capacity: crate::capacity::Capacity::from_options(&options).map(Arc::new),
             telemetry,
             state: std::sync::atomic::AtomicU8::new(state),
+            life_starting: AtomicBool::new(false),
+            life_done: tokio::sync::Notify::new(),
             outbound: Arc::new(crate::outbound::Client::new(options.fetch.as_ref())),
             logs,
             slow_log: crate::observe::stderr_writer(),
@@ -352,6 +377,39 @@ impl Server {
             self.state.store(READY, Ordering::SeqCst);
         }
         ok
+    }
+
+    /// Runs the app's `onStart` (RFC 0031 §5): servers await it once every listener is open, and readiness says
+    /// `starting` meanwhile; an `Err` stops the start.
+    ///
+    /// The app's one start is made now, with the server's `env`: a request the listeners take before the returned
+    /// future runs awaits this start, never one of its own.
+    pub fn on_start(&self) -> impl Future<Output = Result<(), String>> + '_ {
+        fyrqo::platform::set_current(Arc::new(self.background()));
+        self.life_starting.store(true, Ordering::SeqCst);
+        let started = self.app.on_start(&self.env);
+        async move {
+            let started = started.await;
+            self.life_starting.store(false, Ordering::SeqCst);
+            self.life_done.notify_waiters();
+            started
+        }
+    }
+
+    /// Waits while `onStart` runs.
+    async fn started(&self) {
+        loop {
+            let done = self.life_done.notified();
+            if !self.life_starting.load(Ordering::SeqCst) {
+                return;
+            }
+            done.await;
+        }
+    }
+
+    /// Runs the app's `onStop`, last first: once the server is idle, before the open connections close.
+    pub async fn on_stop(&self) {
+        self.app.on_stop(&self.env).await;
     }
 
     /// The platform of work outside a request: `init`, and what a request's platform starts from.
@@ -642,6 +700,8 @@ impl Server {
         {
             return (file, id, ip, log_path);
         }
+        // `onStart` (RFC 0031 §5): a request the listeners took while it runs waits for it.
+        self.started().await;
         // `init`: a request that comes in while it runs waits; one that failed keeps the instance out of rotation.
         if self.state.load(Ordering::SeqCst) != READY && !self.start().await {
             let mut r =
