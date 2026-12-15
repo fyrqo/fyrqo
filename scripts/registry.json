@@ -61,7 +61,7 @@
     "extension target": {"about":"the planned browser-extension target (type-checked, not built or tested yet)","modules":2,"files":3},
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":36,"files":71},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":79},
-    "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":92},
+    "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":93},
     "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":57},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":12},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
@@ -810,6 +810,7 @@
     "docs/rfcs/0027-custom-elements.md": {"module":"docs/rfcs"},
     "docs/rfcs/0028-api-framework-and-transports.md": {"module":"docs/rfcs"},
     "docs/rfcs/0029-profiling-and-maintainability.md": {"module":"docs/rfcs"},
+    "docs/rfcs/0031-plugins-services-and-the-server.md": {"module":"docs/rfcs"},
     "docs/rfcs/README.md": {"module":"docs/rfcs"},
     "docs/rfcs/tracker.json": {"module":"docs/rfcs"},
     "e2e/adapters.test.ts": {"module":"e2e","imports":["packages/fyrqo/package.json","packages/fyrqo/src/adapters/aws-lambda/index.ts","packages/fyrqo/src/adapters/cloudflare/index.ts","packages/fyrqo/src/adapters/deno/index.ts","packages/fyrqo/src/adapters/netlify/index.ts","packages/fyrqo/src/adapters/node/index.ts","packages/fyrqo/src/adapters/vercel/index.ts","packages/fyrqo/src/cli/build.ts","packages/fyrqo/src/cli/config.ts","packages/fyrqo/src/cli/prerender.ts","packages/fyrqo/src/config/defaults/hosts.ts"],"reads":["examples/basic/"]},
