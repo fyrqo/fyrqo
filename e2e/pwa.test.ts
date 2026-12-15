@@ -138,6 +138,8 @@ test('installs the service worker without CSP errors, then opens offline', async
     return (await cache.keys()).map((r) => new URL(r.url).pathname)
   })
   expect(cachedUrls).toContain('/')
+  // The icon the page names is precached with it.
+  expect(cachedUrls).toContain('/favicon.svg')
   const loaded = await page.evaluate(() =>
     performance
       .getEntriesByType('resource')
@@ -146,12 +148,17 @@ test('installs the service worker without CSP errors, then opens offline', async
   )
   for (const path of loaded) expect(cachedUrls).toContain(path)
   const failed: string[] = []
-  page.on('requestfailed', (r) => failed.push(new URL(r.url()).pathname))
+  // The browser asks for the tab's icon itself, not the page, and Chrome doesn't always send that request through
+  // the service worker: offline it can fail although the icon is cached (checked above). Everything the page loads
+  // must come from the cache.
+  page.on('requestfailed', (r) => {
+    if (new URL(r.url()).pathname !== '/favicon.svg') failed.push(new URL(r.url()).pathname)
+  })
   await context.setOffline(true)
   await page.reload()
   expect(await page.textContent('h1')).toBe('Hello from Fyrqo')
   await context.setOffline(false)
-  // Offline, everything the page loads came from the cache: build files and public/ (its icon).
+  // Offline, everything the page loads came from the cache: the build files and what it uses from public/.
   expect(failed).toEqual([])
   expect(errors.filter((e) => /Content Security Policy/i.test(e))).toEqual([])
   await context.close()
