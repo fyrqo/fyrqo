@@ -209,7 +209,7 @@
       "id": "stores-rust",
       "feature": "stores in the Rust runtime: store modules compiled to Rust, with the same scopes and handoff",
       "status": "done",
-      "commit": "968b57c",
+      "commit": "ebd5a68",
       "date": "2026-12-15"
     },
     {
@@ -443,7 +443,7 @@
       "id": "typed-forms",
       "feature": "typed forms: a page action that implements a contract, with typed values and field errors",
       "status": "done",
-      "commit": "f7bedc8",
+      "commit": "b7a7a2b",
       "date": "2026-12-15"
     },
     {
@@ -513,7 +513,7 @@
       "id": "webhooks",
       "feature": "webhooks",
       "status": "done",
-      "commit": "f40e1c8",
+      "commit": "f733d53",
       "date": "2026-12-15"
     },
     {
@@ -559,7 +559,7 @@
       "id": "type-tests",
       "feature": "type tests for every public export",
       "status": "done",
-      "commit": "9586475",
+      "commit": "841617e",
       "date": "2026-12-15"
     },
     {
@@ -575,7 +575,7 @@
       "id": "action-schemas",
       "feature": "any schema source in page actions and forms",
       "status": "done",
-      "commit": "f7bedc8",
+      "commit": "b7a7a2b",
       "date": "2026-12-15"
     },
     {
@@ -629,7 +629,7 @@
       "id": "custom-drivers",
       "feature": "custom data drivers, named stores, conformance suite, typed ctx.db, transaction/batch/dialect",
       "status": "done",
-      "commit": "2e125b0",
+      "commit": "caabc84",
       "date": "2026-12-15"
     },
     {
@@ -845,7 +845,7 @@
       "id": "cpu-profile",
       "feature": "CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile)",
       "status": "done",
-      "commit": "db16396",
+      "commit": "d260dd5",
       "date": "2026-12-15"
     },
     {

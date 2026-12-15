@@ -108,7 +108,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ readonly, writable: false, routes, provideStore ([8d86702](https://github.com/fyrqo/fyrqo/commit/8d86702), 2026-12-14)
 - ✅ store scopes request, session, app and browser, handoff, $queue, server persist ([01ec6cf](https://github.com/fyrqo/fyrqo/commit/01ec6cf), 2026-12-14)
 - app store sync across server instances through an adapter (pub/sub, Durable Objects, ctx.kv)
-- ✅ stores in the Rust runtime: store modules compiled to Rust, with the same scopes and handoff ([968b57c](https://github.com/fyrqo/fyrqo/commit/968b57c), 2026-12-15)
+- ✅ stores in the Rust runtime: store modules compiled to Rust, with the same scopes and handoff ([ebd5a68](https://github.com/fyrqo/fyrqo/commit/ebd5a68), 2026-12-15)
 
 #### RFC 0017: Performance and memory contract
 
@@ -147,7 +147,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 - ✅ i18n unlocalized paths from the build, api.base ([6211123](https://github.com/fyrqo/fyrqo/commit/6211123), 2026-12-14)
 - ✅ Params, Query, Body, ResponseOf, ErrorOf, RequestOf, LoaderData, ActionData by route id; contract, implement, api.call ([7f242f5](https://github.com/fyrqo/fyrqo/commit/7f242f5), 2026-12-14)
-- ✅ typed forms: a page action that implements a contract, with typed values and field errors ([f7bedc8](https://github.com/fyrqo/fyrqo/commit/f7bedc8), 2026-12-15)
+- ✅ typed forms: a page action that implements a contract, with typed values and field errors ([b7a7a2b](https://github.com/fyrqo/fyrqo/commit/b7a7a2b), 2026-12-15)
 - ✅ before/after hooks (global, layout, route, method), background, ctx.defer, both runtimes ([fe5da81](https://github.com/fyrqo/fyrqo/commit/fe5da81), 2026-12-14)
 - ✅ locals typed from what before hooks return, ctx.route.id, hooks on channel connections, #[fyrqo::before]/#[fyrqo::after] in Rust crates ([3de0fef](https://github.com/fyrqo/fyrqo/commit/3de0fef), 2026-12-15)
 - ✅ typed cache, the server response cache for pages and endpoints with stores and tags (prerender, revalidate, cache, revalidateTag), both runtimes; fyrqo routes lists what a build serves ([ee06bb7](https://github.com/fyrqo/fyrqo/commit/ee06bb7), 2026-12-14)
@@ -157,7 +157,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - services: config, build, dev, isolation check, generated types
 - uploads (s.file), Range downloads, pagination, typed streams
 - security schemes, versions and deprecation headers
-- ✅ webhooks ([f40e1c8](https://github.com/fyrqo/fyrqo/commit/f40e1c8), 2026-12-15)
+- ✅ webhooks ([f733d53](https://github.com/fyrqo/fyrqo/commit/f733d53), 2026-12-15)
 - contract package, api.implements, fyrqo api verify
 
 #### RFC 0020: Fyrqo's principles, enforced by CI
@@ -166,12 +166,12 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ options for every default that should have one, renamed-conventions fixture ([3ad822c](https://github.com/fyrqo/fyrqo/commit/3ad822c), 2026-12-11)
 - ✅ no-JS fixture ([bf31e3c](https://github.com/fyrqo/fyrqo/commit/bf31e3c), 2026-12-11)
 - ✅ typed AST adapter and DOM guards: as unknown as to 0 ([9fac8d2](https://github.com/fyrqo/fyrqo/commit/9fac8d2), 2026-12-14)
-- ✅ type tests for every public export ([9586475](https://github.com/fyrqo/fyrqo/commit/9586475), 2026-12-15)
+- ✅ type tests for every public export ([841617e](https://github.com/fyrqo/fyrqo/commit/841617e), 2026-12-15)
 
 #### RFC 0021: Schemas and types from any source
 
 - ✅ s.* caches JSON Schema; any Standard Schema or JSON Schema in route() and search ([93e5b9e](https://github.com/fyrqo/fyrqo/commit/93e5b9e), 2026-12-14)
-- ✅ any schema source in page actions and forms ([f7bedc8](https://github.com/fyrqo/fyrqo/commit/f7bedc8), 2026-12-15)
+- ✅ any schema source in page actions and forms ([b7a7a2b](https://github.com/fyrqo/fyrqo/commit/b7a7a2b), 2026-12-15)
 - ahead-of-time validator compiler, TS then Rust, parity
 - types.generate and recipes
 
@@ -185,7 +185,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 #### RFC 0023: Pluggable data drivers, jobs and schedules
 
-- ✅ custom data drivers, named stores, conformance suite, typed ctx.db, transaction/batch/dialect ([2e125b0](https://github.com/fyrqo/fyrqo/commit/2e125b0), 2026-12-15)
+- ✅ custom data drivers, named stores, conformance suite, typed ctx.db, transaction/batch/dialect ([caabc84](https://github.com/fyrqo/fyrqo/commit/caabc84), 2026-12-15)
 - Rust driver traits and config for custom drivers (interfaces only)
 - ✅ ctx.jobs on every host: memory and Database drivers, retries, dead letters ([5a9ac46](https://github.com/fyrqo/fyrqo/commit/5a9ac46), 2026-12-14)
 - ✅ schedules with a cross-instance lock, host cron config ([5a9ac46](https://github.com/fyrqo/fyrqo/commit/5a9ac46), 2026-12-14)
@@ -232,7 +232,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ ratchets on file length, function length and duplicated code (TS and Rust) ([a0af154](https://github.com/fyrqo/fyrqo/commit/a0af154), 2026-12-14)
 - ✅ Server-Timing phases on both runtimes ([affdf29](https://github.com/fyrqo/fyrqo/commit/affdf29), 2026-12-14)
 - ✅ slow-request logs with their phases (server.profile.slow), both runtimes ([affdf29](https://github.com/fyrqo/fyrqo/commit/affdf29), 2026-12-14)
-- ✅ CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) ([db16396](https://github.com/fyrqo/fyrqo/commit/db16396), 2026-12-15)
+- ✅ CPU profiles in server.profile (Bun, Node, Deno; Rust behind cpu-profile) ([d260dd5](https://github.com/fyrqo/fyrqo/commit/d260dd5), 2026-12-15)
 - split the largest files (handler, schema, build, compiler/i18n) without behaviour change
 
 <!-- tracker:end -->
