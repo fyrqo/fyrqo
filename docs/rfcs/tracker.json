@@ -488,7 +488,9 @@
       "rfc": "0019",
       "id": "openapi-clients",
       "feature": "clients from OpenAPI documents, fyrqo api diff",
-      "status": "todo"
+      "status": "done",
+      "commit": "460bb63",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0019",
