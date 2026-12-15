@@ -27,6 +27,7 @@ tokio-tungstenite.workspace = true
 http-body-util.workspace = true
 brotli.workspace = true
 sha2.workspace = true
+socket2.workspace = true
 flate2.workspace = true
 tokio-util.workspace = true
 tower-service.workspace = true
@@ -37,6 +38,7 @@ rustls-pki-types = { workspace = true, optional = true }
 quinn = { workspace = true, optional = true }
 h3 = { workspace = true, optional = true }
 h3-quinn = { workspace = true, optional = true }
+rcgen = { workspace = true, optional = true }
 rusqlite = { workspace = true, optional = true }
 dhat = { workspace = true, optional = true }
 pprof = { workspace = true, optional = true }
@@ -55,8 +57,9 @@ memory-profile = ["dep:dhat"]
 ## The CPU profiler (`server.profile: { cpu: true }`): pprof profiles at the profile endpoint (`?cpu=<seconds>`). It
 ## samples only while a profile is asked for, so the binary pays nothing until then.
 cpu-profile = ["dep:pprof"]
-## HTTPS and HTTP/3 (`server.tls`): rustls, quinn and h3. `fyrqo build` turns it on when the config sets `server.tls`.
-tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "dep:h3", "dep:h3-quinn"]
+## HTTPS and HTTP/3 (`server.tls`): rustls, quinn and h3, and rcgen for a self-signed certificate (`tls: true`).
+## `fyrqo build` turns it on when the config sets `server.tls`.
+tls = ["dep:rustls", "dep:tokio-rustls", "dep:rustls-pki-types", "dep:quinn", "dep:h3", "dep:h3-quinn", "dep:rcgen"]
 ## What `fyrqo/test` reaches on a server it builds for a test run (`loadApp(root, { runtime: 'rust' })`): the jobs
 ## sent and run, and the test's clock. Only that build turns it on; `fyrqo build` never does.
 test = []

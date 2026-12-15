@@ -146,7 +146,7 @@ async function pidsOf(
   const script = join(work, `${host}.ts`)
   const call =
     host === 'bun'
-      ? `import { serveBun } from ${JSON.stringify(join(src, 'bun.ts'))}\nserveBun(app, opts)`
+      ? `import { serveBun } from ${JSON.stringify(join(src, 'bun.ts'))}\nawait serveBun(app, opts)`
       : `import { serveNode } from ${JSON.stringify(join(src, 'node.ts'))}\nawait serveNode(app, opts)`
   writeFileSync(
     script,

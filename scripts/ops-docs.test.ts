@@ -92,10 +92,19 @@ function at(value: unknown, ...path: (string | number)[]): unknown {
 }
 
 test('the Kubernetes manifests parse and use the real port, probes, user and shutdown timeout', () => {
-  const docs = blocks(containers, 'yaml').flatMap(({ code }): unknown[] => {
+  const all = blocks(containers, 'yaml').flatMap(({ code }): unknown[] => {
     const parsed: unknown = Bun.YAML.parse(code)
     return Array.isArray(parsed) ? parsed : [parsed]
   })
+  const docs = all.filter((d) => at(d, 'kind') !== undefined)
+  // The admin-port example, a container's part: the probes on the `admin` port.
+  const parts = all.filter((d) => at(d, 'kind') === undefined)
+  expect(parts.map((d) => at(d, 'livenessProbe', 'httpGet'))).toEqual([
+    { path: HEALTH_PATH, port: 'admin' },
+  ])
+  expect(parts.map((d) => at(d, 'readinessProbe', 'httpGet'))).toEqual([
+    { path: READY_PATH, port: 'admin' },
+  ])
   expect(docs.map((d) => at(d, 'kind'))).toEqual([
     'Deployment',
     'Service',

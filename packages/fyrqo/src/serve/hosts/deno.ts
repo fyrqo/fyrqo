@@ -3,16 +3,19 @@ import { hasMethods, isRecord } from '#config/guards'
 import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
 import { serveJobsOnly } from '../jobs.ts'
-import { createServer } from '../server.ts'
+import { type Address, addressText, certificateNames } from '../listen.ts'
+import { type Connection, createServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
 import { perProcessWarning, workerCount } from '../workers.ts'
+import { loadTls } from './certs.ts'
 import { inspectorProfiler } from './inspector.ts'
+import { clearSocketFile } from './listeners.ts'
 
 interface DenoServer {
-  addr: { hostname: string; port: number }
+  addr: { hostname?: string; port?: number; path?: string }
   shutdown(): Promise<void>
   finished: Promise<void>
 }
@@ -29,8 +32,10 @@ interface DenoLike {
   upgradeWebSocket(request: Request): { socket: DenoSocket; response: Response }
   serve(
     options: {
-      port: number
-      hostname: string
+      port?: number
+      hostname?: string
+      /** A Unix socket's path, in place of `port` and `hostname`. */
+      path?: string
       signal?: AbortSignal
       onListen?: () => void
       reusePort?: boolean
@@ -130,18 +135,61 @@ function threads(count: number, main: string, timeout: number): { stop(): Promis
   }
 }
 
+/** What `Deno.serve` calls: the server's `fetch`, with the connection's facts and Deno's WebSocket upgrade. */
+function denoHandler(server: ReturnType<typeof createServer>, deno: DenoLike) {
+  return (extra: Partial<Connection>) =>
+    (request: Request, info: { remoteAddr: { hostname?: string } }): Promise<Response> =>
+      server.fetch(request, {
+        remoteAddress: info.remoteAddr.hostname,
+        ...extra,
+        upgradeWebSocket: (req) => {
+          const { socket, response } = deno.upgradeWebSocket(req)
+          const shim = new SocketShim()
+          socket.addEventListener('open', () =>
+            shim.open(
+              (t) => socket.send(t),
+              (c, r) => socket.close(c, r),
+            ),
+          )
+          socket.addEventListener('message', (e) => shim.message(e.data))
+          socket.addEventListener('close', () => shim.ended())
+          return { socket: shim, response }
+        },
+      })
+}
+
+/** The URL of the first TCP address (`localhost` for one on every interface). */
+function firstUrl(first: DenoServer | undefined, secure: boolean): URL {
+  const name = first?.addr.hostname
+  const shown = !name || name === '0.0.0.0' || name === '::' ? 'localhost' : name
+  const host = shown.includes(':') ? `[${shown}]` : shown
+  return new URL(`${secure ? 'https' : 'http'}://${host}:${first?.addr.port ?? 0}/`)
+}
+
+/** Where a `Deno.serve` listens now: its address with the port it got. */
+function boundText(ds: DenoServer, address: Address | undefined): string {
+  if (!address) return ''
+  if (address.kind === 'unix') return addressText(address)
+  return addressText({ ...address, port: ds.addr.port ?? address.port })
+}
+
 /**
  * Runs `app` with `Deno.serve`. With `workers` above 1 (on Linux), worker threads serve the same port beside this
  * one, and the `Running` it returns stops them all.
  */
-export function serveDeno(
+export async function serveDeno(
   app: AppLike,
   options: ServeOptions = {},
   argv: readonly string[] = [],
-): Running {
+): Promise<Running> {
   const deno = denoGlobal()
   const opts = withDeployArgs(options, argv)
   if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'deno' })
+  // `Deno.serve` hands over requests, never the connection's first bytes: a PROXY header can't be read.
+  if (opts.proxyProtocol)
+    throw new Error(
+      "[fyrqo] server.proxyProtocol: Deno.serve can't read PROXY protocol headers. Run on Bun, Node or the Rust server.",
+    )
   const inThread = threadCount()
   const cores = Math.max(1, navigator.hardwareConcurrency || 1)
   let count = inThread ?? 1
@@ -171,43 +219,52 @@ export function serveDeno(
     cpu,
     cores,
   })
-  if (opts.tls && inThread === undefined) tlsNotes(opts.tls, 'Deno', { http2: true, reload: false })
+  if (inThread === undefined) for (const note of opts.notes) console.warn(note)
+  const tls = opts.tls
+    ? await loadTls(opts.tls, certificateNames(opts.addresses), opts.env)
+    : undefined
+  // `Deno.serve` has no option to ask for a client certificate: `require` stops here, `request` is said.
+  if (tls && inThread === undefined)
+    tlsNotes(tls, 'Deno', { http2: true, reload: false, clientCert: false })
   const abort = new AbortController()
-  const ds = deno.serve(
-    {
-      port: opts.port,
-      hostname: opts.host,
-      signal: abort.signal,
-      onListen: () => {},
-      ...(count > 1 ? { reusePort: true } : {}),
-      // HTTPS: Deno picks HTTP/2 or HTTP/1.1 per connection; it reads the files at start.
-      ...(opts.tls
-        ? { cert: deno.readTextFileSync(opts.tls.cert), key: deno.readTextFileSync(opts.tls.key) }
-        : {}),
-    },
-    (request, info) =>
-      server.fetch(request, {
-        remoteAddress: info.remoteAddr.hostname,
-        upgradeWebSocket: (req) => {
-          const { socket, response } = deno.upgradeWebSocket(req)
-          const shim = new SocketShim()
-          socket.addEventListener('open', () =>
-            shim.open(
-              (t) => socket.send(t),
-              (c, r) => socket.close(c, r),
-            ),
-          )
-          socket.addEventListener('message', (e) => shim.message(e.data))
-          socket.addEventListener('close', () => shim.ended())
-          return { socket: shim, response }
+  const handler = denoHandler(server, deno)
+  const open = (address: Address, extra: Partial<Connection>, secure: boolean): DenoServer => {
+    if (address.kind === 'unix') clearSocketFile(address.path)
+    try {
+      return deno.serve(
+        {
+          ...(address.kind === 'unix'
+            ? { path: address.path }
+            : { port: address.port, hostname: address.host }),
+          signal: abort.signal,
+          onListen: () => {},
+          ...(count > 1 && address.kind === 'tcp' ? { reusePort: true } : {}),
+          // HTTPS: Deno picks HTTP/2 or HTTP/1.1 per connection; it reads the certificate at start.
+          ...(secure && tls ? { cert: tls.cert, key: tls.key } : {}),
         },
-      }),
-  )
-  const shown = opts.host === '0.0.0.0' ? 'localhost' : opts.host
+        handler(extra),
+      )
+    } catch (e) {
+      throw new Error(
+        `[fyrqo] can't listen on ${addressText(address)}: ${e instanceof Error ? e.message : e}`,
+      )
+    }
+  }
+  const servers = opts.addresses.map((a) => open(a, {}, true))
+  const admin = opts.admin
+    ? open(
+        { kind: 'tcp', host: opts.admin.host ?? opts.host, port: opts.admin.port },
+        { admin: true },
+        false,
+      )
+    : undefined
+  const first = servers.find((ds) => ds.addr.port !== undefined)
   let removeSignals = (): void => {}
   const running: Running = {
-    url: new URL(`${opts.tls ? 'https' : 'http'}://${shown}:${ds.addr.port}/`),
-    port: ds.addr.port,
+    url: firstUrl(first, tls !== undefined),
+    port: first?.addr.port ?? 0,
+    addresses: servers.map((ds, i) => boundText(ds, opts.addresses[i])),
+    ...(admin ? { admin: new URL(`http://localhost:${admin.addr.port ?? 0}/`) } : {}),
     stop: () =>
       drainAndClose(
         server,
@@ -215,7 +272,10 @@ export function serveDeno(
         async () => {
           removeSignals()
           // Stops accepting and resolves when in-flight requests are done.
-          await Promise.all([ds.shutdown(), others?.stop()])
+          await Promise.all([
+            ...[...servers, ...(admin ? [admin] : [])].map((ds) => ds.shutdown()),
+            others?.stop(),
+          ])
         },
         () => abort.abort(),
       ),

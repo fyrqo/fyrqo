@@ -4,6 +4,35 @@
 
 use std::collections::HashMap;
 
+/// A second, plain-HTTP listener for health, readiness, metrics and profiles: set, they are served there only, never on the public addresses.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct AdminOptions {
+    /// Port of the admin listener. `0` picks a free port.
+    pub port: u16,
+    /// Its interface. Default `0.0.0.0`, as the public port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// Mutual TLS: `'require'` refuses a handshake without a certificate `clientCa` signed; `'request'` asks for one and lets the request through without it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum ClientCert {
+    #[serde(rename = "require")]
+    Require,
+    #[serde(rename = "request")]
+    Request,
+}
+
+impl ClientCert {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClientCert::Require => "require",
+            ClientCert::Request => "request",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct CompressionOptions {
     /// Default `true`: giving the object turns compression on.
@@ -150,9 +179,17 @@ pub struct ServeOptions {
     /// Graceful shutdown on signals: stop accepting, finish in-flight requests, exit.
     #[serde(default)]
     pub shutdown: ShutdownOptions,
-    /// HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.
+    /// HTTPS, off unless set. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Unset, `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) turn it on; `false` keeps plain HTTP whatever they say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tls: Option<TlsOptions>,
+    pub tls: Option<serde_json::Value>,
+    /// Addresses to listen on, each opened: `'0.0.0.0:3000'`, `'[::]:3000'`, `'unix:/run/app.sock'`. Set, it replaces `port` and `host`; `--port`, `--host`, `PORT` and `HOST` replace it at deploy time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<AdminOptions>,
+    /// Every connection starts with a PROXY protocol header (v1 or v2, from a layer-4 load balancer), whose source address is the client address; one without it is refused. Off by default.
+    #[serde(rename = "proxyProtocol", default, skip_serializing_if = "Option::is_none")]
+    pub proxy_protocol: Option<bool>,
     /// Bindings passed to the app as `env` (WinterTC), e.g. `{ FYRQO_MODE: 'api' }`.
     #[serde(default)]
     pub env: HashMap<String, String>,
@@ -221,16 +258,25 @@ pub struct StaticOptions {
 /// HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct TlsOptions {
-    /// The certificate chain, a PEM file (path).
-    #[serde(default)]
-    pub cert: String,
-    /// Its private key, a PEM file (path).
-    #[serde(default)]
-    pub key: String,
-    /// HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Default on where the server has it (the Rust server); hosts without it say so at start.
+    /// The certificate chain: a PEM file (path), or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made and kept in `.fyrqo/tls/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cert: Option<String>,
+    /// Its private key: a PEM file (path), or the PEM itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http3: Option<bool>,
     /// Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<u64>,
+    /// Mutual TLS: the CA certificates client certificates must be signed by (a PEM file, or the PEM). The verified certificate is `ctx.tls.peer`. Off unless set.
+    #[serde(rename = "clientCa", default, skip_serializing_if = "Option::is_none")]
+    pub client_ca: Option<String>,
+    /// With `clientCa`: `'require'` (default) or `'request'`.
+    #[serde(rename = "clientCert", default, skip_serializing_if = "Option::is_none")]
+    pub client_cert: Option<ClientCert>,
+    /// Days a self-signed certificate is valid; a new one is made at start once it expires. Default 90.
+    #[serde(rename = "selfSignedDays", default, skip_serializing_if = "Option::is_none")]
+    pub self_signed_days: Option<u16>,
 }

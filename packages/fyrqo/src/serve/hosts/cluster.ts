@@ -4,6 +4,7 @@ import { cpuUsage } from 'node:process'
 import { ENV_WORKERS, SERVER_RESERVE, WORKER_RESTART_DELAY } from '#config/defaults'
 import type { CpuClock } from '../capacity.ts'
 import { assertEnv } from '../env.ts'
+import type { Address } from '../listen.ts'
 import { onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import type { ServeOptions } from '../types.ts'
 import { perProcessWarning, type Workers, workerCount } from '../workers.ts'
@@ -43,7 +44,7 @@ export interface Plan {
  * prints the notes (a count it can't follow, state each worker keeps alone) once; it never refuses to start.
  */
 export function plan(
-  opts: ServeOptions & { port: number; workers: Workers },
+  opts: ServeOptions & { port: number; workers: Workers; addresses?: readonly Address[] },
   noSharedPort: string | null,
 ): Plan {
   const machine = Math.max(1, availableParallelism())
@@ -53,7 +54,10 @@ export function plan(
     const count = typeof opts.workers === 'number' ? opts.workers : 1
     return { role: 'worker', count, cores: machine / count, cpu }
   }
-  const { count, note } = workerCount(opts.workers, opts.port, { cores: machine, noSharedPort })
+  // An address on port 0 gets a different free port in each process: one process then.
+  const anyPort = opts.addresses?.some((a) => a.kind === 'tcp' && a.port === 0) ?? opts.port === 0
+  const port = anyPort ? 0 : opts.port || 1
+  const { count, note } = workerCount(opts.workers, port, { cores: machine, noSharedPort })
   if (note) console.warn(note)
   if (count <= 1) return { role: 'alone', count: 1, cores: machine, cpu }
   const warning = perProcessWarning(count, opts.perProcess)

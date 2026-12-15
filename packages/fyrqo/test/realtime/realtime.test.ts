@@ -291,7 +291,7 @@ for (const host of ['bun', 'node'] as const) {
   test(`WebSocket on ${host} with the typed client (rooms, presence, RPC)`, async () => {
     const running =
       host === 'bun'
-        ? serveBun((r: Request, p: unknown) => handler(r, p as never), {
+        ? await serveBun((r: Request, p: unknown) => handler(r, p as never), {
             port: 0,
             host: '127.0.0.1',
             shutdown: { signals: false },
@@ -302,6 +302,8 @@ for (const host of ['bun', 'node'] as const) {
             shutdown: { signals: false },
           })
     try {
+      // No TLS configured: plain HTTP, so the client connects over `ws://`.
+      expect(running.url.protocol).toBe('http:')
       const base = running.url.origin
       const a = connect<typeof contract>('chat', {
         baseUrl: base,
@@ -334,7 +336,7 @@ for (const host of ['bun', 'node'] as const) {
 }
 
 test('SSE fallback in the client when WebSocket is unavailable', async () => {
-  const running = serveBun((r: Request) => handler(r), {
+  const running = await serveBun((r: Request) => handler(r), {
     port: 0,
     host: '127.0.0.1',
     shutdown: { signals: false },

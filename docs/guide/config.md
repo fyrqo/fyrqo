@@ -180,11 +180,19 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.shutdown` | `object` | — | Graceful shutdown. |
 | `server.shutdown.signals` | `string[] \| false` | `["SIGTERM","SIGINT"]` | Signals that stop the server. |
 | `server.shutdown.timeout` | `number` | `10000` | Milliseconds in-flight requests get to finish. |
-| `server.tls` | `object` | — | HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. Off unless set (a proxy or the platform usually ends TLS). |
-| `server.tls.cert` | `string` | — | The certificate chain: a PEM file. |
-| `server.tls.key` | `string` | — | Its private key: a PEM file. |
-| `server.tls.http3` | `boolean` | `true` | HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start. |
+| `server.tls` | `boolean \| object` | `false` | HTTPS: TLS 1.2 and 1.3, with HTTP/2 or HTTP/1.1 chosen per connection. Off unless set: plain HTTP and WebSocket (a proxy or the platform usually ends TLS). `true` (or no `cert` and `key`): a self-signed certificate for `localhost`, the host names and the listen addresses, which clients will not trust. `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) set the files at deploy time, and with `tls` unset turn it on; `false` keeps plain HTTP whatever they say, with a warning. |
+| `server.tls.cert` | `string` | — | The certificate chain: a PEM file, or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made. |
+| `server.tls.key` | `string` | — | Its private key: a PEM file, or the PEM itself. |
+| `server.tls.http3` | `boolean` | `false` | HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start. |
 | `server.tls.reload` | `number` | `60` | Seconds between checks for a renewed certificate, used without a restart. `0`: never. |
+| `server.tls.clientCa` | `string` | — | Mutual TLS: the CA certificates (a PEM file, or the PEM) a client certificate must be signed by. The verified one is `ctx.tls.peer`. Off unless set. |
+| `server.tls.clientCert` | `"require" \| "request"` | `"require"` | With `clientCa`: `'require'` refuses a handshake without a certificate it signed; `'request'` lets the request through without one (`ctx.tls.peer` is `undefined`). |
+| `server.tls.selfSignedDays` | `number` | `90` | Days a self-signed certificate is valid. It is kept in `.fyrqo/tls/` and made again at start once it expires or the names change. |
+| `server.listen` | `string[]` | — | Addresses to listen on, each opened: `'0.0.0.0:3000'`, `'[::]:3000'`, `'unix:/run/app.sock'`. Set, it replaces `port` and `host`; `--port`, `--host`, `PORT` and `HOST` replace it at deploy time. An address the host can't open stops the start. Off unless set. |
+| `server.admin` | `object` | — | A second, plain-HTTP listener for `health`, `metrics` and `profile`: set, they are served there only, never on the public addresses. Off unless set. |
+| `server.admin.port` | `number` | — | Port. `0` picks a free one. |
+| `server.admin.host` | `string` | `"0.0.0.0"` | Interface. |
+| `server.proxyProtocol` | `boolean` | `false` | Every connection starts with a PROXY protocol v1 or v2 header (from a layer-4 load balancer): its source address is the client address, and a connection without one is refused. |
 | `rules` | `object of object` | — | Route rules by path (`{ '/api/**': { rateLimit: { limit: 100, window: 60 }, cache: false } }`), in order: `cache`, `rateLimit`, `headers`, `cors`, `bodyLimit`, `timeout`, `revalidate`, `prerender`. A layout's, a route's and a method's `rules` go over them; the most specific wins per key, `null` turns one off. `**` is any depth. Both runtimes. |
 | `headers` | `object of object of string \| null` | — | Response headers by path (`{ '/*': { 'X-Robots-Tag': 'noindex' } }`; `null` removes one): the same as the `headers` of `rules`. A base path (`/docs` and what is under it), `*` for one segment, `**` for any number. Rules apply in order, after `security`, on every host and both runtimes. |
 | `icon` | `string \| object` | — | The app icon: the build makes `favicon.ico`, the Apple touch icon, the manifest icons (also maskable) and Tauri's icons from one SVG or large PNG, and adds their tags to every page (unless `app.head` has its own). |

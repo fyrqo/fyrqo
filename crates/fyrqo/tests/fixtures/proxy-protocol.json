@@ -1,0 +1,419 @@
+{
+  "$comment": "PROXY protocol v1 and v2 headers (HAProxy's specification) and what both runtimes read from them: `fyrqo/serve` (packages/fyrqo/src/serve/proxy-protocol.ts) and fyrqo-server (crates/fyrqo-server/src/proxy_protocol.rs). `text` is the bytes as Latin-1; `hex` the bytes. `source`: [address, port], null when the header names no client.",
+  "cases": [
+    {
+      "name": "v1 TCP4",
+      "text": "PROXY TCP4 192.0.2.1 198.51.100.2 56324 443\r\nGET / HTTP/1.1\r\n",
+      "expect": {
+        "state": "done",
+        "length": 45,
+        "source": [
+          "192.0.2.1",
+          56324
+        ]
+      }
+    },
+    {
+      "name": "v1 TCP6, written in full and uppercase",
+      "text": "PROXY TCP6 2001:DB8:0:0:0:0:0:1 2001:db8::2 4000 443\r\n",
+      "expect": {
+        "state": "done",
+        "length": 54,
+        "source": [
+          "2001:db8::1",
+          4000
+        ]
+      }
+    },
+    {
+      "name": "v1 TCP6, an IPv4 tail",
+      "text": "PROXY TCP6 ::ffff:192.0.2.1 ::1 1 2\r\n",
+      "expect": {
+        "state": "done",
+        "length": 37,
+        "source": [
+          "::ffff:c000:201",
+          1
+        ]
+      }
+    },
+    {
+      "name": "v1 UNKNOWN",
+      "text": "PROXY UNKNOWN\r\n",
+      "expect": {
+        "state": "done",
+        "length": 15,
+        "source": null
+      }
+    },
+    {
+      "name": "v1 UNKNOWN, with anything after it",
+      "text": "PROXY UNKNOWN ffff:f...f:ffff ffff:f...f:ffff 65535 65535\r\n",
+      "expect": {
+        "state": "done",
+        "length": 59,
+        "source": null
+      }
+    },
+    {
+      "name": "v1, the port range's ends",
+      "text": "PROXY TCP4 0.0.0.0 255.255.255.255 0 65535\r\n",
+      "expect": {
+        "state": "done",
+        "length": 44,
+        "source": [
+          "0.0.0.0",
+          0
+        ]
+      }
+    },
+    {
+      "name": "v1 prefix only",
+      "text": "PROXY ",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v1 part of a prefix",
+      "text": "PRO",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v1 without CRLF yet",
+      "text": "PROXY TCP4 192.0.2.1 198.51.100.2 56324 443",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v1 with CR only yet",
+      "text": "PROXY TCP4 192.0.2.1 198.51.100.2 56324 443\r",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v1 too long without CRLF",
+      "text": "PROXY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 not too long at 106 bytes",
+      "text": "PROXY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v1 TCP4 with an IPv6 address",
+      "text": "PROXY TCP4 ::1 ::1 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 TCP6 with an IPv4 address",
+      "text": "PROXY TCP6 1.2.3.4 1.2.3.4 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 an octet over 255",
+      "text": "PROXY TCP4 256.0.0.1 1.2.3.4 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 a leading zero in an octet",
+      "text": "PROXY TCP4 01.2.3.4 1.2.3.4 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 a port over 65535",
+      "text": "PROXY TCP4 1.2.3.4 1.2.3.4 65536 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 a port with a leading zero",
+      "text": "PROXY TCP4 1.2.3.4 1.2.3.4 080 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 a negative port",
+      "text": "PROXY TCP4 1.2.3.4 1.2.3.4 -1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 two spaces",
+      "text": "PROXY TCP4  1.2.3.4 1.2.3.4 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 a missing port",
+      "text": "PROXY TCP4 1.2.3.4 1.2.3.4 1\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 an extra field",
+      "text": "PROXY TCP4 1.2.3.4 1.2.3.4 1 2 3\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 an unknown family",
+      "text": "PROXY UDP4 1.2.3.4 1.2.3.4 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 lowercase family",
+      "text": "PROXY tcp4 1.2.3.4 1.2.3.4 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 an IPv6 zone",
+      "text": "PROXY TCP6 fe80::1%eth0 ::1 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 IPv6 in brackets",
+      "text": "PROXY TCP6 [::1] ::1 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v1 an IPv6 address with a path after it",
+      "text": "PROXY TCP6 ::1]/x ::1 1 2\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "no header: an HTTP request",
+      "text": "GET / HTTP/1.1\r\n",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "no header: a TLS hello",
+      "text": "\u0016\u0003\u0001",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "nothing yet",
+      "text": "",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v2 PROXY TCP over IPv4",
+      "hex": "0d0a0d0a000d0a515549540a2111000cc0000201c6336402dc0401bb474554",
+      "expect": {
+        "state": "done",
+        "length": 28,
+        "source": [
+          "192.0.2.1",
+          56324
+        ]
+      }
+    },
+    {
+      "name": "v2 PROXY TCP over IPv6",
+      "hex": "0d0a0d0a000d0a515549540a2121002420010db800000000000000000000000120010db80000000000000000000000020fa001bb",
+      "expect": {
+        "state": "done",
+        "length": 52,
+        "source": [
+          "2001:db8::1",
+          4000
+        ]
+      }
+    },
+    {
+      "name": "v2 PROXY UDP over IPv4",
+      "hex": "0d0a0d0a000d0a515549540a2112000cc0000201c6336402dc0401bb",
+      "expect": {
+        "state": "done",
+        "length": 28,
+        "source": [
+          "192.0.2.1",
+          56324
+        ]
+      }
+    },
+    {
+      "name": "v2 IPv4 with TLVs after the addresses",
+      "hex": "0d0a0d0a000d0a515549540a21110010c0000201c6336402dc0401bb04000100",
+      "expect": {
+        "state": "done",
+        "length": 32,
+        "source": [
+          "192.0.2.1",
+          56324
+        ]
+      }
+    },
+    {
+      "name": "v2 IPv4-mapped IPv6",
+      "hex": "0d0a0d0a000d0a515549540a2121002400000000000000000000ffffc00002010000000000000000000000000000000100010002",
+      "expect": {
+        "state": "done",
+        "length": 52,
+        "source": [
+          "::ffff:c000:201",
+          1
+        ]
+      }
+    },
+    {
+      "name": "v2 LOCAL",
+      "hex": "0d0a0d0a000d0a515549540a20000000",
+      "expect": {
+        "state": "done",
+        "length": 16,
+        "source": null
+      }
+    },
+    {
+      "name": "v2 LOCAL with addresses",
+      "hex": "0d0a0d0a000d0a515549540a2011000cc0000201c6336402dc0401bb",
+      "expect": {
+        "state": "done",
+        "length": 28,
+        "source": null
+      }
+    },
+    {
+      "name": "v2 UNSPEC",
+      "hex": "0d0a0d0a000d0a515549540a21000000",
+      "expect": {
+        "state": "done",
+        "length": 16,
+        "source": null
+      }
+    },
+    {
+      "name": "v2 UNIX",
+      "hex": "0d0a0d0a000d0a515549540a213100d8000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "state": "done",
+        "length": 232,
+        "source": null
+      }
+    },
+    {
+      "name": "v2 signature only",
+      "hex": "0d0a0d0a000d0a515549540a",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v2 part of the signature",
+      "hex": "0d0a0d0a00",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v2 the fixed part, not the addresses",
+      "hex": "0d0a0d0a000d0a515549540a2111000cc0000201",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v2 the fixed part, its length past the end",
+      "hex": "0d0a0d0a000d0a515549540a2111000c",
+      "expect": {
+        "state": "incomplete"
+      }
+    },
+    {
+      "name": "v2 version 1",
+      "hex": "0d0a0d0a000d0a515549540a1111000cc0000201c6336402dc0401bb",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v2 version 3",
+      "hex": "0d0a0d0a000d0a515549540a3111000cc0000201c6336402dc0401bb",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v2 command 2",
+      "hex": "0d0a0d0a000d0a515549540a2211000cc0000201c6336402dc0401bb",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v2 address family 4",
+      "hex": "0d0a0d0a000d0a515549540a2141000cc0000201c6336402dc0401bb",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v2 transport 3",
+      "hex": "0d0a0d0a000d0a515549540a2113000cc0000201c6336402dc0401bb",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v2 IPv4 shorter than its addresses",
+      "hex": "0d0a0d0a000d0a515549540a2111000bc0000201c6336402dc0401",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v2 IPv6 shorter than its addresses",
+      "hex": "0d0a0d0a000d0a515549540a2121002320010db800000000000000000000000120010db80000000000000000000000020fa001",
+      "expect": {
+        "state": "invalid"
+      }
+    },
+    {
+      "name": "v2 a broken signature",
+      "hex": "0d0a0d0a000d0a515549540b2111000cc0000201c6336402dc0401bb",
+      "expect": {
+        "state": "invalid"
+      }
+    }
+  ]
+}

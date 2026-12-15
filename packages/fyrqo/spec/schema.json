@@ -3,6 +3,23 @@
   "$id": "https://www.fyrqo.com/schema/spec.json",
   "title": "Fyrqo build output and wire protocol",
   "$defs": {
+    "AdminOptions": {
+      "type": "object",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Port of the admin listener. `0` picks a free port."
+        },
+        "host": {
+          "type": "string",
+          "description": "Its interface. Default `0.0.0.0`, as the public port."
+        }
+      },
+      "required": ["port"],
+      "description": "A second, plain-HTTP listener for health, readiness, metrics and profiles: set, they are served there only, never on the public addresses."
+    },
     "ApiOptions": {
       "type": "object",
       "properties": {
@@ -334,6 +351,11 @@
       },
       "required": ["host"],
       "description": "Purging the CDN by tag: `revalidateTag()` also drops the host CDN's copies. A failed purge is logged, never thrown."
+    },
+    "ClientCert": {
+      "type": "string",
+      "enum": ["require", "request"],
+      "description": "Mutual TLS: `'require'` refuses a handshake without a certificate `clientCa` signed; `'request'` asks for one and lets the request through without it."
     },
     "ClientFrame": {
       "anyOf": [
@@ -2225,8 +2247,30 @@
           "default": {}
         },
         "tls": {
-          "$ref": "#/$defs/TlsOptions",
-          "description": "HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TlsOptions",
+              "description": "HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time."
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "description": "HTTPS, off unless set. `true`, or options without `cert` and `key`: a self-signed certificate (clients will not trust it). Unset, `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) turn it on; `false` keeps plain HTTP whatever they say."
+        },
+        "listen": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Addresses to listen on, each opened: `'0.0.0.0:3000'`, `'[::]:3000'`, `'unix:/run/app.sock'`. Set, it replaces `port` and `host`; `--port`, `--host`, `PORT` and `HOST` replace it at deploy time."
+        },
+        "admin": {
+          "$ref": "#/$defs/AdminOptions"
+        },
+        "proxyProtocol": {
+          "type": "boolean",
+          "description": "Every connection starts with a PROXY protocol header (v1 or v2, from a layer-4 load balancer), whose source address is the client address; one without it is refused. Off by default."
         },
         "env": {
           "type": "object",
@@ -2456,25 +2500,64 @@
       "properties": {
         "cert": {
           "type": "string",
-          "description": "The certificate chain, a PEM file (path)."
+          "description": "The certificate chain: a PEM file (path), or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made and kept in `.fyrqo/tls/`."
         },
         "key": {
           "type": "string",
-          "description": "Its private key, a PEM file (path)."
+          "description": "Its private key: a PEM file (path), or the PEM itself."
         },
         "http3": {
           "type": "boolean",
-          "description": "HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Default on where the server has it (the Rust server); hosts without it say so at start."
+          "description": "HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start."
         },
         "reload": {
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never."
+        },
+        "clientCa": {
+          "type": "string",
+          "description": "Mutual TLS: the CA certificates client certificates must be signed by (a PEM file, or the PEM). The verified certificate is `ctx.tls.peer`. Off unless set."
+        },
+        "clientCert": {
+          "$ref": "#/$defs/ClientCert",
+          "description": "With `clientCa`: `'require'` (default) or `'request'`."
+        },
+        "selfSignedDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650,
+          "description": "Days a self-signed certificate is valid; a new one is made at start once it expires. Default 90."
         }
       },
-      "required": ["cert", "key"],
       "description": "HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time."
+    },
+    "TlsPeer": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "description": "The certificate's subject, as RFC 4514 writes it (`CN=client,O=Acme`)."
+        },
+        "sans": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its subject alternative names: `DNS:…`, `IP:…`, `email:…`, `URI:…`."
+        },
+        "fingerprint256": {
+          "type": "string",
+          "description": "SHA-256 of the certificate (DER), as uppercase hex pairs joined by `:`."
+        },
+        "notAfter": {
+          "type": "string",
+          "description": "When it expires, as an ISO 8601 date (`2027-01-31T12:00:00Z`)."
+        }
+      },
+      "required": ["subject", "sans", "fingerprint256", "notAfter"],
+      "description": "`ctx.tls.peer`: the client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`. The same on both runtimes."
     },
     "TrailingSlash": {
       "type": "string",

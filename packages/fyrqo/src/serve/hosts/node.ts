@@ -1,12 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
-import {
-  createServer as createHttpServer,
-  Server as HttpServer,
-  type IncomingHttpHeaders,
-  type OutgoingHttpHeaders,
-} from 'node:http'
-import { createSecureServer, type Http2Session } from 'node:http2'
-import type { AddressInfo, Socket } from 'node:net'
+import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http'
+import type { Server as NetServer } from 'node:net'
 import type { Duplex, Writable } from 'node:stream'
 import { Readable } from 'node:stream'
 import { getHeapSnapshot } from 'node:v8'
@@ -16,18 +10,34 @@ import {
   REALTIME_MAX_MESSAGE_BYTES,
   REQUEST_TIMEOUT,
 } from '#config/defaults'
-import { withDeployArgs } from '../args.ts'
+import { type Deployed, withDeployArgs } from '../args.ts'
 import { webStream } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
+import { type Address, certificateNames } from '../listen.ts'
 import type { Memory } from '../profile.ts'
 import { validHost } from '../proxy.ts'
-import { createServer, type FyrqoServer } from '../server.ts'
+import { type Connection, createServer, type FyrqoServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
-import { tlsNotes, watchCertificate } from '../tls.ts'
+import { type TlsMaterial, tlsNotes, watchCertificate } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { acceptKey, nodeWebSocket, upgradedResponse } from '../websocket.ts'
+import { loadTls } from './certs.ts'
 import { listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
+import {
+  adminFront,
+  adminUrl,
+  boundText,
+  type ConnectionRequest,
+  closeAdmin,
+  closeFront,
+  connectionOf,
+  destroyFront,
+  type Front,
+  listenOn,
+  makeFront,
+  netFront,
+} from './listeners.ts'
 import { processReading } from './memory.ts'
 
 /** A request from `node:http`, or from `node:http2` (HTTP/2, or HTTP/1.1 on a TLS server that offers both). */
@@ -37,6 +47,8 @@ export type NodeRequest = Readable & {
   url?: string | undefined
   method?: string | undefined
   socket: { remoteAddress?: string | undefined }
+  /** HTTP/2: the stream, and the session it belongs to (one per connection). */
+  stream?: { session?: object | undefined } | undefined
 }
 
 /** Its response: the methods both `node:http` and `node:http2` have. */
@@ -153,7 +165,14 @@ export async function writeResponse(
   }
 }
 
-export function nodeListener(server: FyrqoServer): (req: NodeRequest, res: NodeResponse) => void {
+/** A request's connection as the server sees it: the socket's peer, by default. */
+type ConnectionOf = (req: ConnectionRequest) => Connection | Promise<Connection>
+const plainConnection: ConnectionOf = (req) => ({ remoteAddress: req.socket.remoteAddress })
+
+export function nodeListener(
+  server: FyrqoServer,
+  connection: ConnectionOf = plainConnection,
+): (req: NodeRequest, res: NodeResponse) => void {
   return (req, res) => {
     void (async () => {
       try {
@@ -163,9 +182,8 @@ export function nodeListener(server: FyrqoServer): (req: NodeRequest, res: NodeR
           res.end('Bad Request: invalid Host header')
           return
         }
-        const response = await server.fetch(request, {
-          remoteAddress: req.socket.remoteAddress,
-        })
+        const facts = connection(req)
+        const response = await server.fetch(request, facts instanceof Promise ? await facts : facts)
         await writeResponse(response, res, req.method === 'HEAD')
       } catch (e) {
         console.error('[fyrqo]', e)
@@ -181,6 +199,7 @@ export function nodeListener(server: FyrqoServer): (req: NodeRequest, res: NodeR
 export function nodeUpgradeListener(
   server: FyrqoServer,
   maxBytes: number,
+  connection: ConnectionOf = plainConnection,
 ): (req: NodeRequest, socket: Duplex, head: Buffer) => void {
   return (req, socket, head) => {
     void (async () => {
@@ -192,8 +211,9 @@ export function nodeUpgradeListener(
       const headers = headersOf(req)
       const request = new Request(url, { method: req.method ?? 'GET', headers })
       let upgraded = false
+      const facts = connection(req)
       const response = await server.fetch(request, {
-        remoteAddress: req.socket.remoteAddress,
+        ...(facts instanceof Promise ? await facts : facts),
         upgradeWebSocket: (r) => {
           const key = r.headers.get('sec-websocket-key')
           if (!key || r.headers.get('sec-websocket-version') !== '13')
@@ -236,6 +256,71 @@ export const nodeMemory: Memory = {
   },
 }
 
+/** A Node server's admin requests: the internal endpoints only (`server.admin`). */
+const adminListener = (server: FyrqoServer): ((req: NodeRequest, res: NodeResponse) => void) =>
+  nodeListener(server, (req) => ({ remoteAddress: req.socket.remoteAddress, admin: true }))
+
+/** The limits `node:http` applies, set on each HTTP server (the TLS one's HTTP/1.1 side reads the same fields). */
+function applyLimits(front: Front, opts: Deployed): void {
+  Object.assign(front.http, {
+    headersTimeout: opts.limits?.headersTimeout ?? HEADERS_TIMEOUT,
+    requestTimeout: opts.limits?.requestTimeout ?? REQUEST_TIMEOUT,
+    keepAliveTimeout: (opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) * 1000,
+  })
+}
+
+/**
+ * Opens every address of `opts` (RFC 0031 §4): an HTTP server each, or, with `proxyProtocol`, one HTTP server behind
+ * a PROXY-reading `node:net` server on each. Returns the servers and where they listen.
+ */
+/** Bun's `node:http` doesn't take `ipv6Only`, its `node:net` does: such an address opens through `node:net` there. */
+const bunIgnoresV6Only = (address: Address): boolean =>
+  'Bun' in globalThis && address.kind === 'tcp' && address.v6Only === true
+
+async function openAll(
+  server: FyrqoServer,
+  opts: Deployed,
+  tls: TlsMaterial | undefined,
+): Promise<{ fronts: Front[]; bound: string[]; port: number }> {
+  const connection = connectionOf(tls)
+  const listener = nodeListener(server, connection)
+  const upgrade = nodeUpgradeListener(
+    server,
+    opts.limits?.bodyBytes ?? REALTIME_MAX_MESSAGE_BYTES,
+    connection,
+  )
+  const front = (): Front => {
+    const f = makeFront(tls, listener)
+    f.http.on('upgrade', upgrade)
+    applyLimits(f, opts)
+    return f
+  }
+  const fronts: Front[] = []
+  const bound: string[] = []
+  let port = 0
+  const shared = opts.proxyProtocol ? front() : undefined
+  if (shared) fronts.push(shared)
+  for (const address of opts.addresses) {
+    let socket: NetServer
+    if (shared)
+      socket = await netFront(shared, address, opts.limits?.headersTimeout ?? HEADERS_TIMEOUT)
+    else if (bunIgnoresV6Only(address)) {
+      const f = front()
+      fronts.push(f)
+      socket = await netFront(f, address, undefined)
+    } else {
+      const f = front()
+      fronts.push(f)
+      socket = f.http
+      await listenOn(socket, address)
+    }
+    bound.push(boundText(socket, address))
+    const info = socket.address()
+    if (!port && info !== null && typeof info === 'object') port = info.port
+  }
+  return { fronts, bound, port }
+}
+
 /**
  * Runs `app` on `node:http` (Node 20+, also Bun and Deno's Node compatibility). With `workers` above 1, this
  * process supervises that many `node:cluster` workers sharing the port, and resolves once they all listen.
@@ -254,7 +339,13 @@ export async function serveNode(
       ? `Bun on ${process.platform} gives every connection to one of the processes sharing a port`
       : null,
   )
-  if (opts.tls && role.role !== 'worker') tlsNotes(opts.tls, 'Node', { http2: true, reload: true })
+  const first = role.role !== 'worker'
+  if (first) for (const note of opts.notes) console.warn(note)
+  // Made (or read) before any worker starts, so they all find the same self-signed certificate.
+  const tls = opts.tls
+    ? await loadTls(opts.tls, certificateNames(opts.addresses), opts.env)
+    : undefined
+  if (tls && first) tlsNotes(tls, 'Node', { http2: true, reload: true, clientCert: true })
   if (role.role === 'primary') {
     const { running, ready } = supervise(role.count, opts)
     await ready
@@ -267,77 +358,48 @@ export async function serveNode(
     cpu: role.cpu,
     cores: role.cores,
   })
-  const listener = nodeListener(server)
-  const tls = opts.tls
-  // HTTPS: HTTP/2, or HTTP/1.1 for a client that asks for it (and for WebSocket upgrades), on one port.
-  const pem = (path: string): Buffer => readFileSync(path)
-  const secure = tls
-    ? createSecureServer({ allowHTTP1: true, cert: pem(tls.cert), key: pem(tls.key) }, listener)
+  const { fronts, bound, port } = await openAll(server, opts, tls)
+  const admin = opts.admin
+    ? await adminFront(server, opts.admin, opts.host, adminListener)
     : undefined
-  const http = secure ?? createHttpServer(listener)
-  // Without TLS, the plain server: its own way to close idle and open connections.
-  const plain = http instanceof HttpServer ? http : undefined
-  http.on(
-    'upgrade',
-    nodeUpgradeListener(server, opts.limits?.bodyBytes ?? REALTIME_MAX_MESSAGE_BYTES),
-  )
-  // The HTTP/1.1 limits; the TLS server's HTTP/1.1 side reads the same fields.
-  Object.assign(http, {
-    headersTimeout: opts.limits?.headersTimeout ?? HEADERS_TIMEOUT,
-    requestTimeout: opts.limits?.requestTimeout ?? REQUEST_TIMEOUT,
-    keepAliveTimeout: (opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT) * 1000,
-  })
-  // What a stop closes on the TLS server, which has no `closeIdleConnections`: HTTP/2 sessions get a GOAWAY, and a
-  // forced stop ends every socket.
-  const sessions = new Set<Http2Session>()
-  const sockets = new Set<Socket>()
   let unwatch = (): void => {}
-  if (secure && tls) {
-    secure.on('session', (session: Http2Session) => {
-      sessions.add(session)
-      session.once('close', () => sessions.delete(session))
-    })
-    secure.on('secureConnection', (socket: Socket) => {
-      sockets.add(socket)
-      socket.once('close', () => sockets.delete(socket))
-    })
+  if (tls) {
+    const pem = (path: string): Buffer => readFileSync(path)
     unwatch = watchCertificate(
       tls,
       (path) => statSync(path, { throwIfNoEntry: false })?.mtimeMs,
-      () => secure.setSecureContext({ cert: pem(tls.cert), key: pem(tls.key) }),
+      () => {
+        if (!tls.files) return
+        const ca = tls.clientCa ? { ca: tls.clientCa } : {}
+        const context = { cert: pem(tls.files.cert), key: pem(tls.files.key), ...ca }
+        for (const f of fronts) f.secure?.setSecureContext(context)
+      },
     )
   }
-  await new Promise<void>((resolve, reject) => {
-    http.once('error', reject)
-    http.listen(opts.port, opts.host, () => {
-      http.off('error', reject)
-      resolve()
-    })
-  })
-  const { port } = http.address() as AddressInfo
-  const shown = opts.host === '0.0.0.0' || opts.host === '::' ? 'localhost' : opts.host
+  const firstTcp = opts.addresses.find((a) => a.kind === 'tcp')
+  const shown =
+    !firstTcp || firstTcp.host === '0.0.0.0' || firstTcp.host === '::' ? 'localhost' : firstTcp.host
   let removeSignals = (): void => {}
   const running: Running = {
     url: new URL(
       `${tls ? 'https' : 'http'}://${shown.includes(':') ? `[${shown}]` : shown}:${port}/`,
     ),
     port,
+    addresses: bound,
+    ...(admin ? { admin: adminUrl(admin) } : {}),
     stop: () =>
       drainAndClose(
         server,
         shutdownTimeout(opts),
-        () =>
-          new Promise<void>((resolve) => {
-            removeSignals()
-            unwatch()
-            // Resolves once every connection has ended.
-            http.close(() => resolve())
-            for (const session of sessions) session.close()
-            plain?.closeIdleConnections()
-          }),
+        async () => {
+          removeSignals()
+          unwatch()
+          // Resolves once every connection has ended.
+          await Promise.all([...fronts.map(closeFront), admin ? closeAdmin(admin) : undefined])
+        },
         () => {
-          for (const socket of sockets) socket.destroy()
-          plain?.closeAllConnections()
+          for (const f of fronts) destroyFront(f)
+          admin?.closeAllConnections()
         },
       ),
   }

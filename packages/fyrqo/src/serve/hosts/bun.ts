@@ -1,16 +1,21 @@
+import cluster from 'node:cluster'
 import { KEEP_ALIVE_TIMEOUT } from '#config/defaults'
-import { withDeployArgs } from '../args.ts'
+import { type Deployed, withDeployArgs } from '../args.ts'
 import type { Files } from '../files.ts'
 import { serveJobsOnly } from '../jobs.ts'
+import { type Address, addressText, certificateNames } from '../listen.ts'
 import type { Memory } from '../profile.ts'
-import { createServer } from '../server.ts'
+import { createServer, type FyrqoServer } from '../server.ts'
 import { drainAndClose, onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
-import { tlsNotes } from '../tls.ts'
+import { type TlsMaterial, tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { isUpgraded, SocketShim, type UpgradeWebSocket, upgradedResponse } from '../websocket.ts'
+import { loadTls } from './certs.ts'
 import { listening, plan, supervise } from './cluster.ts'
 import { inspectorProfiler } from './inspector.ts'
+import { clearSocketFile } from './listeners.ts'
 import { processReading } from './memory.ts'
+import { serveNode } from './node.ts'
 
 /** Bun spreads the connections of a shared port (`reusePort`) over processes on Linux only. */
 const noSharedPort =
@@ -83,20 +88,126 @@ export const bunMemory: Memory = {
   snapshot: async () => Bun.generateHeapSnapshot('v8'),
 }
 
+/** What `Bun.serve` can't do that `opts` asks for, which Bun's `node:http2` and `node:net` can. */
+function needsNodeApis(opts: Deployed): string | undefined {
+  if (opts.tls?.clientCa) return 'client certificates (server.tls.clientCa)'
+  if (opts.proxyProtocol) return 'PROXY protocol headers (server.proxyProtocol)'
+  return undefined
+}
+
+/** One `Bun.serve` per address, all answering with `server`; an address Bun can't open stops the start, named. */
+function openAll(
+  server: FyrqoServer,
+  opts: Deployed,
+  tls: TlsMaterial | undefined,
+  worker: boolean,
+): ReturnType<typeof Bun.serve>[] {
+  const opened: ReturnType<typeof Bun.serve>[] = []
+  const open = (address: Address): ReturnType<typeof Bun.serve> => {
+    if (address.kind === 'unix') clearSocketFile(address.path)
+    // Bun takes an idle timeout for TCP only; a Unix socket's peer is a local proxy that closes its own.
+    const where =
+      address.kind === 'unix'
+        ? { unix: address.path }
+        : {
+            port: address.port,
+            hostname: address.host,
+            ipv6Only: address.v6Only ?? false,
+            idleTimeout: opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT,
+            // Workers share the port; Linux spreads the connections over them.
+            ...(worker ? { reusePort: true } : {}),
+          }
+    return Bun.serve({
+      ...where,
+      ...(tls ? { tls: { cert: tls.cert, key: tls.key } } : {}),
+      // One more byte than the limit, so our own check answers with a clear 413.
+      ...(opts.limits?.bodyBytes !== undefined
+        ? { maxRequestBodySize: opts.limits.bodyBytes + 1 }
+        : {}),
+      async fetch(request, srv) {
+        const response = await server.fetch(request, {
+          remoteAddress: srv.requestIP(request)?.address,
+          upgradeWebSocket: bunUpgrader(srv),
+          // A CPU profile answers after its seconds; Bun's idle timeout would cut it.
+          untimed: () => srv.timeout(request, 0),
+        })
+        // Upgraded: Bun has answered the handshake.
+        if (isUpgraded(response)) return undefined
+        if (streaming(response)) srv.timeout(request, 0)
+        return response
+      },
+      websocket: bunWebSocket,
+    })
+  }
+  for (const address of opts.addresses) {
+    try {
+      opened.push(open(address))
+    } catch (e) {
+      for (const s of opened) void s.stop(true)
+      throw new Error(
+        `[fyrqo] can't listen on ${addressText(address)}: ${e instanceof Error ? e.message : e}`,
+      )
+    }
+  }
+  return opened
+}
+
+/** The admin listener (`server.admin`): plain HTTP, the internal endpoints only. */
+function openAdmin(
+  server: FyrqoServer,
+  admin: NonNullable<Deployed['admin']>,
+  host: string,
+  worker: boolean,
+): ReturnType<typeof Bun.serve> {
+  const address: Address = { kind: 'tcp', host: admin.host ?? host, port: admin.port }
+  try {
+    return Bun.serve({
+      port: address.port,
+      hostname: address.host,
+      ...(worker ? { reusePort: true } : {}),
+      fetch: (request, srv) =>
+        server.fetch(request, { remoteAddress: srv.requestIP(request)?.address, admin: true }),
+    })
+  } catch (e) {
+    throw new Error(
+      `[fyrqo] can't listen on ${addressText(address)} (server.admin): ${e instanceof Error ? e.message : e}`,
+    )
+  }
+}
+
+/** Where a `Bun.serve` listens, as `listen` writes it. */
+const boundText = (s: ReturnType<typeof Bun.serve>, address: Address): string =>
+  address.kind === 'unix' ? addressText(address) : addressText({ ...address, port: s.port ?? 0 })
+
 /**
- * Runs `app` with `Bun.serve`. With `workers` above 1 (on Linux), this process supervises that many copies of
- * itself sharing the port, and the `Running` it returns stops them all.
+ * Runs `app` with `Bun.serve`, one per listen address. With `workers` above 1 (on Linux), this process supervises
+ * that many copies of itself sharing the port, and the `Running` it returns stops them all. Client certificates and
+ * PROXY headers need sockets `Bun.serve` doesn't show: then Bun's `node:http2` and `node:net` serve (the Node host).
  */
-export function serveBun(
+export async function serveBun(
   app: AppLike,
   options: ServeOptions = {},
   argv: readonly string[] = [],
-): Running {
+): Promise<Running> {
   const opts = withDeployArgs(options, argv)
   if (opts.jobs === 'only') return serveJobsOnly(app, opts, { host: 'bun', memory: bunMemory })
-  const role = plan(opts, noSharedPort)
+  const needs = needsNodeApis(opts)
+  if (needs) {
+    if (!cluster.isWorker)
+      console.warn(`[fyrqo] Bun.serve can't read ${needs}: Bun's node:http2 and node:net serve`)
+    return serveNode(app, options, argv)
+  }
+  // Each Bun process binds a Unix socket's path itself, so a second would take it from the first.
+  const unix = opts.addresses.some((a) => a.kind === 'unix')
+  const role = plan(opts, unix ? 'Bun binds a Unix socket in one process only' : noSharedPort)
+  const worker = role.role === 'worker'
+  if (!worker) for (const note of opts.notes) console.warn(note)
+  // Made (or read) before any worker starts, so they all find the same self-signed certificate.
+  const tls = opts.tls
+    ? await loadTls(opts.tls, certificateNames(opts.addresses), opts.env)
+    : undefined
   // Said once, by the process that starts: `Bun.serve` speaks HTTP/1.1 over TLS and reads the files at start.
-  if (opts.tls && role.role !== 'worker') tlsNotes(opts.tls, 'Bun', { http2: false, reload: false })
+  if (tls && !worker) tlsNotes(tls, 'Bun', { http2: false, reload: false, clientCert: false })
   if (role.role === 'primary') {
     const { running, ready } = supervise(role.count, opts)
     // A worker that can't start is said, and stops the supervisor.
@@ -111,36 +222,18 @@ export function serveBun(
     cpu: role.cpu,
     cores: role.cores,
   })
-  const tls = opts.tls
-  const bun = Bun.serve({
-    port: opts.port,
-    hostname: opts.host,
-    ...(tls ? { tls: { cert: Bun.file(tls.cert), key: Bun.file(tls.key) } } : {}),
-    // Workers share the port; Linux spreads the connections over them.
-    ...(role.role === 'worker' ? { reusePort: true } : {}),
-    idleTimeout: opts.limits?.keepAliveTimeout ?? KEEP_ALIVE_TIMEOUT,
-    // One more byte than the limit, so our own check answers with a clear 413.
-    ...(opts.limits?.bodyBytes !== undefined
-      ? { maxRequestBodySize: opts.limits.bodyBytes + 1 }
-      : {}),
-    async fetch(request, srv) {
-      const response = await server.fetch(request, {
-        remoteAddress: srv.requestIP(request)?.address,
-        upgradeWebSocket: bunUpgrader(srv),
-        // A CPU profile answers after its seconds; Bun's idle timeout would cut it.
-        untimed: () => srv.timeout(request, 0),
-      })
-      // Upgraded: Bun has answered the handshake.
-      if (isUpgraded(response)) return undefined
-      if (streaming(response)) srv.timeout(request, 0)
-      return response
-    },
-    websocket: bunWebSocket,
-  })
+  const servers = openAll(server, opts, tls, worker)
+  const admin = opts.admin ? openAdmin(server, opts.admin, opts.host, worker) : undefined
+  const tcp = servers.find((s) => s.port !== undefined)
   let removeSignals = (): void => {}
   const running: Running = {
-    url: new URL(bun.url.href),
-    port: bun.port as number,
+    url: new URL((tcp ?? servers[0])?.url.href ?? 'http://localhost/'),
+    port: tcp?.port ?? 0,
+    addresses: servers.map((s, i) => {
+      const address = opts.addresses[i]
+      return address ? boundText(s, address) : ''
+    }),
+    ...(admin ? { admin: new URL(admin.url.href) } : {}),
     stop: () =>
       drainAndClose(
         server,
@@ -148,10 +241,10 @@ export function serveBun(
         async () => {
           removeSignals()
           // Graceful: no new connections; resolves when open responses are done.
-          await bun.stop(false)
+          await Promise.all([...servers, ...(admin ? [admin] : [])].map((s) => s.stop(false)))
         },
         () => {
-          void bun.stop(true)
+          for (const s of [...servers, ...(admin ? [admin] : [])]) void s.stop(true)
         },
       ),
   }

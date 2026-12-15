@@ -4,7 +4,7 @@ import { connect } from 'node:http2'
 import { request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { tlsOf } from '../../src/serve/args.ts'
+import { tlsIgnored, tlsOf, withDeployArgs } from '../../src/serve/args.ts'
 import { serveBun } from '../../src/serve/hosts/bun.ts'
 import { serveNode } from '../../src/serve/hosts/node.ts'
 
@@ -82,6 +82,44 @@ describe('server.tls', () => {
     })
   })
 
+  test('TLS is off unless asked for, and tls: false wins over FYRQO_TLS_CERT and FYRQO_TLS_KEY', () => {
+    const env = { FYRQO_TLS_CERT: 'b.pem', FYRQO_TLS_KEY: 'b.key' }
+    expect(tlsOf({})).toBeUndefined()
+    expect(tlsOf({ tls: false })).toBeUndefined()
+    expect(tlsOf({ tls: false, env })).toBeUndefined()
+    expect(tlsIgnored({ tls: false, env })).toContain('server.tls is false')
+    expect(tlsIgnored({ env })).toBeUndefined()
+    expect(tlsIgnored({ tls: false })).toBeUndefined()
+    // Said once at start, with the other notes.
+    const deployed = withDeployArgs({ tls: false, env })
+    expect(deployed.tls).toBeUndefined()
+    expect(deployed.notes.filter((n) => n.includes('FYRQO_TLS_CERT'))).toHaveLength(1)
+  })
+
+  for (const [name, serve] of [
+    ['Node', serveNode],
+    ['Bun', serveBun],
+  ] as const) {
+    test(`${name}: plain HTTP with no TLS config, and with tls: false and the deploy-time pair`, async () => {
+      const env = { FYRQO_TLS_CERT: '/nowhere/cert.pem', FYRQO_TLS_KEY: '/nowhere/key.pem' }
+      for (const extra of [{}, { tls: false, env }] as const) {
+        const running = await serve(echo, {
+          port: 0,
+          host: '127.0.0.1',
+          shutdown: { signals: false },
+          ...extra,
+        })
+        try {
+          expect(running.url.protocol).toBe('http:')
+          const res = await fetch(new URL('/a', running.url))
+          expect(await res.text()).toBe(new URL('/a', running.url).href)
+        } finally {
+          await running.stop()
+        }
+      }
+    })
+  }
+
   withOpenssl('Node: HTTP/2 and HTTP/1.1 on one port, and the app sees https', async () => {
     const running = await serveNode(echo, {
       port: 0,
@@ -100,7 +138,7 @@ describe('server.tls', () => {
   })
 
   withOpenssl('Bun.serve: HTTPS, and the app sees https', async () => {
-    const running = serveBun(echo, {
+    const running = await serveBun(echo, {
       port: 0,
       host: '127.0.0.1',
       shutdown: { signals: false },
@@ -116,4 +154,16 @@ describe('server.tls', () => {
       await running.stop()
     }
   })
+})
+
+test('an unreadable cert or key never puts its value in the error: it may be a key without its PEM header', async () => {
+  const { loadTls } = await import('../../src/serve/hosts/certs.ts')
+  // An Ed25519 private key in base64, as short as a path.
+  const bare = 'MC4CAQAwBQYDK2VwBCIEIBu0jfK0qM8rIc3uQ0vKpbSIzwh4ef/A5sGNbrBpN+8x'
+  const error = await loadTls({ cert: bare, key: bare }, []).then(
+    () => '',
+    (e: unknown) => String(e),
+  )
+  expect(error).toContain("server.tls.cert: can't read the file it names")
+  expect(error).not.toContain(bare)
 })

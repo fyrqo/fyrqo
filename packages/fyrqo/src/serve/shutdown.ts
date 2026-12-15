@@ -4,9 +4,13 @@ import type { ServeOptions } from './types.ts'
 
 /** A running server, on any host. */
 export interface Running {
-  /** `http://host:port/`. */
+  /** `http://host:port/`: the first TCP address. */
   url: URL
   port: number
+  /** Every address it listens on, with the port each got (`[::]:3000`, `unix:/run/app.sock`). */
+  addresses?: string[]
+  /** The admin listener (`server.admin`), when there is one. */
+  admin?: URL
   /** Graceful stop: stop accepting, let in-flight requests and `waitUntil` tasks finish (up to the timeout), then close. */
   stop(): Promise<void>
 }

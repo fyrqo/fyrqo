@@ -69,14 +69,47 @@ pub fn feature(value: Option<&serde_json::Value>) -> Option<serde_json::Map<Stri
     }
 }
 
-/// The TLS options in force: `server.tls`, with `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) taking its place.
-pub fn tls_of(options: &ServeOptions) -> Option<crate::spec::TlsOptions> {
+/// `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY`, both set (the server's `env` first, then the process's).
+fn deploy_tls(options: &ServeOptions) -> Option<(String, String)> {
     let env =
         |name: &str| options.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|v| !v.is_empty());
-    match (env(fyrqo::defaults::ENV_TLS_CERT), env(fyrqo::defaults::ENV_TLS_KEY)) {
-        (Some(cert), Some(key)) => {
-            Some(crate::spec::TlsOptions { cert, key, ..options.tls.clone().unwrap_or_default() })
+    Some((env(fyrqo::defaults::ENV_TLS_CERT)?, env(fyrqo::defaults::ENV_TLS_KEY)?))
+}
+
+/// The TLS options in force, off unless asked for: `server.tls` (`true` is `{}`: a self-signed certificate), with
+/// `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` (both) in place of its files. With `tls` unset, the two variables turn it on
+/// (setting both is a choice made at deploy time); `tls: false` is plain HTTP whatever they say. `Err` for an object
+/// that isn't `TlsOptions`. `fyrqo/serve` reads them the same way.
+pub fn tls_settings(options: &ServeOptions) -> Result<Option<crate::spec::TlsOptions>, String> {
+    let configured = match &options.tls {
+        Some(serde_json::Value::Bool(false)) => return Ok(None),
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Bool(true)) => Some(crate::spec::TlsOptions::default()),
+        Some(value) => Some(
+            serde_json::from_value::<crate::spec::TlsOptions>(value.clone())
+                .map_err(|e| format!("[fyrqo] server.tls: {e}"))?,
+        ),
+    };
+    Ok(match deploy_tls(options) {
+        Some((cert, key)) => {
+            Some(crate::spec::TlsOptions { cert: Some(cert), key: Some(key), ..configured.unwrap_or_default() })
         }
-        _ => options.tls.clone(),
-    }
+        None => configured,
+    })
+}
+
+/// What to say when the deploy-time certificate is set and `server.tls: false` keeps the server on plain HTTP.
+pub fn tls_ignored(options: &ServeOptions) -> Option<String> {
+    (matches!(options.tls, Some(serde_json::Value::Bool(false))) && deploy_tls(options).is_some()).then(|| {
+        format!(
+            "[fyrqo] {} and {} are ignored: server.tls is false, so the server speaks plain HTTP",
+            fyrqo::defaults::ENV_TLS_CERT,
+            fyrqo::defaults::ENV_TLS_KEY
+        )
+    })
+}
+
+/// [`tls_settings`], `None` for options that don't read (the start reports those).
+pub fn tls_of(options: &ServeOptions) -> Option<crate::spec::TlsOptions> {
+    tls_settings(options).ok().flatten()
 }

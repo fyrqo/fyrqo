@@ -1358,6 +1358,23 @@ impl SessionOptionsStore {
     }
 }
 
+/// `ctx.tls.peer`: the client certificate of a mutual-TLS connection, verified against `server.tls.clientCa`. The same on both runtimes.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct TlsPeer {
+    /// The certificate's subject, as RFC 4514 writes it (`CN=client,O=Acme`).
+    #[serde(default)]
+    pub subject: String,
+    /// Its subject alternative names: `DNS:…`, `IP:…`, `email:…`, `URI:…`.
+    #[serde(default)]
+    pub sans: Vec<String>,
+    /// SHA-256 of the certificate (DER), as uppercase hex pairs joined by `:`.
+    #[serde(default)]
+    pub fingerprint256: String,
+    /// When it expires, as an ISO 8601 date (`2027-01-31T12:00:00Z`).
+    #[serde(rename = "notAfter", default)]
+    pub not_after: String,
+}
+
 /// `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (files and channels aside). `ignore`: both serve the page, whose canonical link is the URL without the slash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 pub enum TrailingSlash {

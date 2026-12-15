@@ -18,8 +18,8 @@ const ROOT = join(import.meta.dir, '..')
 /** The files that can connect, and to what. The air-gapped page says the same in prose. */
 const ALLOWED: Record<string, string> = {
   // Servers: they accept connections, and import the Node modules to do so.
-  'packages/fyrqo/src/serve/hosts/node.ts':
-    'the Node server (`node:http`, `node:http2`, `node:net`)',
+  'packages/fyrqo/src/serve/hosts/listeners.ts':
+    'the Node server (`node:http`, `node:http2`, `node:net`; Bun too for client certificates and PROXY headers)',
   // Run time, opt-in
   'packages/fyrqo/src/serve/server.ts':
     'the OTLP exporter posts to the collector `server.telemetry` names (off unless set)',

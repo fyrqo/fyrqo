@@ -38,6 +38,7 @@ export {
 } from './handler.ts'
 export type { PageScript, SecurityReporter } from './inventory.ts'
 export { ANY_ROUTE, pageScripts } from './inventory.ts'
+export { platformTls } from './platform.ts'
 export type {
   IslandStrategy,
   IslandUse,

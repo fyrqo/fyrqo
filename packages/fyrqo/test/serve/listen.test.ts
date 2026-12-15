@@ -1,0 +1,330 @@
+import { afterAll, describe, expect, test } from 'bun:test'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { connect, createServer as createNetServer, type Server as NetServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { serveBun } from '../../src/serve/hosts/bun.ts'
+import { serveNode } from '../../src/serve/hosts/node.ts'
+import {
+  type Address,
+  addresses,
+  addressText,
+  certificateNames,
+  parseAddress,
+} from '../../src/serve/listen.ts'
+import { parseProxyHeader } from '../../src/serve/proxy-protocol.ts'
+import type { Running } from '../../src/serve/shutdown.ts'
+import type { ServeOptions } from '../../src/serve/types.ts'
+
+const fixtures = join(import.meta.dir, '../../../../crates/fyrqo/tests/fixtures')
+const fixture = (name: string): unknown => JSON.parse(readFileSync(join(fixtures, name), 'utf8'))
+const dir = mkdtempSync(join(tmpdir(), 'fyrqo-listen-'))
+afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+interface ListenFixture {
+  parse: { text: string; address: Address | null }[]
+  precedence: {
+    name: string
+    inputs: {
+      deployPort?: number
+      deployHost?: string
+      listen?: string[]
+      port?: number
+      host?: string
+    }
+    addresses: string[]
+    v6Only: boolean[]
+    notes: number
+  }[]
+  names: { addresses: string[]; names: string[] }[]
+}
+
+interface ProxyCase {
+  name: string
+  text?: string
+  hex?: string
+  expect:
+    | { state: 'incomplete' | 'invalid' }
+    | { state: 'done'; length: number; source: [string, number] | null }
+}
+
+const bytesOf = (c: ProxyCase): Uint8Array =>
+  c.text !== undefined
+    ? Uint8Array.from(c.text, (ch) => ch.charCodeAt(0))
+    : Uint8Array.from((c.hex ?? '').match(/../g) ?? [], (h) => Number.parseInt(h, 16))
+
+const proxyCases = (fixture('proxy-protocol.json') as { cases: ProxyCase[] }).cases
+
+describe('the shared fixtures', () => {
+  const f = fixture('listen-addresses.json') as ListenFixture
+
+  test('addresses read as listen-addresses.json says', () => {
+    for (const c of f.parse) {
+      if (c.address === null) expect(() => parseAddress(c.text)).toThrow(`"${c.text}"`)
+      else expect(parseAddress(c.text)).toEqual(c.address)
+    }
+  })
+
+  test('--port/--host, then server.listen, then port/host', () => {
+    for (const c of f.precedence) {
+      const { list, notes } = addresses({ ...c.inputs, defaultPort: 3000, defaultHost: '0.0.0.0' })
+      expect([c.name, list.map(addressText)]).toEqual([c.name, c.addresses])
+      expect([c.name, list.map((a) => a.kind === 'tcp' && a.v6Only === true)]).toEqual([
+        c.name,
+        c.v6Only,
+      ])
+      expect([c.name, notes.length]).toEqual([c.name, c.notes])
+    }
+  })
+
+  test('the names a self-signed certificate covers', () => {
+    for (const c of f.names)
+      expect(certificateNames(c.addresses.map(parseAddress))).toEqual(c.names)
+  })
+
+  test('PROXY headers read as proxy-protocol.json says', () => {
+    for (const c of proxyCases) {
+      const got = parseProxyHeader(bytesOf(c))
+      if (c.expect.state !== 'done') {
+        expect([c.name, got.state]).toEqual([c.name, c.expect.state])
+        continue
+      }
+      const source = c.expect.source
+      expect([c.name, got]).toEqual([
+        c.name,
+        {
+          state: 'done',
+          length: c.expect.length,
+          ...(source ? { source: { address: source[0], port: source[1] } } : {}),
+        },
+      ])
+    }
+  })
+
+  test('the PROXY parser takes any bytes', () => {
+    const valid = proxyCases.filter((c) => c.expect.state === 'done').map(bytesOf)
+    // xorshift, seeded: the same bytes on every run, so a failure can be found again.
+    let seed = 0x5eedf00d
+    const next = (): number => {
+      seed ^= seed << 13
+      seed ^= seed >>> 17
+      seed ^= seed << 5
+      return seed >>> 0
+    }
+    const random = (n: number): Uint8Array => Uint8Array.from({ length: n }, () => next() & 0xff)
+    for (let round = 0; round < 20_000; round++) {
+      let bytes: Uint8Array = Uint8Array.from(valid[round % valid.length] ?? [])
+      const kind = next() % 4
+      if (kind === 0) bytes[next() % bytes.length] = next() & 0xff
+      else if (kind === 1) bytes = bytes.subarray(0, next() % (bytes.length + 1))
+      else if (kind === 2) bytes = Uint8Array.from([...bytes, ...random(next() % 64)])
+      else bytes = random(next() % 300)
+      const got = parseProxyHeader(bytes)
+      if (got.state === 'done') expect(got.length).toBeLessThanOrEqual(bytes.length)
+    }
+    // Every prefix of a whole header is incomplete; bytes after it don't change what it says.
+    for (const bytes of valid) {
+      const whole = parseProxyHeader(bytes)
+      if (whole.state !== 'done') throw new Error('not a whole header')
+      for (let cut = 0; cut < whole.length; cut++)
+        expect(parseProxyHeader(bytes.subarray(0, cut)).state).toBe('incomplete')
+      const more = Uint8Array.from([
+        ...bytes.subarray(0, whole.length),
+        ...new TextEncoder().encode('\x16GET / HTTP/1.1\r\n'),
+      ])
+      expect(parseProxyHeader(more)).toEqual(whole)
+    }
+  })
+})
+
+/** The app answers with the client address it was given. */
+const whoami = async (_r: Request, platform?: unknown): Promise<Response> =>
+  new Response(String(Reflect.get(Object(platform), 'clientAddress') ?? 'none'))
+
+/** One raw HTTP/1.1 GET on a socket that first sends `before`: (status, body), or `undefined` when it was closed. */
+function rawGet(
+  where: { port: number; host: string } | { path: string },
+  path = '/',
+  before: Uint8Array = new Uint8Array(0),
+): Promise<[number, string] | undefined> {
+  return new Promise((resolve) => {
+    const socket = 'path' in where ? connect(where.path) : connect(where.port, where.host)
+    let text = ''
+    socket.on('connect', () => {
+      socket.write(before)
+      socket.write(`GET ${path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n`)
+    })
+    socket.on('data', (c) => {
+      text += c.toString()
+    })
+    socket.on('error', () => resolve(undefined))
+    socket.on('close', () => {
+      const status = Number(text.slice(9, 12))
+      if (!status) return resolve(undefined)
+      const body = text.slice(text.indexOf('\r\n\r\n') + 4)
+      // Chunked: the one chunk's text.
+      const chunked = /transfer-encoding: chunked/i.test(text)
+      resolve([status, chunked ? (body.split('\r\n')[1] ?? '') : body])
+    })
+  })
+}
+
+const tcp = (address: string): { port: number; host: string } => {
+  const a = parseAddress(address)
+  if (a.kind !== 'tcp') throw new Error(address)
+  return { port: a.port, host: a.host }
+}
+
+const hasIpv6 = await new Promise<boolean>((resolve) => {
+  const s = createNetServer()
+  s.once('error', () => resolve(false))
+  s.listen(0, '::1', () => s.close(() => resolve(true)))
+})
+const withIpv6 = hasIpv6 ? test : test.skip
+
+/** A free TCP port on every interface (IPv4). */
+const freePort = (): Promise<number> =>
+  new Promise((resolve) => {
+    const s: NetServer = createNetServer()
+    s.listen(0, '0.0.0.0', () => {
+      const info = s.address()
+      const port = info !== null && typeof info === 'object' ? info.port : 0
+      s.close(() => resolve(port))
+    })
+  })
+
+const quiet = { workers: 1, shutdown: { signals: false as const, timeout: 2000 } }
+type Serve = (app: typeof whoami, options: ServeOptions) => Promise<Running>
+const hosts: [string, Serve][] = [
+  ['node', (app, options) => serveNode(app, options)],
+  ['bun', (app, options) => serveBun(app, options)],
+]
+
+for (const [host, serve] of hosts) {
+  describe(`server.listen on ${host}`, () => {
+    withIpv6('IPv4 and IPv6 addresses at once', async () => {
+      const running = await serve(whoami, { ...quiet, listen: ['127.0.0.1:0', '[::1]:0'] })
+      try {
+        const [v4 = '', v6 = ''] = running.addresses ?? []
+        expect(v4).toMatch(/^127\.0\.0\.1:\d+$/)
+        expect(v6).toMatch(/^\[::1\]:\d+$/)
+        expect(await rawGet(tcp(v4))).toEqual([200, '127.0.0.1'])
+        expect(await rawGet(tcp(v6))).toEqual([200, '::1'])
+      } finally {
+        await running.stop()
+      }
+    })
+
+    withIpv6('IPv4 and IPv6 wildcards on one port', async () => {
+      const port = await freePort()
+      const running = await serve(whoami, { ...quiet, listen: [`0.0.0.0:${port}`, `[::]:${port}`] })
+      try {
+        expect((await rawGet({ host: '127.0.0.1', port }))?.[0]).toBe(200)
+        expect((await rawGet({ host: '::1', port }))?.[0]).toBe(200)
+      } finally {
+        await running.stop()
+      }
+    })
+
+    test('a Unix socket, its file gone when the server stops', async () => {
+      const path = join(dir, `${host}.sock`)
+      const running = await serve(whoami, { ...quiet, listen: [`unix:${path}`] })
+      try {
+        expect(running.addresses).toEqual([`unix:${path}`])
+        const answer = await rawGet({ path })
+        expect(answer?.[0]).toBe(200)
+      } finally {
+        await running.stop()
+      }
+      expect(existsSync(path)).toBe(false)
+    })
+
+    test('an address that cannot open stops the start, naming it', async () => {
+      const taken = createNetServer()
+      await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', () => resolve()))
+      const info = taken.address()
+      const port = info !== null && typeof info === 'object' ? info.port : 0
+      try {
+        await expect(
+          serve(whoami, { ...quiet, listen: ['127.0.0.1:0', `127.0.0.1:${port}`] }),
+        ).rejects.toThrow(`127.0.0.1:${port}`)
+      } finally {
+        taken.close()
+      }
+      await expect(serve(whoami, { ...quiet, listen: ['::1:80'] })).rejects.toThrow('"::1:80"')
+    })
+
+    test('the admin listener serves the internal endpoints alone', async () => {
+      const running = await serve(whoami, {
+        ...quiet,
+        listen: ['127.0.0.1:0'],
+        admin: { port: 0, host: '127.0.0.1' },
+        health: { path: '/healthz', readyPath: '/readyz' },
+        metrics: true,
+      })
+      try {
+        const admin = running.admin
+        if (!admin) throw new Error('no admin listener')
+        const at = { host: '127.0.0.1', port: Number(admin.port) }
+        expect((await rawGet(at, '/healthz'))?.[0]).toBe(200)
+        expect((await rawGet(at, '/readyz'))?.[0]).toBe(200)
+        expect((await rawGet(at, '/_fyrqo/metrics'))?.[0]).toBe(200)
+        expect((await rawGet(at, '/'))?.[0]).toBe(404)
+        // On the public address the app has every path, the internal ones included.
+        const pub = tcp(running.addresses?.[0] ?? '')
+        expect(await rawGet(pub, '/healthz')).toEqual([200, '127.0.0.1'])
+        expect(await rawGet(pub, '/_fyrqo/metrics')).toEqual([200, '127.0.0.1'])
+      } finally {
+        await running.stop()
+      }
+    })
+
+    test('the PROXY protocol names the client, and a connection without it is refused', async () => {
+      const running = await serve(whoami, {
+        ...quiet,
+        listen: ['127.0.0.1:0', `unix:${join(dir, `${host}-proxy.sock`)}`],
+        proxyProtocol: true,
+        admin: { port: 0, host: '127.0.0.1' },
+        health: true,
+        limits: { headersTimeout: 500 },
+      })
+      try {
+        const at = tcp(running.addresses?.[0] ?? '')
+        for (const c of proxyCases) {
+          if (c.expect.state !== 'done') continue
+          // The client the header names, or the socket's peer when it names none (LOCAL, UNKNOWN, UNIX).
+          const want = c.expect.source?.[0] ?? '127.0.0.1'
+          const header = bytesOf(c).subarray(0, c.expect.length)
+          expect([c.name, await rawGet(at, '/', header)]).toEqual([c.name, [200, want]])
+        }
+        // Behind a Unix socket too.
+        const v1 = new TextEncoder().encode('PROXY TCP4 192.0.2.9 192.0.2.1 5 6\r\n')
+        expect(await rawGet({ path: join(dir, `${host}-proxy.sock`) }, '/', v1)).toEqual([
+          200,
+          '192.0.2.9',
+        ])
+        expect(await rawGet(at)).toBeUndefined()
+        // The admin listener is not behind the balancer: no header there.
+        const admin = { host: '127.0.0.1', port: Number(running.admin?.port) }
+        expect((await rawGet(admin, '/_fyrqo/health'))?.[0]).toBe(200)
+      } finally {
+        await running.stop()
+      }
+    })
+  })
+}
+
+test('--port and --host win over server.listen', async () => {
+  const running = await serveNode(whoami, { ...quiet, listen: ['127.0.0.1:1', '127.0.0.1:2'] }, [
+    '--port',
+    '0',
+    '--host',
+    '127.0.0.1',
+  ])
+  try {
+    expect(running.addresses?.length).toBe(1)
+    expect((await rawGet({ host: '127.0.0.1', port: running.port }))?.[0]).toBe(200)
+  } finally {
+    await running.stop()
+  }
+})

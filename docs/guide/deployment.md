@@ -123,6 +123,64 @@ when it starts, and starts: share them with a shared driver (`data.kv: { driver:
 set `server.workers: 1`. Cloudflare, Vercel, Netlify and AWS Lambda start more instances by themselves: the options
 do nothing there, and the build says so when one is set.
 
+### Where it listens
+
+By default the server listens on `server.port` and `server.host` (`3000` on `0.0.0.0`). `server.listen` names the
+addresses instead, as many as you need:
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({
+  server: { listen: ['0.0.0.0:3000', '[::]:3000', 'unix:/run/app/app.sock'] },
+})
+```
+
+An address is `host:port`, `[ipv6]:port` or `unix:/path`. IPv4 and IPv6 on the same port both open: the IPv6 socket
+then takes IPv6 alone. A Unix socket's file left by a server that did not stop cleanly is replaced, and the file
+goes when the server stops. An address the server can't open (taken, not an address of this machine, a Unix socket
+on Windows) stops the start, naming it.
+
+Which wins, from the first:
+
+1. `--port` / `--host` (or `PORT` / `HOST`): one address, as on every deploy target. Set with `server.listen`,
+   the server says it is not used.
+2. `server.listen`: it replaces `server.port` and `server.host`, and the server says so when those are set too.
+3. `server.port` and `server.host`.
+
+Every host listens on every address, Unix sockets included. `fyrqo preview` keeps to localhost on its own port.
+
+### The admin port
+
+`server.admin` moves the [health, readiness](#health-readiness-and-metrics), metrics and profile endpoints to a
+second, plain-HTTP listener:
+
+```ts
+export default defineConfig({
+  server: { health: true, metrics: true, admin: { port: 9000 } },
+})
+```
+
+There they answer, and nothing else does (404). On the public addresses those paths are the app's like any other.
+So the load balancer, and whoever is behind it, never reach them, and the probes and the scraper use a port the
+outside doesn't (`admin.host` defaults to `server.host`; `127.0.0.1` keeps it on the machine). It never speaks TLS
+and never expects a PROXY header. In Kubernetes, point the probes at it: [Containers & Kubernetes](/docs/containers#the-admin-port).
+
+### Behind a TCP load balancer: the PROXY protocol
+
+A layer-4 balancer (AWS NLB, HAProxy, Envoy, a Kubernetes `LoadBalancer` Service) passes the bytes through, so the
+server sees the balancer's address, not the client's. With the PROXY protocol on at the balancer, each connection
+starts with a header naming the client; `server.proxyProtocol: true` reads it (versions 1 and 2):
+
+```ts
+export default defineConfig({ server: { proxyProtocol: true } })
+```
+
+The address in the header becomes the client address everywhere one is read (`ctx.platform.clientAddress`, rate
+limits, access logs, audit events; `trustProxy` applies after it). A connection without the header is refused, so turn it on at the balancer first; a
+header that doesn't come within `limits.headersTimeout` closes the connection. A `LOCAL` header (the balancer's own
+health check) keeps the socket's address. The admin port is not behind the balancer and reads no header. Deno's
+host can't read the bytes before HTTP, so there it is a start error.
+
 ### HTTPS, HTTP/2 and HTTP/3
 
 Usually a proxy or the platform ends TLS, and the server speaks plain HTTP behind it. To serve HTTPS from the built
@@ -136,30 +194,91 @@ export default defineConfig({
 ```
 
 or at deploy time, `FYRQO_TLS_CERT=/etc/tls/fullchain.pem FYRQO_TLS_KEY=/etc/tls/privkey.pem` (both; they take the
-place of the config's files). Each connection gets HTTP/2 or HTTP/1.1, whichever the client asks for (ALPN), on the
-one port; WebSockets and server-sent events work on both.
+place of the config's files). TLS is off unless set: with no `server.tls` and neither variable, the server speaks plain
+HTTP and WebSocket (`ws://`), and a Rust build leaves the TLS code out. How the two meet:
+
+| `server.tls` | `FYRQO_TLS_CERT` and `FYRQO_TLS_KEY` | Served |
+| --- | --- | --- |
+| unset | unset | Plain HTTP |
+| unset | both set | HTTPS with those files (setting both is the deploy-time choice) |
+| `true` or `{ … }` | either | HTTPS; the variables, when both are set, replace `cert` and `key` |
+| `false` | either | Plain HTTP; when both are set, the server warns once that it ignores them |
+
+A Rust binary is built with TLS only when the config sets `server.tls`; one built without it stops at start if both
+variables are set and `tls` is unset. `cert` and `key` take the PEM text as well as a path. Each connection gets HTTP/2 or
+HTTP/1.1, whichever the client asks for (ALPN), on the one port; WebSockets and server-sent events work on both.
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `server.tls.cert`, `server.tls.key` | | The certificate chain and its key, PEM files |
-| `server.tls.http3` | `true` | HTTP/3 (QUIC, over UDP) on the same port, announced with `Alt-Svc` so browsers move to it. Open the UDP port too |
+| `server.tls.cert`, `server.tls.key` | | The certificate chain and its key: PEM files, or the PEM |
+| `server.tls.http3` | `false` | HTTP/3 (QUIC, over UDP) on the same port, announced with `Alt-Svc` so browsers move to it. Open the UDP port too |
 | `server.tls.reload` | `60` | Seconds between checks for a renewed certificate (Let's Encrypt, cert-manager), used without a restart. `0`: never |
+| `server.tls.clientCa` | | Mutual TLS: the CA client certificates must be signed by (a PEM file, or the PEM) |
+| `server.tls.clientCert` | `'require'` | With `clientCa`: `'require'` or `'request'` |
+| `server.tls.selfSignedDays` | `90` | How long a self-signed certificate lasts |
+
+HTTP/3 is off unless asked for: `tls: { cert, key, http3: true }` turns it on (Rust only).
 
 What each host serves:
 
-| Host | HTTP/1.1 | HTTP/2 | HTTP/3 | Renewed certificate without a restart |
-| --- | --- | --- | --- | --- |
-| Rust | yes | yes | yes | yes |
-| Node | yes | yes | no | yes |
-| Deno | yes | yes | no | no |
-| Bun (`Bun.serve`) | yes | no | no | no |
+| Host | HTTP/1.1 | HTTP/2 | HTTP/3 | Renewed certificate without a restart | Client certificates |
+| --- | --- | --- | --- | --- | --- |
+| Rust | yes | yes | with `http3: true` | yes | yes |
+| Node | yes | yes | no | yes | yes |
+| Deno | yes | yes | no | no | no |
+| Bun | yes | no (`Bun.serve`) | no | no | yes, through `node:http2` |
 
-A host without something the options ask for says so when it starts (`server.tls.http3: false` quiets the HTTP/3
-note). The Rust server uses rustls with post-quantum hybrid key exchange first, TLS 1.2 and 1.3. It is built in
-when the config sets `server.tls` (the binary is larger, and its build longer), so a Rust server behind a proxy
-carries none of it; one built without it that is given `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` refuses to start and
-says why. To set the files only at deploy time, set `server.tls` to the paths the deploy uses, and the variables
-replace them.
+A host without something the options ask for says so when it starts. The Rust server uses rustls with post-quantum
+hybrid key exchange first, TLS 1.2 and 1.3. It is built in when the config sets `server.tls` (the binary is larger,
+and its build longer), so a Rust server behind a proxy carries none of it; one built without it that is given
+`FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` refuses to start and says why. To set the files only at deploy time, set
+`server.tls` to the paths the deploy uses, and the variables replace them.
+
+#### A self-signed certificate
+
+`server.tls: true` (or a `tls` object with no `cert` and `key`) makes one at start: an ECDSA P-256 key and a
+certificate for `localhost`, `127.0.0.1`, `::1` and the hosts `server.listen` names, valid for
+`tls.selfSignedDays`. It is kept in `.fyrqo/tls/` (`cert.pem`, and `key.pem` readable by its owner only; under
+`FYRQO_WORK_DIR` when set) and used again on the next start, by either runtime, until it expires or the names
+change; then a new one is made. Browsers and other clients won't trust it, so it is for development, tests and
+private networks where the clients are told to trust the file. Outside `dev` and `preview` the server says so when
+it starts.
+
+#### Mutual TLS
+
+With `tls.clientCa`, every client is asked for a certificate:
+
+```ts
+export default defineConfig({
+  server: {
+    tls: { cert: '/etc/tls/server.pem', key: '/etc/tls/server.key', clientCa: '/etc/tls/clients-ca.pem' },
+  },
+})
+```
+
+- `clientCert: 'require'` (the default): a handshake without a certificate the CA signed is refused.
+- `clientCert: 'request'`: the request goes through either way. A certificate the CA didn't sign counts as none.
+
+The verified certificate is `ctx.tls.peer`, the same on both runtimes, `undefined` without one:
+
+```ts
+export const GET = (ctx) => {
+  const peer = ctx.tls.peer // { subject, sans, fingerprint256, notAfter } | undefined
+  if (!peer?.sans.includes('URI:spiffe://prod/billing')) return new Response('Forbidden', { status: 403 })
+  // …
+}
+```
+
+| Field | Example |
+| --- | --- |
+| `subject` | `CN=billing,O=Acme` (RFC 4514) |
+| `sans` | `['DNS:billing.internal', 'IP:10.0.0.7', 'email:ops@acme.example', 'URI:spiffe://prod/billing']` |
+| `fingerprint256` | `4F:0B:…:9A`, SHA-256 of the certificate |
+| `notAfter` | `2027-03-01T12:00:00Z` |
+
+Bun serves mutual TLS with its `node:http2` (HTTP/2 and HTTP/1.1), since `Bun.serve` doesn't show the certificate.
+Deno's host can't ask for one: `clientCert: 'require'` stops the start, and `'request'` starts with a warning and
+`ctx.tls.peer` always `undefined`. Behind a proxy that ends TLS, the proxy checks client certificates, not the server.
 
 ### Access logs
 

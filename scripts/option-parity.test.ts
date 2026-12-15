@@ -28,6 +28,7 @@ const OPTIONS = [
   'SessionOptions',
   'ShutdownOptions',
   'TlsOptions',
+  'AdminOptions',
   'FetchOptions',
   'StaticOptions',
   'PreferencesOptions',

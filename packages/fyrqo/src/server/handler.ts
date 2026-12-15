@@ -117,7 +117,7 @@ import { ANY_ROUTE, checkPage, type ReportTarget, type SecurityReporter } from '
 import { type AppJobs, appJobs, envReader, noJobs } from './jobs.ts'
 import { observe, observed, timed, withObserved } from './observe.ts'
 import { configureFetch } from './outbound.ts'
-import { field, platformEnv } from './platform.ts'
+import { field, platformEnv, platformTls } from './platform.ts'
 import { checkRateLimits, matchingRules, tooManyRequests } from './rate-limit.ts'
 import { type CachedRoute, responseCache } from './response-cache.ts'
 import { limitBody, routeHeaderRules, rulesOf, targetOf, within } from './rules.ts'
@@ -1541,6 +1541,7 @@ export function createHandler(app: App): Handler {
       url,
       // Whatever the host passed (or nothing); its shape is the generated `Platform`.
       platform: hostPlatform(platform),
+      tls: platformTls(platform),
       locals,
       audit,
       defer,

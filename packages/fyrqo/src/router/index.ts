@@ -92,5 +92,7 @@ export type {
   Session,
   SessionData,
   SessionValues,
+  TlsInfo,
+  TlsPeer,
   UnknownRoute,
 } from './types.ts'

@@ -1,0 +1,365 @@
+{
+  "$comment": "`server.listen` addresses, the precedence of --port/--host, server.listen and port/host, and the names a self-signed certificate covers, as both runtimes read them: `fyrqo/serve` (packages/fyrqo/src/serve/listen.ts) and fyrqo-server (crates/fyrqo-server/src/listen.rs). A null address: the text is refused, naming it. `notes`: how many precedence notes the start prints.",
+  "parse": [
+    {
+      "text": "0.0.0.0:3000",
+      "address": {
+        "kind": "tcp",
+        "host": "0.0.0.0",
+        "port": 3000
+      }
+    },
+    {
+      "text": "[::]:3000",
+      "address": {
+        "kind": "tcp",
+        "host": "::",
+        "port": 3000
+      }
+    },
+    {
+      "text": "[::1]:0",
+      "address": {
+        "kind": "tcp",
+        "host": "::1",
+        "port": 0
+      }
+    },
+    {
+      "text": "[2001:DB8:0:0:0:0:0:1]:443",
+      "address": {
+        "kind": "tcp",
+        "host": "2001:db8::1",
+        "port": 443
+      }
+    },
+    {
+      "text": "[::ffff:192.0.2.1]:80",
+      "address": {
+        "kind": "tcp",
+        "host": "::ffff:c000:201",
+        "port": 80
+      }
+    },
+    {
+      "text": "localhost:8080",
+      "address": {
+        "kind": "tcp",
+        "host": "localhost",
+        "port": 8080
+      }
+    },
+    {
+      "text": "App.Example:65535",
+      "address": {
+        "kind": "tcp",
+        "host": "app.example",
+        "port": 65535
+      }
+    },
+    {
+      "text": "a:1",
+      "address": {
+        "kind": "tcp",
+        "host": "a",
+        "port": 1
+      }
+    },
+    {
+      "text": "unix:/run/app.sock",
+      "address": {
+        "kind": "unix",
+        "path": "/run/app.sock"
+      }
+    },
+    {
+      "text": "unix:relative.sock",
+      "address": {
+        "kind": "unix",
+        "path": "relative.sock"
+      }
+    },
+    {
+      "text": "unix:",
+      "address": null
+    },
+    {
+      "text": "3000",
+      "address": null
+    },
+    {
+      "text": "localhost",
+      "address": null
+    },
+    {
+      "text": "localhost:",
+      "address": null
+    },
+    {
+      "text": "localhost:65536",
+      "address": null
+    },
+    {
+      "text": "localhost:080",
+      "address": null
+    },
+    {
+      "text": "localhost:-1",
+      "address": null
+    },
+    {
+      "text": "localhost:3e3",
+      "address": null
+    },
+    {
+      "text": ":3000",
+      "address": null
+    },
+    {
+      "text": "::1:3000",
+      "address": null
+    },
+    {
+      "text": "[::1]3000",
+      "address": null
+    },
+    {
+      "text": "[1.2.3.4]:80",
+      "address": null
+    },
+    {
+      "text": "[::1%eth0]:80",
+      "address": null
+    },
+    {
+      "text": "[::g]:80",
+      "address": null
+    },
+    {
+      "text": "-bad.example:80",
+      "address": null
+    },
+    {
+      "text": "bad.example-:80",
+      "address": null
+    },
+    {
+      "text": "a b:80",
+      "address": null
+    },
+    {
+      "text": "[]:80",
+      "address": null
+    },
+    {
+      "text": "http://localhost:80",
+      "address": null
+    }
+  ],
+  "precedence": [
+    {
+      "name": "the defaults",
+      "inputs": {},
+      "addresses": [
+        "0.0.0.0:3000"
+      ],
+      "v6Only": [
+        false
+      ],
+      "notes": 0
+    },
+    {
+      "name": "port and host",
+      "inputs": {
+        "port": 8080,
+        "host": "127.0.0.1"
+      },
+      "addresses": [
+        "127.0.0.1:8080"
+      ],
+      "v6Only": [
+        false
+      ],
+      "notes": 0
+    },
+    {
+      "name": "an IPv6 host",
+      "inputs": {
+        "port": 8080,
+        "host": "::1"
+      },
+      "addresses": [
+        "[::1]:8080"
+      ],
+      "v6Only": [
+        false
+      ],
+      "notes": 0
+    },
+    {
+      "name": "listen replaces port and host",
+      "inputs": {
+        "listen": [
+          "127.0.0.1:4000",
+          "unix:/tmp/a.sock"
+        ],
+        "port": 8080
+      },
+      "addresses": [
+        "127.0.0.1:4000",
+        "unix:/tmp/a.sock"
+      ],
+      "v6Only": [
+        false,
+        false
+      ],
+      "notes": 1
+    },
+    {
+      "name": "listen alone",
+      "inputs": {
+        "listen": [
+          "[::1]:4000"
+        ]
+      },
+      "addresses": [
+        "[::1]:4000"
+      ],
+      "v6Only": [
+        false
+      ],
+      "notes": 0
+    },
+    {
+      "name": "an empty listen is not set",
+      "inputs": {
+        "listen": [],
+        "port": 8080
+      },
+      "addresses": [
+        "0.0.0.0:8080"
+      ],
+      "v6Only": [
+        false
+      ],
+      "notes": 0
+    },
+    {
+      "name": "--port wins over listen",
+      "inputs": {
+        "deployPort": 9000,
+        "listen": [
+          "127.0.0.1:4000"
+        ],
+        "host": "127.0.0.1"
+      },
+      "addresses": [
+        "127.0.0.1:9000"
+      ],
+      "v6Only": [
+        false
+      ],
+      "notes": 1
+    },
+    {
+      "name": "--host wins over listen",
+      "inputs": {
+        "deployHost": "::",
+        "listen": [
+          "127.0.0.1:4000"
+        ],
+        "port": 5000
+      },
+      "addresses": [
+        "[::]:5000"
+      ],
+      "v6Only": [
+        false
+      ],
+      "notes": 1
+    },
+    {
+      "name": "IPv4 and IPv6 on one port: the IPv6 socket takes IPv6 only",
+      "inputs": {
+        "listen": [
+          "0.0.0.0:3000",
+          "[::]:3000"
+        ]
+      },
+      "addresses": [
+        "0.0.0.0:3000",
+        "[::]:3000"
+      ],
+      "v6Only": [
+        false,
+        true
+      ],
+      "notes": 0
+    },
+    {
+      "name": "on port 0 each gets its own port",
+      "inputs": {
+        "listen": [
+          "0.0.0.0:0",
+          "[::]:0"
+        ]
+      },
+      "addresses": [
+        "0.0.0.0:0",
+        "[::]:0"
+      ],
+      "v6Only": [
+        false,
+        false
+      ],
+      "notes": 0
+    },
+    {
+      "name": "on different ports nothing is shared",
+      "inputs": {
+        "listen": [
+          "0.0.0.0:3000",
+          "[::]:3001"
+        ]
+      },
+      "addresses": [
+        "0.0.0.0:3000",
+        "[::]:3001"
+      ],
+      "v6Only": [
+        false,
+        false
+      ],
+      "notes": 0
+    }
+  ],
+  "names": [
+    {
+      "addresses": [
+        "0.0.0.0:3000",
+        "[::]:3000",
+        "unix:/x.sock"
+      ],
+      "names": [
+        "localhost",
+        "127.0.0.1",
+        "::1"
+      ]
+    },
+    {
+      "addresses": [
+        "App.Example:443",
+        "[2001:db8:0:0:0:0:0:1]:443",
+        "127.0.0.1:443",
+        "localhost:80"
+      ],
+      "names": [
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "app.example",
+        "2001:db8::1"
+      ]
+    }
+  ]
+}

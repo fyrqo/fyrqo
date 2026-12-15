@@ -1,0 +1,43 @@
+{
+  "$comment": "Client certificates (made with OpenSSL 3.5) and the `ctx.tls.peer` both runtimes read from them: `fyrqo/serve` (packages/fyrqo/src/serve/x509.ts) and fyrqo-server (crates/fyrqo-server/src/x509.rs). The subject is RFC 4514's form, the last RDN first and a multi-valued RDN's values in their DER order. OpenSSL's `-nameopt RFC2253` agrees, except that it reverses those values too and names serialNumber where RFC 4514 writes the OID.",
+  "cases": [
+    {
+      "name": "a client certificate: an escaped comma, every SAN type",
+      "pem": "-----BEGIN CERTIFICATE-----\nMIIB4DCCAYWgAwIBAgIUEanqDr1v5vb2KjL/bSW4L/ClLoUwCgYIKoZIzj0EAwIw\nEjEQMA4GA1UEAwwHVGVzdCBDQTAeFw0yNjEyMTUwNDE5MjZaFw0yNzAxMTQwNDE5\nMjZaMCoxEzARBgNVBAMMCmNsaWVudCBvbmUxEzARBgNVBAoMCkFjbWUsIEluYy4w\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASmub+53aEAxBBMQ4XNmT+tC5WOH+p1\neRV0P3x2t3sVXKpkD/pLCue1GmtP4lLmq/SdBOJS2RpS7vCUawnJ9VKCo4GgMIGd\nMEYGA1UdEQQ/MD2CDmNsaWVudC5leGFtcGxlhxAAAAAAAAAAAAAAAAAAAAABgQth\nQGIuZXhhbXBsZYYMc3BpZmZlOi8veC95MBMGA1UdJQQMMAoGCCsGAQUFBwMCMB0G\nA1UdDgQWBBQVoVCnB6z6OSONCCgQ2Q2Nf9gWSDAfBgNVHSMEGDAWgBSGwMrj6nhd\nS2iScf0xDmffxfpvHDAKBggqhkjOPQQDAgNJADBGAiEApi+nTQcZwR9xp39GAKs9\nyhKLFUkNEE3esdzgIUi2NH4CIQCJG0Xb+tzLmeUdTTTQkTR+0XIJhri1M7b7WBsD\ng3oetg==\n-----END CERTIFICATE-----\n",
+      "peer": {
+        "subject": "O=Acme\\, Inc.,CN=client one",
+        "sans": [
+          "DNS:client.example",
+          "IP:::1",
+          "email:a@b.example",
+          "URI:spiffe://x/y"
+        ],
+        "fingerprint256": "63:FA:59:41:F0:9C:4F:DA:35:69:F0:EC:D2:CD:43:E3:EE:B9:4D:0D:2B:5D:DC:83:5B:DE:D8:E8:8A:D2:CE:F4",
+        "notAfter": "2027-01-14T04:19:26Z"
+      }
+    },
+    {
+      "name": "a multi-valued RDN, RFC 4514 escapes, UTF-8, GeneralizedTime, IPv6 with two zero runs",
+      "pem": "-----BEGIN CERTIFICATE-----\nMIICVzCCAf6gAwIBAgIUIELts1b/ULYCdYIfJ0Ou3+UhzpYwCgYIKoZIzj0EAwIw\nbDEcMAgGA1UEAwwBYTAQBgoJkiaJk/IsZAEBDAJ1MTEOMAwGA1UECgwFeCJ5O3ox\nDjAMBgNVBAsMBSBsZWFkMQ4wDAYDVQQHDAUjaGFzaDEPMA0GA1UECAwGdHJhaWwg\nMQswCQYDVQQGEwJOTzAgFw0yNjEyMTUwNDUxMDNaGA8yMDYyMDcxOTA0NTEwM1ow\nbDEcMAgGA1UEAwwBYTAQBgoJkiaJk/IsZAEBDAJ1MTEOMAwGA1UECgwFeCJ5O3ox\nDjAMBgNVBAsMBSBsZWFkMQ4wDAYDVQQHDAUjaGFzaDEPMA0GA1UECAwGdHJhaWwg\nMQswCQYDVQQGEwJOTzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABNDNA5tpOW6E\nr2BahYOMr2mPtaXHRc5jpPLnHkxBHQtPQgsov1bjIolbMONoodGOHsmkihKSUWF9\n7iBEkQXgPzyjfDB6MB0GA1UdDgQWBBQkgryQi5tB0ULU5RmGjXll4kDZxTAfBgNV\nHSMEGDAWgBQkgryQi5tB0ULU5RmGjXll4kDZxTAPBgNVHRMBAf8EBTADAQH/MCcG\nA1UdEQQgMB6HECABDbgAAAAAAAEAAAAAAAGCCsOELmV4YW1wbGUwCgYIKoZIzj0E\nAwIDRwAwRAIgCHNeK0cApv/Lclgah7qm5xKBIyebtGtNwDUoWZ6IhS0CIAUvGXnf\n+hbxCUbY9z6MGSYt88oMlGC3GKSnL8WK9y7j\n-----END CERTIFICATE-----\n",
+      "peer": {
+        "subject": "C=NO,ST=trail\\ ,L=\\#hash,OU=\\ lead,O=x\\\"y\\;z,CN=a+UID=u1",
+        "sans": [
+          "IP:2001:db8::1:0:0:1",
+          "DNS:Ä.example"
+        ],
+        "fingerprint256": "7A:9C:09:7E:6C:7A:A9:DC:37:82:E5:D3:77:89:9E:5E:34:FB:32:00:49:F6:72:4B:C2:77:74:4D:B9:B4:FC:FB",
+        "notAfter": "2062-07-19T04:51:03Z"
+      }
+    },
+    {
+      "name": "an attribute without a short name: its OID and the value's DER",
+      "pem": "-----BEGIN CERTIFICATE-----\nMIIBhTCCASygAwIBAgIUYQMryUHpP46ASfz1qI0hr3ZLPbkwCgYIKoZIzj0EAwIw\nGjEMMAoGA1UEBRMDMTIzMQowCAYDVQQDDAF4MB4XDTI2MTIxNTA0NTEwOVoXDTI3\nMDExNDA0NTEwOVowGjEMMAoGA1UEBRMDMTIzMQowCAYDVQQDDAF4MFkwEwYHKoZI\nzj0CAQYIKoZIzj0DAQcDQgAEMdSONTmAYIMXUDBu1uQrnw5SnegK7z46Kocifrpu\niN89uaMnvSA0pHN8NqcY9KHTkX7/07q6x8GhpfcLlYpnNKNQME4wHQYDVR0OBBYE\nFGJN6taIeUkNB7v9fcmSG0PWh717MB8GA1UdIwQYMBaAFGJN6taIeUkNB7v9fcmS\nG0PWh717MAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDRwAwRAIgDgGk6Gagobcr\nQHu+bq/+nCey/UKOuvbJknxlqZPeT20CIFnf8foCn0z3MsvjrathrzcyqOw8+D8/\nZrVN2tf01gK3\n-----END CERTIFICATE-----\n",
+      "peer": {
+        "subject": "CN=x,2.5.4.5=#1303313233",
+        "sans": [],
+        "fingerprint256": "5A:CB:D1:83:DA:A5:7B:E9:5F:6C:AB:ED:FF:6F:63:02:02:25:0D:80:32:5F:73:AA:FF:52:40:30:26:72:78:9E",
+        "notAfter": "2027-01-14T04:51:09Z"
+      }
+    }
+  ]
+}

@@ -72,7 +72,9 @@ export const BUDGETS = {
   // 5.28 KB until `sync` stores across server instances (RFC 0016): the server's hook point in `create`, which the
   // browser skips but carries: +30 B brotli, 5.25 → 5.28 KB measured. Moving the session copy behind the same hook
   // would take more out than this adds (followups).
-  store: 5.31 * 1024,
+  // 5.31 KB until listening and TLS (RFC 0031): the same code, but the minifier names two helpers the other way round
+  // (`I`/`C`), and brotli finds 40 B less to share: 5.28 KB on main, 5.32 KB here, byte for byte the same length.
+  store: 5.33 * 1024,
   // 2 KB until `preference()` (RFC 0007): +0.55 KB, which only apps that declare one load. 2.6 KB
   // until two tabs' edits were merged field by field and an edit made during an async read was kept
   // (audit, 0.8.1): +0.1 KB, all of it in `store`, which stays inside its own budget. 2.7 KB until

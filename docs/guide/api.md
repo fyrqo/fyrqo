@@ -2108,6 +2108,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `SignOptions` | `sign()`'s options. |
 | `SqlStatement` | One statement of a `batch`. |
 | `StoredFile` | A stored file. |
+| `TlsInfo` | `ctx.tls`. |
 | `TypedResponse` | A `Response` that remembers the type of its JSON body, for the typed API client (`createClient().get('/api/users/[id]')` reads it from the endpoint's return type). |
 | `VerifyWebhookOptions` | `verifyWebhook()`'s options. |
 | `WebhookEvent` | A delivery that passed. |
@@ -2563,6 +2564,14 @@ A stored file: its bytes as a stream, and what is known about it.
 | `etag` | `string` | Changes whenever the file does (for `ETag`). |
 | `text` | `(): Promise<string>` | The body as text (once: it reads `body`). Portable to the Rust runtime. |
 | `json` | `<T = unknown>(): Promise<T>` | The body parsed as JSON (once). Portable to the Rust runtime. |
+
+#### `TlsInfo`
+
+`ctx.tls`: what the connection's TLS says of the client.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `peer` | `TlsPeer \| undefined` |  |
 
 #### `TypedResponse`
 
@@ -6220,6 +6229,7 @@ function sequence<H extends Before[]>(...hooks: H): (ctx: HookRequestContext) =>
 | `Session` | `ctx.session` (`app.session` in the config). |
 | `SessionData` | What sessions hold, by key. |
 | `SessionValues` | A session's values. |
+| `TlsInfo` | `ctx.tls`. |
 | `UnknownRoute` | A literal that names no route or layout. |
 
 #### `ActionData`
@@ -6914,6 +6924,14 @@ A session's values: the typed keys of `SessionData`, and any other key as `unkno
 ```ts
 type SessionValues = SessionData & Record<string, unknown>
 ```
+
+#### `TlsInfo`
+
+`ctx.tls`: what the connection's TLS says of the client.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `peer` | `TlsPeer \| undefined` |  |
 
 #### `UnknownRoute`
 
