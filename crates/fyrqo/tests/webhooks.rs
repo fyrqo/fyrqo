@@ -54,13 +54,14 @@ fn a_new_id_by_default() {
 #[test]
 fn refuses_malformed_secrets() {
     let input = Input { id: Some("msg_x".into()), timestamp: Some("1".into()), signature: Some("v1,x".into()) };
-    for secret in vectors()["badSecrets"].as_array().unwrap() {
+    // Failures name the vector by its index: test secrets or not, assertion messages print no secret.
+    for (i, secret) in vectors()["badSecrets"].as_array().unwrap().iter().enumerate() {
         let secret = secret.as_str().unwrap();
         assert!(
             matches!(sign(b"{}", secret, None, 1), Err(Error::Other(m)) if m.contains("webhook secret")),
-            "{secret:?}"
+            "badSecrets[{i}]"
         );
-        assert!(matches!(check(&input, b"", &[SECRET, secret], 300, 1), Err(Error::Other(_))), "{secret:?}");
+        assert!(matches!(check(&input, b"", &[SECRET, secret], 300, 1), Err(Error::Other(_))), "badSecrets[{i}]");
     }
     assert!(matches!(check(&input, b"", &[], 300, 1), Err(Error::Other(m)) if m.contains("no secret")));
 }
