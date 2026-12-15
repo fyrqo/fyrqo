@@ -1,5 +1,411 @@
 # fyrqo
 
+## 0.11.0
+
+### Minor Changes
+
+- 6211123: Nothing assumes an API lives under `/api` (RFC 0019). Links no longer localize a hardcoded `/api`: the build finds
+  the folders whose routes are all endpoints (`/api`, `/v1`, wherever they are) and both runtimes leave links to those
+  alone, with `i18n.unlocalized` for more. `api.base` serves every endpoint under a prefix without moving its folder
+  (`/v1`), while a page in the same folder stays at the folder's URL; the OpenAPI document, the typed client and both
+  runtimes follow it.
+- 0aa4c9a: The API reference page (`api.docs`) is rebuilt as Fyrqo's own (RFC 0031 §7). Operations sit in groups that nest to
+  any depth: by route folder, by tag (`api.docs.groups: 'tags'`), or named with `route({ group })` or a `docs` export in
+  a route file or a layout, which covers everything below it (`group`, `order`, `description`, `hidden`, `status`). A
+  lifecycle per operation and group (`status: 'live' | 'beta' | 'experimental' | 'retired'`, a `successor`, and
+  `route({ deprecated, sunset })`'s dates) shows as badges, banners with the deprecated-since and sunset dates and the
+  time left, and a status filter. Path versions get a switcher and a changelog between versions with breaking changes
+  marked; with `api.version`, each versioned operation shows the header that reaches it. "Try it" builds the request
+  from the schema, picks the environment from `servers`, takes a credential per `api.security` scheme once (kept in
+  `sessionStorage`, sent only with the operations that name it) and shows the real response. Code samples (curl,
+  `fetch`, `createClient`), rate limits and `Cache-Control` from route rules, webhooks, a schemas section, permalinks,
+  search, light and dark mode, and `api.docs.clients` for other services' documents with a service switcher. The
+  document carries it all as `x-fyrqo-*` fields. Server-rendered, with about 3.9 kB of script (gzip); the page follows
+  `app.trailingSlash`. `api.docs.groups` now defaults to `'folders'`.
+- fe5da81: `before` and `after` hooks around routes: in `src/hooks.ts`, a layout, a page or endpoint, or one method's `route()`.
+  A `before` adds `locals`, answers, or throws; an `after` changes or replaces the response. `background(hook)` and
+  `ctx.defer(task)` run work after the response, bounded and reported to `handleError`. Both runtimes. See
+  [Middleware](https://www.fyrqo.com/docs/middleware#before-and-after-hooks).
+- 67b33c6: Before the first paint (RFC 0014): `app.beforePaint` modules (`export default beforePaint(…)` with helpers from the new `fyrqo/before-paint`) become minified inline scripts in every page's `<head>` on both runtimes, checked for size, `import()` and secrets; `persist.reflect` mirrors a store's fields onto `<html>` from the saved copy with no code; `persist.source` (`'storage'`, `'server'` or a function) says whether the server's snapshot or the saved copy wins; `bootValue(name)` reads what a before-paint script handed over.
+- dfff199: Body codecs (RFC 0031 §6): `export const codecs = [{ type, decode, encode }]` in `src/hooks.ts` adds body types to
+  the built-in JSON, form data, `text/*` and bytes. A request body of a codec's type is decoded before `route()`
+  validates it (a decode error is a 400 that says why), and an endpoint that returns data instead of a `Response` is
+  answered in the type `Accept` asks for (q values and `*/*`, JSON first; a 406 when none fits). With codecs, a body of
+  a type no one reads is a 415 where the route declares a body. `codecConformance` in `fyrqo/test/drivers` checks a
+  codec. On the Rust server, a `#[fyrqo::codec("type")]` type implementing `fyrqo::codec::Codec` is the codec's Rust
+  half, registered by `fyrqo build` (or `AppBuilder::codec`); a TS codec without one runs on the TS runtime only and
+  the build warns. Apps without `codecs` are unchanged.
+  
+  With the other server features, on both runtimes: decoding comes after the 308, 429, 401, CSRF 403 and 413, so a
+  caller with no credential gets the 401 whatever its body; `bodyLimit` counts the bytes received and no codec reads
+  past it; plugins run before the decode and their `after` sees the encoded answer; with `app.etag` the tag is over the
+  encoded body; an endpoint picked by `Api-Version` uses the codecs; the OpenAPI document and the reference page list
+  the codecs' types beside JSON (`openapiDocument` takes them as a fourth argument).
+  
+  The response cache keeps one copy of a cached endpoint per type `Accept` picks (each with `Vary: Accept`), so a
+  client never gets a copy in a type it did not ask for; apps without codecs keep their keys. On the Rust runtime a
+  `route()`'s own `after` hooks see the encoded answer, as on TS.
+- 7f242f5: Contract first (RFC 0019 §2): `contract({ method, path, …schemas })` declares an endpoint in a module islands, tests and
+  other services can import, and `implement(contract, handler)` serves it with validated, typed input, on both runtimes. A
+  response that is not the contract's body is a type error, and a contract whose method or path is not its route's fails
+  the build. The typed client calls a contract with `api.call(getUser, { params })`. `fyrqo/client` exports `Params`,
+  `Query`, `Body`, `ResponseOf`, `ErrorOf` and `RequestOf`, which take a route id, an OpenAPI path, a contract or a
+  `route()` handler; `LoaderData` and `ActionData` also take a route id. The generated API types carry every declared
+  response by status.
+- 777a480: `ctx.cookies` and `ctx.session` (RFC 0018). Cookies are read decoded and set with secure defaults (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`), and a cookie browsers would drop throws. `app.session` keeps a visitor's session in an encrypted, signed cookie (AES-256-GCM, key from `SESSION_SECRET` through HKDF, the cookie name bound in), with absolute and idle timeouts, key rotation, `regenerate()` after sign-in, `destroy()`, and `authAge()` for step-up checks. The Rust runtime reads and writes the same cookie, and TypeScript loaders that use either compile to it.
+  
+  `export const guard` in a page, layout or endpoint protects it (RFC 0018): layout guards run first, outermost first, then the route's own, all before any loader, action or handler. `false` answers 403, a thrown `redirect()` or `error()` answers with it. The export never reaches the browser, and the Rust runtime runs the same guards. `ctx.locals` is typed through the new `Locals` interface.
+  
+  `security.cspNonce`: a fresh nonce per rendered page in the policy's `script-src`, on every script Fyrqo writes and the scripts of `app.head`, and in `ctx.nonce` for the app's own. Page markup never gets it. Both runtimes.
+  
+  Rate limits: `app.rateLimit` by path, and `export const rateLimit = { limit, window, key }` in a page or endpoint. Fixed windows counted in `ctx.kv` per client address, session or everyone; past the limit, a 429 with `Retry-After`, and the IETF `RateLimit-Policy` and `RateLimit` fields on every limited answer. Both runtimes.
+  
+  Idempotency keys: `export const idempotent = { ttl }` in an endpoint or a page with an action. A repeated `Idempotency-Key` gets the first answer (kept in `ctx.kv`, per route and visitor); 409 while the first runs, 422 for the same key with another body. Forms enhanced by client navigation send a key per submission and ignore a second click while the first is on its way. Both runtimes.
+  
+  `handleError` in `src/hooks.ts` hears of every unexpected server error (loaders, actions, endpoints, rendering, streamed regions, regeneration, failing error pages) with the request, the status and where it happened, to report it; it can't change the answer. `ctx.requestId` names each request (the host's id, `X-Request-Id`, the `traceparent` trace id, or a new one), and error pages get it as `requestId`. Both runtimes.
+  
+  `sourcemap: 'hidden'` writes the browser build's source maps to `dist/sourcemaps/`, never served or linked, for an error reporter; `true` links them next to the files.
+  
+  `ctx.audit(event, details)` writes audit events, `{ event, at, requestId, ip, user, details }`, to `audit` in `src/hooks.ts` or as JSON lines on stdout. Fyrqo records `session.regenerated`, `session.destroyed`, `guard.denied`, `csrf.refused` and `rate.limited` itself. Both runtimes.
+  
+  Access logs redact the values of query parameters that carry secrets (`token`, `code`, `password`, `key`, `signature`…; `server.logs.redact` adds more) and say which server wrote them (`runtime`). The Rust server's log `time` is now ISO 8601, as the TS server's is.
+  
+  `security.sri` turns on Subresource Integrity: SHA-384 `integrity` on the stylesheet, island preloads and router script, and an import map with every module's hash so `import()` is checked too. Both runtimes.
+  
+  Trusted Types: Fyrqo's HTML sinks (compiled templates, pages the client router fetched, locale swaps) go through a `fyrqo` policy, so `require-trusted-types-for 'script'` with `trusted-types fyrqo` works.
+  
+  `security.preset: 'strict'` gives every `security` option not set its strictest value: the CSP with Trusted Types and `base-uri 'none'`, `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, and `sri`. `security.crossOriginResourcePolicy` is new.
+  
+  `app.session.store: 'kv'` keeps session data in `ctx.kv` (`fyrqo:session:<id>`) with only the encrypted id in the cookie: sessions can hold more and be ended on the server by deleting their key. Both runtimes.
+  
+  `signal(value, { equals })` and `computed(fn, { equals })`: `false` tells on every write, or pass a comparison; `shallow` and `deep` come from `fyrqo/store`.
+  
+  `fyrqo doctor` checks a project's setup (Bun, old packages, installed version, unknown options, the Rust crate's release, generated types, `.env` files git would commit) and says how to fix each problem; `fyrqo info` prints versions, OS, adapter, backend and features for a bug report, without secrets.
+- d260dd5: CPU profiles in `server.profile` (RFC 0029): `GET /_fyrqo/profile?cpu=<seconds>` (5 by default, at most 60) samples
+  the server and downloads the profile. Bun and Node answer a `.cpuprofile` (Chrome DevTools' format) from their
+  inspector, Deno where its `node:inspector` has a session, and `fyrqo dev` too. On Rust, `profile: { cpu: true }`
+  builds the binary with pprof's sampling profiler (the new `cpu-profile` feature of `fyrqo-server`) and the endpoint
+  answers a gzipped pprof profile. Outside `dev` only with `FYRQO_PROFILE_TOKEN`; one profile at a time (409). See
+  [Deployment](https://www.fyrqo.com/docs/deployment#cpu-profiles).
+- caabc84: Data drivers of your own (RFC 0023). Export `drivers` from `src/hooks.ts` (`satisfies Drivers`, from `fyrqo/server`):
+  each takes the place of the `data` option of the same name, as an object or a function called once with the host's
+  `env`, in `fyrqo dev`, the built server and every JS adapter. `ctx.db` gets the driver's own type, extra methods
+  included, from `.fyrqo/types/data.d.ts`. `data.kvs` and `data.dbs` (and `drivers.kvs` / `drivers.dbs`) add named
+  stores: `ctx.kvs.cache`, `ctx.dbs.analytics`, on both runtimes. `Database` gains optional `transaction(fn)`, `batch`
+  and `dialect`: SQLite has all three, D1 `batch` and `dialect`, on both runtimes (`transaction` compiles to Rust
+  later). `fyrqo/test/drivers` exports the conformance checks the built-in drivers pass (`kvConformance`,
+  `databaseConformance`, `fileStoreConformance`), and Rust has the same checks in `fyrqo::data::conformance`. A
+  driver object in `fyrqo.config.ts` is refused with where it goes. Fyrqo ships the interfaces and its built-in drivers,
+  not drivers for other products.
+- 295fc63: Nothing that changes a response turns on unless the app sets it (RFC 0031 §2). Compression, `ETag`s, and the
+  `X-Content-Type-Options` and `Referrer-Policy` headers are now off by default, on both runtimes. Cross-site form posts
+  are still refused by default, and the new `app.csrf: false` turns that check off, on both runtimes.
+  
+  What changes for you, with the one line that brings each old behaviour back:
+  
+  - **Compression** is off in `fyrqo/serve` and the Rust server: `server: { compression: true }` (or its settings, as
+    before).
+  - **`ETag` and 304 on pages and `json()` answers** are off: `app: { etag: true }`. `If-None-Match` is not answered
+    without it.
+  - **`ETag` and 304 on static files** are off: `server: { static: { etag: true } }`. `Last-Modified` is unchanged.
+  - **`X-Content-Type-Options: nosniff`** is not sent: `security: { contentTypeOptions: 'nosniff' }`.
+  - **`Referrer-Policy: strict-origin-when-cross-origin`** is not sent:
+    `security: { referrerPolicy: 'strict-origin-when-cross-origin' }`.
+  - `security: { preset: 'strict' }` still sends both headers, so apps that use the preset get the same headers as before.
+  
+  New: `app.csrf` (default `true`). `app: { csrf: false }` lets form posts from any site reach pages with an `action` and
+  endpoints. `app.trustedOrigins` still lets in only the sites it lists. Realtime channels still refuse cross-site
+  connections.
+  
+  New: `app.trailingSlash` (`'never'`, `'always'` or `'ignore'`), on both runtimes. The default, `'never'`, is the 308
+  from `/about/` to `/about` that every app had, so nothing changes. `'always'` sends `/about` to `/about/`; `'ignore'`
+  serves both and gives each page a canonical link to the URL without the slash. Prerendered pages on `fyrqo/serve` and
+  the Rust server follow it, Cloudflare's `assets.html_handling` follows `'never'` and `'always'`, and the Vercel build adds a CDN
+  redirect for `'always'`.
+  
+  Changed: on endpoints, a cross-site form post is now refused before guards and `before` hooks run, not after, so no
+  app code runs and no body is read for it. The order before guards is: trailing-slash redirect (308), rate limit
+  (429), missing credential (401), cross-site form post (403), body limit (413). Page actions keep their check right
+  before the action.
+- 3de0fef: Hooks, the rest of RFC 0019 §6, on both runtimes:
+  
+  - **Typed `locals`.** What a `before` hook returns in `{ locals }` is typed for what runs after it, with no cast:
+    `src/hooks.ts`'s on every context, a layout's on the routes below it, a route's on that route
+    (`RequestContext<'/x'>`), a method's (`route({ before })`) on its handler. `fyrqo sync` writes it into
+    `.fyrqo/types/routes.d.ts` (the new `HooksFile`, and every route's layouts). `RouteLocals<'/x'>` and
+    `HookLocals<typeof hook>` name them; `sequence(a, b)` keeps them.
+  - **`ctx.route.id`**: the matched route's id (`'/blog/[slug]'`) in every hook, guard, loader, action and endpoint,
+    the same on both runtimes; `null` where no route matched; a channel's path on a channel connection. Hooks get
+    `HookRequestContext`, whose `route.id` is always set. `createContext({ route })` sets it in tests.
+  - **Hooks on channel connections**: opening a channel connection runs `src/hooks.ts`'s `before`, then the
+    `before` a channel module exports. One can refuse the connection or add to `conn.locals`.
+  - **`#[fyrqo::before]` and `#[fyrqo::after]`**: hooks written in a Rust crate, named in any list from TS
+    (`import { tenant } from 'rust:server'`). The Rust runtime calls them directly, the TS runtime through the addon
+    or Wasm build, with the context as JSON.
+  - `fyrqo/server` exports `background`, `sequence`, `Before`, `After` and `BeforeResult`, as the docs said.
+- 5a9ac46: Background jobs and schedules (RFC 0023). A file in `src/jobs/` default-exports `job({ payload, retry, timeout,
+  concurrency, schedule, timezone, run })` from the new `fyrqo/jobs`; `ctx.jobs.send(name, payload, { delay, key })`
+  queues a run, typed by the job's name and checked by its schema. Failing runs are retried with backoff, the last
+  failure becomes a dead letter (`ctx.jobs.failed()`, `ctx.jobs.retry(id)`) and reaches `handleError` with
+  `where: 'job'`. Queues are an interface (`JobQueue`): built in are `memory`, `database` (a table in `ctx.db`, shared by
+  every instance) and `cloudflare-queues` (the Worker's own queue). Cron schedules in any time zone run once across
+  instances. A built server runs them (`--jobs on|off|only`, `FYRQO_JOBS`, `server.jobs`), Cloudflare Workers get cron
+  triggers and a queue consumer, Vercel crons and Netlify scheduled functions are written, and `fyrqo jobs` lists the
+  jobs, their next runs and the dead letters. Both runtimes. See [Jobs and schedules](https://www.fyrqo.com/docs/jobs).
+  
+  `HandleError`'s input is a union now: with `where: 'job'`, `ctx` is the job's context (no `url`) and `job` names the
+  run. A `handleError` that reads `ctx.url` checks `where` first.
+- 79b7c49: Listening and TLS, on both runtimes (RFC 0031 §4). All of it is off unless set.
+  
+  - `server.tls: true` (or `tls` without `cert` and `key`) makes a self-signed ECDSA P-256 certificate for `localhost`,
+    `127.0.0.1`, `::1` and the listen hosts, keeps it in `.fyrqo/tls/` (the key readable by its owner only), and makes a
+    new one when it expires (`tls.selfSignedDays`, 90) or the names change. Outside `dev` and `preview` the server says
+    clients won't trust it. `cert` and `key` also take the PEM text.
+  - Mutual TLS: `tls: { clientCa, clientCert: 'require' | 'request' }`. The verified certificate is `ctx.tls.peer`
+    (`{ subject, sans, fingerprint256, notAfter }`). Bun serves it with `node:http2`; Deno's host can't
+    (`require` stops the start, `request` warns).
+  - `server.listen: ['0.0.0.0:3000', '[::]:3000', 'unix:/run/app.sock']`: several addresses, IPv6 and Unix sockets.
+    `--port`/`--host` win over it, and it wins over `server.port`/`server.host`.
+  - `server.admin: { port }`: health, readiness, metrics and profile served on that port only.
+  - `server.proxyProtocol: true`: PROXY protocol v1 and v2 headers name the client; a connection without one is refused.
+  
+  **TLS is off unless set**: no `server.tls` and no `FYRQO_TLS_CERT`/`FYRQO_TLS_KEY` means plain HTTP and `ws://`, and
+  a Rust build without `server.tls` leaves the TLS code out. `server.tls: false` now wins over the two variables on both
+  runtimes (before, setting both turned TLS on anyway); the server warns once that it ignores them. With `tls` unset,
+  setting both still turns TLS on.
+  
+  **HTTP/3 is now opt-in** on the Rust server (`server.tls.http3` defaults to `false`). To keep it:
+  `tls: { cert, key, http3: true }`.
+- 0f26d38: `server.metrics` serves Prometheus metrics (requests by method and status, a duration histogram, requests in flight and ISR states) at `/_fyrqo/metrics`, behind a bearer token when `FYRQO_METRICS_TOKEN` is set. `server.health` adds a readiness check at `/_fyrqo/ready`: 503 until `init` from `src/hooks.ts` has finished. `init` runs once before the first request is answered; one that throws keeps the instance out of rotation. Both runtimes.
+- f6ad7ce: Nested state from `fyrqo/store` (RFC 0016): `draft` for copy-on-write updates (`user.update(draft((d) => { d.address.city = 'Paris' }))`), `setIn` with type-checked paths, `merge` (deep, with `replace`, `concat` or `byKey` arrays), `upsert`, `remove` and `move`; `reactive` objects with a signal per property (arrays, `Map` and `Set` included) and `set` to write a value in property by property; `linked`, a writable value that starts again when its source changes. A store field can be a `reactive` object.
+- affdf29: Where a request spends its time (RFC 0029), on both runtimes. Responses carry a W3C `Server-Timing` header with
+  their phases (`hooks`, `guard`, `load;desc="<route>"`, `render`, `handler`, `total`): in `fyrqo dev` always, in
+  production with `server.profile` on and only for requests that send the `FYRQO_PROFILE_TOKEN` bearer token. The new
+  `server.profile.slow` logs each request slower than that many milliseconds as one JSON line with its id, method,
+  path (query redacted), route, status, total and phases. Metrics, spans and access logs now name the route that
+  answered: `fyrqo_requests_total{method,route,status}` (`route=""` when none matched), `http.route` on spans and on
+  the OTLP request metric, spans named `GET /blog/[slug]`, and `route` in access logs. Scrapers that match
+  `fyrqo_requests_total` by its full label set must add `route`. See
+  [Deployment](https://www.fyrqo.com/docs/deployment#server-timing-and-slow-requests).
+- 6c9df0e: Clients from OpenAPI documents (RFC 0019). `clients: { billing: { openapi } }` in the config takes a URL, a file
+  (JSON or YAML) or a package; `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so
+  `createClient<Clients['billing']>()` is typed with paths, params, query, bodies, responses and the problem of each
+  declared error status, from any OpenAPI 3.0, 3.1 or 3.2 document. `ClientSchemas['billing']` holds its named schemas.
+  Only `fyrqo sync` fetches a URL: it keeps a copy in `clients/<name>.json`, which builds read, so they stay offline.
+  `fyrqo api diff <old> <new>` lists each change between two documents as breaking or not (`--fail-on breaking` for
+  CI, `--json`). The app's own `ApiPaths` now also reads `allOf`, `oneOf`, 3.0's `nullable`, tuples and `$ref`s to
+  parameters, request bodies and responses. See
+  [Other services' APIs](https://www.fyrqo.com/docs/openapi#other-services-apis).
+- 7d7a162: The Dockerfile `rustAdapter()` writes runs the binary as a non-root user, `65532:65532` (distroless's `nonroot`, as
+  numbers so Kubernetes' `runAsNonRoot` can check it); `rustAdapter({ docker: { user } })` sets another (RFC 0018).
+  New guides: Containers & Kubernetes (Dockerfiles for Bun, Node and Rust, probes, graceful shutdown timing, a tested
+  manifest, what several replicas share), Air-gapped installs, and the support policy, with `SECURITY.md`'s response
+  targets: acknowledgement in 2 business days, a fix or mitigation for critical issues in 7 days.
+- 23477c3: `fetch` in loaders, actions, endpoints and hooks works on both runtimes (RFC 0025), as the Fetch standard describes
+  it for servers: redirects followed, no cookie jar, no CORS, a body read once, `signal` ends the call. The Rust build
+  accepts `await fetch(url, { method, headers, body, signal })` with `ok`, `status`, `statusText`, `headers.get()`,
+  `await res.text()` and `await res.json()`, and `await Promise.all([...])` over awaited calls runs them at once; any
+  other form stops the build and says what to write. `server.fetch` bounds every call the same way on both runtimes
+  (`timeoutMs` 10 s, `responseBytes` 5 MB, `redirects` 5, `connectionsPerHost` 64, an optional `allow` list of
+  hosts), with the same errors. The Rust server has one pooled client per process (keep-alive per origin, HTTP/2 by
+  ALPN, rustls with Mozilla's roots), put in the binary only when the app calls `fetch`; Workers send through
+  Cloudflare's own `fetch`.
+- 12c0f8a: Plugins (RFC 0031): `definePlugin()` from `fyrqo/server`, listed in `plugins` in `fyrqo.config.ts`. A plugin can
+  add `before` and `after` hooks, typed values on `ctx` (`derive`), a key in `rules` with a schema, routes, `onStart`
+  and `onStop`, build files and a config check. A plugin's key is a route rule like the built-in ones: set in the
+  config by path, per layout, page or endpoint, and per method, with the same precedence, and `null` turns it off;
+  `fyrqo routes` shows it. `derive` and `before` run in the list's order and `after` in reverse, around `src/hooks.ts`,
+  layouts, routes and methods; they enter after the 308, 429, 401, cross-site 403 and 413 refusals, just before the
+  guards, so a refused request runs no plugin code. The build bundles the config's plugin code into the server (the
+  config itself stays JSON), so `fyrqo dev`, `fyrqo preview` and every adapter run the same plugin values.
+  `fyrqo sync` writes `.fyrqo/types/plugins.d.ts`, so `ctx` has each installed plugin's values and `Rules` its keys
+  (`BuiltinRules` is the built-in keys alone). `onStart` and `onStop` also come to `src/hooks.ts`: on `fyrqo/serve` and
+  the Rust server `onStart` runs once every listener (and the admin port) is open, with requests waiting and readiness
+  `starting` meanwhile, and a throw closes the listeners and stops the start; `onStop` runs after the drain, before
+  the remaining connections close, within `server.shutdown.timeout`. Workers and functions start on the first request.
+  A page's `action` can now carry its own `route({ rules })`, the built-in keys included, over the page's. On the Rust
+  runtime a plugin runs through its Rust half, a `fyrqo::Plugin` made by a `#[fyrqo::plugin]` function; a plugin
+  without one gets a warning. `fyrqo/test` adds `pluginConformance`. An app without plugins runs none of this.
+- c92b27a: `reconcile(old, next)` from `fyrqo/store` gives back `next` with every part equal to the old value kept as the old object, so equal data updates nothing and one changed item re-renders only its row (array items matched by `id`, or `key`, else by position). Stores apply it to the server's snapshot, the saved copy and other tabs' changes, and `resource()` to its results; `reconcile: false` turns it off, `reconcile: { key }` changes the field.
+- ee06bb7: Render options: pages and `GET` endpoints take `prerender`, `revalidate` and `cache`, each a plain value or an
+  object, on both runtimes. `prerender` is `true` or `{ entries: () => [...] }`. `revalidate` is seconds or
+  `{ after, every, stale, tags }`: `every` refreshes a copy on a timer on `fyrqo/serve` and `fyrqo-server` (serverless
+  hosts get a build warning naming the route), `stale: false` never serves a stale copy, and `tags` are what the new
+  `revalidateTag()` drops. `cache` is a string, `false` (`no-store`) or `{ public, private, noStore, noCache,
+  mustRevalidate, immutable, maxAge, sMaxAge, staleWhileRevalidate }`, and wins over the header `revalidate` derives.
+  A `GET` endpoint's answer is cached like a page's, apart from a page at the same URL. A route with both `prerender`
+  and `revalidate` starts its cache with the copy the build rendered, then refreshes it on its schedule. A response
+  that sets a cookie or says `private`/`no-store` is never stored. See
+  [Rendering modes](https://www.fyrqo.com/docs/rendering#cached-and-refreshed-revalidate).
+  
+  **Upgrading:**
+  
+  - `export const entries = () => [...]` next to `prerender = true` becomes
+    `export const prerender = { entries: () => [...] }`. The old export stops the build and says so.
+  - `app.isr` is gone, and the config names the new keys: `isr.staleWhileRevalidate` is `app.revalidate.stale`,
+    `isr.serveStale: false` is `app.revalidate: { stale: false }`, and `isr.store`, `isr.maxEntries` and
+    `isr.maxHosts` are `app.cache: { store, maxEntries, maxHosts }`.
+  - A `CacheStore` passed as `app.cache` goes in `app.cache.store`. A store object in `fyrqo.config.ts` never reached
+    the built server (the options reach it as JSON); the build now says so: pass it to `createApp` instead.
+  - Workers KV entries are under `cache:` (`app.cache.store.prefix`), not `isr:`: the old copies are rendered again.
+- e2d5110: `resource` takes a source (`resource(() => id.value, (id, { signal }) => …)`): a new value aborts the old request,
+  and so does disposal. Resources with one `key` share one entry and one request, bounded by `gcTime` and
+  `maxEntries`; `staleTime`, `keepPrevious`, `retry` and `refetchOn` (focus, reconnect, interval) are new options,
+  and `status` and `updatedAt` join `data`, `loading` and `error`. `invalidate(key | prefix | test)` marks entries
+  stale and fetches the ones in use. `mutation` runs a write with an optimistic update that is undone, on its own,
+  when the write fails, and invalidates keys when it works (RFC 0016). Existing calls behave as before.
+- 712760a: `backend.routes` (`include` / `exclude`) chooses which routes a build serves, on both runtimes, replacing `backend.mode`. A path in any rule (route lists, `headers`, `rateLimit`) is now a base covering everything under it, by whole segments (`/api` matches `/api/users`, never `/apiary`); `*` is one segment and `{ path, exact: true }` one path. Routes left out are not bundled or prerendered and answer 404; the static server follows the lists; `--include` / `--exclude` and `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` narrow them at deploy time. Upgrading: `mode: 'api'` becomes `routes: { include: ['/api'] }`, `--mode api` becomes `--include /api`; a header or rate-limit rule like `/feed.xml` now also covers `/feed.xml/…`.
+- 9335ae5: Route rules (RFC 0019 §7): one model for `cache`, `rateLimit`, `headers`, `cors`, `bodyLimit`, `timeout`,
+  `revalidate` and `prerender`, at four levels: `rules` in the config by path, `export const rules` in a layout (for
+  everything below it), a page or an endpoint, and `rules` in one method's `route()`. The most specific level wins per
+  key, `null` turns a key off, and what a handler sets on its response still wins. `export const cache`, `rateLimit`,
+  `revalidate`, `prerender` and the `headers` config keep working as shorthands. Paths take `**` (any number of
+  segments). `revalidateTag()` can also purge a CDN by tag, only when the app asks: `app.cdn: { host }` for Cloudflare,
+  Vercel or Netlify (credentials from environment variables, both runtimes), or `cdn` in `src/hooks.ts` with the app's
+  own purge for any other CDN (TypeScript runtime). Tagged answers then carry the tag header. `fyrqo routes` prints each route's
+  effective rules and where each came from; the OpenAPI document shows rate limits and `Cache-Control` per operation.
+  On the static adapter a rate limit is a build error, and the other server-only rules are warnings. With `api.version`,
+  an endpoint picked by its version header has its version's route rules (and the path rules of the URL requested), and
+  a preflight gets the CORS of the version a request without the header would get; with `api.securityCheck: 'enforce'`,
+  a missing credential's 401 comes after a rate limit's 429 and before a body limit's 413. Both runtimes.
+  See [Route rules](https://www.fyrqo.com/docs/routing#route-rules).
+- eb39d1c: `fyrqo routes` lists every route (page, endpoint or both) and whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, and warns about a path that matches no route. `bun create fyrqo --include /api --exclude /api/internal` writes the lists into the new app's config. In a terminal, `bun create fyrqo` asks for what the flags leave out (name, TypeScript or Rust, where it deploys, which routes it serves); `--yes` or no terminal takes the defaults.
+- 93e5b9e: `route()` (params, query, body, responses) and a route's `search` take a schema from any source (RFC 0021): `s.*`,
+  any Standard Schema library (Zod 4, Valibot, ArkType, Effect Schema), a JSON Schema object (TypeBox, a generated
+  file, or one written `as const`, typed by the new `FromSchema`), or `type<T>()` for trusted input with no
+  validation. A library validates its own schemas; one with Standard JSON Schema output documents them and runs on
+  the Rust runtime, and `api.toJsonSchema` converts the others. A portable build names any input with no JSON Schema
+  form instead of failing on the Rust side. Each schema's JSON Schema is built once: `parse()`, every request and
+  every channel message used to rebuild it.
+- b90b520: A script inventory and change reports (RFC 0018, PCI DSS 4.0 requirements 6.4.3 and 11.6.1). `fyrqo build` writes
+  `dist/security/scripts.json`: every script each route's pages can run (inline ones by the `sha256-…` the CSP lists,
+  files by URL with the `sha384-…` SRI checks), why it is there, and the security headers each path gets. With
+  `security.report` (on in the strict preset), both runtimes compare each HTML page with it after the response, by
+  content and never by nonce, and report a script or security header that differs once per route and process: to
+  `securityReport` in `src/hooks.ts`, to a URL (`report: 'https://…'`, a JSON `POST`), or to the console. The response is
+  never held or changed. `security.scripts` lists the app's own scripts with why. See
+  [Headers & security](https://www.fyrqo.com/docs/security#script-inventory-and-change-reports).
+- 1559b32: APIs get security schemes, versions and deprecation headers (RFC 0019), on both runtimes:
+  
+  - `api.security` (OpenAPI Security Scheme objects), `api.defaultSecurity` and `route({ security })` fill the
+    document's `securitySchemes` and `security`. `security` takes only declared names once `fyrqo sync` has run.
+  - No behaviour change: by default (`api.securityCheck: 'document'`) the schemes are documentation, and checking the
+    credential stays the app's, in a guard or a `before` hook. `api: { securityCheck: 'enforce' }` opts in to a check
+    on both runtimes: a request without the credential an operation needs gets a `401` problem with
+    `WWW-Authenticate` before guards and hooks run.
+  - `credentials(hook)` from `fyrqo/client`: the typed client answers a `401` challenge with the credential, then sends
+    it with that operation's calls. Only the `'enforce'` check's own `401` (problem type
+    `tag:fyrqo.com,2026:missing-credential`) is sent again; an app's `401` is not.
+  - `api.version: { header: 'Api-Version' }` picks the `/v2/…` folder's endpoint by header; answers vary on it.
+  - `route({ deprecated: '2026-12-01', sunset: '2027-06-30' })` sends `Deprecation` (RFC 9745) and `Sunset`
+    (RFC 8594), and the typed client warns once per operation outside production.
+- 0541676: Store state handed from the server to the browser, and saved copies, use a serialized form that keeps `Date`, `Map`, `Set`, `BigInt`, `URL`, `RegExp`, `undefined`, `NaN`, `±Infinity`, `-0` and shared or circular references (RFC 0016). A value it can't keep is an error naming where it is (and, for a saved copy, the store), never dropped. Copies saved in plain JSON by an earlier version still read. The Rust runtime writes the same bytes, and now parses JSON numbers exactly as `JSON.parse` does (it could be one unit off in the last place).
+- 2cd1622: `server.profile` reads the server's memory while it runs, opt-in like `metrics` and `telemetry`, on the TS server
+  (Bun, Node, Deno), the Rust binary and `fyrqo dev`. `GET /_fyrqo/profile` answers the process's memory; `?heap`
+  downloads a heap profile: a V8 heap snapshot on Bun and Node (Chrome DevTools opens it), and on Rust, with
+  `profile: { heap: true }`, dhat's profile of every allocation by where it was made, from a binary built with the
+  profiler only then. Heap profiles hold the heap's contents, so outside `fyrqo dev` they need `FYRQO_PROFILE_TOKEN`,
+  and with it set the endpoint wants that bearer token.
+- 565da7d: The production server uses every core and leaves part of the CPU free (RFC 0026). `server.workers` (`'auto'`: every
+  core the process may use) runs that many worker threads on Rust and processes sharing the port on TypeScript (Bun
+  on Linux, Node, Deno on Linux), supervised: one that dies is started again, and a signal stops them all.
+  `server.reserve` (0.1) keeps that share of the CPU free: above it, new requests wait in a queue of `server.queue`
+  (1024), and a full queue answers `503` with `Retry-After: 1`, counted in the metrics; health and readiness answer at
+  once. `--workers` and `FYRQO_WORKERS` set the count at deploy time. A TypeScript app that keeps state in one
+  process's memory (the ISR cache, memory KV, rate limits, realtime channels) is told so when more than one worker
+  starts. Upgrading: a TypeScript server now starts one process per core; set `server.workers: 1` for the old behaviour.
+  The Rust profile endpoint reads its files off the worker threads.
+- 590ae86: Sessions can live in a store of the app's own (RFC 0018). `SessionStore` (`get`, `set` with a TTL, `delete`, by the
+  session's id) is exported from `fyrqo/server` with `kvSessionStore(kv, prefix)` and `memorySessionStore()`, and a
+  handler made in code takes one as `app.session.store`; in Rust, `fyrqo::session::SessionStore` and
+  `KvSessionStore`, given to `App::builder().session_store(…)`. The cookie then carries only the encrypted id, and
+  `regenerate()` and `destroy()` delete the old id from the store. A store that fails now fails the request with a 500
+  on both runtimes: the Rust runtime used to log a failed write or delete and send the answer anyway, so a sign-out
+  could leave the session alive in `ctx.kv`. A store object in `fyrqo.config.ts` is refused, as it would reach the
+  built server as JSON and quietly put sessions in the cookie.
+- 8d86702: Who can change a store (RFC 0016): `readonly(signal)` and `writable: false` (no `$patch`, `$reset` or `$revert` on its type); `routes` (the instance ends, with its saved copy, when client navigation leaves them; a development error elsewhere, on the server too); and `provideStore(def, fn, { key? })` for an instance of a part of the page.
+- 91f3743: Store lifecycle (RFC 0016): a baseline with `$revert`, `$commit`, `$dirty`, `$isDirty` and `$changes`; `$reset` by field; `$subscribe` and `select`; undo and redo with `history()` (`$undo`, `$redo`, `$canUndo`, `$canRedo`, `$batch`); an instance per key (`useStore(def, { key })`) and `$dispose`; `schema` (any Standard Schema) checking the server snapshot, saved copies and other tabs; `persist.maxAge`; the unsaved-changes guard (`guard: 'dirty'`); and, in development, `globalThis.__FYRQO_STORES__` for devtools.
+- 01ec6cf: Stores on the server (RFC 0016): one instance per request in hooks, guards, loaders, actions, endpoints and rendering (it was a fresh one outside rendering); `scope: 'session'` (kept in the session, saved when it changed), `'app'` (one per server instance, optionally saved to a `persist.storage` driver) and `'browser'`; `handoff` (`true`, `false` or the fields that may reach the HTML; `app` stores send nothing by default); and `$queue` for async read-modify-write steps one at a time.
+- 5949129: `app` stores and realtime rooms across server instances, through a broker the app brings (RFC 0016). `sync: true` on
+  an `app` store publishes each change through `drivers.pubsub` in `src/hooks.ts` and applies the other instances'
+  changes: per field, the later change wins on every instance (a time later than every change seen, then the instance's
+  id), an instance ignores its own messages, and only the same `persist.version` is taken. Without a broker it warns
+  once and stays per instance. `to(room)`, `broadcast` and `to('conn:<id>')` of a channel reach its connections on every
+  instance through the same broker. `PubSub` is the interface (text messages by topic), `memoryPubSub()` from
+  `fyrqo/server` the in-process one, and `pubsubConformance` from `fyrqo/test/drivers` checks an adapter of yours; no
+  broker client ships. The Rust runtime has the same (`fyrqo::pubsub`, `App::builder().pubsub(…)`), with the same
+  bytes, so TS and Rust instances can share a broker.
+- ebd5a68: Stores on the Rust runtime (RFC 0016): a `defineStore` module in portable TS compiles to Rust, with its signals,
+  computeds, getters, plain values and synchronous actions, and `useStore` works in components, loaders, actions,
+  endpoints and hooks there. The scopes are the TS runtime's: `request` per request, `session` kept in the session as
+  `fyrqo:<id>` (a session written by one runtime reads on the other), `app` per process behind a lock, `browser` fresh
+  per use. A page that uses a store renders the same HTML and hands the browser the same `fyrqo-state` bytes on both
+  runtimes. Async actions, `$queue`, `history`, resources and the other setup helpers, an `app` store saved by a
+  driver, and `provideStore` are compile errors that name them, for now. See
+  [State management](https://www.fyrqo.com/docs/state-management#stores-on-the-rust-runtime).
+- f921f19: Supply chain (RFC 0018 §7). `fyrqo build --sbom`, or `sbom: true`, writes the app's SBOM to `dist/sbom.cdx.json`
+  (CycloneDX 1.7): its npm packages as installed, with licenses and lockfile hashes, the packages bundled into the
+  browser build (Fyrqo's runtime among them) marked `fyrqo:bundle: client`, and with the Rust runtime the server binary
+  and the crates it is built from. Fyrqo's own releases now carry SBOMs for the npm packages and the crates, build
+  provenance attestations for the tarballs, `.crate` files and SBOMs (`gh attestation verify`), and CI builds the
+  tarballs and crates twice to check they are reproducible. See
+  [Supply chain](https://www.fyrqo.com/docs/security#supply-chain).
+- 5b47d3d: `server.telemetry` records a server span per request (continuing a W3C `traceparent` or starting a trace, sampled at `telemetry.sample`) and sends the spans and the metrics to an OpenTelemetry collector as OTLP/HTTP JSON, with no SDK to install. `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_EXPORTER_OTLP_HEADERS` win over the config. Access logs gain `traceId` and `spanId`, audit events `traceId`, and `platform.trace.traceparent` carries the trace to the app's own calls. The queue is bounded and flushed on shutdown. Both runtimes; the Rust binary sends to a collector over plain HTTP.
+- f78a7f7: Job helpers in `fyrqo/test` (RFC 0024). Nothing runs a job by itself in a test: `ctx.jobs.sent()` of `createContext`
+  and `app.jobs.sent()` of `loadApp` list what was sent, and `runJobs(app)` (or `runJobs(ctx)`, or `runJobs()` for every
+  open app) does at once what a server's runner would have done by the time `clock` says: due jobs, delayed jobs and
+  retries once due, and the schedules' ticks since the last call. It resolves with each run's `outcome` and `error`.
+  `createContext({ jobs: { name: module } })` checks sends by their schemas and runs them with the context's stores. On
+  `loadApp(root, { runtime: 'rust' })` the same tests run against the Rust server, built with test hooks (the new
+  `test` feature of `fyrqo-server`, which `fyrqo build` never turns on), and `clock` moves the server's time too.
+  
+  `createContext()`'s `ctx.sent` (new in this release) is `await ctx.jobs.sent()`.
+- 3b9f745: `fyrqo/test` (RFC 0024): `loadApp(root, { runtime: 'rust' })` builds the app for the Rust runtime, starts the binary on a free port, and lets the same `testClient` tests run against it, so an app checks both runtimes with one suite. `testClient(app).as(values)` gives a client signed in with a real session cookie (both runtimes open it). `mockFetch` matches path parameters (`{id}`, `[id]`, `[...rest]`) and types the answers of the app's own operations. `loadApp` serves public files, takes `dev: false` for a production build, and `close()` (or `await using`) removes its build. Importing `fyrqo/test` from the app's own modules now fails the server build too, not only the browser build.
+- a327112: `fyrqo/test` (RFC 0024): test an app at every level with `bun test`. `render` and `user` mount components and islands with live signals (preload `fyrqo/test/dom`), `html` and `hydrate` check the server HTML and its hydration, `createContext` calls loaders, actions and endpoints with in-memory storage, `testStore` gives a fresh store per test, `testClient` and `loadApp` call the whole app in-process with a cookie jar, and `clock` and `mockFetch` control time and the network.
+- e6bc209: `server.tls` (or `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY`) serves HTTPS from the built server: HTTP/2 or HTTP/1.1 by ALPN on one port, and on the Rust server HTTP/3 over QUIC on the same port, announced with `Alt-Svc`. A renewed certificate is used without a restart (Rust, Node; `server.tls.reload`). On Rust, `fyrqo build` adds the TLS stack (fyrqo-server's new `tls` feature) only when the config sets `server.tls`.
+- 21d2c2a: Typed errors, response validation and a sturdier client (RFC 0019). The typed client's errors are typed by the statuses an endpoint declares in `responses`: `isApiError<typeof getUser>(e)` narrows `e.problem` by `e.status`, and `throw: false` resolves to `{ ok: true, data } | { ok: false, status, problem }` instead of throwing (`ApiResult`, `ApiErrorOf`). In `fyrqo dev` and tests, each endpoint's answer is checked against its declared schema, and a mismatch becomes a 500 problem naming the operation and the fields, with the same bytes on both runtimes; `api.validateResponses` turns it on or off per stage, and production builds carry none of it. `createClient` and each call take `timeout` (per try, `AbortSignal.timeout` semantics, combined with the call's `signal`), `retry` with `backoff()` (idempotent methods or an `Idempotency-Key`, exponential backoff with full jitter, `Retry-After` honoured), and `onRequest`, `onResponse` and `onError` hooks. An empty answer body now reads as `undefined` instead of `''`. See [Typed errors](https://www.fyrqo.com/docs/openapi#typed-errors).
+- b7a7a2b: Typed forms (RFC 0019, RFC 0021). A page's `action` can `implement` a contract (a `POST` to the page), or be a
+  `route({ body }, …)`, with a body schema of any source: `s.*`, JSON Schema, or a Standard Schema library. The post is
+  validated before the action runs, form fields converted by the schema first, on both runtimes. Invalid input renders
+  the page again with a `400`, and `form.values`, `form.errors` and `form.issues` typed from the schema: a form that
+  shows its errors without JavaScript. A validation-only library schema in an action fails a Rust build, as a route's
+  does. See [Typed forms](https://www.fyrqo.com/docs/data-loading#typed-forms).
+- f733d53: Webhooks that follow the Standard Webhooks specification, on both runtimes (RFC 0019). `sign(payload, secret)` from `fyrqo/server` returns the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers for a delivery. `verifyWebhook(request, secret)` checks the signature (constant time, several signatures, a list of secrets for rotation), the timestamp's window (`tolerance`, 300 s by default) and replays (in memory, bounded, or `store: ctx.kv`), returns `{ id, timestamp, body, payload }`, and throws a `400`, `401` or `409` `HttpError` otherwise. `api.webhooks` lists the events an app sends in the OpenAPI document's `webhooks`, with their payload schemas, and types them as `ApiWebhooks` in `fyrqo/client`.
+
+### Patch Changes
+
+- 11800de: A page with client navigation goes into the back/forward cache again. The router saved the scroll position with
+  `history.replaceState` on `pagehide`, also when the page was being put into the cache, and Chrome evicts a page that
+  writes history then (Lighthouse: "Page prevented back/forward cache restoration"). It now writes it only when the
+  page is unloaded for good; a cached page comes back with its scroll position anyway.
+- dfff199: A client that disconnects mid-request is no longer reported as an application error: the abort of
+  `ctx.request.signal`, or an `AbortError` from work made with it, reaches neither `handleError` nor the error log
+  (`fyrqo dev` prints one quiet line), and the unread answer is a 499. Other errors are reported as before, even
+  after the client left. The Rust server already ends the handler with the connection and reports nothing.
+- f5d2146: The Rust server compresses a page many visitors get the same bytes of once, not on every request. Each brotli run
+  allocated about 1 MB of tables, which raised the server's peak memory under load by 9 MB (now 32 MB, as before).
+  A cached copy is keyed by a SHA-256 of the body, so it only ever stands for the same bytes, and an answer private
+  to one client (`Set-Cookie`, `Cache-Control: private` or `no-store`) is never kept.
+- f0f75f0: Client navigation leaves a defined custom element as it is while the server sends the same markup for it, and replaces it with a new one when the markup changes. It used to make the element's attributes and children those the server sent, which stripped the roles, states, slots and tab stops a component library's element (`<pm-segmented>`, `<pm-tabs>`) sets on itself and its children: after a navigation to the same page, a Prismora segmented control lost its radios' roles and keyboard access.
+- 6b24b1a: `fyrqo dev` updates open pages in place instead of reloading them: a page, component or server change is morphed into the page (scroll, focus, typed input, unchanged islands and stores keep their state), a CSS-only change swaps the stylesheets, and only a config change reloads. Every file the build reads is watched, so a package linked from outside the project (`file:`, `link:`, a workspace) or CSS and modules imported from another folder update the page too.
+- 3fabc32: Client navigation no longer runs an inline module script again when it brings back one it has already run. Chromium keeps every inline module it runs until the page closes, so the island loader, run again on each visit to a page with islands, grew the page by about 1 KB per navigation. Code that should run on every page listens to `fyrqo:navigate-end`.
+- dfff199: The Rust server answers a `route()` or page-action body over `bodyLimit` that has no `Content-Length` with the 413, as
+  the TS server does, instead of reading it as a missing body (a 400). A client that leaves while the first request
+  waits for `onStart` (hosts that start on first request) gets a 499 and the app runs nothing for it.
+- 4c3f05e: The Node server lets go of a streamed page as soon as the visitor leaves. It used to keep the render and its brotli
+  compressor until the process ended (about 200 KB each) when the visitor left while the page waited for its next part.
+- 841617e: Two public types are stricter, found by the new type tests of every export (RFC 0020). `provide(ctx, value, fn)`
+  checks `value` against the context's type instead of widening the type to fit it: `provide(theme, 'blue', fn)` on a
+  `'light' | 'dark'` context is now a type error. `render()` of `fyrqo/test` takes what a component renders
+  (`JSX.Element`, or a function that returns one) instead of `unknown`.
+- 9726231: Rust runtime: routes are matched without regular expressions (14× faster per lookup, the same matches as the TS router, checked against it); session keys are derived once instead of per request; a schema's `pattern` is compiled once in both runtimes; and the `format` rules (`email`, `uri`, `uuid`, dates) and number parsing are one source for both runtimes, so an email with a non-ASCII space is now rejected by Rust as it was by TS. Dependencies updated to their current lines (RustCrypto AES-GCM 0.11, HKDF 0.13, SHA-2 0.11, rusqlite 0.44, syn 3), and gzip uses the zlib-rs backend.
+- 73c14c7: Back and Forward to a reading position the page is not tall enough for yet no longer lose it. The browser stopped the restore short, and the router wrote that shorter position into the history entry when the scroll ended, so a page that restores its own place, or a reload, went to the wrong place. The entry now keeps the position the visitor left, the router goes there as the page grows, and it gives up once the visitor scrolls.
+- cbbfcfa: An app with `app.session` and no session keys in production no longer makes an error on every request: its keys
+  are read once, and the requests that don't use the session cost what they did without one (under load, a fifth
+  less memory). The Rust runtime no longer copies the page's head scripts and island loader on every render when
+  there is no CSP nonce; the loader is made once.
+- 01ca56e: The static adapter lists, at the end of the build, the routes a static host can't serve and why (a dynamic route without `prerender = { entries }`, an endpoint's other methods, a page's `action`), where it used to name only dynamic pages and skip the rest without a word.
+
 ## 0.10.0
 
 ### Minor Changes

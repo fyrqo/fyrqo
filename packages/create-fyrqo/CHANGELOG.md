@@ -1,5 +1,12 @@
 # create-fyrqo
 
+## 0.8.0
+
+### Minor Changes
+
+- eb39d1c: `fyrqo routes` lists every route (page, endpoint or both) and whether `backend.routes`, narrowed by `--include` / `--exclude`, serves it, and warns about a path that matches no route. `bun create fyrqo --include /api --exclude /api/internal` writes the lists into the new app's config. In a terminal, `bun create fyrqo` asks for what the flags leave out (name, TypeScript or Rust, where it deploys, which routes it serves); `--yes` or no terminal takes the defaults.
+- 777a480: New apps start with `security: { preset: 'strict' }`: a CSP with Trusted Types, Subresource Integrity, `DENY` framing, COOP and CORP `same-origin`, a Permissions-Policy and HSTS.
+
 ## 0.7.5
 
 ### Patch Changes
