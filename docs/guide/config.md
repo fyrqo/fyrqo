@@ -433,18 +433,31 @@ that none is left.
 | A `modulepreload` for each `client:load` island | `app.islands.preload: false` |
 | A preload for the stylesheet's basic-Latin fonts | `fontPreloads: 0` |
 | `fetchpriority="high"` on the first large image of a page | `images.priority: false` |
-| A weak `ETag`, and a 304 when it matches, on pages and `json()` answers | `app.etag: false` |
-| An `ETag`, and a 304, on static files | `server.static.etag: false` |
+| A 403 for a form posted from another site (CSRF) | `app.csrf: false` (or `app.trustedOrigins` for some sites) |
+| A 308 from `/about/` to `/about` | `app.trailingSlash: 'ignore'` (both serve the page) or `'always'` (the other way) |
 | `Last-Modified`, and a 304, on static files | `server.static.lastModified: false` |
 | `Range` requests on static files | `server.static.ranges: false` |
-| Compression of text responses (`br`, `gzip`) | `server.compression: false` |
-| `X-Content-Type-Options: nosniff` | `security.contentTypeOptions: false` |
-| `Referrer-Policy: strict-origin-when-cross-origin` | `security.referrerPolicy: false` |
 | Route types written to the work folder | `routes.types: false` |
 
 `server.*` options are read by Fyrqo's own servers (`fyrqo/serve` and the Rust server); on a host that serves the
 files itself (Cloudflare, Vercel, Netlify, a static host) that host decides. The built-in page for an error without
 an [error page](/docs/error-handling) of yours is fixed: add one to replace it.
+
+## Off by default
+
+These change a response, so Fyrqo does them only when the config asks (RFC 0031). A test builds an app with an
+empty config and checks that none shows, then with each one on and checks that each does.
+
+| What Fyrqo can do | Turn it on with |
+| --- | --- |
+| A weak `ETag`, and a 304 when it matches, on pages and `json()` answers | `app.etag: true` |
+| An `ETag`, and a 304, on static files | `server.static.etag: true` |
+| Compression of text responses (`br`, `gzip`) | `server.compression: true` (or its settings) |
+| `X-Content-Type-Options: nosniff` | `security.contentTypeOptions: 'nosniff'` |
+| `Referrer-Policy` | `security.referrerPolicy: 'strict-origin-when-cross-origin'` (or another policy) |
+
+`security.preset: 'strict'` turns on both headers with every other strict value. A CDN or reverse proxy in front
+often compresses and validates already: turn these on where nothing else does.
 
 ## Defaults that are not options
 
