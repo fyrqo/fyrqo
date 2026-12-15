@@ -18,9 +18,12 @@ const pemOf = (value: string, what: string): string => {
   try {
     return readFileSync(value, 'utf8')
   } catch (e) {
-    // The path and the reason only: never the file's text, which may be the key.
+    // The reason only: never the value, which may be a key pasted without its PEM header (an Ed25519 key in base64
+    // is as short as a path), nor the file's text.
     const code = e instanceof Error && 'code' in e ? String(e.code) : 'unreadable'
-    throw new Error(`[fyrqo] server.tls.${what}: can't read ${value} (${code})`)
+    throw new Error(
+      `[fyrqo] server.tls.${what}: can't read the file it names (${code}): give a PEM file or the PEM text`,
+    )
   }
 }
 

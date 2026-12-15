@@ -155,3 +155,15 @@ describe('server.tls', () => {
     }
   })
 })
+
+test('an unreadable cert or key never puts its value in the error: it may be a key without its PEM header', async () => {
+  const { loadTls } = await import('../../src/serve/hosts/certs.ts')
+  // An Ed25519 private key in base64, as short as a path.
+  const bare = 'MC4CAQAwBQYDK2VwBCIEIBu0jfK0qM8rIc3uQ0vKpbSIzwh4ef/A5sGNbrBpN+8x'
+  const error = await loadTls({ cert: bare, key: bare }, []).then(
+    () => '',
+    (e: unknown) => String(e),
+  )
+  expect(error).toContain("server.tls.cert: can't read the file it names")
+  expect(error).not.toContain(bare)
+})

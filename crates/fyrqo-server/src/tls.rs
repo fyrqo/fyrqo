@@ -25,8 +25,14 @@ fn pem_pair(cert: &str, key: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
         if is_pem(value) {
             Ok(value.as_bytes().to_vec())
         } else {
-            // The path and the reason only: never the file's text, which may be the key.
-            std::fs::read(value).map_err(|e| format!("[fyrqo] server.tls.{what}: can't read {value} ({})", e.kind()))
+            // The reason only: never the value, which may be a key pasted without its PEM header (an Ed25519 key in
+            // base64 is as short as a path), nor the file's text.
+            std::fs::read(value).map_err(|e| {
+                format!(
+                    "[fyrqo] server.tls.{what}: can't read the file it names ({}): give a PEM file or the PEM text",
+                    e.kind()
+                )
+            })
         }
     };
     Ok((read(cert, "cert")?, read(key, "key")?))

@@ -193,7 +193,7 @@ fn a_self_signed_certificate_is_kept_and_renewed() {
         let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64;
         fyrqo::js::iso_string(ms + (days * 86_400_000) as f64)
     };
-    assert!(not_after > in_days(89) && not_after <= in_days(91), "{not_after}");
+    assert!(not_after > in_days(89) && not_after <= in_days(91), "a self-signed certificate is valid for 90 days");
     // A restart with the same names: the same certificate.
     let (again, _, made) = self_signed_files(&dir, &names, 90).unwrap();
     assert!(!made);
@@ -368,4 +368,14 @@ fn tempdir(name: &str) -> PathBuf {
 
 fn local() -> Vec<String> {
     ["--port", "0", "--host", "127.0.0.1"].map(String::from).to_vec()
+}
+
+#[test]
+fn an_unreadable_cert_or_key_never_puts_its_value_in_the_error() {
+    // An Ed25519 private key in base64, without its PEM header: as short as a path.
+    let bare = "MC4CAQAwBQYDK2VwBCIEIBu0jfK0qM8rIc3uQ0vKpbSIzwh4ef/A5sGNbrBpN+8x";
+    let tls = fyrqo_server::spec::TlsOptions { cert: Some(bare.into()), key: Some(bare.into()), ..Default::default() };
+    let error = fyrqo_server::tls::Certs::new(tls).err().unwrap_or_default();
+    assert!(error.contains("server.tls.cert: can't read the file it names"), "the error names the option");
+    assert!(!error.contains(bare), "the error never repeats the value");
 }
