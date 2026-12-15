@@ -480,6 +480,14 @@ section includes one example repository per topology, each tested in CI.
   schema of its status (or `default`) becomes a `500` problem, `detail` naming the status and the operation
   (`GET /api/users/[id]`) and `errors` the fields, logged as well; the same bytes on both runtimes. Undeclared
   statuses, other media types and `HEAD` pass.
+- **Typed forms (§2):** `implement(contract, handler)` is also a page's `action`. The contract is a `POST` to the
+  page (any other method or path fails the build). The post is validated before the handler runs, on both runtimes;
+  invalid input renders the page again with a `400`, and `form` is `{ values, errors, issues }`: the fields as sent
+  (text), the first message of each invalid field, and every issue as a `400` problem lists them. `PageProps` types
+  `form.values` and `form.errors` by the body's fields (a wrong name is a type error). The handler may return data
+  for the page or a `Response`; each side's fields read as `undefined` on the other, so neither needs narrowing. A
+  `json()` answer is an endpoint's and a type error there. `FormInvalid`, `FormValues`, `FieldErrors` and `FormSubmitted` are exported
+  types of `fyrqo/openapi`.
 - **Client (§5):** `timeout` bounds each try (`AbortSignal.timeout`, combined with the call's `signal` through
   `AbortSignal.any`). `retry` is a policy, `(failure) => ms | undefined`; `backoff()` is the built-in one, a module
   of its own so apps that don't retry carry none of it (idempotent methods or an `Idempotency-Key`, network

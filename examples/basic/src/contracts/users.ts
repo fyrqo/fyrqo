@@ -21,3 +21,17 @@ export const getUser = contract({
   }),
   responses: { 200: User, 404: Problem },
 })
+
+/**
+ * A form's contract: the signup page's `action` implements it, so its fields are validated on both runtimes and
+ * `form.values` and `form.errors` are typed in the page.
+ */
+export const signup = contract({
+  method: 'POST',
+  path: '/signup',
+  body: s.object({
+    name: s.string().min(1).max(40),
+    email: s.string().email(),
+    age: s.integer().min(18),
+  }),
+})

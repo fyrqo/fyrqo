@@ -3,18 +3,20 @@
  * the server implements it, and islands, tests and other services import it.
  */
 import type { RequestContext } from '#router'
+import type { ActionForm, AnswersJson } from './form.ts'
 import type { HttpMethod } from './helpers.ts'
 import {
   type OkBody,
   type Responses,
   type ResponseTypes,
+  type RouteHandler,
   type RouteInput,
   type RouteSpec,
   type RouteTypes,
-  route,
   type TypedRouteHandler,
+  validated,
 } from './route.ts'
-import type { SchemaSource } from './source.ts'
+import type { InferInput, SchemaSource } from './source.ts'
 
 /** An endpoint's contract: `contract({ method, path, …schemas })`. */
 export interface Contract<
@@ -56,9 +58,18 @@ export interface ContractHandler<C extends Contract>
   readonly contract: C
 }
 
+/** A page `action` that implements a contract: `form` is the fields' state, or what the handler returned. */
+export interface ContractAction<C, B, T> extends RouteHandler {
+  readonly contract: C
+  /** Types only: the page's `form`. */
+  readonly '~form'?: ActionForm<InferInput<B>, Exclude<T, Response>>
+}
+
 /**
  * The server side of a contract: validated, typed input, and a response that must match the contract's 2xx body
  * (a `json()` of another type is a type error). The build checks the contract's method and path are the route's.
+ * As a page `action`, invalid input renders the page again with typed `form.values` and `form.errors` (a 400), and
+ * the handler may return data for the page.
  */
 export function implement<
   M extends HttpMethod,
@@ -72,6 +83,31 @@ export function implement<
   handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => Answer<Rs> | Promise<Answer<Rs>>,
 ): TypedRouteHandler<P, Q, B, OkBody<Rs>, ResponseTypes<Rs>> & {
   readonly contract: Contract<M, Path, P, Q, B, Rs>
-} {
-  return Object.assign(route(c, handler), { contract: c })
+}
+export function implement<
+  M extends HttpMethod,
+  Path extends string,
+  P extends SchemaSource | undefined,
+  Q extends SchemaSource | undefined,
+  B extends SchemaSource | undefined,
+  Rs extends Responses,
+  T,
+>(
+  c: Contract<M, Path, P, Q, B, Rs>,
+  handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => T | Promise<T>,
+  // A `json()` answer is an endpoint's: as a page action, it would be sent instead of the page.
+  ...json: AnswersJson<T> extends true ? [notAnAction: never] : []
+): ContractAction<Contract<M, Path, P, Q, B, Rs>, B, T>
+export function implement<
+  M extends HttpMethod,
+  Path extends string,
+  P extends SchemaSource | undefined,
+  Q extends SchemaSource | undefined,
+  B extends SchemaSource | undefined,
+  Rs extends Responses,
+>(
+  c: Contract<M, Path, P, Q, B, Rs>,
+  handler: (ctx: RequestContext, input: RouteInput<P, Q, B>) => unknown,
+): RouteHandler & { readonly contract: Contract<M, Path, P, Q, B, Rs> } {
+  return Object.assign(validated(c, handler), { contract: c })
 }

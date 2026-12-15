@@ -15,8 +15,15 @@ import {
   runAfter,
   runBefore,
 } from '#router'
+import { type FormInvalid, type FormOutcome, formState } from './form.ts'
 import { s } from './schema.ts'
-import { type InferSource, type Resolved, resolveSchema, type SchemaSource } from './source.ts'
+import {
+  type InferInput,
+  type InferSource,
+  type Resolved,
+  resolveSchema,
+  type SchemaSource,
+} from './source.ts'
 import type { Issue } from './validate.ts'
 
 export interface ResponseSpec {
@@ -116,6 +123,8 @@ export interface RouteTypes<P, Q, B, R, Rs = Record<never, never>> {
 /** A `route()` endpoint with its input and response types (for the typed client). */
 export interface TypedRouteHandler<P, Q, B, R, Rs = Record<never, never>> extends RouteHandler {
   readonly '~types'?: RouteTypes<P, Q, B, R, Rs>
+  /** Types only: what a page `action` made with it gives the page as `form` (the fields are the body's). */
+  readonly '~form'?: FormOutcome<FormInvalid<InferInput<B>>, Response>
 }
 
 /** The data of a `json()` response (`TypedResponse<T>`), `unknown` for a plain `Response`. */
@@ -148,6 +157,11 @@ export interface RouteHandler {
     RouteSpec<SchemaSource | undefined, SchemaSource | undefined, SchemaSource | undefined>,
     'before'
   >
+  /**
+   * As a page `action`: the same validation, but invalid input is the form's state (`invalid`), which the page
+   * renders with a 400, instead of a problem response. Otherwise what the handler returned (`value`).
+   */
+  '~submit'(ctx: RequestContext): Promise<FormOutcome<unknown, unknown>>
 }
 
 export interface ProblemDetails {
@@ -289,6 +303,8 @@ interface Sources {
 interface Read {
   input: { params: unknown; query: unknown; body: unknown }
   issues: Issue[]
+  /** The body as it was sent (form fields as text), before validation. */
+  raw?: unknown
 }
 
 /** `f(r)`: now when `r` is a value, once it settles when a promise. A synchronous validator costs no microtask. */
@@ -303,6 +319,7 @@ function then<T, U>(r: T | Promise<T>, f: (v: T) => U | Promise<U>): U | Promise
 function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read> {
   const issues: Issue[] = []
   const input = { params: ctx.params as unknown, query: {} as unknown, body: undefined as unknown }
+  let raw: unknown
   const into =
     (key: keyof Read['input']) =>
     (r: { value: unknown; issues: Issue[] }): void => {
@@ -313,6 +330,7 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
   const readBodyNow = (): void | Promise<void> =>
     body &&
     readBody(ctx.request).then((b) => {
+      raw = b.value
       if (b.issue) issues.push({ path: '/body', message: b.issue })
       else if (b.value === undefined) {
         if (!body.optional()) issues.push({ path: '/body', message: 'Required' })
@@ -327,7 +345,7 @@ function readSources(ctx: RequestContext, sources: Sources): Read | Promise<Read
             query.check(rawQuery(query.json, ctx.url.searchParams), '/query', true),
             into('query'),
           ),
-        () => then(readBodyNow(), () => ({ input, issues })),
+        () => then(readBodyNow(), () => ({ input, issues, raw })),
       ),
   )
 }
@@ -428,17 +446,33 @@ export function route<
   spec: RouteSpec<P, Q, B, Rs, H>,
   handler: (ctx: HookRequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>,
 ): RouteHandler {
+  return validated(spec, handler)
+}
+
+/**
+ * The handler of `route()` and `implement()`: input validated by the spec, then its `before` hooks, the handler and
+ * its `after` hooks. Called as an endpoint, invalid input is a 400 problem; as a page action (`~submit`), it is the
+ * form's state.
+ */
+export function validated<
+  P extends SchemaSource | undefined,
+  Q extends SchemaSource | undefined,
+  B extends SchemaSource | undefined,
+>(
+  spec: RouteSpec<P, Q, B, Responses>,
+  handler: (ctx: HookRequestContext, input: RouteInput<P, Q, B>) => unknown,
+): RouteHandler {
   // Resolved on the first request, then kept: no schema is rebuilt per request (RFC 0021).
   let sources: Sources | undefined
-  const fn = (async (ctx: RequestContext) => {
+  const read = (ctx: RequestContext): Read | Promise<Read> => {
     sources ??= {
       params: spec.params && resolveSchema(spec.params),
       query: spec.query && resolveSchema(spec.query),
       body: spec.body && resolveSchema(spec.body),
     }
-    const read = readSources(ctx, sources)
-    const { input, issues } = read instanceof Promise ? await read : read
-    if (issues.length > 0) return invalid(issues)
+    return readSources(ctx, sources)
+  }
+  const run = async (ctx: RequestContext, input: Read['input']): Promise<unknown> => {
     const typed = input as RouteInput<P, Q, B>
     const before = spec.before
     const hooked = routed(ctx)
@@ -448,9 +482,20 @@ export function route<
           hooked,
         )
       : undefined
-    const response = early ?? (await handler(hooked, typed))
-    return spec.after ? runAfter(spec.after, hooked, response) : response
+    const out = early ?? (await handler(hooked, typed))
+    return spec.after && out instanceof Response ? runAfter(spec.after, hooked, out) : out
+  }
+  const fn = (async (ctx: RequestContext) => {
+    const r = read(ctx)
+    const { input, issues } = r instanceof Promise ? await r : r
+    return issues.length > 0 ? invalid(issues) : run(ctx, input)
   }) as RouteHandler
   fn.openapi = spec
+  fn['~submit'] = async (ctx) => {
+    const { input, issues, raw } = await read(ctx)
+    return issues.length > 0
+      ? { invalid: formState(raw, issues) }
+      : { value: await run(ctx, input) }
+  }
   return fn
 }

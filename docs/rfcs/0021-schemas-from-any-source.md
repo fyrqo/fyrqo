@@ -124,3 +124,10 @@ Additive: `s.*` keeps working unchanged and gets faster.
   the Rust runtime. A `responses` entry is a `ResponseSpec` when it has `schema` or `contentType` (or only a
   `description`), else a schema. A body is optional when its library accepts `undefined`. Query and form strings
   are coerced by the source's JSON Schema, when it has one, before its library validates them.
+- **Actions and forms as built:** a page `action` made with `implement(contract, …)` (RFC 0019) or `route(spec, …)`
+  validates the post with the spec's schemas, of any source, by the same rules as `route()`: form strings coerced
+  by the source's JSON Schema, then its library. Invalid input renders the page with a `400` and `form` set to
+  `{ values, errors, issues }` (the fields as sent, the first message of each, every issue), typed from the body's
+  input type. The spec reaches the Rust runtime as `ACTION <pattern>` in `operations.json`, and a validation-only
+  schema there is a build gap like a route's (`ACTION /signup body`; `portable: false` keeps it on the TS runtime).
+  Page actions are not in the OpenAPI document: they answer with HTML.

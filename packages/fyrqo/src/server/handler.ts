@@ -1212,6 +1212,7 @@ export function createHandler(app: App): Handler {
     loading?: LoadingModule,
   ): Promise<Response> {
     let form: unknown
+    let status = 200
     const method = ctx.request.method
     if (method !== 'GET' && method !== 'HEAD') {
       if (!page.action)
@@ -1220,16 +1221,22 @@ export function createHandler(app: App): Handler {
         ctx.audit('csrf.refused', { path: ctx.url.pathname })
         return new Response('Cross-site form submission', { status: 403 })
       }
-      const result = await page.action(ctx)
-      if (result instanceof Response) return withHeaders(result, headers)
-      form = result
+      // An action made with `implement()` or `route()` validates the post: invalid input renders the page again,
+      // with the values and field errors as `form`, and a 400 (RFC 0019).
+      const submit = page.action['~submit']
+      const outcome = submit ? await submit(ctx) : { value: await page.action(ctx) }
+      if ('invalid' in outcome) {
+        form = outcome.invalid
+        status = 400
+      } else if (outcome.value instanceof Response) return withHeaders(outcome.value, headers)
+      else form = outcome.value
     }
     const response = await renderTree(
       page,
       layouts,
       ctx,
       headers,
-      200,
+      status,
       () => page.loader?.(ctx),
       page.loader !== undefined,
       (data) => {

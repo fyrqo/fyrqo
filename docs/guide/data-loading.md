@@ -86,6 +86,61 @@ export default function Subscribe({ form }: PageProps<'/subscribe'>) {
 > [!IMPORTANT]
 > Actions reject cross-site submissions: a `POST` whose `Origin` header doesn't match the site gets a `403`. Pages without an `action` answer `405` to non-GET requests.
 
+### Typed forms
+
+An action can validate its fields with a schema instead of reading them by hand. Write the form's [contract](/docs/openapi#contract-first), a `POST` to the page, and `implement` it:
+
+```tsx title="src/routes/signup/+page.tsx"
+import type { PageProps } from 'fyrqo'
+import { contract, implement, s } from 'fyrqo/openapi'
+import { redirect } from 'fyrqo/server'
+
+const signup = contract({
+  method: 'POST',
+  path: '/signup',
+  body: s.object({ email: s.string().email(), age: s.integer().min(18) }),
+})
+
+export const action = implement(signup, async (ctx, { body }) => {
+  // body: { email: string; age: number }, already valid. `age` arrived as text and is a number here.
+  if (await taken(body.email)) return { taken: true }
+  await createAccount(body)
+  throw redirect('/welcome')
+})
+
+export default function Signup({ form }: PageProps<'/signup'>) {
+  return (
+    <form method="post">
+      <input name="email" value={form?.values?.email ?? ''} />
+      {form?.errors?.email && <p role="alert">{form.errors.email}</p>}
+      <input name="age" value={form?.values?.age ?? ''} />
+      {form?.errors?.age && <p role="alert">{form.errors.age}</p>}
+      {form?.taken && <p role="alert">That email has an account</p>}
+      <button>Sign up</button>
+    </form>
+  )
+}
+```
+
+The post is read and checked before the action runs, with the same rules and messages on the [TS and Rust runtimes](/docs/runtimes):
+- **Form fields are text.** Each one is converted to the type the schema asks for (`"36"` to `36` for an integer), then validated.
+- **Valid input** runs the action with typed `params`, `query` and `body`. What it returns becomes `form`, as for any action, and a thrown or returned `Response` (a redirect) is sent as is.
+- **Invalid input** doesn't run the action. The page renders again with a `400`, and `form` holds:
+
+| Field | What it holds |
+| --- | --- |
+| `form.values` | What was sent, as text, by field name: put it back in the inputs |
+| `form.errors` | The first message of each invalid field: `form.errors.email` |
+| `form.issues` | Every issue, as `{ path, message }`, like a `400` problem's `errors`: also those of the params, the query and the body as a whole |
+
+`PageProps<'/signup'>` types all of it from the schema: `form.errors.emial` is a type error, and `form.values.age` is a `string`. Each side's fields read as `undefined` on the other: `form.errors` on what the action returned, `form.taken` on the invalid state. So `form?.errors?.email` and `form?.taken` work without narrowing.
+
+It works without JavaScript: the browser posts the form and gets the page back with the errors. With [client navigation](/docs/navigation#forms), the same answer is swapped in place.
+
+**Any schema source.** The body can be `s.*`, a JSON Schema object (TypeBox, a generated file), or any [Standard Schema](https://standardschema.dev) library, such as Zod or Valibot. A library's JSON Schema (from Standard JSON Schema, or the `api.toJsonSchema` converter) converts the fields before the library validates them. A library rule with no JSON Schema form still works on the TS runtime, which gets the fields as text. The Rust runtime can't run it, so a build for it fails and names the action (`ACTION /signup body`), as it does for an [endpoint](/docs/openapi#schemas-from-any-library). A TS-only app sets `portable: false`.
+
+The contract's path is the page's route, and its method is `POST`: the build fails on any other. A contract holds only schemas, so a page can share it with the island or test that posts the same form. Without a contract, `export const action = route({ body }, handler)` validates the same way. Its handler returns a `Response`, usually a redirect.
+
 ## Endpoints
 
 `+server.ts` exports one function per HTTP method:

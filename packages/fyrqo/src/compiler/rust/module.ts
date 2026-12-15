@@ -145,9 +145,18 @@ export function scanModule(
         if (exported && kind === 'hooks' && name === 'drivers')
           throw new PortableError(HINT.drivers, file, source, v.start)
         const init = v.init ? unwrapTs(v.init) : null
-        const routed = d.kind === 'const' && kind === 'endpoint' ? routeHandler(init) : undefined
+        // A page's `action` may be a `route()` or `implement()` too (RFC 0019): its spec is `ACTION <pattern>`.
+        const routes = kind === 'endpoint' || (kind === 'page' && name === 'action')
+        const routed = d.kind === 'const' && routes ? routeHandler(init) : undefined
         if (routed) {
           const hooks = routeHooks(init, file, source)
+          if ((hooks.before || hooks.after) && kind === 'page')
+            throw new PortableError(
+              "A page action's own `before` and `after` are not portable: export them from the page instead.",
+              file,
+              source,
+              v.start,
+            )
           if (hooks.before || hooks.after)
             scan.options.methods = { ...scan.options.methods, [name]: hooks }
           scan.locals.set(name, {
@@ -769,7 +778,8 @@ function handler(
       'payload',
       inner,
     )
-  if (input && (kind === 'response' || kind === 'before'))
+  // A page action that implements a contract (`implement(contract, async (ctx, { body }) => …)`) gets it too.
+  if (input && (kind === 'response' || kind === 'before' || kind === 'data'))
     binds += em.bindPattern(
       input.type === 'TSParameterProperty' ? input.parameter : input,
       'ctx.input()',

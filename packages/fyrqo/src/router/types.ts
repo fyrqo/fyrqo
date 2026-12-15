@@ -227,9 +227,20 @@ type ModuleLoaderData<Mod> = Mod extends { loader: (...a: never[]) => infer T }
 export type ActionData<Mod> = Mod extends `/${string}`
   ? ModuleActionData<PageOf<Mod>>
   : ModuleActionData<Mod>
-type ModuleActionData<Mod> = Mod extends { action: (...a: never[]) => infer T }
-  ? Exclude<Awaited<T>, Response>
-  : never
+type ModuleActionData<Mod> = Mod extends {
+  action: { readonly '~form'?: infer O extends FormState }
+}
+  ? FormOf<O>
+  : Mod extends { action: (...a: never[]) => infer T }
+    ? Exclude<Awaited<T>, Response>
+    : never
+/** What an action made with `implement()` or `route()` gives the page (RFC 0019): the form's state or its data. */
+type FormState = { readonly invalid: unknown } | { readonly value: unknown }
+type FormOf<O> = O extends { readonly invalid: infer I }
+  ? I
+  : O extends { readonly value: infer V }
+    ? Exclude<V, Response>
+    : never
 
 /** `'/…'`: a route or layout id, not a data type. */
 type IsId<R> = [R] extends [never] ? false : [R] extends [`/${string}`] ? true : false
@@ -535,7 +546,10 @@ export interface PageModule {
   /** Runs before the loaders and the action: `false` answers 403, a thrown `redirect()` or `error()` answers with it. */
   guard?: Guard
   loader?: (ctx: RequestContext) => unknown
-  action?: (ctx: RequestContext) => unknown
+  action?: ((ctx: RequestContext) => unknown) & {
+    /** An action made with `implement()` or `route()`: validates the post, invalid input being the form's state. */
+    '~submit'?: (ctx: RequestContext) => Promise<FormState>
+  }
   /** Run in order after the guards, before the handler (RFC 0019 §6). */
   before?: readonly Before[]
   /** Run on the response, last first. */

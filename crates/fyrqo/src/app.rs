@@ -1687,6 +1687,7 @@ impl Inner {
     async fn render_page(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, _h: HeaderMap) -> Result<Response> {
         let page = route.page.as_ref().ok_or_else(crate::not_found)?;
         let mut form = Value::Undefined;
+        let mut status = 200;
         if ctx.method != Method::GET && ctx.method != Method::HEAD {
             let Some(action) = &page.action else {
                 let mut r = text("Method Not Allowed", 405);
@@ -1697,7 +1698,21 @@ impl Inner {
                 ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
                 return Ok(text("Cross-site form submission", 403));
             }
-            form = action(ctx.clone()).await?;
+            // An action that implements a contract (`ACTION <pattern>` in operations.json) validates the post:
+            // invalid input renders the page again, with the values and field errors as `form`, and a 400.
+            form = match self.operations.get(&format!("ACTION {}", route.pattern)) {
+                Some(op) => {
+                    let (input, issues, raw) = crate::schema::read_input_raw(op, ctx).await;
+                    if issues.is_empty() {
+                        let _ = ctx.input.set(input);
+                        action(ctx.clone()).await?
+                    } else {
+                        status = 400;
+                        crate::schema::form_state(&raw, &issues)
+                    }
+                }
+                None => action(ctx.clone()).await?,
+            };
         }
         let loading = route.loading.clone();
         let p = page.clone();
@@ -1748,7 +1763,7 @@ impl Inner {
                 page.head.clone(),
                 &route.layouts,
                 ctx,
-                200,
+                status,
                 move || match leaf_load {
                     Some(f) => f(ctx2),
                     None => Box::pin(async { Ok(Value::Undefined) }),
