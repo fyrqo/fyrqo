@@ -33,6 +33,8 @@ const ALLOWED: Record<string, string> = {
     "`peer()`: WebRTC between the app's visitors, through the ICE servers the app passes (none by default)",
   'packages/fyrqo/src/openapi/client.ts': 'the typed API client, to the base URL the app gives it',
   // Development and tests only
+  'packages/fyrqo/src/cli/clients.ts':
+    '`fyrqo sync` fetches the OpenAPI document of each client the config names by URL (never a build), and `fyrqo api diff` a document given as a URL',
   'packages/fyrqo/src/cli/dev-client.ts': '`fyrqo dev`: the page reloads from the dev server',
   'packages/fyrqo/src/adapters/cloudflare/dev.ts':
     '`fyrqo dev` on Cloudflare: cron runs on the local Worker',

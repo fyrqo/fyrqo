@@ -1087,6 +1087,23 @@ export const configSpec: Spec = {
       },
     },
     portable: bool('Keep server-side TS translatable to Rust.', d.PORTABLE),
+    clients: {
+      type: 'record',
+      doc: "Other services' APIs, by name, from their OpenAPI 3.x documents: `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, which types `createClient<Clients['<name>']>()`.",
+      of: {
+        type: 'object',
+        keys: {
+          openapi: {
+            type: 'string',
+            doc: 'The document: a URL (fetched by `fyrqo sync` only, never by a build), a file (`./billing.json`, JSON or YAML) or a package (`@acme/billing-contract`, its `openapi.json`).',
+          },
+          cache: {
+            type: 'string',
+            doc: `Where \`fyrqo sync\` keeps the fetched copy of a URL's document, relative to the root: commit it, and builds read it offline. Default: \`${d.CLIENTS_DIR}/<name>.json\`.`,
+          },
+        },
+      },
+    },
     api: {
       type: 'object',
       doc: 'OpenAPI document and API reference page (both off unless enabled).',

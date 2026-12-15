@@ -8,6 +8,7 @@ import {
   type ApiConfig,
   type BackendOptions,
   type Budgets,
+  type ClientConfig,
   type ConfigOverrides,
   checkAdapter,
   type DevPlatform,
@@ -99,6 +100,14 @@ expectTypeOf<RoutesConfig['checkIds']>().toEqualTypeOf<'error' | 'warn' | false 
 expectTypeOf<ApiConfig['base']>().toEqualTypeOf<string | undefined>()
 expectTypeOf<ResolvedApi['validateResponses']>().toEqualTypeOf<boolean>()
 expectTypeOf<ResolvedApi['openapiPath']>().toEqualTypeOf<string | null>()
+
+// clients: another service's OpenAPI document, by name (RFC 0019 §4).
+expectTypeOf<FyrqoConfig['clients']>().toEqualTypeOf<Record<string, ClientConfig> | undefined>()
+expectTypeOf<ClientConfig>().toEqualTypeOf<{ openapi: string; cache?: string }>()
+export const clients = defineConfig({ clients: { billing: { openapi: './billing.yaml' } } })
+// @ts-expect-error a client names its document
+defineConfig({ clients: { billing: { cache: 'clients/billing.json' } } })
+expectTypeOf<ResolvedConfig['clients']>().toEqualTypeOf<Record<string, Required<ClientConfig>>>()
 
 // i18n: written with a source and locales; resolved with every default.
 expectTypeOf<I18nConfig>().toExtend<{ source: string; locales: string[] }>()

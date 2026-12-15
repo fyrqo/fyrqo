@@ -31,6 +31,17 @@ export interface ApiSchemas {}
 // biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
 export interface ApiWebhooks {}
 
+/**
+ * Other services' APIs, by the name `clients` gives each in the config: `createClient<Clients['billing']>()`.
+ * Filled in by `fyrqo sync` from each OpenAPI document (`.fyrqo/types/clients/<name>.d.ts`).
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface Clients {}
+
+/** The named schemas of each client's document: `ClientSchemas['billing']['Invoice']`. */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface ClientSchemas {}
+
 export interface Operation {
   params?: Record<string, unknown>
   query?: Record<string, unknown>

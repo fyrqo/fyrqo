@@ -41,6 +41,7 @@ import {
 import type { Builtin, ClientManifest } from '#server'
 import { hooksModule, writeAppTypes, writeRouteTypes } from './app-types.ts'
 import { builtinGuard, serverOnlyMessage, serverOnlyReaches, testKitGuard } from './boundary.ts'
+import { syncClients } from './clients.ts'
 import { type ResolvedConfig, underAssets } from './config.ts'
 import {
   ADDON_FILE,
@@ -500,6 +501,9 @@ export async function build(
       jobs: jobFiles(config),
       hooksFile: config.hooksFile,
     })
+  // From the documents `fyrqo sync` kept: a build never fetches one.
+  for (const c of await syncClients(config, { offline: true }))
+    if (c.warning) console.warn(`[fyrqo] clients.${c.name}: ${c.warning}`)
   const dev = options.dev ?? false
   const outDir = options.outDir ?? config.outDir
   // Dev builds keep their generated entries next to their output, so a dev server and a

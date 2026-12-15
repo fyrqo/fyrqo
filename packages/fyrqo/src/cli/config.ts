@@ -14,6 +14,7 @@ import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
 import type { JobsOptions, PathRule, RouteLists as SpecRouteLists } from '#spec'
 import type { DepEquivalent } from './add.ts'
+import { resolveClients } from './clients.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
 import { type IconConfig, type ResolvedIcon, resolveIcon } from './icons.ts'
 import type { ImagesConfig, ResolvedImages } from './images/index.ts'
@@ -217,6 +218,11 @@ export interface FyrqoConfig {
   portable?: boolean
   /** OpenAPI document and API reference page. Both off unless enabled. */
   api?: ApiConfig
+  /**
+   * Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes
+   * `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none.
+   */
+  clients?: Record<string, ClientConfig>
   /** `fyrqo add`: npm packages and their Rust equivalents (adds to or overrides the built-in map). */
   deps?: { map?: Record<string, DepEquivalent> }
   /** Building the Rust runtime (`--runtime rust`). */
@@ -551,6 +557,8 @@ export interface ResolvedConfig {
   portable: boolean
   deps: { map: Record<string, DepEquivalent> }
   api: ResolvedApi
+  /** `clients`, each with its `cache` file (absolute). */
+  clients: Record<string, Required<ClientConfig>>
   rust: Required<Omit<RustOptions, 'fyrqo'>> & { fyrqo?: string }
   app: Omit<AppOptions, 'dev'>
   /** `app.beforePaint`: the modules, as written (paths resolve from the root), and the size limit. */
@@ -695,6 +703,17 @@ export interface ApiConfig {
     /** Write the page as static HTML at build time. */
     staticExport?: { enabled: boolean; out?: string }
   }
+}
+
+/** One client of `clients`: where its OpenAPI document is. */
+export interface ClientConfig {
+  /**
+   * A URL (`https://billing.internal/openapi.json`, fetched by `fyrqo sync` only), a file (`./billing.json`, JSON or
+   * YAML, from the root) or a package (`@acme/billing-contract`: its `openapi.json`).
+   */
+  openapi: string
+  /** Where `fyrqo sync` keeps the fetched copy of a URL's document, from the root. Default `clients/<name>.json`. */
+  cache?: string
 }
 
 export interface ResolvedApi {
@@ -924,27 +943,28 @@ function appChecks(config: FyrqoConfig, file: string): void {
   driverObjects(config.data, file)
 }
 
+/** `fyrqo.config.ts` in `root` as written, checked against the options; `{}` without one. */
+async function readConfigFile(root: string): Promise<FyrqoConfig> {
+  const file = join(root, CONFIG_FILE)
+  if (!existsSync(file)) return {}
+  const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
+  const config = mod.default ?? {}
+  if (config.backend && 'mode' in config.backend)
+    throw new Error(
+      `[fyrqo] ${CONFIG_FILE}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
+    )
+  appChecks(config, CONFIG_FILE)
+  assertValid(config, configSpec, CONFIG_FILE)
+  return config
+}
+
 /** Reads `fyrqo.config.ts` in `root` and returns the config with every default filled in, for a stage. */
 export async function loadConfig(
   root: string,
   stage: Stage = 'production',
   overrides: ConfigOverrides = {},
 ): Promise<ResolvedConfig> {
-  let config: FyrqoConfig = {}
-  for (const name of [CONFIG_FILE]) {
-    const file = join(root, name)
-    if (existsSync(file)) {
-      const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
-      config = mod.default ?? {}
-      if (config.backend && 'mode' in config.backend)
-        throw new Error(
-          `[fyrqo] ${name}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
-        )
-      appChecks(config, name)
-      assertValid(config, configSpec, name)
-      break
-    }
-  }
+  const config = await readConfigFile(root)
   const { runtime } = resolveBackend(config.backend, overrides)
   const routes = routeLists(config.backend?.routes)
   checkAdapter(config.adapter, runtime)
@@ -980,6 +1000,7 @@ export async function loadConfig(
     portable: config.portable ?? d.PORTABLE,
     deps: { map: config.deps?.map ?? {} },
     api: await resolveApi(root, config.api, stage),
+    clients: resolveClients(root, config.clients),
     rust: {
       targetDir: expandHome(config.rust?.targetDir ?? d.RUST_TARGET_DIR),
       jobs: config.rust?.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),

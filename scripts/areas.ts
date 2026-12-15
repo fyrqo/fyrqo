@@ -44,7 +44,13 @@ export const AREAS = {
   i18n: { resolve: 'resolve.ts', message: 'message.ts', static: 'static.ts', swap: 'swap.ts' },
   image: {},
   jobs: {},
-  openapi: { client: 'client.ts', portable: 'portable.ts' },
+  openapi: {
+    client: 'client.ts',
+    portable: 'portable.ts',
+    // The CLI's: `fyrqo sync` types clients from documents, `fyrqo api diff` compares two.
+    'client-types': 'client-types.ts',
+    diff: 'diff.ts',
+  },
   realtime: { client: 'client.ts', server: 'server.ts', cloudflare: 'cloudflare.ts' },
   router: { scan: 'scan.ts' },
   serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },

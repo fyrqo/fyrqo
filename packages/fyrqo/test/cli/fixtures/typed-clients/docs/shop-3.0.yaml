@@ -1,0 +1,192 @@
+# A hand-written OpenAPI 3.0 document, in YAML: `nullable`, `allOf`, `oneOf`, enums, maps, and `$ref`s to
+# parameters, request bodies and responses.
+openapi: 3.0.3
+info:
+  title: Shop
+  version: 2.1.0
+servers:
+  - url: https://{region}.shop.example/v2
+    variables:
+      region:
+        default: eu
+paths:
+  /orders/{orderId}:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    get:
+      operationId: getOrder
+      parameters:
+        - name: expand
+          in: query
+          schema:
+            type: array
+            items:
+              type: string
+              enum: [items, customer]
+      responses:
+        '200':
+          description: The order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      responses:
+        '204':
+          description: Deleted
+        '409':
+          description: Already shipped
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                required: [shippedAt]
+                properties:
+                  shippedAt:
+                    type: string
+                    format: date-time
+  /orders:
+    post:
+      requestBody:
+        $ref: '#/components/requestBodies/NewOrder'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '422':
+          description: Invalid
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    get:
+      parameters:
+        - name: page
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/Status'
+      responses:
+        '200':
+          description: A page of orders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Order'
+                  next:
+                    type: string
+                    nullable: true
+components:
+  parameters:
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+  requestBodies:
+    NewOrder:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [lines]
+            properties:
+              lines:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Line'
+              note:
+                type: string
+                default: ''
+              payment:
+                oneOf:
+                  - $ref: '#/components/schemas/Card'
+                  - $ref: '#/components/schemas/Invoice'
+  responses:
+    NotFound:
+      description: Not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Status:
+      type: string
+      enum: [open, paid, shipped]
+    Line:
+      type: object
+      required: [sku, quantity]
+      properties:
+        sku:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+    Order:
+      allOf:
+        - $ref: '#/components/schemas/Entity'
+        - type: object
+          required: [status, lines, total, meta]
+          properties:
+            status:
+              $ref: '#/components/schemas/Status'
+            lines:
+              type: array
+              items:
+                $ref: '#/components/schemas/Line'
+            total:
+              type: number
+            coupon:
+              type: string
+              nullable: true
+            meta:
+              type: object
+              additionalProperties:
+                type: string
+    Entity:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+    Card:
+      type: object
+      required: [kind, last4]
+      properties:
+        kind:
+          type: string
+          enum: [card]
+        last4:
+          type: string
+    Invoice:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [invoice]
+    Problem:
+      type: object
+      properties:
+        title:
+          type: string
+        detail:
+          type: string

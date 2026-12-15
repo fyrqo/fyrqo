@@ -252,6 +252,82 @@ The typed client's size is budgeted: `createClient` is {{size:client}} brotli, {
 
 A `+server.ts` or `+page.tsx` can also export `search` (an `s.object`): the query string is then parsed into `ctx.search` for every method, and the schema appears in the document. See [Search params](/docs/routing#search-params).
 
+## Other services' APIs
+
+Any OpenAPI 3.0, 3.1 or 3.2 document types the same client, whatever the service is written in. Name each one in `clients`:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  clients: {
+    billing: { openapi: 'https://billing.internal/openapi.json' }, // a URL
+    shop: { openapi: './contracts/shop.yaml' },                    // a file, JSON or YAML
+    users: { openapi: '@acme/users-contract' },                    // a package: its openapi.json
+  },
+})
+```
+
+`fyrqo sync` reads each document and writes `.fyrqo/types/clients/<name>.d.ts`. The client is then typed: paths, params, query, bodies, responses, and the problem of each error status the document declares.
+
+```ts
+import { createClient, type Clients, type ClientSchemas } from 'fyrqo/client'
+
+const billing = createClient<Clients['billing']>({ baseUrl: env.BILLING_URL })
+const invoice = await billing.get('/invoices/{id}', { params: { id } })
+type Invoice = ClientSchemas['billing']['Invoice'] // a named schema of its document
+```
+
+- **Builds stay offline.** Only `fyrqo sync` fetches a URL. It keeps a copy in `clients/<name>.json` (`cache` moves it); commit it. `fyrqo build` and `fyrqo dev` type the client from that copy and never fetch, so a build is reproducible. When the service can't be reached, `fyrqo sync` says so and keeps the last copy.
+- **The base URL** is the client's `baseUrl` option, usually from the environment, since each deployment calls its own. The document's first `servers` URL, with its variables set to their defaults, is shown in the generated file.
+- **What is read:** `$ref`s inside the document (schemas, parameters, request bodies, responses, and pointers into a schema), `oneOf`/`anyOf` (a union), `allOf` (an intersection), `nullable` (3.0) and `type: [..., 'null']` (3.1), `enum` and `const`, `additionalProperties`, tuples (`prefixItems`), and schemas that contain themselves. A schema with no TypeScript form (`not`, `if`, a `pattern`) is left wider, never wrong.
+- **What a caller sends:** a field with a `default` is optional. Bodies are sent as JSON, so an operation's JSON media type is the one typed. A `$ref` to another file is `unknown`: bundle the document first.
+- **Not typed:** header and cookie parameters (pass them as `headers`), range statuses (`4XX`) and `default` (they get the plain problem), and the methods the client has no call for (`HEAD`, `OPTIONS`, `TRACE`, `QUERY`).
+
+### Breaking changes
+
+`fyrqo api diff <old> <new>` compares two documents (files, URLs or packages) and says, for each change, whether a client written against the old one can break on it:
+
+```
+breaking      GET /invoices/{id} response 200 (application/json).total: removed
+breaking      POST /invoices request body (application/json).currency: added, required
+non-breaking  GET /invoices query status: added
+2 breaking, 1 non-breaking
+```
+
+What a client sends may grow and what it receives may shrink, never the other way:
+
+| Change | In a request (sent) | In a response (received) |
+| --- | --- | --- |
+| A field removed | not breaking (the server ignores it), unless the object now takes no other fields | breaking |
+| A field added | breaking when required | not breaking |
+| A field made required | breaking | not breaking |
+| A field made optional | not breaking | breaking |
+| A type narrowed (`string \| null` → `string`), an enum value removed, a stricter `maxLength`, `minimum`, `pattern` or `format` | breaking | not breaking |
+| A type widened, an enum value added, a looser bound, a `oneOf`/`anyOf` branch added | not breaking | breaking |
+
+An operation, a status (`200` → `201` is a status removed), a response body, a response header or a media type taken away is breaking; one added is not. A path whose parameters were only renamed (`{id}` → `{invoiceId}`) is the same operation.
+
+- `--fail-on breaking` exits with 1 when a change is breaking: a CI gate.
+- `--json` prints `{ breaking, nonBreaking, changes: [{ breaking, at, change }] }`.
+- It exits with 2 when a document can't be read.
+
+In CI, compare the document of `main` with the pull request's (here `api.openapi.output: 'openapi.json'` writes it at build time and it is committed):
+
+```yaml title=".github/workflows/api.yml"
+name: API
+on: pull_request
+jobs:
+  breaking-changes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: git fetch --depth=1 origin main
+      - run: git show origin/main:openapi.json > /tmp/openapi-main.json
+      - run: bunx fyrqo api diff /tmp/openapi-main.json openapi.json --fail-on breaking
+```
+
 ## Webhooks
 
 Fyrqo signs and verifies webhooks as the [Standard Webhooks](https://www.standardwebhooks.com) specification writes them, so they work with any sender or receiver that follows it. Each delivery carries three headers: `webhook-id`, `webhook-timestamp` (Unix seconds) and `webhook-signature`, which is `v1,` followed by the base64 HMAC-SHA256 of `id.timestamp.body`. A secret is `whsec_` followed by base64 key bytes (24 to 64 bytes is the spec's range). Both functions come from `fyrqo/server`, use Web Crypto, and work on both runtimes.

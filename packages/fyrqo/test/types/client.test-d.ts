@@ -16,6 +16,8 @@ import {
   type Client,
   type ClientOptions,
   type ClientRequest,
+  type ClientSchemas,
+  type Clients,
   createClient,
   type ErrorHook,
   type ErrorOf,
@@ -49,6 +51,10 @@ expectTypeOf<HttpMethod>().toEqualTypeOf<openapi.HttpMethod>()
 // The generated tables: empty until `fyrqo sync`.
 expectTypeOf<keyof ApiPaths>().toBeNever()
 expectTypeOf<keyof ApiSchemas>().toBeNever()
+// Other services' APIs (`clients` in the config), by name: `createClient<Clients['billing']>()`, typed from each one's
+// OpenAPI document (`.fyrqo/types/clients/<name>.d.ts`, tested with tsc in test/cli/clients.test.ts).
+expectTypeOf<keyof Clients>().toBeNever()
+expectTypeOf<keyof ClientSchemas>().toBeNever()
 expectTypeOf<Operation>().toEqualTypeOf<{
   params?: Record<string, unknown>
   query?: Record<string, unknown>
