@@ -422,10 +422,12 @@ pub fn with_hooks(handler: HandlerFn, before: Vec<BeforeFn>, after: Vec<AfterFn>
     Arc::new(move |ctx: Arc<Ctx>| {
         let (handler, hooks) = (handler.clone(), hooks.clone());
         Box::pin(async move {
-            let mut r = match run_befores(&hooks.0, &ctx).await? {
+            let r = match run_befores(&hooks.0, &ctx).await? {
                 Some(r) => r,
                 None => handler(ctx.clone()).await?,
             };
+            // Data returned rather than a `Response` (`codecs`): written by `Accept` before the `after` hooks see it.
+            let mut r = crate::codec::answer_for(&ctx, r)?;
             for hook in hooks.1.iter().rev() {
                 r = hook(ctx.clone(), r).await?;
             }
@@ -1915,7 +1917,11 @@ impl Inner {
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
                 // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
-                if let Some(rule) = self.cached_rule(route, ctx).filter(|_| !by_version && self.may_cache(get, ctx)) {
+                // With codecs, one copy per type `Accept` picks; none when it picks none (the 406 is this request's).
+                if let Some(rule) = self
+                    .cached_rule(route, ctx)
+                    .filter(|_| !by_version && self.may_cache(get, ctx) && self.cache_variant(ctx).is_some())
+                {
                     return self.from_cache(route, ctx, true, rule).await.map(answer);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
@@ -1993,6 +1999,9 @@ impl Inner {
         let operation = format!("{method} {}", route.pattern);
         let op = self.operations.get(&operation);
         let codecs = self.codecs.as_deref();
+        if let Some(c) = &self.codecs {
+            let _ = ctx.codecs.set(c.clone());
+        }
         if let Some(op) = op {
             let (input, issues) = match crate::schema::read_input_with(op, ctx, codecs).await {
                 Ok(read) => read,

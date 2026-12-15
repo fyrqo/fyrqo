@@ -73,6 +73,16 @@ function offers(codecs: readonly Codec[]): { types: string[]; codecs: (Codec | u
 }
 
 /**
+ * The type data is written in for `accept` (JSON or a codec's, lowercase, without parameters); `undefined` when
+ * `Accept` names none (the 406). What the response cache keys an endpoint's copy by.
+ */
+export function responseType(codecs: readonly Codec[], accept: string | null): string | undefined {
+  const { types } = offers(codecs)
+  const type = types[negotiate(accept, types)]
+  return type === undefined ? undefined : mediaType(type)
+}
+
+/**
  * How the server writes a body: `json` as its `json()` does (the same bytes), `buffered` a body it holds whole. Both
  * are buffered, so with `app.etag` a GET answer gets an ETag computed over the encoded body, as the Rust runtime's.
  */

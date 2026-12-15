@@ -119,7 +119,8 @@ fn body_limit_counts_the_bytes_received_and_no_codec_decodes_past_it() {
     assert_eq!((status, body.as_str()), (413, "Payload Too Large"));
     // None: cut at the limit while read, before the codec gets the bytes.
     let (status, h, body) = send(&app, streamed("/items", "{\"n\":1}\n{\"n\":2}\n{\"n\":3}\n"));
-    assert_eq!((status, body.as_str(), h["connection"].to_str().unwrap()), (413, "Payload Too Large", "close"));
+    assert_eq!((status, body.as_str()), (413, "Payload Too Large"));
+    assert_eq!(h.get("connection").and_then(|v| v.to_str().ok()), Some("close"));
     // A JSON body past the limit is a 413 too, not a missing body.
     let (status, _, _) = send(&app, req("POST", "/items", &[("content-type", "application/json")], &"[1]".repeat(9)));
     assert_eq!(status, 413);
@@ -312,4 +313,85 @@ fn a_version_picked_by_its_header_reads_and_writes_with_the_codecs() {
     // v1 takes a string: the same decoded body fails its own schema.
     let (status, _, _) = post("1");
     assert_eq!(status, 400);
+}
+
+/// `GET /cached` with `revalidate`: data, counted, so a copy shows which render it is.
+fn cached_app() -> App {
+    let renders = Arc::new(AtomicUsize::new(0));
+    let mut e = EndpointModule::default();
+    e.handlers.insert(
+        "GET".into(),
+        handler_fn(move |_ctx| {
+            let n = renders.fetch_add(1, Ordering::SeqCst) + 1;
+            async move { Ok(data(Value::from(serde_json::json!([{ "n": n }])))) }
+        }),
+    );
+    let mut r = Route::new("/cached");
+    r.endpoint = Some(e);
+    let rules = serde_json::json!({ "methods": { "GET": { "revalidate": { "after": 60 }, "from": { "revalidate": "cached GET" } } } });
+    r.rules = rule_set(&rules.to_string());
+    App::builder().route(r).codec(Arc::new(Ndjson::default())).build().unwrap()
+}
+
+fn seen(app: &App, accept: Option<&str>) -> (String, String, String) {
+    let headers: Vec<(&str, &str)> = accept.map(|a| vec![("accept", a)]).unwrap_or_default();
+    let (_, h, body) = send(app, req("GET", "/cached", &headers, ""));
+    let text = |n: &str| h.get(n).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    (text("content-type"), text("vary"), body)
+}
+
+fn as_json(n: u32) -> (String, String, String) {
+    ("application/json; charset=utf-8".into(), "Accept".into(), format!("[{{\"n\":{n}}}]"))
+}
+
+fn as_lines(n: u32) -> (String, String, String) {
+    (NDJSON.into(), "Accept".into(), format!("{{\"n\":{n}}}\n"))
+}
+
+#[test]
+fn the_response_cache_keeps_a_copy_per_type_accept_picks_json_first() {
+    let app = cached_app();
+    assert_eq!(seen(&app, None), as_json(1));
+    assert_eq!(seen(&app, Some(NDJSON)), as_lines(2));
+    // Each from its own copy now.
+    assert_eq!(seen(&app, Some("application/json")), as_json(1));
+    assert_eq!(seen(&app, Some(NDJSON)), as_lines(2));
+}
+
+#[test]
+fn the_response_cache_keeps_a_copy_per_type_accept_picks_the_codec_type_first() {
+    let app = cached_app();
+    assert_eq!(seen(&app, Some(NDJSON)), as_lines(1));
+    assert_eq!(seen(&app, None), as_json(2));
+    assert_eq!(seen(&app, Some(NDJSON)), as_lines(1));
+    // Accept that names no type: the 406, answered alone (render 3), never a copy.
+    let (status, _, _) = send(&app, req("GET", "/cached", &[("accept", "text/html")], ""));
+    assert_eq!(status, 406);
+    assert_eq!(seen(&app, Some(NDJSON)), as_lines(1));
+}
+
+/// The contract `codecs-together.test.ts` checks too: a `route()`'s own `after` sees the encoded answer.
+#[test]
+fn a_routes_own_after_sees_the_encoded_answer() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let after = fyrqo::app::after_fn(move |_ctx: Arc<Ctx>, r: Response| {
+        let length = match r.body() {
+            Body::Full(b) => b.len(),
+            _ => 0,
+        };
+        let ty = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        s.lock().unwrap().push(format!("{} {ty} {length}", r.status().as_u16()));
+        async move { Ok(r) }
+    });
+    let handler = handler_fn(|_ctx| async { Ok(data(Value::from(serde_json::json!([{ "n": 1 }, { "n": 2 }])))) });
+    let mut e = EndpointModule::default();
+    e.handlers.insert("GET".into(), fyrqo::app::with_hooks(handler, vec![], vec![after]));
+    let mut r = Route::new("/after");
+    r.endpoint = Some(e);
+    let app = App::builder().route(r).codec(Arc::new(Ndjson::default())).build().unwrap();
+    for accept in [NDJSON, "application/json"] {
+        send(&app, req("GET", "/after", &[("accept", accept)], ""));
+    }
+    assert_eq!(*seen.lock().unwrap(), ["200 application/x-ndjson 16", "200 application/json; charset=utf-8 17"]);
 }

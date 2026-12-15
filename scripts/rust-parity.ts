@@ -130,6 +130,10 @@ const rustAppCases: Case[] = [
       body: c.body,
     }),
   ),
+  // The response cache keeps one copy per type `Accept` picks: JSON, then NDJSON, then each again from its copy.
+  ...['', 'application/x-ndjson', 'application/json', 'application/x-ndjson'].map(
+    (accept): Case => ({ path: '/api/lines', ...(accept ? { headers: { accept } } : {}) }),
+  ),
 ]
 const basicCases: Case[] = [
   { path: '/', headers: html },

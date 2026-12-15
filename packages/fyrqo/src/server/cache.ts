@@ -119,6 +119,18 @@ export function registerCache(cache: AppCache): void {
 
 /** Locales pages were cached for: a translated page's key ends in `#<locale>`. */
 const locales = new Set<string>()
+/** Types endpoint copies were cached in besides JSON (`codecs`, RFC 0031 §6): such a key ends in ` <type>`. */
+const variants = new Set<string>()
+
+/**
+ * The key of an endpoint's copy written in `type` by `Accept` (`codecs`): JSON's is `key` itself, as without codecs;
+ * another type's ends in ` <type>` (a URL's path and query never hold a space).
+ */
+export function variantKey(key: string, type: string | undefined): string {
+  if (type === undefined || type === 'application/json') return key
+  variants.add(type)
+  return `${key} ${type}`
+}
 
 /**
  * The cache key of a URL: host, path and query string, and `#<locale>` for a translated app. The host is
@@ -155,14 +167,17 @@ export async function revalidatePath(path: string): Promise<void> {
   }
   for (const app of apps) {
     const { store } = app
+    // An endpoint's copies in each type besides JSON too (`codecs`).
+    const ends = ['', ...[...variants].map((t) => ` ${t}`)]
     for (const host of hosts)
-      for (const at of ['', 'GET ']) {
-        await store.delete(at + host + path)
-        for (const locale of locales) {
-          await store.delete(`${at}${host}${path}#${locale}`)
-          await store.delete(`${at}${host}${localized(path, locale)}#${locale}`)
+      for (const at of ['', 'GET '])
+        for (const end of at ? ends : ['']) {
+          await store.delete(at + host + path + end)
+          for (const locale of locales) {
+            await store.delete(`${at}${host}${path}#${locale}${end}`)
+            await store.delete(`${at}${host}${localized(path, locale)}#${locale}${end}`)
+          }
         }
-      }
     for (const key of [...app.tagged.keys()]) if (cachedPath(key, path)) app.tagged.delete(key)
     if (!store.keys) continue
     for (const key of [...(await store.keys())]) if (cachedPath(key, path)) await store.delete(key)
@@ -195,13 +210,14 @@ const localized = (path: string, locale: string): string =>
   path === '/' ? `/${locale}` : `/${locale}${path}`
 
 /**
- * Whether a cache key (`host + path + query`, then `#<locale>` for a translated page) holds `path` or one of its
- * query-string variants, in any locale: `/es/blog#es` holds `/blog`.
+ * Whether a cache key (`host + path + query`, then `#<locale>` for a translated page, then ` <type>` for an endpoint's
+ * copy in a codec's type) holds `path` or one of its query-string variants, in any locale: `/es/blog#es` holds `/blog`.
  */
 export function cachedPath(key: string, path: string): boolean {
   const at = key.indexOf('/')
-  // A URL's path and query never hold `#`, so what follows it is the locale.
-  const [url = '', locale] = (at === -1 ? key : key.slice(at)).split('#')
+  // A URL's path and query never hold `#` or a space: what follows `#` is the locale, and a space the type.
+  const [own = ''] = (at === -1 ? key : key.slice(at)).split(' ')
+  const [url = '', locale] = own.split('#')
   const holds = (p: string) => url === p || url.startsWith(`${p}?`)
   return holds(path) || (locale !== undefined && holds(localized(path, locale)))
 }

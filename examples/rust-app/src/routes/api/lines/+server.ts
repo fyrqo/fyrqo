@@ -9,3 +9,11 @@ export const rules = { bodyLimit: 256 }
 export const POST = route({ body: Lines }, async (_ctx, { body }) => {
   return body.map((line) => ({ n: line.n * 2 }))
 })
+
+/** Cached a minute, one copy per type `Accept` picks: JSON's and NDJSON's never mix (RFC 0031 §6). */
+export const revalidate = 60
+
+/** Two lines, as JSON or NDJSON. */
+export const GET = route({}, async () => {
+  return [{ n: 1 }, { n: 2 }]
+})

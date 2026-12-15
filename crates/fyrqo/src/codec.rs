@@ -106,16 +106,37 @@ pub fn read(codecs: &[Arc<dyn Codec>], content_type: Option<&str>, body: &[u8]) 
     Some(Read::Unsupported(problem(415, &format!("Content-Type {ty} is not supported: send {}.", types.join(", ")))))
 }
 
+/// What [`offers`] gives.
+type Offers<'a> = (Vec<&'a str>, Vec<Option<&'a Arc<dyn Codec>>>);
+
+/// The types the app writes data in, JSON first, and the codec of each (`None`: the built-in JSON).
+fn offers(codecs: &[Arc<dyn Codec>]) -> Offers<'_> {
+    let own = codecs.iter().find(|c| crate::http_rules::media_type(Some(c.media_type())) == JSON_TYPE);
+    let rest = codecs.iter().filter(|c| own.is_none_or(|o| !Arc::ptr_eq(o, c)));
+    let mut types = vec![JSON_TYPE];
+    let mut by = vec![own];
+    for c in rest {
+        types.push(c.media_type());
+        by.push(Some(c));
+    }
+    (types, by)
+}
+
+/// The type data is written in for `accept` (JSON or a codec's, lowercase, without parameters); `None` when `Accept`
+/// names none (the 406). What the response cache keys an endpoint's copy by, as `responseType` on the TS runtime.
+pub fn response_type(codecs: &[Arc<dyn Codec>], accept: Option<&str>) -> Option<String> {
+    let (types, _) = offers(codecs);
+    let at = crate::http_rules::negotiate(accept, &types)?;
+    types.get(at).map(|t| crate::http_rules::media_type(Some(t)))
+}
+
 /// `data` written as `accept` asks: JSON (as `json()` writes it) or a codec's type; a 406 for none, a 204 for
 /// `undefined`. Always `Vary: Accept`.
 ///
 /// # Errors
 /// The codec's own, when it can't encode the data.
 pub fn respond(codecs: &[Arc<dyn Codec>], accept: Option<&str>, data: &Value) -> crate::Result<Response> {
-    let own = codecs.iter().find(|c| crate::http_rules::media_type(Some(c.media_type())) == JSON_TYPE);
-    let rest: Vec<&Arc<dyn Codec>> = codecs.iter().filter(|c| own.is_none_or(|o| !Arc::ptr_eq(o, c))).collect();
-    let mut types = vec![JSON_TYPE];
-    types.extend(rest.iter().map(|c| c.media_type()));
+    let (types, by) = offers(codecs);
     let mut r = match crate::http_rules::negotiate(accept, &types) {
         None => problem(406, &format!("Accept names none of the types sent here: {}.", types.join(", "))),
         Some(_) if matches!(data, Value::Undefined) => {
@@ -123,7 +144,7 @@ pub fn respond(codecs: &[Arc<dyn Codec>], accept: Option<&str>, data: &Value) ->
             *r.status_mut() = http::StatusCode::NO_CONTENT;
             r
         }
-        Some(i) => match if i == 0 { own } else { rest.get(i - 1).copied() } {
+        Some(i) => match by.get(i).copied().flatten() {
             None => crate::response::json(data),
             Some(c) => {
                 let body = c.encode(data).map_err(crate::other)?;
@@ -154,6 +175,18 @@ pub fn answer(codecs: &[Arc<dyn Codec>], accept: Option<&str>, mut r: Response) 
         }
     }
     Ok(out)
+}
+
+/// [`answer`] with the codecs an endpoint call put on `ctx`: what a `route()`'s own `after` hooks run on, so they see
+/// the encoded answer, as on the TS runtime. Any other answer as it is.
+///
+/// # Errors
+/// The codec's own, when it can't encode the data.
+pub fn answer_for(ctx: &crate::Ctx, r: Response) -> crate::Result<Response> {
+    match ctx.codecs.get() {
+        Some(codecs) => answer(codecs, ctx.header("accept"), r),
+        None => Ok(r),
+    }
 }
 
 /// The checks `codecConformance` of `fyrqo/test/drivers` runs, of the same names, on a Rust codec: through an app

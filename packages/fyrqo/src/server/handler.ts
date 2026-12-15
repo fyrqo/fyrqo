@@ -104,7 +104,7 @@ import {
   waitUntil,
 } from './cache.ts'
 import { type CdnPurge, cdnTagHeader, purgeCdn, purgeOwn, withCdnTags } from './cdn.ts'
-import { checkCodecs, requestCodecs } from './codecs.ts'
+import { checkCodecs, requestCodecs, responseType } from './codecs.ts'
 import { lifecycleOf, type Operation, operationOf, unauthorized, versionPath } from './contract.ts'
 import { cookieNamed, createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
@@ -1165,13 +1165,18 @@ export function createHandler(app: App): Handler {
     )
       return undefined
     const url = ctx.request.url
-    if (endpoint)
+    if (endpoint) {
+      // With codecs, data is written by `Accept`: one copy per type, rendered in that type; none when Accept names
+      // no type the app writes (the 406 is the request's own).
+      const type = codecs && responseType(codecs, ctx.request.headers.get('accept'))
+      if (type === undefined && codecs) return undefined
       return {
         rule,
         cacheControl,
         endpoint: true,
+        ...(type ? { type } : {}),
         render: () => {
-          const request = new Request(url)
+          const request = new Request(url, type ? { headers: { accept: type } } : {})
           return checkedAnswer(
             app,
             route,
@@ -1184,6 +1189,7 @@ export function createHandler(app: App): Handler {
         alone: async () =>
           withHeaders(await checkedAnswer(app, route, endpoint, ctx, cacheControl), requestHeaders),
       }
+    }
     const page = route.page
     if (!page) return undefined
     return {

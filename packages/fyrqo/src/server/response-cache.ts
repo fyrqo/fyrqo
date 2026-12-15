@@ -8,6 +8,7 @@ import {
   cacheKey,
   notShared,
   registerCache,
+  variantKey,
   waitUntil,
 } from './cache.ts'
 
@@ -36,6 +37,11 @@ export interface CachedRoute {
   cacheControl: string | undefined
   /** An endpoint's answer, keyed apart from a page at the same URL. */
   endpoint: boolean
+  /**
+   * The type an endpoint's data is written in for this request (`codecs`, by `Accept`): its copy is kept apart from
+   * the others. `undefined` without codecs.
+   */
+  type?: string
   /** Renders the shared copy, without the visitor (no cookie, no `locals`). */
   render: () => Promise<Response>
   /** Renders for this visitor alone, when no copy can be stored. */
@@ -130,6 +136,8 @@ async function seeded(
 ): Promise<CacheEntry | undefined> {
   if (s.seed.size === 0 || ctx.url.search !== '') return undefined
   const path = route.endpoint ? `GET ${ctx.url.pathname}` : ctx.url.pathname
+  // The build's copy is JSON's: a copy in a codec's type is rendered for the first request that asks for it.
+  if (variantKey(path, route.type) !== path) return undefined
   const entry = s.seed.get(path)
   if (!entry) return undefined
   s.seed.delete(path)
@@ -230,7 +238,7 @@ export function responseCache(o: ResponseCacheOptions): {
       // whose links point elsewhere and have it served to everyone. Translated: one entry per locale (`query`
       // and `none` routing serve them at one URL).
       const url = cacheKey(ctx.url, o.translated ? ctx.locale : undefined, o.maxHosts)
-      const key = route.endpoint ? `GET ${url}` : url
+      const key = route.endpoint ? variantKey(`GET ${url}`, route.type) : url
       const { rule } = route
       const send = (entry: CacheEntry, state: State): Response => {
         const headers = new Headers(entry.headers)

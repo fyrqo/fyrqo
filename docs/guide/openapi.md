@@ -225,7 +225,8 @@ A TS codec with no Rust codec of its type still builds: it runs on the TS runtim
 - **ETags and compression** (both opt-in) work on the encoded answer. With `app.etag`, a `GET` answered in a codec's type is tagged over the encoded body (JSON's tag is JSON's), and `If-None-Match` gets a `304`. A body that isn't UTF-8 is tagged by its bytes. `server.compression` compresses the encoded body when its type matches `compression.types`. The default list is text and JSON, so add your type (`/^application\/x-ndjson/`).
 - **Versions:** codecs are the app's, not a route's. An endpoint picked by `Api-Version` reads and writes with them and validates against its own version's schema.
 - **The document:** the OpenAPI document lists each codec's type beside `application/json` for every request body and every JSON response, with the same schema. The reference page names them all. A handler that returns `json(data)` still answers JSON whatever `Accept` says.
-- **Caching:** an endpoint answered from the response cache (`cache`, `revalidate`) gets JSON, the copy the cache keeps. Don't cache an endpoint whose clients ask for other types.
+- **Caching:** the response cache (`revalidate`) keeps one copy of an endpoint per type `Accept` picks, each rendered in that type, and every one carries `Vary: Accept`. `revalidatePath` and tags drop them all. A request whose `Accept` names no type the app writes gets its `406`, never a copy. An app without codecs keys its copies as before.
+- **A `route()`'s own `after`** sees the encoded answer (its `Content-Type`, headers and body), as the layouts', the hooks' and the plugins' `after` do.
 
 ## The document and the reference page
 

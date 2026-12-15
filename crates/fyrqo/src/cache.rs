@@ -158,6 +158,15 @@ pub fn cache_key(url: &crate::Url) -> String {
     format!("{}{}{}", url.host, url.pathname, url.search)
 }
 
+/// The key of an endpoint's copy written in `ty` by `Accept` (`codecs`, RFC 0031 §6): JSON's is `key` itself, as
+/// without codecs; another type's ends in ` <type>` (a URL's path and query never hold a space). As `variantKey` in TS.
+pub fn variant_key(key: String, ty: Option<&str>) -> String {
+    match ty {
+        Some(t) if t != "application/json" => format!("{key} {t}"),
+        _ => key,
+    }
+}
+
 /// Drops `path` (and its query-string variants) from a store, for every host and locale.
 pub async fn revalidate_path(store: &dyn CacheStore, path: &str) {
     for key in store.keys().await {
@@ -167,11 +176,13 @@ pub async fn revalidate_path(store: &dyn CacheStore, path: &str) {
     }
 }
 
-/// Whether a cache key (`host + path + query`, then `#<locale>` for a translated page) holds
-/// `path` or one of its query-string variants, in any locale: `/es/blog#es` holds `/blog`.
+/// Whether a cache key (`host + path + query`, then `#<locale>` for a translated page, then ` <type>` for an
+/// endpoint's copy in a codec's type) holds `path` or one of its query-string variants, in any locale: `/es/blog#es`
+/// holds `/blog`.
 pub fn cached_path(key: &str, path: &str) -> bool {
     let rest = key.find('/').map_or(key, |at| &key[at..]);
-    // A URL's path and query never hold `#`, so what follows it is the locale.
+    // A URL's path and query never hold `#` or a space: what follows `#` is the locale, and a space the type.
+    let rest = rest.split_once(' ').map_or(rest, |(own, _)| own);
     let (url, locale) = rest.split_once('#').map_or((rest, None), |(u, l)| (u, Some(l)));
     let holds = |p: &str| url == p || url.strip_prefix(p).is_some_and(|q| q.starts_with('?'));
     holds(path) || locale.is_some_and(|l| holds(&if path == "/" { format!("/{l}") } else { format!("/{l}{path}") }))
@@ -192,5 +203,9 @@ mod tests {
         assert!(cached_path("localhost/es#es", "/"));
         assert!(!cached_path("localhost/es/blog#fr", "/blog"));
         assert!(!cached_path("localhost/es/blog", "/blog"));
+        // An endpoint's copy in a codec's type.
+        assert!(cached_path("GET localhost/api/lines application/x-ndjson", "/api/lines"));
+        assert!(cached_path("GET localhost/es/api/lines?a=1#es application/x-ndjson", "/api/lines"));
+        assert!(!cached_path("GET localhost/api/linesx application/x-ndjson", "/api/lines"));
     }
 }

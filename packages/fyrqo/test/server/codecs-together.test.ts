@@ -4,7 +4,8 @@
  * (401) and a cross-site form (403) are refused before an undecodable body is a 400; with `app.etag` the tag is over
  * the encoded body, and compression wraps it; the plugins run before the body is decoded and their `after` sees the
  * encoded answer; a version picked by `Api-Version` reads and writes with the app's codecs; a client that leaves
- * during a `timeout` race or the `onStart` wait gets a 499, not `handleError`.
+ * during a `timeout` race or the `onStart` wait gets a 499, not `handleError`; the response cache keeps one copy per
+ * type `Accept` picks; a `route()`'s own `after` sees the encoded answer.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { gunzipSync } from 'node:zlib'
@@ -14,6 +15,7 @@ import { pathRules } from '#router/rules'
 import { route } from '../../src/openapi/route.ts'
 import { s } from '../../src/openapi/schema.ts'
 import { compressor } from '../../src/serve/compress.ts'
+import { revalidatePath } from '../../src/server/cache.ts'
 import { type App, createHandler } from '../../src/server/handler.ts'
 import { definePlugin, type Plugin, pluginHost, serverLifecycle } from '../../src/server/plugins.ts'
 
@@ -221,6 +223,91 @@ describe('plugins', () => {
         expect(seen).toEqual(['before bodyUsed=false', `after ${NDJSON}`])
       }
     }
+  })
+})
+
+describe('the response cache', () => {
+  /** `GET /cached` with `revalidate`: data, counted, so a copy shows which render it is. */
+  function cachedApp(codecs?: readonly Codec[]) {
+    let renders = 0
+    const routes: RouteDef[] = [
+      {
+        id: '/cached',
+        pattern: '/cached',
+        layouts: [],
+        endpoint: { GET: async () => [{ n: ++renders }] as never, revalidate: 60 },
+      },
+    ]
+    return createHandler({ manifest, routes, ...(codecs ? { hooks: { codecs } } : {}) })
+  }
+  const get = (h: ReturnType<typeof cachedApp>, accept?: string) =>
+    h(new Request('http://localhost/cached', accept ? { headers: { accept } } : {}))
+  const seen = async (r: Response) => [
+    r.headers.get('content-type'),
+    r.headers.get('vary'),
+    await r.text(),
+  ]
+  const asJson = ['application/json; charset=utf-8', 'Accept', '[{"n":1}]']
+  const asLines = (n: number) => [NDJSON, 'Accept', `{"n":${n}}\n`]
+
+  test('keeps a copy per type Accept picks: JSON first, then the codec type', async () => {
+    const h = cachedApp([ndjson()])
+    expect(await seen(await get(h))).toEqual(asJson)
+    expect(await seen(await get(h, NDJSON))).toEqual(asLines(2))
+    // Each from its own copy now.
+    expect(await seen(await get(h, 'application/json'))).toEqual(asJson)
+    expect(await seen(await get(h, NDJSON))).toEqual(asLines(2))
+  })
+
+  test('the codec type first, then JSON', async () => {
+    const h = cachedApp([ndjson()])
+    expect(await seen(await get(h, NDJSON))).toEqual(asLines(1))
+    expect(await seen(await get(h))).toEqual([
+      'application/json; charset=utf-8',
+      'Accept',
+      '[{"n":2}]',
+    ])
+    expect(await seen(await get(h, NDJSON))).toEqual(asLines(1))
+  })
+
+  test('Accept that names no type is the 406, never a copy; revalidatePath drops every type', async () => {
+    const h = cachedApp([ndjson()])
+    await get(h, NDJSON)
+    // Answered for the request alone (render 2), not from the NDJSON copy.
+    expect((await get(h, 'text/html')).status).toBe(406)
+    expect(await seen(await get(h, NDJSON))).toEqual(asLines(1))
+    await revalidatePath('/cached')
+    expect(await seen(await get(h, NDJSON))).toEqual(asLines(3))
+  })
+})
+
+describe("a route()'s own after (the contract crates/fyrqo/tests/codecs_together.rs checks too)", () => {
+  test('sees the encoded answer: its Content-Type and body length', async () => {
+    const seen: string[] = []
+    const routes: RouteDef[] = [
+      {
+        id: '/after',
+        pattern: '/after',
+        layouts: [],
+        endpoint: {
+          GET: route(
+            {
+              after: [
+                async ({ response }) => {
+                  const length = (await response.clone().arrayBuffer()).byteLength
+                  seen.push(`${response.status} ${response.headers.get('content-type')} ${length}`)
+                },
+              ],
+            },
+            async () => [{ n: 1 }, { n: 2 }],
+          ),
+        },
+      },
+    ]
+    const h = createHandler({ manifest, routes, hooks: { codecs: [ndjson()] } })
+    for (const accept of [NDJSON, 'application/json'])
+      await h(new Request('http://localhost/after', { headers: { accept } }))
+    expect(seen).toEqual(['200 application/x-ndjson 16', '200 application/json; charset=utf-8 17'])
   })
 })
 

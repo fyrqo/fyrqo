@@ -16,3 +16,7 @@ caller with no credential gets the 401 whatever its body; `bodyLimit` counts the
 past it; plugins run before the decode and their `after` sees the encoded answer; with `app.etag` the tag is over the
 encoded body; an endpoint picked by `Api-Version` uses the codecs; the OpenAPI document and the reference page list
 the codecs' types beside JSON (`openapiDocument` takes them as a fourth argument).
+
+The response cache keeps one copy of a cached endpoint per type `Accept` picks (each with `Vary: Accept`), so a
+client never gets a copy in a type it did not ask for; apps without codecs keep their keys. On the Rust runtime a
+`route()`'s own `after` hooks see the encoded answer, as on TS.

@@ -33,6 +33,15 @@ impl Inner {
         Some((crate::rules::revalidate_of(revalidate).rule(self.default_stale()), rules.cache.clone()))
     }
 
+    /// The copy an endpoint's answer to `ctx` is kept as, with codecs (RFC 0031 §6): `Some(None)` for the plain key
+    /// (no codecs, or JSON), `Some(Some(type))` for a codec's type, rendered in it; `None` when `Accept` names no type
+    /// the app writes, so the request is answered alone (its 406), never from a copy.
+    pub(super) fn cache_variant(&self, ctx: &Ctx) -> Option<Option<String>> {
+        let Some(codecs) = &self.codecs else { return Some(None) };
+        let ty = crate::codec::response_type(codecs, ctx.header("accept"))?;
+        Some((ty != "application/json").then_some(ty))
+    }
+
     /// Serves a cached page or GET endpoint answer from the cache, rendering it when there is no copy to serve.
     pub(super) async fn from_cache(
         self: &Arc<Self>,
@@ -44,7 +53,8 @@ impl Inner {
         // Translated: one entry per locale (`query` and `none` routing serve them at one URL).
         let url =
             if self.i18n.is_some() { format!("{}#{}", cache_key(&ctx.url), ctx.locale) } else { cache_key(&ctx.url) };
-        let key = if endpoint { format!("GET {url}") } else { url };
+        let typed = if endpoint { self.cache_variant(ctx).flatten() } else { None };
+        let key = if endpoint { crate::cache::variant_key(format!("GET {url}"), typed.as_deref()) } else { url };
         let now = ctx.platform.now_ms();
         let send = |entry: &CacheEntry, state: &str| -> Response {
             let mut r = html(entry.body.clone(), entry.status);
@@ -65,7 +75,9 @@ impl Inner {
         };
         let stored = match self.store.get(&key).await {
             Some(e) => Some(e),
-            None => self.seeded(&key, ctx, endpoint, &rule).await,
+            // The build's copy is JSON's: a copy in a codec's type is rendered for the first request asking for it.
+            None if typed.is_none() => self.seeded(&key, ctx, endpoint, &rule).await,
+            None => None,
         };
         if let Some(entry) = stored {
             let age = now - entry.time;
@@ -179,7 +191,8 @@ impl Inner {
         let this = self.clone();
         let k = key.clone();
         let fut: BoxFuture<'static, Option<CacheEntry>> = Box::pin(async move {
-            let fresh = shared_ctx(&ctx, endpoint);
+            let typed = if endpoint { this.cache_variant(&ctx).flatten() } else { None };
+            let fresh = shared_ctx(&ctx, endpoint, typed.as_deref());
             let res = if endpoint {
                 this.call_endpoint(&route, &fresh, "GET").await
             } else {
@@ -236,8 +249,12 @@ impl Inner {
 /// A context for a shared copy: nothing of the visitor who caused it gets in. A new context has no cookie or other
 /// header of theirs, and no `locals` (the hooks filled those for that visitor); it keeps the request's public
 /// routing inputs, as TS does: the URL and params, its locale and typed query.
-fn shared_ctx(ctx: &Arc<Ctx>, endpoint: bool) -> Arc<Ctx> {
+/// `ty`: the codec type an endpoint's copy is written in (its `Accept`).
+fn shared_ctx(ctx: &Arc<Ctx>, endpoint: bool, ty: Option<&str>) -> Arc<Ctx> {
     let mut parts = http::Request::new(()).into_parts().0;
+    if let Some(v) = ty.and_then(|t| HeaderValue::from_str(t).ok()) {
+        parts.headers.insert(header::ACCEPT, v);
+    }
     if !endpoint {
         parts.headers.insert(header::ACCEPT, HeaderValue::from_static("text/html"));
         parts.headers.insert(d::PRERENDER_HEADER, HeaderValue::from_static("1"));

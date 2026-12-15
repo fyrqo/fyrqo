@@ -235,6 +235,9 @@ server: {
   bytes when it isn't UTF-8), and compression wraps it when `compression.types` names its type. `406` when `Accept`
   names nothing the app writes. No default type.
 - **Versions:** codecs are the app's, so an endpoint picked by `Api-Version` uses them, with its own schema.
+- **The response cache** keeps one copy of an endpoint per type `Accept` picks (`Vary: Accept`); an `Accept` that
+  picks none is answered alone. Without codecs the keys are as before. Every `after` hook, a `route()`'s own
+  included, sees the encoded answer.
 - **The document** lists the codecs' types beside JSON for request bodies and JSON responses, and the reference page
   shows them.
 
