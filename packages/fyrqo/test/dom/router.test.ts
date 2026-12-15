@@ -502,6 +502,24 @@ describe('client router', () => {
       at(Math.min(top, max))
     }
     const position = (): unknown => history.state.fyrqoScroll
+    // The page is watched as it grows only while a position is owed (before: for the page's whole life, so an app's
+    // own resize turned into a "ResizeObserver loop" error).
+    const proto = ResizeObserver.prototype
+    const { observe, disconnect } = proto
+    const watched: string[] = []
+    proto.observe = function (
+      this: ResizeObserver,
+      target: Element,
+      options?: ResizeObserverOptions,
+    ) {
+      watched.push(target.localName)
+      return observe.call(this, target, options)
+    }
+    proto.disconnect = function (this: ResizeObserver) {
+      watched.push('-')
+      return disconnect.call(this)
+    }
+    const watching = (): boolean => watched.lastIndexOf('html') > watched.lastIndexOf('-')
     const scrolled = async (): Promise<void> => {
       dispatchEvent(new Event('onscrollend' in window ? 'scrollend' : 'scroll'))
       await Bun.sleep(130)
@@ -513,6 +531,7 @@ describe('client router', () => {
     dispatchEvent(new PopStateEvent('popstate', { state: { fyrqo: 1, fyrqoScroll: [0, 3000] } }))
     await done
     expect(scrollY).toBe(1500)
+    expect(watching()).toBe(true)
     // The scroll the browser cut short ends: the entry still says 3000, so a page that restores its own place
     // (and a reload) reads where the visitor was.
     await scrolled()
@@ -524,6 +543,7 @@ describe('client router', () => {
     at(2900)
     await scrolled()
     expect(position()).toEqual([0, 2900])
+    expect(watching()).toBe(false)
     // Once more, and this time the visitor scrolls before the page has grown: their place, not the one owed.
     max = 1500
     await navigate('/b')
@@ -532,10 +552,17 @@ describe('client router', () => {
     dispatchEvent(new PopStateEvent('popstate', { state: { fyrqo: 1, fyrqoScroll: [0, 3000] } }))
     await back
     expect(scrollY).toBe(1500)
+    expect(watching()).toBe(true)
     dispatchEvent(new Event('wheel'))
+    expect(watching()).toBe(false)
     at(1200)
     await scrolled()
     expect(position()).toEqual([0, 1200])
+    // A page with nothing owed is not watched.
+    await navigate('/a')
+    expect(watching()).toBe(false)
+    proto.observe = observe
+    proto.disconnect = disconnect
     globalThis.scrollTo = original
     at(0)
   })

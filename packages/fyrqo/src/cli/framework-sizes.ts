@@ -149,7 +149,9 @@ export const BUDGETS = {
   // every inline module it runs until the page closes, and running the island loader again on each visit to a page
   // with islands kept about 1 KB per navigation (found by e2e/leaks.test.ts), +56 B (6,409 → 6,465 B).
   // 6.32 KB until one path rule for every option (see `store`), which the document-policy check uses: +4 B.
-  router: 6.33 * 1024,
+  // 6.33 KB until the page is watched as it grows only while a scroll position is owed (an observer of <html> for the
+  // page's whole life made an app's own resize a "ResizeObserver loop" error): +17 B (6,470 → 6,487 B).
+  router: 6.34 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
