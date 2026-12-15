@@ -440,7 +440,9 @@
       "rfc": "0019",
       "id": "typed-forms",
       "feature": "typed forms: a page action that implements a contract, with typed values and field errors",
-      "status": "todo"
+      "status": "done",
+      "commit": "f7bedc8",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0019",
@@ -568,7 +570,9 @@
       "rfc": "0021",
       "id": "action-schemas",
       "feature": "any schema source in page actions and forms",
-      "status": "todo"
+      "status": "done",
+      "commit": "f7bedc8",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0021",
