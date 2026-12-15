@@ -206,7 +206,9 @@
       "rfc": "0016",
       "id": "store-sync-adapter",
       "feature": "app store sync across server instances through an adapter (pub/sub, Durable Objects, ctx.kv)",
-      "status": "todo"
+      "status": "done",
+      "commit": "e6ebd01",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0016",
