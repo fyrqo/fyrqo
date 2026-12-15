@@ -1,0 +1,440 @@
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { build } from '../../src/cli/build.ts'
+import { buildServices } from '../../src/cli/build-command.ts'
+import { positionals } from '../../src/cli/cli.ts'
+import { loadConfig } from '../../src/cli/config.ts'
+import type { DevApp } from '../../src/cli/dev.ts'
+import { pickService } from '../../src/cli/dev-services.ts'
+import { pluginsModule, pluginTypes, writePluginsModule } from '../../src/cli/plugins.ts'
+import { start } from '../../src/cli/serve.ts'
+import {
+  loadServices,
+  ownership,
+  servicesDts,
+  writeServicesTypes,
+} from '../../src/cli/service-run.ts'
+import { ownerOf } from '../../src/cli/services.ts'
+import { scanRoutes } from '../../src/router/scan.ts'
+import { projects } from './fixtures/app.ts'
+
+const { create, remove } = projects()
+
+/** A loopback port free now. */
+function freePort(): number {
+  const probe = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } })
+  const { port } = probe
+  probe.stop(true)
+  return port
+}
+afterAll(remove)
+
+const ENDPOINT = (body: string): string =>
+  `export async function GET() { return new Response(JSON.stringify(${body}), { headers: { 'content-type': 'application/json' } }) }\n`
+
+/** An app with two services: web (`src/server.ts`) and billing (`services/billing/server.ts`). */
+const twoServices = (config: string, files: Record<string, string> = {}): string =>
+  create({
+    'fyrqo.config.ts': config,
+    'src/server.ts': 'export default {}\n',
+    'src/routes/api/hello/+server.ts': ENDPOINT("{ service: 'web' }"),
+    'src/lib/money.ts': 'export const cents = (n: number) => n * 100\n',
+    'services/billing/server.ts': `export default {
+  hooks: './hooks.ts',
+  plugins: [{ name: 'billing-plugin' }],
+  app: { head: '<meta name="billing">' },
+  backend: { crate: './crate' },
+}
+`,
+    'services/billing/hooks.ts': 'export async function onStart() {}\n',
+    'services/billing/routes/invoices/[id]/+server.ts': ENDPOINT("{ service: 'billing' }"),
+    'services/billing/routes/internal/+server.ts': ENDPOINT('{ internal: true }'),
+    'services/billing/invoice.ts':
+      'export const invoice = { id: 1 }\nexport type Invoice = typeof invoice\n',
+    ...files,
+  })
+
+const CONFIG = `export default {
+  app: { lang: 'en', head: '<meta name="app">' },
+  plugins: [{ name: 'app-plugin' }],
+  server: { compression: true },
+  services: {
+    web: { entry: 'src/server.ts' },
+    billing: {
+      entry: 'services/billing/server.ts',
+      port: 3101,
+      host: '127.0.0.1',
+      tls: true,
+      runtime: 'rust',
+      routes: { exclude: ['/internal'] },
+      env: { server: { BILLING_KEY: { required: true } } },
+      hosts: ['billing.localhost'],
+    },
+  },
+}
+`
+
+describe('without `services`, nothing changes', () => {
+  test('the config is the app, built into `dist` from `.fyrqo`, with no service', async () => {
+    const root = create({ 'fyrqo.config.ts': "export default { app: { lang: 'en' } }" })
+    const config = await loadConfig(root, 'production')
+    expect(config.services).toEqual({})
+    expect(config.service).toBeUndefined()
+    expect(config.isolation).toBe('warn')
+    expect(config.dev).toEqual({ servicePorts: false })
+    expect(config.outDir).toBe(join(root, 'dist'))
+    expect(config.workDir).toBe(join(root, '.fyrqo'))
+  })
+
+  test("the plugins module and types are the config's alone, as they were", () => {
+    const root = create({
+      'fyrqo.config.ts': "export default { plugins: [{ name: 'a' }] }\n",
+    })
+    const gen = join(root, '.fyrqo', 'generated')
+    expect(writePluginsModule(root, gen)).toBe('./plugins.ts')
+    expect(readFileSync(join(gen, 'plugins.ts'), 'utf8')).toBe(
+      pluginsModule(join(root, 'fyrqo.config.ts'), gen) ?? '',
+    )
+    expect(existsSync(join(gen, 'plugins-0.ts'))).toBe(false)
+    expect(pluginTypes('/x/.fyrqo/types', '/x/fyrqo.config.ts', true)).toContain(
+      `plugins: NonNullable<(typeof import("../../fyrqo.config.ts"))['default']['plugins']>`,
+    )
+  })
+
+  test('a build writes no service file, and its server entry names no service', async () => {
+    const root = create({
+      'fyrqo.config.ts': 'export default {}',
+      'src/routes/api/hello/+server.ts': ENDPOINT('{ ok: true }'),
+    })
+    const result = await build(await loadConfig(root, 'production'))
+    expect(existsSync(join(root, 'dist', 'service.json'))).toBe(false)
+    const entry = readFileSync(join(root, '.fyrqo', 'generated', 'server-entry.js'), 'utf8')
+    expect(entry).not.toContain('service')
+    expect(result.serverEntry).toBe(join(root, 'dist', 'server', 'entry.js'))
+  })
+})
+
+describe("a service's config: the app's, its start file's over it, the config entry's over both", () => {
+  test('folders from its start file, output and work folder of its own', async () => {
+    const root = twoServices(CONFIG)
+    const billing = await loadConfig(root, 'production', {}, 'billing')
+    expect(billing.service?.name).toBe('billing')
+    expect(billing.srcDir).toBe(join(root, 'services', 'billing'))
+    expect(billing.routesDir).toBe(join(root, 'services', 'billing', 'routes'))
+    expect(billing.hooksFile).toBe(join(root, 'services', 'billing', 'hooks'))
+    expect(billing.channelsDir).toBe(join(root, 'services', 'billing', 'channels'))
+    expect(billing.jobsDir).toBe(join(root, 'services', 'billing', 'jobs'))
+    expect(billing.backend.crate).toBe('services/billing/crate')
+    expect(billing.outDir).toBe(join(root, 'dist', 'billing'))
+    expect(billing.workDir).toBe(join(root, '.fyrqo', 'services', 'billing'))
+    expect(billing.rust.genDir).toBe(join(root, '.fyrqo', 'services', 'billing', 'rust'))
+    const web = await loadConfig(root, 'production', {}, 'web')
+    expect(web.routesDir).toBe(join(root, 'src', 'routes'))
+    expect(web.outDir).toBe(join(root, 'dist', 'web'))
+  })
+
+  test('port, host, TLS, runtime, route lists and env from the entry; the rest merged one level deep', async () => {
+    const billing = await loadConfig(twoServices(CONFIG), 'production', {}, 'billing')
+    expect(billing.server).toEqual({ compression: true, port: 3101, host: '127.0.0.1', tls: true })
+    expect(billing.backend.runtime).toBe('rust')
+    expect(billing.backend.routes).toEqual({ exclude: [{ path: '/internal', exact: false }] })
+    expect(Object.keys(billing.env.server)).toEqual(['BILLING_KEY'])
+    expect(billing.app.lang).toBe('en')
+    expect(billing.app.head).toBe('<meta name="billing">')
+    // The app's plugins first, then the service's.
+    expect(billing.plugins.map((p) => p.name)).toEqual(['app-plugin', 'billing-plugin'])
+    expect(billing.service?.hosts).toEqual(['billing.localhost'])
+    expect(billing.service?.isolation).toBe('warn')
+  })
+
+  test('deploy-time `--runtime` wins over the entry', async () => {
+    const billing = await loadConfig(
+      twoServices(CONFIG),
+      'production',
+      { runtime: 'ts' },
+      'billing',
+    )
+    expect(billing.backend.runtime).toBe('ts')
+  })
+
+  test('isolation: the entry over the config', async () => {
+    const root = twoServices(
+      CONFIG.replace("hosts: ['billing.localhost'],", "isolation: 'off',").replace(
+        'services: {',
+        "isolation: 'error',\n  services: {",
+      ),
+    )
+    expect((await loadConfig(root, 'production', {}, 'billing')).service?.isolation).toBe('off')
+    expect((await loadConfig(root, 'production', {}, 'web')).service?.isolation).toBe('error')
+  })
+
+  test('names, start files and options are checked', async () => {
+    await expect(
+      loadConfig(twoServices("export default { services: { 'a b': { entry: 'src/server.ts' } } }")),
+    ).rejects.toThrow('letters, digits')
+    await expect(
+      loadConfig(twoServices("export default { services: { a: { entry: 'nope.ts' } } }")),
+    ).rejects.toThrow('services.a.entry: nope.ts does not exist')
+    await expect(loadConfig(twoServices(CONFIG), 'production', {}, 'search')).rejects.toThrow(
+      'No service "search": the config has web, billing',
+    )
+    await expect(
+      loadConfig(twoServices(CONFIG, { 'src/server.ts': 'export default 5\n' }), 'dev', {}, 'web'),
+    ).rejects.toThrow('default-exports defineService')
+    await expect(
+      loadConfig(
+        twoServices(CONFIG, { 'src/server.ts': 'export default { nope: 1 }\n' }),
+        'dev',
+        {},
+        'web',
+      ),
+    ).rejects.toThrow('nope')
+    await expect(
+      loadConfig(
+        twoServices("export default { services: { a: { entry: 'src/server.ts', port: 'x' } } }"),
+      ),
+    ).rejects.toThrow('services.a.port')
+  })
+})
+
+describe("a service's plugins module", () => {
+  test("the config's plugins, then its start file's, each from its own module", () => {
+    const root = create({
+      'fyrqo.config.ts': "import { a } from './a.ts'\nexport default { plugins: [a] }\n",
+      'svc/server.ts':
+        "import { a } from './a.ts'\nexport default { plugins: [a, { name: 'b' }] }\n",
+    })
+    const gen = join(root, 'gen')
+    expect(writePluginsModule(root, gen, join(root, 'svc', 'server.ts'))).toBe('./plugins.ts')
+    expect(readFileSync(join(gen, 'plugins-0.ts'), 'utf8')).toContain('import { a } from "../a.ts"')
+    expect(readFileSync(join(gen, 'plugins-1.ts'), 'utf8')).toContain(
+      'import { a } from "../svc/a.ts"',
+    )
+    expect(readFileSync(join(gen, 'plugins.ts'), 'utf8')).toContain(
+      'export const plugins = [...p0, ...p1]',
+    )
+  })
+
+  test('a start file alone, when the config lists none', () => {
+    const root = create({
+      'fyrqo.config.ts': 'export default {}\n',
+      'svc/server.ts': "export default { plugins: [{ name: 'b' }] }\n",
+    })
+    const gen = join(root, 'gen')
+    writePluginsModule(root, gen, join(root, 'svc', 'server.ts'))
+    expect(readFileSync(join(gen, 'plugins.ts'), 'utf8')).toContain(
+      "export const plugins = [{ name: 'b' }]",
+    )
+  })
+})
+
+describe('the types of an app with services', () => {
+  test('`Services` has one entry per service, of the endpoints it serves', async () => {
+    const root = twoServices(CONFIG)
+    const all = await loadServices(root, 'dev')
+    await writeServicesTypes(all.app, all.services)
+    const types = join(root, '.fyrqo', 'types')
+    const services = readFileSync(join(types, 'services.d.ts'), 'utf8')
+    expect(services).toContain("import type { ServiceApi } from 'fyrqo/client'")
+    expect(services).toContain('"web": ServiceApi<{')
+    expect(services).toContain(
+      '"/api/hello": { params: {}; endpoint: typeof import("../../src/routes/api/hello/+server.ts") }',
+    )
+    expect(services).toContain(
+      '"/invoices/[id]": { params: { id: string }; endpoint: typeof import("../../services/billing/routes/invoices/[id]/+server.ts") }',
+    )
+    // Left out by the service's route lists: not served, so not typed.
+    expect(services).not.toContain('/internal')
+    const routes = readFileSync(join(types, 'routes.d.ts'), 'utf8')
+    expect(routes).toContain("the services' routes")
+    expect(routes).toContain('"/api/hello"')
+    expect(routes).toContain('"/invoices/[id]"')
+    expect(routes).toContain('services/billing/hooks.ts')
+    expect(readFileSync(join(types, 'plugins.d.ts'), 'utf8')).toContain(
+      `[...NonNullable<(typeof import("../../fyrqo.config.ts"))['default']['plugins']>, ...NonNullable<(typeof import("../../services/billing/server.ts"))['default']['plugins']>]`,
+    )
+  })
+
+  test("a route id two services share takes the first one's types", async () => {
+    const root = twoServices(CONFIG, {
+      'services/billing/routes/api/hello/+server.ts': ENDPOINT("{ service: 'billing' }"),
+    })
+    const all = await loadServices(root, 'dev')
+    await writeServicesTypes(all.app, all.services)
+    const routes = readFileSync(join(root, '.fyrqo', 'types', 'routes.d.ts'), 'utf8')
+    expect(routes.match(/"\/api\/hello"/g)?.length).toBe(1)
+    expect(routes).toContain('src/routes/api/hello/+server.ts')
+    // Each service's own entry still names its own module.
+    const services = readFileSync(join(root, '.fyrqo', 'types', 'services.d.ts'), 'utf8')
+    expect(services).toContain('services/billing/routes/api/hello/+server.ts')
+  })
+
+  test('servicesDts: a service without endpoints is an empty API', async () => {
+    const scan = await scanRoutes(create({}))
+    expect(servicesDts('/x', [{ name: 'empty', scan }])).toContain('"empty": ServiceApi<{}>')
+  })
+})
+
+describe("isolation: a service imports shared code and types, never another service's runtime code", () => {
+  test('what each service owns: its conventions, start file and own folder, not the shared srcDir', async () => {
+    const root = twoServices(CONFIG)
+    const all = await loadServices(root, 'dev')
+    const owners = ownership(all.app, all.services)
+    expect(ownerOf(owners, join(root, 'services', 'billing', 'invoice.ts'))).toBe('billing')
+    expect(ownerOf(owners, join(root, 'src', 'routes', 'api', 'hello', '+server.ts'))).toBe('web')
+    expect(ownerOf(owners, join(root, 'src', 'server.ts'))).toBe('web')
+    // `src` is the app's srcDir: its other folders are shared.
+    expect(ownerOf(owners, join(root, 'src', 'lib', 'money.ts'))).toBeUndefined()
+  })
+
+  const leaking = (isolation: string, imports: string): string =>
+    twoServices(CONFIG.replace('services: {', `isolation: '${isolation}',\n  services: {`), {
+      'src/routes/api/leak/+server.ts': `${imports}
+export async function GET() { return new Response(String(used)) }
+`,
+      'src/lib/shared.ts':
+        "import { invoice } from '../../services/billing/invoice.ts'\nexport const used = invoice.id\n",
+    })
+
+  test("`error`: the build fails, naming the chain to the other service's module", async () => {
+    const root = leaking('error', "import { used } from '../../../lib/shared.ts'")
+    const web = await loadConfig(root, 'production', {}, 'web')
+    const error = await build(web).then(
+      () => '',
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    )
+    expect(error).toContain(
+      "services.web imports services/billing/invoice.ts, service billing's code",
+    )
+    expect(error).toContain(
+      'src/routes/api/leak/+server.ts (web)\n    → src/lib/shared.ts\n    → services/billing/invoice.ts',
+    )
+  })
+
+  test('`warn` (the default): the build goes on and says it; `off` says nothing', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const root = leaking('warn', "import { used } from '../../../lib/shared.ts'")
+      await build(await loadConfig(root, 'production', {}, 'web'))
+      expect(warn.mock.calls.flat().join('\n')).toContain(
+        'services.web imports services/billing/invoice.ts',
+      )
+      warn.mockClear()
+      const off = leaking('off', "import { used } from '../../../lib/shared.ts'")
+      await build(await loadConfig(off, 'production', {}, 'web'))
+      expect(warn.mock.calls.flat().join('\n')).not.toContain('isolation')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  test('a type-only import is never in the bundle, so it is never reported', async () => {
+    const root = leaking(
+      'error',
+      "import type { Invoice } from '../../../../../services/billing/invoice.ts'\nconst used: Invoice['id'] = 1",
+    )
+    await build(await loadConfig(root, 'production', {}, 'web'))
+    expect(existsSync(join(root, 'dist', 'web', 'server', 'entry.js'))).toBe(true)
+  })
+})
+
+describe('the dev server on one port', () => {
+  const app = (name: string, hosts: string[] = []): DevApp => ({
+    name,
+    hosts,
+    port: 0,
+    portAttempts: 1,
+    topic: `reload:${name}`,
+    publish: () => {},
+    fetch: async () => new Response(name),
+    stop: async () => {},
+  })
+  const apps = [app('web'), app('billing', ['billing.localhost'])]
+
+  test('picks a service by its prefix, which the request loses, and says it in X-Forwarded-Prefix', () => {
+    const to = pickService(apps, new Request('http://localhost:3977/billing/invoices/1?x=1'))
+    expect(to?.app.name).toBe('billing')
+    expect(to?.request.url).toBe('http://localhost:3977/invoices/1?x=1')
+    expect(to?.request.headers.get('x-forwarded-prefix')).toBe('/billing')
+    expect(pickService(apps, new Request('http://localhost/billing'))?.request.url).toBe(
+      'http://localhost/',
+    )
+  })
+
+  test('by its `hosts`, whatever the path; the first service answers what no prefix claims', () => {
+    const byHost = pickService(
+      apps,
+      new Request('http://localhost:3977/invoices/1', {
+        headers: { host: 'billing.localhost:3977' },
+      }),
+    )
+    expect(byHost?.app.name).toBe('billing')
+    expect(byHost?.request.url).toBe('http://localhost:3977/invoices/1')
+    expect(pickService(apps, new Request('http://localhost/billingx'))?.app.name).toBe('web')
+    expect(pickService(apps, new Request('http://localhost/'))?.app.name).toBe('web')
+    expect(pickService([], new Request('http://localhost/'))).toBeUndefined()
+  })
+})
+
+test('positionals: the service names of `fyrqo build billing --runtime rust search`', () => {
+  expect(
+    positionals(['billing', '--runtime', 'rust', 'search', '--port', '3000', '--sbom']),
+  ).toEqual(['billing', 'search'])
+})
+
+describe('`fyrqo build` and `fyrqo start` with services', () => {
+  test('each service into dist/<name>, deployable alone; start() serves one; its page switches to the others', async () => {
+    const root = twoServices(
+      CONFIG.replace("runtime: 'rust',", '')
+        .replace('tls: true,', '')
+        .replace('env: { server: { BILLING_KEY: { required: true } } },', ''),
+      {
+        'src/server.ts':
+          "export default { api: { openapi: { enabled: true, info: { title: 'Web', version: '1' } } } }\n",
+        'services/billing/server.ts':
+          "export default { api: { openapi: { enabled: true, info: { title: 'Billing', version: '1' } }, docs: { enabled: true } } }\n",
+      },
+    )
+    const log = spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      await buildServices(root, {}, [], { sbom: false, version: '0.0.0' })
+    } finally {
+      log.mockRestore()
+    }
+    for (const name of ['web', 'billing']) {
+      expect(JSON.parse(readFileSync(join(root, 'dist', name, 'service.json'), 'utf8'))).toEqual({
+        name,
+        runtime: 'ts',
+        binary: 'app',
+      })
+      expect(existsSync(join(root, 'dist', name, 'index.js'))).toBe(true)
+      expect(existsSync(join(root, '.fyrqo', 'services', name, 'openapi.json'))).toBe(true)
+    }
+    // The service's own options: its port and host, as the config entry says.
+    const serve = JSON.parse(
+      readFileSync(join(root, 'dist', 'billing', 'server', 'serve.json'), 'utf8'),
+    )
+    expect([serve.port, serve.host]).toEqual([3101, '127.0.0.1'])
+    // Billing's reference page has web's document too, at <path>/web, with the switcher.
+    const options = readFileSync(join(root, 'dist', 'billing', 'server', 'options.json'), 'utf8')
+    expect(options).toContain('"path":"/docs/api/web"')
+    const running = await start('billing', {
+      dist: join(root, 'dist'),
+      argv: ['--port', String(freePort()), '--host', '127.0.0.1', '--workers', '1'],
+    })
+    try {
+      const res = await fetch(new URL('/invoices/7', running.url))
+      expect(await res.json()).toEqual({ service: 'billing' })
+      expect((await fetch(new URL('/internal', running.url))).status).toBe(404)
+    } finally {
+      await running.stop()
+    }
+  })
+
+  test('start() names a service that was not built', async () => {
+    await expect(start('nope', { dist: join(create({}), 'dist') })).rejects.toThrow(
+      'No built service "nope"',
+    )
+  })
+})

@@ -10,7 +10,7 @@
   "scripts": {
     "lint": "biome check .",
     "format": "biome check --write .",
-    "typecheck": "bun run sync && tsc -p tsconfig.json --noEmit && tsc -p examples/basic --noEmit && tsc -p examples/rust-app --noEmit && tsc -p examples/i18n --noEmit",
+    "typecheck": "bun run sync && tsc -p tsconfig.json --noEmit && tsc -p examples/basic --noEmit && tsc -p examples/rust-app --noEmit && tsc -p examples/i18n --noEmit && tsc -p examples/services --noEmit",
     "typecheck:workers": "tsc -p tsconfig.workers.json --noEmit",
     "preflight": "bun scripts/preflight.ts",
     "test": "bun test packages scripts",
@@ -25,7 +25,7 @@
     "e2e": "bun test e2e --timeout 600000",
     "e2e:runtimes": "bun e2e/runtimes/run.ts",
     "e2e:server": "bun e2e/server/conformance.ts",
-    "e2e:rust": "bun scripts/rust-parity.ts examples/basic && bun scripts/rust-parity.ts examples/rust-app && bun scripts/rust-parity.ts examples/i18n && bun scripts/rust-static-parity.ts examples/blog",
+    "e2e:rust": "bun scripts/rust-parity.ts examples/basic && bun scripts/rust-parity.ts examples/rust-app && bun scripts/rust-parity.ts examples/i18n && bun scripts/rust-static-parity.ts examples/blog && bun scripts/rust-services-parity.ts examples/services",
     "gen": "bun scripts/gen-defaults.ts && bun packages/fyrqo/spec/gen.ts && bun scripts/gen-config-docs.ts && bun scripts/gen-roadmap.ts && bun scripts/gen-imports.ts && bun scripts/gen-api-docs.ts && bun scripts/gen-readme.ts && bun scripts/registry.ts",
     "gen:check": "bun scripts/gen-defaults.ts --check && bun packages/fyrqo/spec/gen.ts --check && bun scripts/gen-config-docs.ts --check && bun scripts/gen-roadmap.ts --check && bun scripts/gen-imports.ts --check && bun scripts/gen-api-docs.ts --check && bun scripts/gen-readme.ts --check && bun scripts/registry.ts --check",
     "standards": "bun scripts/standards.ts --latest",
@@ -33,7 +33,7 @@
     "bench:reactivity": "bun benchmarks/reactivity.ts",
     "bench:compare": "bun scripts/bench-compare.ts",
     "crates:check": "cargo publish --workspace --dry-run --allow-dirty",
-    "sync": "bun packages/fyrqo/bin/fyrqo.ts sync --root examples/basic && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/rust-app && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/blog && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/i18n"
+    "sync": "bun packages/fyrqo/bin/fyrqo.ts sync --root examples/basic && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/rust-app && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/blog && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/i18n && bun packages/fyrqo/bin/fyrqo.ts sync --root examples/services"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

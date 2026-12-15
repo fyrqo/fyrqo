@@ -440,6 +440,10 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
+| `services` | `object of object` | — | Several APIs in one repository, by name (letters, digits, `-`, `_`). Each is a start file that default-exports `defineService()` from `fyrqo/server`: its routes, hooks, plugins and any other option of an app, over the app's. `fyrqo build` writes `dist/<name>/` for each (`fyrqo build <name>` one), `fyrqo dev` runs them all, `fyrqo start <name>` runs a built one. Off unless set: the app is one service. |
+| `isolation` | `"error" \| "warn" \| "off"` | `"warn"` | With `services`: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file or own folder), found in its server build with the import chain. Types (`import type`) and shared code are fine. `'error'` fails the build, `'off'` never checks. |
+| `dev` | `object` | — | `fyrqo dev` with `services`. |
+| `dev.servicePorts` | `boolean` | `false` | Each service on a port of its own (its `port`, else the next free one after the dev port), instead of all on the dev port, each under `/<name>` (or by its `hosts`). |
 
 <!-- options:end -->
 
@@ -542,6 +546,7 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `FETCH_ACCEPT_ENCODING` | `"gzip, deflate, br"` | a call's own `Accept-Encoding` header (`fetch(url, { headers })`) |
 | `I18N_CHUNK_PREFIX` | `"/_fyrqo/i18n/"` | `assetsPrefix` (catalog chunks are in its `i18n/` folder) |
 | `PROFILE_CPU_SECONDS` | `5` | the request: `?cpu=<seconds>` (this is `?cpu` alone) |
+| `SERVICES_WORK_DIR` | `"services"` | `workDir`: each service works in `<workDir>/services/<name>`. |
 | `JOB_ATTEMPTS` | `3` | `job({ retry: { attempts } })` |
 | `JOB_BACKOFF` | `"exponential"` | `job({ retry: { backoff } })` |
 | `JOB_MIN_DELAY` | `10000` | `job({ retry: { minDelay } })` |
@@ -610,6 +615,9 @@ These can't be changed, and this is why.
 | `SCHEMA_PATTERN_CACHE` | `256` | A bound on memory, not on behaviour: a pattern past it still validates, compiled again on each use. |
 | `NAV_HEADER` | `"x-fyrqo-nav"` | A header between Fyrqo's own parts (the build, the server, the client router), which ship together. |
 | `CORS_PROBE_HEADER` | `"x-fyrqo-probe"` | Never leaves the process: set and removed again on the same response. |
+| `SERVICE_FILE` | `"service.json"` | Read by `fyrqo start` and `start()` in the folder `fyrqo build` wrote: both ship together. |
+| `SERVICE_DOCUMENT_FILE` | `"openapi.json"` | In the work folder, between one service's build and its siblings' reference pages: both ship together. |
+| `FORWARDED_PREFIX_HEADER` | `"x-forwarded-prefix"` | The de facto header proxies set for a stripped path prefix; `fyrqo dev` sets it as they do. |
 | `CHANNEL_TOKEN_BYTES` | `32` | 256 bits of randomness for a session token: a security floor, not a preference. |
 | `FAVICON_SIZES` | `[16,32,48]` | The sizes the platform asks for. |
 | `APPLE_TOUCH_ICON_SIZE` | `180` | The sizes the platform asks for. |

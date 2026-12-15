@@ -55,47 +55,57 @@ export function serverOnlyFile(file: string, options: ServerOnlyOptions): string
   return undefined
 }
 
+/** How `importReaches` walks a graph: what stops it, and how it names what it found. */
+export interface ReachOptions {
+  /** The project root: messages name files relative to it. */
+  root: string
+  /** What the metafile's paths are relative to. Default: the working directory, as Bun writes them. */
+  cwd?: string
+  /** After the first module of a chain: `island`. */
+  label: string
+  /** Why the module at `file` (absolute, real) is to be reported, or `undefined` to walk on through it. */
+  why: (
+    file: string,
+    imports: readonly { path: string; external?: boolean }[],
+  ) => string | undefined
+  /** Why an import, as written, of a built-in (`node:fs`) is to be reported, or `undefined`. */
+  builtIn?: (written: string) => string | undefined
+  /** How a reported module is named, given how it was imported; `undefined`: by its file. */
+  named?: (file: string, written: string) => string | undefined
+}
+
 /**
- * Walks the browser build's import graph from every island (`entries`, absolute paths) and returns each
- * server-only module it reaches, once, with the shortest chain to it. The walk stops at a server-only module:
- * what that one imports is its own business.
+ * Walks a build's import graph from `entries` (absolute paths) and returns each module `why` reports, once, with
+ * the shortest chain to it. The walk stops at a reported module: what that one imports is its own business.
  */
-export function serverOnlyReaches(
+export function importReaches(
   metafile: BuildMetafile,
   entries: readonly string[],
-  options: ServerOnlyOptions,
+  options: ReachOptions,
 ): ServerOnlyReach[] {
   const cwd = options.cwd ?? process.cwd()
   const file = (key: string): string => resolve(cwd, key)
-  // Bun names modules by their real path: the root and the folders are compared as real paths too.
-  const real: ServerOnlyOptions = {
-    root: realPath(options.root),
-    dirs: options.dirs.map(realPath),
-  }
+  const root = realPath(options.root)
   const keys = new Map(Object.keys(metafile.inputs).map((key) => [file(key), key]))
-  const name = (key: string): string => (BUILT_IN.test(key) ? key : display(real.root, file(key)))
-  /** What makes a module of the graph server-only, or `undefined`. */
-  const why = (key: string): string | undefined => {
-    const imports = metafile.inputs[key]?.imports ?? []
-    if (imports.some((imp) => !imp.external && file(imp.path) === MARKER))
-      return 'it imports fyrqo/server-only'
-    return serverOnlyFile(file(key), real)
-  }
-  // Breadth first from all islands at once: the first way into a module is a shortest one.
+  const name = (key: string): string => (BUILT_IN.test(key) ? key : display(root, file(key)))
+  /** What makes a module of the graph reported, or `undefined`. */
+  const why = (key: string): string | undefined =>
+    options.why(file(key), metafile.inputs[key]?.imports ?? [])
+  // Breadth first from all entries at once: the first way into a module is a shortest one.
   const parent = new Map<string, string | undefined>()
   const queue: string[] = []
   const chainTo = (key: string): string[] => {
     const chain: string[] = []
     for (let at: string | undefined = key; at !== undefined; at = parent.get(at))
       chain.unshift(name(at))
-    if (chain[0] !== undefined) chain[0] = `${chain[0]} (island)`
+    if (chain[0] !== undefined) chain[0] = `${chain[0]} (${options.label})`
     return chain
   }
   const found = new Map<string, ServerOnlyReach>()
   const reach = (target: string, reason: string, chain: string[]): void => {
     if (!found.has(target)) found.set(target, { target, ...(reason ? { why: reason } : {}), chain })
   }
-  /** Reaches `key` from `from` (an island has none): reported when server-only, walked otherwise. */
+  /** Reaches `key` from `from` (an entry has none): reported when `why` says so, walked otherwise. */
   const visit = (key: string, from: string | undefined, written: string): void => {
     if (parent.has(key)) return
     const reason = why(key)
@@ -104,10 +114,12 @@ export function serverOnlyReaches(
       queue.push(key)
       return
     }
-    // A Fyrqo entry point is named as the app imports it (`fyrqo/server`), not by its file.
-    const path = file(key)
-    const target = SERVER_ENTRIES.has(path) || path.startsWith(ADAPTERS) ? written : name(key)
-    reach(target, reason, from === undefined ? [`${target} (island)`] : [...chainTo(from), target])
+    const target = options.named?.(file(key), written) ?? name(key)
+    reach(
+      target,
+      reason,
+      from === undefined ? [`${target} (${options.label})`] : [...chainTo(from), target],
+    )
   }
   for (const entry of entries) {
     const key = keys.get(entry)
@@ -120,8 +132,8 @@ export function serverOnlyReaches(
       // As the code wrote it: `path` for a built-in Bun leaves alone, `original` for one it resolved.
       const written = imp.original ?? imp.path
       if (BUILT_IN.test(written)) {
-        const reason = written.startsWith('bun:') ? 'a Bun built-in' : 'a Node built-in'
-        reach(written, reason, [...chainTo(key), written])
+        const reason = options.builtIn?.(written)
+        if (reason !== undefined) reach(written, reason, [...chainTo(key), written])
         continue
       }
       // An `import()` of a bundled module points at its output chunk; `entryPoint` is the module.
@@ -130,6 +142,37 @@ export function serverOnlyReaches(
     }
   }
   return [...found.values()]
+}
+
+/**
+ * Walks the browser build's import graph from every island (`entries`, absolute paths) and returns each
+ * server-only module it reaches, once, with the shortest chain to it. The walk stops at a server-only module:
+ * what that one imports is its own business.
+ */
+export function serverOnlyReaches(
+  metafile: BuildMetafile,
+  entries: readonly string[],
+  options: ServerOnlyOptions,
+): ServerOnlyReach[] {
+  const cwd = options.cwd ?? process.cwd()
+  // Bun names modules by their real path: the root and the folders are compared as real paths too.
+  const real: ServerOnlyOptions = {
+    root: realPath(options.root),
+    dirs: options.dirs.map(realPath),
+  }
+  return importReaches(metafile, entries, {
+    root: options.root,
+    cwd,
+    label: 'island',
+    why: (file, imports) =>
+      imports.some((imp) => !imp.external && resolve(cwd, imp.path) === MARKER)
+        ? 'it imports fyrqo/server-only'
+        : serverOnlyFile(file, real),
+    builtIn: (written) => (written.startsWith('bun:') ? 'a Bun built-in' : 'a Node built-in'),
+    // A Fyrqo entry point is named as the app imports it (`fyrqo/server`), not by its file.
+    named: (file, written) =>
+      SERVER_ENTRIES.has(file) || file.startsWith(ADAPTERS) ? written : undefined,
+  })
 }
 
 /** The build error for the server-only modules the browser build reaches: each with its import chain, and the fix. */

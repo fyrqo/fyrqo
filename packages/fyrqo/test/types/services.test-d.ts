@@ -1,0 +1,93 @@
+// Type tests of services (RFC 0031 §3): `defineService` in `fyrqo/server`, `services` in `fyrqo/config`, `Services`
+// and `ServiceApi` in `fyrqo/client`, `start` in `fyrqo/serve`. Type-checked by `bun run typecheck`, never run.
+// examples/services checks the generated `Services` with tsc too.
+import { expectTypeOf } from 'bun:test'
+import { createClient, type ServiceApi, type Services } from 'fyrqo/client'
+import {
+  type ServiceOptions as ConfigServiceOptions,
+  defineConfig,
+  type FyrqoConfig,
+  type Isolation,
+  type ServiceConfig,
+} from 'fyrqo/config'
+import { route, s } from 'fyrqo/openapi'
+import { type Running, type StartOptions, start } from 'fyrqo/serve'
+import { definePlugin, defineService, json, type ServiceOptions } from 'fyrqo/server'
+
+const stamp = definePlugin({ name: 'stamp' })
+
+// A start file: its folders, hooks and plugins, and any other option of an app.
+const billing = defineService({
+  routes: './routes',
+  hooks: './hooks.ts',
+  plugins: [stamp],
+  api: { openapi: { enabled: true } },
+  backend: { crate: './crate' },
+})
+expectTypeOf(billing).toExtend<ServiceOptions>()
+// The same type in `fyrqo/config`, beside the entries that name start files.
+expectTypeOf<ConfigServiceOptions>().toEqualTypeOf<ServiceOptions>()
+expectTypeOf<ServiceOptions['hooks']>().toEqualTypeOf<string | undefined>()
+// Its plugins keep their own types, for `fyrqo sync`.
+expectTypeOf(billing.plugins).toExtend<readonly [typeof stamp] | undefined>()
+expectTypeOf(
+  defineService({ routes: { dir: './api', checkIds: 'warn' } }),
+).toExtend<ConfigServiceOptions>()
+// What the config decides is not a start file's: its port, its output, the list of services.
+// @ts-expect-error the port is the config entry's
+defineService({ port: 3001 })
+// @ts-expect-error services are the config's
+defineService({ services: {} })
+
+// The config's entries: the start file, and what the deployment decides.
+const entry: ServiceConfig = {
+  entry: 'services/billing/server.ts',
+  port: 3001,
+  host: '127.0.0.1',
+  tls: true,
+  runtime: 'rust',
+  routes: { exclude: ['/internal'] },
+  env: { server: { BILLING_KEY: { required: true } } },
+  hosts: ['billing.localhost'],
+  isolation: 'error',
+}
+expectTypeOf<ServiceConfig['entry']>().toEqualTypeOf<string>()
+expectTypeOf<ServiceConfig['isolation']>().toEqualTypeOf<Isolation | undefined>()
+expectTypeOf<Isolation>().toEqualTypeOf<'error' | 'warn' | 'off'>()
+expectTypeOf(
+  defineConfig({ services: { billing: entry }, isolation: 'warn', dev: { servicePorts: true } }),
+).toExtend<FyrqoConfig>()
+// @ts-expect-error a service needs its start file
+defineConfig({ services: { billing: { port: 3001 } } })
+
+// `Services['billing']`, as `fyrqo sync` writes it: each endpoint's params and module.
+const getInvoice = route(
+  { params: s.object({ id: s.string() }), responses: { 200: s.object({ cents: s.number() }) } },
+  async (ctx) => json({ cents: Number(ctx.params.id) }),
+)
+type Billing = ServiceApi<{
+  '/invoices/[id]': { params: { id: string }; endpoint: { GET: typeof getInvoice } }
+  '/health': { params: Record<string, never>; endpoint: { GET: () => Promise<Response> } }
+  '/about': { params: Record<string, never> }
+}>
+expectTypeOf<keyof ServiceApi<{ '/a': { params: Record<string, never> } }>>().toEqualTypeOf<never>()
+expectTypeOf<keyof Billing>().toEqualTypeOf<'/invoices/[id]' | '/health'>()
+const client = createClient<Billing>({ baseUrl: 'http://billing' })
+expectTypeOf(client.get('/invoices/[id]', { params: { id: '1' } })).resolves.toEqualTypeOf<{
+  cents: number
+}>()
+// @ts-expect-error its params are required
+client.get('/invoices/[id]')
+// @ts-expect-error a page is no endpoint
+client.get('/about')
+// What `fyrqo sync` augments: an interface of service names, empty until it does.
+expectTypeOf<Services>().toBeObject()
+
+// `start()`: a built service, launched from the app's own code.
+expectTypeOf(start).parameter(0).toEqualTypeOf<string>()
+expectTypeOf(start).parameter(1).toEqualTypeOf<StartOptions | undefined>()
+expectTypeOf<StartOptions['dist']>().toEqualTypeOf<string | undefined>()
+expectTypeOf(
+  start('billing', { dist: 'dist', argv: ['--port', '4000'] }),
+).resolves.toEqualTypeOf<Running>()
+expectTypeOf<Running['stop']>().toEqualTypeOf<() => Promise<void>>()

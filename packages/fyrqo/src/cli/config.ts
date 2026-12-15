@@ -36,7 +36,18 @@ import { CONFIG_FILE, checkOutDir } from './out-dir.ts'
 import { checkPlugins } from './plugins.ts'
 import { type PwaConfig, type ResolvedPwa, resolvePwa } from './pwa.ts'
 import { configSpec } from './schema.ts'
+import {
+  type Isolation,
+  type ResolvedService,
+  readServiceFile,
+  resolveService,
+  type ServiceConfig,
+  serviceConfig,
+  serviceNames,
+} from './services.ts'
 import type { TypeScriptOptions } from './sources.ts'
+
+export type { Isolation, ServiceConfig, ServiceOptions } from './service-types.ts'
 
 export type Runtime = 'ts' | 'rust'
 
@@ -398,6 +409,22 @@ export interface FyrqoConfig {
   port?: number
   /** How many ports dev/preview try when the port is taken. */
   portAttempts?: number
+  /**
+   * Several APIs in one repository (RFC 0031 §3), by name: each a start file that default-exports `defineService()`,
+   * with its port, host, TLS, runtime, route lists and environment. `fyrqo build` writes `dist/<name>/` for each,
+   * `fyrqo dev` runs them all, `fyrqo start <name>` runs one. Default: none (the app is one service).
+   */
+  services?: Record<string, ServiceConfig>
+  /**
+   * Services: a service's runtime import of another service's code (its routes, hooks, channels, jobs, start file
+   * or folder). Types and shared code are fine. `'warn'` (default), `'error'` fails the build, `'off'` never checks.
+   */
+  isolation?: Isolation
+  /** `fyrqo dev` with `services`. */
+  dev?: {
+    /** Each service on a port of its own (its `port`, else the next free one), instead of `/<name>` on the dev port. */
+    servicePorts?: boolean
+  }
 }
 
 export interface ServerOnlyConfig {
@@ -660,6 +687,12 @@ export interface ResolvedConfig {
   sbom: boolean
   port: number
   portAttempts: number
+  /** `services` as written (each one's entry); `{}` without. */
+  services: Record<string, ServiceConfig>
+  isolation: Isolation
+  dev: { servicePorts: boolean }
+  /** Set when this config is one service's (`loadConfig(root, stage, overrides, name)`). */
+  service?: ResolvedService
 }
 
 /** Overrides from the command line; they win over the environment and the config file. */
@@ -1154,12 +1187,28 @@ export async function loadConfig(
   root: string,
   stage: Stage = 'production',
   overrides: ConfigOverrides = {},
+  service?: string,
 ): Promise<ResolvedConfig> {
   const written = await readConfigFile(root)
+  serviceNames(root, written.services)
+  if (service === undefined) return resolveConfig(root, stage, overrides, written, written)
+  const resolved = resolveService(root, written, service)
+  const own = serviceConfig(root, written, resolved, await readServiceFile(resolved.entry))
+  return { ...(await resolveConfig(root, stage, overrides, own, written)), service: resolved }
+}
+
+/** `config` with every default filled in; `written` is the config file as written (its `services`). */
+async function resolveConfig(
+  root: string,
+  stage: Stage,
+  overrides: ConfigOverrides,
+  input: FyrqoConfig,
+  written: FyrqoConfig,
+): Promise<ResolvedConfig> {
   // The built-in plugins (`fyrqo/plugins`, RFC 0031 §1): their options where their old keys are, which the rest
-  // reads, on both runtimes. Each plugin's `validate` sees the config as written.
-  const { config, plugins, oldKeys } = withBuiltins(written, checkPlugins(written))
-  if (config !== written) assertValid(config, configSpec, CONFIG_FILE)
+  // reads, on both runtimes. Each plugin's `validate` sees the config as written (a service's, merged).
+  const { config, plugins, oldKeys } = withBuiltins(input, checkPlugins(input))
+  if (config !== input) assertValid(config, configSpec, CONFIG_FILE)
   const { runtime } = resolveBackend(config.backend, overrides)
   const routes = routeLists(config.backend?.routes)
   checkAdapter(config.adapter, runtime)
@@ -1263,6 +1312,9 @@ export async function loadConfig(
     sbom: config.sbom ?? d.SBOM,
     port: config.port ?? d.DEV_PORT,
     portAttempts: config.portAttempts ?? d.PORT_ATTEMPTS,
+    services: written.services ?? {},
+    isolation: written.isolation ?? d.SERVICE_ISOLATION,
+    dev: { servicePorts: written.dev?.servicePorts ?? d.DEV_SERVICE_PORTS },
   }
   checkOutDir(resolved, resolved.outDir)
   return resolved

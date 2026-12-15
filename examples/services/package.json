@@ -1,0 +1,13 @@
+{
+  "name": "example-services",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "fyrqo dev",
+    "build": "fyrqo build",
+    "start": "fyrqo start"
+  },
+  "dependencies": {
+    "fyrqo": "workspace:*"
+  }
+}

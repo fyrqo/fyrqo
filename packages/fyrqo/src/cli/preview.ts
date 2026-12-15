@@ -5,6 +5,7 @@ import { bunFiles, serveBun } from '#serve/bun'
 import { type ConfigOverrides, loadConfig } from './config.ts'
 import { requiredServerEnv } from './env.ts'
 import { listen, listenAsync, movedNote } from './listen.ts'
+import { startCommand } from './start.ts'
 
 /**
  * What the static preview compresses with: a static host (Cloudflare, Netlify, Vercel…) always compresses, so the
@@ -26,6 +27,9 @@ export async function preview(
   overrides: ConfigOverrides = {},
 ): Promise<void> {
   const config = await loadConfig(root, 'preview', overrides)
+  // An app with services has no single build to preview: each service's, as `fyrqo start` runs them.
+  if (Object.keys(config.services).length > 0)
+    return startCommand(root, [], port === undefined ? [] : ['--port', String(port)])
   const staticDir = join(config.outDir, 'static')
   const wanted = port ?? config.port + 1
   // Preview listens on localhost at its own port, with no load balancer in front: not `listen`'s addresses, and

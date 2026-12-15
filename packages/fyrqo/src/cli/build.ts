@@ -15,6 +15,7 @@ import type { BuildMetafile, BunPlugin } from 'bun'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
 import { API_SECURITY_CHECK, CACHE_IMMUTABLE, SOURCEMAP_DIR } from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
+import { SERVICE_DOCUMENT_FILE } from '#config/defaults-services'
 import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
 import { mediaType } from '#config/http'
@@ -100,6 +101,7 @@ import { writeSeed } from './prerender.ts'
 import { mergeHead, writePwa } from './pwa.ts'
 import { areaSpecifier } from './resolve.ts'
 import { buildAddon, buildWasm, writeRustTypes } from './rust.ts'
+import { isolationMessage, serviceOwners } from './service-run.ts'
 import { assertSources } from './sources.ts'
 import { perProcessState, serverlessJobsNotes, serverlessNote } from './workers.ts'
 
@@ -238,7 +240,7 @@ async function writeServerEntry(
     apiBase: config.api.base,
     routes: config.backend.routes,
   })
-  reportLists(config.backend.routes, scan)
+  reportLists(config.backend.routes, scan, config.service?.name)
   const imports: string[] = []
   const names = new Map<string, string>()
   const name = (file: string): string => {
@@ -296,7 +298,10 @@ async function writeServerEntry(
   imports.push(...jobs.imports)
   // Plugins (RFC 0031): the config's `plugins` expression, bundled as code (the config itself reaches the server
   // as JSON). None listed, nothing imported.
-  const plugins = config.plugins.length > 0 ? writePluginsModule(config.root, genDir) : undefined
+  const plugins =
+    config.plugins.length > 0
+      ? writePluginsModule(config.root, genDir, config.service?.entry)
+      : undefined
   if (plugins)
     imports.push(
       `import { plugins } from ${JSON.stringify(plugins)}`,
@@ -427,6 +432,8 @@ async function apiArtifacts(
     codecTypes(codecs),
   )
   const json = JSON.stringify(doc)
+  // A service keeps its document for the other services' reference pages (their service switcher).
+  if (config.service) writeFileSync(join(config.workDir, SERVICE_DOCUMENT_FILE), json)
   const builtins: Builtin[] = []
   if (api.openapiPath)
     builtins.push({ path: api.openapiPath, type: 'application/json', body: json })
@@ -547,7 +554,12 @@ export async function build(
     },
     Object.keys(config.app.api?.security ?? {}),
   )
-  writePluginTypes(config.workDir, config.root, config.plugins)
+  writePluginTypes(
+    config.workDir,
+    config.root,
+    config.plugins,
+    config.service ? [config.service.entry] : [],
+  )
   // Public variables are part of the build: both bundles inline them, so a required one must be set now.
   const buildEnv = options.env ?? process.env
   writeEnvTypes(config.workDir, config.env)
@@ -681,6 +693,12 @@ export async function build(
     throw: false,
   })
   if (!server.success) fail('Server build', server.logs)
+  // A service's runtime imports of another service's code (RFC 0031 §3): the app's `isolation` decides.
+  if (config.service && config.service.isolation !== 'off' && server.metafile) {
+    const message = isolationMessage(config, server.metafile, entry, await serviceOwners(config))
+    if (message && config.service.isolation === 'error') refuse(clientDir, `[fyrqo] ${message}`)
+    if (message) console.warn(`  [fyrqo] ${message}`)
+  }
   const inputs = new Set<string>()
   const read = (metafile: BuildMetafile | undefined, base: string): void => {
     for (const key of Object.keys(metafile?.inputs ?? {}))
@@ -1219,13 +1237,13 @@ function integrityOf(
 }
 
 /** What the route lists left out, and the patterns that reach no route (a typo serves everything or nothing). */
-function reportLists(lists: RouteLists | undefined, scan: ScanResult): void {
+function reportLists(lists: RouteLists | undefined, scan: ScanResult, service?: string): void {
   if (!lists) return
   const all = [...scan.routes, ...(scan.left ?? [])].map((r) => r.pattern)
   for (const path of unmatched(lists, all))
     console.warn(`[fyrqo] backend.routes: "${path}" matches no route`)
   if (scan.left?.length)
     console.log(
-      `  routes: ${scan.routes.length} served, ${scan.left.length} left out (${describeLists(lists)})`,
+      `  ${service ? `${service}: ` : ''}routes: ${scan.routes.length} served, ${scan.left.length} left out (${describeLists(lists)})`,
     )
 }

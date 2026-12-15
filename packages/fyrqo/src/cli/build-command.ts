@@ -1,0 +1,190 @@
+/**
+ * `fyrqo build`: one app, or with `services` (RFC 0031 §3) each service into `dist/<name>/` (`fyrqo build billing`
+ * builds one), each deployable alone with its adapter.
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { CACHE_IMMUTABLE, SBOM_FILE } from '#config/defaults'
+import { SERVICE_DOCUMENT_FILE, SERVICE_FILE } from '#config/defaults-services'
+import type { RouteDef } from '#router'
+import { build, checkBudgets } from './build.ts'
+import type { ConfigOverrides, ResolvedConfig } from './config.ts'
+import { tauriIcons } from './icons.ts'
+import { generatePreviews } from './og.ts'
+import { prerenderPages } from './prerender.ts'
+import { checkRenderOptions, storeObjectNote } from './render-options.ts'
+import { buildRust, buildWorker, cargoBin, checkPortable, type RustWorkerOptions } from './rust.ts'
+import { readCargo, writeAppSbom } from './sbom.ts'
+import { loadServices, writeServicesTypes } from './service-run.ts'
+import { serverlessHost } from './workers.ts'
+
+/** What a build is asked for besides the config. */
+export interface BuildCommandOptions {
+  /** `--sbom`: the SBOM for this build. */
+  sbom: boolean
+  /** The `fyrqo` version, for the SBOM. */
+  version: string
+}
+
+/** What a built service says about itself (`dist/<name>/service.json`): what `fyrqo start` and `start()` read. */
+export interface BuiltService {
+  name: string
+  runtime: ResolvedConfig['backend']['runtime']
+  /** The Rust server binary's name in `server/`. */
+  binary: string
+}
+
+/** Builds one app (or one service's config) with its adapter: `fyrqo build` without `services`. */
+export async function buildApp(
+  config: ResolvedConfig,
+  options: BuildCommandOptions,
+): Promise<void> {
+  const started = performance.now()
+  const { root } = config
+  const log = (m: string): void => console.log(`  ${m}`)
+  // \`portable: true\` (the default): the app must stay translatable to the Rust runtime.
+  const problem = config.backend.runtime === 'ts' ? await checkPortable(config) : null
+  if (problem) throw new Error(problem)
+  const result = await build(config)
+  const name = config.service ? ` ${config.service.name}` : ''
+  console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m build${name} → ${relative(root, config.outDir)}`)
+  checkBudgets(config, result, log)
+  const rust = config.backend.runtime === 'rust'
+  const adapter =
+    config.adapter ??
+    (rust
+      ? (await import('#adapters/rust')).rustAdapter()
+      : (await import('#adapters/bun')).bunAdapter())
+  const isStatic = adapter.name === 'fyrqo/adapters/static'
+  const { routes } = (await import(`${result.serverEntry}?check=${Date.now()}`)) as {
+    routes: RouteDef[]
+  }
+  const serverless = serverlessHost(config)
+  checkRenderOptions(
+    routes,
+    { ...(serverless ? { serverless } : {}), static: isStatic },
+    (m) => console.warn(`  ${m}`),
+    config.app.rules,
+  )
+  const storeNote = storeObjectNote(config.app.cache)
+  if (storeNote) console.warn(`  ${storeNote}`)
+  // The Rust binary prerenders its own pages; adapter-static prerenders every page itself.
+  const native = rust ? await buildRust(config, log) : undefined
+  const prerendered = native
+    ? native.prerendered
+    : isStatic
+      ? []
+      : await prerenderPages(result.serverEntry, result.clientDir, log)
+  const og = config.og
+  const previews = og
+    ? async (dir: string, paths: string[]) => {
+        await generatePreviews({
+          root,
+          workDir: config.workDir,
+          clientDir: dir,
+          paths,
+          options: og,
+          log,
+        })
+      }
+    : undefined
+  if (previews && prerendered.length > 0) await previews(result.clientDir, prerendered)
+  const icon = config.icon
+  await adapter.build({
+    ...(native
+      ? {
+          rust: {
+            binary: native.binary,
+            appRs: join(config.rust.genDir, 'src', 'app.rs'),
+            worker: (out: string, options?: RustWorkerOptions) =>
+              buildWorker(config, out, log, options),
+          },
+        }
+      : {}),
+    root,
+    outDir: config.outDir,
+    workDir: config.workDir,
+    clientDir: result.clientDir,
+    srcDir: config.srcDir,
+    assetsPrefix: config.assetsPrefix,
+    ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
+    serverEntry: result.serverEntry,
+    prerendered,
+    headers: result.fileHeaders,
+    immutable: {
+      prefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
+      cacheControl: config.server.static?.immutableCacheControl ?? CACHE_IMMUTABLE,
+    },
+    ...(icon ? { icons: { tauri: (dir: string) => tauriIcons(icon, dir, root) } } : {}),
+    ...(previews ? { previews } : {}),
+    backend: { runtime: config.backend.runtime },
+    images: {
+      loader: config.images.loader,
+      widths: config.images.widths,
+      quality: config.images.quality.loader,
+      remote: config.images.remote,
+    },
+    log,
+  })
+  if (config.sbom || options.sbom) {
+    const file = join(config.outDir, SBOM_FILE)
+    const client = writeAppSbom({
+      root,
+      file,
+      clientInputs: result.clientInputs,
+      ...(native
+        ? { rust: { binary: native.binary, ...readCargo(cargoBin(), native.manifest) } }
+        : {}),
+      fyrqoVersion: options.version,
+    })
+    log(`sbom → ${relative(root, file)} (browser build: ${client.join(', ') || 'no packages'})`)
+  }
+  if (config.service) {
+    const built: BuiltService = {
+      name: config.service.name,
+      runtime: config.backend.runtime,
+      binary: config.rust.binary,
+    }
+    writeFileSync(join(config.outDir, SERVICE_FILE), `${JSON.stringify(built, null, 2)}\n`)
+  }
+  console.log(`  done in ${Math.round(performance.now() - started)} ms\n`)
+}
+
+/** The documents a service's reference page reads of the others: what changes them calls for its rebuild. */
+const documentsOf = (config: ResolvedConfig): string =>
+  Object.keys(config.services)
+    .filter((n) => n !== config.service?.name)
+    .map((n) => {
+      const file = join(config.workDir, '..', n, SERVICE_DOCUMENT_FILE)
+      return existsSync(file) ? readFileSync(file, 'utf8') : ''
+    })
+    .join('\n')
+
+/**
+ * `fyrqo build` with `services`: each one named (all without names), in the config's order, into `dist/<name>/`.
+ * The types of every service are written first. A service whose reference page shows the others' documents is built
+ * again when one of them changed during this build, so its switcher shows them as built.
+ */
+export async function buildServices(
+  root: string,
+  overrides: ConfigOverrides,
+  names: readonly string[],
+  options: BuildCommandOptions,
+): Promise<void> {
+  const all = await loadServices(root, 'production', overrides)
+  await writeServicesTypes(all.app, all.services)
+  const { services } =
+    names.length > 0 ? await loadServices(root, 'production', overrides, names) : all
+  const read = new Map<string, string>()
+  for (const config of services) {
+    if (config.api.docs) read.set(config.service?.name ?? '', documentsOf(config))
+    await buildApp(config, options)
+  }
+  for (const config of services)
+    if (config.api.docs && read.get(config.service?.name ?? '') !== documentsOf(config)) {
+      console.log(
+        `  ${config.service?.name}: another service's document changed; its reference page is built again`,
+      )
+      await buildApp(config, options)
+    }
+}

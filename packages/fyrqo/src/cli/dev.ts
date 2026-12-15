@@ -78,20 +78,60 @@ export function inputWatches(
  * What open pages do after a rebuild for `files`: swap the stylesheets when only CSS changed, otherwise
  * update the page in place (islands whose code is the same keep their state). A config change reloads.
  */
-export function changeKind(files: readonly (string | null)[]): DevChange {
+export function changeKind(files: readonly (string | null)[], startFile?: string): DevChange {
   if (files.some((f) => f !== null && /(^|[\\/])fyrqo\.config\.[jt]s$/.test(f))) return 'reload'
+  // A service's start file is its config.
+  if (startFile !== undefined && files.includes(startFile)) return 'reload'
   if (files.length > 0 && files.every((f) => f?.endsWith('.css'))) return 'css'
   return 'update'
 }
 
-/** Starts the dev server: rebuilds on change and live-reloads open pages. */
-export async function dev(
-  root: string,
-  port?: number,
-  strict = false,
-  overrides: ConfigOverrides = {},
-): Promise<void> {
-  let config: ResolvedConfig = await loadConfig(root, 'dev', overrides)
+/** What a dev app's requests need of the server they came through: upgrades and per-request timeouts. */
+export interface DevSocketServer {
+  upgrade(request: Request, options: { data: DevSocket }): boolean
+  timeout(request: Request, seconds: number): void
+}
+
+/** One app being developed (the app, or one service): its builds, watchers and requests. */
+export interface DevApp {
+  /** The service's name, or `''` for the app. */
+  name: string
+  /** `services.<name>.hosts`: on the shared port, requests for these hosts come here. */
+  hosts: string[]
+  /** Its port when it listens on its own (`dev.servicePorts`): its `port`, else the dev port. */
+  port: number
+  portAttempts: number
+  /** The live-update topic its open pages subscribe to. */
+  topic: string
+  /** Answers a request (`undefined`: upgraded to a WebSocket). */
+  fetch(request: Request, srv: DevSocketServer): Promise<Response | undefined>
+  /** Set once it is served: where its live updates go. */
+  publish: (message: string) => void
+  /** `onStop`, the platform, the session folder: what a dev server stops on exit. */
+  stop(): Promise<void>
+}
+
+/** What `devApp` makes an app or a service from. */
+export interface DevAppOptions {
+  root: string
+  overrides: ConfigOverrides
+  /** A service of `services`: its config instead of the app's. */
+  service?: string
+  /** Before each line it logs: `''`, or the service's name. */
+  label?: string
+  /** After each good rebuild (the routes may have changed). */
+  onBuilt?: () => void
+}
+
+/**
+ * Sets one app (or one service) up for development: builds it, watches its sources and rebuilds on change, and
+ * answers its requests. The caller serves it (`fetch`) and says where live updates go (`publish`).
+ */
+export async function devApp(options: DevAppOptions): Promise<DevApp> {
+  const { root, overrides } = options
+  const say = options.label ? `${options.label}: ` : ''
+  const load = (): Promise<ResolvedConfig> => loadConfig(root, 'dev', overrides, options.service)
+  let config: ResolvedConfig = await load()
   // Kept across rebuilds: it encodes the files under `/_fyrqo/img/` (`img/` in `assetsPrefix`) when they are first requested.
   let images = new ImagePipeline(config.images, config.publicDir)
   let handler: Handler | null = null
@@ -109,16 +149,10 @@ export async function dev(
   removeStaleSessions(devRoot)
   const cleanup = (): void => rmSync(session, { recursive: true, force: true })
   process.once('exit', cleanup)
-  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-    process.once(signal, async () => {
-      // Local bindings run in workerd: stop it (and let `waitUntil` work finish) before leaving.
-      await Promise.race([
-        Promise.all([handler?.stop?.(), platform?.dispose()]).catch(() => {}),
-        Bun.sleep(5000),
-      ])
-      cleanup()
-      process.exit(0)
-    })
+  const fail = (e: unknown): string => {
+    const message = e instanceof Error ? e.message : String(e)
+    console.error(`\x1b[31m✗\x1b[0m ${say}${message}`)
+    return message
   }
 
   // The adapter's platform (Cloudflare: local KV, D1, R2… through wrangler). One per dev server,
@@ -128,11 +162,11 @@ export async function dev(
   const watchedDirs = new Map<string, FSWatcher>()
   const startPlatform = async (): Promise<void> => {
     const adapter = config.adapter
-    const log = (m: string): void => console.log(`  ${m}`)
+    const log = (m: string): void => console.log(`  ${say}${m}`)
     try {
       await adapter?.types?.({ root, srcDir: config.srcDir, workDir: config.workDir, log })
     } catch (e) {
-      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+      fail(e)
     }
     let next: DevPlatform | undefined
     try {
@@ -145,7 +179,7 @@ export async function dev(
         log,
       })
     } catch (e) {
-      console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
+      fail(e)
     }
     const old = platform
     platform = next
@@ -167,7 +201,6 @@ export async function dev(
     }
     await old?.dispose().catch((e: unknown) => console.error('[fyrqo] dev platform:', e))
   }
-  let reloadPages: (() => void) | undefined
   let platformChain = startPlatform()
   const firstPlatform = platformChain
   let platformTimer: ReturnType<typeof setTimeout> | undefined
@@ -176,7 +209,7 @@ export async function dev(
     platformTimer = setTimeout(() => {
       platformChain = platformChain.then(startPlatform).then(() => {
         // Open pages show what the new bindings give.
-        reloadPages?.()
+        app.publish(JSON.stringify({ type: 'reload' }))
       })
     }, 100)
   }
@@ -194,7 +227,7 @@ export async function dev(
       // A new file each time: a loaded addon can't be replaced in-process.
       addon = await buildAddon(config, crates, join(session, `addon-${generation + 1}.node`), {
         release: false,
-        log: (m) => console.log(`  ${m}`),
+        log: (m) => console.log(`  ${say}${m}`),
       })
       rustError = null
     } catch (e) {
@@ -241,11 +274,12 @@ export async function dev(
       buildError = rustError ?? (await checkPortable(config, process.env, true))
       // Modules are loaded; the previous generation's files are no longer needed.
       rmSync(join(session, String(generation - 1)), { recursive: true, force: true })
-      if (buildError) console.error(`\x1b[31m✗\x1b[0m ${buildError}`)
-      else console.log(`\x1b[32m✓\x1b[0m built in ${Math.round(performance.now() - started)} ms`)
+      options.onBuilt?.()
+      if (buildError) fail(buildError)
+      else
+        console.log(`\x1b[32m✓\x1b[0m ${say}built in ${Math.round(performance.now() - started)} ms`)
     } catch (e) {
-      buildError = e instanceof Error ? e.message : String(e)
-      console.error(`\x1b[31m✗\x1b[0m ${buildError}`)
+      buildError = fail(e)
     }
   }
 
@@ -265,94 +299,83 @@ export async function dev(
 
   // `server.profile` on in `dev` (`true`, or `{ dev: true }`): the dev process's memory, heap snapshots and CPU profiles.
   const profile = profileOf(config.server.profile, 'dev', process.env[PROFILE_TOKEN_ENV])
-  const wanted = port ?? config.port
-  const listening = listen(
-    (p) =>
-      Bun.serve<{ fyrqo?: unknown } | undefined>({
-        port: p,
-        async fetch(request, srv) {
-          const url = new URL(request.url)
-          // The platform's dev endpoints (Cloudflare: `/_fyrqo/dev/scheduled` runs a cron).
-          if (url.pathname.startsWith(DEV_PATH_PREFIX)) {
-            await platformChain
-            const route = platform?.routes?.[url.pathname]
-            if (route) return route(request)
-          }
-          if (profile && url.pathname === profile.path)
-            return profileResponse(request, url, profile, {
-              runtime: 'bun',
-              memory: bunMemory,
-              cpu: bunProfiler,
-              untimed: () => srv.timeout(request, 0),
-            })
-          if (url.pathname === MORPH_PATH) {
-            morphModule ??= buildMorph()
-            return new Response(await morphModule, {
-              headers: {
-                'content-type': 'text/javascript; charset=utf-8',
-                'cache-control': 'no-store',
-              },
-            })
-          }
-          if (url.pathname === RELOAD_PATH) {
-            return srv.upgrade(request, { data: undefined })
-              ? undefined
-              : new Response('Expected WebSocket', { status: 400 })
-          }
-          const image = await images.serve(url.pathname).catch((e: unknown) => {
-            console.error(`\x1b[31m✗\x1b[0m ${e instanceof Error ? e.message : String(e)}`)
-            return new Response('Image encoding failed', { status: 500 })
-          })
-          if (image) return image
-          // Static files keep working while the build is broken: from the last good build, or
-          // straight from public/ when no build has succeeded yet (favicon, images, fonts).
-          // The build's files are cached as in production, wherever `assetsPrefix` puts them.
-          const files = {
-            immutablePrefix: config.assetsPrefix,
-            ...(devHeaders ? { headers: devHeaders } : {}),
-          }
-          const file =
-            (clientDir
-              ? await serveStatic(request, { dir: clientDir, ...files }, bunFiles)
-              : null) ?? (await serveStatic(request, { dir: config.publicDir, ...files }, bunFiles))
-          if (file) return file
-          if (buildError) {
-            const page = (request.headers.get('accept') ?? '').includes('text/html')
-            return page
-              ? new Response(
-                  `<!doctype html><meta charset="utf-8"><title>Build error</title>${config.app.head ?? ''}<body style="background:#100c0a">${devClient(buildError)}`,
-                  { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } },
-                )
-              : new Response(`Build error: ${buildError}`, { status: 500 })
-          }
-          if (!handler) return new Response('Starting…', { status: 503 })
-          await firstPlatform
-          // Channels can upgrade to WebSocket in dev too.
-          const response = await handler(request, {
-            ...platform?.platform,
-            upgradeWebSocket: bunUpgrader(srv),
-          })
-          return isUpgraded(response) ? undefined : response
-        },
-        websocket: {
-          open(ws) {
-            if (ws.data) bunWebSocket.open(ws)
-            else ws.subscribe('reload')
+  const topic = options.service ? `reload:${options.service}` : 'reload'
+  const app: DevApp = {
+    name: options.service ?? '',
+    hosts: config.service?.hosts ?? [],
+    port: config.service?.port ?? config.port,
+    portAttempts: config.portAttempts,
+    topic,
+    publish: () => {},
+    async fetch(request, srv) {
+      const url = new URL(request.url)
+      // The platform's dev endpoints (Cloudflare: `/_fyrqo/dev/scheduled` runs a cron).
+      if (url.pathname.startsWith(DEV_PATH_PREFIX)) {
+        await platformChain
+        const route = platform?.routes?.[url.pathname]
+        if (route) return route(request)
+      }
+      if (profile && url.pathname === profile.path)
+        return profileResponse(request, url, profile, {
+          runtime: 'bun',
+          memory: bunMemory,
+          cpu: bunProfiler,
+          untimed: () => srv.timeout(request, 0),
+        })
+      if (url.pathname === MORPH_PATH) {
+        morphModule ??= buildMorph()
+        return new Response(await morphModule, {
+          headers: {
+            'content-type': 'text/javascript; charset=utf-8',
+            'cache-control': 'no-store',
           },
-          message(ws, message) {
-            if (ws.data) bunWebSocket.message(ws, message)
-          },
-          close(ws) {
-            if (ws.data) bunWebSocket.close(ws)
-          },
-        },
-      }),
-    wanted,
-    { strict, attempts: config.portAttempts },
-  )
-  const server = listening.server
-  if (listening.moved) console.log(movedNote(wanted, listening.port))
-  reloadPages = () => server.publish('reload', JSON.stringify({ type: 'reload' }))
+        })
+      }
+      if (url.pathname === RELOAD_PATH) {
+        return srv.upgrade(request, { data: { reload: topic } })
+          ? undefined
+          : new Response('Expected WebSocket', { status: 400 })
+      }
+      const image = await images.serve(url.pathname).catch((e: unknown) => {
+        fail(e)
+        return new Response('Image encoding failed', { status: 500 })
+      })
+      if (image) return image
+      // Static files keep working while the build is broken: from the last good build, or
+      // straight from public/ when no build has succeeded yet (favicon, images, fonts).
+      // The build's files are cached as in production, wherever `assetsPrefix` puts them.
+      const files = {
+        immutablePrefix: config.assetsPrefix,
+        ...(devHeaders ? { headers: devHeaders } : {}),
+      }
+      const file =
+        (clientDir ? await serveStatic(request, { dir: clientDir, ...files }, bunFiles) : null) ??
+        (await serveStatic(request, { dir: config.publicDir, ...files }, bunFiles))
+      if (file) return file
+      if (buildError) {
+        const page = (request.headers.get('accept') ?? '').includes('text/html')
+        return page
+          ? new Response(
+              `<!doctype html><meta charset="utf-8"><title>Build error</title>${config.app.head ?? ''}<body style="background:#100c0a">${devClient(buildError)}`,
+              { status: 500, headers: { 'content-type': 'text/html; charset=utf-8' } },
+            )
+          : new Response(`Build error: ${buildError}`, { status: 500 })
+      }
+      if (!handler) return new Response('Starting…', { status: 503 })
+      await firstPlatform
+      // Channels can upgrade to WebSocket in dev too.
+      const response = await handler(request, {
+        ...platform?.platform,
+        upgradeWebSocket: bunUpgrader(srv),
+      })
+      return isUpgraded(response) ? undefined : response
+    },
+    async stop() {
+      // Local bindings run in workerd: stop it (and let `waitUntil` work finish) before leaving.
+      await Promise.all([handler?.stop?.(), platform?.dispose()]).catch(() => {})
+      cleanup()
+    },
+  }
 
   let timer: ReturnType<typeof setTimeout> | undefined
   /** Files changed since the last rebuild (absolute; `null`: the watcher did not say which). */
@@ -390,9 +413,16 @@ export async function dev(
     timer = setTimeout(async () => {
       const files = [...changed]
       changed.clear()
-      const kind = changeKind(files)
+      const kind = changeKind(files, config.service?.entry)
       if (kind === 'reload') {
-        config = await loadConfig(root, 'dev', overrides)
+        try {
+          config = await load()
+        } catch (e) {
+          // The config (or the start file) is broken: the last good one runs on until it is fixed.
+          buildError = fail(e)
+          app.publish(JSON.stringify({ type: 'error', message: buildError }))
+          return
+        }
         images.close()
         images = new ImagePipeline(config.images, config.publicDir)
         // The adapter (or its options) may have changed.
@@ -400,8 +430,7 @@ export async function dev(
       }
       await rebuild()
       watchInputs()
-      server.publish(
-        'reload',
+      app.publish(
         JSON.stringify(buildError ? { type: 'error', message: buildError } : { type: kind }),
       )
     }, 40)
@@ -431,6 +460,78 @@ export async function dev(
   watch(root, (_event, file) => {
     if (file && /^fyrqo\.config\.[jt]s$/.test(file)) schedule(join(root, file))
   })
+  return app
+}
 
+/** The data of a dev server's WebSocket: a page's live updates (`reload`, its topic) or a channel's socket. */
+export type DevSocket = { fyrqo?: unknown; reload?: string } | undefined
+
+/** Serves dev apps on one port: `pick` chooses the app of each request (and the request it gets). */
+export function serveDev(
+  pick: (request: Request) => { app: DevApp; request: Request } | undefined,
+  port: number,
+  options: { strict: boolean; attempts: number },
+): { server: ReturnType<typeof Bun.serve<DevSocket>>; port: number; moved: boolean } {
+  return listen(
+    (p) =>
+      Bun.serve<DevSocket>({
+        port: p,
+        async fetch(request, srv) {
+          const to = pick(request)
+          if (!to) return new Response('Not found', { status: 404 })
+          // The server upgrades and times out the request it was given, whatever the app was handed.
+          return to.app.fetch(to.request, {
+            upgrade: (_r, o) => srv.upgrade(request, o),
+            timeout: (_r, s) => srv.timeout(request, s),
+          })
+        },
+        websocket: {
+          open(ws) {
+            if (ws.data?.reload !== undefined) ws.subscribe(ws.data.reload)
+            else if (ws.data) bunWebSocket.open(ws)
+          },
+          message(ws, message) {
+            if (ws.data?.reload === undefined && ws.data) bunWebSocket.message(ws, message)
+          },
+          close(ws) {
+            if (ws.data?.reload === undefined && ws.data) bunWebSocket.close(ws)
+          },
+        },
+      }),
+    port,
+    { strict: options.strict, attempts: options.attempts },
+  )
+}
+
+/** Stops the dev apps on SIGINT and SIGTERM, then leaves. */
+export function stopOnSignals(apps: readonly DevApp[]): void {
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, async () => {
+      await Promise.race([Promise.all(apps.map((a) => a.stop())).catch(() => {}), Bun.sleep(5000)])
+      process.exit(0)
+    })
+  }
+}
+
+/** Starts the dev server: rebuilds on change and live-reloads open pages. With `services`, every service. */
+export async function dev(
+  root: string,
+  port?: number,
+  strict = false,
+  overrides: ConfigOverrides = {},
+): Promise<void> {
+  const config = await loadConfig(root, 'dev', overrides)
+  if (Object.keys(config.services).length > 0)
+    return (await import('./dev-services.ts')).devServices(config, port, strict, overrides)
+  const app = await devApp({ root, overrides })
+  stopOnSignals([app])
+  const wanted = port ?? app.port
+  const listening = serveDev((request) => ({ app, request }), wanted, {
+    strict,
+    attempts: app.portAttempts,
+  })
+  const server = listening.server
+  if (listening.moved) console.log(movedNote(wanted, listening.port))
+  app.publish = (message) => server.publish(app.topic, message)
   console.log(`\n  \x1b[38;5;208mfyrqo\x1b[0m dev server ready at \x1b[36m${server.url}\x1b[0m\n`)
 }

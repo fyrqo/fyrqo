@@ -187,6 +187,16 @@ export const CLASSES: Record<string, DefaultClass> = {
   ),
   NAV_HEADER: fixed(OWN_PARTS),
   CORS_PROBE_HEADER: fixed('Never leaves the process: set and removed again on the same response.'),
+  SERVICES_WORK_DIR: option('`workDir`: each service works in `<workDir>/services/<name>`.'),
+  SERVICE_FILE: fixed(
+    'Read by `fyrqo start` and `start()` in the folder `fyrqo build` wrote: both ship together.',
+  ),
+  SERVICE_DOCUMENT_FILE: fixed(
+    "In the work folder, between one service's build and its siblings' reference pages: both ship together.",
+  ),
+  FORWARDED_PREFIX_HEADER: fixed(
+    'The de facto header proxies set for a stripped path prefix; `fyrqo dev` sets it as they do.',
+  ),
   CHANNEL_TOKEN_BYTES: fixed(
     '256 bits of randomness for a session token: a security floor, not a preference.',
   ),

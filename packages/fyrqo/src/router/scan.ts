@@ -176,12 +176,14 @@ export function importPath(fromDir: string, file: string): string {
 }
 export {
   layoutId,
+  mergedRouteTypes,
   type PatternParam,
   patternParams,
   type RouteTypesOptions,
   routesRs,
   routeTypes,
   rustRouteName,
+  serviceEndpoints,
 } from './typegen.ts'
 
 /**
