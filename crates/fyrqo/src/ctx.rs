@@ -54,6 +54,8 @@ pub struct Ctx {
     pub(crate) resolution: Option<Arc<crate::i18n::Resolution>>,
     /// `ctx.session` (`app.session`): shared by the copies made past routing, so a loader's change is kept.
     pub(crate) session: Option<Arc<Mutex<crate::session::State>>>,
+    /// The request's store instances (`useStore`, RFC 0016): shared by the copies made past routing, and by its render.
+    pub(crate) stores: Arc<crate::store::Stores>,
     /// Why `ctx.session` can't be used (no keys in production), said on use: requests that don't use it still work.
     pub(crate) session_error: Option<Arc<str>>,
     /// This request's CSP nonce (`security.cspNonce`).
@@ -98,6 +100,7 @@ impl Ctx {
             locale: crate::defaults::LANG.to_string(),
             resolution: None,
             session: None,
+            stores: Arc::default(),
             session_error: None,
             nonce: None,
             request_id: Arc::default(),
@@ -149,6 +152,7 @@ impl Ctx {
             locale: self.locale.clone(),
             resolution: self.resolution.clone(),
             session: self.session.clone(),
+            stores: self.stores.clone(),
             session_error: self.session_error.clone(),
             nonce: self.nonce.clone(),
             request_id: self.request_id.clone(),
@@ -183,6 +187,16 @@ impl Ctx {
     /// `ctx.route` as a JS value: `{ id }`, `id` `null` where no route matched.
     pub fn route_value(&self) -> Value {
         Value::object([("id", self.route_id.as_deref().map_or(Value::Null, Value::str))])
+    }
+
+    /// `useStore(def)` in a loader, an action, an endpoint or a hook: the instance its scope gives this request.
+    pub fn use_store(&self, def: &'static crate::store::Def, key: &Value) -> Result<Arc<crate::store::Instance>> {
+        self.stores.use_store(def, key)
+    }
+
+    /// The request's stores, which its render shares.
+    pub fn stores(&self) -> Arc<crate::store::Stores> {
+        self.stores.clone()
     }
 
     /// A route param (`[slug]`).

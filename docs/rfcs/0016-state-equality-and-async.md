@@ -523,5 +523,13 @@ Docs land with each step (see Docs). The generated API reference comes first, be
 - **An `app` store saves on the server only to an explicit `persist.storage` driver**, and syncs between threads
   only with `sync: true`; across servers, `sync` with an adapter waits for the pub/sub adapters (RFC 0025).
 - **`scope: 'browser'`** gives the server a fresh instance per use, never registered or handed off.
-- **Stores in the Rust runtime** are their own item in the tracker: the Rust runtime renders no stores yet, so
-  there is no parity to keep until the TS → Rust compiler handles store modules.
+- **Stores in the Rust runtime** (`fyrqo::store`): a store module in portable TS compiles to a definition, its
+  signals' first values, and its computeds, getters, plain values and synchronous actions as functions over the
+  instance's slots. The scopes are the TS runtime's: `request` per request (hooks, loaders, endpoints and the render
+  share it), `session` read from and saved to the session as `fyrqo:<id>` in the serialized form (each runtime reads
+  the other's copy; the Rust runtime decodes the form, and a copy with what a Rust value can't hold starts from the
+  defaults), `app` per process behind a lock (an action runs with the instance locked, as one JavaScript thread runs
+  it whole), `browser` fresh per use. A render hands the same `fyrqo-state` bytes to the browser, after the shell in
+  a stream as on the TS runtime. Async actions and `$queue`, `resource` and the other helpers in a setup, effects,
+  `history`, an `app` store saved by a driver, `schema` on a `session` store, `provideStore` and the other `$`
+  members are compile errors that name them, for now.

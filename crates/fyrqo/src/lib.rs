@@ -43,6 +43,7 @@ pub mod schema;
 pub mod serial;
 pub mod session;
 pub mod spec;
+pub mod store;
 pub mod timing;
 pub mod trace;
 pub mod types;

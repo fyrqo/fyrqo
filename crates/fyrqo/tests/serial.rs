@@ -2,7 +2,7 @@
 //! the Rust runtime writes the same bytes for the same value.
 
 use fyrqo::js::Value;
-use fyrqo::serial::stringify;
+use fyrqo::serial::{parse, stringify};
 
 /// The values the fixtures name (`build: "both"`), made here as the TS tests make theirs.
 fn built(name: &str) -> Option<Value> {
@@ -43,4 +43,26 @@ fn writes_the_fixtures_bytes() {
         checked += 1;
     }
     assert_eq!(checked, 11);
+}
+
+/// A `session` store's copy is read back (RFC 0016): every fixture a `Value` can hold reads to the value it was
+/// written from, and the others (dates, maps, sets, holes, cycles) are an error, never a different value.
+#[test]
+fn reads_the_fixtures_back() {
+    let text = include_str!("../../../packages/fyrqo/test/spec/fixtures/serial.json");
+    let fixtures: serde_json::Value = serde_json::from_str(text).unwrap();
+    let (mut read, mut refused) = (0, 0);
+    for case in fixtures["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let form: serde_json::Value = serde_json::from_str(case["encoded"].as_str().unwrap()).unwrap();
+        if case.get("json").is_some() || case["build"] == "both" {
+            let back = parse(&form).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(stringify(&back).unwrap(), case["encoded"].as_str().unwrap(), "{name}");
+            read += 1;
+        } else {
+            assert!(parse(&form).is_err(), "{name}");
+            refused += 1;
+        }
+    }
+    assert_eq!((read, refused), (11, 6));
 }

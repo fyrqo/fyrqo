@@ -31,6 +31,7 @@ The compiler translates the TypeScript you'd write in loaders, endpoints and com
 - JSX, components, `For`, `Show`, `Suspense`, `Await`, `ErrorBoundary`, `defer`
 - `ctx.params`, `ctx.search`, `ctx.url`, `ctx.request.json()`, `text()` and `formData()`, cookies, headers, `ctx.kv`, `ctx.db`, `href()`. `ctx.url.searchParams.get(name)` and `ctx.request.headers.get(name)` are `null` when the name is missing, as in JavaScript
 - a posted form: `form.get(name)` is the first value of that name, a string, or a file for a file field of a `multipart/form-data` form. A file has `name`, `type`, `size` and `lastModified`, and its contents are read as text with `await file.text()`. Its bytes stay in the request body, which [`server.limits.bodyBytes`](/docs/config) bounds; `arrayBuffer()`, `bytes()`, `stream()` and `instanceof File` stop the build
+- stores (`defineStore`, `useStore`) with their signals, computeds, getters and synchronous actions, in every scope: see [stores on the Rust runtime](/docs/state-management#stores-on-the-rust-runtime)
 - `fyrqo/fmt` (`date`, `number`, `plural`, `bytes`) and `route()` from `fyrqo/openapi`. `date` and `toTime` read a number, or text (trimmed) in one grammar on both runtimes: `YYYY-MM-DD`, optionally `T` or a space and `HH:mm`, `:ss` and a fraction, optionally `Z`, `±HH:mm` or `±HHmm`, in UTC unless an offset is given. Anything else is `Invalid Date`
 
 Anything else is a compile error with a code frame and a way out:

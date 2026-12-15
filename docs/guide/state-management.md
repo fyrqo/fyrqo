@@ -86,6 +86,26 @@ defineStore('drawer', setup, { scope: 'browser' })            // none: the serve
 
 The request's instance follows it across `await` through AsyncLocalStorage (Bun, Node, Deno, and Cloudflare with `nodejs_compat`). Where the runtime has none, a hook or loader sees it only until its first `await`.
 
+### Stores on the Rust runtime
+
+With the [Rust backend](/docs/rust-backend), a store written in portable TS compiles to Rust with the same scopes, and a page that uses one renders the same HTML and hands the browser the same bytes of `fyrqo-state` as on the TS runtime.
+
+| Scope | On the Rust runtime |
+| --- | --- |
+| `request` | One instance per request, shared by its hooks, guards, loaders, actions, endpoints and render |
+| `session` | Read from and saved to the session under `fyrqo:<id>`, in the same form: a session written by one runtime reads on the other |
+| `app` | One per server process, behind a lock: an action runs with the instance locked, so two requests can't interleave inside it (on Workers, one per isolate) |
+| `browser` | A fresh instance per use, never handed off |
+
+What compiles:
+
+- in the setup: `const` signals (`signal(value)`), computeds (`computed(() => …)`), plain values, and functions (actions), then `return { … }`, where getters (`get total() { … }`) and members written in place (`count: signal(0)`, `add(x) { … }`) work too;
+- actions that read and write the store's signals (`items.value = …`, `n.value++`, `+=`), call its computeds and its other actions, and return a value; `batch(fn)` and `untrack(fn)` run `fn` where they are;
+- where it is used: `const cart = useStore(def)` or `useStore(def, { key })` in a component, a loader, an action, an endpoint or a hook; then `cart.field.value` (and `.peek()`), `cart.field.value = v`, computeds, getters, plain values, actions, `$id`, `$snapshot()`, `$patch()` and `$reset()`;
+- the options `scope`, `handoff`, `reconcile`, `guard`, `writable` and `persist` (saving is the browser's), and `routes`, which the Rust runtime does not check.
+
+Not yet, each a compile error that names it and points to `portable: false` (the TS runtime only): async actions and `$queue`, `resource`, `reactive`, `linked` and other helpers in a setup, effects in a setup, `history`, an `app` store saved by a `persist.storage` driver, `schema` on a `session` store, `provideStore`, and every other `$` member. A `session` copy holding what a Rust value can't (a `Date`, a `Map`, a `Set`) starts the store from its defaults on the Rust runtime.
+
 ## Server → browser handoff
 
 When a store is used while a page with islands renders on the server, its writable signals (those `handoff` allows) are serialized into the page:
