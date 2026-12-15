@@ -282,6 +282,22 @@
       "types": "./dist/config/index.d.ts",
       "default": "./src/config/index.ts"
     },
+    "#config/defaults-assets": {
+      "types": "./dist/config/defaults/assets.d.ts",
+      "default": "./src/config/defaults/assets.ts"
+    },
+    "#config/defaults-hosts": {
+      "types": "./dist/config/defaults/hosts.d.ts",
+      "default": "./src/config/defaults/hosts.ts"
+    },
+    "#config/defaults-i18n": {
+      "types": "./dist/config/defaults/i18n.d.ts",
+      "default": "./src/config/defaults/i18n.ts"
+    },
+    "#config/defaults-media": {
+      "types": "./dist/config/defaults/media.d.ts",
+      "default": "./src/config/defaults/media.ts"
+    },
     "#config/deps-map.json": "./src/config/deps-map.json",
     "#config/*": {
       "types": "./dist/config/*.d.ts",

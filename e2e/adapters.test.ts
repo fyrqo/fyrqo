@@ -14,7 +14,7 @@ import { vercelAdapter } from 'fyrqo/adapters/vercel'
 import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { prerenderPages } from '../packages/fyrqo/src/cli/prerender.ts'
-import { CLOUDFLARE_COMPATIBILITY_DATE } from '../packages/fyrqo/src/config/defaults.ts'
+import { CLOUDFLARE_COMPATIBILITY_DATE } from '../packages/fyrqo/src/config/defaults/hosts.ts'
 
 const root = join(import.meta.dir, '..', 'examples', 'basic')
 const outDir = join(root, '.fyrqo', 'adapter-test')

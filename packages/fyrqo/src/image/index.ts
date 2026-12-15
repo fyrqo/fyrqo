@@ -12,7 +12,7 @@ import {
   IMAGE_QUALITY_LOADER,
   IMAGE_SIZES_AUTO,
   IMAGE_WIDTHS,
-} from '#config/defaults'
+} from '#config/defaults-media'
 import { escapeHtml } from '#config/text'
 import type { ImageOptions, ImageSource } from '#spec'
 

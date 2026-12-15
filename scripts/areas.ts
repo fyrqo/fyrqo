@@ -12,6 +12,11 @@ export const AREAS = {
   compiler: { rust: 'rust/index.ts' },
   config: {
     defaults: 'defaults.ts',
+    'defaults-assets': 'defaults/assets.ts',
+    'defaults-hosts': 'defaults/hosts.ts',
+    'defaults-i18n': 'defaults/i18n.ts',
+    'defaults-media': 'defaults/media.ts',
+    'all-defaults': 'all-defaults.ts',
     'deps-map.json': 'deps-map.json',
     duration: 'duration.ts',
     fs: 'fs.ts',

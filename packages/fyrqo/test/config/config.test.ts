@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import * as d from '../../src/config/defaults.ts'
+import * as d from '../../src/config/all-defaults.ts'
 import {
   assertValid,
   entries,
@@ -130,7 +130,7 @@ describe('validate', () => {
   })
 })
 
-test('defaults are plain values in one module', () => {
+test('defaults are plain values, all in one namespace', () => {
   expect(d.DEV_PORT).toBe(3977)
   expect(d.ASSETS_PREFIX.startsWith('/') && d.ASSETS_PREFIX.endsWith('/')).toBe(true)
   for (const v of Object.values(d))

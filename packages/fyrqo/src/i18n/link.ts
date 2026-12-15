@@ -3,7 +3,7 @@
  * domain or query parameter. The rules are in `@fyrqo/spec`'s locale vectors; the Rust runtime
  * (`fyrqo::i18n::localize`) applies the same ones.
  */
-import { I18N_UNLOCALIZED } from '#config/defaults'
+import { I18N_UNLOCALIZED } from '#config/defaults-i18n'
 import type { I18nRouting } from '#spec'
 
 /** What link localization needs from the `i18n` options. */

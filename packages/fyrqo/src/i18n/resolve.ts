@@ -6,7 +6,7 @@
  * order) only chooses where `/` sends someone, or the language on `query` / `none` routing.
  * Crawlers (a known bot, or no `Accept-Language`) are never redirected by header.
  */
-import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '#config/defaults'
+import { I18N_CRAWLERS, I18N_REDIRECT_STATUS } from '#config/defaults-i18n'
 import { readCookie } from '#config/http'
 import { fileFor } from '#router'
 import type { I18nCookie, I18nRouting } from '#spec'

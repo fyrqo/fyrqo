@@ -6,7 +6,7 @@ import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseSync } from 'oxc-parser'
-import * as defaults from '../packages/fyrqo/src/config/defaults.ts'
+import * as defaults from '../packages/fyrqo/src/config/all-defaults.ts'
 import { BOUNDS } from './bounds.ts'
 
 const ROOT = join(import.meta.dir, '..')

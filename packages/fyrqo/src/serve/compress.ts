@@ -6,7 +6,6 @@ import {
   gzipSync,
 } from 'node:zlib'
 import {
-  ASSETS_PREFIX,
   BROTLI_QUALITY,
   BROTLI_QUALITY_STATIC,
   COMPRESS_CACHE_ENTRIES,
@@ -16,6 +15,7 @@ import {
   GZIP_LEVEL,
   GZIP_LEVEL_STATIC,
 } from '#config/defaults'
+import { ASSETS_PREFIX } from '#config/defaults-assets'
 import { varyWith } from '#config/http'
 import type { CompressionOptions } from './types.ts'
 

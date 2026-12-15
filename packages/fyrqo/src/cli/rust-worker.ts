@@ -3,11 +3,8 @@
  * `scheduled` and `queue` handlers of the app's crates and of its jobs, Durable Objects, and the JS shim next to the
  * Wasm.
  */
-import {
-  CLOUDFLARE_CHANNELS_CLASS,
-  RUST_WORKER_CRATE,
-  RUST_WORKER_FEATURES,
-} from '#config/defaults'
+import { RUST_WORKER_CRATE, RUST_WORKER_FEATURES } from '#config/defaults'
+import { CLOUDFLARE_CHANNELS_CLASS } from '#config/defaults-hosts'
 import { fyrqoDep } from './crate-version.ts'
 import { type CrateInfo, patchSection } from './crates.ts'
 

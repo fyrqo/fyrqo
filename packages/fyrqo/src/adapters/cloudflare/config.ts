@@ -5,8 +5,8 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { CHANNEL_PREFIX } from '#config/defaults'
 import {
-  CHANNEL_PREFIX,
   CLOUDFLARE_ASSETS_BINDING,
   CLOUDFLARE_CHANNELS_BINDING,
   CLOUDFLARE_CHANNELS_CLASS,
@@ -16,7 +16,7 @@ import {
   CLOUDFLARE_HTML_HANDLING,
   CLOUDFLARE_NOT_FOUND_HANDLING,
   CLOUDFLARE_ROUTE_RULES_MAX,
-} from '#config/defaults'
+} from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
 
 /** A Wrangler config as plain data (`wrangler.json`, `.jsonc` or `.toml`). */

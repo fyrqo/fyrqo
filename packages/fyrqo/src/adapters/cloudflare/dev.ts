@@ -5,7 +5,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { CLOUDFLARE_CONFIG_FILES, SRC_DIR, WORK_DIR, WORKER_ENTRY } from '#config/defaults'
+import { SRC_DIR, WORK_DIR, WORKER_ENTRY } from '#config/defaults'
+import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults-hosts'
 import { installCommand, installDocs } from '#config/packages'
 import { findConfigFile, readAppConfig, rebasePaths } from './config.ts'
 import {

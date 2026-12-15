@@ -1,5 +1,5 @@
 import type { Spec } from '#config'
-import * as d from '#config/defaults'
+import * as d from '#config/all-defaults'
 
 const str = (doc: string, def?: unknown): Spec => ({ type: 'string', doc, default: def })
 const num = (doc: string, def?: unknown): Spec => ({ type: 'number', doc, default: def })

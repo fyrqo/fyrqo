@@ -64,8 +64,9 @@ run them one at a time.
   area (`compiler`, `dom`, `cli`, `adapters`…). The pre-commit hook runs Biome on staged files and the typecheck.
 - **Changesets**: `bun run changeset` for any user-facing change (skip for docs, tests, internal
   refactors). Two packages: `fyrqo` and `create-fyrqo`, each with its own version; the crates follow `fyrqo`'s.
-- **Defaults live only in `packages/fyrqo/src/config/defaults.ts`.** Never hardcode a default elsewhere;
-  `crates/fyrqo/src/defaults.rs` is generated from it (`bun run gen`).
+- **Defaults live only in `packages/fyrqo/src/config/defaults.ts`** and its area files (`config/defaults/*.ts`,
+  imported directly: a re-export from `defaults.ts` grows client bundles). Never hardcode a default elsewhere;
+  `crates/fyrqo/src/defaults.rs` is generated from them (`bun run gen`; `config/all-defaults.ts` lists every file).
 - **Generated files** (never edit by hand): `packages/fyrqo/src/spec/types.ts`, `packages/fyrqo/spec/schema.json`,
   `crates/*/src/spec.rs` (from `packages/fyrqo/spec/defs`), `crates/fyrqo/src/defaults.rs`, the
   options table in `docs/guide/config.md` (from `packages/fyrqo/src/cli/schema.ts`), and the API reference between

@@ -1,0 +1,71 @@
+/**
+ * Defaults for translation (`i18n` in the config, `fyrqo/i18n`; RFC 0007). Imported directly
+ * (`#config/defaults-<area>`), not re-exported.
+ */
+
+// Translation (`i18n` in the config, `fyrqo/i18n`; RFC 0007). Off unless `i18n` is set.
+/** Where the locale lives in the URL: `prefix`, `prefix-except-source`, `domain`, `query` or `none`. */
+export const I18N_ROUTING = 'prefix-except-source' as const
+/** `query` routing: the parameter that names the locale (`?lang=es`). */
+export const I18N_QUERY_PARAM = 'lang'
+/** How a request whose URL names no locale is matched, in order. A URL that names one always wins. */
+export const I18N_DETECT = ['url', 'cookie', 'header']
+/** The cookie that keeps the reader's explicit choice (strictly functional: set only by `setLocale`). */
+export const I18N_COOKIE = 'fyrqo-locale'
+/** Seconds the locale cookie is kept: one year. */
+export const I18N_COOKIE_MAX_AGE = 31_536_000
+/** `'all'` ships machine translations (`ai` entries); `'approved'` only human and approved ones. */
+export const I18N_SHIP = 'all' as const
+/** An untranslated message: `'source'`, `'fallback'` (the fallback chain), `'key'` (dev: `[msgid]`) or `'error'`. */
+export const I18N_MISSING = 'source' as const
+/** A `fuzzy` entry (its source changed): shown as the source (`'source'`) or as it is (`'show'`). */
+export const I18N_FUZZY = 'source' as const
+/** The catalog folder, relative to the project root. */
+export const I18N_DIR = 'src/locales'
+/** Catalog format: gettext `po` or `json`. */
+export const I18N_FORMAT = 'po' as const
+/** Translated route segments (`/es/precios`). */
+export const I18N_TRANSLATE_PATHS = false
+/** `setLocale`: swap the page in place (`'swap'`) or load it fully (`'reload'`). */
+export const I18N_SWITCH = 'swap' as const
+/** A changed message keeps its old translation (as `fuzzy`) when the texts are at least this similar (Levenshtein ratio). */
+export const I18N_FUZZY_MATCH = 0.6
+/** Width `.po` lines are wrapped at, as gettext's own tools do. */
+export const I18N_PO_WIDTH = 79
+/** Languages written right to left, for runtimes without `Intl.Locale#getTextInfo`. */
+export const I18N_RTL = [
+  'ar',
+  'arc',
+  'ckb',
+  'dv',
+  'fa',
+  'ha-Arab',
+  'he',
+  'khw',
+  'ks',
+  'ps',
+  'sd',
+  'syr',
+  'ug',
+  'ur',
+  'yi',
+]
+/** User agents never redirected by `Accept-Language` (lowercase substrings): crawlers index every locale from its URL. */
+export const I18N_CRAWLERS = [
+  'bot',
+  'crawl',
+  'spider',
+  'slurp',
+  'facebookexternalhit',
+  'embedly',
+  'lighthouse',
+  'preview',
+]
+/**
+ * Links to these paths, and to files (a last segment with an extension), keep their URL in every locale: Fyrqo's
+ * own prefix (the realtime channels, the health check). Build files are files, so they need no entry wherever
+ * `assetsPrefix` puts them. The app's API folders are found by the build (`I18nOptions.unlocalized`), never assumed.
+ */
+export const I18N_UNLOCALIZED = ['/_fyrqo']
+/** Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. */
+export const I18N_REDIRECT_STATUS = 302

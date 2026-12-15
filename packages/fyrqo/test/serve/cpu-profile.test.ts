@@ -73,8 +73,16 @@ describe('cpu profiles', () => {
       { profile: true, env },
       { host: 'bun', profiler: inspectorProfiler },
     )
-    const pending = get(s, '/_fyrqo/profile?cpu=0.3', 's3cret')
-    spin(200)
+    // Work while the profile runs, in slices that let the server answer: spinning once, before the profiler had
+    // started, left a loaded machine's profile with no samples and its end time equal to its start.
+    let done = false
+    const pending = get(s, '/_fyrqo/profile?cpu=0.3', 's3cret').finally(() => {
+      done = true
+    })
+    while (!done) {
+      spin(20)
+      await new Promise((r) => setTimeout(r, 0))
+    }
     const res = await pending
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
