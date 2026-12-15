@@ -208,7 +208,9 @@
       "rfc": "0016",
       "id": "stores-rust",
       "feature": "stores in the Rust runtime: store modules compiled to Rust, with the same scopes and handoff",
-      "status": "todo"
+      "status": "done",
+      "commit": "968b57c",
+      "date": "2026-12-15"
     },
     {
       "rfc": "0017",
