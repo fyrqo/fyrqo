@@ -3052,7 +3052,8 @@ data, because it is written into the build. `--port`, `--host`, `--include` and 
 
 ```ts
 type ServerOptions = Omit<ServeOptions, 'static' | 'env' | 'logs' | 'requiredEnv' | 'perProcess'> & {
-    static?: Omit<NonNullable<ServeOptions['static']>, 'dir'>;
+    /** Static files. Prerendered pages follow `app.trailingSlash`, which the build writes here. */
+    static?: Omit<NonNullable<ServeOptions['static']>, 'dir' | 'trailingSlash'>;
     logs?: boolean | {
         dev?: boolean;
         preview?: boolean;
@@ -7599,6 +7600,7 @@ function writeHeaders(out: string, ctx?: HeadersContext): void
 | `srcDir?` | `string` | The app's sources (`src` by default). |
 | `workDir?` | `string` | Fyrqo's work folder (`workDir` in the config), absolute. Default `<root>/.fyrqo`. |
 | `assetsPrefix?` | `string` | URL prefix of the files the build wrote (`assetsPrefix` in the config). Default `/_fyrqo/`. |
+| `trailingSlash?` | `TrailingSlash` | `app.trailingSlash`, for hosts that serve the static files themselves. Default `never`. |
 | `images?` | `{ loader: string; widths: number[]; quality: number; remote: string[]; }` | `images`: the runtime loader and what it may ask for. |
 | `log` | `(message: string) => void` |  |
 

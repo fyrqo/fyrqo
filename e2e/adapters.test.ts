@@ -160,7 +160,7 @@ test("cloudflare adapter, target 'pages': _worker.js and _routes.json in one dir
 
 test('cloudflare adapter: security and headers from the config, in _headers and on what the worker renders', async () => {
   await run(cloudflareAdapter(), {
-    security: { csp: true, frameOptions: 'DENY' },
+    security: { csp: true, frameOptions: 'DENY', contentTypeOptions: 'nosniff' },
     headers: { '/*': { 'X-Robots-Tag': 'noindex' }, '/_fyrqo/*': { 'X-Robots-Tag': null } },
   })
   const dir = join(outDir, 'cloudflare')

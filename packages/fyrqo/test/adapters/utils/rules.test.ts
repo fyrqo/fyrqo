@@ -9,8 +9,8 @@ import {
   writeHeaders,
 } from '../../../src/adapters/utils/index.ts'
 
-const IMMUTABLE =
-  '/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n'
+/** Without rules from the build, only the hashed files' caching: no security header is sent unasked. */
+const IMMUTABLE = '/_fyrqo/*\n  Cache-Control: public, max-age=31536000, immutable\n'
 
 test('static rules: files and folders, prerendered pages by URL, server-rendered folders kept open', () => {
   const dir = mkdtempSync(join(tmpdir(), 'fyrqo-rules-'))

@@ -182,10 +182,12 @@ fn page_path(file: &str, index: Option<&str>) -> String {
     if path.is_empty() { "/".to_string() } else { path.to_string() }
 }
 
-/// Serves a file for this request, or `None` for the app to handle.
+/// Serves a file for this request, or `None` for the app to handle. `path` is the request's, still encoded; `search`
+/// its query string (`?a=1`, or empty).
 pub async fn serve_static(
     method: &Method,
     path: &str,
+    search: &str,
     headers: &HeaderMap,
     options: &StaticOptions,
     served: &(dyn Fn(&str) -> bool + Sync),
@@ -193,10 +195,23 @@ pub async fn serve_static(
     if method != Method::GET && method != Method::HEAD {
         return None;
     }
-    let pathname = fyrqo::router::decode_uri_component(path).ok()?;
-    if pathname.contains('\0') || pathname.contains('\\') || (pathname.ends_with('/') && pathname != "/") {
+    let mut pathname = fyrqo::router::decode_uri_component(path).ok()?;
+    if pathname.contains('\0') || pathname.contains('\\') {
         return None;
     }
+    // `app.trailingSlash`: a slash the app redirects goes to it; `always` and `ignore` find `/about/`'s page by
+    // `/about`, and `always` sends a page asked for without its slash to the URL with it.
+    let mode = fyrqo::paths::slash_mode(options.trailing_slash);
+    let slash = fyrqo::paths::trailing_slash(&pathname, mode);
+    let page = match &slash {
+        Some(fyrqo::paths::Slash::Redirect(_)) if pathname.ends_with('/') => return None,
+        Some(fyrqo::paths::Slash::Path(p)) => {
+            pathname = p.clone();
+            true
+        }
+        _ => false,
+    };
+    let add_slash = matches!(slash, Some(fyrqo::paths::Slash::Redirect(_)));
     if !options.dotfiles.unwrap_or(d::STATIC_DOTFILES) && pathname.contains("/.") {
         return None;
     }
@@ -208,7 +223,9 @@ pub async fn serve_static(
     let candidates: Vec<String> = if pathname == "/" {
         index.as_ref().map(|i| vec![format!("/{i}")]).unwrap_or_default()
     } else if !extension(&pathname).is_empty() || !options.html_extension.unwrap_or(d::STATIC_HTML_EXTENSION) {
-        vec![pathname.clone()]
+        if page { Vec::new() } else { vec![pathname.clone()] }
+    } else if page {
+        vec![format!("{pathname}.html")]
     } else {
         vec![format!("{pathname}.html"), pathname.clone()]
     };
@@ -226,6 +243,17 @@ pub async fn serve_static(
         let Ok(meta) = tokio::fs::metadata(&full).await else { continue };
         if !meta.is_file() {
             continue;
+        }
+        // `always`: a page asked for without its slash goes to the URL with it (files stay where they are), the path
+        // as the request wrote it (still encoded).
+        if add_slash && candidate != pathname {
+            let mut r = http::Response::new(Body::Empty);
+            *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
+            let to = format!("{}/{search}", fyrqo::url::local_path(path));
+            if let Ok(v) = HeaderValue::from_str(&to) {
+                r.headers_mut().insert(http::header::LOCATION, v);
+            }
+            return Some(r);
         }
         let mtime = meta
             .modified()
@@ -272,11 +300,8 @@ async fn respond(
         set(&mut h, "last-modified", &http_date(mtime / 1000));
     }
     // `security` and `headers` from the config; the cache-control above is a default they may replace.
-    match &o.headers {
-        Some(rules) => fyrqo::headers::apply_header_rules(&mut h, pathname, rules, &["cache-control"]),
-        None => {
-            fyrqo::headers::apply_header_rules(&mut h, pathname, &fyrqo::headers::default_rules(), &["cache-control"])
-        }
+    if let Some(rules) = &o.headers {
+        fyrqo::headers::apply_header_rules(&mut h, pathname, rules, &["cache-control"]);
     }
     let get = |k: &str| req.get(k).and_then(|v| v.to_str().ok());
     let inm = tag.as_deref().and_then(|t| get("if-none-match").map(|inm| (inm, t)));

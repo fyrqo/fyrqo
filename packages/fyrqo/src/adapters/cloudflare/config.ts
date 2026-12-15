@@ -18,6 +18,7 @@ import {
   CLOUDFLARE_ROUTE_RULES_MAX,
 } from '#config/defaults-hosts'
 import { isRecord } from '#config/guards'
+import type { TrailingSlash } from '#config/paths'
 
 /** A Wrangler config as plain data (`wrangler.json`, `.jsonc` or `.toml`). */
 export type WranglerConfig = Record<string, unknown>
@@ -161,6 +162,8 @@ export interface OwnedConfig {
   compatibilityDate?: string
   /** Default `CLOUDFLARE_COMPATIBILITY_FLAGS`. */
   compatibilityFlags?: readonly string[]
+  /** `app.trailingSlash`: the static files follow it as far as `assets.html_handling` can (not `ignore`). */
+  trailingSlash?: TrailingSlash
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -253,7 +256,11 @@ export function mergeWranglerConfig(
         directory: owned.assetsDirectory,
         binding: assets.binding ?? CLOUDFLARE_ASSETS_BINDING,
         run_worker_first: runWorkerFirst,
-        html_handling: assets.html_handling ?? CLOUDFLARE_HTML_HANDLING,
+        // Cloudflare's names: `always` is `force-trailing-slash`. No mode serves both URLs, so `ignore` keeps the
+        // default, `/about/` to `/about`.
+        html_handling:
+          assets.html_handling ??
+          (owned.trailingSlash === 'always' ? 'force-trailing-slash' : CLOUDFLARE_HTML_HANDLING),
         not_found_handling: CLOUDFLARE_NOT_FOUND_HANDLING,
       },
       ...passthrough,

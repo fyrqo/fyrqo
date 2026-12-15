@@ -74,6 +74,23 @@ describe('mergeWranglerConfig', () => {
     expect((config.assets as Record<string, unknown>)[key]).toEqual(value)
   })
 
+  test('app.trailingSlash: always forces the slash on static files; never and ignore drop it', () => {
+    const handling = (trailingSlash?: 'never' | 'always' | 'ignore') =>
+      (
+        mergeWranglerConfig({}, { ...workers, ...(trailingSlash ? { trailingSlash } : {}) }).config
+          .assets as Record<string, unknown>
+      ).html_handling
+    expect(handling('always')).toBe('force-trailing-slash')
+    for (const mode of [undefined, 'never', 'ignore'] as const)
+      expect(handling(mode)).toBe('drop-trailing-slash')
+    // The app's own setting still wins.
+    const { config } = mergeWranglerConfig(
+      { assets: { html_handling: 'none' } },
+      { ...workers, trailingSlash: 'always' },
+    )
+    expect((config.assets as Record<string, unknown>).html_handling).toBe('none')
+  })
+
   test("Fyrqo's run_worker_first is used when the app has none", () => {
     const { config } = mergeWranglerConfig({}, { ...workers, runWorkerFirst: ['/blog/*'] })
     expect((config.assets as Record<string, unknown>).run_worker_first).toEqual(['/blog/*'])

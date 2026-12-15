@@ -360,6 +360,7 @@ export function cloudflareAdapter(options: CloudflareAdapterOptions = {}): {
             assetsDirectory: 'assets',
             runWorkerFirst: await runWorkerFirst(options.runWorkerFirst, ctx.serverEntry, ctx.log),
             name: workerName(ctx.root),
+            ...(ctx.trailingSlash ? { trailingSlash: ctx.trailingSlash } : {}),
           },
           source,
         )

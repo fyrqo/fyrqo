@@ -37,7 +37,7 @@ impl Handler {
         let app = Arc::new(fyrqo_server::start::load(builder, dist)?);
         let mut options = fyrqo_server::start::serve_options(dist)?;
         // In-process: nothing to compress, no proxies, no request ids.
-        options.compression = Some(fyrqo::spec::Toggle::Off);
+        options.compression = Some(serde_json::Value::Bool(false));
         Ok(Handler::new(app, options))
     }
 

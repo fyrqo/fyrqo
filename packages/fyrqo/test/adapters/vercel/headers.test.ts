@@ -16,6 +16,7 @@ interface Route {
   headers?: Record<string, string>
   dest?: string
   continue?: boolean
+  status?: number
 }
 
 /** Builds the Vercel output of an app with these static `files`, prerendered pages and header rules. */
@@ -23,6 +24,7 @@ async function output(
   files: string[],
   prerendered: string[],
   headers: HeaderRule[],
+  trailingSlash?: 'never' | 'always' | 'ignore',
 ): Promise<Route[]> {
   const root = mkdtempSync(join(tmpdir(), 'fyrqo-vercel-headers-'))
   roots.push(root)
@@ -41,6 +43,7 @@ async function output(
     serverEntry,
     prerendered,
     headers,
+    ...(trailingSlash ? { trailingSlash } : {}),
     log: () => {},
   })
   const config = readFileSync(join(root, '.vercel', 'output', 'config.json'), 'utf8')
@@ -143,6 +146,25 @@ describe('a header one rule sets and a later one removes', () => {
       { src: '^/.*$', headers: { 'X-Robots-Tag': 'noindex' }, continue: true },
       { src: '^/docs/.*$', headers: { 'X-Robots-Tag': 'all' }, continue: true },
     ])
+  })
+})
+
+describe('app.trailingSlash on the CDN', () => {
+  test('always: prerendered pages are sent to the URL with the slash before the CDN serves them', async () => {
+    const routes = await output(['about.html'], ['/about'], [], 'always')
+    const first = routes.findIndex((r) => r.handle === 'filesystem')
+    const redirects = routes.slice(0, first).filter((r) => r.status === 308)
+    expect(redirects).toHaveLength(1)
+    const re = new RegExp(redirects[0]?.src ?? '$^')
+    expect('/about'.replace(re, redirects[0]?.headers?.Location ?? '')).toBe('/about/')
+    expect('/blog/hi'.replace(re, redirects[0]?.headers?.Location ?? '')).toBe('/blog/hi/')
+    for (const path of ['/', '/about/', '/feed.xml', '/_fyrqo/app-1.js', '/_fyrqo/ch/chat'])
+      expect(re.test(path), path).toBe(false)
+  })
+
+  test('never and ignore add no route: a path with a slash reaches the function, which applies the rule', async () => {
+    for (const mode of [undefined, 'never', 'ignore'] as const)
+      expect((await output(['about.html'], ['/about'], [], mode)).some((r) => r.status)).toBe(false)
   })
 })
 

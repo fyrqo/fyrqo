@@ -175,7 +175,7 @@ export const appSpec: Spec = {
       default: d.VIEWPORT,
     },
     etag: bool(
-      'A weak `ETag` on pages and `json()` responses, with a 304 when the request has it. `false`: neither, and no hash of the body is taken.',
+      '`true`: a weak `ETag` on pages and `json()` responses, with a 304 when the request has it. Off, no hash of the body is taken.',
       d.ETAG,
     ),
     head: str('Extra HTML appended to every `<head>`.'),
@@ -190,6 +190,16 @@ export const appSpec: Spec = {
     ),
     navigation,
     renderTimeout: num('Milliseconds a page may wait for its data.', d.RENDER_TIMEOUT),
+    trailingSlash: {
+      type: 'enum',
+      values: ['never', 'always', 'ignore'],
+      doc: "`never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (paths with a file extension and realtime channels aside). `ignore`: both URLs serve the page, and its canonical link is the one without the slash. Fyrqo's servers do the same for prerendered pages; on Cloudflare the static files follow `never` or `always`.",
+      default: d.TRAILING_SLASH,
+    },
+    csrf: bool(
+      'Refuse form posts from other sites with 403. `false` lets every site post (`trustedOrigins` lets some).',
+      d.CSRF,
+    ),
     trustedOrigins: {
       type: 'array',
       of: { type: 'string' },
@@ -399,7 +409,7 @@ export const serverSpec: Spec = {
         },
         ranges: bool('Answer `Range` requests.', d.STATIC_RANGES),
         etag: bool(
-          'An `ETag` from the size and date of each file, with a 304 when the request has it.',
+          '`true`: an `ETag` from the size and date of each file, with a 304 when the request has it.',
           d.STATIC_ETAG,
         ),
         lastModified: bool(
@@ -412,13 +422,14 @@ export const serverSpec: Spec = {
     },
     compression: {
       type: 'union',
-      doc: 'Compression of text responses.',
+      doc: 'Compression of text responses: `true`, or settings, turn it on.',
+      default: d.COMPRESSION,
       of: [
-        { type: 'enum', values: [false] },
+        { type: 'boolean' },
         {
           type: 'object',
           keys: {
-            enabled: bool('Compress.', true),
+            enabled: bool('Compress (giving the settings turns it on).', true),
             encodings: {
               type: 'array',
               of: { type: 'enum', values: ['br', 'gzip'] },
@@ -1044,7 +1055,7 @@ export const configSpec: Spec = {
         preset: {
           type: 'enum',
           values: ['strict'],
-          doc: "`strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `sri` and `report`. Set an option to change it.",
+          doc: "`strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `sri` and `report`. Set an option to change it.",
         },
         crossOriginResourcePolicy: {
           type: 'union',
@@ -1076,14 +1087,14 @@ export const configSpec: Spec = {
         contentTypeOptions: {
           type: 'enum',
           values: ['nosniff', false],
-          doc: '`X-Content-Type-Options`.',
-          default: d.CONTENT_TYPE_OPTIONS,
+          doc: "`X-Content-Type-Options`: `'nosniff'` sends it (as `preset: 'strict'` does).",
+          default: false,
         },
         referrerPolicy: {
           type: 'union',
           of: [{ type: 'string' }, { type: 'enum', values: [false] }],
-          doc: '`Referrer-Policy`.',
-          default: d.REFERRER_POLICY,
+          doc: "`Referrer-Policy`: a policy sends it (as `preset: 'strict'` does).",
+          default: false,
         },
         report: {
           type: 'union',

@@ -8,10 +8,12 @@ import {
   STATIC_HTML_EXTENSION,
   STATIC_LAST_MODIFIED,
   STATIC_RANGES,
+  TRAILING_SLASH,
 } from '#config/defaults'
 import { ASSETS_PREFIX } from '#config/defaults-assets'
-import { applyHeaderRules, securityRule } from '#config/headers'
+import { applyHeaderRules } from '#config/headers'
 import { noneMatch } from '#config/http'
+import { trailingSlash } from '#config/paths'
 import type { Files } from './files.ts'
 import type { StaticOptions } from './types.ts'
 
@@ -116,17 +118,27 @@ export async function serveStatic(
   }
   // A NUL byte can't be in a file name (and makes file APIs throw); `\` is a separator on Windows.
   if (pathname.includes('\0') || pathname.includes('\\')) return null
-  if (pathname.endsWith('/') && pathname !== '/') return null
+  // `app.trailingSlash`: a slash the app redirects goes to it; `always` and `ignore` find `/about/`'s page by
+  // `/about`, and `always` sends a page asked for without its slash to the URL with it.
+  const slash = trailingSlash(pathname, options.trailingSlash ?? TRAILING_SLASH)
+  if (slash && 'redirect' in slash && pathname.endsWith('/')) return null
+  const page = slash && 'path' in slash
+  if (page) pathname = slash.path
   if (!(options.dotfiles ?? STATIC_DOTFILES) && /\/\./.test(pathname)) return null
   const index = options.index ?? INDEX_FILE
+  const pretty = !extension(pathname) && (options.htmlExtension ?? STATIC_HTML_EXTENSION)
   const candidates =
     pathname === '/'
       ? index
         ? [`/${index}`]
         : []
-      : extension(pathname) || !(options.htmlExtension ?? STATIC_HTML_EXTENSION)
-        ? [pathname]
-        : [`${pathname}.html`, pathname]
+      : !pretty
+        ? page
+          ? []
+          : [pathname]
+        : page
+          ? [`${pathname}.html`]
+          : [`${pathname}.html`, pathname]
   // No folder (a partial `serve.json` the host did not complete): no files to serve.
   if (!options.dir) return null
   const root = normalize(options.dir)
@@ -137,6 +149,15 @@ export async function serveStatic(
     if (candidate.endsWith('.html') && !served(pagePath(candidate, index))) return null
     const info = await files.stat(path)
     if (!info) continue
+    // `always`: a page asked for without its slash goes to the URL with it (the files themselves stay where they are),
+    // the path as the request wrote it (still encoded).
+    if (slash && 'redirect' in slash && candidate !== pathname) {
+      const url = new URL(request.url)
+      return new Response(null, {
+        status: 308,
+        headers: { location: `/${url.pathname.replace(/^[/\\]+/, '')}/${url.search}` },
+      })
+    }
     return respond(request, path, info, pathname, options, files)
   }
   return null
@@ -149,8 +170,6 @@ function pagePath(file: string, index: string | false): string {
 }
 
 const CACHE_DEFAULT: ReadonlySet<string> = new Set(['cache-control'])
-/** Without rules from the build, the default security headers. */
-const DEFAULT_RULES = [securityRule(undefined, 'production', [])]
 
 function respond(
   request: Request,
@@ -175,7 +194,7 @@ function respond(
   if (tag) headers.set('etag', tag)
   if (dated) headers.set('last-modified', new Date(info.mtimeMs).toUTCString())
   // `security` and `headers` from the config; the cache-control above is a default they may replace.
-  applyHeaderRules(headers, pathname, options.headers ?? DEFAULT_RULES, CACHE_DEFAULT)
+  applyHeaderRules(headers, pathname, options.headers ?? [], CACHE_DEFAULT)
   const inm = tag ? request.headers.get('if-none-match') : null
   const ims = dated ? request.headers.get('if-modified-since') : null
   const unchanged =

@@ -864,6 +864,13 @@ const JobsOptions = s
   .named('JobsOptions')
   .describe('Background jobs and schedules (`src/jobs/*.ts`): the queue driver and its bounds.')
 
+const TrailingSlash = s
+  .enum(['never', 'always', 'ignore'])
+  .named('TrailingSlash')
+  .describe(
+    '`never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (files and channels aside). `ignore`: both serve the page, whose canonical link is the URL without the slash.',
+  )
+
 const AppOptions = s
   .object({
     lang: s.string().optional().describe('`<html lang>`. Default `en`.'),
@@ -887,7 +894,7 @@ const AppOptions = s
       .boolean()
       .optional()
       .describe(
-        'A weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `true`.',
+        '`true`: a weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `false`.',
       ),
     head: s
       .string()
@@ -903,6 +910,13 @@ const AppOptions = s
       .optional()
       .describe(
         'Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000.',
+      ),
+    trailingSlash: TrailingSlash.optional().describe('Default `never`.'),
+    csrf: s
+      .boolean()
+      .optional()
+      .describe(
+        'Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some).',
       ),
     trustedOrigins: s
       .array(s.string())
@@ -934,7 +948,7 @@ const AppOptions = s
       .array(HeaderRule)
       .optional()
       .describe(
-        'Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`).',
+        'Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, none: no security header is sent unless the config asks for it.',
       ),
     images: ImageOptions.optional(),
     i18n: I18nOptions.optional(),
@@ -1068,7 +1082,7 @@ const StaticOptions = s
       .boolean()
       .optional()
       .describe(
-        'An `ETag` from the size and date of each file, and a 304 when the request has it. Default `true`.',
+        '`true`: an `ETag` from the size and date of each file, and a 304 when the request has it. Default `false`.',
       ),
     lastModified: s
       .boolean()
@@ -1088,8 +1102,11 @@ const StaticOptions = s
       .array(HeaderRule)
       .optional()
       .describe(
-        'Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers.',
+        'Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, none.',
       ),
+    trailingSlash: TrailingSlash.optional().describe(
+      "Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`.",
+    ),
   })
   .named('StaticOptions')
 
@@ -1104,7 +1121,10 @@ const Encoding = s.enum(['br', 'gzip']).named('Encoding')
 
 const CompressionOptions = s
   .object({
-    enabled: s.boolean().optional().describe('Default `true`.'),
+    enabled: s
+      .boolean()
+      .optional()
+      .describe('Default `true`: giving the object turns compression on.'),
     encodings: s
       .array(Encoding)
       .optional()
@@ -1214,9 +1234,9 @@ const ServeOptions = s
       ),
     static: StaticOptions.optional().describe('Static files, served before the app.'),
     compression: s
-      .union([CompressionOptions, s.literal(false)])
+      .union([CompressionOptions, s.boolean()])
       .optional()
-      .describe('Compression of text responses. On by default.'),
+      .describe('Compression of text responses: `true` or settings turn it on. Off by default.'),
     limits: LimitOptions.default({}),
     fetch: FetchOptions.optional().describe(
       "`fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool.",
@@ -1471,6 +1491,8 @@ export const SPEC = {
   RouteRuleSet: { schema: RouteRuleSet, crate: 'fyrqo' },
   ContractSchemas: { schema: ContractSchemas, crate: 'fyrqo' },
   ServeOptions: { schema: ServeOptions, crate: 'fyrqo-server' },
+  // `compression` is `boolean | CompressionOptions` (a JSON value in Rust), so the settings get their own type.
+  CompressionOptions: { schema: CompressionOptions, crate: 'fyrqo-server' },
   JobsManifest: { schema: JobsManifest, crate: 'fyrqo' },
   JobRecord: { schema: JobRecord, crate: 'fyrqo' },
   SecurityReport: { schema: SecurityReport, crate: 'fyrqo' },
@@ -1493,6 +1515,7 @@ export const NAMED = [
   ClientNavigation,
   CompressionOptions,
   CacheOptions,
+  TrailingSlash,
   CacheStoreOptions,
   RevalidateDefaults,
   ContractSchemas,

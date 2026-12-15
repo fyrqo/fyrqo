@@ -149,9 +149,10 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
   number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`).
 - A rate limit counts per place it was written: the config path (`/api/**`), the layout (`admin/+layout`), the route.
   The config's `rateLimit` option still adds its own limits on top.
-- **With the API's [security and versions](/docs/openapi#versions).** A request is refused in this order: a rate
-  limit's 429, then under `api.securityCheck: 'enforce'` a missing credential's 401, then a body limit's 413, before
-  any guard or hook runs. The 401 comes first because both only read headers, and a caller that may not call the
+- **With the API's [security and versions](/docs/openapi#versions).** A request is refused in this order: the
+  [trailing slash](#trailing-slashes) 308, a rate limit's 429, then under `api.securityCheck: 'enforce'` a missing
+  credential's 401, then a [cross-site form post](/docs/security#cross-site-form-posts)'s 403, then a body limit's
+  413, before any guard or hook runs. Rules and versions match the path without the trailing slash. The 401 comes first because both only read headers, and a caller that may not call the
   operation learns nothing of its limits, nor has a body without `Content-Length` read. An endpoint picked by its
   version header (`Api-Version: 2` at `/users`) has the rules of its version's route (`v2/+layout`, `v2/users/+server`,
   its method) over the config's rules for the URL requested (`/users`), and its `timeout`'s 504 carries the
@@ -231,3 +232,20 @@ With [`i18n`](/docs/i18n), routes are still written once, without a locale. The 
 ## Trailing slashes
 
 `/about/` permanently redirects (308) to `/about`, so every page has exactly one URL. The `Location` is a path on the same site (`/about`, with the query kept), never a full URL, and leading slashes collapse to one, so `//example.com/` can't send anyone to another site.
+
+`app.trailingSlash` picks the rule:
+
+| Value | `/about/` | `/about` |
+| --- | --- | --- |
+| `'never'` (default) | 308 to `/about` | the page |
+| `'always'` | the page | 308 to `/about/` |
+| `'ignore'` | the page | the page |
+
+```ts
+// fyrqo.config.ts
+export default defineConfig({ app: { trailingSlash: 'always' } })
+```
+
+Routes are matched without the slash in every mode, so `src/routes/about/+page.tsx` serves both forms and `ctx.url.pathname` is `/about`. With `'always'`, paths whose last segment has a dot (`/feed.xml`) and realtime channels keep no slash. With `'ignore'`, each page gets a `<link rel="canonical">` to the URL without the slash, unless it sets its own (with [`i18n`](/docs/i18n), its own canonical link already has no slash), so search engines index one URL.
+
+Prerendered pages follow the same rule on Fyrqo's servers (`fyrqo/serve` and the Rust server). On Cloudflare, `'always'` sets `assets.html_handling` to `force-trailing-slash`; Cloudflare can't serve both forms, so `'ignore'` keeps `drop-trailing-slash` for the static files. On Vercel, `'always'` adds a CDN route that sends prerendered pages to the URL with the slash, and the function applies the rule to everything else. Netlify and other static hosts decide for themselves.

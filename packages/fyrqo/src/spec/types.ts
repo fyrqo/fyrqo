@@ -22,7 +22,7 @@ export interface AppOptions {
   viewTransitions?: boolean
   /** `content` of the `<meta name="viewport">` of every page, or `false` for no tag. Default `width=device-width, initial-scale=1`. */
   viewport?: string | false
-  /** A weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `true`. */
+  /** `true`: a weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `false`. */
   etag?: boolean
   /** Extra HTML appended to `<head>` on every page (favicon, theme color...). */
   head?: string
@@ -30,6 +30,10 @@ export interface AppOptions {
   navigation?: 'document' | 'client' | ClientNavigation
   /** Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000. */
   renderTimeout?: number
+  /** Default `never`. */
+  trailingSlash?: TrailingSlash
+  /** Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some). */
+  csrf?: boolean
   /** Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403. */
   trustedOrigins?: string[]
   /** Defaults for the routes' `export const revalidate`. */
@@ -50,7 +54,7 @@ export interface AppOptions {
   realtime?: RealtimeOptions
   /** A query string that fails the route's `search` schema: `defaults` (drop the bad keys, apply their defaults) or `400` (problem response, like `route()`). Default `defaults`. */
   invalidSearch?: 'defaults' | '400'
-  /** Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`). */
+  /** Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, none: no security header is sent unless the config asks for it. */
   headers?: HeaderRule[]
   /** `images`: what `<Image>` needs at render time, in both runtimes. */
   images?: ImageOptions
@@ -186,7 +190,7 @@ export interface ClientNavigation {
 }
 
 export interface CompressionOptions {
-  /** Default `true`. */
+  /** Default `true`: giving the object turns compression on. */
   enabled?: boolean
   /** In order of preference. Default `['br', 'gzip']`. */
   encodings?: Encoding[]
@@ -771,8 +775,8 @@ export interface ServeOptions {
   perProcess?: string[]
   /** Static files, served before the app. */
   static?: StaticOptions
-  /** Compression of text responses. On by default. */
-  compression?: CompressionOptions | false
+  /** Compression of text responses: `true` or settings turn it on. Off by default. */
+  compression?: CompressionOptions | boolean
   limits?: LimitOptions
   /** `fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool. */
   fetch?: FetchOptions
@@ -924,7 +928,7 @@ export interface StaticOptions {
   index?: string | false
   /** Answer `Range` requests with 206 partial content. Default `true`. */
   ranges?: boolean
-  /** An `ETag` from the size and date of each file, and a 304 when the request has it. Default `true`. */
+  /** `true`: an `ETag` from the size and date of each file, and a 304 when the request has it. Default `false`. */
   etag?: boolean
   /** `Last-Modified` on each file, and a 304 for `If-Modified-Since`. Default `true`. */
   lastModified?: boolean
@@ -932,8 +936,10 @@ export interface StaticOptions {
   dotfiles?: boolean
   /** Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`. */
   types?: Record<string, string>
-  /** Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers. */
+  /** Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, none. */
   headers?: HeaderRule[]
+  /** Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`. */
+  trailingSlash?: TrailingSlash
 }
 
 /** HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time. */
@@ -947,6 +953,9 @@ export interface TlsOptions {
   /** Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never. */
   reload?: number
 }
+
+/** `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (files and channels aside). `ignore`: both serve the page, whose canonical link is the URL without the slash. */
+export type TrailingSlash = 'never' | 'always' | 'ignore'
 
 export type Transport = 'websocket' | 'sse'
 

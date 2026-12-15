@@ -869,8 +869,6 @@ impl AppBuilder {
     }
 }
 
-static DEFAULT_RULES: std::sync::LazyLock<Vec<crate::spec::HeaderRule>> =
-    std::sync::LazyLock::new(crate::headers::default_rules);
 const ENDPOINT_METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 fn header_str<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -893,6 +891,23 @@ fn is_form(method: &Method, h: &HeaderMap) -> bool {
     }
     let t = header_str(h, "content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     t.is_empty() || t == "application/x-www-form-urlencoded" || t == "multipart/form-data" || t == "text/plain"
+}
+
+/// A form post `app.csrf` refuses: from another site, unless it is turned off (`false`) or the origin is trusted.
+fn refused_post(options: &AppOptions, ctx: &Ctx, trusted: &[String]) -> bool {
+    options.csrf.unwrap_or(d::CSRF) && cross_site(ctx, trusted)
+}
+
+/// `app.trailingSlash` on the request's URL: the 308 to answer, or (`always`, `ignore`) the path routes see in place of
+/// the one with the slash.
+fn slash_redirect(url: &mut Url, mode: &str) -> Option<String> {
+    match crate::paths::trailing_slash(&url.pathname, mode)? {
+        crate::paths::Slash::Redirect(to) => Some(format!("{to}{}", url.search)),
+        crate::paths::Slash::Path(path) => {
+            url.pathname = path;
+            None
+        }
+    }
 }
 
 fn cross_site(ctx: &Ctx, trusted: &[String]) -> bool {
@@ -1201,7 +1216,11 @@ impl App {
         let (parts, body) = request.into_parts();
         // A preflight gets its path's CORS, and the route's for the method it asks about.
         if is_preflight(&parts.method, &parts.headers)
-            && let Some(c) = inner.preflight_cors(parts.uri.path(), &parts.headers, &*platform)
+            && let Some(c) = inner.preflight_cors(
+                &crate::paths::canonical_path(parts.uri.path(), crate::paths::slash_mode(inner.options.trailing_slash)),
+                &parts.headers,
+                &*platform,
+            )
         {
             return preflight(&parts.headers, &c);
         }
@@ -1213,10 +1232,13 @@ impl App {
             .or_else(|| header_str(&parts.headers, "host").map(str::to_string))
             .unwrap_or_else(|| "localhost".into());
         let target = parts.uri.path_and_query().map_or("/", |p| p.as_str()).to_string();
-        let url = Url::new(&scheme, &host, &target);
+        let mut url = Url::new(&scheme, &host, &target);
         if let Some(r) = cron(inner.jobs.as_ref(), &url, &parts.headers, &platform).await {
             return r;
         }
+        // `app.trailingSlash`: the 308 is answered where the page would be (header rules and the session's cookie
+        // apply), and routes see the path without its slash.
+        let slash = slash_redirect(&mut url, crate::paths::slash_mode(inner.options.trailing_slash));
         let method = parts.method.clone();
         let req_headers = parts.headers.clone();
         crate::platform::set_current(platform.clone());
@@ -1281,7 +1303,8 @@ impl App {
         ctx.stores = Arc::new(crate::store::Stores::with_session(ctx.session.clone()));
         let stores = ctx.stores.clone();
         let now_ms = ctx.platform.now_ms();
-        let rules = inner.options.headers.as_deref().unwrap_or(&DEFAULT_RULES);
+        // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
+        let rules = inner.options.headers.as_deref().unwrap_or(&[]);
         // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
         let nonce: Option<Arc<str>> = crate::headers::wants_nonce(rules).then(|| {
             let mut bytes = [0u8; 16];
@@ -1292,7 +1315,10 @@ impl App {
         let ctx = Arc::new(ctx);
         let path = target.split('?').next().unwrap_or("/").to_string();
         let mut answer = match &session {
-            Ok(_) => inner.handle(ctx).await,
+            Ok(_) => match slash {
+                Some(to) => redirect(&to, 308),
+                None => inner.handle(ctx).await,
+            },
             Err(e) => inner.store_failed(e),
         };
         if let Ok(Some((cfg, state))) = session {
@@ -1328,7 +1354,10 @@ impl App {
         if let Some(m) = &inner.monitor {
             response = crate::inventory::watch(m, &path, response, host);
         }
-        let own = own.unwrap_or_else(|| Arc::new(inner.rules_at(None, true, "", &path)));
+        let own = own.unwrap_or_else(|| {
+            let canonical = crate::paths::canonical_path(&path, crate::paths::slash_mode(inner.options.trailing_slash));
+            Arc::new(inner.rules_at(None, true, "", &canonical))
+        });
         let mut response = match own.cors.as_ref().and_then(crate::spec::Toggle::on) {
             Some(c) => with_cors(&req_headers, response, c),
             None => response,
@@ -1450,13 +1479,6 @@ impl Inner {
     }
 
     async fn handle(self: &Arc<Self>, ctx: Arc<Ctx>) -> Response {
-        let p = &ctx.url.pathname;
-        if p.len() > 1 && p.ends_with('/') {
-            // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
-            // protocol-relative `Location`.
-            let path = crate::url::local_path(p.trim_end_matches('/'));
-            return redirect(&format!("{path}{}", ctx.url.search), 308);
-        }
         let Some(hook) = self.hooks.clone() else { return self.run(ctx).await };
         match hook(ctx.clone(), Next { app: self.clone() }).await {
             Ok(r) => r,
@@ -1739,6 +1761,17 @@ impl Inner {
         if !wants_page && let Some(r) = self.unauthorized(route, ctx) {
             return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
         }
+        // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
+        // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
+        // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
+        if !wants_page
+            && route.endpoint.is_some()
+            && is_form(&ctx.method, &ctx.headers)
+            && refused_post(&self.options, ctx, &self.trusted)
+        {
+            ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
+            return Ok(text("Cross-site form submission", 403));
+        }
         if let Some(r) = Self::over_body_limit(&rules, ctx) {
             return Ok(answer(r));
         }
@@ -1751,10 +1784,6 @@ impl Inner {
             return Ok(answer(r));
         }
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
-            if is_form(&ctx.method, &ctx.headers) && cross_site(ctx, &self.trusted) {
-                ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
-                return Ok(text("Cross-site form submission", 403));
-            }
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
                 // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
@@ -1863,7 +1892,7 @@ impl Inner {
                 set_header(r.headers_mut(), "allow", "GET, HEAD");
                 return Ok(r);
             };
-            if cross_site(ctx, &self.trusted) {
+            if refused_post(&self.options, ctx, &self.trusted) {
                 ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
                 return Ok(text("Cross-site form submission", 403));
             }
@@ -2095,6 +2124,16 @@ impl Inner {
         head: &mut HeadData,
         prerender: bool,
     ) -> (Option<PageExtras>, Option<crate::i18n::Page>, Vec<(String, String)>) {
+        // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
+        // `i18n`, its own canonical link does).
+        if self.i18n.is_none()
+            && crate::paths::slash_mode(self.options.trailing_slash) == "ignore"
+            && !head.links.iter().any(|l| l.iter().any(|(k, v)| k == "rel" && v == "canonical"))
+        {
+            let origin = if prerender { String::new() } else { ctx.url.origin() };
+            let href = format!("{origin}{}{}", ctx.url.pathname, ctx.url.search);
+            head.links.push(vec![("rel".into(), "canonical".into()), ("href".into(), href)]);
+        }
         let prefs = self.options.preferences.as_ref().filter(|p| !p.declared.is_empty());
         if self.i18n.is_none() && prefs.is_none() {
             return (None, None, Vec::new());

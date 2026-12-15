@@ -239,7 +239,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 #### RFC 0031: Plugins, services and the server
 
 - the plugin API on both runtimes: definePlugin, order, derive, rule keys, routes, lifecycle, types from fyrqo sync, a Rust trait
-- compression, ETag, the nosniff and Referrer-Policy headers and HTTP/3 opt-in; a csrf switch
+- compression, ETag, the nosniff and Referrer-Policy headers and HTTP/3 opt-in; csrf and trailingSlash switches
 - the built-ins (cors, rateLimit, cache, compression, etag, securityHeaders, sessions, idempotency, openapi, apiDocs, health, metrics, profile, telemetry, logs, requestId) on the plugin API, with migration warnings
 - tls: true without files makes a self-signed certificate, kept across restarts, on both runtimes
 - mutual TLS: clientCa, clientCert require or request, the peer certificate on ctx.tls.peer

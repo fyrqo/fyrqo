@@ -343,6 +343,7 @@ ${config.icon ? '' : "  Icons: set icon: 'src/icon.svg' in fyrqo.config.ts (a pl
       clientDir: result.clientDir,
       srcDir: config.srcDir,
       assetsPrefix: config.assetsPrefix,
+      ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
       serverEntry: result.serverEntry,
       prerendered,
       headers: result.fileHeaders,

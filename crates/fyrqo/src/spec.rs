@@ -95,7 +95,7 @@ pub struct AppOptions {
     /// `content` of the `<meta name="viewport">` of every page, or `false` for no tag. Default `width=device-width, initial-scale=1`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewport: Option<Toggle<String>>,
-    /// A weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `true`.
+    /// `true`: a weak `ETag` on pages and `json()` responses, and a 304 when the request has it. Default `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etag: Option<bool>,
     /// Extra HTML appended to `<head>` on every page (favicon, theme color...).
@@ -107,6 +107,12 @@ pub struct AppOptions {
     /// Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000.
     #[serde(rename = "renderTimeout", default, skip_serializing_if = "Option::is_none")]
     pub render_timeout: Option<u64>,
+    /// Default `never`.
+    #[serde(rename = "trailingSlash", default, skip_serializing_if = "Option::is_none")]
+    pub trailing_slash: Option<TrailingSlash>,
+    /// Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csrf: Option<bool>,
     /// Other origins allowed to submit forms here (e.g. `['https://checkout.example.com']`). Form posts from any other site are refused with 403.
     #[serde(rename = "trustedOrigins", default)]
     pub trusted_origins: Vec<String>,
@@ -137,7 +143,7 @@ pub struct AppOptions {
     /// A query string that fails the route's `search` schema: `defaults` (drop the bad keys, apply their defaults) or `400` (problem response, like `route()`). Default `defaults`.
     #[serde(rename = "invalidSearch", default, skip_serializing_if = "Option::is_none")]
     pub invalid_search: Option<AppOptionsInvalidSearch>,
-    /// Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, the default security headers (`nosniff`, `Referrer-Policy`).
+    /// Response headers by path: `security` and `headers` from `fyrqo.config.ts`, resolved (the CSP with its hashes). Without it, none: no security header is sent unless the config asks for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<Vec<HeaderRule>>,
     /// `images`: what `<Image>` needs at render time, in both runtimes.
@@ -1348,6 +1354,28 @@ impl SessionOptionsStore {
         match self {
             SessionOptionsStore::Cookie => "cookie",
             SessionOptionsStore::Kv => "kv",
+        }
+    }
+}
+
+/// `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (files and channels aside). `ignore`: both serve the page, whose canonical link is the URL without the slash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum TrailingSlash {
+    #[serde(rename = "never")]
+    Never,
+    #[serde(rename = "always")]
+    Always,
+    #[serde(rename = "ignore")]
+    Ignore,
+}
+
+impl TrailingSlash {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TrailingSlash::Never => "never",
+            TrailingSlash::Always => "always",
+            TrailingSlash::Ignore => "ignore",
         }
     }
 }

@@ -206,7 +206,8 @@ export type ServerOptions = Omit<
   ServeOptions,
   'static' | 'env' | 'logs' | 'requiredEnv' | 'perProcess'
 > & {
-  static?: Omit<NonNullable<ServeOptions['static']>, 'dir'>
+  /** Static files. Prerendered pages follow `app.trailingSlash`, which the build writes here. */
+  static?: Omit<NonNullable<ServeOptions['static']>, 'dir' | 'trailingSlash'>
   logs?:
     | boolean
     | { dev?: boolean; preview?: boolean; production?: boolean }

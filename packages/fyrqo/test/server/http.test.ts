@@ -35,7 +35,18 @@ const routes: RouteDef[] = [
 ]
 
 describe('conditional requests and HEAD', () => {
-  const handler = createHandler({ routes, manifest })
+  // `app.etag: true`: ETags are opt-in (RFC 0031).
+  const handler = createHandler({ routes, manifest, options: { etag: true } })
+
+  test('by default no ETag, and If-None-Match is not answered', async () => {
+    const plain = createHandler({ routes, manifest })
+    const page = await plain(
+      new Request('http://x/', { headers: { ...html, 'if-none-match': '*' } }),
+    )
+    expect(page.status).toBe(200)
+    expect(page.headers.get('etag')).toBeNull()
+    expect((await plain(new Request('http://x/api'))).headers.get('etag')).toBeNull()
+  })
 
   test('pages and JSON get a weak ETag; If-None-Match answers 304 with no body', async () => {
     const page = await handler(new Request('http://x/', { headers: html }))
@@ -127,6 +138,56 @@ describe('hooks: handle', () => {
   })
 })
 
+describe('app.trailingSlash', () => {
+  const slashRoutes: RouteDef[] = [
+    {
+      id: '/about',
+      pattern: '/about',
+      layouts: [],
+      page: { default: () => new SSRNode('<p>about</p>') as never },
+    },
+    { id: '/feed.xml', pattern: '/feed.xml', layouts: [], endpoint: { GET: () => json({}) } },
+  ]
+  const slashed = (trailingSlash?: 'never' | 'always' | 'ignore') =>
+    createHandler({
+      routes: slashRoutes,
+      manifest,
+      ...(trailingSlash ? { options: { trailingSlash } } : {}),
+    })
+  const get = (h: ReturnType<typeof createHandler>, path: string) =>
+    h(new Request(`http://x${path}`, { headers: html }))
+  const canonical = /<link rel="canonical" href="([^"]*)">/
+
+  test('never (the default): a 308 to the URL without the slash', async () => {
+    for (const h of [slashed(), slashed('never')]) {
+      const r = await get(h, '/about/?a=1')
+      expect([r.status, r.headers.get('location')]).toEqual([308, '/about?a=1'])
+      expect((await get(h, '/about')).status).toBe(200)
+    }
+  })
+
+  test('always: a 308 to the URL with the slash, which serves the page; files stay as they are', async () => {
+    const h = slashed('always')
+    const r = await get(h, '/about?a=1')
+    expect([r.status, r.headers.get('location')]).toEqual([308, '/about/?a=1'])
+    const page = await get(h, '/about/')
+    expect(page.status).toBe(200)
+    expect(await page.text()).toContain('<p>about</p>')
+    expect((await get(h, '/feed.xml')).status).toBe(200)
+  })
+
+  test('ignore: both URLs serve the page, whose canonical link has no slash', async () => {
+    const h = slashed('ignore')
+    for (const path of ['/about', '/about/']) {
+      const r = await get(h, `${path}?a=1`)
+      expect(r.status).toBe(200)
+      expect(canonical.exec(await r.text())?.[1]).toBe('http://x/about?a=1')
+    }
+    // The other modes name no canonical link of their own.
+    expect(canonical.test(await (await get(slashed('always'), '/about/')).text())).toBe(false)
+  })
+})
+
 describe('cross-site form submissions (CSRF)', () => {
   const posted: string[] = []
   const csrfRoutes: RouteDef[] = [
@@ -199,6 +260,25 @@ describe('cross-site form submissions (CSRF)', () => {
     // Webhooks and curl send neither Origin nor Sec-Fetch-Site.
     expect((await post('/api/delete', form)).status).toBe(200)
     expect(posted).toEqual(['action', 'action', 'action', 'endpoint', 'endpoint'])
+  })
+
+  test('`app.csrf: false` lets every site post, to actions and endpoints alike', async () => {
+    const open = createHandler({ routes: csrfRoutes, manifest, options: { csrf: false } })
+    posted.length = 0
+    const cross = { ...form, origin: 'https://evil.example' }
+    expect(
+      (await open(new Request('http://x/form', { method: 'POST', headers: cross, body: 'a=1' })))
+        .status,
+    ).toBe(303)
+    const endpoint = await open(
+      new Request('http://x/api/delete', {
+        method: 'POST',
+        headers: { ...form, 'sec-fetch-site': 'cross-site' },
+        body: 'a=1',
+      }),
+    )
+    expect(endpoint.status).toBe(200)
+    expect(posted).toEqual(['action', 'endpoint'])
   })
 })
 

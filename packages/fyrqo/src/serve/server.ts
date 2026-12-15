@@ -2,6 +2,7 @@ import { readEnv, resolveEnv, type Stage, type TraceContext, traceFor } from '#c
 import {
   BODY_LIMIT,
   CACHE_STATE_HEADER,
+  COMPRESSION,
   ENV_STAGE,
   HEALTH_PATH,
   JOBS_MODE,
@@ -143,10 +144,12 @@ export function createServer(
   const env = options.env ?? {}
   const limit = options.limits?.bodyBytes ?? BODY_LIMIT
   const trust = options.trustProxy ?? false
+  // `server.compression`: off unless `true` or settings (whose `enabled` is on unless `false`).
+  const compressing = options.compression ?? COMPRESSION
   const compression: Compressor | null =
-    options.compression === false || options.compression?.enabled === false
+    compressing === false || (compressing !== true && compressing.enabled === false)
       ? null
-      : compressor(options.compression || {})
+      : compressor(compressing === true ? {} : compressing)
   const immutablePrefix = options.static?.immutablePrefix ?? ASSETS_PREFIX
   const idOption = options.requestId
   const idHeader = idOption

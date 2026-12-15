@@ -175,3 +175,70 @@ describe('a secured operation with rules', () => {
     expect((await send(h, '/upload', post('"0123456789"'))).status).toBe(429)
   })
 })
+
+describe('a cross-site form post to a secured operation', () => {
+  const reads = { n: 0 }
+  const h = app([
+    endpoint('/upload', {
+      POST: route({ security: ['bearer'], body: s.string(), rules: { bodyLimit: 4 } }, async () => {
+        reads.n++
+        return json(true)
+      }),
+    }),
+  ])
+  const form = (headers: Record<string, string> = {}): RequestInit => ({
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: 'https://elsewhere.example',
+      ...headers,
+    },
+    body: 'a=0123456789',
+  })
+
+  test('is a 401 without the credential, a 403 with it, before the body limit and the app', async () => {
+    const bare = await send(h, '/upload', form())
+    expect(bare.status).toBe(401)
+    // With the credential (a cookie scheme sends it from any site), the forged post: before the 413.
+    const forged = await send(h, '/upload', form({ authorization: 'Bearer t' }))
+    expect(forged.status).toBe(403)
+    expect(reads.n).toBe(0)
+  })
+})
+
+describe('app.trailingSlash with rules and versions (the same in crates/fyrqo/tests/rules_contract.rs)', () => {
+  const slow = [
+    endpoint('/v1/slow', {
+      GET: route({ rules: { timeout: 5 } }, () => new Promise<Response>(() => {})),
+    }),
+    endpoint('/v2/slow', { GET: () => json({ v: 2 }) }),
+    endpoint('/upload', { POST: route({ security: ['bearer'] }, () => json(true)) }),
+  ]
+  const v2 = { headers: { 'api-version': '2' } }
+
+  test('never: the 308 comes first, before the version, the credential and the rules', async () => {
+    const h = app(slow)
+    const r = await send(h, '/slow/?a=1', v2)
+    expect([r.status, r.headers.get('location')]).toEqual([308, '/slow?a=1'])
+    expect((await send(h, '/upload/', { method: 'POST' })).status).toBe(308)
+  })
+
+  test('always: the 308 to the slash first; the URL with it gets the version', async () => {
+    const h = app(slow, { trailingSlash: 'always' })
+    expect((await send(h, '/slow', v2)).headers.get('location')).toBe('/slow/')
+    expect(await (await send(h, '/slow/', v2)).json()).toEqual({ v: 2 })
+  })
+
+  test('ignore: the version and the path rules of the path without the slash', async () => {
+    const h = app(slow, {
+      trailingSlash: 'ignore',
+      // `/slow/*` would match `/slow/` as written (an empty last segment), not `/slow`.
+      rules: pathRules({ '/slow': { cache: 'max-age=7' }, '/slow/*': { cache: 'private' } }),
+    })
+    const r = await send(h, '/slow/', v2)
+    expect(await r.json()).toEqual({ v: 2 })
+    expect(r.headers.get('cache-control')).toBe('max-age=7')
+    // No header: the default version's, with its timeout.
+    expect((await send(h, '/slow/')).status).toBe(504)
+  })
+})

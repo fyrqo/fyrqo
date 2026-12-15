@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct CompressionOptions {
-    /// Default `true`.
+    /// Default `true`: giving the object turns compression on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// In order of preference. Default `['br', 'gzip']`.
@@ -118,9 +118,9 @@ pub struct ServeOptions {
     /// Static files, served before the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub r#static: Option<StaticOptions>,
-    /// Compression of text responses. On by default.
+    /// Compression of text responses: `true` or settings turn it on. Off by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compression: Option<fyrqo::spec::Toggle<CompressionOptions>>,
+    pub compression: Option<serde_json::Value>,
     #[serde(default)]
     pub limits: LimitOptions,
     /// `fetch` in server code: the limits (the app's `options.json` has them too) and the connection pool.
@@ -198,7 +198,7 @@ pub struct StaticOptions {
     /// Answer `Range` requests with 206 partial content. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ranges: Option<bool>,
-    /// An `ETag` from the size and date of each file, and a 304 when the request has it. Default `true`.
+    /// `true`: an `ETag` from the size and date of each file, and a 304 when the request has it. Default `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etag: Option<bool>,
     /// `Last-Modified` on each file, and a 304 for `If-Modified-Since`. Default `true`.
@@ -210,9 +210,12 @@ pub struct StaticOptions {
     /// Extra or overriding media types by extension, e.g. `{ '.glb': 'model/gltf-binary' }`.
     #[serde(default)]
     pub types: HashMap<String, String>,
-    /// Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, the default security headers.
+    /// Response headers for files, by path (the same rules as `AppOptions.headers`). Without it, none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub headers: Option<Vec<fyrqo::spec::HeaderRule>>,
+    /// Written by the build from `app.trailingSlash`: prerendered pages follow the app's rule. Default `never`.
+    #[serde(rename = "trailingSlash", default, skip_serializing_if = "Option::is_none")]
+    pub trailing_slash: Option<fyrqo::spec::TrailingSlash>,
 }
 
 /// HTTPS: TLS 1.2 and 1.3, HTTP/2 or HTTP/1.1 chosen per connection (ALPN). `FYRQO_TLS_CERT` / `FYRQO_TLS_KEY` set it at deploy time.

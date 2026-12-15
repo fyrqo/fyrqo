@@ -79,7 +79,9 @@ const running = await serve(
   app as never,
   {
     host: '127.0.0.1',
-    static: { dir: dir as string },
+    // Compression and the static files' `ETag` are opt-in: the checks cover both.
+    static: { dir: dir as string, etag: true },
+    compression: true,
     health: true,
     requestId: true,
     trustProxy: 1,

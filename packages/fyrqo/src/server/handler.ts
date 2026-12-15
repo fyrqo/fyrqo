@@ -5,6 +5,7 @@ import {
   CACHE_MAX_ENTRIES,
   CACHE_PAGE,
   CHANNEL_PREFIX,
+  CSRF,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
   ETAG,
@@ -20,6 +21,7 @@ import {
   REQUEST_ID_HEADER,
   REVALIDATE_STALE,
   SPECULATION_EAGERNESS,
+  TRAILING_SLASH,
   VIEWPORT,
 } from '#config/defaults'
 import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults-hosts'
@@ -29,7 +31,6 @@ import {
   type HeaderRule,
   inlineScripts,
   policyKey,
-  securityRule,
   wantsNonce,
   withNonce,
 } from '#config/headers'
@@ -43,7 +44,13 @@ import {
   STORES_KEY,
   URL_KEY,
 } from '#config/keys'
-import { deployLists, type RouteLists, servedByAll } from '#config/paths'
+import {
+  canonicalPath,
+  deployLists,
+  type RouteLists,
+  servedByAll,
+  trailingSlash,
+} from '#config/paths'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { currentScope, type JSX, Suspense } from '#core'
@@ -664,7 +671,7 @@ function newNonce(): string {
   return btoa(String.fromCharCode(...bytes))
 }
 
-/** ETag + 304 for pages (unless `app.etag` is off), and no body for HEAD, whatever the runtime does with it. */
+/** ETag + 304 for pages when `app.etag` is on, and no body for HEAD, whatever the runtime does with it. */
 function finish(request: Request, response: Response, tagged: boolean): Response {
   const method = request.method
   if (method !== 'GET' && method !== 'HEAD') return response
@@ -873,8 +880,8 @@ export function createHandler(app: App): Handler {
   configureFetch(app.options?.fetch)
   const dev = app.options?.dev ?? false
   const cors = app.options?.cors || null
-  // Without rules from the build (an app made by hand), the default security headers.
-  const headerRules = app.options?.headers ?? [securityRule(undefined, 'production', [])]
+  // Without rules from the build (an app made by hand), no headers: security headers are sent only when asked for.
+  const headerRules = app.options?.headers ?? []
   if (cors) checkCors(cors)
   /** Route rules (RFC 0019 §7): `backend.cors`, the config's path rules, then each route's own. */
   const rulesFor = rulesOf({ rules: app.options?.rules, cors: cors ?? undefined })
@@ -985,6 +992,10 @@ export function createHandler(app: App): Handler {
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
   /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
   const apiOptions = app.options?.api
+  /** `app.trailingSlash`: where `/about/` and `/about` lead. */
+  const slashes = app.options?.trailingSlash ?? TRAILING_SLASH
+  /** `app.csrf`: refuse form posts from other sites (on unless `false`). */
+  const csrf = app.options?.csrf ?? CSRF
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
   const trusted = [
     ...(app.options?.trustedOrigins ?? []),
@@ -1181,6 +1192,16 @@ export function createHandler(app: App): Handler {
       ...(propsWarn !== undefined ? { propsWarn } : {}),
     }
     const prerender = ctx.request.headers.get(PRERENDER_HEADER) === '1'
+    // `trailingSlash: 'ignore'`: `/about/` serves the page too, so it names `/about` as the one to index (with
+    // `i18n`, its own canonical link does).
+    if (slashes === 'ignore' && !i18n && !(head.links ?? []).some((l) => l.rel === 'canonical'))
+      head.links = [
+        ...(head.links ?? []),
+        {
+          rel: 'canonical',
+          href: `${prerender ? '' : ctx.url.origin}${ctx.url.pathname}${ctx.url.search}`,
+        },
+      ]
     let extras: PageExtras | undefined
     // The render's scope: the request's (its URL, stores and session), the state this render hands to the browser,
     // and translation and preferences.
@@ -1302,7 +1323,7 @@ export function createHandler(app: App): Handler {
     if (method !== 'GET' && method !== 'HEAD') {
       if (!page.action)
         return new Response('Method Not Allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
-      if (crossSite(ctx, trusted)) {
+      if (csrf && crossSite(ctx, trusted)) {
         ctx.audit('csrf.refused', { path: ctx.url.pathname })
         return new Response('Cross-site form submission', { status: 403 })
       }
@@ -1459,17 +1480,15 @@ export function createHandler(app: App): Handler {
     // A host's (or an outside scheduler's) cron tick, when the app has jobs and the secret is set.
     const cron = jobs?.cron(request, platform, envReader(platform))
     if (cron) return cron
-    if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
-      // A path, never a URL: no host can get in, and `//evil.example/a/` must not become a
-      // protocol-relative `Location`, so leading slashes collapse to one.
-      const path = `/${url.pathname.replace(/^[/\\]+/, '').replace(/\/+$/, '')}`
-      return redirect(path + url.search, 308)
-    }
+    // `app.trailingSlash`: a 308 to the other form, or (`always`, `ignore`) routes see the path without its slash.
+    const slash = trailingSlash(url.pathname, slashes)
+    if (slash && 'redirect' in slash) return redirect(slash.redirect + url.search, 308)
+    if (slash) url.pathname = slash.path
     const headers = new Headers()
     // The locale, before hooks (they see `ctx.locale`); routes match the path without its prefix.
     const loc = i18n
       ? i18n.rt.resolveLocale(i18n.o, {
-          url: request.url,
+          url: url.href,
           cookie: request.headers.get('cookie'),
           acceptLanguage: request.headers.get('accept-language'),
           userAgent: request.headers.get('user-agent'),
@@ -1788,6 +1807,13 @@ export function createHandler(app: App): Handler {
         // before the body is parsed and its limit checked).
         const denied = operation && unauthorized(apiOptions, operation, ctx)
         if (denied) return answer(withHeaders(denied, headers))
+        // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
+        // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
+        // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
+        if (csrf && route.endpoint && !wantsPage && isForm(request) && crossSite(ctx, trusted)) {
+          ctx.audit('csrf.refused', { path: ctx.url.pathname })
+          return new Response('Cross-site form submission', { status: 403 })
+        }
         // `bodyLimit`: a body over it is refused before anything of the app reads it.
         if (own.bodyLimit !== undefined) {
           const limited = await limitBody(ctx.request, own.bodyLimit)
@@ -1816,12 +1842,6 @@ export function createHandler(app: App): Handler {
               )
             : run()
         if (route.endpoint && !wantsPage) {
-          // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
-          // without CORS. Refuse cross-site form submissions to endpoints too.
-          if (isForm(request) && crossSite(ctx, trusted)) {
-            ctx.audit('csrf.refused', { path: ctx.url.pathname })
-            return new Response('Cross-site form submission', { status: 403 })
-          }
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
           // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
@@ -1893,7 +1913,7 @@ export function createHandler(app: App): Handler {
   }
   /** The CORS of a preflight: its path's, and the route's for the method it asks about. */
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
-    const path = new URL(request.url).pathname
+    const path = canonicalPath(new URL(request.url).pathname, slashes)
     let found: ReturnType<typeof match> | undefined
     try {
       // Under `api.version`, the route a request with these headers gets: a browser's preflight has no version
@@ -1938,7 +1958,9 @@ export function createHandler(app: App): Handler {
       if (rules.length > 0) response = withHeaderRules(request, response, rules, nonce)
       if (reports) reportChanges(reports, request, response, platform)
       // The route's CORS, else its path's (a request no route answered).
-      const allowed = own ? own.cors : rulesFor(null, 'page', new URL(request.url).pathname).cors
+      const allowed = own
+        ? own.cors
+        : rulesFor(null, 'page', canonicalPath(new URL(request.url).pathname, slashes)).cors
       return allowed ? withCors(request, response, allowed) : response
     } catch (e) {
       if (e instanceof Response) return e

@@ -18,6 +18,10 @@ interface Seen {
   file: Headers
   /** A `json()` answer. */
   api: Headers
+  /** The status of a form posted to an endpoint from another site. */
+  crossSitePost: number
+  /** The status of `/api/ping/`, with its trailing slash. */
+  slashed: number
   /** The route types were written. */
   types: boolean
 }
@@ -60,14 +64,14 @@ const OPT_OUTS: { does: string; option: string; shows: (s: Seen) => boolean }[] 
     shows: (s) => s.page.html.includes('fetchpriority="high"'),
   },
   {
-    does: 'A weak `ETag` (and 304) on pages and `json()` answers',
-    option: 'app.etag',
-    shows: (s) => s.page.headers.has('etag') || s.api.has('etag'),
+    does: 'Cross-site form posts refused with 403',
+    option: 'app.csrf',
+    shows: (s) => s.crossSitePost === 403,
   },
   {
-    does: 'An `ETag` (and 304) on static files',
-    option: 'server.static.etag',
-    shows: (s) => s.asset.has('etag') || s.file.has('etag'),
+    does: 'A 308 from a path with a trailing slash to the one without',
+    option: 'app.trailingSlash',
+    shows: (s) => s.slashed === 308,
   },
   {
     does: '`Last-Modified` (and 304) on static files',
@@ -80,38 +84,53 @@ const OPT_OUTS: { does: string; option: string; shows: (s: Seen) => boolean }[] 
     shows: (s) => s.asset.has('accept-ranges') || s.file.has('accept-ranges'),
   },
   {
-    does: 'Compression of text responses',
-    option: 'server.compression',
-    shows: (s) =>
-      [s.page.headers, s.asset, s.file, s.api].some(
-        (h) => h.has('content-encoding') || h.has('vary'),
-      ),
-  },
-  {
-    does: '`X-Content-Type-Options: nosniff`',
-    option: 'security.contentTypeOptions',
-    shows: (s) =>
-      [s.page.headers, s.asset, s.file, s.api].some((h) => h.has('x-content-type-options')),
-  },
-  {
-    does: '`Referrer-Policy`',
-    option: 'security.referrerPolicy',
-    shows: (s) => [s.page.headers, s.asset, s.file, s.api].some((h) => h.has('referrer-policy')),
-  },
-  {
     does: 'Route types written to the work folder',
     option: 'routes.types',
     shows: (s) => s.types,
   },
 ]
 
-/** Every entry of `OPT_OUTS`, turned off. */
-const OFF = `export default {
-  app: { viewport: false, viewTransitions: false, prerender: false, etag: false, islands: { preload: false } },
+/**
+ * RFC 0031 §2, opt-in: what changes a response only when the app asks. With an empty config none may show; with
+ * its switch on, each must. `docs/guide/config.md` lists the same rows, with the line that turns each on.
+ */
+const OPT_INS: { does: string; option: string; shows: (s: Seen) => boolean }[] = [
+  {
+    does: 'A weak `ETag` (and 304) on pages and `json()` answers',
+    option: 'app.etag',
+    shows: (s) => s.page.headers.has('etag') && s.api.has('etag'),
+  },
+  {
+    does: 'An `ETag` (and 304) on static files',
+    option: 'server.static.etag',
+    shows: (s) => s.asset.has('etag') && s.file.has('etag'),
+  },
+  {
+    does: 'Compression of text responses',
+    option: 'server.compression',
+    // The island's code may be under `minBytes`; the page, the file and the answer are not.
+    shows: (s) => [s.page.headers, s.file, s.api].every((h) => h.has('content-encoding')),
+  },
+  {
+    does: '`X-Content-Type-Options: nosniff`',
+    option: 'security.contentTypeOptions',
+    shows: (s) =>
+      [s.page.headers, s.asset, s.file, s.api].every((h) => h.has('x-content-type-options')),
+  },
+  {
+    does: '`Referrer-Policy`',
+    option: 'security.referrerPolicy',
+    shows: (s) => [s.page.headers, s.asset, s.file, s.api].every((h) => h.has('referrer-policy')),
+  },
+]
+
+/** Every entry of `OPT_OUTS` turned off, and every entry of `OPT_INS` turned on. */
+const FLIPPED = `export default {
+  app: { viewport: false, viewTransitions: false, prerender: false, etag: true, csrf: false, trailingSlash: 'ignore', islands: { preload: false } },
   fontPreloads: 0,
   images: { priority: false },
-  server: { compression: false, static: { etag: false, lastModified: false, ranges: false } },
-  security: { contentTypeOptions: false, referrerPolicy: false },
+  server: { compression: true, static: { etag: true, lastModified: false, ranges: false } },
+  security: { contentTypeOptions: 'nosniff', referrerPolicy: 'same-origin' },
   routes: { types: false },
 }
 `
@@ -143,7 +162,7 @@ export default function Home() {
       '@font-face {\n  font-family: Test;\n  src: url(./test.woff2) format("woff2");\n  unicode-range: U+0000-00FF;\n}\nbody {\n  font-family: Test;\n}\n',
     'src/test.woff2': 'f'.repeat(4096),
     'src/routes/api/ping/+server.ts':
-      "import { json } from 'fyrqo/server'\nexport function GET() {\n  return json({ ok: true, pad: 'x'.repeat(3000) })\n}\n",
+      "import { json } from 'fyrqo/server'\nexport function GET() {\n  return json({ ok: true, pad: 'x'.repeat(3000) })\n}\nexport function POST() {\n  return json({ ok: true })\n}\n",
     'public/notes.txt': 'note\n'.repeat(400),
   })
   const result = await buildApp(root)
@@ -176,24 +195,39 @@ export default function Home() {
     asset: (await get(asset)).headers,
     file: (await get('/notes.txt')).headers,
     api: (await get('/api/ping')).headers,
+    crossSitePost: (
+      await server.fetch(
+        new Request('http://localhost/api/ping', {
+          method: 'POST',
+          headers: {
+            origin: 'https://elsewhere.example',
+            'content-type': 'application/x-www-form-urlencoded',
+          },
+          body: 'a=1',
+        }),
+      )
+    ).status,
+    slashed: (await get('/api/ping/')).status,
     types: existsSync(join(root, '.fyrqo', 'types', 'routes.d.ts')),
   }
 }
 
-test('everything Fyrqo does by default shows with an empty config, and none of it with its switch off', async () => {
-  const on = await seen('export default {}\n')
-  const off = await seen(OFF)
-  expect(OPT_OUTS.filter((o) => !o.shows(on)).map((o) => o.option)).toEqual([])
-  expect(OPT_OUTS.filter((o) => o.shows(off)).map((o) => o.option)).toEqual([])
+test('an empty config shows everything on by default and nothing opt-in; flipping each switch turns it round', async () => {
+  const empty = await seen('export default {}\n')
+  const flipped = await seen(FLIPPED)
+  expect(OPT_OUTS.filter((o) => !o.shows(empty)).map((o) => o.option)).toEqual([])
+  expect(OPT_INS.filter((o) => o.shows(empty)).map((o) => o.option)).toEqual([])
+  expect(OPT_OUTS.filter((o) => o.shows(flipped)).map((o) => o.option)).toEqual([])
+  expect(OPT_INS.filter((o) => !o.shows(flipped)).map((o) => o.option)).toEqual([])
 }, 120_000)
 
 test('the docs list every one of them with its switch', () => {
   const docs = readFileSync(join(import.meta.dir, '../../../../docs/guide/config.md'), 'utf8')
-  const section = docs.slice(
-    docs.indexOf('## On by default'),
+  const on = docs.slice(docs.indexOf('## On by default'), docs.indexOf('## Off by default'))
+  const off = docs.slice(
+    docs.indexOf('## Off by default'),
     docs.indexOf('## Defaults that are not options'),
   )
-  expect(OPT_OUTS.filter((o) => !section.includes(`\`${o.option}`)).map((o) => o.option)).toEqual(
-    [],
-  )
+  expect(OPT_OUTS.filter((o) => !on.includes(`\`${o.option}`)).map((o) => o.option)).toEqual([])
+  expect(OPT_INS.filter((o) => !off.includes(`\`${o.option}`)).map((o) => o.option)).toEqual([])
 })

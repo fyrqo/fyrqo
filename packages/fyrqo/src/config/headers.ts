@@ -42,12 +42,13 @@ export interface SecurityConfig {
   crossOriginResourcePolicy?: boolean | 'same-origin' | 'same-site' | 'cross-origin'
   /**
    * `strict`: every option not set takes its strictest value: the CSP with Trusted Types and `base-uri 'none'`,
-   * `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `sri` and `report`.
+   * `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `nosniff`,
+   * `Referrer-Policy`, `sri` and `report`.
    */
   preset?: 'strict'
-  /** `X-Content-Type-Options`. `nosniff` by default. */
+  /** `X-Content-Type-Options`: `'nosniff'` sends it. Not sent by default; `preset: 'strict'` sends it. */
   contentTypeOptions?: 'nosniff' | false
-  /** `Referrer-Policy`. `strict-origin-when-cross-origin` by default. */
+  /** `Referrer-Policy`: a policy sends it. Not sent by default; `preset: 'strict'` sends `strict-origin-when-cross-origin`. */
   referrerPolicy?: string | false
   /**
    * Change reporting (PCI DSS 11.6.1): a response whose scripts or security headers differ from the build's inventory
@@ -221,6 +222,8 @@ export function resolveSecurity(security: SecurityConfig | undefined): SecurityC
       }
     : harden(own)
   return {
+    contentTypeOptions: d.CONTENT_TYPE_OPTIONS,
+    referrerPolicy: d.REFERRER_POLICY,
     frameOptions: 'DENY',
     crossOriginOpenerPolicy: true,
     crossOriginResourcePolicy: true,
@@ -244,10 +247,8 @@ export function securityRule(
 ): Required<HeaderRule> {
   const s = resolveSecurity(security)
   const set: Record<string, string> = {}
-  const contentType = s.contentTypeOptions ?? d.CONTENT_TYPE_OPTIONS
-  if (contentType) set['X-Content-Type-Options'] = contentType
-  const referrer = s.referrerPolicy ?? d.REFERRER_POLICY
-  if (referrer) set['Referrer-Policy'] = referrer
+  if (s.contentTypeOptions) set['X-Content-Type-Options'] = s.contentTypeOptions
+  if (s.referrerPolicy) set['Referrer-Policy'] = s.referrerPolicy
   const frame = s.frameOptions === true ? d.FRAME_OPTIONS : s.frameOptions
   if (frame) set['X-Frame-Options'] = frame
   const coop =

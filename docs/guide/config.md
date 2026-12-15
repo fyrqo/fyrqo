@@ -68,7 +68,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.prerender` | `"conservative" \| "moderate" \| "eager" \| false` | `"moderate"` | Speculation Rules eagerness, or `false`. |
 | `app.viewTransitions` | `boolean` | `true` | Cross-document View Transitions. |
 | `app.viewport` | `string \| false` | `"width=device-width, initial-scale=1"` | `content` of the `<meta name="viewport">` of every page, or `false` for no tag. |
-| `app.etag` | `boolean` | `true` | A weak `ETag` on pages and `json()` responses, with a 304 when the request has it. `false`: neither, and no hash of the body is taken. |
+| `app.etag` | `boolean` | `false` | `true`: a weak `ETag` on pages and `json()` responses, with a 304 when the request has it. Off, no hash of the body is taken. |
 | `app.head` | `string` | — | Extra HTML appended to every `<head>`. |
 | `app.beforePaint` | `string[]` | — | Modules that run in `<head>` before the first paint (`export default beforePaint(…)` from `fyrqo/before-paint`): paths in the app, or package specifiers. Each becomes a minified inline script on every page. |
 | `app.beforePaintMaxBytes` | `number` | `4096` | The most bytes a before-paint script may have once minified: the build fails over it, since these scripts block rendering. |
@@ -79,6 +79,8 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
+| `app.trailingSlash` | `"never" \| "always" \| "ignore"` | `"never"` | `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (paths with a file extension and realtime channels aside). `ignore`: both URLs serve the page, and its canonical link is the one without the slash. Fyrqo's servers do the same for prerendered pages; on Cloudflare the static files follow `never` or `always`. |
+| `app.csrf` | `boolean` | `true` | Refuse form posts from other sites with 403. `false` lets every site post (`trustedOrigins` lets some). |
 | `app.trustedOrigins` | `string[]` | — | Other origins allowed to submit forms here. |
 | `app.islands` | `object` | — | Islands. |
 | `app.islands.propsWarn` | `number` | `16384` | Bytes of an island's props, as JSON, past which `fyrqo dev` warns: they are in the HTML of every page that renders it. `0`: never. |
@@ -124,12 +126,12 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.static.htmlExtension` | `boolean` | `true` | Serve `/about` from `about.html`. |
 | `server.static.index` | `string \| false` | `"index.html"` | File for `/`. |
 | `server.static.ranges` | `boolean` | `true` | Answer `Range` requests. |
-| `server.static.etag` | `boolean` | `true` | An `ETag` from the size and date of each file, with a 304 when the request has it. |
+| `server.static.etag` | `boolean` | `false` | `true`: an `ETag` from the size and date of each file, with a 304 when the request has it. |
 | `server.static.lastModified` | `boolean` | `true` | `Last-Modified` on each file, with a 304 for `If-Modified-Since`. |
 | `server.static.dotfiles` | `boolean` | `false` | Serve dotfiles. |
 | `server.static.types` | `object of string` | — | Media types by extension. |
-| `server.compression` | `false \| object` | — | Compression of text responses. |
-| `server.compression.enabled` | `boolean` | `true` | Compress. |
+| `server.compression` | `boolean \| object` | `false` | Compression of text responses: `true`, or settings, turn it on. |
+| `server.compression.enabled` | `boolean` | `true` | Compress (giving the settings turns it on). |
 | `server.compression.encodings` | `"br" \| "gzip"[]` | `["br","gzip"]` | Preference order. |
 | `server.compression.minBytes` | `number` | `512` | Smaller bodies are sent as is. |
 | `server.compression.types` | `any` | `"^(text/\|application/(javascript\|json\|xml\|rss\\+xml\|atom\\+xml\|manifest\\+json\|problem\\+json\|ld\\+json\|wasm)\|image/svg\\+xml)"` | Media types to compress: a RegExp or its source string. |
@@ -251,12 +253,12 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `security.hsts.includeSubDomains` | `boolean` | `true` | Subdomains too. |
 | `security.hsts.preload` | `boolean` | `false` | Ask to be on the browsers' preload list. |
 | `security.frameOptions` | `boolean \| "DENY" \| "SAMEORIGIN"` | `false` | `X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`. |
-| `security.preset` | `"strict"` | — | `strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `sri` and `report`. Set an option to change it. |
+| `security.preset` | `"strict"` | — | `strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `sri` and `report`. Set an option to change it. |
 | `security.crossOriginResourcePolicy` | `boolean \| "same-origin" \| "same-site" \| "cross-origin"` | `false` | `Cross-Origin-Resource-Policy`. `true` is `same-origin`. |
 | `security.crossOriginOpenerPolicy` | `boolean \| "same-origin" \| "same-origin-allow-popups" \| "unsafe-none"` | `false` | `Cross-Origin-Opener-Policy`. `true` is `same-origin`. |
 | `security.permissionsPolicy` | `boolean \| object of string[]` | `false` | `Permissions-Policy`: features with the origins allowed (`{ camera: [] }`). `true` turns off camera, microphone, geolocation, payment, USB and topics. |
-| `security.contentTypeOptions` | `"nosniff" \| false` | `"nosniff"` | `X-Content-Type-Options`. |
-| `security.referrerPolicy` | `string \| false` | `"strict-origin-when-cross-origin"` | `Referrer-Policy`. |
+| `security.contentTypeOptions` | `"nosniff" \| false` | `false` | `X-Content-Type-Options`: `'nosniff'` sends it (as `preset: 'strict'` does). |
+| `security.referrerPolicy` | `string \| false` | `false` | `Referrer-Policy`: a policy sends it (as `preset: 'strict'` does). |
 | `security.report` | `boolean \| string` | `false` | Change reporting (PCI DSS 11.6.1): a response whose scripts or security headers differ from the build's inventory (`security/scripts.json`) is reported once per route and difference, to `securityReport` in `src/hooks.ts`, to this URL (a JSON `POST`), or else the console. `true`: the hook or the console. Never in dev; the strict preset turns it on. |
 | `security.scripts` | `object of string` | — | Scripts of the app's own that pages may run, for the inventory: a URL (`https://js.example.com/v3`) or an inline script's `sha256-…` → why the page needs it. |
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |
@@ -423,18 +425,31 @@ that none is left.
 | A `modulepreload` for each `client:load` island | `app.islands.preload: false` |
 | A preload for the stylesheet's basic-Latin fonts | `fontPreloads: 0` |
 | `fetchpriority="high"` on the first large image of a page | `images.priority: false` |
-| A weak `ETag`, and a 304 when it matches, on pages and `json()` answers | `app.etag: false` |
-| An `ETag`, and a 304, on static files | `server.static.etag: false` |
+| A 403 for a form posted from another site (CSRF) | `app.csrf: false` (or `app.trustedOrigins` for some sites) |
+| A 308 from `/about/` to `/about` | `app.trailingSlash: 'ignore'` (both serve the page) or `'always'` (the other way) |
 | `Last-Modified`, and a 304, on static files | `server.static.lastModified: false` |
 | `Range` requests on static files | `server.static.ranges: false` |
-| Compression of text responses (`br`, `gzip`) | `server.compression: false` |
-| `X-Content-Type-Options: nosniff` | `security.contentTypeOptions: false` |
-| `Referrer-Policy: strict-origin-when-cross-origin` | `security.referrerPolicy: false` |
 | Route types written to the work folder | `routes.types: false` |
 
 `server.*` options are read by Fyrqo's own servers (`fyrqo/serve` and the Rust server); on a host that serves the
 files itself (Cloudflare, Vercel, Netlify, a static host) that host decides. The built-in page for an error without
 an [error page](/docs/error-handling) of yours is fixed: add one to replace it.
+
+## Off by default
+
+These change a response, so Fyrqo does them only when the config asks (RFC 0031). A test builds an app with an
+empty config and checks that none shows, then with each one on and checks that each does.
+
+| What Fyrqo can do | Turn it on with |
+| --- | --- |
+| A weak `ETag`, and a 304 when it matches, on pages and `json()` answers | `app.etag: true` |
+| An `ETag`, and a 304, on static files | `server.static.etag: true` |
+| Compression of text responses (`br`, `gzip`) | `server.compression: true` (or its settings) |
+| `X-Content-Type-Options: nosniff` | `security.contentTypeOptions: 'nosniff'` |
+| `Referrer-Policy` | `security.referrerPolicy: 'strict-origin-when-cross-origin'` (or another policy) |
+
+`security.preset: 'strict'` turns on both headers with every other strict value. A CDN or reverse proxy in front
+often compresses and validates already: turn these on where nothing else does.
 
 ## Defaults that are not options
 
@@ -461,6 +476,8 @@ These defaults belong to an adapter, a function or a file of your own, and are c
 | `CLOUDFLARE_HTML_HANDLING` | `"drop-trailing-slash"` | `assets.html_handling` in your Wrangler config |
 | `CACHE_PAGE` | `"no-cache"` | `export const cache` in a page, or `headers` in the config |
 | `REDIRECT_STATUS` | `303` | `redirect(url, status)` |
+| `CONTENT_TYPE_OPTIONS` | `"nosniff"` | `security.contentTypeOptions` (the value `preset: 'strict'` sets) |
+| `REFERRER_POLICY` | `"strict-origin-when-cross-origin"` | `security.referrerPolicy` (the value `preset: 'strict'` sets) |
 | `FRAME_OPTIONS` | `"SAMEORIGIN"` | `security.frameOptions` (the value `true` stands for) |
 | `CROSS_ORIGIN_OPENER_POLICY` | `"same-origin"` | `security.crossOriginOpenerPolicy` (the value `true` stands for) |
 | `CROSS_ORIGIN_RESOURCE_POLICY` | `"same-origin"` | `security.crossOriginResourcePolicy` (the value `true` stands for) |
