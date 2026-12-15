@@ -2,8 +2,9 @@
 //! Every Fyrqo default, identical to the TypeScript runtime's. Each one is an option.
 
 pub const ALT_SVC_MAX_AGE: u64 = 86_400;
+pub const API_DOCS_CODE_SAMPLES: &[&str] = &["curl", "fetch", "client"];
 pub const API_DOCS_ENABLED: bool = false;
-pub const API_DOCS_GROUPS: &str = "tags";
+pub const API_DOCS_GROUPS: &str = "folders";
 pub const API_DOCS_PATH: &str = "/docs/api";
 pub const API_DOCS_STATIC_OUT: &str = "api-docs/index.html";
 pub const API_DOCS_TRY_IT: bool = true;

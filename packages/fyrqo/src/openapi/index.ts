@@ -19,7 +19,6 @@ export {
   type OpenApiOptions,
   type OperationEntry,
   openapiDocument,
-  openapiPath,
   operationSchemas,
   type SecurityScheme,
   schemaGaps,
@@ -44,6 +43,7 @@ export type {
   RequestOf,
   ResponseOf,
 } from './helpers.ts'
+export { openapiPath } from './path.ts'
 export {
   type ApiSecuritySchemes,
   invalid,

@@ -1,5 +1,9 @@
 import type { Params, RouteDef } from './types.ts'
 
+/** A route folder's URL pattern: route groups (`(app)`) add nothing to the URL. */
+export const urlPattern = (dir: string): string =>
+  `/${(dir ? dir.split('/') : []).filter((p) => !/^\(.*\)$/.test(p)).join('/')}`
+
 interface Compiled {
   route: RouteDef
   regex: RegExp

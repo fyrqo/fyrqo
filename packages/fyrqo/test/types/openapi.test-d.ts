@@ -169,6 +169,17 @@ declare const ctx: RequestContext
 expectTypeOf<RouteHandler>().toBeCallableWith(ctx)
 expectTypeOf<RouteHandler['openapi']>().toHaveProperty('summary')
 expectTypeOf<RouteSpec>().toHaveProperty('responses')
+// The reference page's group and lifecycle (RFC 0031 §7).
+expectTypeOf<RouteSpec['group']>().toEqualTypeOf<string | undefined>()
+// `deprecated` is `route({ deprecated, sunset })`, which sends the headers too.
+expectTypeOf<RouteSpec['status']>().toEqualTypeOf<
+  'live' | 'beta' | 'experimental' | 'retired' | undefined
+>()
+expectTypeOf<RouteSpec['successor']>().toEqualTypeOf<string | undefined>()
+// @ts-expect-error a status is one of the four
+route({ status: 'gone' }, async () => new Response())
+// @ts-expect-error deprecation is `deprecated`, with its date
+route({ status: 'deprecated' }, async () => new Response())
 expectTypeOf<RouteInput<undefined, undefined, typeof User>['body']>().toEqualTypeOf<
   Infer<typeof User>
 >()

@@ -34,6 +34,15 @@ export default function Page() { return null }
       expect(out).not.toMatch(new RegExp(`\\b${gone}\\b`))
   })
 
+  test('the API reference page reads `docs` at build time: no client build has it', () => {
+    const out = strip(
+      "const about = 'Billing'\nexport const docs = { group: about, status: 'beta' }\nexport default function L(p) { return p.children }",
+    )
+    expect(out).not.toContain('docs')
+    expect(out).not.toContain('Billing')
+    expect(out).toContain('export default function L')
+  })
+
   test('export lists, recursion and files without server exports', () => {
     expect(squash(strip('function loader() {}\nfunction Page() {}\nexport { loader, Page }'))).toBe(
       'function Page() {} export { Page }',

@@ -1399,19 +1399,36 @@ export const configSpec: Spec = {
             codeSamples: {
               type: 'array',
               of: { type: 'enum', values: ['curl', 'fetch', 'client'] },
-              doc: 'Code samples per operation.',
+              doc: 'Code samples per operation, in this order.',
+              default: d.API_DOCS_CODE_SAMPLES,
             },
             groups: {
               type: 'enum',
-              values: ['tags', 'paths'],
-              doc: 'Group operations by tag or path.',
+              values: ['folders', 'tags', 'paths'],
+              doc: "How operations that name no group (`route({ group })`, `export const docs`) are grouped: by route folder, or by tag (OpenAPI 3.2 `parent` nests tags). `'paths'` is `'folders'`.",
               default: d.API_DOCS_GROUPS,
             },
             theme: {
               type: 'object',
-              keys: {},
-              open: true,
-              doc: '`mode`, `accent`, `stylesheet`, `css`.',
+              doc: 'How the page looks.',
+              keys: {
+                mode: {
+                  type: 'enum',
+                  values: ['system', 'light', 'dark'],
+                  doc: '`system` follows the OS, with a toggle; `light` or `dark` fixes it.',
+                },
+                accent: { type: 'string', doc: 'Accent color (any CSS color).' },
+                stylesheet: {
+                  type: 'string',
+                  doc: 'A stylesheet URL linked after the page CSS (a Prismora theme, your brand).',
+                },
+                css: { type: 'string', doc: 'CSS inlined after the page CSS.' },
+              },
+            },
+            clients: {
+              type: 'array',
+              of: { type: 'string' },
+              doc: 'Names in `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher on every page.',
             },
             staticExport: {
               type: 'object',

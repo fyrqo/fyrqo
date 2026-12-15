@@ -13,6 +13,7 @@ export type {
 export { memoryPubSub } from '#data'
 export type {
   After,
+  ApiStatus,
   AppDatabase,
   Before,
   BeforeResult,
@@ -30,6 +31,7 @@ export type {
   RequestContext,
   Revalidate,
   RevalidateOptions,
+  RouteDocs,
   RouteId,
   RouteInfo,
   RouteLocals,

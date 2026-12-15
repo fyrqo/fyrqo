@@ -8,6 +8,7 @@ import { lifecycleHeaders } from '#config/api'
 import { problemJson, statusTitle } from '#config/http'
 import {
   type After,
+  type ApiStatus,
   type BeforeResult,
   type HookLocals,
   type HookRequestContext,
@@ -92,6 +93,15 @@ export interface RouteSpec<
   deprecated?: boolean | Date | string
   /** When the operation goes away: a `Date` or ISO date, sent as the `Sunset` header (RFC 8594). */
   sunset?: Date | string
+  /** The API reference page's group, nested with `/` (`'Billing/Invoices'`): over the file's `docs.group`. */
+  group?: string
+  /**
+   * Where the operation is in its life, for the API reference page (RFC 0031 §7); default: the file's or its layouts'
+   * `docs.status`, else `live`. Deprecation is `deprecated` (with its date) and `sunset`, which send their headers too.
+   */
+  status?: Exclude<ApiStatus, 'deprecated'>
+  /** What replaces it: an operation id, `METHOD /path`, or a URL. */
+  successor?: string
   /**
    * The schemes of `api.security` a request needs one of (`['bearer']`); `[]` for none, over `api.defaultSecurity`.
    * Without the credential it answers 401 with `WWW-Authenticate`; verifying it is the app's (a guard or a hook).

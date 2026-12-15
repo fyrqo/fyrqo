@@ -6,7 +6,8 @@ type Node = AnyNode
 
 /**
  * Route-module exports that only ever run on the server. `search` is one: the server parses the query string with
- * the schema and hands the page `props.search`, so the schema builder (`fyrqo/openapi`) never ships.
+ * the schema and hands the page `props.search`, so the schema builder (`fyrqo/openapi`) never ships. `docs` is the
+ * build's: the API reference page reads it.
  */
 export const SERVER_EXPORTS = new Set([
   'loader',
@@ -21,6 +22,7 @@ export const SERVER_EXPORTS = new Set([
   'guard',
   'rateLimit',
   'idempotent',
+  'docs',
 ])
 
 /** Every identifier name used inside `node` (over-approximates: shadowing just keeps more code). */

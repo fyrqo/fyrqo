@@ -438,8 +438,10 @@ export const API_DOCS_PATH = '/docs/api'
 export const API_DOCS_TRY_IT = true
 /** Where `api.docs.staticExport` writes the page, relative to the output directory. */
 export const API_DOCS_STATIC_OUT = 'api-docs/index.html'
-/** How the API reference groups operations: by tag, or by path. */
-export const API_DOCS_GROUPS = 'tags' as const
+/** How the API reference groups operations that name no group: by route folder, or by tag. */
+export const API_DOCS_GROUPS = 'folders' as const
+/** The API reference's code samples, in this order. */
+export const API_DOCS_CODE_SAMPLES = ['curl', 'fetch', 'client'] as const
 /** `api.validateResponses` in `fyrqo dev` and tests: endpoint answers are checked against their declared schemas. */
 export const API_VALIDATE_RESPONSES_DEV = true
 /** `api.validateResponses` in `preview` and production builds: off, so they carry none of the check. */

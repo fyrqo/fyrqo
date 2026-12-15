@@ -147,7 +147,100 @@ export default defineConfig({
 ```
 
 - `/openapi.json`: an **OpenAPI 3.2** (`3.2.1`) document, generated at build time and validated against the official schema in Fyrqo's tests.
-- `/docs/api`: a searchable reference (⌘K) with schema trees, code samples and a **Try it** panel. `api.docs.staticExport` also writes it as a file.
+- `/docs/api`: the reference page, below. It follows `app.trailingSlash` like any page (with `'always'`, `/docs/api` redirects to `/docs/api/`). `api.docs.staticExport` also writes it as a file.
+
+### The reference page
+
+The page is Fyrqo's own, rendered on the server from the document at build time, so the Rust runtime serves the same bytes. It reads any OpenAPI 3.x document, not only Fyrqo's.
+
+- **Navigation**: groups that nest to any depth, each with its description, collapsed or open; search (`/` or ⌘K) across operations, webhooks and schemas.
+- **Each operation**: parameters, body and responses as schema trees with their rules and examples; code samples (curl, `fetch`, `createClient`); its security, rate limit (`x-rate-limit`) and cache (`Cache-Control`); a permalink.
+- **The whole API**: environments (`servers`), authentication, webhooks, a schemas section with anchors, and the changelog between versions.
+- **Light and dark**: it follows the system, with a toggle (kept in `localStorage`).
+- **Small**: about 3.9 kB of script (gzip) for search, the switchers and Try it. Without JavaScript, everything else still reads.
+
+### Groups
+
+Without anything said, the route folders are the groups, below the folders every path shares (`/api`) and without the version (`/v1`). `api.docs.groups: 'tags'` groups by tag instead; tags nest with OpenAPI 3.2's `parent`.
+
+Name a group in `route()`, or in a `docs` export of the route file. In a layout, `docs` covers every route below it: its `group`, `status` and `hidden` apply to them, and its `description` and `order` are its group's.
+
+```ts title="src/routes/api/billing/+layout.ts"
+import type { RouteDocs } from 'fyrqo/server'
+
+export const docs: RouteDocs = {
+  description: 'Invoices, refunds and **payouts**.',
+  order: 1,
+}
+```
+
+```ts title="src/routes/api/billing/invoices/+server.ts"
+import { route } from 'fyrqo/openapi'
+
+export const docs = { group: 'Billing/Invoices', order: 2 }
+
+export const GET = route({ summary: 'List invoices' }, async () => Response.json([]))
+export const POST = route({ summary: 'Create an invoice', group: 'Billing/Drafts' }, create)
+```
+
+| Field | In | What it does |
+| --- | --- | --- |
+| `group` | `route()`, `docs` | The group, nested with `/` (`'Billing/Invoices'`) |
+| `order` | `docs` | Sorts a group (in a layout) or a file's operations (in a route file); the rest keep the document order |
+| `description` | `docs` | A group's text (in a layout), or the operations' when `route()` has none. Markdown: `**bold**`, `*em*`, `` `code` ``, links |
+| `hidden` | `docs` | Left off the page; still in `/openapi.json` (`api.openapi.exclude` removes it from both) |
+| `status`, `successor` | `route()`, `docs` | The lifecycle, below |
+
+In the document these are `x-fyrqo-group`, `x-fyrqo-order`, `x-fyrqo-hidden` on each operation, and `x-fyrqo-groups` at the top level (`[{ name | path, order, description, status }]`). Another service's document can carry them too.
+
+### Lifecycle
+
+```ts
+export const GET = route({ status: 'beta' }, list)
+export const DELETE = route(
+  { deprecated: '2026-12-01', sunset: '2027-06-30', successor: 'archiveNote' },
+  remove,
+)
+```
+
+`status` is `live` (the default), `beta`, `experimental` or `retired`; a layout's covers its routes, and a route's own wins. Deprecation is [`deprecated` and `sunset`](#deprecation-and-sunset), which also send the `Deprecation` and `Sunset` headers: the page shows the operation as deprecated, since its date, and when it goes away, with the time left (counted when the page is read). A layout's `docs.status: 'deprecated'` marks its group on the page and sends no header. Each status but `live` has a badge and a banner, and the page filters by status. `successor` links what replaces it: an `operationId`, `METHOD /path`, or a URL.
+
+The document carries them as `x-fyrqo-status`, `x-fyrqo-successor`, `x-fyrqo-deprecated` and `x-fyrqo-sunset` (ISO dates), and OpenAPI's `deprecated: true`.
+
+### Versions
+
+Path versions (`/v1/…`, `/v2/…`) get a switcher, and the page opens on the latest. [`api.version`](#versions) goes into the document as `x-fyrqo-version` (`{ path: '/api/v{version}', header: 'Api-Version', default: '2' }`): each versioned operation then shows the header that reaches it at the path without its version (`Api-Version: 1` at `/api/greeting`). The changelog compares each version with the next using [`fyrqo api diff`](#breaking-changes)'s rules, breaking changes first.
+
+### Try it
+
+Every operation has a request builder: a field per parameter, the body as fields kept in step with its JSON, extra headers. **Send** shows the real response: status, time, size, headers and body (as text).
+
+- **Environment**: the switcher lists the document's `servers`; requests and code samples use the one chosen.
+- **Credentials**: one field per scheme of [`api.security`](#security-schemes), entered once under **Credentials**. They stay in this tab (`sessionStorage`) and go only into Try it requests of operations that name the scheme (theirs, else `api.defaultSecurity`), as it says: a header, a query parameter, `Authorization: Basic` or `Bearer`; a cookie scheme is the browser's own cookie. **Forget** clears them.
+- An API on another origin must allow the page with CORS.
+
+`tryIt: false` leaves it out, in production for instance: `tryIt: { dev: true, production: false }`.
+
+### Options
+
+```ts title="fyrqo.config.ts"
+api: {
+  docs: {
+    enabled: true,
+    title: 'Notes API',
+    logo: '/logo.svg',
+    groups: 'folders', // or 'tags'
+    codeSamples: ['curl', 'client'],
+    theme: { mode: 'system', accent: 'oklch(55% 0.2 260)', stylesheet: '/brand.css', css: '' },
+    clients: ['billing'],
+    staticExport: { enabled: true, out: 'api/index.html' },
+  },
+}
+```
+
+- `theme`: `mode` is `system` (with the toggle), `light` or `dark`. The colors read Prismora's tokens (`--pm-*`) when the page links a Prismora theme through `stylesheet`.
+- `clients`: names in [`clients`](#other-services-apis) whose documents get a page too, at `/docs/api/<name>`, from the copy `fyrqo sync` keeps. Every page then has a service switcher, and the `client` code sample uses `createClient<Clients['billing']>`.
+- `staticExport`: the page as a file in the build output (`api-docs/index.html` by default), and each client's at `<name>/index.html` beside it, linked to each other.
 
 ## Typed client
 

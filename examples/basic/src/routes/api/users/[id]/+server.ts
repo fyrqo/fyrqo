@@ -1,6 +1,9 @@
 import { implement, problem, route, s } from 'fyrqo/openapi'
-import { json } from 'fyrqo/server'
+import { json, type RouteDocs } from 'fyrqo/server'
 import { getUser, User } from '../../../../contracts/users.ts'
+
+/** The API reference page (/docs/api): this file's operations go in "Accounts/Users", first. */
+export const docs: RouteDocs = { group: 'Accounts/Users', order: 1 }
 
 /** A validated, documented endpoint, implementing its contract: the same checks and problem responses on both runtimes. */
 export const GET = implement(getUser, async (_ctx, { params, query }) => {
@@ -14,6 +17,8 @@ export const PUT = route(
   {
     summary: 'Update a user',
     tags: ['users'],
+    // A badge and a banner on the reference page, and `x-fyrqo-status` in /openapi.json.
+    status: 'beta',
     params: s.object({ id: s.string().uuid() }),
     body: s
       .object({ name: s.string().min(1).max(40), email: s.string().email().optional() })

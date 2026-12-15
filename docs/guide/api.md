@@ -2074,6 +2074,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | Type | What it is |
 | --- | --- |
 | `After` | An `after` hook. |
+| `ApiStatus` | `live` (the default), `beta`, `experimental`, `deprecated` or `retired`. |
 | `AppDatabase` | `ctx.db`. |
 | `AuditSink` | `audit` in `src/hooks.ts`. |
 | `Before` | A `before` hook (`export const before = [...]` in `src/hooks.ts`, a layout, a page, an endpoint or a channel). |
@@ -2112,6 +2113,7 @@ function verifyWebhook<T = unknown>(request: Request, secret: string | readonly 
 | `RequestContext` | What loaders, actions and endpoints receive. |
 | `Revalidate` | `export const revalidate`. |
 | `RevalidateOptions` | `export const revalidate` as an object. |
+| `RouteDocs` | `export const docs` in a route file (it covers that file's operations) or a layout (it covers every endpoint below it, and describes its group). |
 | `RouteId` | Every route id. |
 | `RouteInfo` | `ctx.route`. |
 | `RouteLocals` | `ctx.locals` of a route (`RouteLocals<'/admin/users'>`), a layout, or of any route (`RouteLocals`). |
@@ -2144,6 +2146,14 @@ type After = (input: {
     ctx: HookRequestContext;
     response: Response;
 }) => Response | undefined | void | Promise<Response | undefined | void>
+```
+
+#### `ApiStatus`
+
+`live` (the default), `beta`, `experimental`, `deprecated` or `retired`.
+
+```ts
+type ApiStatus = (typeof API_STATUSES)[number]
 ```
 
 #### `AppDatabase`
@@ -2561,6 +2571,20 @@ type Revalidate = number | RevalidateOptions
 | `stale?` | `number \| false` | Seconds past `after` (or `every`) a stale copy may be served while a fresh one renders; `false`: never, the request waits for the fresh one. Default `app.revalidate.stale`. |
 | `tags?` | `readonly string[]` | Names `revalidateTag()` refreshes this route's copies by. |
 
+#### `RouteDocs`
+
+`export const docs` in a route file (it covers that file's operations) or a layout (it covers every endpoint below
+it, and describes its group).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `group?` | `string` | The group, nested with `/` (`'Billing/Invoices'`). A deeper file's wins. Without one, the page groups by folder (or by tag, as `api.docs.groups` says). |
+| `order?` | `number` | Where it comes among its siblings, lowest first; without one, after those with one, in path order. In a layout, the group's place; in a route file, its operations' place in their group. |
+| `description?` | `string` | In a layout, the group's description; in a route file, the description of its operations that have none. |
+| `hidden?` | `boolean` | Leave it off the reference page. It stays in the OpenAPI document: `api.openapi.exclude` takes it out. |
+| `status?` | `ApiStatus` | Where it is in its life, on the page. Default `live`. `route({ deprecated, sunset })` makes an operation `deprecated` and sends the `Deprecation` and `Sunset` headers; this status alone sends none. |
+| `successor?` | `string` | What replaces it: an operation id (`listInvoicesV2`), `METHOD /path`, or a URL. |
+
 #### `RouteId`
 
 Every route id: `'/'`, `'/blog/[slug]'`, `'/api/users/[id]'`…
@@ -2964,7 +2988,7 @@ What `types` and `devPlatform` receive.
 | `version?` | `{ header: string; /** Where a version's endpoints are, below `api.base`, `{version}` in its last segment. Default `/v{version}`. */ path?: string; /** The version of a request without the header. Default: none (routed as its path says). */ default?: string; }` | Versions picked by a request header as well as by path: `{ header: 'Api-Version' }` routes `/users` with `Api-Version: 2` to `src/routes/v2/users` (`path`, below `api.base`: `'/v{version}'`), when it exists. |
 | `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
 | `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in `preview` and production builds (which then carry none of it). |
-| `docs?` | `Omit<ApiDocsOptions, 'tryIt'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
+| `docs?` | `Omit<ApiDocsOptions, 'tryIt' \| 'services' \| 'client'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** `clients` whose documents get a reference page too, at `<path>/<name>`, with a service switcher. */ clients?: string[]; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
 
 #### `BackendOptions`
 
@@ -3097,7 +3121,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `document` | `OpenApiOptions \| null` | The document's options when the document or the docs page is on. |
 | `openapiPath` | `string \| null` | Serve the document at this path. |
 | `output` | `string \| null` |  |
-| `docs` | `(ApiDocsOptions & { path: string; staticOut: string \| null; }) \| null` |  |
+| `docs` | `(ApiDocsOptions & { path: string; staticOut: string \| null; clients: string[]; }) \| null` |  |
 | `toJsonSchema` | `JsonSchemaConverter \| null` | `api.toJsonSchema`. |
 | `base` | `string \| undefined` | `api.base`, when set. |
 | `validateResponses` | `boolean` | `api.validateResponses` for this stage. |
@@ -4393,6 +4417,7 @@ type ObjectOutput<S extends Shape> = Simplify<{
 | `include?` | `string[]` | Path globs (`/api/*`) or tag names to include; default: every endpoint. |
 | `exclude?` | `string[]` | Path globs or tag names to leave out. |
 | `webhooks?` | `Record<string, WebhookSpec>` | Outgoing webhooks by event name (`order.paid`): the document's `webhooks` (`api.webhooks`). |
+| `version?` | `{ header: string; path: string; default?: string; }` | `api.version`, for the reference page: the header that picks a version, where the versions are (the full path, `/api/v{version}`), and the version of a request without the header. The document's `x-fyrqo-version`. |
 
 #### `OperationEntry`
 
@@ -4511,6 +4536,9 @@ type RoutePaths = {
 | `operationId?` | `string` |  |
 | `deprecated?` | `boolean \| Date \| string` | Marks the operation deprecated in the document. A date (a `Date`, or ISO `'2026-12-01'`) also sends `Deprecation: @<seconds>` (RFC 9745) on its answers, and the typed client warns in development. |
 | `sunset?` | `Date \| string` | When the operation goes away: a `Date` or ISO date, sent as the `Sunset` header (RFC 8594). |
+| `group?` | `string` | The API reference page's group, nested with `/` (`'Billing/Invoices'`): over the file's `docs.group`. |
+| `status?` | `Exclude<ApiStatus, 'deprecated'>` | Where the operation is in its life, for the API reference page (RFC 0031 §7); default: the file's or its layouts' `docs.status`, else `live`. Deprecation is `deprecated` (with its date) and `sunset`, which send their headers too. |
+| `successor?` | `string` | What replaces it: an operation id, `METHOD /path`, or a URL. |
 | `security?` | `readonly SecurityName[]` | The schemes of `api.security` a request needs one of (`['bearer']`); `[]` for none, over `api.defaultSecurity`. Without the credential it answers 401 with `WWW-Authenticate`; verifying it is the app's (a guard or a hook). |
 | `params?` | `P` |  |
 | `query?` | `Q` |  |
@@ -6352,6 +6380,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | --- | --- |
 | `ActionData` | The result of a route's (`ActionData<'/cart'>`) or route module's `action`, minus the `Response`s it may return. |
 | `After` | An `after` hook. |
+| `ApiStatus` | `live` (the default), `beta`, `experimental`, `deprecated` or `retired`. |
 | `AppDatabase` | `ctx.db`. |
 | `AppDbs` | `ctx.dbs`. |
 | `AppFiles` | `ctx.files`. |
@@ -6409,6 +6438,7 @@ function withPluginValues<C extends object>(ctx: C): C & PluginValues
 | `RevalidateOptions` | `export const revalidate` as an object. |
 | `RevalidateRule` | A route's `revalidate`, resolved. |
 | `RouteDef` | A route as compiled into the server bundle. |
+| `RouteDocs` | `export const docs` in a route file (it covers that file's operations) or a layout (it covers every endpoint below it, and describes its group). |
 | `RouteId` | Every route id. |
 | `RouteInfo` | `ctx.route`. |
 | `RouteLayoutProps` | Props of the layout `R`. |
@@ -6444,6 +6474,14 @@ type After = (input: {
     ctx: HookRequestContext;
     response: Response;
 }) => Response | undefined | void | Promise<Response | undefined | void>
+```
+
+#### `ApiStatus`
+
+`live` (the default), `beta`, `experimental`, `deprecated` or `retired`.
+
+```ts
+type ApiStatus = (typeof API_STATUSES)[number]
 ```
 
 #### `AppDatabase`
@@ -6678,6 +6716,7 @@ type EndpointId = {
 | `prerender?` | `Prerender` | Write the `GET` answer to a file at build: `true`, or `{ entries }` with a dynamic route's params. |
 | `revalidate?` | `Revalidate` | Keep the `GET` answer and refresh it: seconds (`{ after }`), or `{ after, every, stale, tags }`. |
 | `cache?` | `CacheHeader` | `Cache-Control` of the `GET` answer when its handler sets none: a string, an object, or `false`. |
+| `docs?` | `RouteDocs` | How the API reference page shows this file's operations (RFC 0031 §7). |
 
 #### `ErrorModule`
 
@@ -6790,6 +6829,7 @@ type LayoutId = keyof Layouts & string
 | `default` | `(props: DataLayoutProps<never>) => JSX.Element` |  |
 | `rules?` | `Rules` | Route rules for every page and endpoint below this layout (RFC 0019 §7), and the plugins' keys (RFC 0031). |
 | `guard?` | `Guard` | Covers every page and endpoint below this layout, before their own guards. |
+| `docs?` | `RouteDocs` | The API reference page's group for every endpoint below this layout (RFC 0031 §7). |
 | `loader?` | `(ctx: RequestContext) => unknown` |  |
 | `head?` | `PageModule['head']` |  |
 | `before?` | `readonly Before[]` | Run in order after the guards, before the handler (RFC 0019 §6). |
@@ -7031,12 +7071,26 @@ A route as compiled into the server bundle.
 | `pattern` | `AnyRouteId` | URL pattern, e.g. `/blog/[slug]`: the route's id (`ctx.route.id`, `href()`). |
 | `page?` | `PageModule` |  |
 | `layouts` | `LayoutModule[]` |  |
-| `ruleLayouts?` | `LayoutModule[]` | An endpoint alone: the layouts above it, which don't wrap it but whose `rules` cover it (RFC 0019 §7). |
-| `layoutIds?` | `string[]` | Each layout's file under `src/routes` (of `ruleLayouts`, else `layouts`), without its extension (`admin/+layout`): where its rules come from. |
+| `ruleLayouts?` | `LayoutModule[]` | An endpoint alone: the layouts above it, which don't wrap it but whose `rules` and `docs` cover it. |
+| `layoutIds?` | `string[]` | Each layout's file under `src/routes` (of `ruleLayouts`, else `layouts`), without its extension (`admin/+layout`): where its rules and `docs` come from. |
 | `endpoint?` | `EndpointModule` |  |
 | `error?` | `Boundary` | Nearest `+error` at or above the route. |
 | `notFound?` | `Boundary` | Nearest `+404` at or above the route. |
 | `loading?` | `LoadingModule` | Nearest `+loading` at or above the route. |
+
+#### `RouteDocs`
+
+`export const docs` in a route file (it covers that file's operations) or a layout (it covers every endpoint below
+it, and describes its group).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `group?` | `string` | The group, nested with `/` (`'Billing/Invoices'`). A deeper file's wins. Without one, the page groups by folder (or by tag, as `api.docs.groups` says). |
+| `order?` | `number` | Where it comes among its siblings, lowest first; without one, after those with one, in path order. In a layout, the group's place; in a route file, its operations' place in their group. |
+| `description?` | `string` | In a layout, the group's description; in a route file, the description of its operations that have none. |
+| `hidden?` | `boolean` | Leave it off the reference page. It stays in the OpenAPI document: `api.openapi.exclude` takes it out. |
+| `status?` | `ApiStatus` | Where it is in its life, on the page. Default `live`. `route({ deprecated, sunset })` makes an operation `deprecated` and sends the `Deprecation` and `Sunset` headers; this status alone sends none. |
+| `successor?` | `string` | What replaces it: an operation id (`listInvoicesV2`), `METHOD /path`, or a URL. |
 
 #### `RouteId`
 

@@ -10,6 +10,8 @@ import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
 import type { RouteDef } from '#router'
 import type { RouteRules } from '#spec'
+import { DocsCollector } from './docs-meta.ts'
+import { openapiPath, PARAM } from './path.ts'
 import { Problem, type RouteHandler, responseSpec, routeSchemas, searchSchema } from './route.ts'
 import type { JsonSchema, Schema } from './schema.ts'
 import { resolveSchema, type SchemaSource } from './source.ts'
@@ -64,6 +66,11 @@ export interface OpenApiOptions {
   exclude?: string[]
   /** Outgoing webhooks by event name (`order.paid`): the document's `webhooks` (`api.webhooks`). */
   webhooks?: Record<string, WebhookSpec>
+  /**
+   * `api.version`, for the reference page: the header that picks a version, where the versions are (the full path,
+   * `/api/v{version}`), and the version of a request without the header. The document's `x-fyrqo-version`.
+   */
+  version?: { header: string; path: string; default?: string }
 }
 
 /** An outgoing webhook event (`api.webhooks`): what the app sends, signed with `sign()` (Standard Webhooks). */
@@ -98,17 +105,6 @@ const WEBHOOK_HEADERS = [
 }))
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const
-
-/**
- * A route param (`[slug]`, `[...rest]`, `[[opt]]`). Its name has no `[`: with `[^\]]+`, a run of `[` with no `]` was
- * rescanned to the end from each one (quadratic).
- */
-const PARAM = /\[\[?(?:\.\.\.)?([^[\]]+)\]\]?/g
-
-/** `/blog/[slug]` → `/blog/{slug}`; `[...rest]` and `[[opt]]` → `{rest}`, `{opt}`. */
-export function openapiPath(pattern: string): string {
-  return pattern.replace(PARAM, '{$1}')
-}
 
 const pathParams = (pattern: string): string[] =>
   [...pattern.matchAll(PARAM)].map((m) => m[1] as string)
@@ -176,6 +172,44 @@ function describeRules(
     }
 }
 
+/** An operation's parameters: its path's, typed by `params`, then each field of `query`. */
+function parametersOf(
+  pattern: string,
+  spec: RouteHandler['openapi'],
+  of: (source: SchemaSource) => JsonSchema,
+): Record<string, unknown>[] {
+  const parameters: Record<string, unknown>[] = []
+  const paramProps = ((spec.params ? of(spec.params) : {}).properties ?? {}) as Record<
+    string,
+    JsonSchema
+  >
+  for (const name of pathParams(pattern))
+    parameters.push({
+      name,
+      in: 'path',
+      required: true,
+      schema: paramProps[name] ?? { type: 'string' },
+    })
+  if (spec.query) {
+    const q = of(spec.query)
+    const required = new Set((q.required ?? []) as string[])
+    for (const [name, schema] of Object.entries(
+      (q.properties ?? {}) as Record<string, JsonSchema>,
+    )) {
+      const { description, ...rest } = schema
+      parameters.push({
+        name,
+        in: 'query',
+        ...(description ? { description } : {}),
+        required: required.has(name),
+        schema: rest,
+        ...(rest.type === 'array' ? { explode: true } : {}),
+      })
+    }
+  }
+  return parameters
+}
+
 /**
  * The OpenAPI 3.2 document for `routes`. `rules`: each operation's route rules, for its rate limit and its
  * `Cache-Control`.
@@ -201,6 +235,7 @@ export function openapiDocument(
     isFyrqoSchema(source) ? emit(source) : (resolveSchema(source).json ?? {})
   const tags: string[] = []
   const paths: Record<string, Record<string, unknown>> = {}
+  const docs = new DocsCollector()
   const sorted = [...routes]
     .filter((r) => r.endpoint)
     .sort((a, b) => (a.pattern < b.pattern ? -1 : 1))
@@ -218,36 +253,8 @@ export function openapiDocument(
       if (spec.summary) op.summary = spec.summary
       if (spec.description) op.description = spec.description
       op.operationId = spec.operationId ?? `${method.toLowerCase()}${camel(path)}`
-      if (spec.deprecated) op.deprecated = true
-      const parameters: Record<string, unknown>[] = []
-      const paramProps = ((spec.params ? of(spec.params) : {}).properties ?? {}) as Record<
-        string,
-        JsonSchema
-      >
-      for (const name of pathParams(r.pattern))
-        parameters.push({
-          name,
-          in: 'path',
-          required: true,
-          schema: paramProps[name] ?? { type: 'string' },
-        })
-      if (spec.query) {
-        const q = of(spec.query)
-        const required = new Set((q.required ?? []) as string[])
-        for (const [name, schema] of Object.entries(
-          (q.properties ?? {}) as Record<string, JsonSchema>,
-        )) {
-          const { description, ...rest } = schema
-          parameters.push({
-            name,
-            in: 'query',
-            ...(description ? { description } : {}),
-            required: required.has(name),
-            schema: rest,
-            ...(rest.type === 'array' ? { explode: true } : {}),
-          })
-        }
-      }
+      Object.assign(op, docs.operation(r, spec))
+      const parameters = parametersOf(r.pattern, spec, of)
       if (parameters.length > 0) op.parameters = parameters
       if (spec.body)
         op.requestBody = {
@@ -286,6 +293,9 @@ export function openapiDocument(
   if (options.servers && options.servers.length > 0) doc.servers = options.servers
   if (tags.length > 0) doc.tags = tags.map((name) => ({ name }))
   if (options.defaultSecurity) doc.security = requirements(options.defaultSecurity)
+  if (options.version) doc['x-fyrqo-version'] = { ...options.version }
+  const groups = docs.described()
+  if (groups.length > 0) doc['x-fyrqo-groups'] = groups
   doc.paths = paths
   if (options.webhooks && Object.keys(options.webhooks).length > 0)
     doc.webhooks = webhookItems(options.webhooks, of)

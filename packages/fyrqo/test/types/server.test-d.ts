@@ -3,6 +3,7 @@ import { expectTypeOf } from 'bun:test'
 import type * as router from 'fyrqo/router'
 import {
   type After,
+  type ApiStatus,
   type AuditSink,
   type Before,
   type BeforeResult,
@@ -34,6 +35,7 @@ import {
   type RequestContext,
   type Revalidate,
   type RevalidateOptions,
+  type RouteDocs,
   type RouteId,
   type RouteInfo,
   type RouteLocals,
@@ -55,6 +57,8 @@ import {
 // What `fyrqo/server` shares with `fyrqo/router` is the same.
 expectTypeOf<CacheDirectives>().toEqualTypeOf<router.CacheDirectives>()
 expectTypeOf<CacheHeader>().toEqualTypeOf<router.CacheHeader>()
+expectTypeOf<ApiStatus>().toEqualTypeOf<router.ApiStatus>()
+expectTypeOf<RouteDocs>().toEqualTypeOf<router.RouteDocs>()
 expectTypeOf<EndpointHandler>().toEqualTypeOf<router.EndpointHandler>()
 expectTypeOf<EndpointId>().toEqualTypeOf<router.EndpointId>()
 expectTypeOf(href).toEqualTypeOf<typeof router.href>()

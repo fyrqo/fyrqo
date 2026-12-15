@@ -242,6 +242,19 @@ describe('app.trailingSlash with rules and versions (the same in crates/fyrqo/te
     // No header: the default version's, with its timeout.
     expect((await send(h, '/slow/')).status).toBe(504)
   })
+
+  test('a built-in page (the API reference at /docs/api) follows it, its 308 included', async () => {
+    const builtins = [{ path: '/docs/api', type: 'text/html; charset=utf-8', body: '<p>docs</p>' }]
+    const never = app([], { builtins })
+    expect((await send(never, '/docs/api/')).headers.get('location')).toBe('/docs/api')
+    expect(await (await send(never, '/docs/api')).text()).toBe('<p>docs</p>')
+    const always = app([], { builtins, trailingSlash: 'always' })
+    expect((await send(always, '/docs/api')).headers.get('location')).toBe('/docs/api/')
+    expect(await (await send(always, '/docs/api/')).text()).toBe('<p>docs</p>')
+    const ignore = app([], { builtins, trailingSlash: 'ignore' })
+    for (const path of ['/docs/api', '/docs/api/'])
+      expect(await (await send(ignore, path)).text()).toBe('<p>docs</p>')
+  })
 })
 
 describe('plugins with the API contract (RFC 0031 §1)', () => {
