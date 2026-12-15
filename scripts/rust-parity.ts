@@ -56,36 +56,28 @@ const { handler } = (await import(join(dist, 'server', 'entry.js'))) as {
 const PROFILE_TOKEN = 'parity-profile'
 // examples/basic's `/api/upstream` calls this server (`UPSTREAM_URL`), from both runtimes (RFC 0025).
 const { compareOutbound, startUpstream } = await import('./parity-outbound.ts')
+const { startLocal } = await import('./local-server.ts')
 const upstream = startUpstream()
-const port = 40_000 + Math.floor(Math.random() * 10_000)
-const proc = Bun.spawn(
-  [join(dist, 'server', 'app'), '--port', String(port), '--host', '127.0.0.1'],
-  {
-    env: {
-      ...process.env,
-      FYRQO_DIST: dist,
-      // The soak looks for leaks. glibc gives each thread its own heap arena and grows them slowly under load (from
-      // about 220 to 290 MB over 200,000 requests, on main as on this branch): with two, the binary stays at 126 to
-      // 134 MB, so only a leak can fail the soak. How many arenas a server should run with is a capacity question.
-      MALLOC_ARENA_MAX: '2',
-      // `server.profile` of examples/basic: `Server-Timing` goes to requests with this token (`serverTiming` below).
-      FYRQO_PROFILE_TOKEN: PROFILE_TOKEN,
-      UPSTREAM_URL: upstream.url,
-    },
-    stdout: 'pipe',
-    stderr: 'inherit',
-  },
+const { proc, origin } = await startLocal(
+  'the Rust server',
+  (p) =>
+    Bun.spawn([join(dist, 'server', 'app'), '--port', String(p), '--host', '127.0.0.1'], {
+      env: {
+        ...process.env,
+        FYRQO_DIST: dist,
+        // The soak looks for leaks. glibc gives each thread its own heap arena and grows them slowly under load (from
+        // about 220 to 290 MB over 200,000 requests, on main as on this branch): with two, the binary stays at 126 to
+        // 134 MB, so only a leak can fail the soak. How many arenas a server should run with is a capacity question.
+        MALLOC_ARENA_MAX: '2',
+        // `server.profile` of examples/basic: `Server-Timing` goes to requests with this token (`serverTiming` below).
+        FYRQO_PROFILE_TOKEN: PROFILE_TOKEN,
+        UPSTREAM_URL: upstream.url,
+      },
+      stdout: 'pipe',
+      stderr: 'inherit',
+    }),
+  '/_fyrqo/health',
 )
-const origin = `http://127.0.0.1:${port}`
-for (let i = 0; ; i++) {
-  try {
-    await fetch(`${origin}/_fyrqo/health`)
-    break
-  } catch {
-    if (i > 100) throw new Error('the Rust server did not start')
-    await Bun.sleep(50)
-  }
-}
 
 interface Case {
   path: string
