@@ -55,6 +55,8 @@ describe('ctx.jobs of createContext', () => {
   })
 
   test("with the app's jobs: checked sends, runs with the context's stores, delays and retries by the clock", async () => {
+    // Midday: the ten minutes the test moves on never cross `nightly`'s 02:00 tick, whatever time it runs at.
+    clock.set('2027-01-01T12:00:00Z')
     const kv = memoryKv()
     const ctx = createContext({ kv, jobs: { welcome, nightly } })
     await expect(ctx.jobs.send('welcome', { email: 1 })).rejects.toBeInstanceOf(JobPayloadError)
