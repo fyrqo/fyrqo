@@ -346,6 +346,7 @@ Fyrqo writes its own events too:
 | `guard.denied` | a guard returned `false`, or a `Response` | `route`, `status` |
 | `csrf.refused` | a form posted from another site | `path` |
 | `rate.limited` | a request over a rate limit | `route` |
+| `security.missing` | a request without the credential an operation's [`security`](/docs/openapi#security-schemes) asks for (a 401) | `route` |
 
 In tests, `createContext()` from `fyrqo/test` keeps what `ctx.audit` wrote in `ctx.audits`.
 

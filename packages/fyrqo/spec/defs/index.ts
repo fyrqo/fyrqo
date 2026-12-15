@@ -120,6 +120,62 @@ const RateLimitRule = s
     'A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`.',
   )
 
+const SecurityCheck = s
+  .object({
+    type: s
+      .enum(['http', 'apiKey', 'oauth2', 'openIdConnect', 'mutualTLS'])
+      .describe('The OpenAPI Security Scheme type.'),
+    scheme: s
+      .string()
+      .optional()
+      .describe('`http`: the `Authorization` scheme (`bearer`, `basic`...), any case.'),
+    in: s.enum(['header', 'query', 'cookie']).optional().describe('`apiKey`: where the key is.'),
+    name: s.string().optional().describe('`apiKey`: the header, query parameter or cookie.'),
+  })
+  .named('SecurityCheck')
+  .describe(
+    'A security scheme of `api.security`, as both runtimes check a request for its credential (present, not verified).',
+  )
+
+const VersionRule = s
+  .object({
+    header: s.string().describe('The request header that names the version (`Api-Version`).'),
+    prefix: s
+      .string()
+      .describe("Where versions are, `api.base` included (`''` for the root, `/api`)."),
+    segment: s
+      .string()
+      .describe(
+        "The version's folder below `prefix`, `{version}` the header's value (`v{version}`).",
+      ),
+    default: s.string().optional().describe('The version of a request without the header.'),
+  })
+  .named('VersionRule')
+  .describe(
+    "`api.version`: a request whose header names a version is routed to that version's endpoint (`/users` → `/v2/users`) when there is one.",
+  )
+
+const ApiOptions = s
+  .object({
+    security: s
+      .record(SecurityCheck)
+      .optional()
+      .describe('`api.security` by name: what a `route({ security })` checks.'),
+    defaultSecurity: s
+      .array(s.string())
+      .optional()
+      .describe('`api.defaultSecurity`: the schemes of every endpoint whose `route()` names none.'),
+    securityCheck: s
+      .enum(['enforce', 'document'])
+      .optional()
+      .describe(
+        '`api.securityCheck`: `enforce` answers 401 to a request without the credential; `document` only documents the schemes. Default `API_SECURITY_CHECK`.',
+      ),
+    version: VersionRule.optional(),
+  })
+  .named('ApiOptions')
+  .describe('What the runtimes enforce of `api`: security schemes and versions (RFC 0019).')
+
 const FetchOptions = s
   .object({
     timeoutMs: u64()
@@ -772,6 +828,7 @@ const AppOptions = s
       .describe(
         "Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own.",
       ),
+    api: ApiOptions.optional(),
     dev: s.boolean().default(false).describe('Set by `fyrqo dev`.'),
   })
   .named('AppOptions')
@@ -1144,6 +1201,20 @@ const Operation = s
       .describe(
         'Status (or `default`) → schema of the response body, when responses are checked (`api.validateResponses`).',
       ),
+    security: s
+      .array(s.string())
+      .optional()
+      .describe(
+        "The `route()`'s `security`: scheme names of `api.security`, any one of which lets a request through; `[]` for none.",
+      ),
+    deprecation: s
+      .string()
+      .optional()
+      .describe('The `Deprecation` header its answers carry (RFC 9745, `@` and Unix seconds).'),
+    sunset: s
+      .string()
+      .optional()
+      .describe('The `Sunset` header its answers carry (RFC 8594, an HTTP-date).'),
   })
   .named('Operation')
   .describe(
@@ -1282,6 +1353,7 @@ export const SPEC = {
  * own docs don't pick up a field's. The generator fails if a named type is missing here.
  */
 export const NAMED = [
+  ApiOptions,
   AppOptions,
   Backoff,
   Builtin,
@@ -1327,6 +1399,7 @@ export const NAMED = [
   PathRule,
   RouteLists,
   Operation,
+  SecurityCheck,
   Preference,
   PreferencesOptions,
   Prerender,
@@ -1345,4 +1418,5 @@ export const NAMED = [
   StaticOptions,
   Transport,
   UnlistedScript,
+  VersionRule,
 ]

@@ -155,6 +155,15 @@ export type ResponseHook = (
 /** Runs once when a call fails, after its retries: an `ApiError`, a `TimeoutError`, a network error. */
 export type ErrorHook = (error: unknown, request: ClientRequest) => unknown
 
+/**
+ * Credentials for the operations that declare `security` (`credentials()` makes one): `add` runs before each try,
+ * `challenge` on a 401, and says whether the call should go again once (nothing of the app ran), now with a credential.
+ */
+export interface ClientAuth {
+  add(request: ClientRequest, operation: string): unknown
+  challenge(response: Response, operation: string): boolean | Promise<boolean>
+}
+
 export interface ClientOptions {
   /** Origin and prefix, e.g. `https://api.example.com`. Default: the current origin. */
   baseUrl?: string
@@ -170,6 +179,12 @@ export interface ClientOptions {
   onResponse?: ResponseHook | readonly ResponseHook[]
   /** Once per failed call, after its retries. */
   onError?: ErrorHook | readonly ErrorHook[]
+  /**
+   * Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401
+   * challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when
+   * the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs.
+   */
+  auth?: ClientAuth
 }
 
 /** Untyped calls (no `ApiPaths` yet, or `createClient<any>()`). */
@@ -274,6 +289,9 @@ export function createClient<P>(options: ClientOptions = {}): Client<P> | Untype
   const onRequest = options.onRequest ? [options.onRequest].flat() : []
   const onResponse = options.onResponse ? [options.onResponse].flat() : []
   const onError = options.onError ? [options.onError].flat() : []
+  const { auth } = options
+  /** Operations whose deprecation was said (outside production: made on first use, so a build drops it). */
+  let warned: Set<string> | undefined
   const call =
     (method: string) =>
     async (path: string, args: Loose = {}): Promise<unknown> => {
@@ -284,6 +302,8 @@ export function createClient<P>(options: ClientOptions = {}): Client<P> | Untype
       if (body !== undefined) headers.set('content-type', 'application/json')
       const url = buildUrl(base, path, args.params, args.query)
       const { signal: caller, timeout = options.timeout, retry = options.retry } = args
+      const op = `${method} ${path}`
+      let challenged401 = false
       for (let attempt = 0; ; attempt++) {
         const timer = timeout === undefined ? undefined : AbortSignal.timeout(timeout)
         const signal = caller && timer ? AbortSignal.any([caller, timer]) : (caller ?? timer)
@@ -294,6 +314,7 @@ export function createClient<P>(options: ClientOptions = {}): Client<P> | Untype
         }
         if (body !== undefined) request.init.body = body
         if (signal) request.init.signal = signal
+        if (auth) await auth.add(request, op)
         for (const hook of onRequest) await hook(request)
         let response: Response | undefined
         let failure: unknown
@@ -303,6 +324,32 @@ export function createClient<P>(options: ClientOptions = {}): Client<P> | Untype
         } catch (e) {
           response = undefined
           failure = e
+        }
+        // A 401 the `auth` now has a credential for: sent again, once, with it.
+        if (auth && response?.status === 401 && !challenged401) {
+          challenged401 = true
+          if (await auth.challenge(response, op)) {
+            response.body?.cancel().catch(() => {})
+            continue
+          }
+        }
+        // Bundlers define `process.env.NODE_ENV`, so a production bundle drops this; Node scripts have it too, and a
+        // page loaded without a bundler has no `process`: no warning there.
+        if (
+          typeof process === 'object' &&
+          process.env.NODE_ENV !== 'production' &&
+          response &&
+          !warned?.has(op)
+        ) {
+          const since = response.headers.get('deprecation')
+          const sunset = response.headers.get('sunset')
+          if (since || sunset) {
+            warned ??= new Set()
+            warned.add(op)
+            console.warn(
+              `[fyrqo] ${op} is deprecated${since ? ` since ${new Date(Number(since.slice(1)) * 1000).toISOString()}` : ''}${sunset ? `, and goes away ${sunset}` : ''} (Deprecation, Sunset)`,
+            )
+          }
         }
         const wait =
           retry && !caller?.aborted && !response?.ok
@@ -351,6 +398,7 @@ export function createClient<P>(options: ClientOptions = {}): Client<P> | Untype
   }
 }
 
+export { type AuthHook, type AuthScheme, credentials } from './auth.ts'
 export {
   ApiError,
   type ErrorStatus,

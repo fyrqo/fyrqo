@@ -248,7 +248,7 @@ await api.post('/api/orders', { body, retry: false })
   - `onResponse(res, req)` runs on each answer before it is read, and may return another `Response` (after refreshing a token, say).
   - `onError(error, req)` runs once when a call fails, after its retries: an `ApiError` (also with `throw: false`), a `TimeoutError` or a network error.
 
-The typed client's size is budgeted: `createClient` is {{size:client}} brotli, {{size:client-retry}} with `backoff()` ([budgets](/docs/budgets)).
+The typed client's size is budgeted: `createClient` is {{size:client}} brotli, {{size:client-retry}} with `backoff()` and {{size:client-auth}} with `credentials()` ([budgets](/docs/budgets)).
 
 A `+server.ts` or `+page.tsx` can also export `search` (an `s.object`): the query string is then parsed into `ctx.search` for every method, and the schema appears in the document. See [Search params](/docs/routing#search-params).
 
@@ -327,6 +327,96 @@ jobs:
       - run: git show origin/main:openapi.json > /tmp/openapi-main.json
       - run: bunx fyrqo api diff /tmp/openapi-main.json openapi.json --fail-on breaking
 ```
+
+## Security schemes
+
+Declare the schemes your API accepts once, as OpenAPI Security Scheme objects, and name them per operation:
+
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  api: {
+    security: {
+      bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+      apiKey: { type: 'apiKey', in: 'header', name: 'X-Api-Key' },
+    },
+    defaultSecurity: ['bearer'], // optional: every endpoint whose route() names none
+    securityCheck: 'enforce', // optional: a 401 without the credential (default 'document')
+  },
+})
+```
+
+```ts title="src/routes/api/me/+server.ts"
+export const GET = route({ security: ['bearer', 'apiKey'] }, async (ctx) => json(ctx.locals.user))
+export const OPTIONS = route({ security: [] }, async () => new Response(null, { status: 204 })) // public
+```
+
+- **The document:** `api.security` is `components.securitySchemes`, each operation's `security` its own requirement list (any one of the schemes is enough), and `defaultSecurity` the document's `security`. `api.openapi.security` still works: it is the same map, and `api.security` wins on a name both have.
+- **Documented by default:** the schemes go into the document and the typed client, and checking the credential is your app's code, as in Fastify, Hono or NestJS. Nothing else changes for a request.
+- **Enforced, if you choose, on both runtimes:** with `api.securityCheck: 'enforce'`, a request to an operation that needs a scheme, without the credential where the scheme says, answers `401` before the guards, hooks and validation run. The body is an RFC 9457 problem of type `tag:fyrqo.com,2026:missing-credential` (the same on both runtimes), and `WWW-Authenticate` holds one challenge per scheme, in order: `Bearer` (an `http` bearer, `oauth2`, `openIdConnect`), `Basic realm="basicAuth"` (the scheme's name in `api.security` is its realm), `ApiKey name="X-Api-Key", in="header"`. Fyrqo checks only that the credential is there and not empty:
+  - `http`: `Authorization: <scheme> <credentials>`, the scheme in any case;
+  - `apiKey`: the header, query parameter or cookie `name` of `in`;
+  - `oauth2` and `openIdConnect`: a bearer token in `Authorization`;
+  - `mutualTLS`: the TLS layer's, which the app never sees, so it passes.
+
+  The refusal is an audit event, `security.missing`.
+- **Verifying the credential is your app's:** Fyrqo has no token format, user store or identity provider. Check it in a [guard](/docs/sessions#guards) or a `before` hook (under `'enforce'`, they run only once a credential is present):
+
+  ```ts title="src/hooks.ts"
+  export const before = [
+    async (ctx: HookRequestContext) => {
+      const token = ctx.request.headers.get('authorization')?.slice('Bearer '.length)
+      if (!token) return // a public route: no credential, nothing to verify
+      const user = await verifyToken(token) // your JWT library, your session store...
+      if (!user) return problem(401, { detail: 'The token is not valid.' })
+      return { locals: { user } }
+    },
+  ]
+  ```
+- **Types:** `fyrqo sync` writes `.fyrqo/types/security.d.ts`, so `security` takes only the names `api.security` declares. A name it doesn't declare also stops the build, since no request could pass it.
+
+### Credentials in the typed client
+
+`credentials(hook)` gives the client the credential of each operation that asks for one:
+
+```ts
+import { createClient, credentials } from 'fyrqo/client'
+
+const api = createClient({
+  auth: credentials((scheme) => (scheme.type === 'http' ? session.token : undefined)),
+})
+```
+
+The client learns which operations need a credential from the server: the first call to one answers `401` with its challenges, and `hook` is asked for each challenged scheme in order (`{ type: 'http', scheme: 'bearer' }`, `{ type: 'apiKey', in, name }`). From then on, that operation's calls carry the first credential it gives from the start, and `hook` is asked each time, so a refreshed token is the one sent. The refused call itself goes again, once, only when the `401` is Fyrqo's own missing-credential problem (its `type` above): that one comes before guards, hooks and the handler, so nothing ran, and sending a `POST` again is safe; it is sent only under `'enforce'`. Any other `401`, from a guard or a handler that may already have written something, is the call's answer. An operation that never answers `401` never gets a credential. `http` credentials go in `Authorization` (`Bearer <token>`; for `Basic`, return the base64 `user:password`), API keys in their header, query parameter or cookie. A browser sets its own cookies and drops a `cookie` header, so a cookie key reaches the server only from server code.
+
+To send a token with every call instead, `onRequest` sets it (see [hooks](#timeouts-retries-and-hooks)).
+
+## Versions
+
+- **By path:** folders are versions. `src/routes/v1/users/+server.ts` and `src/routes/v2/users/+server.ts` answer `/v1/users` and `/v2/users`, each with its own schemas, document entries and client types. Nothing else is needed.
+- **By header:** `api.version` also lets a request name the version in a header, with the same folders:
+
+  ```ts title="fyrqo.config.ts"
+  api: { version: { header: 'Api-Version', default: '1' } }
+  ```
+
+  A request to `/users` with `Api-Version: 2` is answered by `src/routes/v2/users`, when that endpoint exists; otherwise the path is routed as it is (so `/health` keeps working, and an unknown version is a 404). `default` is the version of a request without the header; without it, such a request is routed as its path says. A path version wins: `/v1/users` stays version 1 whatever the header says.
+  - `path` (default `'/v{version}'`) says where the versions are, below `api.base`: `'/api/v{version}'` for `src/routes/api/v2/…`, `'/{version}'` for date folders such as `src/routes/2026-12-01/…`. A version is letters, digits, `_`, `.` and `-`, a letter or digit first.
+  - Every endpoint answer gets `Vary: Api-Version`, so caches keep the versions apart, and an endpoint picked by the header is never served from the [response cache](/docs/caching), which keys on the URL.
+  - A browser on another origin sends the header after a CORS preflight: when `backend.cors.headers` lists the allowed headers, add it there.
+
+## Deprecation and sunset
+
+```ts
+export const GET = route(
+  { deprecated: '2026-12-01', sunset: '2027-06-30', responses: { 200: User } },
+  handler,
+)
+```
+
+- **`deprecated`:** `true`, or since when: a `Date` or an ISO date (`'2026-12-01'` is the start of that day in UTC; a time needs its offset, `'2026-12-01T09:00:00+01:00'`). The operation is `deprecated` in the document, and a date is sent on every answer of it as `Deprecation: @1796083200` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745), a Structured Field date in Unix seconds). `true` sends no header: RFC 9745 has no form without a date.
+- **`sunset`:** when the operation goes away, sent as `Sunset: Wed, 30 Jun 2027 00:00:00 GMT` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594), an HTTP-date). A sunset before the deprecation date is said when the route is made (RFC 9745 says it must not be), and a value that isn't a date stops it.
+- **Every answer:** the handler's, a hook's, a validation `400`, a `401`, an error. A header the handler set itself is kept. Both runtimes send the same bytes: the build writes them into `operations.json`.
+- **The typed client** says it once per operation, outside production (`process.env.NODE_ENV`): `[fyrqo] GET /api/old is deprecated since 2026-12-01T00:00:00.000Z, and goes away Wed, 30 Jun 2027 00:00:00 GMT`. Production bundles drop the check. In `.fyrqo/types/api.d.ts`, a deprecated operation is marked `@deprecated`.
 
 ## Webhooks
 

@@ -422,6 +422,9 @@ export const API_DOCS_GROUPS = 'tags' as const
 export const API_VALIDATE_RESPONSES_DEV = true
 /** `api.validateResponses` in `preview` and production builds: off, so they carry none of the check. */
 export const API_VALIDATE_RESPONSES = false
+/** `api.securityCheck`: a route's `security` is documented, and checking it is the app's (`'enforce'`: a 401). */
+export const API_SECURITY_CHECK = 'document' as const
+export const API_VERSION_PATH = '/v{version}' // `api.version.path`, below `api.base`: `Api-Version: 2` → `/v2/…`
 
 // The typed client (`fyrqo/client`): `backoff()`, the retry policy
 /** How many times `backoff()` tries a failed call again. */

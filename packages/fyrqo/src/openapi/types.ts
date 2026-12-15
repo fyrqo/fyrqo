@@ -237,7 +237,10 @@ export function pathsTs(ctx: TsContext, indent = '  '): string {
     const shared = records(item.parameters).map((p) => deref(ctx.doc, p) ?? p)
     const ops = CLIENT_METHODS.flatMap((m) => {
       const op = record(item[m])
-      return op ? [`${indent}    ${m}: ${operationTs(op, shared, ctx, `${indent}    `)}`] : []
+      if (!op) return []
+      // Editors strike a deprecated operation through where it's used.
+      const mark = op.deprecated === true ? `${indent}    /** @deprecated */\n` : ''
+      return [`${mark}${indent}    ${m}: ${operationTs(op, shared, ctx, `${indent}    `)}`]
     })
     if (ops.length > 0)
       out += `${indent}  ${JSON.stringify(path)}: {\n${ops.join('\n')}\n${indent}  }\n`

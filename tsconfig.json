@@ -25,6 +25,7 @@
     "examples/i18n",
     "examples/*/.fyrqo/types/routes.d.ts",
     "examples/*/.fyrqo/types/data.d.ts",
+    "examples/*/.fyrqo/types/security.d.ts",
     "**/test/**/fixtures"
   ],
   "compilerOptions": {

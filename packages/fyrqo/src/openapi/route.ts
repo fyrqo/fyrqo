@@ -4,6 +4,7 @@
  * OpenAPI document and the typed client.
  */
 
+import { lifecycleHeaders } from '#config/api'
 import { problemJson, statusTitle } from '#config/http'
 import {
   type After,
@@ -53,6 +54,18 @@ export function responseSpec(value: SchemaSource | ResponseSpec): ResponseSpec {
   return { schema }
 }
 
+/**
+ * The security schemes of `api.security`, by name: filled in by the generated `.fyrqo/types/security.d.ts`, so
+ * `route({ security })` takes only their names.
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: augmented by generated declarations.
+export interface ApiSecuritySchemes {}
+
+/** A name `route({ security })` takes: a scheme of `api.security`, any string before `fyrqo sync` has named them. */
+export type SecurityName = [keyof ApiSecuritySchemes] extends [never]
+  ? string
+  : keyof ApiSecuritySchemes & string
+
 /** A method's own `before` hook (`route({ before: [hook] }, …)`): it gets the validated, typed input too. */
 export type MethodBefore<P, Q, B> = (
   ctx: HookRequestContext,
@@ -71,9 +84,18 @@ export interface RouteSpec<
   description?: string
   tags?: string[]
   operationId?: string
-  deprecated?: boolean
-  /** Security scheme names (from `api.openapi.security`) this operation needs; `[]` for none. */
-  security?: string[]
+  /**
+   * Marks the operation deprecated in the document. A date (a `Date`, or ISO `'2026-12-01'`) also sends
+   * `Deprecation: @<seconds>` (RFC 9745) on its answers, and the typed client warns in development.
+   */
+  deprecated?: boolean | Date | string
+  /** When the operation goes away: a `Date` or ISO date, sent as the `Sunset` header (RFC 8594). */
+  sunset?: Date | string
+  /**
+   * The schemes of `api.security` a request needs one of (`['bearer']`); `[]` for none, over `api.defaultSecurity`.
+   * Without the credential it answers 401 with `WWW-Authenticate`; verifying it is the app's (a guard or a hook).
+   */
+  security?: readonly SecurityName[]
   params?: P
   query?: Q
   body?: B
@@ -446,6 +468,7 @@ export function route<
   spec: RouteSpec<P, Q, B, Rs, H>,
   handler: (ctx: HookRequestContext, input: RouteInput<P, Q, B>) => Res | Promise<Res>,
 ): RouteHandler {
+  checkLifecycle(spec.deprecated, spec.sunset)
   return validated(spec, handler)
 }
 
@@ -498,4 +521,16 @@ export function validated<
       : { value: await run(ctx, input) }
   }
   return fn
+}
+
+/** Fails now on a `deprecated` or `sunset` that isn't a date, and says so when the sunset comes first. */
+function checkLifecycle(
+  deprecated: boolean | Date | string | undefined,
+  sunset: Date | string | undefined,
+): void {
+  const h = lifecycleHeaders(deprecated, sunset)
+  if (h.deprecation && h.sunset && Date.parse(h.sunset) < Number(h.deprecation.slice(1)) * 1000)
+    console.warn(
+      `[fyrqo] route(): \`sunset\` (${String(sunset)}) is before \`deprecated\` (${String(deprecated)}); RFC 9745 says it must not be`,
+    )
 }

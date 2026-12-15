@@ -80,6 +80,64 @@ describe('loadConfig', () => {
     expect(c.budgets).toEqual({ clientJs: 30, css: 20 })
     expect(c.outDir).toBe(join(root, 'dist'))
   })
+  test('api.security, api.defaultSecurity and api.version reach the app as the runtimes enforce them', async () => {
+    const root = project(
+      `export default {
+        api: {
+          base: '/api',
+          openapi: { security: { basic: { type: 'http', scheme: 'basic' }, bearer: { type: 'http', scheme: 'basic' } } },
+          security: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'A token' }, key: { type: 'apiKey', in: 'cookie', name: 'sid' } },
+          defaultSecurity: ['bearer'],
+          version: { header: 'Api-Version', default: '2' },
+        },
+      }`,
+    )
+    const c = await loadConfig(root)
+    // What the runtimes need of each scheme; api.security wins over api.openapi.security.
+    expect(c.app.api).toEqual({
+      security: {
+        basic: { type: 'http', scheme: 'basic' },
+        bearer: { type: 'http', scheme: 'bearer' },
+        key: { type: 'apiKey', in: 'cookie', name: 'sid' },
+      },
+      defaultSecurity: ['bearer'],
+      // Below api.base, `path` defaulting to /v{version}.
+      version: { header: 'Api-Version', prefix: '/api', segment: 'v{version}', default: '2' },
+    })
+    const documented = project(
+      `export default { api: { security: { b: { type: 'http', scheme: 'bearer' } }, securityCheck: 'document' } }`,
+    )
+    expect((await loadConfig(documented)).app.api).toEqual({
+      security: { b: { type: 'http', scheme: 'bearer' } },
+      securityCheck: 'document',
+    })
+    const dated = project(
+      `export default { api: { version: { header: 'X-Version', path: '/{version}' } } }`,
+    )
+    expect((await loadConfig(dated)).app.api).toEqual({
+      version: { header: 'X-Version', prefix: '', segment: '{version}' },
+    })
+    expect((await loadConfig(project('export default {}'))).app.api).toBeUndefined()
+  })
+  test('api: what no request could pass, or every request would fail on, is an error', async () => {
+    const fails = (api: string) => loadConfig(project(`export default { api: ${api} }`))
+    await expect(fails(`{ defaultSecurity: ['nope'] }`)).rejects.toThrow(
+      'api.defaultSecurity names schemes api.security does not declare: nope',
+    )
+    await expect(
+      fails(`{ security: { k: { type: 'apiKey', in: 'header', name: 'X Key' } } }`),
+    ).rejects.toThrow('an apiKey scheme needs a `name`')
+    await expect(fails(`{ security: { k: { type: 'apiKey', in: 'query' } } }`)).rejects.toThrow(
+      'an apiKey scheme needs a `name`',
+    )
+    await expect(fails(`{ version: { header: 'Api Version' } }`)).rejects.toThrow(
+      'api.version.header must be a header name',
+    )
+    for (const path of ['v{version}', '/v', '/{version}/x', '/{version}/{version}'])
+      await expect(fails(`{ version: { header: 'V', path: '${path}' } }`)).rejects.toThrow(
+        'api.version.path must start with /',
+      )
+  })
   test('`backend.mode` is gone: the error names what replaces it', async () => {
     const root = project(`export default { backend: { mode: 'api' } }`)
     await expect(loadConfig(root)).rejects.toThrow(

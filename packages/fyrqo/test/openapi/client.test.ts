@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { MISSING_CREDENTIAL_TYPE } from '../../src/config/api.ts'
+import { type AuthScheme, challenges, credentials } from '../../src/openapi/auth.ts'
 import {
   ApiError,
   type ClientRequest,
@@ -342,5 +344,177 @@ describe('hooks', () => {
     expect(await api.get('/a', { throw: false })).toMatchObject({ ok: false, status: 500 })
     await expect(api.get('/a', { throw: false })).rejects.toThrow('offline')
     expect(errors.map((e) => (e instanceof Error ? e.name : e))).toEqual(['ApiError', 'TypeError'])
+  })
+})
+
+describe('credentials (RFC 0019 §5)', () => {
+  /** Fyrqo's own refusal, before anything of the app ran: the one a call goes again on. */
+  const unauthorized = (challenge: string) =>
+    problemJson(
+      401,
+      { type: MISSING_CREDENTIAL_TYPE, title: 'Unauthorized' },
+      { 'www-authenticate': challenge },
+    )
+  const authOf = (x: { init: RequestInit }) => new Headers(x.init.headers).get('authorization')
+
+  test('the challenges of a WWW-Authenticate value, in order', () => {
+    expect(
+      challenges(
+        'Bearer, Basic realm="a, b", ApiKey name="X-Api-Key", in="header", ApiKey name="k", in=query, Digest realm="d", qop="auth"',
+      ),
+    ).toEqual([
+      { type: 'http', scheme: 'bearer' },
+      { type: 'http', scheme: 'basic' },
+      { type: 'apiKey', in: 'header', name: 'X-Api-Key' },
+      { type: 'apiKey', in: 'query', name: 'k' },
+      { type: 'http', scheme: 'digest' },
+    ])
+    // Escapes in a quoted value; an API key without a name, or in an unknown place, is no scheme.
+    expect(challenges('ApiKey name="X-\\"Key\\""')).toEqual([
+      { type: 'apiKey', in: 'header', name: 'X-"Key"' },
+    ])
+    expect(challenges('ApiKey in="header", ApiKey name="k", in="body"')).toEqual([])
+    expect(challenges('')).toEqual([])
+  })
+
+  test('a 401 challenge gets the credential and goes again once; later calls carry it from the start', async () => {
+    const { fetch, seen } = scripted([
+      unauthorized('Bearer'),
+      Response.json({ me: 1 }),
+      Response.json({ me: 2 }),
+      Response.json({ open: true }),
+    ])
+    const asked: AuthScheme[] = []
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({
+      baseUrl: 'http://x',
+      fetch,
+      auth: credentials((scheme) => {
+        asked.push(scheme)
+        return 'tok'
+      }),
+    })
+    expect(await api.get('/api/me')).toEqual({ me: 1 })
+    expect(await api.get('/api/me')).toEqual({ me: 2 })
+    // An operation that never answered 401 gets no credential.
+    expect(await api.get('/api/open')).toEqual({ open: true })
+    expect(seen.map(authOf)).toEqual([null, 'Bearer tok', 'Bearer tok', null])
+    expect(asked.every((s) => s.type === 'http' && s.scheme === 'bearer')).toBe(true)
+  })
+
+  test('a POST the presence check refused goes again once: nothing of the app ran', async () => {
+    const { fetch, seen } = scripted([
+      unauthorized('Bearer'),
+      Response.json({ id: 1 }, { status: 201 }),
+    ])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch, auth: credentials(() => 'tok') })
+    expect(await api.post('/api/notes', { body: { text: 'hi' } })).toEqual({ id: 1 })
+    expect(seen.map((x) => [x.init.method, authOf(x), x.init.body])).toEqual([
+      ['POST', null, '{"text":"hi"}'],
+      ['POST', 'Bearer tok', '{"text":"hi"}'],
+    ])
+  })
+
+  test("another 401 (the app's own, after it may have written) is the answer; its scheme is remembered", async () => {
+    const own = (body: string) =>
+      new Response(body, { status: 401, headers: { 'www-authenticate': 'Bearer' } })
+    const { fetch, seen } = scripted([
+      problemJson(
+        401,
+        { type: 'about:blank', title: 'Unauthorized' },
+        { 'www-authenticate': 'Bearer' },
+      ),
+      own('not json'),
+      Response.json({ id: 2 }, { status: 201 }),
+    ])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch, auth: credentials(() => 'tok') })
+    const r = await api.post('/api/notes', { throw: false })
+    // Not sent again, and the problem is still readable.
+    expect(r).toMatchObject({ ok: false, status: 401, problem: { title: 'Unauthorized' } })
+    expect(seen).toHaveLength(1)
+    // The next calls of the operation carry the credential from the start.
+    await expect(api.post('/api/notes')).rejects.toMatchObject({ status: 401 })
+    expect(await api.post('/api/notes')).toEqual({ id: 2 })
+    expect(seen.map(authOf)).toEqual([null, 'Bearer tok', 'Bearer tok'])
+  })
+
+  test('only once per call: a second 401 is the answer', async () => {
+    const { fetch, seen } = scripted([unauthorized('Bearer'), unauthorized('Bearer')])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({ baseUrl: 'http://x', fetch, auth: credentials(() => 'bad') })
+    await expect(api.get('/api/me')).rejects.toMatchObject({ status: 401 })
+    expect(seen).toHaveLength(2)
+  })
+
+  test('no credential for any challenged scheme: the 401 is the answer, not sent again', async () => {
+    const { fetch, seen } = scripted([unauthorized('Basic realm="api", Bearer')])
+    const asked: string[] = []
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({
+      baseUrl: 'http://x',
+      fetch,
+      auth: credentials((s) => {
+        asked.push(s.type === 'http' ? s.scheme : s.name)
+        return undefined
+      }),
+    })
+    const r = await api.get('/api/me', { throw: false })
+    expect(r).toMatchObject({ ok: false, status: 401 })
+    expect(asked).toEqual(['basic', 'bearer'])
+    expect(seen).toHaveLength(1)
+  })
+
+  test('the first scheme with a credential, put where it says: a header, the query or a cookie', async () => {
+    const { fetch, seen } = scripted([
+      unauthorized('Bearer, ApiKey name="X-Api-Key", in="header"'),
+      Response.json(1),
+      unauthorized('ApiKey name="api key", in="query"'),
+      Response.json(2),
+      unauthorized('ApiKey name="sid", in="cookie"'),
+      Response.json(3),
+    ])
+    // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+    const api = createClient<any>({
+      baseUrl: 'http://x',
+      fetch,
+      headers: { cookie: 'a=1' },
+      auth: credentials((s) => (s.type === 'apiKey' ? `k/${s.in}` : null)),
+    })
+    await api.get('/h')
+    await api.get('/q', { query: { a: 1 } })
+    await api.get('/c')
+    expect(new Headers(seen[1]?.init.headers).get('x-api-key')).toBe('k/header')
+    expect(seen[1] && authOf(seen[1])).toBeNull()
+    expect(seen[3]?.url).toBe('http://x/q?a=1&api%20key=k%2Fquery')
+    expect(new Headers(seen[5]?.init.headers).get('cookie')).toBe('a=1; sid=k%2Fcookie')
+  })
+})
+
+describe('deprecated operations', () => {
+  test('outside production, the first answer with Deprecation or Sunset is said once per operation', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const headers = { deprecation: '@1796083200', sunset: 'Wed, 30 Jun 2027 00:00:00 GMT' }
+      const { fetch } = scripted([
+        Response.json(1, { headers }),
+        Response.json(2, { headers }),
+        Response.json(3, { headers: { sunset: headers.sunset } }),
+        Response.json(4),
+      ])
+      // biome-ignore lint/suspicious/noExplicitAny: the untyped client.
+      const api = createClient<any>({ baseUrl: 'http://x', fetch })
+      await api.get('/old')
+      await api.get('/old')
+      await api.post('/old')
+      await api.get('/new')
+      expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+        '[fyrqo] GET /old is deprecated since 2026-12-01T00:00:00.000Z, and goes away Wed, 30 Jun 2027 00:00:00 GMT (Deprecation, Sunset)',
+        '[fyrqo] POST /old is deprecated, and goes away Wed, 30 Jun 2027 00:00:00 GMT (Deprecation, Sunset)',
+      ])
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

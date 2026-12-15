@@ -10,4 +10,7 @@ export default defineConfig({
   adapter: rustAdapter(),
   // Dev runs the TS; `fyrqo build` compiles pages, loaders and endpoints to Rust.
   backend: { runtime: 'rust' },
+  // `security` in the document and the typed client only (the default `api.securityCheck`): /api/documented lets a
+  // request without the token in.
+  api: { security: { bearer: { type: 'http', scheme: 'bearer' } } },
 })

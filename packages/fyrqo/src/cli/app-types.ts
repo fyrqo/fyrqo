@@ -68,9 +68,33 @@ ${hooks}    kvs: ${names(input.data?.kvs)}
 `
 }
 
-/** Writes the app's generated declarations that do not depend on Rust or OpenAPI. */
-export function writeAppTypes(workDir: string, data?: DataTypesInput): void {
+/**
+ * The text of `types/security.d.ts`: the scheme names of `api.security`, so `route({ security })` takes only them.
+ * Without any, nothing is named and any string goes.
+ */
+export function securityTypes(schemes: readonly string[]): string {
+  const keys = [...schemes].sort().map((n) => `    ${JSON.stringify(n)}: true\n`)
+  return `// Written by fyrqo from api.security. Do not edit.
+export {}
+
+declare module 'fyrqo/openapi' {
+  interface ApiSecuritySchemes {
+${keys.join('')}  }
+}
+`
+}
+
+/**
+ * Writes the app's generated declarations that do not depend on Rust or OpenAPI. `schemes`: the names of
+ * `api.security`.
+ */
+export function writeAppTypes(
+  workDir: string,
+  data?: DataTypesInput,
+  schemes: readonly string[] = [],
+): void {
   writeIfChanged(join(workDir, 'types', 'assets.d.ts'), ASSETS_DTS)
+  writeIfChanged(join(workDir, 'types', 'security.d.ts'), securityTypes(schemes))
   if (data) {
     const outDir = join(workDir, 'types')
     writeIfChanged(join(outDir, 'data.d.ts'), dataTypes(outDir, data))

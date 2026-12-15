@@ -14,7 +14,7 @@ import { brotliCompressSync } from 'node:zlib'
 import type { BuildMetafile, BunPlugin } from 'bun'
 import { renderApiDocs } from '#api-docs'
 import { builtInEnv, fyrqoPlugin } from '#compiler'
-import { SOURCEMAP_DIR } from '#config/defaults'
+import { API_SECURITY_CHECK, SOURCEMAP_DIR } from '#config/defaults'
 import { ASSETS_PREFIX, I18N_CHUNK_PREFIX } from '#config/defaults-assets'
 import { isRecord } from '#config/guards'
 import { type HeaderRule, resolveSecurity } from '#config/headers'
@@ -27,6 +27,7 @@ import {
   openapiDocument,
   operationSchemas,
   schemaGaps,
+  undeclaredSchemes,
   useJsonSchemaConverter,
 } from '#openapi'
 import { patternsError } from '#openapi/portable'
@@ -342,10 +343,20 @@ async function apiArtifacts(
   const portable = rust || config.portable
   // `implement(contract, …)` in a route: its contract's method and path are checked against the route's.
   const contracts = routesUse(config.routesDir, 'implement(')
-  if (!api.document && !portable && !contracts) return { builtins: [] }
+  // `route({ security })` names schemes of `api.security`: checked against them.
+  const secured = api.enforced?.security !== undefined || routesUse(config.routesDir, 'security')
+  if (!api.document && !portable && !contracts && !secured) return { builtins: [] }
   const { routes, channels } = (await import(`${join(serverDir, 'app.js')}?api=${Date.now()}`)) as {
     routes: RouteDef[]
     channels?: Record<string, { contract?: Contract }>
+  }
+  const undeclared = undeclaredSchemes(routes, api.enforced?.security ?? {})
+  // Enforced (`api.securityCheck: 'enforce'`), no request could pass such a route; documented, it is a gap in it.
+  const enforce = (api.enforced?.securityCheck ?? API_SECURITY_CHECK) === 'enforce'
+  if (undeclared.length) {
+    const message = `Endpoints whose \`security\` names a scheme api.security does not declare${enforce ? ' (a request could never pass)' : ''}:\n${undeclared.map((u) => `  ${u}`).join('\n')}`
+    if (enforce) throw new Error(message)
+    console.warn(`[fyrqo] ${message}`)
   }
   const wrong = contractMismatches(routes)
   if (wrong.length)
@@ -488,10 +499,14 @@ export async function build(
   options: BuildOptions = {},
 ): Promise<BuildResult> {
   assertSources(config.root, config.srcDir, config.typescript, config.workDir)
-  writeAppTypes(config.workDir, {
-    hooksFile: hooksModule(config.hooksFile),
-    data: config.app.data,
-  })
+  writeAppTypes(
+    config.workDir,
+    {
+      hooksFile: hooksModule(config.hooksFile),
+      data: config.app.data,
+    },
+    Object.keys(config.app.api?.security ?? {}),
+  )
   // Public variables are part of the build: both bundles inline them, so a required one must be set now.
   const buildEnv = options.env ?? process.env
   writeEnvTypes(config.workDir, config.env)

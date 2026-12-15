@@ -3,6 +3,36 @@
   "$id": "https://www.fyrqo.com/schema/spec.json",
   "title": "Fyrqo build output and wire protocol",
   "$defs": {
+    "ApiOptions": {
+      "type": "object",
+      "properties": {
+        "security": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/SecurityCheck",
+            "description": "A security scheme of `api.security`, as both runtimes check a request for its credential (present, not verified)."
+          },
+          "description": "`api.security` by name: what a `route({ security })` checks."
+        },
+        "defaultSecurity": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "`api.defaultSecurity`: the schemes of every endpoint whose `route()` names none."
+        },
+        "securityCheck": {
+          "type": "string",
+          "enum": ["enforce", "document"],
+          "description": "`api.securityCheck`: `enforce` answers 401 to a request without the credential; `document` only documents the schemes. Default `API_SECURITY_CHECK`."
+        },
+        "version": {
+          "$ref": "#/$defs/VersionRule",
+          "description": "`api.version`: a request whose header names a version is routed to that version's endpoint (`/users` → `/v2/users`) when there is one."
+        }
+      },
+      "description": "What the runtimes enforce of `api`: security schemes and versions (RFC 0019)."
+    },
     "AppOptions": {
       "type": "object",
       "properties": {
@@ -163,6 +193,9 @@
             "description": "A fixed-window limit: past `limit` requests in `window` seconds, a 429 with `RateLimit` and `Retry-After`."
           },
           "description": "Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own."
+        },
+        "api": {
+          "$ref": "#/$defs/ApiOptions"
         },
         "dev": {
           "type": "boolean",
@@ -1246,6 +1279,21 @@
             "$ref": "#/$defs/JsonSchema"
           },
           "description": "Status (or `default`) → schema of the response body, when responses are checked (`api.validateResponses`)."
+        },
+        "security": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The `route()`'s `security`: scheme names of `api.security`, any one of which lets a request through; `[]` for none."
+        },
+        "deprecation": {
+          "type": "string",
+          "description": "The `Deprecation` header its answers carry (RFC 9745, `@` and Unix seconds)."
+        },
+        "sunset": {
+          "type": "string",
+          "description": "The `Sunset` header its answers carry (RFC 8594, an HTTP-date)."
         }
       },
       "description": "The schemas of one `route()`: an entry of `operations.json` (`\"GET /api/users/[id]\"` → operation)."
@@ -1552,6 +1600,31 @@
         "app"
       ],
       "description": "Why a script is on a page: what Fyrqo wrote it for, or `app` (the app's `security.scripts`)."
+    },
+    "SecurityCheck": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["http", "apiKey", "oauth2", "openIdConnect", "mutualTLS"],
+          "description": "The OpenAPI Security Scheme type."
+        },
+        "scheme": {
+          "type": "string",
+          "description": "`http`: the `Authorization` scheme (`bearer`, `basic`...), any case."
+        },
+        "in": {
+          "type": "string",
+          "enum": ["header", "query", "cookie"],
+          "description": "`apiKey`: where the key is."
+        },
+        "name": {
+          "type": "string",
+          "description": "`apiKey`: the header, query parameter or cookie."
+        }
+      },
+      "required": ["type"],
+      "description": "A security scheme of `api.security`, as both runtimes check a request for its credential (present, not verified)."
     },
     "SecurityReport": {
       "type": "object",
@@ -2183,6 +2256,29 @@
         }
       },
       "required": ["script", "why"]
+    },
+    "VersionRule": {
+      "type": "object",
+      "properties": {
+        "header": {
+          "type": "string",
+          "description": "The request header that names the version (`Api-Version`)."
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Where versions are, `api.base` included (`''` for the root, `/api`)."
+        },
+        "segment": {
+          "type": "string",
+          "description": "The version's folder below `prefix`, `{version}` the header's value (`v{version}`)."
+        },
+        "default": {
+          "type": "string",
+          "description": "The version of a request without the header."
+        }
+      },
+      "required": ["header", "prefix", "segment"],
+      "description": "`api.version`: a request whose header names a version is routed to that version's endpoint (`/users` → `/v2/users`) when there is one."
     }
   }
 }

@@ -437,7 +437,9 @@ The i18n fix only changes apps whose API isn't under `/api`, and it changes them
    no code). `--contract` is step 12.
 7. `services`: config, build, dev, the isolation check and generated service types.
 8. Uploads, ranges, pagination and typed streams.
-9. Security schemes, versions and deprecation headers.
+9. Security schemes, versions and deprecation headers. Done: `api.security`, `api.defaultSecurity` and
+   `route({ security })` in the document, enforced with `api.securityCheck: 'enforce'`, `credentials()`,
+   `api.version`, `deprecated` and `sunset`, on both runtimes.
 10. Webhooks. Done: `sign`, `verifyWebhook` and `api.webhooks`, on both runtimes.
 11. `testClient`.
 12. The contract package (`--contract`), `api.implements` and `fyrqo api verify`, with a tested example of a
@@ -512,3 +514,29 @@ section includes one example repository per topology, each tested in CI.
   events in the document's `webhooks` (one `post` each, the payload schema and the three headers) and types them as
   `ApiWebhooks`. The Rust runtime has `fyrqo::webhooks`, and compiles both calls in portable code; both test the
   vectors of `crates/fyrqo/tests/fixtures/webhooks.json`, the first the reference libraries' own.
+- **Security, versions and deprecation (§5):** `api.security` holds OpenAPI Security Scheme objects by name
+  (`components.securitySchemes`; `api.openapi.security` is merged, `api.security` wins), `api.defaultSecurity` the
+  document's `security`, and `route({ security })` an operation's: any one of its schemes is enough, `[]` is public.
+  `api.securityCheck` is the app's choice: `'document'`, the default (`API_SECURITY_CHECK`), keeps the schemes in
+  the document and the client only, as Fastify, Elysia, Hono and NestJS do, so upgrading changes nothing.
+  `'enforce'` opts in: both runtimes then check presence only, after rate limits and before guards, hooks and
+  validation. Without the credential where a scheme says (`Authorization` with the `http` scheme, any case; `oauth2`
+  and `openIdConnect` a bearer token; an `apiKey`'s header, query parameter or cookie; `mutualTLS` always passes,
+  being the TLS layer's), the answer is a `401` RFC 9457 problem with one `WWW-Authenticate` challenge per scheme
+  (`Bearer`, `Basic realm="<its name>"`, and for API keys, which have no registered scheme,
+  `ApiKey name="…", in="…"`) and the audit event `security.missing`. Verifying it is the app's, in a guard or a
+  `before` hook. A name `api.security` lacks is a build error under `'enforce'` (a warning otherwise), and fails
+  closed at run time; `fyrqo sync` types `security` by the declared names (`ApiSecuritySchemes`). The typed client
+  has no per-operation metadata at run time, so `credentials(hook)` (`fyrqo/client`, its own budget) is driven by
+  the challenges: an operation's first `401` asks `hook` for a challenged scheme, and its later calls carry the
+  credential from the start. The refused call goes again once only when the `401` is the presence check's problem
+  (type `tag:fyrqo.com,2026:missing-credential`, RFC 4151, on both runtimes), which comes before anything of the app
+  ran; a guard's or handler's `401` is never replayed. `api.version: { header, path, default }` maps `/users` with
+  `Api-Version: 2` to the served endpoint at `<api.base>/v2/users` (`path`, `API_VERSION_PATH`), else routes the
+  path as it is; a path version wins, values are `[A-Za-z0-9][\w.-]*`, endpoint answers get `Vary: <header>`, and
+  a version picked by the header skips the response cache. `deprecated: Date | string` sends `Deprecation:
+  @<seconds>` (RFC 9745, which has no form without a date, so `true` only marks the document) and `sunset` sends
+  `Sunset: <IMF-fixdate>` (RFC 8594), on every answer of the operation whose handler set none; the values are
+  computed once by the build and passed to the Rust runtime in `operations.json`. A sunset before the deprecation is
+  a warning. The typed client says a deprecation once per operation outside production, and `api.d.ts` marks the
+  operation `@deprecated`. Both runtimes test the vectors of `crates/fyrqo/tests/fixtures/api.json`.

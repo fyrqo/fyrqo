@@ -104,6 +104,9 @@ const rustAppCases: Case[] = [
   { path: '/greet/%20', headers: html },
   { path: '/api/hello?name=Grace%20Hopper' },
   { path: '/api/hello' },
+  // The default `api.securityCheck` (`'document'`): a route's `security` lets a request without the credential in.
+  { path: '/api/documented' },
+  { path: '/api/documented', headers: { authorization: 'Bearer t' } },
   { path: '/missing', headers: html },
   // Stores (RFC 0016): the request's cart, filled by a hook and the loader, and the `app` store of visits, handed to
   // the island in the same bytes; the visits count on in step on both runtimes.
@@ -249,6 +252,20 @@ const basicCases: Case[] = [
   // derived Cache-Control.
   { path: '/api/edition' },
   { path: '/api/edition' },
+  // Security (`api.securityCheck: 'enforce'`), versions and deprecation (RFC 0019): a 401 with both challenges, then each credential; the version
+  // header picks the folder, a path version wins, an unknown one is the path's own 404. `Deprecation` and `Sunset`
+  // on every answer of /api/v1/greeting, `Vary: Api-Version` on every endpoint's.
+  { path: '/api/v1/greeting' },
+  { path: '/api/v1/greeting', headers: { authorization: 'Bearer' } },
+  { path: '/api/v1/greeting', headers: { authorization: 'bearer t0ken' } },
+  { path: '/api/v1/greeting', headers: { 'x-api-key': 'k' } },
+  { path: '/api/greeting', headers: { 'api-version': '1' } },
+  { path: '/api/greeting', headers: { 'api-version': '1', authorization: 'Bearer t' } },
+  { path: '/api/greeting?name=Ada', headers: { 'api-version': '2' } },
+  { path: '/api/v2/greeting', headers: { 'api-version': '1' } },
+  { path: '/api/greeting', headers: { 'api-version': '3' } },
+  { path: '/api/greeting', headers: { 'api-version': '../x' } },
+  { path: '/api/greeting' },
 ]
 /** examples/i18n: every locale, the redirects and 404s of locale routing, preferences. */
 const translated = dir.endsWith(join('examples', 'i18n'))
@@ -355,7 +372,11 @@ for (const c of cases) {
     // Set by the `after` hooks of examples/basic (RFC 0019 §6).
     'x-hooks',
     'x-hooks-route',
-    ...(translated ? ['vary'] : []),
+    // RFC 0019: the 401's challenges, an operation's lifecycle, and the version header's Vary.
+    'www-authenticate',
+    'deprecation',
+    'sunset',
+    ...(translated || basic ? ['vary'] : []),
   ]) {
     // The Rust server compresses: its own `Vary: accept-encoding` is not the app's.
     const own = (v: string | null): string | null =>

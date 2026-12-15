@@ -415,11 +415,19 @@ pub fn form_state(raw: &Value, issues: &[Issue]) -> Value {
 
 /// An RFC 9457 problem response; the same bytes as `problem()` in `@fyrqo/openapi`.
 pub fn problem(status: u16, title: &str, detail: Option<&str>, errors: Option<&[Issue]>) -> crate::Response {
-    let mut fields = vec![
-        ("type", Value::str("about:blank")),
-        ("title", Value::str(title)),
-        ("status", Value::Number(f64::from(status))),
-    ];
+    typed_problem("about:blank", status, title, detail, errors)
+}
+
+/// `problem`, of the problem type `kind` (RFC 9457 §3.1.1) rather than `about:blank`.
+pub fn typed_problem(
+    kind: &str,
+    status: u16,
+    title: &str,
+    detail: Option<&str>,
+    errors: Option<&[Issue]>,
+) -> crate::Response {
+    let mut fields =
+        vec![("type", Value::str(kind)), ("title", Value::str(title)), ("status", Value::Number(f64::from(status)))];
     if let Some(d) = detail {
         fields.push(("detail", Value::str(d)));
     }
