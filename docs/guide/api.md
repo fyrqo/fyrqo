@@ -2781,9 +2781,13 @@ What `types` and `devPlatform` receive.
 
 | Member | Type | What it is |
 | --- | --- | --- |
-| `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
+| `openapi?` | `{ /** Generate the OpenAPI 3.2 document. Default `false`. */ enabled?: Env<boolean>; /** Serve it at `path` (else only written at build time). Default `true`. */ serve?: Env<boolean>; /** Default `/openapi.json`. */ path?: string; /** Also write it to this file (relative to the root) at build time. */ output?: string; /** Default: the package.json name and version. */ info?: OpenApiOptions['info']; servers?: OpenApiOptions['servers']; /** `components.securitySchemes`; `api.security` is the same map, and wins on a name both have. */ security?: OpenApiOptions['security']; include?: string[]; exclude?: string[]; }` |  |
 | `toJsonSchema?` | `JsonSchemaConverter` | Turns a schema of another library into JSON Schema, for the document and the Rust runtime, when the library doesn't implement Standard JSON Schema itself (Valibot: `(s) => toJsonSchema(s)` from `@valibot/to-json-schema`). |
 | `webhooks?` | `Record<string, WebhookSpec>` | The webhooks the app sends, by event name (`'order.paid': { payload: Order }`): listed, with their payload schemas, in the document's `webhooks`. Sign each delivery with `sign()` from `fyrqo/server`. |
+| `security?` | `Record<string, SecurityScheme>` | Security schemes by name (OpenAPI Security Scheme objects: `{ bearer: { type: 'http', scheme: 'bearer' } }`): the document's `components.securitySchemes`, and what `route({ security: ['bearer'] })` names. With `securityCheck: 'enforce'`, such a route answers 401 with `WWW-Authenticate` when the request has no credential where the scheme says; verifying one is the app's, in a guard or a `before` hook. |
+| `defaultSecurity?` | `string[]` | The schemes of every endpoint whose `route()` names none (`['bearer']`); `security: []` opens one. Default: none. |
+| `securityCheck?` | `'enforce' \| 'document'` | `'document'` (the default): the schemes only go into the document and the typed client, and checking the credential is the app's. `'enforce'`: a request without the credential a route's `security` needs is also a 401. |
+| `version?` | `{ header: string; /** Where a version's endpoints are, below `api.base`, `{version}` in its last segment. Default `/v{version}`. */ path?: string; /** The version of a request without the header. Default: none (routed as its path says). */ default?: string; }` | Versions picked by a request header as well as by path: `{ header: 'Api-Version' }` routes `/users` with `Api-Version: 2` to `src/routes/v2/users` (`path`, below `api.base`: `'/v{version}'`), when it exists. |
 | `base?` | `string` | Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts` at `/v1/users`. Pages stay where their folders put them. Default: none. |
 | `validateResponses?` | `Env<boolean>` | Checks each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Default: on in `fyrqo dev` and tests, off in `preview` and production builds (which then carry none of it). |
 | `docs?` | `Omit<ApiDocsOptions, 'tryIt'> & { /** The API reference page. Default `false`. Guard it in `hooks.ts` if it needs auth. */ enabled?: Env<boolean>; /** Default `/docs/api`. */ path?: string; tryIt?: Env<boolean>; /** Write the page as static HTML at build time. */ staticExport?: { enabled: boolean; out?: string; }; }` |  |
@@ -2848,7 +2852,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `data?` | `DataOptions` | `ctx.kv` and `ctx.db` drivers (`{ kv: { driver: 'sqlite', path: 'data.db' } }`). |
 | `jobs?` | `JobsOptions & { dir?: string; }` | Background jobs and schedules (`src/jobs/<name>.ts`, RFC 0023): their folder (`dir`, in `srcDir`), the queue driver (`memory`, `database` on `ctx.db`, `cloudflare-queues`) and its bounds. |
 | `realtime?` | `{ heartbeat?: number; maxMessageBytes?: number; /** Bytes of outgoing frames one connection may have waiting before it is disconnected. Default 1 MiB. */ maxQueuedBytes?: number; transports?: ('websocket' \| 'sse')[]; }` | Realtime channels (`src/channels/*.ts`): heartbeat, message size limit, transports. |
-| `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs'> & { /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
+| `app?` | `Omit<AppOptions, 'dev' \| 'routes' \| 'cors' \| 'data' \| 'headers' \| 'jobs' \| 'api'> & { /** * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`. */ beforePaint?: string[]; /** The most bytes a before-paint script may have once minified. Default 4096. */ beforePaintMaxBytes?: number; }` | Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. |
 | `headers?` | `HeadersConfig` | Response headers by path, on every host and both runtimes: `{ '/*': { 'X-Robots-Tag': 'noindex' } }`. An exact path or a prefix ending in `*`; `null` removes a header. Applied in order, after `security`. |
 | `icon?` | `string \| IconConfig` | The app icon, from one SVG (best) or a PNG of at least 512×512: the build makes the favicon, the Apple touch icon, the manifest's icons and Tauri's icons from it, and adds their tags to every page. |
 | `og?` | `boolean \| OgOptions` | Link preview images for every prerendered page, and their `og:` / `twitter:` tags. `true` for the built-in card. |
@@ -2921,6 +2925,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `toJsonSchema` | `JsonSchemaConverter \| null` | `api.toJsonSchema`. |
 | `base` | `string \| undefined` | `api.base`, when set. |
 | `validateResponses` | `boolean` | `api.validateResponses` for this stage. |
+| `enforced` | `ApiOptions \| undefined` | What the runtimes enforce (`security`, `defaultSecurity`, `version`), when the app sets any. |
 
 #### `ResolvedConfig`
 
@@ -3061,6 +3066,7 @@ The typed client for the app's own endpoints. See [Serving some routes](/docs/ap
 | `backoff` | Exponential backoff with full jitter, for `createClient({ retry. |
 | `buildUrl` | Fills the path's params (`{name}` in an OpenAPI path, `[name]` in a route id) and appends the query (arrays repeat the key). |
 | `createClient` | Creates the typed client. |
+| `credentials` | Credentials for the typed client (`createClient({ auth. |
 | `isApiError` | Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI path, a contract or a `route()` handler). |
 
 #### `ApiError`
@@ -3111,6 +3117,19 @@ hooks apply to every call; a call's own `timeout` and `retry` win.
 function createClient<P = ApiPaths & RoutePaths>(options?: ClientOptions): Client<P>
 ```
 
+#### `credentials`
+
+Credentials for the typed client (`createClient({ auth: credentials((scheme) => token) })`). An operation that
+answers 401 with a challenge is remembered with the first scheme `hook` has a credential for, and from then on each
+call of it carries the credential from the start (`hook` is asked each time, so a refreshed token is sent). The
+call that got the 401 goes again, once, only when it is Fyrqo's own missing-credential problem: that one comes
+before the guards, hooks and handler, so nothing of the app ran. Any other 401 (a handler's, a guard's, after a
+write perhaps) is the answer. Operations that never answer 401 never get a credential.
+
+```ts
+function credentials(hook: AuthHook): ClientAuth
+```
+
 #### `isApiError`
 
 Whether `error` is an `ApiError`, typed for the endpoint named the way `ErrorOf` takes it (a route id, an OpenAPI
@@ -3129,10 +3148,13 @@ function isApiError<E = never, M extends HttpMethod = 'GET'>(error: unknown): er
 | `ApiResult` | What a call with `throw. |
 | `ApiSchemas` | Named schemas (`components.schemas`), filled in by the generated declarations. |
 | `ApiWebhooks` | The payload of each webhook the document lists (`api.webhooks`), by event name. |
+| `AuthHook` | The credential for `scheme` (a token, a key), or nothing to send none. |
+| `AuthScheme` | A scheme an operation asked for (a 401's `WWW-Authenticate`). |
 | `BackoffOptions` |  |
 | `Body` | The validated body of an operation, `undefined` without one. |
 | `CallOptions` | What one call may add, whatever the endpoint. |
 | `Client` |  |
+| `ClientAuth` | Credentials for the operations that declare `security` (`credentials()` makes one). |
 | `ClientOptions` |  |
 | `ClientRequest` | One try of a call, as the hooks see it. |
 | `Clients` | Other services' APIs, by the name `clients` gives each in the config. |
@@ -3200,6 +3222,30 @@ interface ApiWebhooks {
 }
 ```
 
+#### `AuthHook`
+
+The credential for `scheme` (a token, a key), or nothing to send none.
+
+```ts
+type AuthHook = (scheme: AuthScheme) => string | null | undefined | Promise<string | null | undefined>
+```
+
+#### `AuthScheme`
+
+A scheme an operation asked for (a 401's `WWW-Authenticate`): an `http` one (`bearer`, `basic`…, lower case),
+or an API key in a header, the query or a cookie.
+
+```ts
+type AuthScheme = {
+    type: 'http';
+    scheme: string;
+} | {
+    type: 'apiKey';
+    in: 'header' | 'query' | 'cookie';
+    name: string;
+}
+```
+
 #### `BackoffOptions`
 
 | Member | Type | What it is |
@@ -3230,6 +3276,16 @@ What one call may add, whatever the endpoint: these override the client's own.
 | `timeout?` | `number` | Milliseconds each try may take before it fails with a `TimeoutError` (`AbortSignal.timeout`). |
 | `retry?` | `RetryPolicy \| false` | When to try again (`backoff()`), or `false` for this call never to. |
 
+#### `ClientAuth`
+
+Credentials for the operations that declare `security` (`credentials()` makes one): `add` runs before each try,
+`challenge` on a 401, and says whether the call should go again once (nothing of the app ran), now with a credential.
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `add` | `(request: ClientRequest, operation: string): unknown` |  |
+| `challenge` | `(response: Response, operation: string): boolean \| Promise<boolean>` |  |
+
 #### `ClientOptions`
 
 | Member | Type | What it is |
@@ -3242,6 +3298,7 @@ What one call may add, whatever the endpoint: these override the client's own.
 | `onRequest?` | `RequestHook \| readonly RequestHook[]` | Before each try, in order: set a token or a tracing header on `request.init.headers`. |
 | `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
 | `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. |
+| `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. |
 
 #### `ClientRequest`
 
@@ -3480,7 +3537,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `OPENAPI_VERSION` | The OpenAPI version of the document `fyrqo/openapi` writes. |
 | `openapiDocument` | The OpenAPI 3.2 document for `routes`. |
 | `openapiPath` | `/blog/[slug]` → `/blog/{slug}`; `[...rest]` and `[[opt]]` → `{rest}`, `{opt}`. |
-| `operationSchemas` | Validation schemas per operation (`"GET /api/users/[id]"`), for the Rust runtime. |
+| `operationSchemas` | Validation schemas per operation (`"GET /api/users/[id]"`), with what the Rust runtime enforces of the rest of the spec (`security`, `deprecated`, `sunset`). |
 | `parseSearch` | Parses a query string with a route module's `search` schema, into `ctx.search`. |
 | `Problem` | The RFC 9457 body, for `responses. |
 | `problem` | An RFC 9457 problem response. |
@@ -3495,6 +3552,7 @@ Schemas, validated routes and the OpenAPI document. See [OpenAPI](/docs/openapi)
 | `schemaToTs` | A JSON Schema as a TS type; `$ref`s to named schemas point at `ApiSchemas`. |
 | `searchSchema` | The JSON Schema of a route module's `search` export; `{}` when its library has no JSON Schema form. |
 | `type` | A type for `route()`, `search` and the rest, with no validation. |
+| `undeclaredSchemes` | Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me. |
 | `useJsonSchemaConverter` | Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema. |
 | `validate` | Validates `value`; returns it with defaults filled in, plus any issues. |
 
@@ -3639,11 +3697,12 @@ function openapiPath(pattern: string): string
 
 #### `operationSchemas`
 
-Validation schemas per operation (`"GET /api/users/[id]"`), for the Rust runtime. `responses`: with the response
-schemas, when responses are checked (`api.validateResponses`).
+Validation schemas per operation (`"GET /api/users/[id]"`), with what the Rust runtime enforces of the rest of the
+spec (`security`, `deprecated`, `sunset`). `responses`: with the response schemas, when responses are checked
+(`api.validateResponses`).
 
 ```ts
-function operationSchemas(routes: RouteDef[], responses?: boolean): Record<string, ReturnType<typeof routeSchemas>>
+function operationSchemas(routes: RouteDef[], responses?: boolean): Record<string, OperationEntry>
 ```
 
 #### `parseSearch`
@@ -3855,6 +3914,15 @@ A type for `route()`, `search` and the rest, with no validation: the input is tr
 function type<T>(): TypeOnly<T>
 ```
 
+#### `undeclaredSchemes`
+
+Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me: oauth"`): a build error, as
+no request could pass them.
+
+```ts
+function undeclaredSchemes(routes: RouteDef[], schemes: Record<string, unknown>): string[]
+```
+
 #### `useJsonSchemaConverter`
 
 Registers the app's converter (`api.toJsonSchema` in the config), asked after the source's own JSON Schema.
@@ -3878,6 +3946,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | --- | --- |
 | `ApiErrorOf` | The `ApiError` a call can throw, a union narrowed by `status` (`isApiError<E>(e)` gives it). |
 | `ApiResult` | What a call with `throw. |
+| `ApiSecuritySchemes` | The security schemes of `api.security`, by name. |
 | `Body` | The validated body of an operation, `undefined` without one. |
 | `Client` |  |
 | `ClientOptions` |  |
@@ -3899,6 +3968,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `JsonSchemaSource` | A JSON Schema object. |
 | `ObjectOutput` | What an object parses to. |
 | `OpenApiOptions` |  |
+| `OperationEntry` | What `operations.json` holds of one `route()`. |
 | `Params` | A route's params (the same for every method), or a contract's. |
 | `ProblemDetails` |  |
 | `Query` | The validated query of an operation. |
@@ -3912,6 +3982,7 @@ function validate(schema: Schema, value: unknown, path?: string, strings?: boole
 | `RouteSpec` |  |
 | `RouteTypes` | What the typed client reads from a `route()` endpoint. |
 | `SchemaSource` | What a schema can be given as, wherever one goes. |
+| `SecurityName` | A name `route({ security })` takes. |
 | `SecurityScheme` |  |
 | `TypedRouteHandler` | A `route()` endpoint with its input and response types (for the typed client). |
 | `TypeOnly` | `type<T>()`. |
@@ -3931,6 +4002,16 @@ What a call with `throw: false` resolves to: `{ ok: true; data } | { ok: false; 
 
 ```ts
 type ApiResult<E, M extends HttpMethod = 'GET'> = Result<Op<E, M>, Field<Op<E, M>, 'response', unknown>>
+```
+
+#### `ApiSecuritySchemes`
+
+The security schemes of `api.security`, by name: filled in by the generated `.fyrqo/types/security.d.ts`, so
+`route({ security })` takes only their names.
+
+```ts
+interface ApiSecuritySchemes {
+}
 ```
 
 #### `Body`
@@ -3953,6 +4034,7 @@ type Body<E, M extends HttpMethod = 'POST'> = Field<Op<E, M>, 'body', undefined>
 | `onRequest?` | `RequestHook \| readonly RequestHook[]` | Before each try, in order: set a token or a tracing header on `request.init.headers`. |
 | `onResponse?` | `ResponseHook \| readonly ResponseHook[]` | On each answer, in order, before it is read: a hook may return another `Response`. |
 | `onError?` | `ErrorHook \| readonly ErrorHook[]` | Once per failed call, after its retries. |
+| `auth?` | `ClientAuth` | Credentials for operations that declare `security`: `credentials((scheme) => token)`, asked for the scheme a 401 challenges. Later calls of that operation carry it from the start; the refused call goes again with it only when the 401 is Fyrqo's own missing-credential problem, which comes before anything of the app runs. |
 
 #### `Contract`
 
@@ -4127,9 +4209,22 @@ type ObjectOutput<S extends Shape> = Simplify<{
 | `info` | `{ title: string; version: string; summary?: string; description?: string; contact?: { name?: string; url?: string; email?: string; }; license?: { name: string; identifier?: string; url?: string; }; }` |  |
 | `servers?` | `{ url: string; description?: string; }[]` |  |
 | `security?` | `Record<string, SecurityScheme>` | `components.securitySchemes`; operations name them in `security`. |
+| `defaultSecurity?` | `readonly string[]` | The document's `security`: the schemes of every operation that names none (`api.defaultSecurity`). |
 | `include?` | `string[]` | Path globs (`/api/*`) or tag names to include; default: every endpoint. |
 | `exclude?` | `string[]` | Path globs or tag names to leave out. |
 | `webhooks?` | `Record<string, WebhookSpec>` | Outgoing webhooks by event name (`order.paid`): the document's `webhooks` (`api.webhooks`). |
+
+#### `OperationEntry`
+
+What `operations.json` holds of one `route()`: its schemas, `security`, and its `Deprecation` and `Sunset`.
+
+```ts
+type OperationEntry = ReturnType<typeof routeSchemas> & {
+    security?: string[];
+    deprecation?: string;
+    sunset?: string;
+}
+```
 
 #### `Params`
 
@@ -4234,8 +4329,9 @@ type RoutePaths = {
 | `description?` | `string` |  |
 | `tags?` | `string[]` |  |
 | `operationId?` | `string` |  |
-| `deprecated?` | `boolean` |  |
-| `security?` | `string[]` | Security scheme names (from `api.openapi.security`) this operation needs; `[]` for none. |
+| `deprecated?` | `boolean \| Date \| string` | Marks the operation deprecated in the document. A date (a `Date`, or ISO `'2026-12-01'`) also sends `Deprecation: @<seconds>` (RFC 9745) on its answers, and the typed client warns in development. |
+| `sunset?` | `Date \| string` | When the operation goes away: a `Date` or ISO date, sent as the `Sunset` header (RFC 8594). |
+| `security?` | `readonly SecurityName[]` | The schemes of `api.security` a request needs one of (`['bearer']`); `[]` for none, over `api.defaultSecurity`. Without the credential it answers 401 with `WWW-Authenticate`; verifying it is the app's (a guard or a hook). |
 | `params?` | `P` |  |
 | `query?` | `Q` |  |
 | `body?` | `B` |  |
@@ -4261,6 +4357,14 @@ What a schema can be given as, wherever one goes.
 
 ```ts
 type SchemaSource = Schema<unknown> | StandardSchemaV1 | JsonSchemaSource
+```
+
+#### `SecurityName`
+
+A name `route({ security })` takes: a scheme of `api.security`, any string before `fyrqo sync` has named them.
+
+```ts
+type SecurityName = [keyof ApiSecuritySchemes] extends [never] ? string : keyof ApiSecuritySchemes & string
 ```
 
 #### `SecurityScheme`

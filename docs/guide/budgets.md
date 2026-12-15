@@ -45,6 +45,7 @@ export default defineConfig({
 | [`<Image>`](/docs/images) in an island | {{size:image}} | islands that render images (server-rendered images ship no JS) |
 | [Typed client](/docs/openapi#typed-client) (`createClient`) | {{size:client}} | islands that call the API |
 | Typed client with `backoff()` | {{size:client-retry}} | islands that retry failed calls |
+| Typed client with `credentials()` | {{size:client-auth}} | islands whose calls carry credentials |
 | Static page | **0 KB** | — |
 
 Shared code is split into chunks, and the browser caches them across pages, because every file under `/_fyrqo/` has a content hash and `Cache-Control: immutable`.
@@ -62,5 +63,6 @@ The Fyrqo repository checks its own bundles on every pull request (`bun run size
 | Client router | {{size:router}} | {{budget:router}} |
 | Typed client | {{size:client}} | {{budget:client}} |
 | Typed client with `backoff()` | {{size:client-retry}} | {{budget:client-retry}} |
+| Typed client with `credentials()` | {{size:client-auth}} | {{budget:client-auth}} |
 
 These numbers are measured when this site is built, by the same script.

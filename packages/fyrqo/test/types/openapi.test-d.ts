@@ -227,8 +227,12 @@ expectTypeOf<OpenApiOptions['info']>().toExtend<{ title: string; version: string
 expectTypeOf<SecurityScheme['type']>().toEqualTypeOf<
   'http' | 'apiKey' | 'oauth2' | 'openIdConnect' | 'mutualTLS'
 >()
+// Each entry: a route's schemas, and what the Rust runtime enforces of the rest of its spec.
 expectTypeOf(operationSchemas).returns.toEqualTypeOf<
-  Record<string, ReturnType<typeof routeSchemas>>
+  Record<
+    string,
+    ReturnType<typeof routeSchemas> & { security?: string[]; deprecation?: string; sunset?: string }
+  >
 >()
 expectTypeOf(schemaGaps).toEqualTypeOf<(routes: RouteDef[]) => string[]>()
 expectTypeOf(contractMismatches).toEqualTypeOf<(routes: RouteDef[]) => string[]>()

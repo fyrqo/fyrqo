@@ -94,6 +94,7 @@ import {
   notShared,
   waitUntil,
 } from './cache.ts'
+import { lifecycleOf, type Operation, operationOf, unauthorized, versionPath } from './contract.ts'
 import { cookieNamed, createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
 import {
@@ -715,18 +716,42 @@ function plainError(status: number, message: string, headers = new Headers()): R
 function varyOn(response: Response, field: string): Response {
   const vary = varyWith(response.headers.get('vary'), field)
   if (vary === null) return response
+  return editHeaders(response, (h) => h.set('vary', vary))
+}
+
+/** `edit` applied to the response's headers, or to a copy's when they are immutable (a fetched response). */
+function editHeaders(response: Response, edit: (headers: Headers) => void): Response {
   try {
-    response.headers.set('vary', vary)
+    edit(response.headers)
     return response
   } catch {
-    // Immutable headers (a fetched response): a copy that can carry it.
     if (isUpgrade(response)) return response
     const out = new Response(response.body, response)
-    out.headers.set('vary', vary)
+    edit(out.headers)
     const body = bodies.get(response)
     if (body !== undefined) bodies.set(out, body)
     return out
   }
+}
+
+/**
+ * An endpoint's answer, whatever gave it (the handler, a hook, a guard, an error): its operation's `Deprecation`
+ * and `Sunset` where it set none, and `Vary` on the version header when `api.version` picks endpoints by it.
+ * `operation` is `null` for a page's answer, which gets neither.
+ */
+function endpointAnswer(
+  response: Response,
+  operation: Operation | undefined | null,
+  versionHeader: string | undefined,
+): Response {
+  if (operation === null) return response
+  const missing = lifecycleOf(operation).filter(([k]) => !response.headers.has(k))
+  const out = missing.length
+    ? editHeaders(response, (h) => {
+        for (const [k, v] of missing) h.set(k, v)
+      })
+    : response
+  return versionHeader ? varyOn(out, versionHeader) : out
 }
 
 /** Copies headers set during the request (cookies, etc.) onto a response thrown or returned early. */
@@ -947,6 +972,8 @@ export function createHandler(app: App): Handler {
       )
     : undefined
   const builtins = new Map((app.options?.builtins ?? []).map((b) => [b.path, b]))
+  /** `api`: the security schemes and versions requests are checked and routed by (RFC 0019). */
+  const apiOptions = app.options?.api
   /** Origins allowed to post forms here: `trustedOrigins`, plus the CORS origins. */
   const trusted = [
     ...(app.options?.trustedOrigins ?? []),
@@ -1636,8 +1663,14 @@ export function createHandler(app: App): Handler {
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
     let found: ReturnType<typeof match>
+    // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
+    const versioned = versionPath(apiOptions?.version, request, url.pathname)
+    let byVersion = false
     try {
-      found = match(loc ? loc.path : url.pathname)
+      const picked = versioned === undefined ? null : match(versioned)
+      byVersion =
+        versioned !== undefined && !!picked?.route.endpoint && isServed(versioned, base.platform)
+      found = picked && byVersion ? picked : match(loc ? loc.path : url.pathname)
     } catch (e) {
       // `/blog/%E0`: a malformed escape in a param is the client's error (400), as in Rust.
       if (!(e instanceof URIError)) throw e
@@ -1646,7 +1679,10 @@ export function createHandler(app: App): Handler {
     // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
     const unknownLocale =
       loc?.notFound && found?.route.pattern.split('/')[1] !== url.pathname.split('/')[1]
-    if (!found || unknownLocale || !isServed(loc ? loc.path : url.pathname, base.platform)) {
+    if (
+      !found ||
+      (!byVersion && (unknownLocale || !isServed(loc ? loc.path : url.pathname, base.platform)))
+    ) {
       return fromThrown(notFound(), unrouted(base), headers, null)
     }
     // The request's context itself, not a copy: a spread would read every getter on it, and the request id is one
@@ -1661,8 +1697,14 @@ export function createHandler(app: App): Handler {
     const record = observed(request)
     if (record) record.route = route.pattern
     let leafAfter: readonly After[] | undefined
+    /** The endpoint's operation for this method, once the request is known to be for it; `null` for a page. */
+    let operation: Operation | undefined | null = null
     const routed = async (): Promise<Response> => {
       try {
+        const read = request.method === 'GET' || request.method === 'HEAD'
+        const wantsPage = route.page && read && wantsHtml(request)
+        // Known before the search is parsed: its 400 is the endpoint's answer too, as on the Rust runtime.
+        if (route.endpoint && !wantsPage) operation = operationOf(route.endpoint, request.method)
         // The route's `search` schema (the page's, else the endpoint's), as on the Rust runtime.
         const schema = route.page?.search ?? route.endpoint?.search
         if (schema !== undefined) {
@@ -1673,8 +1715,6 @@ export function createHandler(app: App): Handler {
           if ('response' in parsed) return withHeaders(parsed.response, headers)
           ctx.search = parsed.value
         }
-        const read = request.method === 'GET' || request.method === 'HEAD'
-        const wantsPage = route.page && read && wantsHtml(request)
         // A page and an endpoint at one URL: `Accept` picks the answer, so caches must key on it.
         const negotiated = read && route.page !== undefined && route.endpoint !== undefined
         const answer = (response: Response): Response =>
@@ -1710,6 +1750,9 @@ export function createHandler(app: App): Handler {
           }
           for (const [k, v] of limited.headers) headers.append(k, v)
         }
+        // A missing credential is a 401 before the guards and hooks that would verify it.
+        const denied = operation && unauthorized(apiOptions, operation, ctx)
+        if (denied) return answer(withHeaders(denied, headers))
         const guarding = guard(route, ctx, leaf)
         const guarded = guarding && (await guarding)
         if (guarded) return answer(withHeaders(guarded, headers))
@@ -1740,7 +1783,8 @@ export function createHandler(app: App): Handler {
           }
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
-          const fromCache = cachedRoute(route, ctx, headers, endpoint)
+          // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
+          const fromCache = byVersion ? undefined : cachedRoute(route, ctx, headers, endpoint)
           if (fromCache) return answer(await cached.serve(fromCache, ctx))
           return answer(
             withHeaders(await once(() => checkedAnswer(app, route, endpoint, ctx)), headers),
@@ -1758,7 +1802,7 @@ export function createHandler(app: App): Handler {
         return fromThrown(e, ctx, headers, route)
       }
     }
-    const response = await routed()
+    const response = endpointAnswer(await routed(), operation, apiOptions?.version?.header)
     const after = hooksOf(app.hooks?.after, route.layouts, layoutAfter, leafAfter)
     if (after.length === 0) return response
     try {

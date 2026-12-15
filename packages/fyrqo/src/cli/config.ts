@@ -7,12 +7,20 @@ import * as d from '#config/all-defaults'
 import { SQLITE_PATH } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
 import type { HeaderRule, HeadersConfig, SecurityConfig } from '#config/headers'
+import { isCookieName } from '#config/http'
 import { type PathPattern, patternOf, type RouteLists } from '#config/paths'
 import type { DataOptions, DriverOptions } from '#data'
-import type { JsonSchemaConverter, OpenApiOptions, WebhookSpec } from '#openapi'
+import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec } from '#openapi'
+import { basePrefix } from '#router/scan'
 import type { ServeOptions } from '#serve'
 import type { AppOptions, CorsOptions } from '#server'
-import type { JobsOptions, PathRule, RouteLists as SpecRouteLists } from '#spec'
+import type {
+  ApiOptions,
+  JobsOptions,
+  PathRule,
+  SecurityCheck,
+  RouteLists as SpecRouteLists,
+} from '#spec'
 import type { DepEquivalent } from './add.ts'
 import { resolveClients } from './clients.ts'
 import { type EnvConfig, type ResolvedEnv, resolveEnvConfig } from './env.ts'
@@ -243,7 +251,7 @@ export interface FyrqoConfig {
     transports?: ('websocket' | 'sse')[]
   }
   /** Document defaults: `lang`, speculation `prerender`, `viewTransitions`, extra `head`, before-paint scripts. */
-  app?: Omit<AppOptions, 'dev' | 'routes' | 'cors' | 'data' | 'headers' | 'jobs'> & {
+  app?: Omit<AppOptions, 'dev' | 'routes' | 'cors' | 'data' | 'headers' | 'jobs' | 'api'> & {
     /**
      * Modules that run in `<head>` before the first paint: paths in the app (`./src/before-paint.ts`) or package
      * specifiers. Each default-exports `beforePaint(fn)` from `fyrqo/before-paint`.
@@ -668,7 +676,7 @@ export interface ApiConfig {
     /** Default: the package.json name and version. */
     info?: OpenApiOptions['info']
     servers?: OpenApiOptions['servers']
-    /** `components.securitySchemes`. */
+    /** `components.securitySchemes`; `api.security` is the same map, and wins on a name both have. */
     security?: OpenApiOptions['security']
     include?: string[]
     exclude?: string[]
@@ -683,6 +691,31 @@ export interface ApiConfig {
    * in the document's `webhooks`. Sign each delivery with `sign()` from `fyrqo/server`.
    */
   webhooks?: Record<string, WebhookSpec>
+  /**
+   * Security schemes by name (OpenAPI Security Scheme objects: `{ bearer: { type: 'http', scheme: 'bearer' } }`):
+   * the document's `components.securitySchemes`, and what `route({ security: ['bearer'] })` names. With
+   * `securityCheck: 'enforce'`, such a route answers 401 with `WWW-Authenticate` when the request has no credential
+   * where the scheme says; verifying one is the app's, in a guard or a `before` hook.
+   */
+  security?: Record<string, SecurityScheme>
+  /** The schemes of every endpoint whose `route()` names none (`['bearer']`); `security: []` opens one. Default: none. */
+  defaultSecurity?: string[]
+  /**
+   * `'document'` (the default): the schemes only go into the document and the typed client, and checking the
+   * credential is the app's. `'enforce'`: a request without the credential a route's `security` needs is also a 401.
+   */
+  securityCheck?: 'enforce' | 'document'
+  /**
+   * Versions picked by a request header as well as by path: `{ header: 'Api-Version' }` routes `/users` with
+   * `Api-Version: 2` to `src/routes/v2/users` (`path`, below `api.base`: `'/v{version}'`), when it exists.
+   */
+  version?: {
+    header: string
+    /** Where a version's endpoints are, below `api.base`, `{version}` in its last segment. Default `/v{version}`. */
+    path?: string
+    /** The version of a request without the header. Default: none (routed as its path says). */
+    default?: string
+  }
   /**
    * Serves every endpoint under this prefix without moving its folder: `'/v1'` answers `src/routes/users/+server.ts`
    * at `/v1/users`. Pages stay where their folders put them. Default: none.
@@ -729,6 +762,8 @@ export interface ResolvedApi {
   base: string | undefined
   /** `api.validateResponses` for this stage. */
   validateResponses: boolean
+  /** What the runtimes enforce (`security`, `defaultSecurity`, `version`), when the app sets any. */
+  enforced: ApiOptions | undefined
 }
 
 async function resolveApi(
@@ -747,6 +782,8 @@ async function resolveApi(
     stage,
     stage === 'dev' ? d.API_VALIDATE_RESPONSES_DEV : d.API_VALIDATE_RESPONSES,
   )
+  const security = { ...o?.security, ...api?.security }
+  const enforced = enforcedApi(security, api, base)
   if (!openapiOn && !docsOn)
     return {
       document: null,
@@ -756,6 +793,7 @@ async function resolveApi(
       toJsonSchema,
       base,
       validateResponses,
+      enforced,
     }
   let info = o?.info
   if (!info) {
@@ -768,7 +806,8 @@ async function resolveApi(
   const document: OpenApiOptions = {
     info,
     ...(o?.servers ? { servers: o.servers } : {}),
-    ...(o?.security ? { security: o.security } : {}),
+    ...(Object.keys(security).length > 0 ? { security } : {}),
+    ...(api?.defaultSecurity ? { defaultSecurity: api.defaultSecurity } : {}),
     ...(o?.include ? { include: o.include } : {}),
     ...(o?.exclude ? { exclude: o.exclude } : {}),
     ...(api?.webhooks ? { webhooks: api.webhooks } : {}),
@@ -794,6 +833,90 @@ async function resolveApi(
     toJsonSchema,
     base,
     validateResponses,
+    enforced,
+  }
+}
+
+/** A scheme as the runtimes check it: only what says where the credential is. */
+const securityCheck = (scheme: SecurityScheme): SecurityCheck => ({
+  type: scheme.type,
+  ...(scheme.scheme === undefined ? {} : { scheme: scheme.scheme }),
+  ...(scheme.in === undefined ? {} : { in: scheme.in }),
+  ...(scheme.name === undefined ? {} : { name: scheme.name }),
+})
+
+/**
+ * `api.security`, `api.defaultSecurity` and `api.version` as both runtimes read them (`options.json`). A default
+ * naming an undeclared scheme, or a version path without `{version}` in its last segment, is an error: either would
+ * leave endpoints open, or unreachable, without saying so.
+ */
+function enforcedApi(
+  security: Record<string, SecurityScheme>,
+  api: ApiConfig | undefined,
+  base: string | undefined,
+): ApiOptions | undefined {
+  const unknown = (api?.defaultSecurity ?? []).filter((n) => !Object.hasOwn(security, n))
+  if (unknown.length > 0)
+    throw new Error(
+      `[fyrqo] api.defaultSecurity names schemes api.security does not declare: ${unknown.join(', ')}`,
+    )
+  const keyless = Object.entries(security)
+    .filter(
+      ([, s]) => s.type === 'apiKey' && !(s.in === 'query' ? s.name : isCookieName(s.name ?? '')),
+    )
+    .map(([n]) => n)
+  if (keyless.length > 0)
+    throw new Error(
+      `[fyrqo] api.security: an apiKey scheme needs a \`name\` (a header or cookie name is a token): ${keyless.join(', ')}`,
+    )
+  const out: ApiOptions = {}
+  if (Object.keys(security).length > 0)
+    out.security = Object.fromEntries(
+      Object.entries(security).map(([name, scheme]) => [name, securityCheck(scheme)]),
+    )
+  if (api?.defaultSecurity) out.defaultSecurity = api.defaultSecurity
+  if (api?.securityCheck) out.securityCheck = api.securityCheck
+  const v = api?.version
+  if (v) {
+    // Every request reads it: a name that is no header name would fail them all.
+    if (!isCookieName(v.header))
+      throw new Error(
+        `[fyrqo] api.version.header must be a header name: ${JSON.stringify(v.header)}`,
+      )
+    const path = v.path ?? d.API_VERSION_PATH
+    const at = path.lastIndexOf('/')
+    const segment = path.slice(at + 1)
+    if (
+      !path.startsWith('/') ||
+      path.split('{version}').length !== 2 ||
+      !segment.includes('{version}')
+    )
+      throw new Error(
+        `[fyrqo] api.version.path must start with / and have {version} once, in its last segment: ${JSON.stringify(path)}`,
+      )
+    out.version = {
+      header: v.header,
+      prefix: basePrefix(base) + path.slice(0, at).replace(/\/+$/, ''),
+      segment,
+      ...(v.default === undefined ? {} : { default: v.default }),
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** `rust` with its defaults; `genDir` is relative to the project root. */
+function resolveRust(
+  root: string,
+  workDir: string,
+  rust: RustOptions | undefined,
+): ResolvedConfig['rust'] {
+  return {
+    targetDir: expandHome(rust?.targetDir ?? d.RUST_TARGET_DIR),
+    jobs: rust?.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
+    release: rust?.release ?? d.RUST_RELEASE,
+    binary: rust?.binary ?? d.RUST_BINARY,
+    genDir: rust?.genDir ? join(root, rust.genDir) : join(workDir, 'rust'),
+    ...(rust?.fyrqo ? { fyrqo: rust.fyrqo } : {}),
   }
 }
 
@@ -990,6 +1113,7 @@ export async function loadConfig(
     ...appOptions
   } = config.app ?? {}
   const app = config.navigation ? { ...appOptions, navigation: config.navigation } : appOptions
+  const api = await resolveApi(root, config.api, stage)
   const resolved: ResolvedConfig = {
     root,
     stage,
@@ -999,16 +1123,9 @@ export async function loadConfig(
     typescript: config.typescript ?? {},
     portable: config.portable ?? d.PORTABLE,
     deps: { map: config.deps?.map ?? {} },
-    api: await resolveApi(root, config.api, stage),
+    api,
     clients: resolveClients(root, config.clients),
-    rust: {
-      targetDir: expandHome(config.rust?.targetDir ?? d.RUST_TARGET_DIR),
-      jobs: config.rust?.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)),
-      release: config.rust?.release ?? d.RUST_RELEASE,
-      binary: config.rust?.binary ?? d.RUST_BINARY,
-      genDir: config.rust?.genDir ? join(root, config.rust.genDir) : join(workDir, 'rust'),
-      ...(config.rust?.fyrqo ? { fyrqo: config.rust.fyrqo } : {}),
-    },
+    rust: resolveRust(root, workDir, config.rust),
     app: {
       ...app,
       ...(routes ? { routes } : {}),
@@ -1017,6 +1134,7 @@ export async function loadConfig(
       ...(config.realtime ? { realtime: config.realtime } : {}),
       ...(config.jobs ? { jobs: jobOptions(config.jobs) } : {}),
       ...(config.routes?.invalidSearch ? { invalidSearch: config.routes.invalidSearch } : {}),
+      ...(api.enforced ? { api: api.enforced } : {}),
     },
     beforePaint: { modules: beforePaint, maxBytes: beforePaintMaxBytes },
     headers: config.headers ?? {},

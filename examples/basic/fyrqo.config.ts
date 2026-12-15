@@ -11,6 +11,14 @@ export default defineConfig({
   api: {
     openapi: { enabled: true, info: { title: 'Fyrqo basic example', version: '1.0.0' } },
     docs: { enabled: true },
+    // /api/v1/greeting needs one of these, checked (`enforce`: a 401 without one); `Api-Version: 2` picks
+    // src/routes/api/v2 for /api/greeting.
+    securityCheck: 'enforce',
+    security: {
+      bearer: { type: 'http', scheme: 'bearer' },
+      apiKey: { type: 'apiKey', in: 'header', name: 'X-Api-Key' },
+    },
+    version: { header: 'Api-Version', path: '/api/v{version}' },
   },
   // `ctx.db` for /api/notes: SQLite in memory (a file path keeps the data).
   data: { db: { driver: 'sqlite' } },

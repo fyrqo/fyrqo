@@ -11,6 +11,7 @@ export const AREAS = {
   cli: {},
   compiler: { rust: 'rust/index.ts' },
   config: {
+    api: 'api.ts',
     defaults: 'defaults.ts',
     'defaults-assets': 'defaults/assets.ts',
     'defaults-hosts': 'defaults/hosts.ts',

@@ -15,6 +15,7 @@
  *   preference:  `preference()` from fyrqo/store; core excluded
  *   client:      `createClient` from fyrqo/client, as an island calling the API loads it
  *   client-retry: `createClient` with `backoff()`, the retry policy only apps that retry load
+ *   client-auth: `createClient` with `credentials()`, what only apps whose calls carry credentials load
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -154,9 +155,15 @@ export const BUDGETS = {
   preference: 0.75 * 1024,
   // Measured from RFC 0019's typed errors on: 821 B before them. Typed errors (`throw: false`), `timeout`, the hooks
   // and the retry loop are in `createClient` (+496 B, 1,317 B); the retry policy is `backoff()`, its own module.
-  client: 1.3 * 1024,
-  // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B).
-  'client-retry': 1.67 * 1024,
+  // 1.3 KB until operations that declare `security` (RFC 0019 step 9): the `auth` hook's two calls and the one
+  // try again after a 401 are in `createClient` (+77 B, 1,386 B); `credentials()` is its own module.
+  client: 1.36 * 1024,
+  // `backoff()`: exponential backoff with full jitter, idempotent methods, `Retry-After` (+387 B, 1,704 B). 1.67 KB
+  // until the `auth` hook (+77 B, 1,768 B).
+  'client-retry': 1.73 * 1024,
+  // `credentials()`: the `WWW-Authenticate` challenges, and the credential where each scheme says (+482 B, 1,868 B).
+  // Then only Fyrqo's own missing-credential 401 is sent again, read from the problem's `type` (+38 B, 1,906 B).
+  'client-auth': 1.87 * 1024,
 }
 
 export interface Size {
@@ -267,6 +274,10 @@ export async function measureSizes(): Promise<Size[]> {
       await measure(
         'client-retry',
         `export { backoff, createClient } from ${q('#openapi/client')}`,
+      ),
+      await measure(
+        'client-auth',
+        `export { createClient, credentials } from ${q('#openapi/client')}`,
       ),
     ]
   } finally {

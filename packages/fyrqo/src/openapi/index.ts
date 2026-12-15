@@ -17,11 +17,13 @@ export {
   contractMismatches,
   OPENAPI_VERSION,
   type OpenApiOptions,
+  type OperationEntry,
   openapiDocument,
   openapiPath,
   operationSchemas,
   type SecurityScheme,
   schemaGaps,
+  undeclaredSchemes,
   type WebhookSpec,
 } from './document.ts'
 export type {
@@ -43,6 +45,7 @@ export type {
   ResponseOf,
 } from './helpers.ts'
 export {
+  type ApiSecuritySchemes,
   invalid,
   Problem,
   type ProblemDetails,
@@ -57,6 +60,7 @@ export {
   readInput,
   route,
   routeSchemas,
+  type SecurityName,
   searchSchema,
   type TypedRouteHandler,
 } from './route.ts'

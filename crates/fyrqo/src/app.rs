@@ -900,7 +900,7 @@ fn with_status(mut r: Response, status: u16) -> Response {
 
 /// Copies headers set during the request (cookies...) onto an early response.
 /// Adds `field` to the response's `Vary` unless it's there (or `*`).
-fn vary_on(mut r: Response, field: &'static str) -> Response {
+fn vary_on(mut r: Response, field: &str) -> Response {
     let vary: Vec<&str> = r.headers().get_all(header::VARY).iter().filter_map(|v| v.to_str().ok()).collect();
     if let Some(v) = crate::http_rules::vary_with(Some(&vary.join(", ")), field)
         && let Ok(v) = HeaderValue::from_str(&v)
@@ -1503,17 +1503,31 @@ impl Inner {
             return with_headers(r, &Self::out_headers(&base));
         }
         let loc = base.resolution.clone();
-        let found = match self.matcher.find(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str())) {
-            Ok(f) => f,
-            Err(_) => return self.from_thrown(crate::error(400, "Malformed URL"), &base, None).await,
+        // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
+        let rule = self.options.api.as_ref().and_then(|a| a.version.as_ref());
+        let versioned =
+            rule.and_then(|r| crate::api_rules::versioned_path(r, &base.url.pathname, base.header(&r.header)));
+        let picked = versioned.as_deref().and_then(|p| match self.matcher.find(p) {
+            Ok(Some(f)) if f.0.endpoint.is_some() && self.served(p, &*base.platform) => Some(f),
+            _ => None,
+        });
+        let by_version = picked.is_some();
+        let found = match picked {
+            Some(f) => Some(f),
+            None => match self.matcher.find(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str())) {
+                Ok(f) => f,
+                Err(_) => return self.from_thrown(crate::error(400, "Malformed URL"), &base, None).await,
+            },
         };
         // `/es-xx/…`, a locale the app doesn't have: not the source's page under another URL.
         let first = |p: &str| p.split('/').nth(1).map(str::to_string);
         let unknown_locale = loc.as_ref().is_some_and(|l| l.not_found)
             && found.as_ref().is_some_and(|(r, _)| first(&r.pattern) != first(&base.url.pathname));
         let Some((route, params)) = found.filter(|_| {
-            !unknown_locale
-                && self.served(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str()), &*base.platform)
+            by_version
+                || (!unknown_locale
+                    && self
+                        .served(loc.as_ref().map_or(base.url.pathname.as_str(), |l| l.path.as_str()), &*base.platform))
         }) else {
             return self.from_thrown(crate::not_found(), &base, None).await;
         };
@@ -1522,10 +1536,11 @@ impl Inner {
             let _ = o.route.set(route.pattern.clone());
         }
         let ctx = base.routed(params, Some(Arc::from(route.pattern.as_str())));
-        let response = match self.serve_route(&route, &ctx).await {
+        let response = match self.serve_route(&route, &ctx, by_version).await {
             Ok(r) => r,
             Err(e) => self.from_thrown(e, &ctx, Some(&route)).await,
         };
+        let response = self.endpoint_answer(&route, &ctx, response);
         // `after` hooks, on any answer (error pages too): the route's, the layouts' innermost first, the global ones.
         let own = Leaf::of(&route, wants_page(&route, &ctx)).after;
         let after: Vec<&AfterFn> =
@@ -1563,7 +1578,74 @@ impl Inner {
         ctx.timed(Phase::Hooks, run_befores(&hooks, ctx)).await
     }
 
-    async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>) -> Result<Response> {
+    /// An endpoint's answer, whatever gave it (the handler, a hook, a guard, an error): its operation's
+    /// `Deprecation` and `Sunset` where it set none, and `Vary` on the version header when `api.version` picks
+    /// endpoints by it. A page's answer gets neither.
+    fn endpoint_answer(&self, route: &Route, ctx: &Ctx, mut r: Response) -> Response {
+        if route.endpoint.is_none() || wants_page(route, ctx) {
+            return r;
+        }
+        if let Some(op) = self.operation(route, ctx).and_then(|(_, op)| op) {
+            for (name, value) in [
+                (header::HeaderName::from_static("deprecation"), &op.deprecation),
+                (header::HeaderName::from_static("sunset"), &op.sunset),
+            ] {
+                if let Some(v) = value
+                    && !r.headers().contains_key(&name)
+                    && let Ok(v) = HeaderValue::from_str(v)
+                {
+                    r.headers_mut().insert(name, v);
+                }
+            }
+        }
+        match self.options.api.as_ref().and_then(|a| a.version.as_ref()) {
+            Some(rule) => vary_on(r, &rule.header),
+            None => r,
+        }
+    }
+
+    /// The endpoint's method for this request (`HEAD` is `GET`'s), and its `operations.json` entry; `None` when the
+    /// endpoint has no handler for it.
+    fn operation(&self, route: &Route, ctx: &Ctx) -> Option<(String, Option<&crate::schema::Operation>)> {
+        let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
+        if !route.endpoint.as_ref()?.handlers.contains_key(&method) {
+            return None;
+        }
+        let op = self.operations.get(&format!("{method} {}", route.pattern));
+        Some((method, op))
+    }
+
+    /// The 401 of an endpoint method whose `security` (or `api.defaultSecurity`) finds no credential in the
+    /// request: an RFC 9457 problem with the `WWW-Authenticate` challenges of its schemes.
+    fn unauthorized(&self, route: &Route, ctx: &Ctx) -> Option<Response> {
+        let (_, op) = self.operation(route, ctx)?;
+        let api = self.options.api.as_ref();
+        // `api.securityCheck: 'document'`: the schemes are the document's and the client's, and the app checks alone.
+        let document = match api.and_then(|a| a.security_check) {
+            Some(check) => check == crate::spec::ApiOptionsSecurityCheck::Document,
+            None => d::API_SECURITY_CHECK == "document",
+        };
+        if document {
+            return None;
+        }
+        let names = op.and_then(|o| o.security.as_ref()).or_else(|| api.and_then(|a| a.default_security.as_ref()))?;
+        let challenge =
+            crate::api_rules::missing_credential(names, api.and_then(|a| a.security.as_ref()), &CtxCredentials(ctx))?;
+        ctx.audit("security.missing", Value::object([("route", Value::str(route.id.as_str()))]));
+        let mut r = crate::schema::typed_problem(
+            crate::api_rules::MISSING_CREDENTIAL_TYPE,
+            401,
+            crate::http_rules::status_title(401),
+            Some(crate::api_rules::MISSING_CREDENTIAL),
+            None,
+        );
+        if !challenge.is_empty() {
+            set_header(r.headers_mut(), "www-authenticate", &challenge);
+        }
+        Some(r)
+    }
+
+    async fn serve_route(self: &Arc<Self>, route: &Arc<Route>, ctx: &Arc<Ctx>, by_version: bool) -> Result<Response> {
         // The route's `search` schema (the page's, else the endpoint's), from operations.json.
         if let Some(op) = self.operations.get(&format!("SEARCH {}", route.pattern)) {
             let strict = matches!(self.options.invalid_search, Some(crate::spec::AppOptionsInvalidSearch::Status400));
@@ -1618,6 +1700,10 @@ impl Inner {
                 crate::rate_limit::append(&mut h, &limited);
             }
         }
+        // A missing credential is a 401 before the guards and hooks that would verify it.
+        if !wants_page && let Some(r) = self.unauthorized(route, ctx) {
+            return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
+        }
         // The route's guards, outermost layout first: `false` is a 403, a thrown redirect or error answers.
         let guards: Vec<&LoadFn> = route.layouts.iter().filter_map(|l| l.guard.as_ref()).chain(leaf).collect();
         if !guards.is_empty() {
@@ -1633,7 +1719,8 @@ impl Inner {
             }
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
-                if let Some(rule) = self.cached_rule(route, true).filter(|_| self.may_cache(get, ctx)) {
+                // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
+                if let Some(rule) = self.cached_rule(route, true).filter(|_| !by_version && self.may_cache(get, ctx)) {
                     return self.from_cache(route, ctx, true, rule).await.map(answer);
                 }
                 // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
@@ -2379,6 +2466,21 @@ pub(crate) fn report_error(
 fn wants_page(route: &Route, ctx: &Ctx) -> bool {
     let get = ctx.method == Method::GET || ctx.method == Method::HEAD;
     route.page.is_some() && get && wants_html(&ctx.headers)
+}
+
+/// A request's headers, query and cookies, where `api.security` looks for a credential.
+struct CtxCredentials<'a>(&'a Ctx);
+
+impl crate::api_rules::CredentialSource for CtxCredentials<'_> {
+    fn header(&self, name: &str) -> Option<String> {
+        self.0.header(name).map(str::to_string)
+    }
+    fn query(&self, name: &str) -> Option<String> {
+        self.0.query(name)
+    }
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.0.cookie(name)
+    }
 }
 
 /// What the module that answers (the page, or the endpoint) adds around its handler.

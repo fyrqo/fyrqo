@@ -119,10 +119,14 @@ export async function run(args: string[]): Promise<void> {
       relative(root, join(config.workDir, ...path))
         .split(sep)
         .join('/')
-    writeAppTypes(config.workDir, {
-      hooksFile: hooksModule(config.hooksFile),
-      data: config.app.data,
-    })
+    writeAppTypes(
+      config.workDir,
+      {
+        hooksFile: hooksModule(config.hooksFile),
+        data: config.app.data,
+      },
+      Object.keys(config.app.api?.security ?? {}),
+    )
     if (config.routes.types) {
       const r = await writeRouteTypes(config.workDir, config.routesDir, {
         channels: channelFiles(config.channelsDir),

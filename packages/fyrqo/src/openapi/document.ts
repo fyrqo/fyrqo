@@ -4,6 +4,8 @@
  * exact document.
  */
 
+import { lifecycleHeaders } from '#config/api'
+import { isRecord } from '#config/guards'
 import { STATUS_TITLES } from '#config/http'
 import type { RouteDef } from '#router'
 import { Problem, type RouteHandler, responseSpec, routeSchemas, searchSchema } from './route.ts'
@@ -52,6 +54,8 @@ export interface OpenApiOptions {
   servers?: { url: string; description?: string }[]
   /** `components.securitySchemes`; operations name them in `security`. */
   security?: Record<string, SecurityScheme>
+  /** The document's `security`: the schemes of every operation that names none (`api.defaultSecurity`). */
+  defaultSecurity?: readonly string[]
   /** Path globs (`/api/*`) or tag names to include; default: every endpoint. */
   include?: string[]
   /** Path globs or tag names to leave out. */
@@ -220,9 +224,7 @@ export function openapiDocument(
         }
       if (Object.keys(responses).length === 0) responses.default = { description: 'Response' }
       op.responses = responses
-      if (spec.security)
-        op.security =
-          spec.security.length === 0 ? [] : spec.security.map((name) => ({ [name]: [] }))
+      if (spec.security) op.security = requirements(spec.security)
       paths[path] ??= {}
       ;(paths[path] as Record<string, unknown>)[method.toLowerCase()] = op
     }
@@ -230,6 +232,7 @@ export function openapiDocument(
   const doc: Record<string, unknown> = { openapi: OPENAPI_VERSION, info: options.info }
   if (options.servers && options.servers.length > 0) doc.servers = options.servers
   if (tags.length > 0) doc.tags = tags.map((name) => ({ name }))
+  if (options.defaultSecurity) doc.security = requirements(options.defaultSecurity)
   doc.paths = paths
   if (options.webhooks && Object.keys(options.webhooks).length > 0)
     doc.webhooks = webhookItems(options.webhooks, of)
@@ -243,6 +246,10 @@ export function openapiDocument(
   if (Object.keys(comp).length > 0) doc.components = comp
   return doc
 }
+
+/** Security requirements: any one of the schemes (`[{ bearer: [] }, { apiKey: [] }]`); `[]` for none. */
+const requirements = (names: readonly string[]): Record<string, string[]>[] =>
+  names.map((name) => ({ [name]: [] }))
 
 /** `webhooks`: one `post` per event, its body the payload's schema, in name order. */
 function webhookItems(
@@ -271,19 +278,32 @@ function webhookItems(
   return out
 }
 
+/** What `operations.json` holds of one `route()`: its schemas, `security`, and its `Deprecation` and `Sunset`. */
+export type OperationEntry = ReturnType<typeof routeSchemas> & {
+  security?: string[]
+  deprecation?: string
+  sunset?: string
+}
+
 /**
- * Validation schemas per operation (`"GET /api/users/[id]"`), for the Rust runtime. `responses`: with the response
- * schemas, when responses are checked (`api.validateResponses`).
+ * Validation schemas per operation (`"GET /api/users/[id]"`), with what the Rust runtime enforces of the rest of the
+ * spec (`security`, `deprecated`, `sunset`). `responses`: with the response schemas, when responses are checked
+ * (`api.validateResponses`).
  */
 export function operationSchemas(
   routes: RouteDef[],
   responses = false,
-): Record<string, ReturnType<typeof routeSchemas>> {
-  const out: Record<string, ReturnType<typeof routeSchemas>> = {}
+): Record<string, OperationEntry> {
+  const out: Record<string, OperationEntry> = {}
   for (const r of routes) {
     for (const method of METHODS) {
-      const fn = r.endpoint?.[method] as Partial<RouteHandler> | undefined
-      if (fn?.openapi) out[`${method} ${r.pattern}`] = routeSchemas(fn.openapi, responses)
+      const spec = (r.endpoint?.[method] as Partial<RouteHandler> | undefined)?.openapi
+      if (!spec) continue
+      out[`${method} ${r.pattern}`] = {
+        ...routeSchemas(spec, responses),
+        ...(spec.security ? { security: [...spec.security] } : {}),
+        ...lifecycleHeaders(spec.deprecated, spec.sunset),
+      }
     }
     const action = actionSpec(r)
     if (action) out[`ACTION ${r.pattern}`] = routeSchemas(action)
@@ -340,5 +360,23 @@ export function contractMismatches(routes: RouteDef[]): string[] {
     // Forms post: a page action's contract is a `POST` to the page.
     check(r.page?.action, 'POST', 'ACTION', r.pattern)
   }
+  return out
+}
+
+/**
+ * Endpoints whose `route({ security })` names a scheme `schemes` lacks (`"GET /api/me: oauth"`): a build error, as
+ * no request could pass them.
+ */
+export function undeclaredSchemes(routes: RouteDef[], schemes: Record<string, unknown>): string[] {
+  const out: string[] = []
+  for (const r of routes)
+    for (const method of METHODS) {
+      const fn: unknown = r.endpoint?.[method]
+      const spec: unknown = typeof fn === 'function' ? Reflect.get(fn, 'openapi') : undefined
+      const security: unknown = isRecord(spec) ? spec.security : undefined
+      for (const name of Array.isArray(security) ? security : [])
+        if (typeof name === 'string' && !Object.hasOwn(schemes, name))
+          out.push(`${method} ${r.pattern}: ${name}`)
+    }
   return out
 }

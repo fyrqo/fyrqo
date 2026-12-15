@@ -1128,6 +1128,34 @@ export const configSpec: Spec = {
           "Check each endpoint's answer against the schema its `responses` declare for the status: a JSON body that doesn't match becomes a 500 problem naming the operation and the fields. Both runtimes.",
           { dev: d.API_VALIDATE_RESPONSES_DEV, production: d.API_VALIDATE_RESPONSES },
         ),
+        security: {
+          type: 'record',
+          of: { type: 'object', keys: {}, open: true },
+          doc: "Security schemes by name (OpenAPI Security Scheme objects): the document's `components.securitySchemes`, and the names `route({ security })` takes. With `securityCheck: 'enforce'`, such a route answers 401 with `WWW-Authenticate` when the credential is missing from where the scheme says; verifying it is the app's. Both runtimes.",
+        },
+        defaultSecurity: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: "The schemes of every endpoint whose `route()` names none (the document's `security`); `security: []` opens one. Both runtimes.",
+        },
+        securityCheck: {
+          type: 'enum',
+          values: ['enforce', 'document'],
+          doc: "What a route's `security` does: `document` only puts the schemes in the document and the typed client, and checking the credential is the app's; `enforce` also answers 401 with `WWW-Authenticate` when the credential is missing. Both runtimes.",
+          default: d.API_SECURITY_CHECK,
+        },
+        version: {
+          type: 'object',
+          doc: 'Versions picked by a request header as well as by path: the header names the folder an endpoint is answered from. Both runtimes.',
+          keys: {
+            header: { type: 'string', doc: 'The request header (`Api-Version`).' },
+            path: str(
+              "Where a version's endpoints are, below `base`; `{version}` is the header's value.",
+              d.API_VERSION_PATH,
+            ),
+            default: { type: 'string', doc: 'The version of a request without the header.' },
+          },
+        },
         toJsonSchema: {
           type: 'any',
           doc: "A function that turns another library's schema into JSON Schema, for the document and the Rust runtime, when the library has no Standard JSON Schema of its own.",

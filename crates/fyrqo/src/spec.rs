@@ -44,6 +44,42 @@ impl<T: serde::Serialize> serde::Serialize for Toggle<T> {
     }
 }
 
+/// What the runtimes enforce of `api`: security schemes and versions (RFC 0019).
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct ApiOptions {
+    /// `api.security` by name: what a `route({ security })` checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<IndexMap<String, SecurityCheck>>,
+    /// `api.defaultSecurity`: the schemes of every endpoint whose `route()` names none.
+    #[serde(rename = "defaultSecurity", default, skip_serializing_if = "Option::is_none")]
+    pub default_security: Option<Vec<String>>,
+    /// `api.securityCheck`: `enforce` answers 401 to a request without the credential; `document` only documents the schemes. Default `API_SECURITY_CHECK`.
+    #[serde(rename = "securityCheck", default, skip_serializing_if = "Option::is_none")]
+    pub security_check: Option<ApiOptionsSecurityCheck>,
+    /// `api.version`: a request whose header names a version is routed to that version's endpoint (`/users` → `/v2/users`) when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<VersionRule>,
+}
+
+/// `api.securityCheck`: `enforce` answers 401 to a request without the credential; `document` only documents the schemes. Default `API_SECURITY_CHECK`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum ApiOptionsSecurityCheck {
+    #[serde(rename = "enforce")]
+    Enforce,
+    #[serde(rename = "document")]
+    Document,
+}
+
+impl ApiOptionsSecurityCheck {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ApiOptionsSecurityCheck::Enforce => "enforce",
+            ApiOptionsSecurityCheck::Document => "document",
+        }
+    }
+}
+
 /// `options.json`: the app options from `fyrqo.config.ts`, as both runtimes read them.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct AppOptions {
@@ -128,6 +164,8 @@ pub struct AppOptions {
     /// Rate limits by path (`/login`, `/api/*`), counted in `ctx.kv`. A route's `export const rateLimit` adds its own.
     #[serde(rename = "rateLimit", default, skip_serializing_if = "Option::is_none")]
     pub rate_limit: Option<IndexMap<String, RateLimitRule>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api: Option<ApiOptions>,
     /// Set by `fyrqo dev`.
     #[serde(default)]
     pub dev: bool,
@@ -789,6 +827,15 @@ pub struct Operation {
     /// Status (or `default`) → schema of the response body, when responses are checked (`api.validateResponses`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub responses: Option<IndexMap<String, serde_json::Value>>,
+    /// The `route()`'s `security`: scheme names of `api.security`, any one of which lets a request through; `[]` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<Vec<String>>,
+    /// The `Deprecation` header its answers carry (RFC 9745, `@` and Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecation: Option<String>,
+    /// The `Sunset` header its answers carry (RFC 8594, an HTTP-date).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sunset: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
@@ -1019,6 +1066,72 @@ impl ScriptReason {
     }
 }
 
+/// A security scheme of `api.security`, as both runtimes check a request for its credential (present, not verified).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct SecurityCheck {
+    /// The OpenAPI Security Scheme type.
+    pub r#type: SecurityCheckType,
+    /// `http`: the `Authorization` scheme (`bearer`, `basic`...), any case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
+    /// `apiKey`: where the key is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#in: Option<SecurityCheckIn>,
+    /// `apiKey`: the header, query parameter or cookie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// `apiKey`: where the key is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum SecurityCheckIn {
+    #[serde(rename = "header")]
+    Header,
+    #[serde(rename = "query")]
+    Query,
+    #[serde(rename = "cookie")]
+    Cookie,
+}
+
+impl SecurityCheckIn {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SecurityCheckIn::Header => "header",
+            SecurityCheckIn::Query => "query",
+            SecurityCheckIn::Cookie => "cookie",
+        }
+    }
+}
+
+/// The OpenAPI Security Scheme type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+pub enum SecurityCheckType {
+    #[serde(rename = "http")]
+    Http,
+    #[serde(rename = "apiKey")]
+    ApiKey,
+    #[serde(rename = "oauth2")]
+    Oauth2,
+    #[serde(rename = "openIdConnect")]
+    OpenIdConnect,
+    #[serde(rename = "mutualTLS")]
+    MutualTLS,
+}
+
+impl SecurityCheckType {
+    /// The value as written in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SecurityCheckType::Http => "http",
+            SecurityCheckType::ApiKey => "apiKey",
+            SecurityCheckType::Oauth2 => "oauth2",
+            SecurityCheckType::OpenIdConnect => "openIdConnect",
+            SecurityCheckType::MutualTLS => "mutualTLS",
+        }
+    }
+}
+
 /// A change report: what one response had that the inventory does not list. The same JSON on both runtimes.
 #[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
 pub struct SecurityReport {
@@ -1115,4 +1228,21 @@ pub struct UnlistedScript {
     pub script: String,
     #[serde(default)]
     pub why: String,
+}
+
+/// `api.version`: a request whose header names a version is routed to that version's endpoint (`/users` → `/v2/users`) when there is one.
+#[derive(Clone, Debug, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+pub struct VersionRule {
+    /// The request header that names the version (`Api-Version`).
+    #[serde(default)]
+    pub header: String,
+    /// Where versions are, `api.base` included (`''` for the root, `/api`).
+    #[serde(default)]
+    pub prefix: String,
+    /// The version's folder below `prefix`, `{version}` the header's value (`v{version}`).
+    #[serde(default)]
+    pub segment: String,
+    /// The version of a request without the header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
 }
