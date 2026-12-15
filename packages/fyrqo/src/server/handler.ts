@@ -44,7 +44,13 @@ import {
   STORES_KEY,
   URL_KEY,
 } from '#config/keys'
-import { deployLists, type RouteLists, servedByAll, trailingSlash } from '#config/paths'
+import {
+  canonicalPath,
+  deployLists,
+  type RouteLists,
+  servedByAll,
+  trailingSlash,
+} from '#config/paths'
 import { serialize } from '#config/serial'
 import { scriptJson } from '#config/text'
 import { currentScope, type JSX, Suspense } from '#core'
@@ -665,7 +671,7 @@ function newNonce(): string {
   return btoa(String.fromCharCode(...bytes))
 }
 
-/** ETag + 304 for pages (unless `app.etag` is off), and no body for HEAD, whatever the runtime does with it. */
+/** ETag + 304 for pages when `app.etag` is on, and no body for HEAD, whatever the runtime does with it. */
 function finish(request: Request, response: Response, tagged: boolean): Response {
   const method = request.method
   if (method !== 'GET' && method !== 'HEAD') return response
@@ -1801,6 +1807,13 @@ export function createHandler(app: App): Handler {
         // before the body is parsed and its limit checked).
         const denied = operation && unauthorized(apiOptions, operation, ctx)
         if (denied) return answer(withHeaders(denied, headers))
+        // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
+        // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
+        // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
+        if (csrf && route.endpoint && !wantsPage && isForm(request) && crossSite(ctx, trusted)) {
+          ctx.audit('csrf.refused', { path: ctx.url.pathname })
+          return new Response('Cross-site form submission', { status: 403 })
+        }
         // `bodyLimit`: a body over it is refused before anything of the app reads it.
         if (own.bodyLimit !== undefined) {
           const limited = await limitBody(ctx.request, own.bodyLimit)
@@ -1829,12 +1842,6 @@ export function createHandler(app: App): Handler {
               )
             : run()
         if (route.endpoint && !wantsPage) {
-          // Forms can be posted from any site with the visitor's cookies (CSRF); JSON can't
-          // without CORS. Refuse cross-site form submissions to endpoints too.
-          if (csrf && isForm(request) && crossSite(ctx, trusted)) {
-            ctx.audit('csrf.refused', { path: ctx.url.pathname })
-            return new Response('Cross-site form submission', { status: 403 })
-          }
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
           // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
@@ -1906,7 +1913,7 @@ export function createHandler(app: App): Handler {
   }
   /** The CORS of a preflight: its path's, and the route's for the method it asks about. */
   const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
-    const path = new URL(request.url).pathname
+    const path = canonicalPath(new URL(request.url).pathname, slashes)
     let found: ReturnType<typeof match> | undefined
     try {
       // Under `api.version`, the route a request with these headers gets: a browser's preflight has no version
@@ -1951,7 +1958,9 @@ export function createHandler(app: App): Handler {
       if (rules.length > 0) response = withHeaderRules(request, response, rules, nonce)
       if (reports) reportChanges(reports, request, response, platform)
       // The route's CORS, else its path's (a request no route answered).
-      const allowed = own ? own.cors : rulesFor(null, 'page', new URL(request.url).pathname).cors
+      const allowed = own
+        ? own.cors
+        : rulesFor(null, 'page', canonicalPath(new URL(request.url).pathname, slashes)).cors
       return allowed ? withCors(request, response, allowed) : response
     } catch (e) {
       if (e instanceof Response) return e

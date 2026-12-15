@@ -32,6 +32,16 @@ export function trailingSlash(
   return { redirect: `${bare}/` }
 }
 
+/**
+ * The path route rules and versions match: `path` without the trailing slash `trailingSlash` takes off (or redirects
+ * away from), so `/api/` and `/api` get the same rules (`canonical_path` in crates/fyrqo/src/paths.rs).
+ */
+export function canonicalPath(path: string, mode: TrailingSlash): string {
+  const slash = trailingSlash(path, mode)
+  if (slash && 'path' in slash) return slash.path
+  return slash && path.endsWith('/') ? slash.redirect : path
+}
+
 /** A path in a rule: a base path, or `{ path, exact: true }` for that path alone. */
 export type PathPattern = string | { path: string; exact?: boolean | undefined }
 

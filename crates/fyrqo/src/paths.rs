@@ -110,6 +110,16 @@ pub fn trailing_slash(path: &str, mode: &str) -> Option<Slash> {
         .then(|| Slash::Redirect(format!("{bare}/")))
 }
 
+/// The path route rules and versions match: `path` without the trailing slash `trailing_slash` takes off (or
+/// redirects away from), so `/api/` and `/api` get the same rules.
+pub fn canonical_path(path: &str, mode: &str) -> String {
+    match trailing_slash(path, mode) {
+        Some(Slash::Path(p)) => p,
+        Some(Slash::Redirect(p)) if path.ends_with('/') => p,
+        _ => path.to_string(),
+    }
+}
+
 /// The app's `trailingSlash`, or the default.
 pub fn slash_mode(mode: Option<crate::spec::TrailingSlash>) -> &'static str {
     mode.map_or(crate::defaults::TRAILING_SLASH, crate::spec::TrailingSlash::as_str)

@@ -1216,7 +1216,11 @@ impl App {
         let (parts, body) = request.into_parts();
         // A preflight gets its path's CORS, and the route's for the method it asks about.
         if is_preflight(&parts.method, &parts.headers)
-            && let Some(c) = inner.preflight_cors(parts.uri.path(), &parts.headers, &*platform)
+            && let Some(c) = inner.preflight_cors(
+                &crate::paths::canonical_path(parts.uri.path(), crate::paths::slash_mode(inner.options.trailing_slash)),
+                &parts.headers,
+                &*platform,
+            )
         {
             return preflight(&parts.headers, &c);
         }
@@ -1350,7 +1354,10 @@ impl App {
         if let Some(m) = &inner.monitor {
             response = crate::inventory::watch(m, &path, response, host);
         }
-        let own = own.unwrap_or_else(|| Arc::new(inner.rules_at(None, true, "", &path)));
+        let own = own.unwrap_or_else(|| {
+            let canonical = crate::paths::canonical_path(&path, crate::paths::slash_mode(inner.options.trailing_slash));
+            Arc::new(inner.rules_at(None, true, "", &canonical))
+        });
         let mut response = match own.cors.as_ref().and_then(crate::spec::Toggle::on) {
             Some(c) => with_cors(&req_headers, response, c),
             None => response,
@@ -1754,6 +1761,17 @@ impl Inner {
         if !wants_page && let Some(r) = self.unauthorized(route, ctx) {
             return Ok(answer(with_headers(r, &Self::out_headers(ctx))));
         }
+        // A form posted to an endpoint from another site (CSRF; JSON can't be sent cross-site without CORS) next: it
+        // carries the visitor's cookies, so it passes the 401 when the scheme is a cookie. Like the 401 it reads
+        // headers only, so it is refused before its body is read and before any guard or hook of the app runs.
+        if !wants_page
+            && route.endpoint.is_some()
+            && is_form(&ctx.method, &ctx.headers)
+            && refused_post(&self.options, ctx, &self.trusted)
+        {
+            ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
+            return Ok(text("Cross-site form submission", 403));
+        }
         if let Some(r) = Self::over_body_limit(&rules, ctx) {
             return Ok(answer(r));
         }
@@ -1766,10 +1784,6 @@ impl Inner {
             return Ok(answer(r));
         }
         if let Some(endpoint) = route.endpoint.as_ref().filter(|_| !wants_page) {
-            if is_form(&ctx.method, &ctx.headers) && refused_post(&self.options, ctx, &self.trusted) {
-                ctx.audit("csrf.refused", Value::object([("path", Value::str(ctx.url.pathname.as_str()))]));
-                return Ok(text("Cross-site form submission", 403));
-            }
             let method = if ctx.method == Method::HEAD { "GET".to_string() } else { ctx.method.to_string() };
             if endpoint.handlers.contains_key(&method) {
                 // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.

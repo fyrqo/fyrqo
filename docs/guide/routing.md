@@ -149,9 +149,10 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
   number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`).
 - A rate limit counts per place it was written: the config path (`/api/**`), the layout (`admin/+layout`), the route.
   The config's `rateLimit` option still adds its own limits on top.
-- **With the API's [security and versions](/docs/openapi#versions).** A request is refused in this order: a rate
-  limit's 429, then under `api.securityCheck: 'enforce'` a missing credential's 401, then a body limit's 413, before
-  any guard or hook runs. The 401 comes first because both only read headers, and a caller that may not call the
+- **With the API's [security and versions](/docs/openapi#versions).** A request is refused in this order: the
+  [trailing slash](#trailing-slashes) 308, a rate limit's 429, then under `api.securityCheck: 'enforce'` a missing
+  credential's 401, then a [cross-site form post](/docs/security#cross-site-form-posts)'s 403, then a body limit's
+  413, before any guard or hook runs. Rules and versions match the path without the trailing slash. The 401 comes first because both only read headers, and a caller that may not call the
   operation learns nothing of its limits, nor has a body without `Content-Length` read. An endpoint picked by its
   version header (`Api-Version: 2` at `/users`) has the rules of its version's route (`v2/+layout`, `v2/users/+server`,
   its method) over the config's rules for the URL requested (`/users`), and its `timeout`'s 504 carries the

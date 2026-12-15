@@ -253,12 +253,12 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `security.hsts.includeSubDomains` | `boolean` | `true` | Subdomains too. |
 | `security.hsts.preload` | `boolean` | `false` | Ask to be on the browsers' preload list. |
 | `security.frameOptions` | `boolean \| "DENY" \| "SAMEORIGIN"` | `false` | `X-Frame-Options` (and the CSP `frame-ancestors`). `true` is `SAMEORIGIN`. |
-| `security.preset` | `"strict"` | — | `strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `sri` and `report`. Set an option to change it. |
+| `security.preset` | `"strict"` | — | `strict`: every option not set takes its strictest value: the CSP (with Trusted Types and `base-uri 'none'`), `frameOptions: 'DENY'`, COOP and CORP `same-origin`, `permissionsPolicy`, HSTS with preload, `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `sri` and `report`. Set an option to change it. |
 | `security.crossOriginResourcePolicy` | `boolean \| "same-origin" \| "same-site" \| "cross-origin"` | `false` | `Cross-Origin-Resource-Policy`. `true` is `same-origin`. |
 | `security.crossOriginOpenerPolicy` | `boolean \| "same-origin" \| "same-origin-allow-popups" \| "unsafe-none"` | `false` | `Cross-Origin-Opener-Policy`. `true` is `same-origin`. |
 | `security.permissionsPolicy` | `boolean \| object of string[]` | `false` | `Permissions-Policy`: features with the origins allowed (`{ camera: [] }`). `true` turns off camera, microphone, geolocation, payment, USB and topics. |
-| `security.contentTypeOptions` | `"nosniff" \| false` | `"nosniff"` | `X-Content-Type-Options`. |
-| `security.referrerPolicy` | `string \| false` | `"strict-origin-when-cross-origin"` | `Referrer-Policy`. |
+| `security.contentTypeOptions` | `"nosniff" \| false` | `false` | `X-Content-Type-Options`: `'nosniff'` sends it (as `preset: 'strict'` does). |
+| `security.referrerPolicy` | `string \| false` | `false` | `Referrer-Policy`: a policy sends it (as `preset: 'strict'` does). |
 | `security.report` | `boolean \| string` | `false` | Change reporting (PCI DSS 11.6.1): a response whose scripts or security headers differ from the build's inventory (`security/scripts.json`) is reported once per route and difference, to `securityReport` in `src/hooks.ts`, to this URL (a JSON `POST`), or else the console. `true`: the hook or the console. Never in dev; the strict preset turns it on. |
 | `security.scripts` | `object of string` | — | Scripts of the app's own that pages may run, for the inventory: a URL (`https://js.example.com/v3`) or an inline script's `sha256-…` → why the page needs it. |
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |

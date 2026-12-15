@@ -107,6 +107,10 @@ site's, or without `Origin` but with `Sec-Fetch-Site: cross-site`, when its body
 (`application/x-www-form-urlencoded`, `multipart/form-data`, `text/plain`) or has no type. JSON can't be sent across
 sites without CORS, so it is not checked. Each refusal is a `csrf.refused` [audit event](/docs/sessions).
 
+On an endpoint the check comes right after a missing credential's 401 (`api.securityCheck`) and before the body
+limit, the guards and the hooks: a post without the credential acts as no one, and one with it (a cookie scheme sends
+it from any site) is refused before its body is read or any code of yours runs. On a page, it comes before the action.
+
 This is on by default, as in SvelteKit and Next.js. Two options change it:
 
 ```ts

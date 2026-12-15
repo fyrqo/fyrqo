@@ -877,7 +877,7 @@
     {
       "rfc": "0031",
       "id": "defaults-opt-in",
-      "feature": "compression, ETag, the nosniff and Referrer-Policy headers and HTTP/3 opt-in; a csrf switch",
+      "feature": "compression, ETag, the nosniff and Referrer-Policy headers and HTTP/3 opt-in; csrf and trailingSlash switches",
       "status": "todo"
     },
     {

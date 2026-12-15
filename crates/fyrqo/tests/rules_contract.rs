@@ -221,3 +221,37 @@ fn the_rate_limit_comes_first_of_all() {
     assert_eq!(send(&a, req("POST", "/upload", &[("content-length", "10")], "0123456789")).0, 401);
     assert_eq!(send(&a, req("POST", "/upload", &[("content-length", "10")], "0123456789")).0, 429);
 }
+
+#[test]
+fn a_cross_site_form_post_is_a_401_without_the_credential_and_a_403_with_it_before_the_body_limit() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let a = upload(reads.clone());
+    let form = [("content-type", "application/x-www-form-urlencoded"), ("origin", "https://elsewhere.example")];
+    assert_eq!(send(&a, req("POST", "/upload", &form, "a=0123456789")).0, 401);
+    // With the credential (a cookie scheme sends it from any site), the forged post: before the 413.
+    let signed = [form[0], form[1], TOKEN, ("content-length", "12")];
+    assert_eq!(send(&a, req("POST", "/upload", &signed, "a=0123456789")).0, 403);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn the_trailing_slash_comes_first_and_rules_and_versions_match_the_path_without_it() {
+    let never = slow(serde_json::json!({}));
+    let (status, h, _) = send(&never, req("GET", "/slow/?a=1", &[("api-version", "2")], ""));
+    assert_eq!((status, h["location"].to_str().unwrap()), (308, "/slow?a=1"));
+    assert_eq!(send(&upload(Arc::new(AtomicUsize::new(0))), req("POST", "/upload/", &[], "")).0, 308);
+
+    let always = slow(serde_json::json!({ "trailingSlash": "always" }));
+    let (_, h, _) = send(&always, req("GET", "/slow", &[("api-version", "2")], ""));
+    assert_eq!(h["location"], "/slow/");
+    assert_eq!(send(&always, req("GET", "/slow/", &[("api-version", "2")], "")).2, r#"{"v":2}"#);
+
+    // `/slow/*` would match `/slow/` as written (an empty last segment), not `/slow`.
+    let ignore = slow(serde_json::json!({ "trailingSlash": "ignore", "rules": [
+        { "path": "/slow", "rules": { "cache": "max-age=7", "from": { "cache": "/slow" } } },
+        { "path": "/slow/*", "rules": { "cache": "private", "from": { "cache": "/slow/*" } } }
+    ] }));
+    let (_, h, body) = send(&ignore, req("GET", "/slow/", &[("api-version", "2")], ""));
+    assert_eq!((body.as_str(), h["cache-control"].to_str().unwrap()), (r#"{"v":2}"#, "max-age=7"));
+    assert_eq!(send(&ignore, req("GET", "/slow/", &[], "")).0, 504);
+}
