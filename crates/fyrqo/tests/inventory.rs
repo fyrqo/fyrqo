@@ -120,18 +120,18 @@ fn html(s: &'static str) -> RenderFn {
 
 /// An app whose `/` page is what the build listed, and whose `/changed` page adds a script of its own. Without
 /// speculation rules, its only inline script is the before-paint one.
-fn app(build: &str, url: Option<&str>, hook: Option<Arc<Mutex<Vec<Json>>>>, nonce: bool) -> App {
-    with_after(build, url, hook, nonce, None)
+fn app(build: &str, url: Option<&str>, hook: Option<Arc<Mutex<Vec<Json>>>>, strict_csp: bool) -> App {
+    with_after(build, url, hook, strict_csp, None)
 }
 
 fn with_after(
     build: &str,
     url: Option<&str>,
     hook: Option<Arc<Mutex<Vec<Json>>>>,
-    nonce: bool,
+    strict_csp: bool,
     after: Option<fyrqo::app::AfterFn>,
 ) -> App {
-    let csp = format!("script-src 'self'{}", if nonce { " 'nonce-{fyrqo}'" } else { "" });
+    let csp = format!("script-src 'self'{}", if strict_csp { " 'nonce-{fyrqo}'" } else { "" });
     let headers = json!([{ "path": "/*", "set": { "Content-Security-Policy": csp } }]);
     let scripts = json!([{ "hash": script_hash(PAINT), "reason": "before-paint" }]);
     let inventory = json!({
@@ -207,7 +207,7 @@ fn a_changed_script_is_reported_once_to_the_hook() {
 #[test]
 fn the_page_as_built_with_nonces_is_not_reported() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let a = app("rs-nonce", None, Some(seen.clone()), true);
+    let a = app("rs-per-request", None, Some(seen.clone()), true);
     let host = Arc::new(Host::default());
     let (headers, body) = send(&a, "/", &host);
     let csp = headers["content-security-policy"].to_str().unwrap();
@@ -289,4 +289,13 @@ fn off_without_security_report_in_the_options() {
     let host = Arc::new(Host::default());
     send(&a, "/", &host);
     assert!(host.tasks.lock().unwrap().is_empty());
+}
+
+#[test]
+fn page_scripts_takes_linear_time_on_unclosed_tags() {
+    // Unclosed tags are in fixtures/scripts.json, shared with the TS runtime; this is the time.
+    let start = std::time::Instant::now();
+    assert!(page_scripts(&"<script\t".repeat(50_000)).is_empty());
+    assert!(page_scripts(&format!("{}x", "<script>".repeat(20_000))).is_empty());
+    assert!(start.elapsed().as_millis() < 2_000);
 }

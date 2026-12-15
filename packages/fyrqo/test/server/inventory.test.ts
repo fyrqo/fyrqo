@@ -251,3 +251,12 @@ describe('security.report', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 })
+
+test('pageScripts reads a page once: unclosed tags cost linear time', () => {
+  // Many `<script\t` with no `>` made the old regex retry from each one: quadratic, seconds at this size.
+  const evil = '<script\t'.repeat(50_000)
+  const start = performance.now()
+  expect(pageScripts(evil)).toEqual([])
+  expect(pageScripts(`${'<script>'.repeat(20_000)}x`)).toEqual([])
+  expect(performance.now() - start).toBeLessThan(500)
+})

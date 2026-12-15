@@ -61,24 +61,32 @@ const RUNS =
  */
 export function pageScripts(html: string): PageScript[] {
   const out: PageScript[] = []
-  // A script ends at `</script` followed by whitespace, `/` or `>`, as in the HTML parser.
-  for (const m of html.matchAll(
-    /<script((?:[\t\n\f\r /][^>]*)?)>([\s\S]*?)<\/script[\t\n\f\r />]|<fyrqo-island((?:[\t\n\f\r /][^>]*)?)>/gi,
-  )) {
-    if (m[3] !== undefined) {
-      const a = attributes(m[3])
+  // A forward scan, not one regex over the page: a tag without its `>` or a script without its end would make a
+  // regex retry from every later `<script`, quadratic in the page. Here each position is read once, and an
+  // unclosed tag ends the scan, as the HTML parser would read the rest as part of it.
+  const open = /<(script|fyrqo-island)(?=[\t\n\f\r />])/gi
+  const close = /<\/script[\t\n\f\r />]/gi
+  for (let m = open.exec(html); m; m = open.exec(html)) {
+    const gt = html.indexOf('>', open.lastIndex)
+    if (gt < 0) break
+    const a = attributes(html.slice(open.lastIndex, gt))
+    if ((m[1] ?? '').toLowerCase() === 'fyrqo-island') {
       for (const name of ['data-c', 'data-l']) {
         const src = a.get(name)
         if (src) out.push({ src })
       }
+      open.lastIndex = gt + 1
       continue
     }
-    const a = attributes(m[1] ?? '')
+    close.lastIndex = gt + 1
+    const end = close.exec(html)
+    if (!end) break
+    open.lastIndex = close.lastIndex
     const type = (a.get('type') ?? '').replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '')
     if (!RUNS.test(type.toLowerCase())) continue
     const src = a.get('src')
     const integrity = a.get('integrity')
-    if (src === undefined) out.push({ text: m[2] ?? '' })
+    if (src === undefined) out.push({ text: html.slice(gt + 1, end.index) })
     else out.push(integrity === undefined ? { src } : { src, integrity })
   }
   return out

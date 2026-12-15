@@ -125,6 +125,20 @@
           "text": "m()"
         }
       ]
+    },
+    {
+      "name": "an unclosed script swallows the rest of the page, as in the HTML parser",
+      "html": "<script>x <fyrqo-island data-c=\"/a.js\">",
+      "scripts": []
+    },
+    {
+      "name": "a tag without its > ends the scan",
+      "html": "<fyrqo-island data-c=\"/a.js\"><script src=\"/b.js\"",
+      "scripts": [
+        {
+          "src": "/a.js"
+        }
+      ]
     }
   ],
   "cases": [

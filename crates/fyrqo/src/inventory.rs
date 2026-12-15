@@ -35,12 +35,12 @@ pub struct PageScript {
 }
 
 // The patterns are the TS runtime's: whitespace is HTML's (ASCII).
-static TAGS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)<script((?:[\t\n\x0C\r /][^>]*)?)>([\s\S]*?)</script[\t\n\x0C\r />]|<fyrqo-island((?:[\t\n\x0C\r /][^>]*)?)>",
-    )
-    .unwrap_or_else(|_| unreachable!())
-});
+/// The start of a `<script>` or `<fyrqo-island>` tag; the rest is read by a forward scan (as in the TS runtime).
+static OPEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<(script|fyrqo-island)[\t\n\x0C\r />]").unwrap_or_else(|_| unreachable!()));
+/// The end of a script, as the HTML parser finds it.
+static CLOSE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)</script[\t\n\x0C\r />]").unwrap_or_else(|_| unreachable!()));
 static ATTRS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"([^\t\n\x0C\r "'>/=]+)(?:[\t\n\x0C\r ]*=[\t\n\x0C\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\x0C\r "'=<>`]+)))?"#,
@@ -79,24 +79,32 @@ const HTML_SPACE: [char; 5] = ['\t', '\n', '\x0C', '\r', ' '];
 /// island's module and catalog (`<fyrqo-island data-c data-l>`), which the loader imports.
 pub fn page_scripts(html: &str) -> Vec<PageScript> {
     let mut out = Vec::new();
-    for c in TAGS.captures_iter(html) {
-        if let Some(island) = c.get(3) {
-            let a = attributes(island.as_str());
-            for name in ["data-c", "data-l"] {
-                if let Some(src) = a.get(name).filter(|s| !s.is_empty()) {
+    // Each position is read once, and an unclosed tag or script ends the scan: the HTML parser reads the rest of the
+    // page as part of it, so nothing after it runs.
+    let mut at = 0;
+    while let Some(m) = OPEN.captures_at(html, at) {
+        let Some(name) = m.get(1) else { break };
+        // The lookahead character is part of the match here; the attributes start right after the name.
+        let attrs_from = name.end();
+        let Some(gt) = html[attrs_from..].find('>').map(|i| attrs_from + i) else { break };
+        let a = attributes(&html[attrs_from..gt]);
+        if name.as_str().eq_ignore_ascii_case("fyrqo-island") {
+            for key in ["data-c", "data-l"] {
+                if let Some(src) = a.get(key).filter(|s| !s.is_empty()) {
                     out.push(PageScript { src: Some(src.clone()), ..Default::default() });
                 }
             }
+            at = gt + 1;
             continue;
         }
-        let a = attributes(c.get(1).map_or("", |m| m.as_str()));
+        let Some(end) = CLOSE.find_at(html, gt + 1) else { break };
+        at = end.end();
         let kind = a.get("type").map_or("", |t| t.trim_matches(HTML_SPACE)).to_lowercase();
         if !RUNS.is_match(&kind) {
             continue;
         }
         match a.get("src") {
-            None => out
-                .push(PageScript { text: Some(c.get(2).map_or("", |m| m.as_str()).to_string()), ..Default::default() }),
+            None => out.push(PageScript { text: Some(html[gt + 1..end.start()].to_string()), ..Default::default() }),
             Some(src) => {
                 out.push(PageScript { src: Some(src.clone()), integrity: a.get("integrity").cloned(), text: None })
             }
