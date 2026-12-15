@@ -11,6 +11,7 @@ import { nodeAdapter } from 'fyrqo/adapters/node'
 import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { prerenderPages } from '../packages/fyrqo/src/cli/prerender.ts'
+import { freePort } from '../scripts/local-server.ts'
 import { SOAK, settles, describe as soakReadings, type Verdict } from '../scripts/soak.ts'
 
 const root = join(import.meta.dir, '..', 'examples', 'basic')
@@ -36,7 +37,7 @@ async function built(
 
 /** Starts `command` on a free port, waits until it answers, and runs the soak against it. */
 async function soaked(command: string[]): Promise<Verdict> {
-  const port = 41_000 + Math.floor(Math.random() * 9_000)
+  const port = freePort()
   const proc = Bun.spawn(command, {
     env: {
       ...process.env,

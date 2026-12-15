@@ -17,6 +17,7 @@ import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { buildRust } from '../packages/fyrqo/src/cli/rust.ts'
 import { bunFiles } from '../packages/fyrqo/src/serve/hosts/bun.ts'
 import { serveStatic } from '../packages/fyrqo/src/serve/index.ts'
+import { freePort } from '../scripts/local-server.ts'
 
 const fixture = join(import.meta.dir, 'fixtures', 'workflow')
 // Inside the repository, so the app resolves `fyrqo` as the fixture does.
@@ -56,7 +57,7 @@ beforeAll(async () => {
   })
   origins.ts = `http://localhost:${server.port}`
 
-  const port = 41_000 + Math.floor(Math.random() * 9_000)
+  const port = freePort()
   native = Bun.spawn([binary, '--port', String(port), '--host', '127.0.0.1'], {
     env: { ...process.env, FYRQO_DIST: config.outDir },
     stdout: 'ignore',

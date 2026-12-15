@@ -15,6 +15,7 @@ import { build } from '../packages/fyrqo/src/cli/build.ts'
 import { loadConfig } from '../packages/fyrqo/src/cli/config.ts'
 import { prerenderPages } from '../packages/fyrqo/src/cli/prerender.ts'
 import { CLOUDFLARE_COMPATIBILITY_DATE } from '../packages/fyrqo/src/config/defaults/hosts.ts'
+import { freePort } from '../scripts/local-server.ts'
 
 const root = join(import.meta.dir, '..', 'examples', 'basic')
 const outDir = join(root, '.fyrqo', 'adapter-test')
@@ -48,7 +49,7 @@ async function run(
 
 test('node adapter serves pages and assets', async () => {
   await run(nodeAdapter())
-  const port = 4900 + Math.floor(Math.random() * 90)
+  const port = freePort()
   const proc = Bun.spawn(['bun', join(outDir, 'node', 'index.js')], {
     env: { ...process.env, PORT: String(port), FYRQO_WORKERS: '1' },
     stdout: 'ignore',
