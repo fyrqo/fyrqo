@@ -1,5 +1,6 @@
 export type { After, Before, BeforeResult } from '#router'
 export { background, sequence } from '#router'
+export type { Codec } from '#router/codecs'
 export type { SecurityReport } from '#spec'
 export type { CacheEntry, CacheStore } from './cache.ts'
 export { memoryCache, revalidatePath, revalidateTag } from './cache.ts'

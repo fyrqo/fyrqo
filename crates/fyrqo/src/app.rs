@@ -275,6 +275,8 @@ struct Inner {
     named: Arc<crate::data::Named>,
     /// `route()` input schemas by `"METHOD /pattern"`.
     operations: HashMap<String, crate::schema::Operation>,
+    /// `codecs` (RFC 0031 §6): `None` without them, so bodies and answers are as they always were.
+    codecs: Option<crate::codec::Codecs>,
     /// `src/channels/<name>.ts`, by name.
     channels: HashMap<String, Arc<crate::realtime::Channel>>,
     /// `src/jobs/<name>.ts`: `ctx.jobs`, and what the hosts run.
@@ -334,6 +336,7 @@ pub struct AppBuilder {
     files: Option<Arc<dyn crate::data::FileStore>>,
     named: crate::data::Named,
     operations: HashMap<String, crate::schema::Operation>,
+    codecs: Option<Vec<Arc<dyn crate::codec::Codec>>>,
     channels: Vec<crate::realtime::Channel>,
     channel_schemas: HashMap<String, crate::realtime::ContractSchemas>,
     job_fns: HashMap<String, crate::jobs::JobFn>,
@@ -798,6 +801,20 @@ impl AppBuilder {
         self
     }
 
+    /// A body codec (RFC 0031 §6): request bodies of its type are decoded for `route()`, and the data an endpoint
+    /// returns is written in its type when `Accept` asks. An app with codecs also answers 415 for a body type no
+    /// one reads where a route declares a body, and 406 when `Accept` names no type it writes.
+    pub fn codec(mut self, codec: Arc<dyn crate::codec::Codec>) -> Self {
+        self.codecs.get_or_insert_with(Vec::new).push(codec);
+        self
+    }
+
+    /// The app's codecs, all at once (`codecs` in `src/hooks.ts`): an empty list still turns them on, JSON alone.
+    pub fn codecs(mut self, codecs: Vec<Arc<dyn crate::codec::Codec>>) -> Self {
+        self.codecs.get_or_insert_with(Vec::new).extend(codecs);
+        self
+    }
+
     pub fn build(mut self) -> std::result::Result<App, String> {
         if let Some(e) = self.plugin_error.take() {
             return Err(e);
@@ -878,6 +895,7 @@ impl AppBuilder {
                 files: self.files,
                 named,
                 operations: self.operations,
+                codecs: self.codecs.map(Into::into),
                 channels: {
                     let mut schemas = self.channel_schemas;
                     // `sync` stores and rooms reach the other instances through the app's broker, if it has one.
@@ -1974,14 +1992,22 @@ impl Inner {
         let f = endpoint.handlers.get(method).ok_or_else(crate::not_found)?;
         let operation = format!("{method} {}", route.pattern);
         let op = self.operations.get(&operation);
+        let codecs = self.codecs.as_deref();
         if let Some(op) = op {
-            let (input, issues) = crate::schema::read_input(op, ctx).await;
+            let (input, issues) = match crate::schema::read_input_with(op, ctx, codecs).await {
+                Ok(read) => read,
+                Err(unsupported) => return Ok(with_headers(unsupported, &Self::out_headers(ctx))),
+            };
             if !issues.is_empty() {
                 return Ok(with_headers(crate::schema::invalid(&issues), &Self::out_headers(ctx)));
             }
             let _ = ctx.input.set(input);
         }
         let mut r = ctx.timed(Phase::Handler, f(ctx.clone())).await?;
+        // Data rather than a `Response` (`codecs`): written by `Accept`.
+        if let Some(codecs) = codecs {
+            r = crate::codec::answer(codecs, ctx.header("accept"), r)?;
+        }
         if let Some(cache) = &self.rules_of(route, ctx).cache
             && !r.headers().contains_key(header::CACHE_CONTROL)
         {

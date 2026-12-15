@@ -46,7 +46,7 @@ Islands (browser code) are never restricted.
 
 ## Outbound HTTP
 
-`fetch` in a loader, an action, an endpoint or a hook works on both runtimes, as the [Fetch standard](https://fetch.spec.whatwg.org/) describes it for servers (WinterTC's server profile, which Bun, Node, Deno and Workers follow): redirects are followed, there is no cookie jar and no CORS, a body is read once, and the call ends with its `signal`.
+`fetch` in a loader, an action, an endpoint or a hook works on both runtimes, as the [Fetch standard](https://fetch.spec.whatwg.org/) describes it for servers (WinterTC's server profile, which Bun, Node, Deno and Workers follow): redirects are followed, there is no cookie jar and no CORS, a body is read once, and the call ends with its `signal`. A call is sent once: nothing retries it, on either runtime. A visitor who goes away aborts `ctx.request.signal` (on Bun, Node and the Rust server), and with it each call made with that signal.
 
 ```ts title="src/routes/blog/[slug]/+page.tsx"
 export async function loader(ctx: RequestContext) {

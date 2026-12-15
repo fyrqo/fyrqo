@@ -62,7 +62,7 @@ export const AREAS = {
   realtime: { client: 'client.ts', server: 'server.ts', cloudflare: 'cloudflare.ts' },
   // `docs` and `match`: the statuses and URL patterns the OpenAPI document and the reference page read, without the
   // scanner (which reads files) or the public `fyrqo/router` entry.
-  router: { rules: 'rules.ts', scan: 'scan.ts', docs: 'docs.ts', match: 'match.ts' },
+  router: { rules: 'rules.ts', scan: 'scan.ts', docs: 'docs.ts', match: 'match.ts', codecs: 'codecs.ts' },
   serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },
   server: { runtime: 'runtime.ts', cookies: 'cookies.ts', session: 'session.ts' },
   spec: {},

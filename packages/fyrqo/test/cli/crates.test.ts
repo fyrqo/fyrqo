@@ -143,6 +143,7 @@ test('the Cloudflare Worker crate embeds the build data and links the app crates
         package: 'my-server',
         dir: '/app/server',
         worker: { scheduled: [], queues: [], objects: [] },
+        codecs: [],
       } as never,
     ],
     { manifest: '/d/manifest.json', options: '/d/options.json', channels: '/d/channels.json' },
@@ -429,6 +430,25 @@ pub async fn stamp(ctx: Arc<fyrqo::Ctx>, response: fyrqo::Response) -> fyrqo::Re
   expect(dispatchRs(crates)).toContain(
     '"my_server.tenant" => my_server::hooks::__fyrqo_export_tenant(args).await,',
   )
+})
+
+test('#[fyrqo::codec("type")] types are body codecs, found with their type and path (RFC 0031 §6)', () => {
+  const root = crate()
+  writeFileSync(
+    join(root, 'server', 'src', 'codecs.rs'),
+    `/// One JSON value per line.
+#[fyrqo::codec("application/x-ndjson")]
+#[derive(Default)]
+pub struct Ndjson;
+
+// #[fyrqo::codec("text/csv")] in a comment is ignored
+pub struct NotOne;
+`,
+  )
+  const crates = findCrates(root, 'server')
+  expect(crates[0]?.codecs).toEqual([
+    { type: 'application/x-ndjson', path: 'my_server::codecs::Ndjson' },
+  ])
 })
 
 test("a crate's hooks called from the TS runtime: the context goes as JSON, locals or an answer come back", async () => {

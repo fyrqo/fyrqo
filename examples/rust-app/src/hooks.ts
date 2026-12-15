@@ -1,4 +1,4 @@
-import type { RequestContext } from 'fyrqo/server'
+import type { Codec, RequestContext } from 'fyrqo/server'
 import { useStore } from 'fyrqo/store'
 import { cartStore } from './stores/cart.ts'
 
@@ -19,3 +19,29 @@ async function stampApp({ response }: { ctx: RequestContext; response: Response 
 
 export const before = [tagApp]
 export const after = [stampApp]
+
+/**
+ * One JSON value per line (RFC 0031 §6): `route()` reads such bodies, and endpoints that return data write it when
+ * `Accept` asks. Its Rust half is `server/src/codecs.rs` (`#[fyrqo::codec]`), with the same bytes and messages.
+ */
+const ndjson = {
+  type: 'application/x-ndjson',
+  decode(body: Uint8Array) {
+    const lines = new TextDecoder()
+      .decode(body)
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+    return lines.map((line, i) => {
+      try {
+        return JSON.parse(line)
+      } catch {
+        throw new Error(`line ${i + 1} is not JSON`)
+      }
+    })
+  },
+  encode(data: unknown) {
+    return (Array.isArray(data) ? data : [data]).map((v) => `${JSON.stringify(v)}\n`).join('')
+  },
+} satisfies Codec
+
+export const codecs = [ndjson]

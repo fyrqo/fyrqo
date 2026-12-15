@@ -91,6 +91,7 @@ import {
   runBefore,
   withPluginValues,
 } from '#router'
+import { bindCodecs, type Codec, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
 import type { ClientManifest, ClientNavigation } from '#spec'
 import { installStoreSync } from '#store/sync'
@@ -104,6 +105,7 @@ import {
 } from './cache.ts'
 import { type CdnPurge, cdnTagHeader, purgeCdn, purgeOwn, withCdnTags } from './cdn.ts'
 import { lifecycleOf, type Operation, operationOf, unauthorized, versionPath } from './contract.ts'
+import { checkCodecs, requestCodecs } from './codecs.ts'
 import { cookieNamed, createCookies } from './cookies.ts'
 import { checkCors, isPreflight, preflight, withCors } from './cors.ts'
 import {
@@ -263,6 +265,11 @@ export interface Hooks {
   drivers?: Drivers
   /** The app's own CDN purge by tag, for any CDN: in place of `app.cdn` (RFC 0019 §7). TypeScript runtime only. */
   cdn?: CdnPurge
+  /**
+   * More body types than JSON, forms, text and bytes (RFC 0031 §6): a request body is read by its `Content-Type`,
+   * and the data an endpoint returns (rather than a `Response`) is written by `Accept`.
+   */
+  codecs?: readonly Codec[]
 }
 
 export interface App {
@@ -984,6 +991,12 @@ export function createHandler(app: App): Handler {
   // The broker between instances (`drivers.pubsub`), if the app has one: `sync` stores and channel rooms use it.
   const pubsub = createPubSub(app.hooks?.drivers, () => bindings)
   installStoreSync(pubsub)
+  // `codecs` in src/hooks.ts: checked now, bound to each endpoint's context (`route()` reads bodies with them).
+  const codecs = app.hooks?.codecs === undefined ? undefined : checkCodecs(app.hooks.codecs)
+  const withCodecs = <C extends RequestContext>(ctx: C): C => {
+    if (codecs) bindCodecs(ctx, requestCodecs(codecs, ctx.request, json))
+    return ctx
+  }
   const jobs = appJobs({
     jobs: app.jobs,
     options: app.options?.jobs,
@@ -1142,7 +1155,7 @@ export function createHandler(app: App): Handler {
             app,
             route,
             endpoint,
-            shared(ctx, request, new Headers()),
+            withCodecs(shared(ctx, request, new Headers())),
             undefined,
             callEndpoint,
           )
@@ -1879,6 +1892,7 @@ export function createHandler(app: App): Handler {
         if (route.endpoint && !wantsPage) {
           // Headers the hooks set (a rotated session cookie…) go on the endpoint's answer too.
           const endpoint = route.endpoint
+          withCodecs(ctx)
           // An endpoint picked by its version header is answered for this request alone: the cache keys on the URL.
           const fromCache = byVersion ? undefined : cachedRoute(route, ctx, headers, endpoint, own)
           if (fromCache) return answer(await cached.serve(fromCache, ctx))
@@ -2180,7 +2194,12 @@ async function checkedAnswer(
 async function callEndpoint(mod: EndpointModule, ctx: RequestContext): Promise<Response> {
   const method = ctx.request.method as (typeof ENDPOINT_METHODS)[number] | 'HEAD'
   const fn = method === 'HEAD' ? mod.GET : mod[method]
-  if (fn) return timed(ctx.request, 'handler', async () => fn(ctx))
-  const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
-  return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+  if (!fn) {
+    const allow = ENDPOINT_METHODS.filter((m) => mod[m]).join(', ')
+    return new Response('Method Not Allowed', { status: 405, headers: { allow } })
+  }
+  const out = await timed(ctx.request, 'handler', async () => fn(ctx))
+  // Data rather than a `Response`: written by `Accept`, when the app has `codecs`.
+  const codecs = out instanceof Response ? undefined : codecsOf(ctx)
+  return codecs ? codecs.respond(out) : out
 }

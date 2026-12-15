@@ -324,6 +324,8 @@ export interface EmitContext {
   uses: Set<string>
   /** Cloudflare bindings by name → kind (`kv`, `d1`, `r2`, `queue`, `var`…), for `platform.env.X`. */
   bindings?: Record<string, string>
+  /** The app has `codecs` (RFC 0031 §6): an endpoint that returns data answers with it, written by `Accept`. */
+  codecs?: boolean
 }
 
 /** Compiles expressions and statements of one function. */
@@ -1975,6 +1977,8 @@ export class Emitter {
         if (this.returnsResponse()) {
           if (!s.argument)
             this.fail(s, 'Endpoints return a Response: `json(data)`, `new Response(body)`...')
+          if (this.ctx.codecs && !this.answers(s.argument, scope))
+            return this.returnValue(`fyrqo::codec::data(${this.expr(s.argument, scope)})`)
           return this.returnValue(this.response(s.argument, scope))
         }
         if (!s.argument) return this.returnValue('fyrqo::Value::Undefined')
@@ -2231,6 +2235,16 @@ export class Emitter {
     if (e.type === 'NewExpression') return callee.name === 'Response'
     const b = scope.get(callee.name)
     return b?.kind === 'builtin' && (b.name === 'json' || b.name === 'problem')
+  }
+
+  /** Whether `node` is an answer `response()` compiles: a response, `redirect(url)`, or `resolve(ctx)` in a hook. */
+  private answers(node: Node, scope: Scope): boolean {
+    if (this.isResponse(node, scope)) return true
+    const e = unwrapTs(node)
+    const call = e.type === 'AwaitExpression' ? unwrapTs(e.argument) : e
+    if (call.type !== 'CallExpression' || unwrapTs(call.callee).type !== 'Identifier') return false
+    const b = scope.get(unwrapTs(call.callee).name)
+    return b?.kind === 'resolve' || (b?.kind === 'builtin' && b.name === 'redirect')
   }
 
   /** An endpoint's return value: `json(data, init?)`, `new Response(body, init?)`, `redirect(url)`. */

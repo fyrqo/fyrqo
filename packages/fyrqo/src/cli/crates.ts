@@ -61,6 +61,8 @@ export interface CrateInfo {
   worker: WorkerEntries
   /** `#[fyrqo::plugin]` functions (RFC 0031): the paths of the makers the generated app calls. */
   plugins?: string[]
+  /** `#[fyrqo::codec("type")]` types: body codecs the Rust server registers (RFC 0031 §6). */
+  codecs: { type: string; path: string }[]
 }
 
 const packageName = (toml: string): string | undefined =>
@@ -122,6 +124,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
   const data: DataType[] = []
   const worker: WorkerEntries = { scheduled: [], queues: [], objects: [] }
   const plugins: string[] = []
+  const codecs: CrateInfo['codecs'] = []
   for (const file of rsFiles(src)) {
     const code = stripComments(readFileSync(file, 'utf8'))
     const mod = modulePath(src, file)
@@ -137,6 +140,12 @@ export function scanCrate(dir: string): CrateInfo | undefined {
       /#\[\s*(?:worker\s*::\s*)?durable_object(?:\s*\([^)]*\))?\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+([A-Za-z_]\w*)/g
     for (let m = object.exec(code); m; m = object.exec(code))
       worker.objects.push({ name: m[1] as string, path: path(m[1] as string) })
+    const codec =
+      /#\[\s*fyrqo\s*::\s*codec\s*\(\s*"([^"]+)"\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+struct\s+([A-Za-z_]\w*)/g
+    for (let m = codec.exec(code); m; m = codec.exec(code)) {
+      const [, type = '', name = ''] = m
+      codecs.push({ type, path: path(name) })
+    }
     // Hooks: their wrapper is called like an export's, with the request context (and the response) as JSON.
     const hook =
       /#\[\s*fyrqo\s*::\s*(before|after)\s*\]\s*(?:#\[[^\]]*\]\s*)*pub\s+async\s+fn\s+([A-Za-z_]\w*)/g
@@ -215,7 +224,7 @@ export function scanCrate(dir: string): CrateInfo | undefined {
       structs.push({ name: m[2] as string, fields })
     }
   }
-  return { package: pkg, ident, dir, exports, structs, data, worker, plugins }
+  return { package: pkg, ident, dir, exports, structs, data, worker, plugins, codecs }
 }
 
 /** The folders of the app's crates: `backend.crate` and the project root when they have a manifest, and their workspace members. */

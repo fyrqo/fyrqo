@@ -74,6 +74,7 @@ export const STATUS_TITLES: Readonly<Record<number, string>> = {
   403: 'Forbidden',
   404: 'Not Found',
   405: 'Method Not Allowed',
+  406: 'Not Acceptable',
   408: 'Request Timeout',
   409: 'Conflict',
   410: 'Gone',
@@ -97,4 +98,67 @@ export function problemJson(body: object, status: number): Response {
     status,
     headers: { 'content-type': 'application/problem+json' },
   })
+}
+
+/** A `Content-Type` (or `Accept` range) without its parameters, lowercase: `application/json`; `''` for none. */
+export const mediaType = (header: string | null | undefined): string =>
+  (header ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+
+/** One `Accept` range: its type, its weight, and its place in the header. */
+interface Range {
+  type: string
+  q: number
+  at: number
+}
+
+/** The ranges of an `Accept` header (RFC 9110 §12.5.1); a missing or empty one accepts anything. */
+function ranges(accept: string | null | undefined): Range[] {
+  const out: Range[] = []
+  const list = (accept ?? '').trim() === '' ? '*/*' : (accept ?? '')
+  for (const [at, part] of list.split(',').entries()) {
+    const [head = '', ...params] = part.split(';')
+    let type = head.trim().toLowerCase()
+    // `*` alone, as some clients send it, is the range of any type.
+    if (type === '*') type = '*/*'
+    if (!/^[^/\s]+\/[^/\s]+$/.test(type)) continue
+    let q = 1
+    for (const p of params) {
+      const [k, v] = p.split('=').map((x) => x.trim())
+      if (k?.toLowerCase() === 'q')
+        q = /^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(v ?? '') ? Number(v) : -1
+    }
+    // A weight that isn't one (`q=2`, `q=x`) drops the range rather than guessing.
+    if (q >= 0) out.push({ type, q, at })
+  }
+  return out
+}
+
+/**
+ * Content negotiation (RFC 9110 §12.5.1): which of `offered` (media types, the server's preferred first) `accept`
+ * asks for, by index; -1 when it accepts none. Each offer takes the weight of the most specific range that covers
+ * it (`type/subtype`, then `type/*`, then the range of any type); the highest weight wins, then the more specific range, then the
+ * range the client listed first, then the server's order. `q=0` refuses a type. The Rust runtime does the same
+ * (`http_rules::negotiate`), and `crates/fyrqo/tests/fixtures/negotiation.json` holds the cases both pass.
+ */
+export function negotiate(accept: string | null | undefined, offered: readonly string[]): number {
+  const list = ranges(accept)
+  let best = -1
+  let key: [number, number, number] = [0, -1, 0]
+  for (const [i, offer] of offered.entries()) {
+    const type = mediaType(offer)
+    const main = type.split('/')[0] ?? ''
+    let match: [number, number, number] | undefined
+    for (const r of list) {
+      const s = r.type === type ? 2 : r.type === `${main}/*` ? 1 : r.type === '*/*' ? 0 : -1
+      if (s < 0) continue
+      if (!match || s > match[1]) match = [r.q, s, r.at]
+    }
+    if (!match || match[0] <= 0) continue
+    const [q, s, at] = match
+    if (best < 0 || q > key[0] || (q === key[0] && (s > key[1] || (s === key[1] && at < key[2])))) {
+      best = i
+      key = match
+    }
+  }
+  return best
 }
