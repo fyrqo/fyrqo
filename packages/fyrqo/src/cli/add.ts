@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { workerName } from '#adapters/cloudflare/config'
-import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults'
+import { CLOUDFLARE_CONFIG_FILES } from '#config/defaults/hosts'
 import depsMap from '#config/deps-map.json' with { type: 'json' }
 import {
   FEATURE_PACKAGES,

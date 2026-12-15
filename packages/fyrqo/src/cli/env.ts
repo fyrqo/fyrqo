@@ -5,7 +5,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { EnvOptions } from '#compiler'
-import * as d from '#config/defaults'
+import * as d from '#config/all-defaults'
 import { writeIfChanged } from './app-types.ts'
 
 /** A declared variable. */

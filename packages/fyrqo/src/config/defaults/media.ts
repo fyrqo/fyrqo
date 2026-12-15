@@ -1,4 +1,7 @@
-/** Defaults for icons, responsive images, the web app manifest and link preview images. Re-exported by `../defaults.ts`. */
+/**
+ * Defaults for icons, responsive images, the web app manifest and link preview images. Imported directly
+ * (`#config/defaults/<area>`), not re-exported.
+ */
 
 import { ASSETS_PREFIX } from './assets.ts'
 

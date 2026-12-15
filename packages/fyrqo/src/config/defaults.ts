@@ -51,8 +51,6 @@ export const RUST_DOCKER_USER = '65532:65532'
 export const RUST_WORKER_CRATE = '0.9'
 export const RUST_WORKER_FEATURES = ['http', 'd1', 'queue']
 
-export * from './defaults/hosts.ts'
-
 /** Queue, cron, email and tail handlers and Durable Object classes, under `srcDir`. */
 export const WORKER_ENTRY = 'worker.ts'
 /** Key prefix of cached responses in a shared KV cache (`app.cache.store.prefix`). */
@@ -221,7 +219,6 @@ export const SBOM_FILE = 'sbom.cdx.json'
 export const BUDGET_CSS = 20
 
 // Static assets and caching
-export * from './defaults/assets.ts'
 export const CACHE_IMMUTABLE = 'public, max-age=31536000, immutable'
 export const CACHE_REVALIDATE = 'public, max-age=0, must-revalidate'
 export const CACHE_PAGE = 'no-cache'
@@ -481,10 +478,6 @@ export const CHANNEL_TOKEN_HEADER = 'x-fyrqo-channel-token'
 export const CHANNEL_LOCALS_HEADER = 'x-fyrqo-channel-locals'
 /** Random bytes in an SSE session's POST token (hex on the wire). */
 export const CHANNEL_TOKEN_BYTES = 32
-
-export * from './defaults/media.ts'
-
-export * from './defaults/i18n.ts'
 
 // Reader preferences (`preference()` from fyrqo/store; RFC 0007 §7a)
 /** The one cookie every declared preference is kept in, readable on the server. */

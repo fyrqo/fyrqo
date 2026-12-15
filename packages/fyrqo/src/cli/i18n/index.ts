@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { type ExtractedMessage, type LocalizeOptions, localize } from '#compiler'
-import { I18N_CHUNK_PREFIX, I18N_RTL } from '#config/defaults'
+import { I18N_CHUNK_PREFIX, I18N_RTL } from '#config/defaults/i18n'
 import { scriptJson } from '#config/text'
 import type { I18nLocale, I18nOptions } from '#spec'
 import type { ResolvedConfig, ResolvedI18n } from '../config.ts'

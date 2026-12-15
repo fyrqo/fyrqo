@@ -5,7 +5,6 @@ import {
   CACHE_MAX_ENTRIES,
   CACHE_PAGE,
   CHANNEL_PREFIX,
-  CLOUDFLARE_CHANNELS_BINDING,
   ENV_ROUTES_EXCLUDE,
   ENV_ROUTES_INCLUDE,
   ETAG,
@@ -23,6 +22,7 @@ import {
   SPECULATION_EAGERNESS,
   VIEWPORT,
 } from '#config/defaults'
+import { CLOUDFLARE_CHANNELS_BINDING } from '#config/defaults/hosts'
 import {
   applyHeaderRules,
   applyNonce,

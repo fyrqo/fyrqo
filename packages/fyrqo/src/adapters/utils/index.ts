@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { ASSETS_PREFIX } from '#config/defaults'
+import { ASSETS_PREFIX } from '#config/defaults/assets'
 import type { HeaderRule } from '#config/headers'
 import { hostPaths, overlap, pathRegex } from '#config/paths'
 import { fileRules, staticRules } from './rules.ts'

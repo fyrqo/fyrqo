@@ -1,4 +1,7 @@
-/** Defaults for translation (`i18n` in the config, `fyrqo/i18n`; RFC 0007). Re-exported by `../defaults.ts`. */
+/**
+ * Defaults for translation (`i18n` in the config, `fyrqo/i18n`; RFC 0007). Imported directly
+ * (`#config/defaults/<area>`), not re-exported.
+ */
 
 import { ASSETS_PREFIX } from './assets.ts'
 

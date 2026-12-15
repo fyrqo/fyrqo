@@ -1,6 +1,5 @@
 import { readEnv, resolveEnv, type Stage, type TraceContext, traceFor } from '#config'
 import {
-  ASSETS_PREFIX,
   BODY_LIMIT,
   CACHE_STATE_HEADER,
   ENV_STAGE,
@@ -23,6 +22,7 @@ import {
   TELEMETRY_SAMPLE,
   TELEMETRY_SERVICE_NAME,
 } from '#config/defaults'
+import { ASSETS_PREFIX } from '#config/defaults/assets'
 import { isRequestId } from '#config/http'
 import { sameSecret } from '#config/text'
 import type { Observe } from '#config/timing'

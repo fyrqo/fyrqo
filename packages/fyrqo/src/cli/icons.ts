@@ -26,7 +26,7 @@ import {
   TAURI_ICNS_SIZES,
   TAURI_ICO_SIZES,
   TAURI_ICON_SIZES,
-} from '#config/defaults'
+} from '#config/defaults/media'
 import { missingPackages } from '#config/packages'
 import {
   compose,

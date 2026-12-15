@@ -1,4 +1,7 @@
-/** Defaults for the hosts: Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003) and Vercel. Re-exported by `../defaults.ts`. */
+/**
+ * Defaults for the hosts: Cloudflare (`fyrqo/adapters/cloudflare`, RFC 0003) and Vercel. Imported directly
+ * (`#config/defaults/<area>`), not re-exported.
+ */
 
 // Cloudflare (fyrqo/adapters/cloudflare; RFC 0003)
 /** `workers` (Workers with static assets) or `pages`. */

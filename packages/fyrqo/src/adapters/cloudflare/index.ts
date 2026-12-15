@@ -12,7 +12,15 @@ import { type AdapterContext, bundle, writeHeaders } from '#adapters/utils'
 import { outputFolder } from '#adapters/utils/paths'
 import { fileRules, routesReach } from '#adapters/utils/rules'
 import {
-  ASSETS_PREFIX,
+  REALTIME_HEARTBEAT,
+  REALTIME_MAX_MESSAGE_BYTES,
+  REALTIME_TRANSPORTS,
+  SRC_DIR,
+  WORK_DIR,
+  WORKER_ENTRY,
+} from '#config/defaults'
+import { ASSETS_PREFIX } from '#config/defaults/assets'
+import {
   CLOUDFLARE_CHANNELS_BINDING,
   CLOUDFLARE_CHANNELS_CLASS,
   CLOUDFLARE_DEV_PERSIST,
@@ -21,13 +29,7 @@ import {
   CLOUDFLARE_ROUTE_RULES_MAX,
   CLOUDFLARE_RUN_WORKER_FIRST,
   CLOUDFLARE_TARGET,
-  REALTIME_HEARTBEAT,
-  REALTIME_MAX_MESSAGE_BYTES,
-  REALTIME_TRANSPORTS,
-  SRC_DIR,
-  WORK_DIR,
-  WORKER_ENTRY,
-} from '#config/defaults'
+} from '#config/defaults/hosts'
 import { builtJobs } from '#jobs'
 import {
   addChannelsObject,

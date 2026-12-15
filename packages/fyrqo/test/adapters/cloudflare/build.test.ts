@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { CLOUDFLARE_COMPATIBILITY_DATE } from '#config/defaults'
+import { CLOUDFLARE_COMPATIBILITY_DATE } from '#config/defaults/hosts'
 import {
   type CloudflareAdapterOptions,
   cloudflareAdapter,

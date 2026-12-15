@@ -4,7 +4,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import * as defaults from '../packages/fyrqo/src/config/defaults.ts'
+import * as defaults from '../packages/fyrqo/src/config/all-defaults.ts'
 
 const root = join(import.meta.dir, '..')
 const out = join(root, 'crates', 'fyrqo', 'src', 'defaults.rs')

@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CLOUDFLARE_ASSETS_BINDING } from '#config/defaults'
+import { CLOUDFLARE_ASSETS_BINDING } from '#config/defaults/hosts'
 import { writeIfChanged } from '#config/fs'
 import { record, records } from '#config/guards'
 import { type AppConfig, type WranglerConfig, WranglerConfigError } from './config.ts'
