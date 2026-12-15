@@ -23,7 +23,12 @@ test('Rust defaults match the TypeScript defaults', () => {
  * goes down.
  */
 const SRC = join(import.meta.dir, '..', 'packages', 'fyrqo', 'src')
-const defaultsSource = readFileSync(join(SRC, 'config', 'defaults.ts'), 'utf8')
+/** `defaults.ts` and the area files it re-exports (`config/defaults/*.ts`): every default is in one of them. */
+const DEFAULTS_FILES = [
+  join('config', 'defaults.ts'),
+  ...readdirSync(join(SRC, 'config', 'defaults')).map((f) => join('config', 'defaults', f)),
+]
+const defaultsSource = DEFAULTS_FILES.map((f) => readFileSync(join(SRC, f), 'utf8')).join('\n')
 const schemaSource = readFileSync(join(SRC, 'cli', 'schema.ts'), 'utf8')
 const names = [...defaultsSource.matchAll(/^export const ([A-Z0-9_]+)\b/gm)].flatMap((m) =>
   m[1] === undefined ? [] : [m[1]],
@@ -71,7 +76,7 @@ function rustSources(): string[] {
 test('every default is used: a default nothing reads is a second copy somewhere else', () => {
   const sources = readdirSync(SRC, { recursive: true })
     .map(String)
-    .filter((f) => /\.tsx?$/.test(f) && f !== join('config', 'defaults.ts'))
+    .filter((f) => /\.tsx?$/.test(f) && !DEFAULTS_FILES.includes(f))
     .map((f) => readFileSync(join(SRC, f), 'utf8'))
     .concat(rustSources())
     .join('\n')

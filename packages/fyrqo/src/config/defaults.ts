@@ -51,49 +51,8 @@ export const RUST_DOCKER_USER = '65532:65532'
 export const RUST_WORKER_CRATE = '0.9'
 export const RUST_WORKER_FEATURES = ['http', 'd1', 'queue']
 
-// Cloudflare (fyrqo/adapters/cloudflare; RFC 0003)
-/** `workers` (Workers with static assets) or `pages`. */
-export const CLOUDFLARE_TARGET = 'workers' as const
-/** Output directory under `outDir`. */
-export const CLOUDFLARE_DIR = 'cloudflare'
-/** The app's Wrangler config, looked up in Wrangler's own order. */
-export const CLOUDFLARE_CONFIG_FILES = ['wrangler.json', 'wrangler.jsonc', 'wrangler.toml']
-/** The Workers compatibility date Fyrqo's output is tested at; an older app date is raised to it. */
-export const CLOUDFLARE_COMPATIBILITY_DATE = '2026-12-01'
-/** Flags the output needs: `nodejs_compat` for `AsyncLocalStorage` (streaming islands). */
-export const CLOUDFLARE_COMPATIBILITY_FLAGS = ['nodejs_compat']
-/** Binding name of the Worker's static assets. */
-export const CLOUDFLARE_ASSETS_BINDING = 'ASSETS'
-/** Static files first, as on every other Fyrqo host (`'routes'` lists the routes, `true` runs the Worker for everything). */
-export const CLOUDFLARE_RUN_WORKER_FIRST = false
-/** `/about/` redirects to `/about`, the router's own trailing-slash policy. */
-export const CLOUDFLARE_HTML_HANDLING = 'drop-trailing-slash'
-/** A missing file reaches the Worker, which renders `+404`. */
-export const CLOUDFLARE_NOT_FOUND_HANDLING = 'none'
-/** Cloudflare's limit on `run_worker_first` patterns and `_routes.json` rules. */
-export const CLOUDFLARE_ROUTE_RULES_MAX = 100
-/**
- * Headers Vercel's CDN adds to a static file itself (not to a function's response). Its routes can set a header
- * and cannot take one away, so the `headers` config cannot remove these from static files.
- */
-export const VERCEL_STATIC_HEADERS = [
-  'accept-ranges',
-  'access-control-allow-origin',
-  'age',
-  'cache-control',
-  'content-disposition',
-  'etag',
-  'last-modified',
-]
-/** Realtime channels on Workers: in a Durable Object (rooms span isolates) or per isolate. */
-export const CLOUDFLARE_REALTIME = 'durable-object' as const
-/** The Durable Object class and binding that host channels (a stable name: renaming a class needs a migration). */
-export const CLOUDFLARE_CHANNELS_CLASS = 'FyrqoChannels'
-export const CLOUDFLARE_CHANNELS_BINDING = 'FYRQO_CHANNELS'
-/** Keep local binding data (KV, D1, R2…) in `.wrangler/state` across dev restarts, shared with `wrangler dev`. */
-export const CLOUDFLARE_DEV_PERSIST = true
-/** Cloudflare's Worker size limit on the free plan (gzip); the Rust Worker build warns past it. */
-export const CLOUDFLARE_WORKER_MAX_GZIP = 3 * 1024 * 1024
+export * from './defaults/hosts.ts'
+
 /** Queue, cron, email and tail handlers and Durable Object classes, under `srcDir`. */
 export const WORKER_ENTRY = 'worker.ts'
 /** Key prefix of cached responses in a shared KV cache (`app.cache.store.prefix`). */
@@ -262,8 +221,7 @@ export const SBOM_FILE = 'sbom.cdx.json'
 export const BUDGET_CSS = 20
 
 // Static assets and caching
-/** URL prefix of the files the build writes: island code, CSS, fonts, images and catalog chunks (`assetsPrefix`). */
-export const ASSETS_PREFIX = '/_fyrqo/'
+export * from './defaults/assets.ts'
 export const CACHE_IMMUTABLE = 'public, max-age=31536000, immutable'
 export const CACHE_REVALIDATE = 'public, max-age=0, must-revalidate'
 export const CACHE_PAGE = 'no-cache'
@@ -524,147 +482,9 @@ export const CHANNEL_LOCALS_HEADER = 'x-fyrqo-channel-locals'
 /** Random bytes in an SSE session's POST token (hex on the wire). */
 export const CHANNEL_TOKEN_BYTES = 32
 
-// App icons (`icon` in the config): every size is made from one source image
-/** Where the generated icons are served (`favicon.ico` stays at the root, where browsers look for it). */
-export const ICONS_PREFIX = '/icons/'
-/** The sizes inside `favicon.ico`. */
-export const FAVICON_SIZES = [16, 32, 48] as const
-/** `apple-touch-icon.png`: iOS home screens (opaque, on the icon background). */
-export const APPLE_TOUCH_ICON_SIZE = 180
-/** PNG icons listed in the web app manifest, each also as a maskable icon. */
-export const PWA_ICON_SIZES = [192, 512] as const
-/** Background behind transparent parts where an icon must be opaque (Apple, maskable). */
-export const ICON_BACKGROUND = '#ffffff'
-/** Space around a maskable icon, per side, as a share of its size: keeps it inside the safe zone (the middle 80%). */
-export const MASKABLE_PADDING = 0.1
-/** Space around the Apple touch icon, per side, as a share of its size. */
-export const APPLE_TOUCH_PADDING = 0
-/** Smallest PNG source accepted, in pixels per side (an SVG is drawn at every size). */
-export const ICON_MIN_SOURCE = 512
-/** Tauri desktop icons in `src-tauri/icons`: PNG sizes (`128x128@2x.png` is 256), and the sizes in `icon.ico` and `icon.icns`. */
-export const TAURI_ICON_SIZES = [32, 128, 256, 512] as const
-export const TAURI_ICO_SIZES = [16, 24, 32, 48, 64, 256] as const
-export const TAURI_ICNS_SIZES = [16, 32, 64, 128, 256, 512, 1024] as const
+export * from './defaults/media.ts'
 
-// Responsive images (`images` in the config, `fyrqo/image`; RFC 0005)
-/** Widths (px) every imported image is encoded at, never above the source's own width. */
-export const IMAGE_WIDTHS = [640, 960, 1280, 1920, 2560]
-/** Pixel densities offered for an image with a fixed display `width` and no `sizes`. */
-export const IMAGE_DENSITIES = [1, 2]
-/** Modern formats offered before the source's own format (which is always the fallback). */
-export const IMAGE_FORMATS = ['avif', 'webp']
-export const IMAGE_QUALITY_AVIF = 50
-export const IMAGE_QUALITY_WEBP = 75
-export const IMAGE_QUALITY_JPEG = 75
-/** The quality a runtime loader asks the image CDN for. */
-export const IMAGE_QUALITY_LOADER = 75
-/** AVIF encoder speed: 0 slowest and smallest … 10 fastest. */
-export const IMAGE_AVIF_SPEED = 6
-/** `sizes` when an image has neither `sizes` nor `width`. */
-export const IMAGE_DEFAULT_SIZES = '100vw'
-/** Lazy images get `sizes="auto, …"`: browsers that support it use the laid-out width. */
-export const IMAGE_SIZES_AUTO = true
-/** `'first'`: the first large image of a document gets `fetchpriority="high"`; `false`: only `priority` does. */
-export const IMAGE_AUTO_PRIORITY = 'first' as const
-/** Display width (CSS px) an image needs to be chosen automatically as the priority image. */
-export const IMAGE_PRIORITY_MIN_WIDTH = 200
-/** How a string `src` gets a srcset: `'none'`, `'vercel'`, `'netlify'` or a URL template. */
-export const IMAGE_LOADER = 'none'
-/** Encoded images not used by a build for this many days are deleted from the cache. */
-export const IMAGE_CACHE_MAX_AGE_DAYS = 30
-/** Where encoded images are served: the `img/` folder of `assetsPrefix`, so they are immutable everywhere. */
-export const IMAGE_PREFIX = `${ASSETS_PREFIX}img/`
-/** Largest source accepted, in pixels (decompression bombs, and memory on small machines). */
-export const IMAGE_MAX_PIXELS = 40_000_000
-
-// Progressive web app (`pwa` in the config)
-export const PWA_MANIFEST_PATH = '/manifest.webmanifest'
-export const PWA_DISPLAY = 'standalone'
-export const PWA_START_URL = '/'
-export const PWA_SCOPE = '/'
-/** Cache pages and build files in a service worker, so the app opens offline. */
-export const PWA_OFFLINE = true
-export const SERVICE_WORKER_PATH = '/sw.js'
-/** Name prefix of the service worker's caches: older ones with it are deleted when a new build activates. */
-export const SERVICE_WORKER_CACHE = 'fyrqo-'
-
-// Link preview images (`og` in the config; RFC 0008)
-/** Width and height of a preview image: the size Open Graph and X/Twitter large cards show without cropping. */
-export const OG_WIDTH = 1200
-export const OG_HEIGHT = 630
-/** Folder of the generated images in the client output: `/og/docs/routing.png`. */
-export const OG_DIR = 'og'
-/** The card component, when the app has one; otherwise the built-in card is used. */
-export const OG_TEMPLATE = 'src/og.tsx'
-
-// Translation (`i18n` in the config, `fyrqo/i18n`; RFC 0007). Off unless `i18n` is set.
-/** Where the locale lives in the URL: `prefix`, `prefix-except-source`, `domain`, `query` or `none`. */
-export const I18N_ROUTING = 'prefix-except-source' as const
-/** `query` routing: the parameter that names the locale (`?lang=es`). */
-export const I18N_QUERY_PARAM = 'lang'
-/** How a request whose URL names no locale is matched, in order. A URL that names one always wins. */
-export const I18N_DETECT = ['url', 'cookie', 'header']
-/** The cookie that keeps the reader's explicit choice (strictly functional: set only by `setLocale`). */
-export const I18N_COOKIE = 'fyrqo-locale'
-/** Seconds the locale cookie is kept: one year. */
-export const I18N_COOKIE_MAX_AGE = 31_536_000
-/** `'all'` ships machine translations (`ai` entries); `'approved'` only human and approved ones. */
-export const I18N_SHIP = 'all' as const
-/** An untranslated message: `'source'`, `'fallback'` (the fallback chain), `'key'` (dev: `[msgid]`) or `'error'`. */
-export const I18N_MISSING = 'source' as const
-/** A `fuzzy` entry (its source changed): shown as the source (`'source'`) or as it is (`'show'`). */
-export const I18N_FUZZY = 'source' as const
-/** The catalog folder, relative to the project root. */
-export const I18N_DIR = 'src/locales'
-/** Catalog format: gettext `po` or `json`. */
-export const I18N_FORMAT = 'po' as const
-/** Translated route segments (`/es/precios`). */
-export const I18N_TRANSLATE_PATHS = false
-/** `setLocale`: swap the page in place (`'swap'`) or load it fully (`'reload'`). */
-export const I18N_SWITCH = 'swap' as const
-/** A changed message keeps its old translation (as `fuzzy`) when the texts are at least this similar (Levenshtein ratio). */
-export const I18N_FUZZY_MATCH = 0.6
-/** Width `.po` lines are wrapped at, as gettext's own tools do. */
-export const I18N_PO_WIDTH = 79
-/** Where islands' per-locale catalog chunks are served: the `i18n/` folder of `assetsPrefix` (hashed, so immutable). */
-export const I18N_CHUNK_PREFIX = `${ASSETS_PREFIX}i18n/`
-/** Languages written right to left, for runtimes without `Intl.Locale#getTextInfo`. */
-export const I18N_RTL = [
-  'ar',
-  'arc',
-  'ckb',
-  'dv',
-  'fa',
-  'ha-Arab',
-  'he',
-  'khw',
-  'ks',
-  'ps',
-  'sd',
-  'syr',
-  'ug',
-  'ur',
-  'yi',
-]
-/** User agents never redirected by `Accept-Language` (lowercase substrings): crawlers index every locale from its URL. */
-export const I18N_CRAWLERS = [
-  'bot',
-  'crawl',
-  'spider',
-  'slurp',
-  'facebookexternalhit',
-  'embedly',
-  'lighthouse',
-  'preview',
-]
-/**
- * Links to these paths, and to files (a last segment with an extension), keep their URL in every locale: Fyrqo's
- * own prefix (the realtime channels, the health check). Build files are files, so they need no entry wherever
- * `assetsPrefix` puts them. The app's API folders are found by the build (`I18nOptions.unlocalized`), never assumed.
- */
-export const I18N_UNLOCALIZED = ['/_fyrqo']
-/** Status of the redirect from `/` (or an unprefixed page with `prefix` routing) to the detected locale. */
-export const I18N_REDIRECT_STATUS = 302
+export * from './defaults/i18n.ts'
 
 // Reader preferences (`preference()` from fyrqo/store; RFC 0007 §7a)
 /** The one cookie every declared preference is kept in, readable on the server. */
