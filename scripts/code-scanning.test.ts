@@ -122,6 +122,7 @@ function sources(dir: string, under = ''): string[] {
   return found
 }
 
+// It scans every source file: under a loaded preflight that passed Bun's 5 s default, as #146's scans did.
 test('nothing the code scanning refuses is in the sources', () => {
   const at: string[] = []
   for (const dir of DIRS) {
@@ -140,7 +141,7 @@ test('nothing the code scanning refuses is in the sources', () => {
     }
   }
   expect(at, 'see the top of scripts/code-scanning.test.ts for what to write instead').toEqual([])
-})
+}, 60_000)
 
 test('the walk skips dependency folders and links, so old workspace links that loop do not stop it', () => {
   const dir = mkdtempSync(join(tmpdir(), 'code-scanning-'))
