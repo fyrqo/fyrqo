@@ -1691,14 +1691,12 @@ export function createHandler(app: App): Handler {
       return new Response(request.method === 'HEAD' ? null : builtin.body, { headers })
     }
     let found: ReturnType<typeof match>
-    // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
-    const versioned = versionPath(apiOptions?.version, request, url.pathname)
     let byVersion = false
     try {
-      const picked = versioned === undefined ? null : match(versioned)
-      byVersion =
-        versioned !== undefined && !!picked?.route.endpoint && isServed(versioned, base.platform)
-      found = picked && byVersion ? picked : match(loc ? loc.path : url.pathname)
+      // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
+      const picked = versionPick(request, url.pathname, base.platform)
+      byVersion = picked !== null
+      found = picked ?? match(loc ? loc.path : url.pathname)
     } catch (e) {
       // `/blog/%E0`: a malformed escape in a param is the client's error (400), as in Rust.
       if (!(e instanceof URIError)) throw e
@@ -1878,12 +1876,29 @@ export function createHandler(app: App): Handler {
       : Promise.resolve()
     return initialized
   }
+  /**
+   * `api.version`: the served endpoint of the version the request's header (or the default) names at `path`;
+   * `null` when there is none, and the path is routed as it is.
+   */
+  const versionPick = (
+    request: Request,
+    path: string,
+    platform: unknown,
+  ): ReturnType<typeof match> => {
+    const versioned = versionPath(apiOptions?.version, request, path)
+    const picked = versioned === undefined ? null : match(versioned)
+    return versioned !== undefined && picked?.route.endpoint && isServed(versioned, platform)
+      ? picked
+      : null
+  }
   /** The CORS of a preflight: its path's, and the route's for the method it asks about. */
-  const preflightCors = (request: Request): Spec.CorsOptions | undefined => {
+  const preflightCors = (request: Request, platform: unknown): Spec.CorsOptions | undefined => {
     const path = new URL(request.url).pathname
     let found: ReturnType<typeof match> | undefined
     try {
-      found = match(path)
+      // Under `api.version`, the route a request with these headers gets: a browser's preflight has no version
+      // header, so the default version's.
+      found = versionPick(request, path, platform) ?? match(path)
     } catch {
       found = undefined
     }
@@ -1896,7 +1911,7 @@ export function createHandler(app: App): Handler {
     // On hosts that never call `init` first (Workers, functions), the first request runs it.
     if (app.hooks?.init) await init(envOf(platform))
     // A preflight is not a request of the app's: nothing to time or route, as on the Rust runtime.
-    const corsAsked = isPreflight(request) ? preflightCors(request) : undefined
+    const corsAsked = isPreflight(request) ? preflightCors(request, platform) : undefined
     if (corsAsked) return preflight(request, corsAsked)
     const record = observe(request, platform, dev)
     const response = await answer(request, platform)

@@ -1,0 +1,61 @@
+/**
+ * The cases of `scripts/rust-parity.ts` for examples/basic's API contract (RFC 0019): security, versions and
+ * deprecation, route rules, and where they meet. Both runtimes must answer each the same.
+ */
+
+/** One request, sent to both runtimes. */
+export interface Case {
+  path: string
+  method?: string
+  headers?: Record<string, string>
+  body?: string
+}
+
+/** A JSON body's content type. */
+export const json = { 'content-type': 'application/json' }
+
+/** examples/basic: `/api/v1/greeting`, `/api/v2/greeting`, `/api/rules` and `/api/v1/drafts`, in order. */
+export const apiCases: Case[] = [
+  // Security (`api.securityCheck: 'enforce'`), versions and deprecation (RFC 0019): a 401 with both challenges, then each credential; the version
+  // header picks the folder, a path version wins, an unknown one is the path's own 404. `Deprecation` and `Sunset`
+  // on every answer of /api/v1/greeting, `Vary: Api-Version` on every endpoint's.
+  { path: '/api/v1/greeting' },
+  { path: '/api/v1/greeting', headers: { authorization: 'Bearer' } },
+  { path: '/api/v1/greeting', headers: { authorization: 'bearer t0ken' } },
+  { path: '/api/v1/greeting', headers: { 'x-api-key': 'k' } },
+  { path: '/api/greeting', headers: { 'api-version': '1' } },
+  { path: '/api/greeting', headers: { 'api-version': '1', authorization: 'Bearer t' } },
+  { path: '/api/greeting?name=Ada', headers: { 'api-version': '2' } },
+  { path: '/api/v2/greeting', headers: { 'api-version': '1' } },
+  { path: '/api/greeting', headers: { 'api-version': '3' } },
+  { path: '/api/greeting', headers: { 'api-version': '../x' } },
+  { path: '/api/greeting' },
+  // Route rules: the config's path rules, the route's over them, the method's over both, the handler's header
+  // over all; a body over the method's limit, and its rate limit (2 a minute) counted under the method.
+  { path: '/api/rules' },
+  { path: '/api/rules', method: 'POST', headers: json, body: '{"note":"hi"}' },
+  { path: '/api/rules', method: 'POST', headers: json, body: '{"note":"far too long a note"}' },
+  { path: '/api/rules', method: 'POST', headers: json, body: '{"note":"again"}' },
+  { path: '/api/rules', method: 'POST', headers: json, body: '{"note":"past"}' },
+  // Route rules with security and versions: /api/v1/drafts is kept by URL (`drafts: 1` twice), and the same
+  // endpoint picked by `Api-Version: 1` is not (2, then 3). A missing token is a 401 before the body limit's 413,
+  // also with a body over it; with the token, the 413, then the answer by header, with `Vary: Api-Version`.
+  { path: '/api/v1/drafts' },
+  { path: '/api/v1/drafts' },
+  { path: '/api/drafts', headers: { 'api-version': '1' } },
+  { path: '/api/drafts', headers: { 'api-version': '1' } },
+  { path: '/api/v1/drafts', method: 'POST', headers: json, body: `{"text":"${'x'.repeat(40)}"}` },
+  {
+    path: '/api/v1/drafts',
+    method: 'POST',
+    headers: { ...json, authorization: 'Bearer t' },
+    body: `{"text":"${'x'.repeat(40)}"}`,
+  },
+  { path: '/api/v1/drafts', method: 'POST', headers: json, body: '{"text":"hi"}' },
+  {
+    path: '/api/drafts',
+    method: 'POST',
+    headers: { ...json, authorization: 'Bearer t', 'api-version': '1' },
+    body: '{"text":"hi"}',
+  },
+]

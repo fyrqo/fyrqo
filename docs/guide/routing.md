@@ -149,6 +149,14 @@ export const POST = route({ body: Upload, rules: { bodyLimit: 50_000_000, cors: 
   number of segments (`'/**'`, `'/api/**'`, `'/docs/**/edit'`).
 - A rate limit counts per place it was written: the config path (`/api/**`), the layout (`admin/+layout`), the route.
   The config's `rateLimit` option still adds its own limits on top.
+- **With the API's [security and versions](/docs/openapi#versions).** A request is refused in this order: a rate
+  limit's 429, then under `api.securityCheck: 'enforce'` a missing credential's 401, then a body limit's 413, before
+  any guard or hook runs. The 401 comes first because both only read headers, and a caller that may not call the
+  operation learns nothing of its limits, nor has a body without `Content-Length` read. An endpoint picked by its
+  version header (`Api-Version: 2` at `/users`) has the rules of its version's route (`v2/+layout`, `v2/users/+server`,
+  its method) over the config's rules for the URL requested (`/users`), and its `timeout`'s 504 carries the
+  operation's `Deprecation`, `Sunset` and `Vary`. A preflight has no version header, so it gets the CORS of the
+  version a request without one would get (`api.version.default`).
 - Both runtimes follow the same rules: the build resolves the levels once, and the Rust runtime gets them with the
   route.
 - On the static adapter, `cache` and `headers` go into `_headers`; a rate limit is a build error (the paths would be

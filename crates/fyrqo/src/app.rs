@@ -1201,7 +1201,7 @@ impl App {
         let (parts, body) = request.into_parts();
         // A preflight gets its path's CORS, and the route's for the method it asks about.
         if is_preflight(&parts.method, &parts.headers)
-            && let Some(c) = inner.preflight_cors(parts.uri.path(), &parts.headers)
+            && let Some(c) = inner.preflight_cors(parts.uri.path(), &parts.headers, &*platform)
         {
             return preflight(&parts.headers, &c);
         }
@@ -1522,13 +1522,7 @@ impl Inner {
         }
         let loc = base.resolution.clone();
         // `api.version`: the endpoint of the version the request's header (or the default) names, when there is one.
-        let rule = self.options.api.as_ref().and_then(|a| a.version.as_ref());
-        let versioned =
-            rule.and_then(|r| crate::api_rules::versioned_path(r, &base.url.pathname, base.header(&r.header)));
-        let picked = versioned.as_deref().and_then(|p| match self.matcher.find(p) {
-            Ok(Some(f)) if f.0.endpoint.is_some() && self.served(p, &*base.platform) => Some(f),
-            _ => None,
-        });
+        let picked = self.version_pick(&base.url.pathname, |h| base.header(h), &*base.platform);
         let by_version = picked.is_some();
         let found = match picked {
             Some(f) => Some(f),
@@ -1587,6 +1581,22 @@ impl Inner {
             response.extensions_mut().insert(crate::inventory::Routed(Arc::from(route.pattern.as_str())));
         }
         response
+    }
+
+    /// `api.version`: the served endpoint, and its params, of the version that `header` (the version header's value,
+    /// if any) or the default names at `path`; `None` when there is none, and `path` is routed as it is.
+    fn version_pick<'h>(
+        &self,
+        path: &str,
+        header: impl FnOnce(&str) -> Option<&'h str>,
+        platform: &dyn Platform,
+    ) -> Option<(&Arc<Route>, crate::router::Params)> {
+        let rule = self.options.api.as_ref().and_then(|a| a.version.as_ref())?;
+        let versioned = crate::api_rules::versioned_path(rule, path, header(&rule.header))?;
+        match self.matcher.find(&versioned) {
+            Ok(Some(f)) if f.0.endpoint.is_some() && self.served(&versioned, platform) => Some(f),
+            _ => None,
+        }
     }
 
     /// `before` hooks: global, layouts outermost first, the route's.

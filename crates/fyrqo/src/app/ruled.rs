@@ -3,7 +3,7 @@
 
 use super::{Inner, Route, wants_page};
 use crate::spec::{HeaderRule, NamedRateLimit, RouteRules, RuleRevalidate, Toggle};
-use crate::{Ctx, Response, Result};
+use crate::{Ctx, Platform, Response, Result};
 use http::{HeaderMap, HeaderValue, Method};
 use std::sync::Arc;
 
@@ -76,11 +76,20 @@ impl Inner {
         ctx.rules.get().cloned().unwrap_or(rules)
     }
 
-    /// The CORS a preflight gets: its path's, and the route's for the method it asks about.
-    pub(super) fn preflight_cors(&self, path: &str, headers: &HeaderMap) -> Option<crate::spec::CorsOptions> {
+    /// The CORS a preflight gets: its path's, and the route's for the method it asks about. Under `api.version`, the
+    /// route a request with these headers gets: a browser's preflight has no version header, so the default version's.
+    pub(super) fn preflight_cors(
+        &self,
+        path: &str,
+        headers: &HeaderMap,
+        platform: &dyn Platform,
+    ) -> Option<crate::spec::CorsOptions> {
         let asked = headers.get("access-control-request-method").and_then(|v| v.to_str().ok()).unwrap_or("");
         let asked = asked.to_ascii_uppercase();
-        let route = self.matcher.find(path).ok().flatten().map(|(r, _)| r.clone());
+        let found = self
+            .version_pick(path, |h| headers.get(h).and_then(|v| v.to_str().ok()), platform)
+            .or_else(|| self.matcher.find(path).ok().flatten());
+        let route = found.map(|(r, _)| r.clone());
         let page = route.as_ref().is_none_or(|r| r.endpoint.as_ref().is_none_or(|e| !e.handlers.contains_key(&asked)));
         let rules = self.rules_at(route.as_deref(), page, &asked, path);
         rules.cors.as_ref().and_then(Toggle::on).cloned()

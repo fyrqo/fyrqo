@@ -1,0 +1,223 @@
+//! Route rules (RFC 0019 §7) where they meet the API contract (security, versions, deprecation) on the Rust runtime:
+//! the same answers as `packages/fyrqo/test/server/rules-contract.test.ts`.
+
+use futures_executor::block_on;
+use fyrqo::app::{EndpointModule, handler_fn, rule_set};
+use fyrqo::schema::Operation;
+use fyrqo::{App, AppOptions, Body, BoxFuture, Platform, Request, Route, TestPlatform, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A host whose timers fire at once: a `timeout` is reached by any handler that is not ready.
+struct Host;
+
+impl Platform for Host {
+    fn env(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn wait_until(&self, task: BoxFuture<'static, ()>) {
+        drop(task);
+    }
+    fn now_ms(&self) -> f64 {
+        TestPlatform::default().now_ms()
+    }
+    fn sleep(&self, _ms: u64) -> BoxFuture<'static, ()> {
+        Box::pin(async {})
+    }
+}
+
+fn req(method: &str, uri: &str, headers: &[(&str, &str)], body: &str) -> Request {
+    let mut b = fyrqo::http::Request::builder().method(method).uri(format!("http://site.test{uri}"));
+    for (k, v) in headers {
+        b = b.header(*k, *v);
+    }
+    b.body(Body::from(body.to_string())).unwrap()
+}
+
+fn send(app: &App, r: Request) -> (u16, fyrqo::http::HeaderMap, String) {
+    block_on(async {
+        let res = app.fetch(r, Arc::new(Host)).await;
+        let status = res.status().as_u16();
+        let headers = res.headers().clone();
+        let body = res.into_body().bytes(None).await.unwrap();
+        (status, headers, String::from_utf8(body.to_vec()).unwrap())
+    })
+}
+
+/// An endpoint at `pattern` with these resolved rules (`methods` by name) and handlers.
+fn endpoint(pattern: &str, rules: serde_json::Value, handlers: Vec<(&str, fyrqo::app::HandlerFn)>) -> Route {
+    let mut r = Route::new(pattern);
+    r.rules = rule_set(&rules.to_string());
+    let mut e = EndpointModule::default();
+    for (method, h) in handlers {
+        e.handlers.insert(method.to_string(), h);
+    }
+    r.endpoint = Some(e);
+    r
+}
+
+/// An app with `api.version` (`Api-Version`, `/v{version}`, default 1), a bearer scheme checked, and `extra` options.
+fn app(routes: Vec<Route>, operations: Vec<(&str, Operation)>, extra: serde_json::Value) -> App {
+    let mut options = serde_json::json!({ "api": {
+        "version": { "header": "Api-Version", "prefix": "", "segment": "v{version}", "default": "1" },
+        "security": { "bearer": { "type": "http", "scheme": "bearer" } },
+        "securityCheck": "enforce"
+    } });
+    if let (Some(o), serde_json::Value::Object(more)) = (options.as_object_mut(), extra) {
+        o.extend(more);
+    }
+    let options: AppOptions = serde_json::from_value(options).unwrap();
+    let mut b = App::builder().options(options);
+    for r in routes {
+        b = b.route(r);
+    }
+    let ops = operations.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<HashMap<_, _>>();
+    b.operations(ops).build().unwrap()
+}
+
+/// `/v1/slow` never answers within its `timeout` and is deprecated; `/v2/slow` has neither.
+fn slow(extra: serde_json::Value) -> App {
+    let v1 = endpoint(
+        "/v1/slow",
+        serde_json::json!({ "methods": { "GET": { "timeout": 5, "from": { "timeout": "v1/slow/+server GET" } } } }),
+        vec![("GET", handler_fn(|_ctx| futures_util::future::pending()))],
+    );
+    let v2 = endpoint(
+        "/v2/slow",
+        serde_json::json!({}),
+        vec![("GET", handler_fn(|_ctx| async move { Ok(json(&serde_json::json!({ "v": 2 }))) }))],
+    );
+    let deprecated = Operation { deprecation: Some("@1796083200".into()), ..Operation::default() };
+    app(vec![v1, v2], vec![("GET /v1/slow", deprecated)], extra)
+}
+
+#[test]
+fn a_version_picked_by_header_has_its_timeout_and_the_504_is_the_operations_answer() {
+    let a = slow(serde_json::json!({}));
+    for headers in [&[][..], &[("api-version", "1")][..]] {
+        let (status, h, _) = send(&a, req("GET", "/slow", headers, ""));
+        assert_eq!(status, 504);
+        assert_eq!(h["vary"], "Api-Version");
+        assert_eq!(h["deprecation"], "@1796083200");
+    }
+    let (status, _, body) = send(&a, req("GET", "/slow", &[("api-version", "2")], ""));
+    assert_eq!((status, body.as_str()), (200, r#"{"v":2}"#));
+}
+
+#[test]
+fn a_version_picked_by_header_has_the_path_rules_of_the_url_requested() {
+    let a = slow(serde_json::json!({ "rules": [
+        { "path": "/v2/**", "rules": { "cache": "private", "from": { "cache": "/v2/**" } } },
+        { "path": "/slow", "rules": { "cache": "max-age=7", "from": { "cache": "/slow" } } }
+    ] }));
+    let (_, h, _) = send(&a, req("GET", "/slow", &[("api-version", "2")], ""));
+    assert_eq!(h["cache-control"], "max-age=7");
+    let (_, h, _) = send(&a, req("GET", "/v2/slow", &[], ""));
+    assert_eq!(h["cache-control"], "private");
+}
+
+#[test]
+fn a_version_picked_by_header_is_never_served_from_the_response_cache() {
+    let n = Arc::new(AtomicUsize::new(0));
+    let count = n.clone();
+    let route = endpoint(
+        "/v1/count",
+        serde_json::json!({ "methods": { "GET": {
+            "revalidate": { "after": 60 },
+            "cache": "public, max-age=60",
+            "from": { "revalidate": "v1/count/+server", "cache": "v1/count/+server" }
+        } } }),
+        vec![(
+            "GET",
+            handler_fn(move |_ctx| {
+                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                async move { Ok(json(&serde_json::json!({ "n": n }))) }
+            }),
+        )],
+    );
+    let a = app(vec![route], vec![], serde_json::json!({}));
+    for expected in [1, 2] {
+        let (_, h, body) = send(&a, req("GET", "/count", &[("api-version", "1")], ""));
+        assert_eq!(body, format!(r#"{{"n":{expected}}}"#));
+        // Its rules' `Cache-Control` all the same, and `Vary` for the caches after it.
+        assert_eq!(h["cache-control"], "public, max-age=60");
+        assert_eq!(h["vary"], "Api-Version");
+    }
+    // By its own URL: the response cache's copy.
+    assert_eq!(send(&a, req("GET", "/v1/count", &[], "")).2, r#"{"n":3}"#);
+    assert_eq!(send(&a, req("GET", "/v1/count", &[], "")).2, r#"{"n":3}"#);
+}
+
+#[test]
+fn a_preflight_gets_the_default_versions_cors() {
+    let ok = || handler_fn(|_ctx| async move { Ok(json(&true)) });
+    let v1 = endpoint(
+        "/v1/items",
+        serde_json::json!({ "methods": { "POST": {
+            "cors": { "origins": ["https://app.test"] },
+            "from": { "cors": "v1/items/+server POST" }
+        } } }),
+        vec![("POST", ok())],
+    );
+    let v2 = endpoint("/v2/items", serde_json::json!({}), vec![("POST", ok())]);
+    let a = app(vec![v1, v2], vec![], serde_json::json!({}));
+    let ask = [("origin", "https://app.test"), ("access-control-request-method", "POST")];
+    let (status, h, _) = send(&a, req("OPTIONS", "/items", &ask, ""));
+    assert_eq!(status, 204);
+    assert_eq!(h["access-control-allow-origin"], "https://app.test");
+    // One that does name a version gets that version's.
+    let named = [ask[0], ask[1], ("api-version", "2")];
+    let (_, h, _) = send(&a, req("OPTIONS", "/items", &named, ""));
+    assert!(h.get("access-control-allow-origin").is_none());
+}
+
+/// `POST /upload`: a bearer token, a body of at most 4 bytes, 2 requests a minute; `reads` counts its handler's runs.
+fn upload(reads: Arc<AtomicUsize>) -> App {
+    let route = endpoint(
+        "/upload",
+        serde_json::json!({ "methods": { "POST": {
+            "bodyLimit": 4,
+            "rateLimit": { "name": "upload/+server POST", "rule": { "limit": 2, "window": 60 } },
+            "from": { "bodyLimit": "upload/+server POST", "rateLimit": "upload/+server POST" }
+        } } }),
+        vec![(
+            "POST",
+            handler_fn(move |ctx| {
+                reads.fetch_add(1, Ordering::SeqCst);
+                async move { Ok(json(&ctx.text().await?.len())) }
+            }),
+        )],
+    );
+    let secured = Operation { security: Some(vec!["bearer".into()]), ..Operation::default() };
+    app(vec![route], vec![("POST /upload", secured)], serde_json::json!({}))
+}
+
+const TOKEN: (&str, &str) = ("authorization", "Bearer t");
+
+#[test]
+fn a_missing_credential_is_a_401_before_the_body_limit() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let a = upload(reads.clone());
+    let (status, h, _) = send(&a, req("POST", "/upload", &[("content-length", "10")], "0123456789"));
+    assert_eq!(status, 401);
+    assert_eq!(h["www-authenticate"], "Bearer");
+    let (status, _, _) = send(&a, req("POST", "/upload", &[("content-length", "10"), TOKEN], "0123456789"));
+    assert_eq!(status, 413);
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_body_without_a_length_is_refused_at_the_limit_only_for_a_caller_with_the_credential() {
+    let a = upload(Arc::new(AtomicUsize::new(0)));
+    assert_eq!(send(&a, req("POST", "/upload", &[], "0123456789")).0, 401);
+    assert_eq!(send(&a, req("POST", "/upload", &[TOKEN], "0123456789")).0, 413);
+}
+
+#[test]
+fn the_rate_limit_comes_first_of_all() {
+    let a = upload(Arc::new(AtomicUsize::new(0)));
+    assert_eq!(send(&a, req("POST", "/upload", &[("content-length", "2"), TOKEN], "ab")).0, 200);
+    assert_eq!(send(&a, req("POST", "/upload", &[("content-length", "10")], "0123456789")).0, 401);
+    assert_eq!(send(&a, req("POST", "/upload", &[("content-length", "10")], "0123456789")).0, 429);
+}
