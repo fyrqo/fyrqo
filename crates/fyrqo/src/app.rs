@@ -1237,6 +1237,9 @@ impl App {
             },
             None => Ok(None),
         };
+        // `session` stores read and save themselves in the session loaded above.
+        ctx.stores = Arc::new(crate::store::Stores::with_session(ctx.session.clone()));
+        let stores = ctx.stores.clone();
         let now_ms = ctx.platform.now_ms();
         let rules = inner.options.headers.as_deref().unwrap_or(&DEFAULT_RULES);
         // `security.cspNonce`: a nonce per request, in the policy and on Fyrqo's scripts.
@@ -1253,6 +1256,8 @@ impl App {
             Err(e) => inner.store_failed(e),
         };
         if let Ok(Some((cfg, state))) = session {
+            // Before the session is written: `session` stores that changed save into it.
+            stores.save_sessions();
             let now = (now_ms / 1000.0).floor() as i64;
             match crate::session::save(&state, &cfg, store, now).await {
                 Ok(Some(line)) => {
@@ -1849,7 +1854,8 @@ impl Inner {
         let render = Render::new(self.manifest.clone(), self.dev(), !prerender)
             .with_props_warn(self.options.islands.as_ref().and_then(|i| i.props_warn))
             .with_image_options(self.image_options.clone())
-            .with_page(page, prefs);
+            .with_page(page, prefs)
+            .with_stores(ctx.stores());
         let outlet = self.options.client_navigation().is_some();
         let params = cv.get("params");
         let url = cv.get("url");
@@ -1872,8 +1878,13 @@ impl Inner {
         let headers = Self::out_headers(ctx);
         if pending.is_empty() {
             let nonce = ctx.nonce.as_deref();
-            let tail =
-                if islands.is_empty() { std::borrow::Cow::Borrowed("") } else { with_nonce(&self.loaders[0], nonce) };
+            // The stores the render used go to the browser before the loader wakes its islands.
+            let tail = if islands.is_empty() {
+                std::borrow::Cow::Borrowed("")
+            } else {
+                let state = render.state_script(true).map_err(|e| Error::Other(e.to_string()))?;
+                std::borrow::Cow::Owned(format!("{state}{}", with_nonce(&self.loaders[0], nonce)))
+            };
             let doc = format!(
                 "{}{shell}{tail}</body></html>",
                 document_start(
@@ -1999,9 +2010,17 @@ impl Inner {
             std::borrow::Cow::Borrowed(_) => self.loaders[1].clone(),
             std::borrow::Cow::Owned(script) => Arc::from(script),
         });
+        // Stores used so far go with the shell (`id="fyrqo-state"`), those a region uses first with it.
+        fn state_chunk(render: &Render, first: bool, on_error: &StreamErrorFn) -> String {
+            render.state_script(first).unwrap_or_else(|e| {
+                on_error(format!("store state: {e}"));
+                String::new()
+            })
+        }
         let first = format!(
-            "{}{shell}{}",
+            "{}{shell}{}{}",
             document_start(&self.options, &self.manifest, head, islands, true, extras, path, nonce),
+            state_chunk(&render, true, &on_error),
             if islands.is_empty() { None } else { loader.take() }.as_deref().unwrap_or("")
         );
         let running: FuturesUnordered<BoxFuture<'static, (u32, Option<String>)>> = FuturesUnordered::new();
@@ -2054,10 +2073,11 @@ impl Inner {
                     s.running.push(wrap(s.platform.clone(), nid, fut, s.on_error.clone()));
                 }
                 if let Some(h) = html {
+                    let fresh = state_chunk(&s.render, false, &s.on_error);
                     let wake = if s.render.islands().is_empty() { None } else { s.loader.take() };
                     return Some((
                         Ok(Bytes::from(format!(
-                            "<template data-fq=\"{id}\">{h}</template><fyrqo-swap></fyrqo-swap>{}",
+                            "<template data-fq=\"{id}\">{h}</template><fyrqo-swap></fyrqo-swap>{fresh}{}",
                             wake.as_deref().unwrap_or("")
                         ))),
                         s,

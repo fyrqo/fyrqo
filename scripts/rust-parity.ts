@@ -105,6 +105,13 @@ const rustAppCases: Case[] = [
   { path: '/api/hello?name=Grace%20Hopper' },
   { path: '/api/hello' },
   { path: '/missing', headers: html },
+  // Stores (RFC 0016): the request's cart, filled by a hook and the loader, and the `app` store of visits, handed to
+  // the island in the same bytes; the visits count on in step on both runtimes.
+  { path: '/cart', headers: html },
+  { path: '/cart?add=pen,cup,pen', headers: html },
+  { path: '/cart?add=%3C/script%3E%E2%80%A8', headers: html },
+  { path: '/api/cart' },
+  { path: '/api/cart?add=ink' },
 ]
 const basicCases: Case[] = [
   { path: '/', headers: html },
@@ -382,6 +389,7 @@ console.error = logError
 await buildFiles()
 if (basic) await basicOnly()
 if (basic) await sessions()
+if (basic) await sessionStores()
 if (basic) await serverTiming()
 if (basic) failed += await compareOutbound(handler, origin, upstream.url)
 if (translated) await i18nOnly()
@@ -481,6 +489,59 @@ async function sessions(): Promise<void> {
   }
   console.log(
     `${problems.length ? '✗' : '✓'} sessions and guards: cookies sealed by one runtime open in the other${problems.length ? `\n  ${problems.join('\n  ')}` : ''}`,
+  )
+  if (problems.length) failed++
+}
+
+/**
+ * A `session` store (RFC 0016): each runtime reads the copy the other saved in the session (`fyrqo:wizard`), and
+ * saves the next step for the other to read.
+ */
+async function sessionStores(): Promise<void> {
+  const post = (answer: string, cookie = ''): RequestInit => ({
+    method: 'POST',
+    headers: { ...json, ...(cookie ? { cookie } : {}) },
+    body: JSON.stringify({ answer }),
+  })
+  const ts = (init: RequestInit = {}) => handler(new Request('http://localhost/api/wizard', init))
+  const rs = (init: RequestInit = {}) =>
+    fetch(`${origin}/api/wizard`, {
+      ...init,
+      headers: { ...Object.fromEntries(new Headers(init.headers)), host: 'localhost' },
+    })
+  const cookie = (r: Response) =>
+    r.headers
+      .getSetCookie()
+      .find((c) => c.startsWith('__Host-fyrqo-session='))
+      ?.split(';')[0] ?? ''
+  const problems: string[] = []
+  const same = async (label: string, a: Response, b: Response): Promise<void> => {
+    const [x, y] = [await a.text(), await b.text()]
+    if (a.status !== b.status || x !== y)
+      problems.push(`${label}: ${a.status} ${x} ≠ ${b.status} ${y}`)
+  }
+  // No session yet: the first step, and nothing saved.
+  await same('first step', await ts(), await rs())
+  const [a, b] = [await ts(post('red')), await rs(post('red'))]
+  const [fromTs, fromRust] = [cookie(a), cookie(b)]
+  await same('first answer', a, b)
+  if (!fromTs || !fromRust) problems.push('the answer saved no session')
+  // Each runtime reads the other's copy, and answers on from it.
+  await same(
+    'read across',
+    await ts({ headers: { cookie: fromRust } }),
+    await rs({ headers: { cookie: fromTs } }),
+  )
+  const [c, d] = [await ts(post('blue', fromRust)), await rs(post('blue', fromTs))]
+  const [tsNext, rustNext] = [cookie(c), cookie(d)]
+  await same('second answer', c, d)
+  await same(
+    'read back',
+    await ts({ headers: { cookie: rustNext } }),
+    await rs({ headers: { cookie: tsNext } }),
+  )
+  console.log(
+    `${problems.length ? '✗' : '✓'} session stores: a copy saved by one runtime reads on the other${problems.length ? `\n  ${problems.join('\n  ')}` : ''}`,
   )
   if (problems.length) failed++
 }

@@ -27,6 +27,16 @@ import {
   responseNames,
   responseRead,
 } from './fetch.ts'
+import {
+  type StoreMember,
+  type StoreShape,
+  storeAssign,
+  storeCall,
+  storeConst,
+  storeMember,
+  storeUse,
+  storeValueError,
+} from './store.ts'
 import { webhookCall } from './webhooks.ts'
 
 export { unwrapTs }
@@ -66,6 +76,12 @@ export type Binding =
   | { kind: 'state'; rust: string; init: string }
   /** `preference()` from `fyrqo/store`: its `.value` is the reader's, read while rendering. */
   | { kind: 'preference'; name: string }
+  /** `defineStore(…)` (RFC 0016): a store definition, used as `useStore(def)`. */
+  | { kind: 'storeDef'; shape: StoreShape }
+  /** `const cart = useStore(def)`: an instance (`Arc<fyrqo::store::Instance>`). */
+  | { kind: 'store'; rust: string; shape: StoreShape }
+  /** Inside a store's computeds, getters and actions: one of its own names, over its slots (`__s`). */
+  | { kind: 'storeLocal'; member: StoreMember }
   | { kind: 'type' }
 
 export class Scope {
@@ -97,6 +113,8 @@ export interface FnState {
   island: boolean
   /** In a component: the page's render context (`r`) is in scope (`fyrqo/i18n`, preferences). */
   render?: boolean
+  /** In a store's computed or getter (`read`) or action (`write`): its slots are `__s`. */
+  store?: 'read' | 'write'
 }
 
 const BUILTIN_FLOW = new Set(['Suspense', 'Await', 'Show', 'For', 'ErrorBoundary'])
@@ -373,7 +391,9 @@ export class Emitter {
     walk(arg)
     const clones = [...names]
       .map((name) => scope.get(name))
-      .flatMap((b) => (b && (b.kind === 'value' || b.kind === 'ctx') ? [b.rust] : []))
+      .flatMap((b) =>
+        b && (b.kind === 'value' || b.kind === 'ctx' || b.kind === 'store') ? [b.rust] : [],
+      )
       // Only the handler's own variables: a module constant is a call, read again inside the task.
       .filter((r, i, all) => all.indexOf(r) === i && r !== c && /^[A-Za-z_]\w*$/.test(r))
       .map((r) => `let ${r} = ${r}.clone();`)
@@ -536,6 +556,10 @@ export class Emitter {
         return this.fail(e, `\`${name}\` can't be used as a value here.`)
       case 'preference':
         return this.fail(e, `Read a preference's value: \`${name}.value\`.`)
+      case 'storeDef':
+      case 'store':
+      case 'storeLocal':
+        return storeConst(b) ?? this.fail(e, storeValueError(b, name) ?? '')
       default:
         return this.fail(e, `\`${name}\` can't be used as a value here.`)
     }
@@ -729,6 +753,8 @@ export class Emitter {
   }
 
   private member(e: Node, scope: Scope): string {
+    const stored = storeMember(this, e, scope)
+    if (stored !== undefined) return stored
     responseMember(this, e, scope)
     const ctx = this.ctxMember(e, scope)
     if (ctx) return ctx
@@ -793,6 +819,8 @@ export class Emitter {
         e,
         '`?.()` is not portable: call the function directly, or check the value it belongs to (`value?.method()`).',
       )
+    const stored = storeCall(this, e, scope)
+    if (stored !== undefined) return stored
     // Plain function calls.
     if (callee.type === 'Identifier') {
       const name = callee.name as string
@@ -1073,7 +1101,8 @@ export class Emitter {
       if (!isFn(f)) this.fail(e, '`computed()` needs a function.')
       return this.fnBodyValue(f, scope, [])
     }
-    if (IGNORED_CALLS.has(name)) return 'fyrqo::Value::Undefined'
+    if (IGNORED_CALLS.has(name))
+      return this.fn.store ? this.storeInline(e, name, scope) : 'fyrqo::Value::Undefined'
     if (name.startsWith('i18n.')) return this.i18nCall(name.slice(5), e, scope)
     if (name.startsWith('fmt.')) {
       const f = name.slice(4)
@@ -1096,6 +1125,16 @@ export class Emitter {
       }
       case 'json':
         return this.fail(e, '`json()` is only portable as the return value of an endpoint.')
+      case 'useStore':
+        return this.fail(
+          e,
+          'Keep the store in a `const`: `const cart = useStore(def)`, then `cart.field.value`.',
+        )
+      case 'defineStore':
+        return this.fail(
+          e,
+          'A store is portable as a module constant: `export const cart = defineStore(…)`.',
+        )
       case 'href': {
         const args = a()
         return `fyrqo::Value::str(fyrqo::router::href(&${args[0] ?? 'fyrqo::Value::Undefined'}, &${args[1] ?? 'fyrqo::Value::Undefined'}, &${args[2] ?? 'fyrqo::Value::Undefined'})?)`
@@ -1636,9 +1675,25 @@ export class Emitter {
   }
 
   private ctxName(scope: Scope, at: Node): string {
+    return this.ctxIn(scope) ?? this.fail(at, 'This needs the request context (`ctx`).')
+  }
+
+  /** `const cart = useStore(def)`: binds `cart` to the instance; undefined when `init` is no `useStore` call. */
+  private storeDecl(id: Node, init: Node, scope: Scope): string | undefined {
+    const used = storeUse(this, init, scope, this.ctxIn(scope))
+    if (!used) return undefined
+    if (id.type !== 'Identifier')
+      this.fail(id, 'Keep the store whole: `const cart = useStore(def)`, then `cart.field.value`.')
+    const rust = ident(id.name)
+    scope.set(id.name, { kind: 'store', rust, shape: used.shape })
+    return `let ${rust} = ${used.code};`
+  }
+
+  /** The request context in scope (`ctx` in a handler), if any. */
+  private ctxIn(scope: Scope): string | undefined {
     for (let s: Scope | undefined = scope; s; s = s.parent)
       for (const b of s.vars.values()) if (b.kind === 'ctx') return b.rust
-    return this.fail(at, 'This needs the request context (`ctx`).')
+    return undefined
   }
 
   /** Array methods with callbacks become loops: no closures, `.await` works inside. */
@@ -1869,6 +1924,8 @@ export class Emitter {
               return this.bindPattern(d.id, 'fyrqo::Value::Undefined', scope, true)
             }
             const init = unwrapTs(d.init)
+            const used = this.storeDecl(d.id, init, scope)
+            if (used !== undefined) return used
             if (isFn(init) && d.id.type === 'Identifier') {
               // A local function: fine as long as only dropped positions (event handlers) use it.
               scope.set(d.id.name, { kind: 'closure', node: init })
@@ -2046,6 +2103,8 @@ export class Emitter {
     const e = unwrapTs(e0)
     if (e.type === 'AssignmentExpression') return this.assign(e, scope)
     if (e.type === 'UpdateExpression') {
+      const stored = storeAssign(this, e, scope)
+      if (stored !== undefined) return stored
       const t = unwrapTs(e.argument)
       const b = t.type === 'Identifier' ? scope.get(t.name) : undefined
       if (b?.kind === 'state')
@@ -2058,7 +2117,8 @@ export class Emitter {
       const callee = unwrapTs(e.callee)
       if (callee.type === 'Identifier') {
         const b = scope.get(callee.name)
-        if (b?.kind === 'builtin' && IGNORED_CALLS.has(b.name)) return ''
+        if (b?.kind === 'builtin' && IGNORED_CALLS.has(b.name))
+          return this.fn.store ? `let _ = ${this.storeInline(e, b.name, scope)};` : ''
         if (!b && callee.name === 'console') return ''
       }
       if (callee.type === 'MemberExpression' && !callee.computed) {
@@ -2093,7 +2153,23 @@ export class Emitter {
     return this.fail(e, 'Expression statements without effects are not portable.')
   }
 
+  /**
+   * `batch(fn)` and `untrack(fn)` in a store's function: `fn` runs where it is, and gives its value (writes are
+   * synchronous and nothing is tracked on the server); an effect is not portable there.
+   */
+  private storeInline(e: Node, name: string, scope: Scope): string {
+    const f = e.arguments[0] ? unwrapTs(e.arguments[0]) : undefined
+    if ((name !== 'batch' && name !== 'untrack') || !f || !isFn(f) || f.params.length > 0)
+      this.fail(
+        e,
+        `\`${name}()\` in a store is not portable yet: write it in an action, or keep the store on the TS runtime with \`portable: false\`.`,
+      )
+    return this.fnBodyValue(f, scope, [])
+  }
+
   private assign(e: Node, scope: Scope): string {
+    const stored = storeAssign(this, e, scope)
+    if (stored !== undefined) return stored
     const target = unwrapTs(e.left)
     // ctx.locals.x = v
     if (target.type === 'MemberExpression' && !target.computed) {
@@ -2366,7 +2442,10 @@ export class Emitter {
       // Module constants and image imports are calls, not locals: nothing to capture.
       if (
         b &&
-        (b.kind === 'value' || b.kind === 'signal' || b.kind === 'accessor') &&
+        (b.kind === 'value' ||
+          b.kind === 'signal' ||
+          b.kind === 'accessor' ||
+          b.kind === 'store') &&
         /^[A-Za-z_]\w*$/.test(b.rust)
       )
         out += `let ${b.rust} = ${b.rust}.clone();`

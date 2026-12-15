@@ -2,9 +2,11 @@
 //! (`packages/fyrqo/src/config/serial.ts`, which describes the form): the same bytes for the same value, held
 //! to it by the shared fixtures in `packages/fyrqo/test/spec/fixtures/serial.json`.
 //!
-//! The Rust runtime only writes state, so this is the encoder. A `Value` has no dates, maps or sets; the rest
-//! of the form is here: `undefined`, `NaN`, `±Infinity` and `-0` as negative indexes, holes are not possible,
-//! and an array or object shared by two places (one `Arc`) is written once.
+//! The encoder writes the state a page hands over. A `Value` has no dates, maps or sets; the rest of the form is
+//! here: `undefined`, `NaN`, `±Infinity` and `-0` as negative indexes, holes are not possible, and an array or
+//! object shared by two places (one `Arc`) is written once. The decoder ([`parse`]) reads a `session` store's copy
+//! back (RFC 0016), which either runtime wrote: what a `Value` can't hold (a date, a map, a hole, a cycle) is an
+//! error, and the store starts from its defaults, as the TS runtime does with a copy it can't read.
 
 use crate::js::{Object, Value, number_to_string, own_properties, write_json_string};
 use std::collections::HashMap;
@@ -146,6 +148,80 @@ pub fn stringify(value: &Value) -> Result<String, SerialError> {
     Ok(format!("[{}]", w.nodes.join(",")))
 }
 
+/// The value a serialized form stands for (`deserialize` in the TS runtime), from its JSON.
+pub fn parse(form: &serde_json::Value) -> Result<Value, SerialError> {
+    if let Some(n) = form.as_i64() {
+        return from_special(n);
+    }
+    let nodes = form.as_array().filter(|n| !n.is_empty()).ok_or_else(|| error("not serialized data", ""))?;
+    let mut reader = Reader { nodes, made: vec![None; nodes.len()], open: vec![false; nodes.len()] };
+    reader.at(&serde_json::Value::from(0), "")
+}
+
+fn from_special(n: i64) -> Result<Value, SerialError> {
+    match n {
+        special::UNDEFINED => Ok(Value::Undefined),
+        special::NAN => Ok(Value::Number(f64::NAN)),
+        special::INFINITY => Ok(Value::Number(f64::INFINITY)),
+        special::NEGATIVE_INFINITY => Ok(Value::Number(f64::NEG_INFINITY)),
+        special::NEGATIVE_ZERO => Ok(Value::Number(-0.0)),
+        _ => Err(error("not serialized data", "")),
+    }
+}
+
+struct Reader<'a> {
+    nodes: &'a [serde_json::Value],
+    /// Each node once read: a part used in two places is one `Arc`.
+    made: Vec<Option<Value>>,
+    /// The nodes being read: one met again is inside itself, which a `Value` can't be.
+    open: Vec<bool>,
+}
+
+impl Reader<'_> {
+    fn at(&mut self, index: &serde_json::Value, path: &str) -> Result<Value, SerialError> {
+        let i = index.as_i64().ok_or_else(|| error("not serialized data", path))?;
+        if i < 0 {
+            return from_special(i).map_err(|e| SerialError { path: path.into(), ..e });
+        }
+        let at = usize::try_from(i)
+            .ok()
+            .filter(|&at| at < self.nodes.len())
+            .ok_or_else(|| error("not serialized data", path))?;
+        if let Some(v) = &self.made[at] {
+            return Ok(v.clone());
+        }
+        if self.open[at] {
+            return Err(error("a value inside itself can't be read here", path));
+        }
+        self.open[at] = true;
+        let nodes = self.nodes;
+        let v = match &nodes[at] {
+            serde_json::Value::Array(items) if items.first().is_some_and(serde_json::Value::is_string) => {
+                let tag = items[0].as_str().unwrap_or_default();
+                return Err(error(&format!("a {tag} can't be read here"), path));
+            }
+            serde_json::Value::Array(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for (k, j) in items.iter().enumerate() {
+                    out.push(self.at(j, &format!("{path}[{k}]"))?);
+                }
+                Value::array(out)
+            }
+            serde_json::Value::Object(o) => {
+                let mut out = Vec::with_capacity(o.len());
+                for (k, j) in o {
+                    out.push((k.clone(), self.at(j, &format!("{path}.{k}"))?));
+                }
+                Value::object(out)
+            }
+            leaf => Value::from(leaf.clone()),
+        };
+        self.open[at] = false;
+        self.made[at] = Some(v.clone());
+        Ok(v)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +246,35 @@ mod tests {
         let v = Value::object([("view", Value::array(vec![Value::html("<b>")]))]);
         let e = stringify(&v).unwrap_err();
         assert_eq!(e.to_string(), "a rendered element can't be serialized at .view[0]");
+    }
+
+    #[test]
+    fn reads_back_what_it_writes() {
+        let tag = Value::array(vec![Value::str("a"), Value::Number(-0.0), Value::Undefined]);
+        let v = Value::object([("x", tag.clone()), ("y", tag), ("n", Value::Number(f64::INFINITY))]);
+        let form: serde_json::Value = serde_json::from_str(&stringify(&v).unwrap()).unwrap();
+        let back = parse(&form).unwrap();
+        assert_eq!(stringify(&back).unwrap(), stringify(&v).unwrap());
+        // The shared part is one again.
+        let (Value::Array(x), Value::Array(y)) = (back.get("x"), back.get("y")) else { panic!("arrays") };
+        assert!(Arc::ptr_eq(&x, &y));
+        assert!(matches!(parse(&serde_json::json!(-1)), Ok(Value::Undefined)));
+    }
+
+    #[test]
+    fn what_a_value_cannot_hold_is_an_error() {
+        for (form, message) in [
+            (
+                serde_json::json!([{ "at": 1 }, ["Date", "2026-01-01T00:00:00.000Z"]]),
+                "a Date can't be read here at .at",
+            ),
+            (serde_json::json!([{ "me": 0 }]), "a value inside itself can't be read here at .me"),
+            (serde_json::json!([[1, -2], 1]), "not serialized data at [1]"),
+            (serde_json::json!([[5]]), "not serialized data at [0]"),
+            (serde_json::json!([]), "not serialized data"),
+            (serde_json::json!({ "a": 1 }), "not serialized data"),
+        ] {
+            assert_eq!(parse(&form).unwrap_err().to_string(), message);
+        }
     }
 }

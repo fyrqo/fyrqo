@@ -28,11 +28,15 @@ pub(crate) struct State {
     pub deferred: Vec<Region>,
     /// `fyrqo/image`: the document's automatic priority image is still to be chosen.
     pub image_auto: bool,
+    /// The stores the page used that go to the browser, in the order of their first use.
+    handoff: Vec<Arc<crate::store::Instance>>,
+    /// How many of them a state script has sent (a stream sends those a region adds with it).
+    sent: usize,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { islands: Vec::new(), ids: 0, deferred: Vec::new(), image_auto: true }
+        State { islands: Vec::new(), ids: 0, deferred: Vec::new(), image_auto: true, handoff: Vec::new(), sent: 0 }
     }
 }
 
@@ -56,6 +60,8 @@ pub struct Render {
     i18n: Option<Arc<crate::i18n::Page>>,
     /// The reader's preferences (`preference()` from `fyrqo/store`), by name.
     prefs: Arc<Vec<(String, String)>>,
+    /// The request's store instances (`useStore`), shared with its loaders and hooks.
+    stores: Arc<crate::store::Stores>,
 }
 
 impl Render {
@@ -71,7 +77,55 @@ impl Render {
             image_scope: true,
             i18n: None,
             prefs: Arc::default(),
+            stores: Arc::default(),
         }
+    }
+
+    /// Renders with the request's stores, so a component gets the instance its loader used.
+    pub fn with_stores(mut self, stores: Arc<crate::store::Stores>) -> Render {
+        self.stores = stores;
+        self
+    }
+
+    /// `useStore(def)` in a component: the instance its scope gives, which goes to the browser with the page when
+    /// `handoff` lets it (an island starts from it).
+    pub fn use_store(&self, def: &'static crate::store::Def, key: &Value) -> Result<Arc<crate::store::Instance>> {
+        use crate::store::{Handoff, Scope};
+        let store = self.stores.use_store(def, key)?;
+        match def.handoff {
+            _ if def.scope == Scope::Browser => {}
+            Handoff::Never => {}
+            Handoff::Unset => {
+                if self.dev {
+                    crate::store::warn_unset(store.id());
+                }
+            }
+            Handoff::All | Handoff::Fields(_) => {
+                let mut s = self.state.lock().map_err(|_| Error::Other("render state poisoned".into()))?;
+                if !s.handoff.iter().any(|known| known.id() == store.id()) {
+                    s.handoff.push(store.clone());
+                }
+            }
+        }
+        Ok(store)
+    }
+
+    /// The state script of the stores used since the last one (`first`: the page's first), or nothing when there are
+    /// none: their fields as they are now.
+    pub fn state_script(&self, first: bool) -> std::result::Result<String, crate::serial::SerialError> {
+        let fresh: Vec<_> = match self.state.lock() {
+            Ok(mut s) => {
+                let from = s.sent;
+                s.sent = s.handoff.len();
+                s.handoff[from..].to_vec()
+            }
+            Err(_) => Vec::new(),
+        };
+        if fresh.is_empty() {
+            return Ok(String::new());
+        }
+        let state = Value::object(fresh.iter().filter_map(|s| Some((s.id().to_string(), s.handoff()?))));
+        crate::store::state_script(&state, first)
     }
 
     /// Sets the page's locale and the reader's preferences.

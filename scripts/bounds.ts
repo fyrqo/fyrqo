@@ -26,6 +26,9 @@ const emptied = (why: string): Bound => ({ emptied: why })
 export const BOUNDS: Record<string, Bound> = {
   'crates/fyrqo/src/schema.rs:PATTERNS': limit('SCHEMA_PATTERN_CACHE'),
   'crates/fyrqo/src/webhooks.rs:SEEN': limit('WEBHOOK_REPLAY_MAX_ENTRIES'),
+  'crates/fyrqo/src/store.rs:WARNED': keys(
+    'Development only: the `app` stores warned about once, by id (as `store/store.ts:warned`).',
+  ),
   'config/paths.ts:compiled': keys(
     'One regex per path pattern the config and the app write (headers, rateLimit, route lists, a store’s routes); never a request’s path.',
   ),
