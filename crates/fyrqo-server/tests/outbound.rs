@@ -373,3 +373,133 @@ async fn a_host_without_a_client_says_so() {
     assert_eq!(name, "TypeError");
     assert!(message.starts_with("fetch: this host has no HTTP client"), "{message}");
 }
+
+/// Fires its channel when dropped: a future holding it was cancelled (or finished).
+struct OnDrop(Option<tokio::sync::oneshot::Sender<()>>);
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+/// RFC 0031 §9: a client that goes away mid-request ends the handler (on the Rust runtime a request's signal is its
+/// future: dropped with the connection), and so the outbound call it waits on, which the upstream sees closed.
+#[tokio::test]
+async fn a_client_that_disconnects_aborts_the_handler_and_its_outbound_call() {
+    use tokio::io::AsyncWriteExt;
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+    let (upstream_tx, upstream_rx) = tokio::sync::oneshot::channel::<()>();
+    let started = Arc::new(std::sync::Mutex::new(Some((started_tx, upstream_tx))));
+    // The upstream never answers: only a closed connection ends its handler.
+    let up = fyrqo_server::serve(
+        Arc::new(FetchFn(move |_req: Request, _p: Arc<dyn Platform>| {
+            let pair = started.lock().unwrap().take();
+            async move {
+                let guard = pair.map(|(started, dropped)| {
+                    let _ = started.send(());
+                    OnDrop(Some(dropped))
+                });
+                futures_util::future::pending::<()>().await;
+                drop(guard);
+                fyrqo::text("never", 200)
+            }
+        })),
+        ServeOptions::from_json(r#"{ "shutdown": { "signals": false, "timeout": 100 } }"#).unwrap(),
+        local(),
+    )
+    .await
+    .unwrap();
+    let target = format!("http://127.0.0.1:{}/hang", up.addr.port());
+    let (handler_tx, handler_rx) = tokio::sync::oneshot::channel::<()>();
+    let handler_tx = Arc::new(std::sync::Mutex::new(Some(handler_tx)));
+    let mut route = fyrqo::Route::new("/wait");
+    let mut endpoint = fyrqo::EndpointModule::default();
+    endpoint.handlers.insert(
+        "GET".into(),
+        fyrqo::app::handler_fn(move |_ctx| {
+            let (target, tx) = (target.clone(), handler_tx.lock().unwrap().take());
+            async move {
+                let _guard = OnDrop(tx);
+                // As compiled `await fetch(url, { signal: ctx.request.signal })` calls it.
+                fyrqo::fetch::fetch(&Value::str(target), &Value::Undefined, &Value::Undefined).await?;
+                Ok(fyrqo::text("answered", 200))
+            }
+        }),
+    );
+    route.endpoint = Some(endpoint);
+    let app = fyrqo::App::builder().route(route).build().unwrap();
+    let srv = fyrqo_server::serve(
+        Arc::new(app),
+        ServeOptions::from_json(r#"{ "shutdown": { "signals": false, "timeout": 100 } }"#).unwrap(),
+        local(),
+    )
+    .await
+    .unwrap();
+    let mut client = tokio::net::TcpStream::connect(srv.addr).await.unwrap();
+    client.write_all(b"GET /wait HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), started_rx).await.unwrap().unwrap();
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(3), handler_rx)
+        .await
+        .expect("the handler's future still runs after its client left")
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), upstream_rx)
+        .await
+        .expect("the outbound call is still open after its client left")
+        .unwrap();
+    srv.stop().await;
+    up.stop().await;
+}
+
+/// RFC 0031 §9: `fetch` never retries by default. A failure the app sees is the only try the upstream saw: a 503,
+/// and a connection closed after the request was read.
+#[tokio::test]
+async fn outbound_fetch_never_retries_by_default() {
+    use tokio::io::AsyncReadExt;
+    let hits = Arc::new(AtomicUsize::new(0));
+    let h = hits.clone();
+    let up = fyrqo_server::serve(
+        Arc::new(FetchFn(move |_req: Request, _p: Arc<dyn Platform>| {
+            h.fetch_add(1, Ordering::SeqCst);
+            async move { fyrqo::text("busy", 503) }
+        })),
+        ServeOptions::from_json(r#"{ "shutdown": { "signals": false } }"#).unwrap(),
+        local(),
+    )
+    .await
+    .unwrap();
+    let (p, _) = platform(Client::new(None));
+    for method in ["GET", "POST"] {
+        let before = hits.load(Ordering::SeqCst);
+        let init = Value::object(vec![("method", s(method))]);
+        let res = call(&p, &Limits::default(), &format!("http://127.0.0.1:{}/", up.addr.port()), init).await.unwrap();
+        assert_eq!(res.get("status").to_number(), 503.0);
+        assert_eq!(hits.load(Ordering::SeqCst) - before, 1, "{method}");
+    }
+    up.stop().await;
+    // An upstream that reads each request and closes the connection without an answer.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let tries = Arc::new(AtomicUsize::new(0));
+    let t = tries.clone();
+    let accepting = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let mut buf = [0u8; 4096];
+            if socket.read(&mut buf).await.unwrap_or(0) > 0 {
+                t.fetch_add(1, Ordering::SeqCst);
+            }
+            drop(socket);
+        }
+    });
+    for method in ["GET", "POST"] {
+        let before = tries.load(Ordering::SeqCst);
+        let init = Value::object(vec![("method", s(method))]);
+        let e = call(&p, &Limits::default(), &format!("http://127.0.0.1:{port}/"), init).await.unwrap_err();
+        assert_eq!(thrown(e).1, "fetch failed");
+        assert_eq!(tries.load(Ordering::SeqCst) - before, 1, "{method}");
+    }
+    accepting.abort();
+}
