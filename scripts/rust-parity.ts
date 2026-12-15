@@ -476,7 +476,21 @@ async function sessions(): Promise<void> {
   const [a, b] = [await ts('/api/account', signIn), await rs('/api/account', signIn)]
   /** The cookie lines without their values: names and attributes must match; values are random. */
   const shape = (r: Response) => r.headers.getSetCookie().map((c) => c.replace(/=[^;]*/, '=…'))
-  if (JSON.stringify(shape(a)) !== JSON.stringify(shape(b)))
+  // A session's Max-Age is what is left of its life in whole seconds, counted from when the request made it: two
+  // requests a moment apart can straddle a second (86400 and 86399), so the two answers may differ by one.
+  const ages = (lines: string[]) =>
+    lines.map((c) => Number(/Max-Age=(\d+)/.exec(c)?.[1] ?? Number.NaN))
+  const withoutAge = (lines: string[]) => lines.map((c) => c.replace(/Max-Age=\d+/, 'Max-Age=…'))
+  const close = (x: number[], y: number[]) =>
+    x.length === y.length &&
+    x.every(
+      (n, i) =>
+        (Number.isNaN(n) && Number.isNaN(y[i] ?? 0)) || Math.abs(n - (y[i] ?? Number.NaN)) <= 1,
+    )
+  if (
+    JSON.stringify(withoutAge(shape(a))) !== JSON.stringify(withoutAge(shape(b))) ||
+    !close(ages(shape(a)), ages(shape(b)))
+  )
     problems.push(`sign-in cookies: ${shape(a)} ≠ ${shape(b)}`)
   const [ja, jb] = [await a.text(), await b.text()]
   if (ja !== jb) problems.push(`sign-in: ${ja} ≠ ${jb}`)
