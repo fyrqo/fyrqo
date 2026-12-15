@@ -27,3 +27,8 @@ from `/about/` to `/about` that every app had, so nothing changes. `'always'` se
 serves both and gives each page a canonical link to the URL without the slash. Prerendered pages on `fyrqo/serve` and
 the Rust server follow it, Cloudflare's `assets.html_handling` follows `'never'` and `'always'`, and the Vercel build adds a CDN
 redirect for `'always'`.
+
+Changed: on endpoints, a cross-site form post is now refused before guards and `before` hooks run, not after, so no
+app code runs and no body is read for it. The order before guards is: trailing-slash redirect (308), rate limit
+(429), missing credential (401), cross-site form post (403), body limit (413). Page actions keep their check right
+before the action.
