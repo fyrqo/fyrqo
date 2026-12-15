@@ -127,7 +127,7 @@ test('the color scheme: the system by default with a toggle, or fixed', () => {
 
 test('one script, small: search, filters, switchers, credentials and "Try it"', () => {
   const html = renderApiDocs(doc)
-  expect(html.match(/<script>/g)?.length).toBe(2)
+  expect(html.match(/<script\b/gi)?.length).toBe(2)
   // The budget of the page script, as sent (gzip makes it about a third).
   expect(PAGE_SCRIPT.length).toBeLessThan(10_500)
   expect(Bun.gzipSync(PAGE_SCRIPT).length).toBeLessThan(4_000)

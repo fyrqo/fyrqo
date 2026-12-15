@@ -136,8 +136,8 @@ test('no string from the document or the options can add markup or script', () =
   expect(html.match(/<img /g)?.length).toBe(1)
   expect(html).not.toContain('<script>alert')
   expect(html).not.toMatch(/="[^"]*"'>/)
-  expect(html.match(/<script>/g)?.length).toBe(2)
-  expect(html.match(/<\/script>/g)?.length).toBe(2)
+  expect(html.match(/<script\b/gi)?.length).toBe(2)
+  expect(html.match(/<\/script\s*>/gi)?.length).toBe(2)
   // It is there, escaped, as text.
   expect(html).toContain('&quot;&#39;&gt;&lt;img src=x onerror=alert(1)&gt;')
   // Description links only to safe addresses.
