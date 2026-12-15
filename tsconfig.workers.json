@@ -1,0 +1,32 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["@cloudflare/workers-types"]
+  },
+  "include": [],
+  "files": [
+    "scripts/workers-env.d.ts",
+    "packages/fyrqo/src/cli/index.ts",
+    "packages/fyrqo/src/cli/server.ts",
+    "packages/fyrqo/src/cli/server-only.ts",
+    "packages/fyrqo/src/cli/store.ts",
+    "packages/fyrqo/src/cli/fmt.ts",
+    "packages/fyrqo/src/cli/i18n.ts",
+    "packages/fyrqo/src/cli/image.ts",
+    "packages/fyrqo/src/cli/client.ts",
+    "packages/fyrqo/src/cli/openapi.ts",
+    "packages/fyrqo/src/cli/realtime.ts",
+    "packages/fyrqo/src/cli/jobs.ts",
+    "packages/fyrqo/src/cli/cloudflare.ts",
+    "packages/fyrqo/src/cli/jsx-runtime.ts",
+    "packages/fyrqo/src/cli/before-paint.ts",
+    "packages/fyrqo/src/cli/navigation.ts",
+    "packages/fyrqo/src/adapters/cloudflare/runtime.ts",
+    "packages/fyrqo/src/server/index.ts",
+    "packages/fyrqo/src/data/index.ts",
+    "packages/fyrqo/src/jobs/index.ts",
+    "packages/fyrqo/src/openapi/index.ts",
+    "packages/fyrqo/src/i18n/resolve.ts",
+    "packages/fyrqo/src/realtime/cloudflare.ts"
+  ]
+}

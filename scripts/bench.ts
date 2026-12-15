@@ -24,6 +24,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { startLocal } from './local-server.ts'
 
 const args = process.argv.slice(2)
 const flag = (name: string, def: number): number => {
@@ -204,21 +205,7 @@ const rows: Row[] = []
 /** `--json`: each measure by name, lower is better. */
 const measures: Record<string, number> = {}
 for (const server of servers) {
-  const port = 40_000 + Math.floor(Math.random() * 10_000)
-  const origin = `http://127.0.0.1:${port}`
-  const t0 = performance.now()
-  const proc = server.start(port)
-  let startMs = 0
-  for (let i = 0; ; i++) {
-    try {
-      await fetch(`${origin}/`)
-      startMs = performance.now() - t0
-      break
-    } catch {
-      if (i > 400) throw new Error(`${server.name} did not start`)
-      await Bun.sleep(10)
-    }
-  }
+  const { proc, origin, ms: startMs } = await startLocal(server.name, server.start, '/')
   try {
     for (const [path, encoding] of paths.flatMap((p) => encodings.map((e) => [p, e] as const))) {
       await load(`${origin}${path}`, encoding) // warm-up (JIT, caches), not counted

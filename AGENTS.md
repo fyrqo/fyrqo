@@ -35,6 +35,7 @@ optional Rust runtime that serves the same HTML byte for byte. Tooling runs on B
 bun install
 bun run lint          # biome check .   (bun run format to fix)
 bun run typecheck     # fyrqo sync for the examples, then tsc -p tsconfig.json --noEmit
+bun run typecheck:workers  # the runtime sources against @cloudflare/workers-types (tsconfig.workers.json)
 bun run test          # unit tests: bun test packages scripts
 bun run preflight     # what CI runs on a PR, before the push (--rust, --e2e, --codeql add those jobs);
                       # what passed is cached (--affected: what runs and why, --no-cache, --status)
@@ -45,7 +46,7 @@ cargo test --workspace && bun run e2e:rust   # Rust side and TS ↔ Rust parity
 ```
 
 Before a push: `bun run preflight` ends with `PREFLIGHT OK`. It runs what CI's main job runs (generated files, lint,
-typecheck, tests with coverage, sizes); add `--rust` after a Rust change and `--e2e` after a change the browser
+typecheck, typecheck:workers, tests with coverage, sizes); add `--rust` after a Rust change and `--e2e` after a change the browser
 tests cover, and `--codeql` to run GitHub's code scanning itself (needs the CodeQL CLI, see `scripts/codeql.ts`).
 The pre-push hook runs the plain one. A unit (an area's unit tests, a script's test, a crate's fmt, clippy or tests, an
 example's parity, an e2e file) whose hash over the files it reaches in `scripts/registry.json` and the tools outside
@@ -81,7 +82,7 @@ run them one at a time.
   syntax tree: a count that rises fails, and one that falls must be lowered there; `scripts/maintainability.test.ts`
   does the same for files over 800 lines, functions over 120 and duplicated blocks), named exports (defaults only
   for route modules and config files),
-  ESM only, tree-shakeable. Server code stays web-standard (no Node or Bun APIs). No new runtime
+  ESM only, tree-shakeable. Server code stays web-standard (no Node or Bun APIs), and makes no random values, timers or `fetch` while its modules load or the handler is made (Workers forbid them in the global scope; `packages/fyrqo/test/server/global-scope.test.ts`). No new runtime
   dependencies in `core`, `dom` or `server`. Comments explain why; public functions get a one-line JSDoc.
 - **Size is a feature**: client code changes report `bun run size` before/after.
 - **Public API changes** need an accepted RFC (`docs/rfcs`).

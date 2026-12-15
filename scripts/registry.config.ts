@@ -55,6 +55,7 @@ export const AREAS: Record<string, { about: string; paths: string[] }> = {
       'tsconfig.json',
       'tsconfig.base.json',
       'tsconfig.build.json',
+      'tsconfig.workers.json',
       'biome.json',
       '.gitignore',
       'Cargo.toml',

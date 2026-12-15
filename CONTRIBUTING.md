@@ -42,7 +42,7 @@ Never edit these by hand; change the source and run `bun run gen` (CI runs `bun 
 
 ## Before you open a PR
 
-- [ ] `bun run preflight` ends with `PREFLIGHT OK` (what CI's main job runs: generated files, lint, typecheck, tests with coverage, sizes; `--rust` and `--e2e` add those jobs, `--codeql` the code scanning, when the CodeQL CLI is installed). The pre-push hook runs it. What passed and has not changed since is not run again (see below)
+- [ ] `bun run preflight` ends with `PREFLIGHT OK` (what CI's main job runs: generated files, lint, typecheck, the runtime sources type-checked against the Workers types (`typecheck:workers`), tests with coverage, sizes; `--rust` and `--e2e` add those jobs, `--codeql` the code scanning, when the CodeQL CLI is installed). The pre-push hook runs it. What passed and has not changed since is not run again (see below)
 - [ ] New behaviour has tests. Bug fixes include a test that failed before the fix
 - [ ] Public API changes have an accepted [RFC](docs/rfcs/README.md)
 - [ ] A changeset: `bun run changeset` (skip for docs, tests or internal refactors)
