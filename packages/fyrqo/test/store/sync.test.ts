@@ -198,3 +198,15 @@ test('the conflict order: time first, then the instance id', () => {
   expect(later({ t: 1, i: 'a' }, { t: 1, i: 'a' })).toBe(false)
   expect(later({ t: 0, i: '' }, undefined)).toBe(true)
 })
+
+test('starting the server makes no random value: a Worker forbids it in global scope', () => {
+  // `createHandler` runs in a Worker's global scope, where `crypto.getRandomValues` throws; the instance id is made
+  // when a `sync` store first needs it.
+  const random = spyOn(crypto, 'getRandomValues')
+  try {
+    storeSync(() => undefined)
+    expect(random).not.toHaveBeenCalled()
+  } finally {
+    random.mockRestore()
+  }
+})

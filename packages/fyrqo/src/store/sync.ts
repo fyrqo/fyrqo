@@ -73,13 +73,17 @@ const warn = (id: string, message: string): void => {
 }
 
 /**
- * How `sync` stores reach the other instances through `pubsub` (`undefined`: the app has none). `instance` names
- * this one in its messages: random, unless a test gives it.
+ * How `sync` stores reach the other instances through `pubsub` (`undefined`: the app has none). `given` names
+ * this instance in its messages; without it, a random id.
  */
-export function storeSync(
-  pubsub: () => PubSub | undefined,
-  instance: string = randomHex(8),
-): StoreSync {
+export function storeSync(pubsub: () => PubSub | undefined, given?: string): StoreSync {
+  // Made on first use, never when the server starts: a Worker may not make random values in its global scope,
+  // where the handler is created.
+  let mine: string | undefined = given
+  const self = (): string => {
+    mine ??= randomHex(8)
+    return mine
+  }
   return (id, options, fields, arrive) => {
     if (!options.sync) return
     if (options.scope !== 'app') {
@@ -111,7 +115,7 @@ export function storeSync(
 
     const receive = (text: string): void => {
       const m = decodeSync(text)
-      if (!m || m.i === instance || m.v !== version) return
+      if (!m || m.i === self() || m.v !== version) return
       if (m.t > clock) clock = m.t
       const take: Record<string, unknown> = {}
       for (const [k] of fields)
@@ -142,7 +146,7 @@ export function storeSync(
       }
       if (!any) return
       clock = Math.max(Date.now(), clock + 1)
-      const stamp = { t: clock, i: instance }
+      const stamp = { t: clock, i: self() }
       for (const k of Object.keys(changed)) at.set(k, stamp)
       let text: string
       try {
