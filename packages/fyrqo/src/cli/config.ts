@@ -1206,24 +1206,6 @@ export async function loadConfig(
   return resolved
 }
 
-/** `fyrqo.config.ts` at `root`, checked; `{}` when there is none. */
-async function readConfigFile(root: string): Promise<FyrqoConfig> {
-  for (const name of [CONFIG_FILE]) {
-    const file = join(root, name)
-    if (!existsSync(file)) continue
-    const mod = (await import(`${file}?t=${Date.now()}`)) as { default?: FyrqoConfig }
-    const config = mod.default ?? {}
-    if (config.backend && 'mode' in config.backend)
-      throw new Error(
-        `[fyrqo] ${name}: \`backend.mode\` is gone. List what this build serves in \`backend.routes\` (\`include: ['/api']\`, \`exclude: [...]\`), or leave it out to serve every route.`,
-      )
-    appChecks(config, name)
-    assertValid(config, configSpec, name)
-    return config
-  }
-  return {}
-}
-
 /** `rules`, resolved into the app's options: what both runtimes read. */
 function ruleOptions(config: FyrqoConfig): Pick<AppOptions, 'rules'> {
   const rules = pathRules(config.rules)
