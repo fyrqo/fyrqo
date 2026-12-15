@@ -108,7 +108,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ store $revert, $commit, $dirty, $changes, guard, history, $subscribe, select, keyed instances, $dispose, schema, maxAge ([91f3743](https://github.com/fyrqo/fyrqo/commit/91f3743), 2026-12-14)
 - ✅ readonly, writable: false, routes, provideStore ([8d86702](https://github.com/fyrqo/fyrqo/commit/8d86702), 2026-12-14)
 - ✅ store scopes request, session, app and browser, handoff, $queue, server persist ([01ec6cf](https://github.com/fyrqo/fyrqo/commit/01ec6cf), 2026-12-14)
-- ✅ app store sync across server instances through an adapter (pub/sub, Durable Objects, ctx.kv) ([e6ebd01](https://github.com/fyrqo/fyrqo/commit/e6ebd01), 2026-12-15)
+- ✅ app store sync across server instances through an adapter (pub/sub, Durable Objects, ctx.kv) ([5949129](https://github.com/fyrqo/fyrqo/commit/5949129), 2026-12-15)
 - ✅ stores in the Rust runtime: store modules compiled to Rust, with the same scopes and handoff ([ebd5a68](https://github.com/fyrqo/fyrqo/commit/ebd5a68), 2026-12-15)
 
 #### RFC 0017: Performance and memory contract
@@ -140,7 +140,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ SBOM, build attestations, reproducible-build check ([f921f19](https://github.com/fyrqo/fyrqo/commit/f921f19), 2026-12-15)
 - axe in e2e, accessibility and privacy pages
 - ✅ container, Kubernetes and air-gapped guides ([7d7a162](https://github.com/fyrqo/fyrqo/commit/7d7a162), 2026-12-15)
-- ✅ script inventory and change reporting ([5fd76ef](https://github.com/fyrqo/fyrqo/commit/5fd76ef), 2026-12-15)
+- ✅ script inventory and change reporting ([b90b520](https://github.com/fyrqo/fyrqo/commit/b90b520), 2026-12-15)
 - ✅ support policy and SECURITY.md targets ([7d7a162](https://github.com/fyrqo/fyrqo/commit/7d7a162), 2026-12-15)
 - authentication recipes with tested examples
 
@@ -154,10 +154,10 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ typed cache, the server response cache for pages and endpoints with stores and tags (prerender, revalidate, cache, revalidateTag), both runtimes; fyrqo routes lists what a build serves ([ee06bb7](https://github.com/fyrqo/fyrqo/commit/ee06bb7), 2026-12-14)
 - the route rules model (rules in config, layouts, routes and methods, with precedence), CDN purge by tag, fyrqo routes showing the effective rules of each route
 - ✅ typed errors, dev response validation, client timeout, retry and hooks ([21d2c2a](https://github.com/fyrqo/fyrqo/commit/21d2c2a), 2026-12-14)
-- ✅ clients from OpenAPI documents, fyrqo api diff ([460bb63](https://github.com/fyrqo/fyrqo/commit/460bb63), 2026-12-15)
+- ✅ clients from OpenAPI documents, fyrqo api diff ([6c9df0e](https://github.com/fyrqo/fyrqo/commit/6c9df0e), 2026-12-15)
 - services: config, build, dev, isolation check, generated types
 - uploads (s.file), Range downloads, pagination, typed streams
-- ✅ security schemes, versions and deprecation headers ([8acb986](https://github.com/fyrqo/fyrqo/commit/8acb986), 2026-12-15)
+- ✅ security schemes, versions and deprecation headers ([1559b32](https://github.com/fyrqo/fyrqo/commit/1559b32), 2026-12-15)
 - ✅ webhooks ([f733d53](https://github.com/fyrqo/fyrqo/commit/f733d53), 2026-12-15)
 - contract package, api.implements, fyrqo api verify
 

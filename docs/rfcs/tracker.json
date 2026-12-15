@@ -207,7 +207,7 @@
       "id": "store-sync-adapter",
       "feature": "app store sync across server instances through an adapter (pub/sub, Durable Objects, ctx.kv)",
       "status": "done",
-      "commit": "e6ebd01",
+      "commit": "5949129",
       "date": "2026-12-15"
     },
     {
@@ -413,7 +413,7 @@
       "id": "pci",
       "feature": "script inventory and change reporting",
       "status": "done",
-      "commit": "5fd76ef",
+      "commit": "b90b520",
       "date": "2026-12-15"
     },
     {
@@ -497,7 +497,7 @@
       "id": "openapi-clients",
       "feature": "clients from OpenAPI documents, fyrqo api diff",
       "status": "done",
-      "commit": "460bb63",
+      "commit": "6c9df0e",
       "date": "2026-12-15"
     },
     {
@@ -517,7 +517,7 @@
       "id": "security-versions",
       "feature": "security schemes, versions and deprecation headers",
       "status": "done",
-      "commit": "8acb986",
+      "commit": "1559b32",
       "date": "2026-12-15"
     },
     {
