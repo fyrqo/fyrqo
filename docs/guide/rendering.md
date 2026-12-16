@@ -119,7 +119,7 @@ Change the data first, then call `revalidatePath` or `revalidateTag`. A render t
 
 The copy is for everyone, so it is rendered for no one in particular. Its loaders (the page's and the layouts' around it), or the endpoint's `GET`, get:
 
-| | In the render that is stored |
+| What a loader reads | In the render that is stored |
 | --- | --- |
 | `ctx.url`, `ctx.params`, `ctx.search`, `ctx.locale` | The request's: they are what names the copy (host, path, query string, locale) |
 | `ctx.request` | A `GET` for the same URL with no cookie, no `Authorization` and no other header of the visitor's |

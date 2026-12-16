@@ -34,7 +34,7 @@ export const GET = route(
 - **Validation:** bad params, query or body get `400 application/problem+json` (**RFC 9457**) listing each failing field. Query strings are coerced (`"10"` → `10`). The TS and Rust runtimes give identical messages.
 - **Responses:** `responses` maps each status (or `default`) to its body's schema. It documents the endpoint, types the client's errors by status ([Typed errors](#typed-errors)), and checks your handler's answers in development ([Response validation](#response-validation)).
 
-### Response validation
+## Response validation
 
 In `fyrqo dev` and in tests (`loadApp`), each endpoint's answer is checked against the schema its `responses` declare for the status, or `default` for a status they don't list. A JSON body that doesn't match is replaced by a `500` problem that names the operation and each wrong field, and the same lines are logged in the terminal:
 
@@ -52,7 +52,7 @@ In `fyrqo dev` and in tests (`loadApp`), each endpoint's answer is checked again
 - **Production:** off in `preview` and production builds, which then carry none of the check (the server entry doesn't import it) and spend nothing on it. `api: { validateResponses: true }` turns it on everywhere, or per stage (`{ dev: true, production: false }` is the default).
 - **Both runtimes:** the Rust runtime checks the same answers against the JSON Schemas the build writes into `operations.json`, and answers with the same bytes. A library schema without JSON Schema is checked by its library on the TS runtime only.
 
-### Contract first
+## Contract first
 
 A contract holds an endpoint's method, path and schemas, and nothing else, so islands, tests and other services can import it. The route implements it:
 
@@ -85,7 +85,7 @@ export const GET = implement(getUser, async (ctx, { params, query }) => {
 
 A page's `action` can implement a contract too, a `POST` to the page: its form gets typed values and field errors, and works without JavaScript. See [Typed forms](/docs/data-loading#typed-forms).
 
-### Schemas from any library
+## Schemas from any library
 
 A schema can come from what the app already uses, in `params`, `query`, `body`, `responses`, a route's `search` and a page's [typed form](/docs/data-loading#typed-forms):
 
@@ -119,7 +119,7 @@ export const POST = route({ body: z.object({ title: z.string().min(1) }) }, asyn
 - **Built once:** each schema's JSON Schema and validator are worked out on first use and kept, so no request,
   `parse()` or channel message rebuilds them.
 
-### Portable patterns
+## Portable patterns
 
 `.email()`, `.uuid()`, `.url()` and the date formats are one rule each, shared by both runtimes: a value one accepts, the other accepts, whitespace included (JavaScript's `\s`, on both). Compiled patterns are kept, so a schema's `pattern` is compiled once, not per request.
 
