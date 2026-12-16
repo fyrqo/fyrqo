@@ -39,21 +39,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `origin/main`, for the commit the branch left it at (a feature changeset needs a docs/guide change).
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
-      - run: bun run lint
-      - run: bun run typecheck
-      - run: bun run typecheck:workers
-      - run: bun scripts/gen-config-docs.ts --check
-      # A feature changeset needs a docs/guide change in the same PR (or a reason in the changeset).
-      - if: github.event_name == 'pull_request'
-        run: |
-          git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-          bun scripts/feature-docs.ts "${{ github.event.pull_request.base.sha }}"
-      - run: bun run test:coverage
-      - run: bun run size
+      # The preflight's results (scripts/preflight-cache.ts): a unit whose inputs hash to a recorded pass is not run
+      # again. A pull request starts from main's last results, each later push from its own; main only reads main's.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .preflight/status.json
+            .preflight/coverage
+          key: preflight-check-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: preflight-check-
+      # The same units as `bun run preflight` locally: generated files, lint, both type checks, the feature's docs,
+      # the unit tests by area with their coverage, the sizes.
+      # 2 is INCOMPLETE: a test skipped for want of a tool on the runner, which CI has always let through.
+      - run: "bun run preflight || [ $? -eq 2 ]"
+      # Kept also when a unit failed or the run was cancelled: the passes recorded before it hold.
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .preflight/status.json
+            .preflight/coverage
+          key: preflight-check-${{ github.sha }}-${{ github.run_attempt }}
 
   # RFC 0017: the runtime against the PR's base on the same runner, as ratios. The table is in the job summary.
   bench:
@@ -113,9 +126,24 @@ jobs:
         with:
           node-version: 22
       - run: bun install --frozen-lockfile
-      - run: bun run e2e
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .preflight/status.json
+            .preflight/coverage
+          key: preflight-e2e-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: preflight-e2e-
+      # One test file at a time, each skipped while nothing it reaches (and the browser, its fonts) changed.
+      - run: "bun run preflight --e2e --no-main || [ $? -eq 2 ]"
         env:
           CHROME_PATH: /usr/bin/google-chrome
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .preflight/status.json
+            .preflight/coverage
+          key: preflight-e2e-${{ github.sha }}-${{ github.run_attempt }}
 
   runtimes:
     name: Adapters on real runtimes (Node, Deno, workerd, Vercel Edge, Rust)
@@ -156,30 +184,32 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      # The profiling build (`server.profile.heap`), which nothing above compiles.
-      - run: cargo clippy -p fyrqo-server --features memory-profile --all-targets -- -D warnings
-      - run: cargo test -p fyrqo-server --features memory-profile --test ops
-      # The CPU profiler (`server.profile.cpu`), which nothing above compiles either.
-      - run: cargo clippy -p fyrqo-server --features cpu-profile --all-targets -- -D warnings
-      - run: cargo test -p fyrqo-server --features cpu-profile --test ops
-      - run: cargo clippy -p fyrqo-server --features tls --all-targets -- -D warnings
-      - run: cargo test -p fyrqo-server --features tls --test tls
-      # The HTTP client behind `fetch` (RFC 0025), with HTTPS and HTTP/2 through `tls`'s certificates.
-      - run: cargo clippy -p fyrqo-server --features fetch,tls --all-targets -- -D warnings
-      - run: cargo test -p fyrqo-server --features fetch,tls --test outbound
-      # The test kit's hooks (`loadApp(root, { runtime: 'rust' })`), which only a test run's build has.
-      - run: cargo clippy -p fyrqo-server --features test --all-targets -- -D warnings
-      - run: cargo test -p fyrqo-server --features test --test test_hooks
-      - run: cargo build -p fyrqo --target wasm32-unknown-unknown
-      - run: cargo clippy -p fyrqo-worker --target wasm32-unknown-unknown -- -D warnings
-      - run: cargo publish --workspace --dry-run
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
+      # The preflight's results (scripts/preflight-cache.ts): a unit whose inputs hash to a recorded pass is not run
+      # again. A pull request starts from main's last results, each later push from its own; main only reads main's.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .preflight/status.json
+            .preflight/coverage
+          key: preflight-rust-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: preflight-rust-
+      # fmt, clippy and the tests per crate, the feature builds (profilers, tls, fetch, the test hooks) and wasm32:
+      # the preflight's Rust units, as `bun run preflight --rust` runs them; the parity runs have their own job.
+      # 2 is INCOMPLETE: a test skipped for want of a tool on the runner, which CI has always let through.
+      - run: "bun run preflight --rust --no-main --except=parity: || [ $? -eq 2 ]"
+      # Kept also when a unit failed or the run was cancelled: the passes recorded before it hold.
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .preflight/status.json
+            .preflight/coverage
+          key: preflight-rust-${{ github.sha }}-${{ github.run_attempt }}
+      - run: cargo publish --workspace --dry-run
       # Spec types (TS, JSON Schema, Rust), Rust defaults and the config docs are generated: no drift.
       - run: bun run gen:check
 
@@ -198,7 +228,22 @@ jobs:
         with:
           cache-directories: ~/.cache/fyrqo/cargo-target
       - run: bun install --frozen-lockfile
-      - run: bun run e2e:rust
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .preflight/status.json
+            .preflight/coverage
+          key: preflight-parity-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: preflight-parity-
+      # One example at a time, each skipped while nothing it builds from changed (`bun run e2e:rust` runs them all).
+      - run: "bun run preflight --rust --no-main --only=parity: || [ $? -eq 2 ]"
+      - if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .preflight/status.json
+            .preflight/coverage
+          key: preflight-parity-${{ github.sha }}-${{ github.run_attempt }}
 
   server:
     name: Server conformance (Bun, Node, Deno, Rust)

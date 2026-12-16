@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { behindMain, command, plan, withoutGit } from './preflight.ts'
+import { behindMain, command, plan, select, withoutGit } from './preflight.ts'
 import {
   cached,
   envKeys,
@@ -339,5 +339,26 @@ test('withoutGit drops the GIT_* variables a git hook exports, and keeps the res
   ).toEqual({
     PATH: '/bin',
     HOME: '/h',
+  })
+})
+
+describe("one CI job's units (--no-main, --only, --except)", () => {
+  test('the Rust job without the parity runs, and the parity runs alone: together, the whole Rust job', () => {
+    const rust = plan(reg, new Set<Job>(['main', 'rust']), 'base')
+    const crates = select(reg, rust, { noMain: true, except: ['parity:'] })
+    const parity = select(reg, rust, { noMain: true, only: ['parity:'] })
+    expect(crates).toContain('clippy:fyrqo')
+    expect(crates).toContain('wasm32')
+    expect(crates.some((id) => id.startsWith('parity:'))).toBe(false)
+    expect(parity).toEqual(['parity:basic', 'parity:rust-app', 'parity:i18n', 'parity:blog'])
+    expect([...crates, ...parity].sort()).toEqual(
+      rust.filter((id) => reg.units[id]?.job === 'rust').sort(),
+    )
+    // Nothing of the main job: CI's check job runs it.
+    expect(crates.concat(parity).some((id) => reg.units[id]?.job === 'main')).toBe(false)
+  })
+
+  test('without the flags, the plan as it is', () => {
+    expect(select(reg, units, {})).toEqual(units)
   })
 })

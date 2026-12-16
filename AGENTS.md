@@ -52,7 +52,7 @@ The pre-push hook runs the plain one. A unit (an area's unit tests, a script's t
 example's parity, an e2e file) whose hash over the files it reaches in `scripts/registry.json` and the tools outside
 (lockfiles, Bun, Node, Rust, Chrome, CodeQL) is that of a recorded pass is skipped: `cached <unit> (passed <date>)`,
 `PREFLIGHT OK (<n> run, <m> cached)`. `--affected` lists what would run and why, `--no-cache` runs everything, `--status`
-prints the results (`.preflight/status.json`). CI caches nothing. A new file belongs to an area of
+prints the results (`.preflight/status.json`). CI keeps the same store between its runs (`actions/cache`): a PR runs only what its changes reach, from main's results. A new file belongs to an area of
 `scripts/registry.config.ts` (`bun run gen` fails otherwise); `bun scripts/registry.ts --usage` lists which real app
 uses which export of `fyrqo`.
 Run one area's tests with `bun test packages/fyrqo/test/<area>`. Builds and Rust compiles are memory-hungry:
