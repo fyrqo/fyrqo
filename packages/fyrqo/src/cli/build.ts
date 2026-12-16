@@ -58,6 +58,7 @@ import {
   workerClientGuard,
 } from './crates.ts'
 import { extractDataUrls, latinFonts } from './css-assets.ts'
+import { bundleCss } from './css-bundle.ts'
 import {
   assertPublicEnv,
   type BuildEnv,
@@ -878,38 +879,36 @@ export async function build(
   const appCss = join(config.srcDir, 'app.css')
   const allCss = [...(existsSync(appCss) ? [appCss] : []), ...cssFiles.filter((f) => f !== appCss)]
   if (allCss.length > 0) {
-    const cssEntry = join(genDir, 'styles.css')
-    writeFileSync(
-      cssEntry,
-      allCss.map((f) => `@import ${JSON.stringify(importPath(genDir, f))};`).join('\n'),
+    // As written, not through Bun's bundler: it rewrites modern CSS for browsers Fyrqo does not support (css-bundle.ts).
+    let bundled: ReturnType<typeof bundleCss>
+    try {
+      bundled = bundleCss(allCss, !dev)
+    } catch (e) {
+      fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }])
+    }
+    for (const f of bundled.inputs) inputs.add(f)
+    mkdirSync(join(clientDir, assetDir), { recursive: true })
+    const text = extractDataUrls(
+      bundled.css,
+      join(clientDir, assetDir),
+      assetsPrefix,
+      config.cssAssetInlineLimit,
     )
-    const cssBuild = await Bun.build({
-      entrypoints: [cssEntry],
-      outdir: join(clientDir, assetDir),
-      naming: { entry: 'styles-[hash].[ext]', asset: 'a-[hash].[ext]' },
-      minify: !dev,
-      metafile: dev,
-      throw: false,
-    })
-    if (!cssBuild.success) fail('CSS build', cssBuild.logs)
-    read(cssBuild.metafile, process.cwd())
-    const out = cssBuild.outputs.find((o) => o.path.endsWith('.css'))
-    if (out) {
-      const text = extractDataUrls(
-        await out.text(),
-        join(clientDir, assetDir),
-        assetsPrefix,
-        config.cssAssetInlineLimit,
+    if (text.trim()) {
+      const sheet = join(
+        clientDir,
+        assetDir,
+        `styles-${Bun.hash(text).toString(36).slice(0, 8)}.css`,
       )
-      writeFileSync(out.path, text)
-      browserFiles.push({ file: relative(clientDir, out.path), text })
+      writeFileSync(sheet, text)
+      browserFiles.push({ file: relative(clientDir, sheet), text })
       fonts = latinFonts(text, config.fontPreloads)
       cssBytes = brotli(text)
       if (text.length <= config.inlineCssLimit && !text.includes('url(')) {
         css = { inline: text }
-        rmSync(out.path)
+        rmSync(sheet)
       } else {
-        css = { href: `/${relative(clientDir, out.path).split('\\').join('/')}` }
+        css = { href: `/${relative(clientDir, sheet).split('\\').join('/')}` }
       }
     }
   }
