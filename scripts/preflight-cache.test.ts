@@ -3,10 +3,19 @@
  * outside inputs are in every hash they can change, only a whole pass is ever reused, and a revert finds its pass.
  */
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { behindMain, command, plan, select, withoutGit } from './preflight.ts'
+import {
+  behindMain,
+  checksSomething,
+  command,
+  outcome,
+  plan,
+  select,
+  unknownFlags,
+  withoutGit,
+} from './preflight.ts'
 import {
   cached,
   envKeys,
@@ -15,6 +24,7 @@ import {
   KEEP,
   keepReport,
   keptReport,
+  loadStore,
   passOf,
   type RunRecord,
   readJunit,
@@ -360,5 +370,51 @@ describe("one CI job's units (--no-main, --only, --except)", () => {
 
   test('without the flags, the plan as it is', () => {
     expect(select(reg, units, {})).toEqual(units)
+  })
+})
+
+describe('how a CI run can end', () => {
+  test('a failure fails, a skipped test fails unless allowed, and allowing it never hides a failure', () => {
+    expect(outcome(0, 0, false)).toBe(0)
+    expect(outcome(0, 1, false)).toBe(2)
+    expect(outcome(0, 1, true)).toBe(0)
+    expect(outcome(1, 0, true)).toBe(1)
+    expect(outcome(1, 1, true)).toBe(1)
+  })
+
+  test('a mistyped flag in the workflow is found, and every flag ci.yml passes is known', () => {
+    expect(unknownFlags(['--allow-incomplete', '--no-mian'])).toEqual(['--no-mian'])
+    const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')
+    const lines = [...ci.matchAll(/run: "?bun run preflight([^"\n]*)/g)].map((m) => m[1] ?? '')
+    expect(lines.length).toBe(4)
+    for (const line of lines)
+      expect(unknownFlags(line.trim().split(/\s+/).filter(Boolean)), line).toEqual([])
+  })
+
+  test('a selection that leaves nothing to check is refused, never an empty pass', () => {
+    const rust = plan(reg, new Set<Job>(['main', 'rust']), 'base')
+    for (const options of [
+      { noMain: true, only: ['no-such-unit'] },
+      { noMain: true, only: ['parity:'], except: ['parity:'] },
+    ])
+      expect(checksSomething(reg, select(reg, rust, options)), JSON.stringify(options)).toBe(false)
+    // `--no-main` alone: only the install producer of a main-only plan would be left, if any.
+    expect(checksSomething(reg, select(reg, units, { noMain: true, only: ['install'] }))).toBe(
+      false,
+    )
+    expect(checksSomething(reg, select(reg, rust, { noMain: true, only: ['parity:'] }))).toBe(true)
+  })
+
+  test('a store the cache gives back cut short or in an older shape counts as no store: everything runs', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fyrqo-store-'))
+    try {
+      mkdirSync(join(dir, '.preflight'))
+      for (const text of ['{"units": {"lint": {"hash":', '[]', '{"units": 3}', '']) {
+        writeFileSync(join(dir, '.preflight/status.json'), text)
+        expect(loadStore(dir), text).toEqual({ units: {} })
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

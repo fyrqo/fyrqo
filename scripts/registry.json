@@ -1756,7 +1756,7 @@
     "scripts/parity-cookies.test.ts": {"module":"scripts","imports":["scripts/parity-cookies.ts"]},
     "scripts/parity-cookies.ts": {"module":"scripts"},
     "scripts/parity-outbound.ts": {"module":"scripts"},
-    "scripts/preflight-cache.test.ts": {"module":"scripts","rust":true,"imports":["scripts/preflight-cache.ts","scripts/preflight.ts","scripts/registry.ts"],"reads":["crates/fyrqo/src/lib.rs","docs/rfcs/0010-one-package.md","examples/blog/src/routes/+page.tsx","packages/fyrqo/spec/defs/index.ts","packages/fyrqo/src/core/reactive.ts","packages/fyrqo/src/dom/morph.ts","packages/fyrqo/test/core/reactive.test.ts"]},
+    "scripts/preflight-cache.test.ts": {"module":"scripts","rust":true,"imports":["scripts/preflight-cache.ts","scripts/preflight.ts","scripts/registry.ts"],"reads":[".github/workflows/ci.yml","crates/fyrqo/src/lib.rs","docs/rfcs/0010-one-package.md","examples/blog/src/routes/+page.tsx","packages/fyrqo/spec/defs/index.ts","packages/fyrqo/src/core/reactive.ts","packages/fyrqo/src/dom/morph.ts","packages/fyrqo/test/core/reactive.test.ts"]},
     "scripts/preflight-cache.ts": {"module":"scripts","cargo":true,"rust":true,"imports":["scripts/codeql.ts","scripts/registry.config.ts","scripts/registry.ts"],"reads":["scripts/preflight.ts"]},
     "scripts/preflight-history.test.ts": {"module":"scripts","rust":true,"imports":["scripts/preflight-history.ts"]},
     "scripts/preflight-history.ts": {"module":"scripts"},

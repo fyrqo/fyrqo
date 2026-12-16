@@ -57,8 +57,8 @@ jobs:
           restore-keys: preflight-check-
       # The same units as `bun run preflight` locally: generated files, lint, both type checks, the feature's docs,
       # the unit tests by area with their coverage, the sizes.
-      # 2 is INCOMPLETE: a test skipped for want of a tool on the runner, which CI has always let through.
-      - run: "bun run preflight || [ $? -eq 2 ]"
+      # --allow-incomplete: a test skipped for want of a tool on the runner, which CI has always let through.
+      - run: "bun run preflight --allow-incomplete"
       # Kept also when a unit failed or the run was cancelled: the passes recorded before it hold.
       - if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -134,7 +134,7 @@ jobs:
           key: preflight-e2e-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: preflight-e2e-
       # One test file at a time, each skipped while nothing it reaches (and the browser, its fonts) changed.
-      - run: "bun run preflight --e2e --no-main || [ $? -eq 2 ]"
+      - run: "bun run preflight --e2e --no-main --allow-incomplete"
         env:
           CHROME_PATH: /usr/bin/google-chrome
       - if: always()
@@ -199,8 +199,8 @@ jobs:
           restore-keys: preflight-rust-
       # fmt, clippy and the tests per crate, the feature builds (profilers, tls, fetch, the test hooks) and wasm32:
       # the preflight's Rust units, as `bun run preflight --rust` runs them; the parity runs have their own job.
-      # 2 is INCOMPLETE: a test skipped for want of a tool on the runner, which CI has always let through.
-      - run: "bun run preflight --rust --no-main --except=parity: || [ $? -eq 2 ]"
+      # --allow-incomplete: a test skipped for want of a tool on the runner, which CI has always let through.
+      - run: "bun run preflight --rust --no-main --except=parity: --allow-incomplete"
       # Kept also when a unit failed or the run was cancelled: the passes recorded before it hold.
       - if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -236,7 +236,7 @@ jobs:
           key: preflight-parity-${{ github.sha }}-${{ github.run_attempt }}
           restore-keys: preflight-parity-
       # One example at a time, each skipped while nothing it builds from changed (`bun run e2e:rust` runs them all).
-      - run: "bun run preflight --rust --no-main --only=parity: || [ $? -eq 2 ]"
+      - run: "bun run preflight --rust --no-main --only=parity: --allow-incomplete"
       - if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

@@ -29,6 +29,8 @@
  *   bun run preflight --rust --no-main --except=parity:   a job's units alone (CI's jobs run in parallel)
  *   bun run preflight --rust --no-main --only=parity:     `--only` and `--except` take unit id prefixes, by commas
  * Under `CI`, the log of a unit that did not pass is printed, since the runner's files are gone after the run.
+ *   --allow-incomplete   a run whose only fault is a skipped test (a tool the runner lacks) ends 0, not 2
+ * A selection that leaves no unit to check is an error: a renamed unit or a mistyped prefix never passes as empty.
  */
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -74,7 +76,7 @@ export const JOB_FLAGS: Record<string, Job> = {
   '--e2e': 'e2e',
   '--codeql': 'codeql',
 }
-const CACHE_FLAGS = ['--affected', '--status', '--no-cache', '--no-main']
+const CACHE_FLAGS = ['--affected', '--status', '--no-cache', '--no-main', '--allow-incomplete']
 /** The flags with a value: unit id prefixes, by commas. */
 const PREFIX_FLAGS = ['--only=', '--except=']
 
@@ -91,6 +93,28 @@ export function select(
       (!options.only?.length || starts(id, options.only)) &&
       !(options.except?.length && starts(id, options.except)),
   )
+}
+
+/**
+ * How a run ends: 1 when a unit failed, 2 when one did not run whole (a skipped test, `.only`) unless that is
+ * allowed (CI: a test skipped for want of a tool on the runner), else 0.
+ */
+export function outcome(failed: number, incomplete: number, allowIncomplete: boolean): 0 | 1 | 2 {
+  if (failed > 0) return 1
+  return incomplete > 0 && !allowIncomplete ? 2 : 0
+}
+
+/** The arguments that are no flag of the preflight's. */
+export function unknownFlags(args: string[]): string[] {
+  return args.filter(
+    (a) =>
+      !(a in JOB_FLAGS) && !CACHE_FLAGS.includes(a) && !PREFIX_FLAGS.some((f) => a.startsWith(f)),
+  )
+}
+
+/** Whether a selection leaves a unit to check (the producers alone check nothing). */
+export function checksSomething(reg: Registry, ids: string[]): boolean {
+  return ids.some((id) => reg.units[id]?.kind !== 'producer')
 }
 
 /** The prefixes a flag such as `--only=parity:,wasm32` gives; none when it is not there. */
@@ -201,10 +225,7 @@ function status(reg: Registry): void {
 
 if (import.meta.main) {
   const args = process.argv.slice(2)
-  const unknown = args.filter(
-    (a) =>
-      !(a in JOB_FLAGS) && !CACHE_FLAGS.includes(a) && !PREFIX_FLAGS.some((f) => a.startsWith(f)),
-  )
+  const unknown = unknownFlags(args)
   if (unknown.length) {
     console.error(
       `Unknown: ${unknown.join(' ')}. The flags are ${[...Object.keys(JOB_FLAGS), ...CACHE_FLAGS, ...PREFIX_FLAGS.map((f) => `${f}<prefixes>`)].join(', ')}.`,
@@ -228,6 +249,12 @@ if (import.meta.main) {
     only: prefixes(args, '--only='),
     except: prefixes(args, '--except='),
   })
+  if (!checksSomething(reg, ids)) {
+    console.error(
+      `Nothing to check: ${args.join(' ')} leaves no unit of the registry (a prefix that matches none?).`,
+    )
+    process.exit(1)
+  }
   const wrap = (process.env.PREFLIGHT_WRAP ?? '').split(' ').filter(Boolean)
   mkdirSync(LOGS, { recursive: true })
   const store = loadStore()
@@ -440,13 +467,9 @@ if (import.meta.main) {
   const counts = `(${ran} run, ${kept} cached)`
   const behind = behindMain(ROOT)
   if (behind) console.log(`warning: ${behind}`)
-  if (failed.length) {
-    console.log(`PREFLIGHT FAILED: ${failed.join(' ')} ${counts}`)
-    process.exit(1)
-  }
-  if (incomplete.length) {
-    console.log(`PREFLIGHT INCOMPLETE: ${incomplete.join(' ')} ${counts}`)
-    process.exit(2)
-  }
-  console.log(`PREFLIGHT OK ${counts}`)
+  const code = outcome(failed.length, incomplete.length, args.includes('--allow-incomplete'))
+  if (failed.length) console.log(`PREFLIGHT FAILED: ${failed.join(' ')} ${counts}`)
+  else if (incomplete.length) console.log(`PREFLIGHT INCOMPLETE: ${incomplete.join(' ')} ${counts}`)
+  else console.log(`PREFLIGHT OK ${counts}`)
+  process.exit(code)
 }
