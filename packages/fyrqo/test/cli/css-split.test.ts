@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import {
   type CssPlan,
   cssConflicts,
-  oneSheetOrder,
+  cssOrder,
   planCss,
   selectors,
 } from '../../src/cli/css-split.ts'
@@ -147,6 +147,60 @@ describe('css.split (RFC 0009)', () => {
   })
 })
 
+describe('CSS order', () => {
+  /**
+   * Two routes; `b` imports a component (whose CSS the bundler meets only after it has loaded the component) before
+   * its own CSS, so the order the bundler loads the files in is not the order they are imported in.
+   */
+  const ORDERED = (css: string): Record<string, string> => ({
+    'fyrqo.config.ts': `export default { inlineCssLimit: 0, css: ${css} }\n`,
+    'src/app.css': '.app { order: 1; }\n',
+    'src/routes/+layout.tsx': `import './layout.css'
+export default function Layout(props: { children: unknown }) {
+  return <main>{props.children}</main>
+}
+`,
+    'src/routes/layout.css': '.layout { order: 2; }\n',
+    'src/routes/b/+page.tsx': `import { Panel } from '../../components/Panel.tsx'
+import './b.css'
+export default function B() {
+  return <Panel />
+}
+`,
+    'src/routes/b/b.css': '.x { color: blue; }\n',
+    'src/components/Panel.tsx': `import './panel.css'
+export function Panel() {
+  return <div class="x" />
+}
+`,
+    'src/components/panel.css': '.x { color: green; }\n',
+    'src/routes/a/+page.tsx': page('A', './a.css'),
+    'src/routes/a/a.css': '.x { color: red; }\n',
+  })
+
+  test('rules come in import order, the same on every build: app.css, the root layout, then routes by id', async () => {
+    const sheets: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const result = await buildApp(create(ORDERED('{}')))
+      sheets.push(textOf(result.clientDir, manifestOf(result.clientDir).css))
+    }
+    // `a` before `b`; in `b`, its component's CSS before its own: `b`'s blue wins, as `b`'s imports read.
+    expect(sheets[0]).toBe(
+      '.app{order:1}.layout{order:2}.x{color:red}.x{color:green}.x{color:blue}',
+    )
+    expect(new Set(sheets).size).toBe(1)
+  })
+
+  test("with css.split, each route's sheet in its import order too", async () => {
+    const result = await buildApp(create(ORDERED('{ split: true, shared: 1 }')))
+    const manifest = manifestOf(result.clientDir)
+    expect(textOf(result.clientDir, manifest.css)).toBe('.app{order:1}.layout{order:2}')
+    expect(textOf(result.clientDir, manifest.routeCss?.['/b']?.css)).toBe(
+      '.x{color:green}.x{color:blue}',
+    )
+  })
+})
+
 describe('css.transpile and css.minify', () => {
   const MODERN = {
     'src/app.css':
@@ -192,6 +246,7 @@ describe('the plan', () => {
       { pattern: '/b', files: ['/r/+layout.tsx', '/r/b/+page.tsx'] },
     ],
     everywhere: ['/r/+layout.tsx'],
+    root: ['/r/+layout.tsx'],
   }
   const order = ['/app.css', '/r/layout.css', '/c/button.css', '/r/a/a.css', '/r/b/b.css']
 
@@ -205,8 +260,13 @@ describe('the plan', () => {
       ]),
     )
     expect(planCss(graph, sources, ['/app.css'], order, 0.5).shared).toContain('/c/button.css')
-    // The order one sheet has them in comes from the graph, the same on every build.
-    expect(oneSheetOrder(graph, sources, ['/app.css'])).toEqual(order)
+    // The order one sheet has them in comes from the graph, the same on every build; what no route reaches (CSS a
+    // hook imports) comes last, by path.
+    expect(cssOrder(graph, sources, ['/app.css'], ['/z.css', '/r/b/b.css', '/y.css'])).toEqual([
+      ...order,
+      '/y.css',
+      '/z.css',
+    ])
   })
 
   test('conflicts: only files whose order flipped and that style a selector in common', () => {

@@ -58,7 +58,7 @@ import {
   workerClientGuard,
 } from './crates.ts'
 import { buildStyles, type Styles } from './css-build.ts'
-import { splitCss } from './css-split.ts'
+import { cssOrder, cssSources, importGraph, planCss } from './css-split.ts'
 import {
   assertPublicEnv,
   type BuildEnv,
@@ -874,9 +874,12 @@ export async function build(
 
   // 4. CSS: src/app.css plus every CSS file imported by components, in import order: one sheet, or with
   // `css.split` a shared one and one per route (the dev server keeps one).
+  // In import order, the same on every build (not as the bundler happened to load the files).
   const appCss = join(config.srcDir, 'app.css')
   const first = existsSync(appCss) ? [appCss] : []
-  const allCss = [...first, ...cssFiles.filter((f) => f !== appCss)]
+  const cssGraph = importGraph(server.metafile, process.cwd())
+  const sources = cssSources(routeScan, config.routesDir)
+  const allCss = cssOrder(cssGraph, sources, first, cssFiles)
   let styles: Styles
   try {
     styles = await buildStyles({
@@ -886,10 +889,8 @@ export async function build(
       assetDir,
       assetsPrefix,
       files: allCss,
-      ...(config.css.split && !dev && server.metafile
-        ? {
-            plan: splitCss(server.metafile, routeScan, config.routesDir, first, config.css.shared),
-          }
+      ...(config.css.split && !dev
+        ? { plan: planCss(cssGraph, sources, first, allCss, config.css.shared) }
         : {}),
     })
   } catch (e) {

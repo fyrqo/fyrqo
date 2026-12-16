@@ -22,9 +22,12 @@ export interface CssPlan {
 }
 
 /** The module graph of a build, by absolute path, each module's imports in source order. */
-export function importGraph(metafile: BuildMetafile, base: string): Map<string, string[]> {
+export function importGraph(
+  metafile: BuildMetafile | undefined,
+  base: string,
+): Map<string, string[]> {
   const graph = new Map<string, string[]>()
-  for (const [key, input] of Object.entries(metafile.inputs)) {
+  for (const [key, input] of Object.entries(metafile?.inputs ?? {})) {
     if (key.includes(':')) continue
     graph.set(
       resolve(base, key),
@@ -56,15 +59,20 @@ export function reachedCss(graph: Map<string, string[]>, roots: string[]): strin
   return out
 }
 
-/**
- * The page routes of a scan, with their files; and the files whose CSS any page may show: the root layout, the
- * error and not-found pages with their layouts, and `+loading`.
- */
-export function cssSources(
-  scan: ScanResult,
-  routesDir: string,
-): { routes: RouteSources[]; everywhere: string[] } {
+/** Where the CSS comes from: the page routes and the files whose CSS any page may show. */
+export interface CssSources {
+  /** The page routes, sorted by id, each with its files. */
+  routes: RouteSources[]
+  /** The root layout, the error and not-found pages with their layouts, and `+loading`. */
+  everywhere: string[]
+  /** The root layout (each, with route groups), sorted. */
+  root: string[]
+}
+
+/** The CSS sources of a scan. */
+export function cssSources(scan: ScanResult, routesDir: string): CssSources {
   const routes: RouteSources[] = []
+  const root = new Set<string>()
   const everywhere = new Set<string>()
   // An error page shows under a URL that may match no route, so it links only the shared sheet: its layouts' CSS
   // is shared too.
@@ -72,31 +80,41 @@ export function cssSources(
     everywhere.add(b.file)
     for (const l of b.layouts) everywhere.add(l)
   }
-  for (const r of scan.routes) {
+  // By id, as the folders sort: the order does not depend on how the routes were found.
+  const sorted = [...scan.routes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  for (const r of sorted) {
     if (!r.page) continue
     routes.push({ pattern: r.pattern, files: [...r.layouts, r.page] })
     // The root layout wraps every page; the boundaries and `+loading` can show on any of them.
-    for (const l of r.layouts) if (dirname(l) === routesDir) everywhere.add(l)
+    for (const l of r.layouts)
+      if (dirname(l) === routesDir) {
+        root.add(l)
+        everywhere.add(l)
+      }
     for (const b of [r.error, r.notFound]) if (b) boundary(b)
     if (r.loading) everywhere.add(r.loading)
   }
   for (const f of scan.fallbacks) for (const b of [f.error, f.notFound]) if (b) boundary(b)
   for (const l of scan.loading) everywhere.add(l.file)
   if (scan.notFound) everywhere.add(scan.notFound)
-  return { routes, everywhere: [...everywhere] }
+  return { routes, everywhere: [...everywhere], root: [...root].sort() }
 }
 
 /**
- * The order one stylesheet has the CSS files in, from the import graph (not the order the bundler happened to load
- * them in, which varies): `first` (`app.css`), then what the routes reach in their order, then the boundaries.
+ * The order the CSS files apply in, the same on every build: the import graph walked depth first, each module's
+ * imports in source order, first visit wins, from `first` (`app.css`), then the root layout, then the routes by id
+ * (their layouts, then their page), then the boundaries; what only other modules import (`rest`, as the bundler met
+ * them) last, by path. Not the order the bundler loads files in, which varies from build to build.
  */
-export function oneSheetOrder(
+export function cssOrder(
   graph: Map<string, string[]>,
-  sources: { routes: RouteSources[]; everywhere: string[] },
+  sources: CssSources,
   first: string[],
+  rest: string[] = [],
 ): string[] {
-  const roots = [...sources.routes.flatMap((r) => r.files), ...sources.everywhere]
-  return [...new Set([...first, ...reachedCss(graph, roots)])]
+  const roots = [...sources.root, ...sources.routes.flatMap((r) => r.files), ...sources.everywhere]
+  const walked = new Set([...first, ...reachedCss(graph, roots)])
+  return [...walked, ...rest.filter((f) => !walked.has(f)).sort()]
 }
 
 /**
@@ -106,7 +124,7 @@ export function oneSheetOrder(
  */
 export function planCss(
   graph: Map<string, string[]>,
-  sources: { routes: RouteSources[]; everywhere: string[] },
+  sources: Pick<CssSources, 'routes' | 'everywhere'>,
   first: string[],
   order: string[],
   threshold: number,
@@ -221,17 +239,4 @@ export function cssConflicts(
       }
   }
   return [...found.values()].filter((c): c is CssConflict => c !== null)
-}
-
-/** The plan of a split build, from the server build's import graph and the routes it scanned. */
-export function splitCss(
-  metafile: BuildMetafile,
-  scan: ScanResult,
-  routesDir: string,
-  first: string[],
-  threshold: number,
-): CssPlan {
-  const graph = importGraph(metafile, process.cwd())
-  const sources = cssSources(scan, routesDir)
-  return planCss(graph, sources, first, oneSheetOrder(graph, sources, first), threshold)
 }
