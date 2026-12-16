@@ -7,6 +7,18 @@ import { requiredServerEnv } from './env.ts'
 import { listen, listenAsync, movedNote } from './listen.ts'
 
 /** Serves the production build locally, with the same server and options as production. */
+/**
+ * What the static preview compresses with: a static host (Cloudflare, Netlify, Vercel…) always compresses, so the
+ * preview does too, with the app's settings when it gives some. `server.compression` itself is off by default: it is
+ * the setting of `fyrqo serve`, which a static app does not run. Without this a local Lighthouse run measured every
+ * file uncompressed.
+ */
+export function hostCompression(
+  set: ServeOptions['compression'],
+): NonNullable<ServeOptions['compression']> {
+  return set === false || set === undefined ? true : set
+}
+
 export async function preview(
   root: string,
   port?: number,
@@ -56,7 +68,11 @@ export async function preview(
       (p) => {
         const s = createServer(
           missing,
-          { ...base, static: { ...files, dir: staticDir } },
+          {
+            ...base,
+            compression: hostCompression(base.compression),
+            static: { ...files, dir: staticDir },
+          },
           { files: bunFiles, host: 'bun' },
         )
         return Bun.serve({ port: p, hostname: 'localhost', fetch: (r) => s.fetch(r) })

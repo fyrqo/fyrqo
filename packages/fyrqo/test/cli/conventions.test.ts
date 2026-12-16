@@ -56,7 +56,9 @@ export default function Home() {
   'app/logo.svg':
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><rect width="120" height="40"/></svg>\n',
   'app/app.css':
-    '@font-face {\n  font-family: Test;\n  src: url(./test.woff2);\n}\nbody {\n  font-family: Test;\n}\n',
+    '@font-face {\n  font-family: Test;\n  src: url(./test.woff2);\n}\nbody {\n  font-family: Test;\n}\n' +
+    // Syntax every supported browser reads (Baseline Widely available): served as written.
+    '.card {\n  color: light-dark(#111, #eee);\n  & :is(h2, h3) {\n    margin: 0;\n  }\n}\n',
   'app/test.woff2': FONT,
   'app/pages/api/+server.ts':
     "import { json } from 'fyrqo/server'\nexport function GET() {\n  return json({ ok: true })\n}\n",
@@ -133,6 +135,10 @@ describe('conventions are defaults: every folder Fyrqo reads or writes can be re
     const sheet = urls.find((u) => u.endsWith('.css')) ?? ''
     const font = urlsUnder(readFileSync(join(result.clientDir, sheet), 'utf8'), '/assets/')
     expect(font).toEqual([expect.stringMatching(/^\/assets\/a-\w+\.woff2$/)])
+    // Modern CSS as written, minified: not rewritten for browsers older than Fyrqo supports.
+    expect(readFileSync(join(result.clientDir, sheet), 'utf8')).toContain(
+      '.card{color:light-dark(#111,#eee);& :is(h2,h3){margin:0}}',
+    )
     for (const url of [...urls, ...font]) expect(existsSync(join(result.clientDir, url))).toBe(true)
     expect(existsSync(join(result.clientDir, ASSETS_PREFIX))).toBe(false)
 
