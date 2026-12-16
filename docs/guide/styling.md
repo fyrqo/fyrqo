@@ -31,7 +31,7 @@ export default defineConfig({
 })
 ```
 
-### One stylesheet, or one per page
+## One stylesheet, or one per page
 
 By default every page links the same stylesheet: the whole app's CSS, cached once. With `css: { split: true }` each page loads only the CSS it uses:
 
@@ -45,7 +45,7 @@ What can change is the order of two files that only some routes import: one styl
 
 The size budget (`budgets.css`) then measures what one page loads at most: the shared sheet plus the largest route sheet.
 
-### Lowering for older browsers
+## Lowering for older browsers
 
 `css: { transpile: true }` sends each stylesheet through Bun's bundler, which rewrites it for Chrome 80 and Safari 14: nesting flattened, `light-dark()` turned into variable toggles, every `:is()` rule repeated with prefixed copies. The CSS gets larger, and the browsers Fyrqo supports don't need it; use it when your audience has older browsers.
 
