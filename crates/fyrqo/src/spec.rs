@@ -107,6 +107,9 @@ pub struct AppOptions {
     /// Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000.
     #[serde(rename = "renderTimeout", default, skip_serializing_if = "Option::is_none")]
     pub render_timeout: Option<u64>,
+    /// `ctx.defer` tasks running at once per instance; past it, a response waits for its own deferred work (back-pressure, nothing dropped). `0`: every response waits for its own. Default 1024.
+    #[serde(rename = "deferMaxTasks", default, skip_serializing_if = "Option::is_none")]
+    pub defer_max_tasks: Option<u64>,
     /// Default `never`.
     #[serde(rename = "trailingSlash", default, skip_serializing_if = "Option::is_none")]
     pub trailing_slash: Option<TrailingSlash>,
@@ -1335,6 +1338,9 @@ pub struct SecurityReportOptions {
     /// Where each report is posted, as JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// Differences one process remembers, each reported once; past it, none new are reported (said once). Default 1000.
+    #[serde(rename = "maxEntries", default, skip_serializing_if = "Option::is_none")]
+    pub max_entries: Option<u64>,
     pub inventory: ScriptInventory,
 }
 

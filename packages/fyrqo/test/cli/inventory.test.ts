@@ -126,11 +126,15 @@ describe('security/scripts.json', () => {
     const out = join(plain.clientDir, '..')
     expect(existsSync(join(out, 'security', 'scripts.json'))).toBe(true)
     expect(read<object>(join(out, 'server', 'options.json'))).not.toHaveProperty('securityReport')
-    const url = await buildApp(create(files({ report: 'https://reports.example/fyrqo' })))
+    const url = await buildApp(
+      create(files({ report: 'https://reports.example/fyrqo', reportMaxEntries: 50 })),
+    )
     const options = read<{ securityReport?: SecurityReportOptions }>(
       join(url.clientDir, '..', 'server', 'options.json'),
     )
     expect(options.securityReport?.url).toBe('https://reports.example/fyrqo')
+    // `security.reportMaxEntries`: the bound both runtimes read.
+    expect(options.securityReport?.maxEntries).toBe(50)
     const off = await buildApp(create(files({ preset: 'strict', report: false })))
     expect(read<object>(join(off.clientDir, '..', 'server', 'options.json'))).not.toHaveProperty(
       'securityReport',

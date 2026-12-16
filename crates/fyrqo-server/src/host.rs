@@ -138,7 +138,7 @@ pub async fn serve(app: Arc<dyn Fetch>, options: ServeOptions, argv: Vec<String>
         });
     }
     if let Some(c) = server.capacity() {
-        crate::capacity::watch(c);
+        crate::capacity::watch(c, crate::capacity::interval(&server.options));
     }
     if jobs_mode == crate::spec::JobsMode::Only {
         // `onStart` (RFC 0031 §5) before `init` and the jobs; an `Err` stops the start.
@@ -288,6 +288,8 @@ struct Secure {
     acceptor: tokio_rustls::TlsAcceptor,
     config: Arc<rustls::ServerConfig>,
     http3: bool,
+    /// What `Alt-Svc` says of HTTP/3 (`altSvcMaxAge`), on each port it runs on.
+    tls: crate::spec::TlsOptions,
     client: Option<Arc<dyn rustls::server::danger::ClientCertVerifier>>,
 }
 
@@ -310,7 +312,7 @@ impl Secure {
         }
         let endpoint = crate::h3::endpoint(addr, (*self.config).clone()).map_err(std::io::Error::other)?;
         tokio::spawn(crate::h3::serve(endpoint, server.clone(), request_timeout, stop, self.client.clone()));
-        Ok(Some(crate::tls::alt_svc(addr.port())))
+        Ok(Some(crate::tls::alt_svc(addr.port(), &self.tls)))
     }
 }
 
@@ -361,6 +363,7 @@ fn secure(
         acceptor: tokio_rustls::TlsAcceptor::from(config.clone()),
         config,
         http3: crate::tls::http3(tls),
+        tls: tls.clone(),
         client: client.map(|(v, _)| v),
     }))
 }

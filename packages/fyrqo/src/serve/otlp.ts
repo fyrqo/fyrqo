@@ -5,7 +5,6 @@
  */
 
 import type { TraceContext } from '#config'
-import { OTLP_BATCH, OTLP_QUEUE } from '#config/defaults'
 import type { MetricsSnapshot } from './metrics.ts'
 
 /** One finished server span. */
@@ -25,6 +24,10 @@ export interface ExporterOptions {
   serviceName: string
   headers: Record<string, string>
   fetch: typeof fetch
+  /** `telemetry.batch`: spans per request to the collector. */
+  batch: number
+  /** `telemetry.queue`: spans held while the collector is slow or away; past it the oldest go. */
+  queue: number
   /** Where `fyrqo.requests.in_flight` is read when metrics are sent. */
   metrics: (() => { snapshot: MetricsSnapshot; inflight: number; start: string }) | undefined
 }
@@ -69,11 +72,11 @@ export class Exporter {
   record(span: ServerSpan): void {
     if (!span.trace.sampled) return
     this.queue.push(span)
-    if (this.queue.length > OTLP_QUEUE) {
+    if (this.queue.length > this.o.queue) {
       this.queue.shift()
       this.dropped++
     }
-    if (this.queue.length >= OTLP_BATCH) void this.flush()
+    if (this.queue.length >= this.o.batch) void this.flush()
   }
 
   /** The OTLP JSON for `spans`. */
@@ -205,7 +208,7 @@ export class Exporter {
   flush(): Promise<void> {
     this.sending = this.sending.then(async () => {
       while (this.queue.length > 0) {
-        const batch = this.queue.splice(0, OTLP_BATCH)
+        const batch = this.queue.splice(0, this.o.batch)
         await this.post('/v1/traces', this.tracesBody(batch))
       }
       const m = this.o.metrics?.()

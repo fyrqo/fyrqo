@@ -1,13 +1,13 @@
 import cluster from 'node:cluster'
 import { availableParallelism } from 'node:os'
 import { cpuUsage } from 'node:process'
-import { ENV_WORKERS, SERVER_RESERVE, WORKER_RESTART_DELAY } from '#config/defaults'
+import { ENV_WORKERS, SERVER_RESERVE } from '#config/defaults'
 import type { CpuClock } from '../capacity.ts'
 import { assertEnv } from '../env.ts'
 import type { Address } from '../listen.ts'
 import { onSignals, type Running, shutdownTimeout } from '../shutdown.ts'
 import type { ServeOptions } from '../types.ts'
-import { perProcessWarning, type Workers, workerCount } from '../workers.ts'
+import { perProcessWarning, restartDelay, type Workers, workerCount } from '../workers.ts'
 
 /** What a worker sends the supervisor once it listens. */
 const LISTENING = 'fyrqo:listening'
@@ -119,7 +119,7 @@ export function supervise(
     console.error(
       `[fyrqo] worker ${worker.process.pid} stopped (${signal ?? code}): starting another`,
     )
-    setTimeout(fork, WORKER_RESTART_DELAY)
+    setTimeout(fork, restartDelay(opts))
   })
   const stop = (): Promise<void> => {
     stopping = true

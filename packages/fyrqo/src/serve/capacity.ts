@@ -1,5 +1,3 @@
-import { CAPACITY_INTERVAL, CAPACITY_RETRY_AFTER } from '#config/defaults'
-
 /**
  * Admission (RFC 0026): while the server's CPU share is above `1 - reserve`, a new request waits in a bounded
  * queue instead of starting; running ones go on. Below it nothing waits: `admit` is one comparison. The limit on
@@ -81,13 +79,13 @@ export class Capacity {
   }
 }
 
-/** The 503 of a full queue. */
-export function busy(): Response {
+/** The 503 of a full queue, with `Retry-After: retryAfter` seconds (`server.retryAfter`). */
+export function busy(retryAfter: number): Response {
   return Response.json(
     { status: 503, message: 'Service Unavailable' },
     {
       status: 503,
-      headers: { 'retry-after': String(CAPACITY_RETRY_AFTER), 'cache-control': 'no-store' },
+      headers: { 'retry-after': String(retryAfter), 'cache-control': 'no-store' },
     },
   )
 }
@@ -96,11 +94,16 @@ export function busy(): Response {
 export type CpuClock = () => number
 
 /**
- * Measures the process's CPU share every `CAPACITY_INTERVAL` and feeds it to `capacity`. `cores` is the part of the
- * machine this process may use (all cores over the number of workers). Returns a stop function; the timer never
- * keeps the process alive on its own.
+ * Measures the process's CPU share every `interval` milliseconds (`server.reserveInterval`) and feeds it to
+ * `capacity`. `cores` is the part of the machine this process may use (all cores over the number of workers).
+ * Returns a stop function; the timer never keeps the process alive on its own.
  */
-export function watchCpu(capacity: Capacity, cpu: CpuClock, cores: number): () => void {
+export function watchCpu(
+  capacity: Capacity,
+  cpu: CpuClock,
+  cores: number,
+  interval: number,
+): () => void {
   let lastCpu = cpu()
   let lastWall = performance.now()
   const timer = setInterval(() => {
@@ -110,7 +113,7 @@ export function watchCpu(capacity: Capacity, cpu: CpuClock, cores: number): () =
     if (wall > 0) capacity.adjust((nowCpu - lastCpu) / (wall * Math.max(cores, 0.01)))
     lastCpu = nowCpu
     lastWall = nowWall
-  }, CAPACITY_INTERVAL)
+  }, interval)
   // Node and Bun return an object with `unref`; Deno a number.
   const handle: unknown = timer
   const unref: unknown =

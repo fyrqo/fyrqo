@@ -106,6 +106,7 @@ mod tests {
             token: token.map(str::to_string),
             heap: timing,
             cpu: timing,
+            cpu_max: d::PROFILE_CPU_MAX_SECONDS,
             timing,
             slow: None,
         };

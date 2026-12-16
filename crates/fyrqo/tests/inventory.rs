@@ -15,7 +15,7 @@ fn fixture() -> Json {
 
 fn monitor(inventory: &Json) -> Monitor {
     let inventory: ScriptInventory = serde_json::from_value(inventory.clone()).unwrap();
-    Monitor::new(SecurityReportOptions { url: None, inventory }, None)
+    Monitor::new(SecurityReportOptions { url: None, max_entries: None, inventory }, None)
 }
 
 /// A page script as the fixture writes it: only the fields it has.
@@ -60,10 +60,19 @@ fn differs_from_the_inventory_like_the_ts_runtime() {
 #[test]
 fn a_difference_is_reported_once_per_route_and_build() {
     let s = || vec![ReportedScript { hash: Some("sha256-once".into()), ..Default::default() }];
-    assert_eq!(unreported("once", "/a", s(), Vec::new()).0.len(), 1);
-    assert_eq!(unreported("once", "/a", s(), Vec::new()).0.len(), 0);
-    assert_eq!(unreported("once", "/b", s(), Vec::new()).0.len(), 1);
-    assert_eq!(unreported("twice", "/a", s(), Vec::new()).0.len(), 1);
+    let max = fyrqo::defaults::SECURITY_REPORT_MAX_ENTRIES;
+    assert_eq!(unreported("once", "/a", s(), Vec::new(), max).0.len(), 1);
+    assert_eq!(unreported("once", "/a", s(), Vec::new(), max).0.len(), 0);
+    assert_eq!(unreported("once", "/b", s(), Vec::new(), max).0.len(), 1);
+    assert_eq!(unreported("twice", "/a", s(), Vec::new(), max).0.len(), 1);
+}
+
+#[test]
+fn security_report_max_entries_bounds_what_is_remembered() {
+    // The differences are remembered per process, so other tests' count too: with a bound of 0, none is new.
+    let s = || vec![ReportedScript { hash: Some("sha256-bounded".into()), ..Default::default() }];
+    assert_eq!(unreported("bounded", "/a", s(), Vec::new(), 0).0.len(), 0);
+    assert_eq!(unreported("bounded", "/a", s(), Vec::new(), u64::MAX).0.len(), 1);
 }
 
 /// A host that keeps the work handed to `wait_until`, and answers the `fetch` calls it is asked for.

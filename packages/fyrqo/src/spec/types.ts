@@ -38,6 +38,8 @@ export interface AppOptions {
   navigation?: 'document' | 'client' | ClientNavigation
   /** Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000. */
   renderTimeout?: number
+  /** `ctx.defer` tasks running at once per instance; past it, a response waits for its own deferred work (back-pressure, nothing dropped). `0`: every response waits for its own. Default 1024. */
+  deferMaxTasks?: number
   /** Default `never`. */
   trailingSlash?: TrailingSlash
   /** Refuse form posts from other sites with 403. Default `true`; `false` lets them through (`trustedOrigins` allows some). */
@@ -786,6 +788,8 @@ export interface SecurityReport {
 export interface SecurityReportOptions {
   /** Where each report is posted, as JSON. */
   url?: string
+  /** Differences one process remembers, each reported once; past it, none new are reported (said once). Default 1000. */
+  maxEntries?: number
   inventory: ScriptInventory
 }
 
@@ -799,8 +803,14 @@ export interface ServeOptions {
   workers?: 'auto' | number
   /** The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1. */
   reserve?: number
-  /** Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024. */
+  /** Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024. */
   queue?: number
+  /** Milliseconds between two measurements of the CPU the server uses, for `reserve`. Default 1000. */
+  reserveInterval?: number
+  /** `Retry-After` seconds of the `503` a full `queue` answers. Default 1. */
+  retryAfter?: number
+  /** Milliseconds before a TypeScript worker process (or Deno thread) that died is started again. Default 1000. */
+  restartDelay?: number
   /** Written by the build: what the app keeps in one process's memory (`cache`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker. */
   perProcess?: string[]
   /** Static files, served before the app. */
@@ -854,6 +864,8 @@ export interface ServeOptions {
         path?: string
         heap?: boolean
         cpu?: boolean
+        /** The longest CPU profile one request may ask for (`?cpu=<seconds>`). Default 60. */
+        cpuMaxSeconds?: number
         slow?: number
       }
   /** OpenTelemetry: a server span per request (W3C `traceparent` continued or started) and the metrics, sent as OTLP/HTTP JSON to a collector. Off by default. */
@@ -869,6 +881,10 @@ export interface ServeOptions {
         serviceName?: string
         headers?: Record<string, string>
         interval?: number
+        /** Spans per request to the collector. Default 512. */
+        batch?: number
+        /** Spans held while the collector is slow or away; past it the oldest go. Default 2048. */
+        queue?: number
         sample?: number
       }
   /** Access logs. Off by default. */
@@ -985,6 +1001,8 @@ export interface TlsOptions {
   key?: string
   /** HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start. */
   http3?: boolean
+  /** Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day. */
+  altSvcMaxAge?: number
   /** Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never. */
   reload?: number
   /** Mutual TLS: the CA certificates client certificates must be signed by (a PEM file, or the PEM). The verified certificate is `ctx.tls.peer`. Off unless set. */

@@ -100,6 +100,9 @@ keeps part of the machine free, so a peak slows answers down instead of freezing
 | `server.workers` | `'auto'` | How many run requests in parallel. Rust: worker threads. TypeScript: processes sharing the port (one supervises them, starts another when one dies, and stops them together on `SIGTERM`/`SIGINT`). `--workers` or `FYRQO_WORKERS` set it at deploy time |
 | `server.reserve` | `0.1` | The part of the CPU left free. `0` turns it off |
 | `server.queue` | `1024` | Requests that may wait while the server is at its limit |
+| `server.reserveInterval` | `1000` | Milliseconds between two measurements of the CPU the process used |
+| `server.retryAfter` | `1` | `Retry-After` seconds of the `503` a full queue answers |
+| `server.restartDelay` | `1000` | TypeScript: milliseconds before a worker that died is started again |
 
 **Sizing.** One machine, nothing else on it: keep `'auto'`. Several servers or other services on one machine: give
 each a count (`--workers 2`), or a container CPU limit. Processes need memory each (the app is loaded once in every
@@ -107,12 +110,12 @@ TypeScript worker); threads on Rust don't. Bun spreads a shared port over proces
 on more threads on Linux only: elsewhere `'auto'` is 1, and a larger number prints why and runs 1. `fyrqo preview`
 on the TypeScript runtime runs one; port `0` (a free port) runs one.
 
-**The reserve.** Once a second the server measures the CPU its process used. While that is above `1 - reserve`
+**The reserve.** Once a second (`server.reserveInterval`) the server measures the CPU its process used. While that is above `1 - reserve`
 (90%), a new request waits in the queue; running ones go on, and the queue moves as they finish. Health, readiness,
 metrics and profile endpoints answer at once, so an orchestrator still sees a live server. Below the limit nothing
 waits: the check is one comparison.
 
-**Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` and
+**Its 503.** When the queue is full, a request gets `503` with `Retry-After: 1` (`server.retryAfter`) and
 `{"status":503,"message":"Service Unavailable"}`, counted in `fyrqo_requests_total{status="503"}`. It means this
 server is at its limit: add instances or cores, or find what made requests slower. A `503` with `Retry-After: 5` is
 something else: the app's `init` failed.
@@ -212,6 +215,7 @@ HTTP/1.1, whichever the client asks for (ALPN), on the one port; WebSockets and 
 | --- | --- | --- |
 | `server.tls.cert`, `server.tls.key` | | The certificate chain and its key: PEM files, or the PEM |
 | `server.tls.http3` | `false` | HTTP/3 (QUIC, over UDP) on the same port, announced with `Alt-Svc` so browsers move to it. Open the UDP port too |
+| `server.tls.altSvcMaxAge` | `86400` | Seconds `Alt-Svc` tells browsers HTTP/3 stays available (`ma=`) |
 | `server.tls.reload` | `60` | Seconds between checks for a renewed certificate (Let's Encrypt, cert-manager), used without a restart. `0`: never |
 | `server.tls.clientCa` | | Mutual TLS: the CA client certificates must be signed by (a PEM file, or the PEM) |
 | `server.tls.clientCert` | `'require'` | With `clientCa`: `'require'` or `'request'` |
@@ -384,8 +388,8 @@ Requests to the endpoint are not counted in the metrics.
 ### CPU profiles
 
 `GET /_fyrqo/profile?cpu=<seconds>` samples where the server spends its CPU for that many seconds, then downloads
-the profile. `?cpu` alone samples 5 seconds; more than 0 and at most 60 are accepted, fractions included (`?cpu=0.5`),
-and anything else answers 400.
+the profile. `?cpu` alone samples 5 seconds; more than 0 and at most 60 (`profile.cpuMaxSeconds`) are accepted,
+fractions included (`?cpu=0.5`), and anything else answers 400.
 
 - **Bun and Node:** a `.cpuprofile` from the runtime's inspector (`node:inspector`), in Chrome DevTools' format
   (`nodes`, `startTime`, `endTime`, `samples`, `timeDeltas`). Open it in Chrome DevTools, Performance panel, Load
@@ -482,8 +486,8 @@ export default defineConfig({
   trace.
 - The standard variables win over the config: `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and
   `OTEL_EXPORTER_OTLP_HEADERS` (`api-key=…`; keep keys there, not in the config).
-- Spans are sent in batches every `telemetry.interval` ms (5000) and when the server shuts down. At most 2048
-  wait while the collector is away; the oldest go first, so memory stays bounded.
+- Spans are sent in batches of `telemetry.batch` (512) every `telemetry.interval` ms (5000) and when the server shuts
+  down. At most `telemetry.queue` (2048) wait while the collector is away; the oldest go first, so memory stays bounded.
 - The Rust binary sends over plain HTTP, to a collector next to it (a sidecar or node agent), which forwards to a
   vendor over TLS. An `https://` endpoint stops its start with that explanation. The TS server sends with `fetch`,
   so `https://` works there too.

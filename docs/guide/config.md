@@ -81,6 +81,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
 | `app.navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
+| `app.deferMaxTasks` | `number` | `1024` | `ctx.defer` tasks running at once per instance. Past it a response waits for its own deferred work: back-pressure, nothing dropped. `0`: every response waits for its own. |
 | `app.trailingSlash` | `"never" \| "always" \| "ignore"` | `"never"` | `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (paths with a file extension and realtime channels aside). `ignore`: both URLs serve the page, and its canonical link is the one without the slash. Fyrqo's servers do the same for prerendered pages; on Cloudflare the static files follow `never` or `always`. |
 | `app.csrf` | `boolean` | `true` | Refuse form posts from other sites with 403. `false` lets every site post (`trustedOrigins` lets some). |
 | `app.trustedOrigins` | `string[]` | — | Other origins allowed to submit forms here. |
@@ -120,7 +121,10 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.host` | `string` | `"0.0.0.0"` | Interface. |
 | `server.workers` | `"auto" \| number` | `"auto"` | How many run requests in parallel: worker threads on Rust, processes sharing the port on TypeScript (Bun on Linux, Node, Deno on Linux). `'auto'`: every core the process may use. `--workers` and `FYRQO_WORKERS` override it. |
 | `server.reserve` | `number` | `0.1` | The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in `queue` and running ones go on. Health and readiness are answered at once. `0` turns it off. |
-| `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After: 1`, counted in the metrics. |
+| `server.queue` | `number` | `1024` | Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics. |
+| `server.reserveInterval` | `number` | `1000` | Milliseconds between two measurements of the CPU the server uses, for `reserve`: shorter follows a peak sooner, and measures more often. |
+| `server.retryAfter` | `number` | `1` | `Retry-After` seconds of the `503` a full `queue` answers. |
+| `server.restartDelay` | `number` | `1000` | Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process. |
 | `server.static` | `object` | — | Static files (the build's client folder). |
 | `server.static.immutablePrefix` | `string` | — | URL prefix of the files cached for good (`immutableCacheControl`). Default: `assetsPrefix`. |
 | `server.static.immutableCacheControl` | `string` | `"public, max-age=31536000, immutable"` | `cache-control` for hashed assets. |
@@ -168,12 +172,15 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.profile.path` | `string` | `"/_fyrqo/profile"` | Path. |
 | `server.profile.heap` | `boolean` | `false` | Rust: build the binary with the heap profiler, which counts every allocation by where it was made (slower; for a profiling deploy). TS hosts take heap snapshots without it. |
 | `server.profile.cpu` | `boolean` | `false` | Rust: build the binary with the CPU profiler (pprof), for `?cpu=<seconds>`. It costs nothing until a profile is asked for. TS hosts take CPU profiles without it. |
+| `server.profile.cpuMaxSeconds` | `number` | `60` | The longest CPU profile one request may ask for, in seconds (`?cpu=<seconds>`): the request holds the process's profiler that long. |
 | `server.profile.slow` | `number` | — | Milliseconds: a request slower than this is logged as one JSON line (`{"slow":{…}}`, on stderr) with its id, method, path, route, status, total time and phases. Off unless set; every request is then timed. |
 | `server.telemetry` | `boolean (or per stage) \| object` | `false` | OpenTelemetry traces and metrics, sent to a collector. Off by default. |
 | `server.telemetry.endpoint` | `string` | `"http://localhost:4318"` | The collector's OTLP/HTTP address (spans to `/v1/traces`, metrics to `/v1/metrics`). `OTEL_EXPORTER_OTLP_ENDPOINT` overrides it. |
 | `server.telemetry.serviceName` | `string` | `"fyrqo-app"` | `service.name` on everything sent. `OTEL_SERVICE_NAME` overrides it. |
 | `server.telemetry.headers` | `object of string` | — | Headers on every send (a vendor's key). `OTEL_EXPORTER_OTLP_HEADERS` (`k=v,k2=v2`) adds to them; keep keys there, not in the config. |
 | `server.telemetry.interval` | `number` | `5000` | Milliseconds between sends. |
+| `server.telemetry.batch` | `number` | `512` | Spans per request to the collector. |
+| `server.telemetry.queue` | `number` | `2048` | Spans held while the collector is slow or away; past it the oldest go, counted as dropped. |
 | `server.telemetry.sample` | `number` | `1` | Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice. |
 | `server.logs` | `boolean (or per stage) \| object` | `false` | Access logs. Off by default. |
 | `server.logs.format` | `"json" \| "text"` | — | How a request is written: one JSON object per line (when not set), or plain text. |
@@ -186,6 +193,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `server.tls.cert` | `string` | — | The certificate chain: a PEM file, or the PEM itself. With neither `cert` nor `key`, a self-signed certificate is made. |
 | `server.tls.key` | `string` | — | Its private key: a PEM file, or the PEM itself. |
 | `server.tls.http3` | `boolean` | `false` | HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start. |
+| `server.tls.altSvcMaxAge` | `number` | `86400` | With `http3`: seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). |
 | `server.tls.reload` | `number` | `60` | Seconds between checks for a renewed certificate, used without a restart. `0`: never. |
 | `server.tls.clientCa` | `string` | — | Mutual TLS: the CA certificates (a PEM file, or the PEM) a client certificate must be signed by. The verified one is `ctx.tls.peer`. Off unless set. |
 | `server.tls.clientCert` | `"require" \| "request"` | `"require"` | With `clientCa`: `'require'` refuses a handshake without a certificate it signed; `'request'` lets the request through without one (`ctx.tls.peer` is `undefined`). |
@@ -270,6 +278,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `security.contentTypeOptions` | `"nosniff" \| false` | `false` | `X-Content-Type-Options`: `'nosniff'` sends it (as `preset: 'strict'` does). |
 | `security.referrerPolicy` | `string \| false` | `false` | `Referrer-Policy`: a policy sends it (as `preset: 'strict'` does). |
 | `security.report` | `boolean \| string` | `false` | Change reporting (PCI DSS 11.6.1): a response whose scripts or security headers differ from the build's inventory (`security/scripts.json`) is reported once per route and difference, to `securityReport` in `src/hooks.ts`, to this URL (a JSON `POST`), or else the console. `true`: the hook or the console. Never in dev; the strict preset turns it on. |
+| `security.reportMaxEntries` | `number` | `1000` | With `report`: the differences one process remembers, each reported once. Past it none new are reported (said once), so memory stays bounded. |
 | `security.scripts` | `object of string` | — | Scripts of the app's own that pages may run, for the inventory: a URL (`https://js.example.com/v3`) or an inline script's `sha256-…` → why the page needs it. |
 | `realtime` | `object` | — | Realtime channels (`src/channels/<name>.ts`), the same on both runtimes. |
 | `realtime.heartbeat` | `number` | `25000` | Milliseconds between SSE keep-alive comments. |
@@ -552,10 +561,6 @@ These can't be changed, and this is why.
 | `CDN_PURGE_NETLIFY` | `"https://api.netlify.com/api/v1/purge"` | Netlify's purge API (`app.cdn`). |
 | `TEST_HOOKS_PATH` | `"/_fyrqo/test"` | Between `fyrqo/test` and the Rust server it builds for a test run (the `test` cargo feature), which ship together; production builds don't have it. |
 | `TEST_KEY_ENV` | `"FYRQO_TEST_KEY"` | Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it. |
-| `OTLP_BATCH` | `512` | Half of what most collectors accept in one request by default; a smaller batch only adds requests. |
-| `OTLP_QUEUE` | `2048` | Bounds the memory spans can take while the collector is away (RFC 0017). |
-| `SECURITY_REPORT_MAX_ENTRIES` | `1000` | Bounds the memory change reports take (RFC 0017): each difference is reported once per process, and a thousand distinct ones already say the pages changed. |
-| `BACKGROUND_MAX_TASKS` | `1024` | Bounds the memory deferred work can take (RFC 0017); past it a response waits for its own deferred work, so nothing is dropped. |
 | `LOG_REDACTED` | `"[redacted]"` | What log readers search for; the same from both servers. |
 | `SESSION_KV_PREFIX` | `"fyrqo:session:"` | Where a stored session is, so an app can end one by deleting its key; both runtimes use the same keys. |
 | `SOURCEMAP_DIR` | `"sourcemaps"` | A folder of `outDir` that is never served; error reporters' upload steps look for it there. |
@@ -566,14 +571,9 @@ These can't be changed, and this is why.
 | `ENV_RUNTIME` | `"FYRQO_RUNTIME"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_STAGE` | `"FYRQO_ENV"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORKERS` | `"FYRQO_WORKERS"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
-| `CAPACITY_INTERVAL` | `1000` | Often enough to follow a peak, rarely enough that measuring costs nothing (RFC 0026). |
-| `CAPACITY_RETRY_AFTER` | `1` | A queue that is full now has room within the next measurement, one second later (RFC 0026). |
-| `PROFILE_CPU_MAX_SECONDS` | `60` | Bounds how long one request holds the process's profiler (RFC 0017); a longer look is several profiles. |
 | `PROFILE_CPU_SAMPLE_US` | `1000` | V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes. |
-| `WORKER_RESTART_DELAY` | `1000` | Keeps a worker that dies at once from restarting in a tight loop; long enough for that, short for a crash. |
 | `ENV_PORT` | `"PORT"` | The variable hosts set for the port to listen on. |
 | `ENV_TLS_CERT` | `"FYRQO_TLS_CERT"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
-| `ALT_SVC_MAX_AGE` | `86400` | A day, what large hosts announce: a browser sees `Alt-Svc` again on every response, so a longer one adds nothing. |
 | `ENV_TLS_KEY` | `"FYRQO_TLS_KEY"` | The name of an environment variable that overrides an option at deploy time. Deploy scripts need it to stay the same. |
 | `ENV_WORK_DIR` | `"FYRQO_WORK_DIR"` | The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it. |
 | `ENV_HOST` | `"HOST"` | The variable hosts set for the address to listen on. |

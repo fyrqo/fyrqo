@@ -46,6 +46,8 @@ export interface Profile {
   heap: boolean
   /** CPU profiles are served: with a token, or in `dev`. */
   cpu: boolean
+  /** `profile.cpuMaxSeconds`: the longest CPU profile one request may ask for. */
+  cpuMax: number
   /** `Server-Timing` is sent: to requests with the token, or in `dev` when none is set. */
   timing: boolean
   /** `profile.slow`: requests slower than this many milliseconds are logged with their phases. */
@@ -61,15 +63,15 @@ const text = (body: string, status: number): Response =>
   })
 
 /**
- * The seconds `?cpu=<seconds>` asks for: digits with an optional fraction, more than 0 and at most
- * `PROFILE_CPU_MAX_SECONDS`; `?cpu` alone is `PROFILE_CPU_SECONDS`. Null for anything else (the Rust server reads it
+ * The seconds `?cpu=<seconds>` asks for: digits with an optional fraction, more than 0 and at most `max`
+ * (`profile.cpuMaxSeconds`); `?cpu` alone is `PROFILE_CPU_SECONDS`. Null for anything else (the Rust server reads it
  * by the same rule).
  */
-export function cpuSeconds(value: string): number | null {
+export function cpuSeconds(value: string, max = PROFILE_CPU_MAX_SECONDS): number | null {
   if (value === '') return PROFILE_CPU_SECONDS
   if (!/^\d+(?:\.\d+)?$/.test(value)) return null
   const n = Number(value)
-  return n > 0 && n <= PROFILE_CPU_MAX_SECONDS ? n : null
+  return n > 0 && n <= max ? n : null
 }
 
 /** One CPU profile at a time in a process: the runtime's profiler is the process's. */
@@ -101,12 +103,9 @@ async function cpuResponse(
   host: ProfileHost,
 ): Promise<Response> {
   if (!profile.cpu) return text('CPU profiles need FYRQO_PROFILE_TOKEN outside dev.', 404)
-  const seconds = cpuSeconds(value)
+  const seconds = cpuSeconds(value, profile.cpuMax)
   if (seconds === null)
-    return text(
-      `?cpu takes the seconds to sample: more than 0 and at most ${PROFILE_CPU_MAX_SECONDS}.`,
-      400,
-    )
+    return text(`?cpu takes the seconds to sample: more than 0 and at most ${profile.cpuMax}.`, 400)
   if (!host.cpu) return text(`CPU profiles are not available on ${host.runtime}.`, 501)
   if (sampling) return text('A CPU profile is already running; ask again when it ends.', 409)
   sampling = true

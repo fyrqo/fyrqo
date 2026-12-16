@@ -65,6 +65,13 @@ test('a difference is reported once per route and build', () => {
   expect(unreported('twice', '/a', found).scripts).toHaveLength(1)
 })
 
+test('security.reportMaxEntries bounds what is remembered', () => {
+  // The differences are remembered per process, so other tests' count too: with a bound of 0, none is new.
+  const found = { scripts: [{ hash: 'sha256-bounded' }], headers: [] }
+  expect(unreported('bounded', '/a', found, 0).scripts).toHaveLength(0)
+  expect(unreported('bounded', '/a', found, Number.MAX_SAFE_INTEGER).scripts).toHaveLength(1)
+})
+
 /** A platform whose background work a test can wait for. */
 function platform(): { waitUntil: (p: Promise<unknown>) => void; settled: () => Promise<void> } {
   const work: Promise<unknown>[] = []

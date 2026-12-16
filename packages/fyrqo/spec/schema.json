@@ -109,6 +109,12 @@
           "maximum": 9007199254740991,
           "description": "Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000."
         },
+        "deferMaxTasks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "`ctx.defer` tasks running at once per instance; past it, a response waits for its own deferred work (back-pressure, nothing dropped). `0`: every response waits for its own. Default 1024."
+        },
         "trailingSlash": {
           "$ref": "#/$defs/TrailingSlash",
           "description": "Default `never`."
@@ -1974,6 +1980,12 @@
           "type": "string",
           "description": "Where each report is posted, as JSON."
         },
+        "maxEntries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Differences one process remembers, each reported once; past it, none new are reported (said once). Default 1000."
+        },
         "inventory": {
           "$ref": "#/$defs/ScriptInventory"
         }
@@ -2017,7 +2029,25 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991,
-          "description": "Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024."
+          "description": "Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024."
+        },
+        "reserveInterval": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds between two measurements of the CPU the server uses, for `reserve`. Default 1000."
+        },
+        "retryAfter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "`Retry-After` seconds of the `503` a full `queue` answers. Default 1."
+        },
+        "restartDelay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds before a TypeScript worker process (or Deno thread) that died is started again. Default 1000."
         },
         "perProcess": {
           "type": "array",
@@ -2189,6 +2219,12 @@
                 "cpu": {
                   "type": "boolean"
                 },
+                "cpuMaxSeconds": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "description": "The longest CPU profile one request may ask for (`?cpu=<seconds>`). Default 60."
+                },
                 "slow": {
                   "type": "integer",
                   "minimum": 0
@@ -2239,6 +2275,18 @@
                 "interval": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "batch": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "description": "Spans per request to the collector. Default 512."
+                },
+                "queue": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991,
+                  "description": "Spans held while the collector is slow or away; past it the oldest go. Default 2048."
                 },
                 "sample": {
                   "type": "number",
@@ -2559,6 +2607,12 @@
         "http3": {
           "type": "boolean",
           "description": "HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start."
+        },
+        "altSvcMaxAge": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day."
         },
         "reload": {
           "type": "integer",

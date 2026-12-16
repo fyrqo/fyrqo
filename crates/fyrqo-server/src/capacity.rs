@@ -198,11 +198,11 @@ impl Capacity {
     }
 }
 
-/// The 503 of a full queue.
-pub fn busy() -> Response {
+/// The 503 of a full queue, with `Retry-After: retry_after` seconds (`server.retryAfter`).
+pub fn busy(retry_after: u64) -> Response {
     let mut r = fyrqo::json_status(&serde_json::json!({ "status": 503, "message": "Service Unavailable" }), 503);
     let h = r.headers_mut();
-    h.insert(header::RETRY_AFTER, HeaderValue::from(d::CAPACITY_RETRY_AFTER));
+    h.insert(header::RETRY_AFTER, HeaderValue::from(retry_after));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
 }
@@ -217,9 +217,14 @@ pub fn cpu_seconds() -> Option<f64> {
     Some(ticks as f64 / 100.0)
 }
 
-/// Measures the CPU share every `CAPACITY_INTERVAL` and feeds it to `capacity`, while it exists. Where the CPU time
+/// `server.reserveInterval`: how often the CPU share is measured (at least a millisecond).
+pub fn interval(options: &ServeOptions) -> std::time::Duration {
+    std::time::Duration::from_millis(options.reserve_interval.unwrap_or(d::CAPACITY_INTERVAL).max(1))
+}
+
+/// Measures the CPU share every `every` (`interval`) and feeds it to `capacity`, while it exists. Where the CPU time
 /// can't be read the reserve is off, said once.
-pub fn watch(capacity: &Arc<Capacity>) {
+pub fn watch(capacity: &Arc<Capacity>, every: std::time::Duration) {
     let Some(first) = cpu_seconds() else {
         eprintln!("[fyrqo] this system doesn't say how much CPU the process uses: server.reserve is off");
         return;
@@ -228,7 +233,7 @@ pub fn watch(capacity: &Arc<Capacity>) {
     let cores = cores() as f64;
     tokio::spawn(async move {
         let mut last = (first, std::time::Instant::now());
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(d::CAPACITY_INTERVAL));
+        let mut tick = tokio::time::interval(every);
         tick.tick().await;
         loop {
             tick.tick().await;
@@ -276,6 +281,13 @@ mod tests {
         drop(held);
         c.adjust(0.6);
         assert_eq!(c.limit(), usize::MAX, "nothing waits");
+    }
+
+    #[test]
+    fn reserve_interval_sets_how_often_the_cpu_is_measured() {
+        assert_eq!(interval(&ServeOptions::default()), std::time::Duration::from_millis(d::CAPACITY_INTERVAL));
+        let options = ServeOptions { reserve_interval: Some(250), ..Default::default() };
+        assert_eq!(interval(&options), std::time::Duration::from_millis(250));
     }
 
     #[test]

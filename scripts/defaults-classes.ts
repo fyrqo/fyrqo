@@ -46,16 +46,6 @@ export const CLASSES: Record<string, DefaultClass> = {
   TEST_KEY_ENV: fixed(
     "Between `fyrqo/test` and the Rust server it starts, with a key made for each run; production builds don't read it.",
   ),
-  OTLP_BATCH: fixed(
-    'Half of what most collectors accept in one request by default; a smaller batch only adds requests.',
-  ),
-  OTLP_QUEUE: fixed('Bounds the memory spans can take while the collector is away (RFC 0017).'),
-  SECURITY_REPORT_MAX_ENTRIES: fixed(
-    'Bounds the memory change reports take (RFC 0017): each difference is reported once per process, and a thousand distinct ones already say the pages changed.',
-  ),
-  BACKGROUND_MAX_TASKS: fixed(
-    'Bounds the memory deferred work can take (RFC 0017); past it a response waits for its own deferred work, so nothing is dropped.',
-  ),
   // Set where they are used
   RUST_DOCKER_IMAGE: option('`rust({ docker: { image } })`'),
   RUST_DOCKER_USER: option('`rust({ docker: { user } })`'),
@@ -135,27 +125,12 @@ export const CLASSES: Record<string, DefaultClass> = {
   ENV_RUNTIME: fixed(ENV_NAME),
   ENV_STAGE: fixed(ENV_NAME),
   ENV_WORKERS: fixed(ENV_NAME),
-  CAPACITY_INTERVAL: fixed(
-    'Often enough to follow a peak, rarely enough that measuring costs nothing (RFC 0026).',
-  ),
-  CAPACITY_RETRY_AFTER: fixed(
-    'A queue that is full now has room within the next measurement, one second later (RFC 0026).',
-  ),
   PROFILE_CPU_SECONDS: option('the request: `?cpu=<seconds>` (this is `?cpu` alone)'),
-  PROFILE_CPU_MAX_SECONDS: fixed(
-    "Bounds how long one request holds the process's profiler (RFC 0017); a longer look is several profiles.",
-  ),
   PROFILE_CPU_SAMPLE_US: fixed(
     "V8's own interval, and 1 kHz for pprof: fine enough for a request's code paths, light enough for production; the same on both runtimes.",
   ),
-  WORKER_RESTART_DELAY: fixed(
-    'Keeps a worker that dies at once from restarting in a tight loop; long enough for that, short for a crash.',
-  ),
   ENV_PORT: fixed('The variable hosts set for the port to listen on.'),
   ENV_TLS_CERT: fixed(ENV_NAME),
-  ALT_SVC_MAX_AGE: fixed(
-    'A day, what large hosts announce: a browser sees `Alt-Svc` again on every response, so a longer one adds nothing.',
-  ),
   ENV_TLS_KEY: fixed(ENV_NAME),
   ENV_WORK_DIR: fixed(
     "The variable Fyrqo's Rust macros read to find a work folder that is not `.fyrqo`. `.cargo/config.toml` names it.",

@@ -148,6 +148,24 @@ describe('cpu profiles', () => {
     expect(cpuSeconds('60.5')).toBeNull()
   })
 
+  test('profile.cpuMaxSeconds sets the bound', async () => {
+    const f = fake()
+    const s = createServer(
+      app,
+      { profile: { cpuMaxSeconds: 2 }, env },
+      { host: 'node', profiler: f.profiler },
+    )
+    const res = await get(s, '/_fyrqo/profile?cpu=3', 's3cret')
+    expect([res.status, await res.text()]).toEqual([
+      400,
+      '?cpu takes the seconds to sample: more than 0 and at most 2.',
+    ])
+    expect(f.started).toBe(0)
+    expect(cpuSeconds('2', 2)).toBe(2)
+    expect(cpuSeconds('2.5', 2)).toBeNull()
+    expect(cpuSeconds(String(PROFILE_CPU_MAX_SECONDS + 1), 120)).toBe(PROFILE_CPU_MAX_SECONDS + 1)
+  })
+
   test('the seconds are read percent-decoded, as the Rust server reads them', async () => {
     const f = fake()
     const s = createServer(app, { profile: true, env }, { host: 'node', profiler: f.profiler })

@@ -215,6 +215,49 @@ describe('loadConfig', () => {
       /outdir: unknown option \(did you mean "outDir"\?\)[\s\S]*budgets\.css: expected number/,
     )
   })
+  test('bounds and intervals take whole numbers from their least value', async () => {
+    const set = {
+      app: { deferMaxTasks: 0 },
+      server: {
+        reserveInterval: 250,
+        retryAfter: 0,
+        restartDelay: 0,
+        profile: { cpuMaxSeconds: 120 },
+        telemetry: { batch: 64, queue: 256 },
+        tls: { altSvcMaxAge: 3600 },
+      },
+      security: { reportMaxEntries: 50 },
+    }
+    const c = await loadConfig(project(`export default ${JSON.stringify(set)}`))
+    expect(c.server).toEqual(set.server)
+    expect(c.app.deferMaxTasks).toBe(0)
+    const bad = {
+      app: { deferMaxTasks: -1 },
+      server: {
+        reserveInterval: 0,
+        retryAfter: 1.5,
+        profile: { cpuMaxSeconds: 0 },
+        telemetry: { batch: 0, queue: 0.5 },
+        tls: { altSvcMaxAge: -1 },
+      },
+      security: { reportMaxEntries: 0 },
+    }
+    const error = await loadConfig(project(`export default ${JSON.stringify(bad)}`)).then(
+      () => '',
+      (e: unknown) => String(e),
+    )
+    for (const line of [
+      'app.deferMaxTasks: expected a whole number of at least 0, got -1',
+      'server.reserveInterval: expected a whole number of at least 1, got 0',
+      'server.retryAfter: expected a whole number of at least 0, got 1.5',
+      'server.profile.cpuMaxSeconds: expected a whole number of at least 1, got 0',
+      'server.telemetry.batch: expected a whole number of at least 1, got 0',
+      'server.telemetry.queue: expected a whole number of at least 1, got 0.5',
+      'server.tls.altSvcMaxAge: expected a whole number of at least 0, got -1',
+      'security.reportMaxEntries: expected a whole number of at least 1, got 0',
+    ])
+      expect(error).toContain(line)
+  })
   test('routes: types and id checks for the CLI, invalidSearch for both runtimes', async () => {
     const plain = await loadConfig(project('export default {}'))
     expect(plain.routes).toEqual({ types: true, checkIds: 'error' })

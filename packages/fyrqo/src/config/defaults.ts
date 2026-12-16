@@ -94,11 +94,11 @@ export const SERVER_RESERVE = 0.1
 export const SERVER_QUEUE = 1024
 /** Overrides `server.workers` where the server runs, as `PORT` does the port. */
 export const ENV_WORKERS = 'FYRQO_WORKERS'
-/** Milliseconds between two measurements of the CPU the server uses, for the reserve. */
+/** `server.reserveInterval`: milliseconds between two measurements of the CPU the server uses, for the reserve. */
 export const CAPACITY_INTERVAL = 1000
-/** `Retry-After` seconds of the 503 a full queue answers. */
+/** `server.retryAfter`: `Retry-After` seconds of the 503 a full queue answers. */
 export const CAPACITY_RETRY_AFTER = 1
-/** Milliseconds before a TypeScript worker process that died is started again. */
+/** `server.restartDelay`: milliseconds before a TypeScript worker process that died is started again. */
 export const WORKER_RESTART_DELAY = 1000
 // Outbound HTTP: `fetch` in server code (RFC 0025, `server.fetch`)
 /** Milliseconds a whole exchange may take (redirects and reading the body included), unless its `signal` ends it sooner. */
@@ -129,7 +129,7 @@ export const TLS_SELF_SIGNED_DAYS = 90
 export const TLS_SELF_SIGNED_DIR = 'tls'
 /** `server.tls.clientCert` once `clientCa` is set: a handshake without a certificate it signed is refused. */
 export const TLS_CLIENT_CERT = 'require' as const
-/** How long `Alt-Svc` tells browsers HTTP/3 stays available, in seconds. */
+/** `server.tls.altSvcMaxAge`: how long `Alt-Svc` tells browsers HTTP/3 stays available, in seconds. */
 export const ALT_SVC_MAX_AGE = 86_400
 export const SHUTDOWN_SIGNALS = ['SIGTERM', 'SIGINT'] as const
 /** Health check path, when `health` is enabled. */
@@ -148,7 +148,7 @@ export const PROFILE_PATH = '/_fyrqo/profile'
 export const PROFILE_TOKEN_ENV = 'FYRQO_PROFILE_TOKEN'
 /** Seconds a CPU profile samples when the request names none (`?cpu`). */
 export const PROFILE_CPU_SECONDS = 5
-/** The longest CPU profile one request may ask for, in seconds (`?cpu=<seconds>`; RFC 0017 bounds). */
+/** `server.profile.cpuMaxSeconds`: the longest CPU profile one request may ask for (`?cpu=<seconds>`; RFC 0017 bounds). */
 export const PROFILE_CPU_MAX_SECONDS = 60
 /** Microseconds between two samples of a CPU profile: V8's own default, and 1 kHz for the Rust profiler. */
 export const PROFILE_CPU_SAMPLE_US = 1000
@@ -156,9 +156,9 @@ export const PROFILE_CPU_SAMPLE_US = 1000
 export const OTLP_ENDPOINT = 'http://localhost:4318'
 /** Milliseconds between sends of spans and metrics to the collector. */
 export const OTLP_INTERVAL = 5_000
-/** Spans per request to the collector. */
+/** `server.telemetry.batch`: spans per request to the collector. */
 export const OTLP_BATCH = 512
-/** Spans held while the collector is slow or away; the oldest go first past this. */
+/** `server.telemetry.queue`: spans held while the collector is slow or away; the oldest go first past this. */
 export const OTLP_QUEUE = 2_048
 /** `service.name` when neither `telemetry.serviceName` nor `OTEL_SERVICE_NAME` is set. */
 export const TELEMETRY_SERVICE_NAME = 'fyrqo-app'
@@ -407,7 +407,8 @@ export const CSP_DIRECTIVES = [
  * host that serves the policy without replacing it (a static `_headers` file) only drops that source.
  */
 export const CSP_NONCE_SOURCE = "'nonce-{fyrqo}'"
-export const SECURITY_REPORT_MAX_ENTRIES = 1000 // `security.report`: differences remembered, each reported once
+/** `security.reportMaxEntries`: differences one process remembers, each reported once (RFC 0017 bounds). */
+export const SECURITY_REPORT_MAX_ENTRIES = 1000
 
 // CORS (off unless `backend.cors` is set)
 export const CORS_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
@@ -596,7 +597,7 @@ export const KV_DRIVER = 'memory' as const
 export const CACHE_STORE_DRIVER = 'memory' as const
 /** The SQLite file of the `sqlite` drivers: an in-memory database, gone at exit. */
 export const SQLITE_PATH = ':memory:'
-/** `ctx.defer` tasks running at once per instance; past it, a response waits for its own (back-pressure, RFC 0017). */
+/** `app.deferMaxTasks`: `ctx.defer` tasks running at once per instance; past it, a response waits for its own (back-pressure, RFC 0017). */
 export const BACKGROUND_MAX_TASKS = 1024
 /** `fyrqo/test`'s `loadApp` with `runtime: 'rust'`: milliseconds the built server may take to listen. */
 export const TEST_START_TIMEOUT = 30_000

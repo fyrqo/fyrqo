@@ -1646,6 +1646,40 @@ impl Platform for KeepsTasks {
 }
 
 #[test]
+fn defer_max_tasks_sets_the_bound_with_0_a_response_waits_for_its_own_deferred_work() {
+    use fyrqo::app::handler_fn;
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<&str>::new()));
+    let handler_seen = seen.clone();
+    let mut route = Route::new("/x");
+    let mut endpoint = fyrqo::EndpointModule::default();
+    endpoint.handlers.insert(
+        "GET".to_string(),
+        handler_fn(move |ctx: Arc<fyrqo::Ctx>| {
+            let seen = handler_seen.clone();
+            async move {
+                let task = seen.clone();
+                ctx.defer(Box::pin(async move {
+                    task.lock().unwrap().push("deferred");
+                    Ok(Value::Undefined)
+                }))
+                .await;
+                seen.lock().unwrap().push("answered");
+                Ok(Response::new(Body::from("ok")))
+            }
+        }),
+    );
+    route.endpoint = Some(endpoint);
+    let options = AppOptions { defer_max_tasks: Some(0), ..AppOptions::default() };
+    let app = App::builder().route(route).options(options).build().unwrap();
+    let keeps = Arc::new(KeepsTasks::default());
+    let res: Response = block_on(app.fetch(req("GET", "/x", &[], ""), keeps.clone()));
+    assert_eq!(res.status(), 200);
+    // Past the bound the task ran before the answer, and nothing was handed to the host.
+    assert_eq!(*seen.lock().unwrap(), ["deferred", "answered"]);
+    assert!(keeps.tasks.lock().unwrap().is_empty());
+}
+
+#[test]
 fn before_and_after_hooks_run_around_a_route_and_deferred_work_after_the_answer() {
     use fyrqo::app::{AfterFn, Before, BeforeFn, after_fn, background_after, before_fn, handler_fn};
     let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
