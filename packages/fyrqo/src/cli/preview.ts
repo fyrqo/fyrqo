@@ -6,19 +6,19 @@ import { type ConfigOverrides, loadConfig } from './config.ts'
 import { requiredServerEnv } from './env.ts'
 import { listen, listenAsync, movedNote } from './listen.ts'
 
-/** Serves the production build locally, with the same server and options as production. */
 /**
  * What the static preview compresses with: a static host (Cloudflare, Netlify, Vercel…) always compresses, so the
- * preview does too, with the app's settings when it gives some. `server.compression` itself is off by default: it is
- * the setting of `fyrqo serve`, which a static app does not run. Without this a local Lighthouse run measured every
- * file uncompressed.
+ * preview does too when `server.compression` is not set (it is the setting of `fyrqo serve`, off by default, which a
+ * static app does not run; without this a local Lighthouse run measured every file uncompressed). A value the app
+ * sets is kept: `false` previews uncompressed, settings are used as given.
  */
 export function hostCompression(
   set: ServeOptions['compression'],
 ): NonNullable<ServeOptions['compression']> {
-  return set === false || set === undefined ? true : set
+  return set ?? true
 }
 
+/** Serves the production build locally, with the same server and options as production. */
 export async function preview(
   root: string,
   port?: number,
