@@ -9,7 +9,7 @@ order: 2
 
 Fyrqo has two navigation modes. Pick one per app in `fyrqo.config.ts`.
 
-| | `document` (default) | `client` |
+| What changes | `document` (default) | `client` |
 | --- | --- | --- |
 | JavaScript | 0 KB | about 6 KB, loaded once |
 | A link click | Loads the next document (prerendered on hover) | Fetches the next page and updates only what changed |

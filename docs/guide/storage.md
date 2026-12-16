@@ -71,7 +71,7 @@ const balance = await ctx.db.transaction(async (tx) => {
 })
 ```
 
-| | `batch` | `transaction` | `dialect` |
+| Driver | `batch` | `transaction` | `dialect` |
 | --- | --- | --- | --- |
 | `sqlite` | yes | yes | `'sqlite'` |
 | `d1` | yes (D1's own batch) | — (D1 has none: use `batch`) | `'sqlite'` |

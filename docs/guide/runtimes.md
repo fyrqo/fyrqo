@@ -9,7 +9,7 @@ order: 2
 
 Fyrqo has two backends that never mix in one request path. Each serves pages and endpoints alike, every render mode, and whichever routes [`backend.routes`](/docs/api-mode) lists:
 
-| | Where it runs |
+| Backend | Where it runs |
 | --- | --- |
 | **`runtime: 'ts'`** | Bun, Node, Deno, Cloudflare, Vercel, Netlify, Lambda |
 | **`runtime: 'rust'`** | native binary, Cloudflare Rust Worker, inside a Tauri app |

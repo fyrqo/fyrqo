@@ -144,3 +144,47 @@ test('every link between guide pages goes to a page and a heading that exist', (
     }
   expect(broken).toEqual([])
 })
+
+/** Each guide page's lines outside fenced code blocks, with their line numbers. */
+const prose = (file: string) => {
+  let fenced = false
+  return readFileSync(join(guide, file), 'utf8')
+    .split('\n')
+    .map((text, i) => ({ text, at: `${file}:${i + 1}` }))
+    .filter(({ text }) => {
+      if (/^\s*(```|~~~)/.test(text)) fenced = !fenced
+      return !fenced
+    })
+}
+const pages = readdirSync(guide).filter((f) => f.endsWith('.md'))
+
+test('a guide page never skips a heading level (screen readers list the outline; Lighthouse fails a skip)', () => {
+  // The page's title is its h1; a section under it is an h2, never an h3 straight under the title.
+  const skips = pages.flatMap((file) => {
+    let level = 1
+    return prose(file).flatMap(({ text, at }) => {
+      const m = /^(#{1,6}) /.exec(text)
+      if (!m?.[1]) return []
+      const next = m[1].length
+      const skipped = next > level + 1
+      level = next
+      return skipped ? [`${at}: ${text}`] : []
+    })
+  })
+  expect(skips).toEqual([])
+})
+
+test('every table names each column in its header row (a data cell without a header fails axe and Lighthouse)', () => {
+  const empty = pages.flatMap((file) =>
+    prose(file).flatMap(({ text, at }, i, all) => {
+      const next = all[i + 1]?.text ?? ''
+      if (!/^\|/.test(text) || !/^\|\s*:?-{3,}/.test(next)) return []
+      const cells = text
+        .trim()
+        .replace(/^\||\|$/g, '')
+        .split('|')
+      return cells.some((c) => c.trim() === '') ? [`${at}: ${text}`] : []
+    }),
+  )
+  expect(empty).toEqual([])
+})
