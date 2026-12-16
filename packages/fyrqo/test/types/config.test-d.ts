@@ -54,10 +54,12 @@ expectTypeOf<CssOptions>().toEqualTypeOf<{
   split?: boolean
   shared?: number
   warnConflicts?: boolean
+  transpile?: boolean
+  minify?: boolean
 }>()
-// `css` (RFC 0009): one stylesheet or one per route; every key optional.
+// `css` (RFC 0009): one stylesheet or one per route, as written or lowered, minified; every key optional.
 defineConfig({
-  css: { split: true, shared: 0.5, warnConflicts: false },
+  css: { split: true, shared: 0.5, warnConflicts: false, transpile: true, minify: false },
 })
 // @ts-expect-error `split` is on or off
 defineConfig({ css: { split: 'routes' } })

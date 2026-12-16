@@ -1708,7 +1708,7 @@ export const configSpec: Spec = {
     fontPreloads: num('Latin font files preloaded from CSS.', d.FONT_PRELOADS),
     css: {
       type: 'object',
-      doc: 'How `fyrqo build` writes the stylesheets. The dev server always writes one.',
+      doc: 'How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified.',
       keys: {
         split: bool(
           "`false`: one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import; the client router loads the next page's sheet before it swaps (RFC 0009).",
@@ -1721,6 +1721,14 @@ export const configSpec: Spec = {
         warnConflicts: bool(
           'With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them.',
           d.CSS_WARN_CONFLICTS,
+        ),
+        transpile: bool(
+          "`false`: CSS is served as written (nesting, `light-dark()`, `:is()`), which every browser Fyrqo supports reads. `true`: each stylesheet goes through Bun's bundler, which lowers it for Chrome 80 and Safari 14.",
+          d.CSS_TRANSPILE,
+        ),
+        minify: bool(
+          'Drop comments and spare whitespace from production stylesheets.',
+          d.CSS_MINIFY,
         ),
       },
     },

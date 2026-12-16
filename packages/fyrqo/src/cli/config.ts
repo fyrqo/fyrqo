@@ -167,7 +167,7 @@ export interface Budgets {
   css?: number
 }
 
-/** How `fyrqo build` writes the stylesheets (the dev server always writes one). */
+/** How `fyrqo build` writes the stylesheets (the dev server always writes one, unminified). */
 export interface CssOptions {
   /**
    * `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per
@@ -181,6 +181,10 @@ export interface CssOptions {
   shared?: number
   /** With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. */
   warnConflicts?: boolean
+  /** Lower the CSS for Chrome 80 and Safari 14 with Bun's bundler. Default `false`: served as written. */
+  transpile?: boolean
+  /** Drop comments and spare whitespace from production stylesheets. Default `true`. */
+  minify?: boolean
 }
 
 /** Building the Rust runtime. */
@@ -367,7 +371,7 @@ export interface FyrqoConfig {
   cssAssetInlineLimit?: number
   /** Latin font files preloaded from CSS. */
   fontPreloads?: number
-  /** How `fyrqo build` writes the stylesheets: one for the app or one per route. */
+  /** How `fyrqo build` writes the stylesheets: one for the app or one per route, as written or lowered, minified. */
   css?: CssOptions
   /** Size budgets enforced by `fyrqo build`. */
   budgets?: Budgets
@@ -1240,6 +1244,8 @@ export async function loadConfig(
       split: config.css?.split ?? d.CSS_SPLIT,
       shared: config.css?.shared ?? d.CSS_SHARED,
       warnConflicts: config.css?.warnConflicts ?? d.CSS_WARN_CONFLICTS,
+      transpile: config.css?.transpile ?? d.CSS_TRANSPILE,
+      minify: config.css?.minify ?? d.CSS_MINIFY,
     },
     budgets: {
       clientJs: config.budgets?.clientJs ?? d.BUDGET_CLIENT_JS,

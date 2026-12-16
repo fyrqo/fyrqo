@@ -223,6 +223,13 @@ export const CSS_SPLIT = false
 export const CSS_SHARED = 0.5
 /** `css.warnConflicts`: with `css.split`, warn when two files style the same selector in another order than before. */
 export const CSS_WARN_CONFLICTS = true
+/**
+ * `css.transpile`: CSS is served as written (Baseline Widely available browsers read it), not lowered by Bun's
+ * bundler for Chrome 80 and Safari 14.
+ */
+export const CSS_TRANSPILE = false
+/** `css.minify`: production stylesheets lose comments and spare whitespace (the dev server never minifies). */
+export const CSS_MINIFY = true
 /** Brotli KB budget for all island JS together (every page and shared chunk). */
 export const BUDGET_CLIENT_JS = 30
 /** Production builds write no source maps unless `sourcemap` asks. */

@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs'
-import { dirname, extname, isAbsolute, resolve } from 'node:path'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, extname, isAbsolute, join, resolve } from 'node:path'
+import { importPath } from '#router/scan'
 
 /** The type of an asset a stylesheet names, for its data URL (css-assets.ts moves the large ones back out). */
 const MIME: Record<string, string> = {
@@ -45,6 +46,44 @@ export function bundleCss(
   const seen = new Set(skip)
   const css = entries.map((file) => inline(resolve(file), seen)).join('\n')
   return { css: minify ? minifyCss(css) : css, inputs: [...seen].filter((f) => !skip.has(f)) }
+}
+
+/**
+ * The stylesheets `entries` name, as one, through Bun's bundler (`css.transpile`): lowered for Chrome 80 and Safari
+ * 14 (nesting flattened, `light-dark()` and `:is()` rewritten), as Fyrqo built CSS before 0.11.3. The assets it
+ * names are written to `outDir` (`a-<hash>`); its entry, a file of `@import`s, to `workDir`.
+ */
+export async function transpileCss(
+  entries: string[],
+  outDir: string,
+  workDir: string,
+  minify: boolean,
+): Promise<CssBundle> {
+  mkdirSync(workDir, { recursive: true })
+  const entry = join(workDir, `styles-${Bun.hash(entries.join('\n')).toString(36)}.css`)
+  writeFileSync(
+    entry,
+    entries.map((f) => `@import ${JSON.stringify(importPath(workDir, f))};`).join('\n'),
+  )
+  const built = await Bun.build({
+    entrypoints: [entry],
+    outdir: outDir,
+    naming: { entry: 'styles-[hash].[ext]', asset: 'a-[hash].[ext]' },
+    minify,
+    metafile: true,
+    throw: false,
+  })
+  if (!built.success) throw new Error(built.logs.map((l) => l.message).join('\n'))
+  // The sheet (Bun calls it an asset, like the files it names): the only `.css` output.
+  const out = built.outputs.find((o) => o.path.endsWith('.css'))
+  const css = out ? await out.text() : ''
+  // The caller writes the finished sheet under its own name (after `extractDataUrls`).
+  if (out) rmSync(out.path)
+  const inputs = Object.keys(built.metafile?.inputs ?? {})
+    .filter((key) => !key.includes(':'))
+    .map((key) => resolve(key))
+    .filter((f) => f !== entry)
+  return { css, inputs }
 }
 
 function inline(file: string, seen: Set<string>): string {

@@ -15,7 +15,7 @@ import '../app.css'
 
 At build time, all CSS is bundled and minified, and otherwise served as written: nesting, `light-dark()`, `:is()`, `oklch()` and the rest reach the browser unchanged, because every browser Fyrqo supports reads them (Baseline Widely available). Nothing is rewritten or prefixed for older browsers. If the result is **14 KB or less**, it's inlined into every page's `<head>`: the first paint needs no extra request. Larger CSS gets a hashed, immutable `<link>`. Change the threshold with `inlineCssLimit` in the config.
 
-The `css` options change how the build writes it (the dev server always writes one stylesheet):
+The `css` options change how the build writes it (the dev server always writes one stylesheet, unminified):
 
 ```ts title="fyrqo.config.ts"
 export default defineConfig({
@@ -23,6 +23,8 @@ export default defineConfig({
     split: true, // a shared stylesheet plus one per route (default false: one for the app)
     shared: 0.5, // with split: a file more than half the routes use is shared
     warnConflicts: true, // with split: warn when the cascade order changes for a page
+    transpile: false, // true: lower the CSS for Chrome 80 and Safari 14 with Bun's bundler
+    minify: true, // false: keep comments and whitespace
   },
 })
 ```
@@ -40,6 +42,21 @@ By default every page links the same stylesheet: the whole app's CSS, cached onc
 What can change is the order of two files that only some routes import: one stylesheet had them in one global order, and now each page has them in its own import order. When two such files style the same selector and a page now gets them the other way round, the build warns and names the pages. Import both from one shared component, or `@scope` them. `css.warnConflicts: false` turns the warning off.
 
 The size budget (`budgets.css`) then measures what one page loads at most: the shared sheet plus the largest route sheet.
+
+### Lowering for older browsers
+
+`css: { transpile: true }` sends each stylesheet through Bun's bundler, which rewrites it for Chrome 80 and Safari 14: nesting flattened, `light-dark()` turned into variable toggles, every `:is()` rule repeated with prefixed copies. The CSS gets larger, and the browsers Fyrqo supports don't need it; use it when your audience has older browsers.
+
+CSS imported from npm packages works too:
+
+```ts
+import '@prismora/elements/css/foundation.css'
+import '@fontsource-variable/inter/index.css'
+```
+
+Fonts and images referenced with `url()` become hashed, immutable files under `/_fyrqo/`. They are never base64-inlined into the stylesheet, so browsers only download the font subsets a page uses. The basic-Latin subsets of your first three upright fonts are **preloaded** automatically, which removes late font swaps (layout shift).
+
+TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo declares CSS imports in `.fyrqo/types/assets.d.ts`, which `fyrqo dev`, `fyrqo build` and `fyrqo sync` write; the starter's `tsconfig.json` already includes `.fyrqo/types`.
 
 ## Using a design system: Prismora
 

@@ -62,7 +62,7 @@
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":36,"files":72},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":86},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":94},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":10},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":11},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
@@ -507,6 +507,7 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/config.json": {"module":".changeset"},
+    ".changeset/css-transpile-minify.md": {"module":".changeset"},
     ".changeset/page-css.md": {"module":".changeset"},
     ".changeset/preview-compression-false.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
@@ -1092,7 +1093,7 @@
     "packages/fyrqo/src/cli/crates.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/data-types.ts","packages/fyrqo/src/config/defaults.ts","packages/fyrqo/src/config/text.ts"]},
     "packages/fyrqo/src/cli/css-assets.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/config/defaults.ts"]},
     "packages/fyrqo/src/cli/css-build.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/src/cli/css-assets.ts","packages/fyrqo/src/cli/css-bundle.ts","packages/fyrqo/src/cli/css-split.ts"],"lazy":["packages/fyrqo/package.json","packages/fyrqo/src/spec/index.ts"],"types":["packages/fyrqo/src/cli/config.ts"]},
-    "packages/fyrqo/src/cli/css-bundle.ts": {"module":"packages/fyrqo/src/cli"},
+    "packages/fyrqo/src/cli/css-bundle.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/router/scan.ts"]},
     "packages/fyrqo/src/cli/css-split.ts": {"module":"packages/fyrqo/src/cli","lazy":["packages/fyrqo/package.json","packages/fyrqo/src/router/scan.ts"]},
     "packages/fyrqo/src/cli/data-types.ts": {"module":"packages/fyrqo/src/cli"},
     "packages/fyrqo/src/cli/dev-client.ts": {"module":"packages/fyrqo/src/cli","imports":["packages/fyrqo/package.json","packages/fyrqo/src/config/keys.ts","packages/fyrqo/src/config/text.ts"]},

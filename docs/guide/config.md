@@ -411,10 +411,12 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and images referenced from CSS under this many bytes stay inline. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
-| `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one. |
+| `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified. |
 | `css.split` | `boolean` | `false` | `false`: one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import; the client router loads the next page's sheet before it swaps (RFC 0009). |
 | `css.shared` | `number` | `0.5` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout, `+error`, `+404` and `+loading` files always do. `1`: only those; `0`: every file. |
 | `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them. |
+| `css.transpile` | `boolean` | `false` | `false`: CSS is served as written (nesting, `light-dark()`, `:is()`), which every browser Fyrqo supports reads. `true`: each stylesheet goes through Bun's bundler, which lowers it for Chrome 80 and Safari 14. |
+| `css.minify` | `boolean` | `true` | Drop comments and spare whitespace from production stylesheets. |
 | `budgets` | `object` | — | Size budgets enforced by `fyrqo build`. |
 | `budgets.clientJs` | `number` | `30` | Brotli KB for all island JS together (every page and shared chunk). |
 | `budgets.css` | `number` | `20` | Brotli KB for the CSS one page loads: the stylesheet, or with `css.split` the shared one and the largest route sheet. |

@@ -147,6 +147,37 @@ describe('css.split (RFC 0009)', () => {
   })
 })
 
+describe('css.transpile and css.minify', () => {
+  const MODERN = {
+    'src/app.css':
+      '.card {\n  color: light-dark(#111, #eee);\n  /* kept unminified */\n  & :is(h2, h3) {\n    margin: 0;\n  }\n}\n',
+    'src/routes/+page.tsx': page('Home'),
+  }
+  const sheetOf = async (config: string): Promise<string> => {
+    const result = await buildApp(
+      create({ ...MODERN, 'fyrqo.config.ts': `export default { css: ${config} }\n` }),
+    )
+    return textOf(result.clientDir, manifestOf(result.clientDir).css)
+  }
+
+  test('by default the CSS is served as written, minified', async () => {
+    expect(await sheetOf('{}')).toBe('.card{color:light-dark(#111,#eee);& :is(h2,h3){margin:0}}')
+  })
+
+  test("`transpile: true` lowers it with Bun's bundler, as before 0.11.3", async () => {
+    const text = await sheetOf('{ transpile: true }')
+    expect(text).not.toContain('light-dark(')
+    expect(text).toContain('--buncss-light')
+    expect(text).not.toContain('& :is(')
+  })
+
+  test('`minify: false` keeps comments and whitespace', async () => {
+    expect(await sheetOf('{ minify: false }')).toContain(
+      '#eee);\n  /* kept unminified */\n  & :is(',
+    )
+  })
+})
+
 describe('the plan', () => {
   // Modules by path, each with its imports: two pages under a root layout.
   const graph = new Map<string, string[]>([

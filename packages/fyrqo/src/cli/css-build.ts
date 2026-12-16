@@ -1,6 +1,6 @@
 /**
  * The build's stylesheets: one for the app, or with `css.split` a shared one and one per route (RFC 0009). Each is
- * bundled as written (`bundleCss`), its large assets moved out, then inlined
+ * bundled as written (`bundleCss`) or lowered by Bun (`css.transpile`), its large assets moved out, then inlined
  * when small or written under a hash of its contents.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -9,7 +9,7 @@ import { brotliCompressSync } from 'node:zlib'
 import type { Css, RouteCss } from '#spec'
 import type { ResolvedConfig } from './config.ts'
 import { extractDataUrls, latinFonts } from './css-assets.ts'
-import { bundleCss } from './css-bundle.ts'
+import { bundleCss, type CssBundle, transpileCss } from './css-bundle.ts'
 import { type CssPlan, cssConflicts, selectors } from './css-split.ts'
 
 /** What the styles step needs from the build. */
@@ -61,9 +61,14 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
   if (input.files.length === 0) return out
   const dir = join(input.clientDir, input.assetDir)
   mkdirSync(dir, { recursive: true })
+  const minify = config.css.minify && !input.dev
+  const bundle = (files: string[], already: Iterable<string>): Promise<CssBundle> | CssBundle =>
+    config.css.transpile
+      ? transpileCss(files, dir, join(config.workDir, 'cache', 'css'), minify)
+      : bundleCss(files, minify, already)
   /** Bundles `files` and writes the sheet (`null` when there is no CSS in them). */
   const sheet = async (files: string[], already: Iterable<string>): Promise<Sheet | null> => {
-    const bundled = bundleCss(files, !input.dev, already)
+    const bundled = await bundle(files, already)
     out.inputs.push(...bundled.inputs)
     const text = extractDataUrls(bundled.css, dir, input.assetsPrefix, config.cssAssetInlineLimit)
     if (!text.trim()) return null
