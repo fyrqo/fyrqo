@@ -483,6 +483,11 @@ const ClientNavigation = s
     prefetchTtl: u64()
       .optional()
       .describe('Milliseconds a prefetched page stays fresh. Default 30 000.'),
+    cssTimeout: u64()
+      .optional()
+      .describe(
+        "Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. Default 3000.",
+      ),
   })
   .named('ClientNavigation')
 
@@ -1004,10 +1009,29 @@ const Css = s
   ])
   .named('Css')
 
+const RouteCss = s
+  .object({
+    css: Css,
+    fonts: s
+      .array(s.string())
+      .default([])
+      .describe("Font files its sheet adds to preload, after the shared sheet's."),
+  })
+  .named('RouteCss')
+  .describe("A route's own stylesheet (`css.split`), after the shared one.")
+
 const ClientManifest = s
   .object({
     islands: s.record(s.string()).describe('Island module id → client chunk URL.'),
-    css: Css.optional(),
+    css: Css.optional().describe(
+      "The stylesheet every page links: the whole app's, or with `css.split` the shared one.",
+    ),
+    routeCss: s
+      .record(RouteCss)
+      .default({})
+      .describe(
+        'With `css.split`: route pattern → its own stylesheet. A route without one has only the shared sheet.',
+      ),
     loader: s.string().describe('Minified island loader, inlined on pages that use islands.'),
     fonts: s
       .array(s.string())
@@ -1616,6 +1640,7 @@ export const NAMED = [
   ContractSchemas,
   CorsOptions,
   Css,
+  RouteCss,
   DataOptions,
   Driver,
   DriverOptions,

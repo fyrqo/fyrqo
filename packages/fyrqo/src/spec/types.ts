@@ -167,7 +167,10 @@ export type ClientFrame =
 export interface ClientManifest {
   /** Island module id → client chunk URL. */
   islands: Record<string, string>
+  /** The stylesheet every page links: the whole app's, or with `css.split` the shared one. */
   css?: Css
+  /** With `css.split`: route pattern → its own stylesheet. A route without one has only the shared sheet. */
+  routeCss?: Record<string, RouteCss>
   /** Minified island loader, inlined on pages that use islands. */
   loader: string
   /** Font files to preload (the basic-Latin subsets of the fonts in the stylesheet). */
@@ -198,6 +201,8 @@ export interface ClientNavigation {
   showAfter?: number
   /** Milliseconds a prefetched page stays fresh. Default 30 000. */
   prefetchTtl?: number
+  /** Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. Default 3000. */
+  cssTimeout?: number
 }
 
 export interface CompressionOptions {
@@ -642,6 +647,13 @@ export interface ReportedScript {
 export interface RevalidateDefaults {
   /** Seconds past `after` a stale copy may still be served while a fresh one renders, for routes that don't set `stale`; `false`: never serve a stale copy. Default 86 400. */
   stale?: number | false
+}
+
+/** A route's own stylesheet (`css.split`), after the shared one. */
+export interface RouteCss {
+  css: Css
+  /** Font files its sheet adds to preload, after the shared sheet's. */
+  fonts?: string[]
 }
 
 /** Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time. */

@@ -93,7 +93,7 @@ import {
 } from '#router'
 import { bindCodecs, type Codec, codecsOf } from '#router/codecs'
 import type * as Spec from '#spec'
-import type { ClientManifest, ClientNavigation } from '#spec'
+import type { ClientManifest, ClientNavigation, RouteCss } from '#spec'
 import { installStoreSync } from '#store/sync'
 import {
   type CacheEntry,
@@ -522,12 +522,13 @@ function document(
   extras: PageExtras | undefined,
   path: string,
   nonce: string | undefined,
+  own: RouteCss | undefined,
 ): string {
   const tail =
     islands.length > 0
       ? (state ? stateScript(state, true) : '') + withNonce(loaderScript(app, false), nonce)
       : ''
-  return `${documentStart(app, head, islands, false, extras, path, nonce)}${body}${tail}</body></html>`
+  return `${documentStart(app, head, islands, false, extras, path, nonce, own)}${body}${tail}</body></html>`
 }
 
 /** The build marker for the page at `path`: the build, then its policy rules (`#1,3`) if any. */
@@ -536,7 +537,10 @@ function withPolicy(build: string, rules: readonly HeaderRule[] | undefined, pat
   return key ? `${build}#${key}` : build
 }
 
-/** Everything up to and including `<body>`. `streaming`: regions will follow the shell. */
+/**
+ * Everything up to and including `<body>`. `streaming`: regions will follow the shell. `own`: the route's own
+ * stylesheet (`css.split`), after the shared one.
+ */
 function documentStart(
   app: App,
   head: HeadData,
@@ -545,6 +549,7 @@ function documentStart(
   extras: PageExtras | undefined,
   path: string,
   nonce: string | undefined,
+  own: RouteCss | undefined,
 ): string {
   const o = app.options ?? {}
   const nav = clientNavigation(o)
@@ -575,10 +580,15 @@ function documentStart(
   if (streaming) style += 'fyrqo-suspense{display:contents}'
   if (css && 'inline' in css) style += css.inline
   if (style) h += `<style>${style.replace(/<\/style/gi, '<\\/style')}</style>`
-  for (const href of app.manifest.fonts ?? [])
+  for (const href of [...(app.manifest.fonts ?? []), ...(own?.fonts ?? [])])
     h += tag('link', { rel: 'preload', href, as: 'font', type: 'font/woff2', crossorigin: '' })
   if (css && 'href' in css)
     h += tag('link', { rel: 'stylesheet', href: css.href, ...checked(css.href) })
+  // The route's own sheet comes after the shared one: its rules win over shared rules of equal specificity.
+  const sheet = own?.css
+  if (sheet && 'inline' in sheet)
+    h += `<style>${sheet.inline.replace(/<\/style/gi, '<\\/style')}</style>`
+  else if (sheet) h += tag('link', { rel: 'stylesheet', href: sheet.href, ...checked(sheet.href) })
   const preload = new Set<string>()
   for (const i of islands) {
     if (i.strategy !== 'load' || !(o.islands?.preload ?? ISLAND_PRELOAD)) continue
@@ -851,6 +861,7 @@ function streamResponse(
   extras: PageExtras | undefined,
   path: string,
   nonce: string | undefined,
+  own: RouteCss | undefined,
   onError: (e: unknown) => void,
 ): Response {
   const encoder = new TextEncoder()
@@ -881,7 +892,7 @@ function streamResponse(
         if (open) controller.enqueue(encoder.encode(html))
       }
       write(
-        `${documentStart(app, head, ctx.islands, true, extras, path, nonce)}${stream.shell}${newState(true)}${wake()}`,
+        `${documentStart(app, head, ctx.islands, true, extras, path, nonce, own)}${stream.shell}${newState(true)}${wake()}`,
       )
       try {
         for await (const chunk of stream.chunks) {
@@ -1335,12 +1346,24 @@ export function createHandler(app: App): Handler {
       return node
     }
     const timeout = { timeout: app.options?.renderTimeout ?? RENDER_TIMEOUT }
+    // `css.split`: the route's own stylesheet (an error page under a route links it too).
+    const own = ctx.route.id === null ? undefined : app.manifest.routeCss?.[ctx.route.id]
     // Prerendering (static files) waits for everything: the file must be complete HTML.
     if (prerender) {
       const body = await renderToStringAsync(render, renderCtx, timeout)
       const state = renderCtx.scope ? collectState(renderCtx.scope) : null
       return htmlResponse(
-        document(app, head, body, renderCtx.islands, state, extras, ctx.url.pathname, ctx.nonce),
+        document(
+          app,
+          head,
+          body,
+          renderCtx.islands,
+          state,
+          extras,
+          ctx.url.pathname,
+          ctx.nonce,
+          own,
+        ),
         status,
         headers,
       )
@@ -1358,6 +1381,7 @@ export function createHandler(app: App): Handler {
           extras,
           ctx.url.pathname,
           ctx.nonce,
+          own,
         ),
         status,
         headers,
@@ -1373,6 +1397,7 @@ export function createHandler(app: App): Handler {
       extras,
       ctx.url.pathname,
       ctx.nonce,
+      own,
       (e) => report(e, ctx, 'stream', status, 'streaming failed'),
     )
   }

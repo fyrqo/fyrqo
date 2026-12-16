@@ -153,7 +153,10 @@ export const BUDGETS = {
   // page's whole life made an app's own resize a "ResizeObserver loop" error): +17 B (6,470 → 6,487 B).
   // 6.34 KB until a custom element the router starts again leaves the boxes it sits in where they were scrolled (a
   // sidebar went to its top on every page while the new element drew): +97 B (6,487 → 6,584 B).
-  router: 6.43 * 1024,
+  // 6.43 KB until each page could load only its own CSS (RFC 0009, `css.split`): the router adds the next page's new
+  // stylesheets before the swap, off (`media="not all"`) until it, waits for them up to `navigation.cssTimeout`, and
+  // a prefetched page's new sheets are fetched ahead: +323 B (6,584 → 6,907 B, 4 B of it from the new defaults alone).
+  router: 6.75 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,

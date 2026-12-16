@@ -57,8 +57,8 @@ import {
   WASM_FILE,
   workerClientGuard,
 } from './crates.ts'
-import { extractDataUrls, latinFonts } from './css-assets.ts'
-import { bundleCss } from './css-bundle.ts'
+import { buildStyles, type Styles } from './css-build.ts'
+import { splitCss } from './css-split.ts'
 import {
   assertPublicEnv,
   type BuildEnv,
@@ -872,46 +872,32 @@ export async function build(
   // The loader and the before-paint scripts are Fyrqo's code, inlined into pages.
   if (islands.size > 0 || painted.length > 0) clientInputs.add(Bun.resolveSync('#dom/loader', here))
 
-  // 4. CSS: src/app.css plus every CSS file imported by components, in import order.
-  let css: ClientManifest['css']
-  let fonts: string[] = []
-  let cssBytes = 0
+  // 4. CSS: src/app.css plus every CSS file imported by components, in import order: one sheet, or with
+  // `css.split` a shared one and one per route (the dev server keeps one).
   const appCss = join(config.srcDir, 'app.css')
-  const allCss = [...(existsSync(appCss) ? [appCss] : []), ...cssFiles.filter((f) => f !== appCss)]
-  if (allCss.length > 0) {
-    // As written, not through Bun's bundler: it rewrites modern CSS for browsers Fyrqo does not support (css-bundle.ts).
-    let bundled: ReturnType<typeof bundleCss>
-    try {
-      bundled = bundleCss(allCss, !dev)
-    } catch (e) {
-      fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }])
-    }
-    for (const f of bundled.inputs) inputs.add(f)
-    mkdirSync(join(clientDir, assetDir), { recursive: true })
-    const text = extractDataUrls(
-      bundled.css,
-      join(clientDir, assetDir),
+  const first = existsSync(appCss) ? [appCss] : []
+  const allCss = [...first, ...cssFiles.filter((f) => f !== appCss)]
+  let styles: Styles
+  try {
+    styles = await buildStyles({
+      config,
+      dev,
+      clientDir,
+      assetDir,
       assetsPrefix,
-      config.cssAssetInlineLimit,
-    )
-    if (text.trim()) {
-      const sheet = join(
-        clientDir,
-        assetDir,
-        `styles-${Bun.hash(text).toString(36).slice(0, 8)}.css`,
-      )
-      writeFileSync(sheet, text)
-      browserFiles.push({ file: relative(clientDir, sheet), text })
-      fonts = latinFonts(text, config.fontPreloads)
-      cssBytes = brotli(text)
-      if (text.length <= config.inlineCssLimit && !text.includes('url(')) {
-        css = { inline: text }
-        rmSync(sheet)
-      } else {
-        css = { href: `/${relative(clientDir, sheet).split('\\').join('/')}` }
-      }
-    }
+      files: allCss,
+      ...(config.css.split && !dev && server.metafile
+        ? {
+            plan: splitCss(server.metafile, routeScan, config.routesDir, first, config.css.shared),
+          }
+        : {}),
+    })
+  } catch (e) {
+    fail('CSS build', [{ message: e instanceof Error ? e.message : String(e) }])
   }
+  for (const f of styles.inputs) inputs.add(f)
+  browserFiles.push(...styles.written)
+  const { css, fonts, routeCss } = styles
 
   // A server variable's value in a browser file is a leak the import check could not see (a copied constant,
   // an imported JSON file): the build stops, naming the variable and the file, never the value.
@@ -925,6 +911,7 @@ export async function build(
     islands: manifestIslands,
     loader,
     ...(css ? { css } : {}),
+    ...(Object.keys(routeCss).length > 0 ? { routeCss } : {}),
     ...(fonts.length > 0 ? { fonts } : {}),
     ...(beforePaint.length > 0 ? { beforePaint } : {}),
   }
@@ -961,6 +948,7 @@ export async function build(
       routerUrl,
       loader,
       css,
+      ...(manifest.routeCss ? [manifest.routeCss] : []),
       ...(manifest.i18n ? [manifest.i18n] : []),
     ]
     manifest.build = Bun.hash(JSON.stringify(parts)).toString(36)
@@ -1155,7 +1143,7 @@ export default {
     clientDir,
     serverEntry: join(serverDir, 'entry.js'),
     sizes,
-    cssBytes,
+    cssBytes: styles.bytes,
     builtins: api.builtins,
     headers,
     fileHeaders,

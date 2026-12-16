@@ -15,16 +15,31 @@ import '../app.css'
 
 At build time, all CSS is bundled and minified, and otherwise served as written: nesting, `light-dark()`, `:is()`, `oklch()` and the rest reach the browser unchanged, because every browser Fyrqo supports reads them (Baseline Widely available). Nothing is rewritten or prefixed for older browsers. If the result is **14 KB or less**, it's inlined into every page's `<head>`: the first paint needs no extra request. Larger CSS gets a hashed, immutable `<link>`. Change the threshold with `inlineCssLimit` in the config.
 
-CSS imported from npm packages works too:
+The `css` options change how the build writes it (the dev server always writes one stylesheet):
 
-```ts
-import '@prismora/elements/css/foundation.css'
-import '@fontsource-variable/inter/index.css'
+```ts title="fyrqo.config.ts"
+export default defineConfig({
+  css: {
+    split: true, // a shared stylesheet plus one per route (default false: one for the app)
+    shared: 0.5, // with split: a file more than half the routes use is shared
+    warnConflicts: true, // with split: warn when the cascade order changes for a page
+  },
+})
 ```
 
-Fonts and images referenced with `url()` become hashed, immutable files under `/_fyrqo/`. They are never base64-inlined into the stylesheet, so browsers only download the font subsets a page uses. The basic-Latin subsets of your first three upright fonts are **preloaded** automatically, which removes late font swaps (layout shift).
+### One stylesheet, or one per page
 
-TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo declares CSS imports in `.fyrqo/types/assets.d.ts`, which `fyrqo dev`, `fyrqo build` and `fyrqo sync` write; the starter's `tsconfig.json` already includes `.fyrqo/types`.
+By default every page links the same stylesheet: the whole app's CSS, cached once. With `css: { split: true }` each page loads only the CSS it uses:
+
+- The **shared** sheet holds `src/app.css`, the CSS of the root layout, of `+error`, `+404` and `+loading` files and their layouts (they can show on any page), and every file more than `css.shared` of the routes import (`0.5` by default; `1` shares only the files above, `0` shares everything).
+- Each route gets **its own** sheet with the rest of the CSS its layouts, page and components import, in their import order. Routes with the same CSS share one file. A route with nothing of its own links only the shared sheet.
+- `inlineCssLimit` applies to each sheet: a small route sheet is inlined in that route's pages.
+- A page links the shared sheet first and its own after it, so its own rules still win over shared ones of equal specificity. Both runtimes write the same links.
+- With client navigation, the router loads the next page's sheet before it swaps the page (at most `navigation.cssTimeout`, 3 seconds by default), so a page never shows unstyled. A hovered or visible link's page has its sheet fetched ahead with the page.
+
+What can change is the order of two files that only some routes import: one stylesheet had them in one global order, and now each page has them in its own import order. When two such files style the same selector and a page now gets them the other way round, the build warns and names the pages. Import both from one shared component, or `@scope` them. `css.warnConflicts: false` turns the warning off.
+
+The size budget (`budgets.css`) then measures what one page loads at most: the shared sheet plus the largest route sheet.
 
 ## Using a design system: Prismora
 

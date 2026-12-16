@@ -163,8 +163,24 @@ export interface DevPlatform {
 export interface Budgets {
   /** Max brotli-compressed KB for any single page's island JS (all islands loaded). */
   clientJs?: number
-  /** Max brotli-compressed KB for CSS. */
+  /** Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet and the largest route sheet). */
   css?: number
+}
+
+/** How `fyrqo build` writes the stylesheets (the dev server always writes one). */
+export interface CssOptions {
+  /**
+   * `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per
+   * route, so a page loads only the CSS its layouts, page and components import (RFC 0009).
+   */
+  split?: boolean
+  /**
+   * With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and
+   * the CSS of the root layout and of the boundary pages always do. Default `0.5`; `1`: only those; `0`: every file.
+   */
+  shared?: number
+  /** With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. */
+  warnConflicts?: boolean
 }
 
 /** Building the Rust runtime. */
@@ -351,6 +367,8 @@ export interface FyrqoConfig {
   cssAssetInlineLimit?: number
   /** Latin font files preloaded from CSS. */
   fontPreloads?: number
+  /** How `fyrqo build` writes the stylesheets: one for the app or one per route. */
+  css?: CssOptions
   /** Size budgets enforced by `fyrqo build`. */
   budgets?: Budgets
   /**
@@ -367,7 +385,7 @@ export interface FyrqoConfig {
   sbom?: boolean
   /**
    * `document` (default): normal page loads, made instant by prerendering, 0 KB of JS.
-   * `client`: links and forms update the page in place (about 6 KB), with navigation state,
+   * `client`: links and forms update the page in place (about 7 KB), with navigation state,
    * loading UI, prefetching and enhanced forms. Same as `app.navigation`.
    */
   navigation?: AppOptions['navigation']
@@ -629,6 +647,7 @@ export interface ResolvedConfig {
   inlineCssLimit: number
   cssAssetInlineLimit: number
   fontPreloads: number
+  css: Required<CssOptions>
   budgets: Required<Budgets>
   sourcemap: boolean | 'hidden'
   sbom: boolean
@@ -1217,6 +1236,11 @@ export async function loadConfig(
     inlineCssLimit: config.inlineCssLimit ?? d.INLINE_CSS_LIMIT,
     cssAssetInlineLimit: config.cssAssetInlineLimit ?? d.CSS_ASSET_INLINE_LIMIT,
     fontPreloads: config.fontPreloads ?? d.FONT_PRELOADS,
+    css: {
+      split: config.css?.split ?? d.CSS_SPLIT,
+      shared: config.css?.shared ?? d.CSS_SHARED,
+      warnConflicts: config.css?.warnConflicts ?? d.CSS_WARN_CONFLICTS,
+    },
     budgets: {
       clientJs: config.budgets?.clientJs ?? d.BUDGET_CLIENT_JS,
       css: config.budgets?.css ?? d.BUDGET_CSS,

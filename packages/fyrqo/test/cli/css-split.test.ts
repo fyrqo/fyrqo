@@ -1,0 +1,201 @@
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  type CssPlan,
+  cssConflicts,
+  oneSheetOrder,
+  planCss,
+  selectors,
+} from '../../src/cli/css-split.ts'
+import type { ClientManifest } from '../../src/server/index.ts'
+import type { Css } from '../../src/spec/types.ts'
+import { buildApp, projects } from './fixtures/app.ts'
+
+const { create, remove } = projects()
+afterAll(remove)
+
+/** A page that imports `css` (paths from `src/routes/<dir>`) and renders `<h1>{title}</h1>`. */
+const page = (title: string, ...css: string[]): string =>
+  `${css.map((c) => `import '${c}'\n`).join('')}export const prerender = true
+export default function Page() {
+  return <h1>${title}</h1>
+}
+`
+/** A rule long enough that a sheet holding it is linked, not inlined (`inlineCssLimit: 200` below). */
+const long = (selector: string): string =>
+  `${selector} { padding: 1px; margin: 2px; color: red; }\n`.repeat(6)
+
+/** Four pages: CSS for all of them (layout), most (`common.css`), two (`card.css`) and one each. */
+const FILES = (css: string): Record<string, string> => ({
+  'fyrqo.config.ts': `export default { inlineCssLimit: 200, css: ${css} }\n`,
+  'src/app.css': long('body'),
+  'src/routes/+layout.tsx': `import './layout.css'
+export default function Layout(props: { children: unknown }) {
+  return <main>{props.children}</main>
+}
+`,
+  'src/routes/layout.css': '.layout { display: grid; }\n',
+  'src/components/common.css': '.common { gap: 1rem; }\n',
+  'src/components/Card.css': '.card { border: 1px solid; }\n',
+  'src/components/Card.tsx': `import './Card.css'
+export function Card() {
+  return <div class="card" />
+}
+`,
+  'src/routes/+page.tsx': page('Home', '../components/common.css', './home.css'),
+  'src/routes/home.css': '.home { color: blue; }\n',
+  'src/routes/docs/+page.tsx': page('Docs', '../../components/common.css', './docs.css'),
+  'src/routes/docs/docs.css': long('.docs'),
+  'src/routes/about/+page.tsx': `import '../../components/common.css'
+import { Card } from '../../components/Card.tsx'
+export const prerender = true
+export default function About() {
+  return <Card />
+}
+`,
+  'src/routes/contact/+page.tsx': `import { Card } from '../../components/Card.tsx'
+export const prerender = true
+export default function Contact() {
+  return <Card />
+}
+`,
+})
+
+const manifestOf = (clientDir: string): ClientManifest =>
+  JSON.parse(readFileSync(join(clientDir, '..', 'server', 'manifest.json'), 'utf8'))
+/** A sheet's text, inlined or linked. */
+const textOf = (clientDir: string, css: Css | undefined): string =>
+  !css ? '' : 'inline' in css ? css.inline : readFileSync(join(clientDir, css.href), 'utf8')
+
+describe('css.split (RFC 0009)', () => {
+  test('off (the default): one stylesheet for every page, as before', async () => {
+    const root = create(FILES('{}'))
+    const result = await buildApp(root)
+    const manifest = manifestOf(result.clientDir)
+    expect(manifest.routeCss).toBeUndefined()
+    const text = textOf(result.clientDir, manifest.css)
+    for (const c of ['body', '.layout', '.common', '.card', '.home', '.docs'])
+      expect(text).toContain(`${c}{`)
+  })
+
+  test('on: a shared sheet, and each route its own, inlined or linked by its size', async () => {
+    const root = create(FILES('{ split: true }'))
+    const result = await buildApp(root)
+    const manifest = manifestOf(result.clientDir)
+    const routes = manifest.routeCss ?? {}
+    // Shared: app.css, the root layout's and what 3 of the 4 routes import (more than half), once, linked.
+    expect(manifest.css && 'href' in manifest.css).toBe(true)
+    const shared = textOf(result.clientDir, manifest.css)
+    for (const c of ['body', '.layout', '.common']) expect(shared).toContain(`${c}{`)
+    for (const c of ['.card', '.home', '.docs']) expect(shared).not.toContain(`${c}{`)
+    expect(shared.split('.common{').length).toBe(2)
+    // A small sheet is inlined, a large one linked: the rule applies to each sheet.
+    expect(routes['/']?.css).toEqual({ inline: '.home{color:blue}' })
+    const docs = routes['/docs']?.css
+    expect(docs && 'href' in docs && /^\/_fyrqo\/styles-\w+\.css$/.test(docs.href)).toBe(true)
+    expect(textOf(result.clientDir, docs)).not.toContain('.common{')
+    // Two routes with the same CSS (half of them: not shared) share one sheet.
+    expect(routes['/about']?.css).toEqual({ inline: '.card{border:1px solid}' })
+    expect(routes['/contact']).toEqual(routes['/about'])
+
+    // The page links the shared sheet, then its own.
+    const server: { default: { fetch(request: Request): Promise<Response> } } = await import(
+      result.serverEntry
+    )
+    const html = await (await server.default.fetch(new Request('http://localhost/docs'))).text()
+    const href = docs && 'href' in docs ? docs.href : ''
+    const sharedHref = manifest.css && 'href' in manifest.css ? manifest.css.href : ''
+    expect(html.indexOf(`href="${sharedHref}"`)).toBeGreaterThan(0)
+    expect(html.indexOf(`href="${href}"`)).toBeGreaterThan(html.indexOf(`href="${sharedHref}"`))
+    const home = await (await server.default.fetch(new Request('http://localhost/'))).text()
+    expect(home).toContain('<style>.home{color:blue}</style>')
+    expect(home).not.toContain(href)
+  })
+
+  test('`css.shared` moves the line: 0 shares every file, 1 only what every page has', async () => {
+    const all = manifestOf((await buildApp(create(FILES('{ split: true, shared: 0 }')))).clientDir)
+    expect(all.routeCss).toBeUndefined()
+    const few = await buildApp(create(FILES('{ split: true, shared: 1 }')))
+    const manifest = manifestOf(few.clientDir)
+    expect(textOf(few.clientDir, manifest.css)).not.toContain('.common{')
+    expect(textOf(few.clientDir, manifest.routeCss?.['/about']?.css)).toBe(
+      '.common{gap:1rem}.card{border:1px solid}',
+    )
+  })
+
+  test('a selector two files style in another order than one sheet had them is a warning', async () => {
+    const files = FILES('{ split: true }')
+    // `/docs` imports home.css after docs.css; the one sheet had home.css first (the home page came first).
+    files['src/routes/docs/+page.tsx'] = page('Docs', './docs.css', '../home.css')
+    files['src/routes/docs/docs.css'] = `${long('.docs')}.home { color: green; }\n`
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildApp(create(files))
+      const said = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('css.split'))
+      expect(said).toHaveLength(1)
+      expect(said[0]).toContain('`.home`')
+      expect(said[0]).toContain('/docs')
+      warn.mockClear()
+      files['fyrqo.config.ts'] =
+        'export default { inlineCssLimit: 200, css: { split: true, warnConflicts: false } }\n'
+      await buildApp(create(files))
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('css.split'))).toBe(false)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('the plan', () => {
+  // Modules by path, each with its imports: two pages under a root layout.
+  const graph = new Map<string, string[]>([
+    ['/r/+layout.tsx', ['/r/layout.css']],
+    ['/r/a/+page.tsx', ['/c/Button.tsx', '/r/a/a.css']],
+    ['/r/b/+page.tsx', ['/r/b/b.css', '/c/Button.tsx']],
+    ['/c/Button.tsx', ['/c/button.css']],
+  ])
+  const sources = {
+    routes: [
+      { pattern: '/a', files: ['/r/+layout.tsx', '/r/a/+page.tsx'] },
+      { pattern: '/b', files: ['/r/+layout.tsx', '/r/b/+page.tsx'] },
+    ],
+    everywhere: ['/r/+layout.tsx'],
+  }
+  const order = ['/app.css', '/r/layout.css', '/c/button.css', '/r/a/a.css', '/r/b/b.css']
+
+  test("each route's own files in the order its modules import them", () => {
+    const plan = planCss(graph, sources, ['/app.css'], order, 1)
+    expect(plan.shared).toEqual(['/app.css', '/r/layout.css'])
+    expect(plan.routes).toEqual(
+      new Map([
+        ['/a', ['/c/button.css', '/r/a/a.css']],
+        ['/b', ['/r/b/b.css', '/c/button.css']],
+      ]),
+    )
+    expect(planCss(graph, sources, ['/app.css'], order, 0.5).shared).toContain('/c/button.css')
+    // The order one sheet has them in comes from the graph, the same on every build.
+    expect(oneSheetOrder(graph, sources, ['/app.css'])).toEqual(order)
+  })
+
+  test('conflicts: only files whose order flipped and that style a selector in common', () => {
+    const plan: CssPlan = planCss(graph, sources, ['/app.css'], order, 1)
+    const rules: Record<string, string> = {
+      '/c/button.css': '.btn{color:red}',
+      '/r/b/b.css': '@media (width>1px){.btn,.b{color:blue}}',
+      '/r/a/a.css': '.btn{color:green}',
+    }
+    const found = cssConflicts(plan, (f) => selectors(rules[f] ?? ''))
+    expect(found).toEqual([
+      { files: ['/c/button.css', '/r/b/b.css'], selector: '.btn', routes: ['/b'] },
+    ])
+  })
+
+  test('selectors: style rules, in conditional at-rules, not nested rules or keyframe steps', () => {
+    expect([
+      ...selectors(
+        '.a,.b:is(.c,.d){x:1;&:hover{y:2}}@media (w){.e{z:3}}@keyframes k{from{o:0}to{o:1}}@font-face{f:1}a[x="{"]{q:1}',
+      ),
+    ]).toEqual(['.a', '.b:is(.c,.d)', '.e', 'a[x="{"]'])
+  })
+})

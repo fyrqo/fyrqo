@@ -1,6 +1,7 @@
 import './setup.ts'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
+  NAV_CSS_TIMEOUT,
   NAV_PREFETCH_MAX_BYTES,
   NAV_PREFETCH_MAX_ENTRIES,
   NAV_PREFETCH_TTL,
@@ -1357,5 +1358,115 @@ describe('prefetched pages are bounded', () => {
     expect(signals['/taken']?.aborted).toBe(false)
     expect(document.querySelector('h1')?.textContent).toBe('taken')
     delete delays['/taken']
+  })
+})
+
+describe('each page its own stylesheet (`css.split`)', () => {
+  const sheet = (name: string): string => `<link rel="stylesheet" href="/s/${name}.css">`
+  const linked = (name: string): HTMLLinkElement | null =>
+    document.head.querySelector(`link[rel="stylesheet"][href="/s/${name}.css"]`)
+  /** While on, stylesheets' `load` and `error` wait here until the test lets them go. */
+  let holding = false
+  const waiting: { link: HTMLLinkElement; event: Event }[] = []
+  const release = (): void => {
+    holding = false
+    for (const { link, event } of waiting.splice(0)) link.dispatchEvent(event)
+  }
+  beforeAll(() => {
+    Object.defineProperty(HTMLLinkElement.prototype, 'dispatchEvent', {
+      configurable: true,
+      value(this: HTMLLinkElement, event: Event): boolean {
+        if (holding && event.eventPhase === Event.NONE && /^(load|error)$/.test(event.type)) {
+          waiting.push({ link: this, event })
+          return true
+        }
+        return EventTarget.prototype.dispatchEvent.call(this, event)
+      },
+    })
+  })
+  afterAll(() => {
+    Reflect.deleteProperty(HTMLLinkElement.prototype, 'dispatchEvent')
+  })
+  /** Waits for the router to add the stylesheet `name`. */
+  const added = async (name: string): Promise<HTMLLinkElement> => {
+    for (let i = 0; i < 100 && !linked(name); i++) await Bun.sleep(5)
+    return linked(name) as HTMLLinkElement
+  }
+
+  test("the next page's sheet loads first, applying to nothing, then the page swaps and the old sheet goes", async () => {
+    pages['/styled-a'] = {
+      html: doc_('Styled A', '<h1>Styled A</h1>', sheet('shared') + sheet('a')),
+    }
+    pages['/styled-b'] = {
+      html: doc_('Styled B', '<h1>Styled B</h1>', sheet('shared') + sheet('b')),
+    }
+    await navigate('/styled-a')
+    const shared = linked('shared')
+    expect(linked('a')).not.toBeNull()
+    holding = true
+    const done = navigate('/styled-b')
+    const b = await added('b')
+    // Added next to the shared sheet, where the next page has it, but off until the swap: the page on screen is
+    // not restyled by it, nor swapped before it is here.
+    expect(b.previousElementSibling).toBe(shared)
+    expect(b.getAttribute('media')).toBe('not all')
+    await Bun.sleep(20)
+    expect(document.querySelector('h1')?.textContent).toBe('Styled A')
+    expect(linked('a')).not.toBeNull()
+    release()
+    await done
+    expect(document.querySelector('h1')?.textContent).toBe('Styled B')
+    // The same element, now as the page has it; the shared sheet stayed, the old page's went.
+    expect(linked('b')).toBe(b)
+    expect(b.hasAttribute('media')).toBe(false)
+    expect(linked('shared')).toBe(shared)
+    expect(linked('a')).toBeNull()
+  })
+
+  test('a sheet that never answers holds the swap for `cssTimeout` at most', async () => {
+    pages['/styled-c'] = {
+      html: doc_('Styled C', '<h1>Styled C</h1>', sheet('shared') + sheet('c')),
+    }
+    const timers: { run: () => void; ms: number | undefined }[] = []
+    const realSetTimeout = globalThis.setTimeout
+    globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === NAV_CSS_TIMEOUT) {
+        timers.push({ run, ms })
+        return 0
+      }
+      return realSetTimeout(run, ms, ...rest)
+    }) as typeof setTimeout
+    holding = true
+    try {
+      const done = navigate('/styled-c')
+      await added('c')
+      await Bun.sleep(20)
+      expect(document.querySelector('h1')?.textContent).toBe('Styled B')
+      // The time is up: the page swaps without its sheet's answer.
+      expect(timers).toHaveLength(1)
+      timers[0]?.run()
+      await done
+      expect(document.querySelector('h1')?.textContent).toBe('Styled C')
+      expect(linked('c')?.hasAttribute('media')).toBe(false)
+    } finally {
+      globalThis.setTimeout = realSetTimeout
+      waiting.splice(0)
+      holding = false
+    }
+  })
+
+  test("a prefetched page's new stylesheets are fetched ahead too", async () => {
+    pages['/styled-d'] = {
+      html: doc_('Styled D', '<h1>Styled D</h1>', sheet('shared') + sheet('d')),
+    }
+    document
+      .querySelector('fyrqo-outlet')
+      ?.insertAdjacentHTML('beforeend', '<a id="to-d" href="/styled-d">D</a>')
+    notify([{ isIntersecting: true, target: document.getElementById('to-d') as Element }])
+    await read['/styled-d']
+    await Bun.sleep(5)
+    const preloads = [...document.head.querySelectorAll('link[rel="preload"][as="style"]')]
+    // Only the sheet this page does not link already.
+    expect(preloads.map((l) => l.getAttribute('href'))).toEqual(['/s/d.css'])
   })
 })

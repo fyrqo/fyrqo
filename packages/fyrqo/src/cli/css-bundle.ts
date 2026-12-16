@@ -35,10 +35,16 @@ export interface CssBundle {
  * `light-dark()`, `:is()` and the rest reach the browsers Fyrqo supports (Baseline Widely available) unchanged. Bun's
  * bundler lowers them for Chrome 80 and Safari 14 and cannot be told otherwise, which nearly doubled a sheet.
  */
-export function bundleCss(entries: string[], minify: boolean): CssBundle {
-  const seen = new Set<string>()
+export function bundleCss(
+  entries: string[],
+  minify: boolean,
+  /** Files another sheet the page also links already holds (`css.split`'s shared sheet): left out of this one. */
+  already: Iterable<string> = [],
+): CssBundle {
+  const skip = new Set(already)
+  const seen = new Set(skip)
   const css = entries.map((file) => inline(resolve(file), seen)).join('\n')
-  return { css: minify ? minifyCss(css) : css, inputs: [...seen] }
+  return { css: minify ? minifyCss(css) : css, inputs: [...seen].filter((f) => !skip.has(f)) }
 }
 
 function inline(file: string, seen: Set<string>): string {

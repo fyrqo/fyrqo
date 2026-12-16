@@ -1500,6 +1500,42 @@ fn sri_puts_the_import_map_first_and_integrity_on_the_build_files() {
     assert!(body.contains("integrity=\"sha384-BBB\""), "{body}");
 }
 
+/// `css.split` (RFC 0009): a page links the shared sheet, then its route's own (inlined or linked), with its fonts,
+/// as the TS handler does (`packages/fyrqo/test/server/handler.test.ts`).
+#[test]
+fn css_split_links_the_shared_sheet_then_the_route_own() {
+    let manifest: fyrqo::spec::ClientManifest = serde_json::from_value(serde_json::json!({
+        "islands": {}, "loader": "",
+        "css": { "href": "/_fyrqo/shared.css" },
+        "fonts": ["/_fyrqo/a-1.woff2"],
+        "routeCss": {
+            "/docs": { "css": { "href": "/_fyrqo/docs.css" }, "fonts": ["/_fyrqo/a-2.woff2"] },
+            "/blog/[slug]": { "css": { "inline": ".post{margin:0}</style>" }, "fonts": [] }
+        },
+        "integrity": { "/_fyrqo/docs.css": "sha384-DOCS" }
+    }))
+    .unwrap();
+    let mut builder = App::builder().manifest(manifest);
+    for pattern in ["/", "/docs", "/blog/[slug]"] {
+        let mut r = Route::new(pattern);
+        r.page = Some(page(|_| "<p>page</p>".into()));
+        builder = builder.route(r);
+    }
+    let a = builder.build().unwrap();
+    let font = |n: u8| {
+        format!("<link rel=\"preload\" href=\"/_fyrqo/a-{n}.woff2\" as=\"font\" type=\"font/woff2\" crossorigin=\"\">")
+    };
+    let shared = "<link rel=\"stylesheet\" href=\"/_fyrqo/shared.css\">";
+    let (_, _, home) = send(&a, req("GET", "/", &[HTML], ""));
+    assert!(home.contains(&format!("{}{shared}<", font(1))), "{home}");
+    assert!(!home.contains("docs.css") && !home.contains(".post"), "{home}");
+    let (_, _, docs) = send(&a, req("GET", "/docs", &[HTML], ""));
+    let own = "<link rel=\"stylesheet\" href=\"/_fyrqo/docs.css\" integrity=\"sha384-DOCS\">";
+    assert!(docs.contains(&format!("{}{}{shared}{own}", font(1), font(2))), "{docs}");
+    let (_, _, post) = send(&a, req("GET", "/blog/hello", &[HTML], ""));
+    assert!(post.contains(&format!("{shared}<style>.post{{margin:0}}<\\/style></style>")), "{post}");
+}
+
 /// `app.beforePaint` (RFC 0014): the build's scripts in order, after the viewport and before any stylesheet, with
 /// the request's nonce on the tag only.
 #[test]

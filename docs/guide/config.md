@@ -79,6 +79,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `app.navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `app.navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
 | `app.navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
+| `app.navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `app.renderTimeout` | `number` | `10000` | Milliseconds a page may wait for its data. |
 | `app.trailingSlash` | `"never" \| "always" \| "ignore"` | `"never"` | `never`: `/about/` gets a 308 to `/about`. `always`: `/about` gets a 308 to `/about/` (paths with a file extension and realtime channels aside). `ignore`: both URLs serve the page, and its canonical link is the one without the slash. Fyrqo's servers do the same for prerendered pages; on Cloudflare the static files follow `never` or `always`. |
 | `app.csrf` | `boolean` | `true` | Refuse form posts from other sites with 403. `false` lets every site post (`trustedOrigins` lets some). |
@@ -410,9 +411,13 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `inlineCssLimit` | `number` | `14000` | CSS at or under this many bytes is inlined into `<head>`. |
 | `cssAssetInlineLimit` | `number` | `2048` | Fonts and images referenced from CSS under this many bytes stay inline. |
 | `fontPreloads` | `number` | `3` | Latin font files preloaded from CSS. |
+| `css` | `object` | — | How `fyrqo build` writes the stylesheets. The dev server always writes one. |
+| `css.split` | `boolean` | `false` | `false`: one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import; the client router loads the next page's sheet before it swaps (RFC 0009). |
+| `css.shared` | `number` | `0.5` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout, `+error`, `+404` and `+loading` files always do. `1`: only those; `0`: every file. |
+| `css.warnConflicts` | `boolean` | `true` | With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them. |
 | `budgets` | `object` | — | Size budgets enforced by `fyrqo build`. |
 | `budgets.clientJs` | `number` | `30` | Brotli KB for all island JS together (every page and shared chunk). |
-| `budgets.css` | `number` | `20` | Brotli KB for CSS. |
+| `budgets.css` | `number` | `20` | Brotli KB for the CSS one page loads: the stylesheet, or with `css.split` the shared one and the largest route sheet. |
 | `sourcemap` | `boolean \| "hidden"` | `false` | Source maps of a production build: `'hidden'` writes them to `dist/sourcemaps/`, never served or linked, for an error reporter; `true` puts them next to the files, linked. The dev server always has them. |
 | `sbom` | `boolean` | `false` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json`: its npm packages as installed, the ones bundled into the browser build (marked `fyrqo:bundle: client`), and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
 | `navigation` | `"document" \| "client" \| object` | `"document"` | Same as `app.navigation`. |
@@ -421,6 +426,7 @@ Deploy-time overrides: `--mode` / `FYRQO_MODE`, `--port` / `PORT`, `--host` / `H
 | `navigation.viewTransition` | `boolean` | `true` | Animate page swaps. |
 | `navigation.showAfter` | `number` | `120` | Milliseconds before `<html data-nav>` is set. |
 | `navigation.prefetchTtl` | `number` | `30000` | Milliseconds a prefetched page stays fresh. |
+| `navigation.cssTimeout` | `number` | `3000` | Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. |
 | `port` | `number` | `3977` | Dev server port; preview uses the next one. |
 | `portAttempts` | `number` | `20` | Ports dev/preview try when the port is taken. |
 

@@ -1,0 +1,237 @@
+/**
+ * `css.split` (RFC 0009): which CSS files each route reaches, which of them go into the shared sheet, and where
+ * a page now gets two files in another order than the one stylesheet had them.
+ */
+import { dirname, resolve } from 'node:path'
+import type { BuildMetafile } from 'bun'
+import type { BoundaryFile, ScanResult } from '#router/scan'
+
+/** A page route and the files it is made of: its layouts from the root down, then its page. */
+export interface RouteSources {
+  pattern: string
+  files: string[]
+}
+
+/** The stylesheets of a split build: the shared one's files, and each route's own (shared ones left out). */
+export interface CssPlan {
+  shared: string[]
+  /** Route pattern → its own files, in its import order. A route with none is not listed. */
+  routes: Map<string, string[]>
+  /** The order one stylesheet would have them in: what a page's order is compared with. */
+  order: string[]
+}
+
+/** The module graph of a build, by absolute path, each module's imports in source order. */
+export function importGraph(metafile: BuildMetafile, base: string): Map<string, string[]> {
+  const graph = new Map<string, string[]>()
+  for (const [key, input] of Object.entries(metafile.inputs)) {
+    if (key.includes(':')) continue
+    graph.set(
+      resolve(base, key),
+      input.imports
+        .filter((i) => !i.external && !i.path.includes(':'))
+        .map((i) => resolve(base, i.path)),
+    )
+  }
+  return graph
+}
+
+/**
+ * The CSS files `roots` reach, in the order they apply: depth first, each module's imports in source order (as ES
+ * modules run), each file once.
+ */
+export function reachedCss(graph: Map<string, string[]>, roots: string[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const visit = (file: string): void => {
+    if (seen.has(file)) return
+    seen.add(file)
+    if (file.endsWith('.css')) {
+      out.push(file)
+      return
+    }
+    for (const next of graph.get(file) ?? []) visit(next)
+  }
+  for (const root of roots) visit(root)
+  return out
+}
+
+/**
+ * The page routes of a scan, with their files; and the files whose CSS any page may show: the root layout, the
+ * error and not-found pages with their layouts, and `+loading`.
+ */
+export function cssSources(
+  scan: ScanResult,
+  routesDir: string,
+): { routes: RouteSources[]; everywhere: string[] } {
+  const routes: RouteSources[] = []
+  const everywhere = new Set<string>()
+  // An error page shows under a URL that may match no route, so it links only the shared sheet: its layouts' CSS
+  // is shared too.
+  const boundary = (b: BoundaryFile): void => {
+    everywhere.add(b.file)
+    for (const l of b.layouts) everywhere.add(l)
+  }
+  for (const r of scan.routes) {
+    if (!r.page) continue
+    routes.push({ pattern: r.pattern, files: [...r.layouts, r.page] })
+    // The root layout wraps every page; the boundaries and `+loading` can show on any of them.
+    for (const l of r.layouts) if (dirname(l) === routesDir) everywhere.add(l)
+    for (const b of [r.error, r.notFound]) if (b) boundary(b)
+    if (r.loading) everywhere.add(r.loading)
+  }
+  for (const f of scan.fallbacks) for (const b of [f.error, f.notFound]) if (b) boundary(b)
+  for (const l of scan.loading) everywhere.add(l.file)
+  if (scan.notFound) everywhere.add(scan.notFound)
+  return { routes, everywhere: [...everywhere] }
+}
+
+/**
+ * The order one stylesheet has the CSS files in, from the import graph (not the order the bundler happened to load
+ * them in, which varies): `first` (`app.css`), then what the routes reach in their order, then the boundaries.
+ */
+export function oneSheetOrder(
+  graph: Map<string, string[]>,
+  sources: { routes: RouteSources[]; everywhere: string[] },
+  first: string[],
+): string[] {
+  const roots = [...sources.routes.flatMap((r) => r.files), ...sources.everywhere]
+  return [...new Set([...first, ...reachedCss(graph, roots)])]
+}
+
+/**
+ * Splits the CSS: `first` (`app.css`) and what `everywhere` reaches are shared, so is a file more than `threshold`
+ * of the routes reach (`css.shared`); the rest is each route's own. `order` is the one stylesheet's order, which
+ * the shared sheet keeps.
+ */
+export function planCss(
+  graph: Map<string, string[]>,
+  sources: { routes: RouteSources[]; everywhere: string[] },
+  first: string[],
+  order: string[],
+  threshold: number,
+): CssPlan {
+  const shared = new Set([...first, ...reachedCss(graph, sources.everywhere)])
+  const reached = sources.routes.map((r) => ({
+    pattern: r.pattern,
+    css: reachedCss(graph, r.files),
+  }))
+  const count = new Map<string, number>()
+  for (const r of reached) for (const f of r.css) count.set(f, (count.get(f) ?? 0) + 1)
+  for (const [f, n] of count) if (n / Math.max(1, reached.length) > threshold) shared.add(f)
+  const rank = (f: string): number => {
+    const i = order.indexOf(f)
+    return i < 0 ? order.length : i
+  }
+  const routes = new Map<string, string[]>()
+  for (const r of reached) {
+    const own = r.css.filter((f) => !shared.has(f))
+    if (own.length > 0) routes.set(r.pattern, own)
+  }
+  return { shared: [...shared].sort((a, b) => rank(a) - rank(b)), routes, order }
+}
+
+/** Opaque at-rules: what is inside them is not a style rule's selector (`@keyframes` steps, `@font-face`). */
+const OPAQUE =
+  /^@(?:-\w+-)?(?:keyframes|font-face|page|property|counter-style|font-feature-values)\b/i
+
+/** The selectors of a sheet's style rules (nested ones aside), each as written, minified. */
+export function selectors(css: string): Set<string> {
+  const out = new Set<string>()
+  /** For each open block: whether a selector inside it is one (`@media` yes; a style rule or `@keyframes` no). */
+  const open: boolean[] = []
+  let start = 0
+  for (let i = 0; i < css.length; i++) {
+    const c = css.charAt(i)
+    if (c === '"' || c === "'") {
+      for (i++; i < css.length && css.charAt(i) !== c; i++) if (css.charAt(i) === '\\') i++
+    } else if (c === '/' && css.charAt(i + 1) === '*') {
+      i = css.indexOf('*/', i + 2)
+      if (i < 0) break
+      i++
+      start = i + 1
+    } else if (c === '{') {
+      const prelude = css.slice(start, i).trim()
+      const counts = open.every(Boolean)
+      if (counts && prelude && !prelude.startsWith('@'))
+        for (const s of topLevel(prelude)) out.add(s.replace(/\s+/g, ' ').trim())
+      open.push(counts && prelude.startsWith('@') && !OPAQUE.test(prelude))
+      start = i + 1
+    } else if (c === '}') {
+      open.pop()
+      start = i + 1
+    } else if (c === ';') start = i + 1
+  }
+  return out
+}
+
+/** A selector list's parts, split at its top-level commas (not those in `:is(a, b)`). */
+function topLevel(list: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let from = 0
+  for (let i = 0; i < list.length; i++) {
+    const c = list.charAt(i)
+    if (c === '(' || c === '[') depth++
+    else if (c === ')' || c === ']') depth--
+    else if (c === ',' && depth === 0) {
+      parts.push(list.slice(from, i))
+      from = i + 1
+    }
+  }
+  parts.push(list.slice(from))
+  return parts.filter((p) => p.trim())
+}
+
+/** Two files that style the same selector and reach some pages in another order than one stylesheet had them. */
+export interface CssConflict {
+  /** The file that came first in the one stylesheet, and the one after it. */
+  files: [string, string]
+  selector: string
+  routes: string[]
+}
+
+/**
+ * Where splitting changes the cascade: on each route the shared files then its own, against `plan.order` (the one
+ * stylesheet's). Two files whose relative order flipped matter only when they style a selector in common.
+ */
+export function cssConflicts(
+  plan: CssPlan,
+  selectorsOf: (file: string) => Set<string>,
+): CssConflict[] {
+  /** By pair of files: the conflict, or `null` when they style nothing in common. */
+  const found = new Map<string, CssConflict | null>()
+  for (const [pattern, own] of plan.routes) {
+    const page = [...plan.shared, ...own]
+    for (let i = 0; i < page.length; i++)
+      for (let j = i + 1; j < page.length; j++) {
+        const a = page[i] ?? ''
+        const b = page[j] ?? ''
+        // `a` comes first on this page: the one stylesheet had `b` first.
+        if (plan.order.indexOf(a) <= plan.order.indexOf(b)) continue
+        const key = `${b}\n${a}`
+        let known = found.get(key)
+        if (known === undefined) {
+          const theirs = selectorsOf(a)
+          const selector = [...selectorsOf(b)].find((s) => theirs.has(s))
+          known = selector ? { files: [b, a], selector, routes: [] } : null
+          found.set(key, known)
+        }
+        known?.routes.push(pattern)
+      }
+  }
+  return [...found.values()].filter((c): c is CssConflict => c !== null)
+}
+
+/** The plan of a split build, from the server build's import graph and the routes it scanned. */
+export function splitCss(
+  metafile: BuildMetafile,
+  scan: ScanResult,
+  routesDir: string,
+  first: string[],
+  threshold: number,
+): CssPlan {
+  const graph = importGraph(metafile, process.cwd())
+  const sources = cssSources(scan, routesDir)
+  return planCss(graph, sources, first, oneSheetOrder(graph, sources, first), threshold)
+}
