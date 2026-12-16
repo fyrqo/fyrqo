@@ -36,6 +36,9 @@ jobs:
     name: Lint, typecheck, test, size
     needs: changes
     if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.docs == 'true'
+    # Writes the branch `preflight-results`.
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,27 +49,21 @@ jobs:
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
-      # The preflight's results (scripts/preflight-cache.ts): a unit whose inputs hash to a recorded pass is not run
-      # again. A pull request starts from main's last results, each later push from its own; main only reads main's.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .preflight/status.json
-            .preflight/coverage
-          key: preflight-check-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: preflight-check-
+      # The preflight's passes, kept on the branch `preflight-results` (scripts/preflight-results.ts): a unit whose
+      # inputs hash to a pass any run recorded (this pull request's, another's, main's) is not run again.
+      - run: bun scripts/preflight-results.ts pull
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       # The same units as `bun run preflight` locally: generated files, lint, both type checks, the feature's docs,
       # the unit tests by area with their coverage, the sizes.
       # --allow-incomplete: a test skipped for want of a tool on the runner, which CI has always let through.
       - run: "bun run preflight --allow-incomplete"
-      # Kept also when a unit failed or the run was cancelled: the passes recorded before it hold.
-      - if: always()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .preflight/status.json
-            .preflight/coverage
-          key: preflight-check-${{ github.sha }}-${{ github.run_attempt }}
+      # This run's passes onto the branch, also when a unit failed (the others' passes hold). A pull request from
+      # a fork has a read-only token: it reads the passes and keeps none.
+      - if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        run: bun scripts/preflight-results.ts push
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   # RFC 0017: the runtime against the PR's base on the same runner, as ratios. The table is in the job summary.
   bench:
@@ -108,6 +105,9 @@ jobs:
     name: Browser and adapter e2e
     needs: changes
     if: needs.changes.outputs.ts == 'true'
+    # Writes the branch `preflight-results`.
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,24 +126,21 @@ jobs:
         with:
           node-version: 22
       - run: bun install --frozen-lockfile
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .preflight/status.json
-            .preflight/coverage
-          key: preflight-e2e-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: preflight-e2e-
+      # The preflight's passes, kept on the branch `preflight-results` (scripts/preflight-results.ts): a unit whose
+      # inputs hash to a pass any run recorded (this pull request's, another's, main's) is not run again.
+      - run: bun scripts/preflight-results.ts pull
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       # One test file at a time, each skipped while nothing it reaches (and the browser, its fonts) changed.
       - run: "bun run preflight --e2e --no-main --allow-incomplete"
         env:
           CHROME_PATH: /usr/bin/google-chrome
-      - if: always()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .preflight/status.json
-            .preflight/coverage
-          key: preflight-e2e-${{ github.sha }}-${{ github.run_attempt }}
+      # This run's passes onto the branch, also when a unit failed (the others' passes hold). A pull request from
+      # a fork has a read-only token: it reads the passes and keeps none.
+      - if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        run: bun scripts/preflight-results.ts push
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   runtimes:
     name: Adapters on real runtimes (Node, Deno, workerd, Vercel Edge, Rust)
@@ -176,6 +173,9 @@ jobs:
     name: Rust crates (fmt, clippy, test, wasm32)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
+    # Writes the branch `preflight-results`.
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,27 +188,21 @@ jobs:
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
-      # The preflight's results (scripts/preflight-cache.ts): a unit whose inputs hash to a recorded pass is not run
-      # again. A pull request starts from main's last results, each later push from its own; main only reads main's.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .preflight/status.json
-            .preflight/coverage
-          key: preflight-rust-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: preflight-rust-
+      # The preflight's passes, kept on the branch `preflight-results` (scripts/preflight-results.ts): a unit whose
+      # inputs hash to a pass any run recorded (this pull request's, another's, main's) is not run again.
+      - run: bun scripts/preflight-results.ts pull
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       # fmt, clippy and the tests per crate, the feature builds (profilers, tls, fetch, the test hooks) and wasm32:
       # the preflight's Rust units, as `bun run preflight --rust` runs them; the parity runs have their own job.
       # --allow-incomplete: a test skipped for want of a tool on the runner, which CI has always let through.
       - run: "bun run preflight --rust --no-main --except=parity: --allow-incomplete"
-      # Kept also when a unit failed or the run was cancelled: the passes recorded before it hold.
-      - if: always()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .preflight/status.json
-            .preflight/coverage
-          key: preflight-rust-${{ github.sha }}-${{ github.run_attempt }}
+      # This run's passes onto the branch, also when a unit failed (the others' passes hold). A pull request from
+      # a fork has a read-only token: it reads the passes and keeps none.
+      - if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        run: bun scripts/preflight-results.ts push
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - run: cargo publish --workspace --dry-run
       # Spec types (TS, JSON Schema, Rust), Rust defaults and the config docs are generated: no drift.
       - run: bun run gen:check
@@ -217,6 +211,9 @@ jobs:
     name: TS ↔ Rust byte parity (examples/basic, rust-app, blog)
     needs: changes
     if: needs.changes.outputs.ts == 'true' || needs.changes.outputs.rust == 'true'
+    # Writes the branch `preflight-results`.
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,22 +225,19 @@ jobs:
         with:
           cache-directories: ~/.cache/fyrqo/cargo-target
       - run: bun install --frozen-lockfile
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .preflight/status.json
-            .preflight/coverage
-          key: preflight-parity-${{ github.sha }}-${{ github.run_attempt }}
-          restore-keys: preflight-parity-
+      # The preflight's passes, kept on the branch `preflight-results` (scripts/preflight-results.ts): a unit whose
+      # inputs hash to a pass any run recorded (this pull request's, another's, main's) is not run again.
+      - run: bun scripts/preflight-results.ts pull
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       # One example at a time, each skipped while nothing it builds from changed (`bun run e2e:rust` runs them all).
       - run: "bun run preflight --rust --no-main --only=parity: --allow-incomplete"
-      - if: always()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .preflight/status.json
-            .preflight/coverage
-          key: preflight-parity-${{ github.sha }}-${{ github.run_attempt }}
+      # This run's passes onto the branch, also when a unit failed (the others' passes hold). A pull request from
+      # a fork has a read-only token: it reads the passes and keeps none.
+      - if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        run: bun scripts/preflight-results.ts push
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   server:
     name: Server conformance (Bun, Node, Deno, Rust)

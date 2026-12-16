@@ -119,6 +119,8 @@ describe('hashes', () => {
       'gen-check',
       'test:scripts/code-scanning',
       'test:scripts/preflight-cache',
+      // It imports preflight-cache.ts, whose registry.config.ts names docs/.
+      'test:scripts/preflight-results',
       // It lists the package's exports with the registry's workspace, whose config names docs/.
       'test:scripts/public-types',
       'test:scripts/registry',

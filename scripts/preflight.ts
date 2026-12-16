@@ -24,8 +24,8 @@
  * Every unit run is added to `.preflight/history.jsonl` with its duration and peak memory: a unit much slower or
  * heavier than its recent passes on this machine is reported (`slower …`), and so is one that passed and failed on
  * the same inputs (`flaky …`). Both are warnings (`scripts/preflight-history.ts`).
- * CI runs these same units with the same store, kept between its runs (`actions/cache`, ci.yml): a pull request
- * runs only the units its changes reach, starting from main's passes, and each push to it from the last one's.
+ * CI runs these same units, and keeps their passes on the branch `preflight-results` (scripts/preflight-results.ts):
+ * a unit any run passed with the same inputs (a pull request's, main's) is not run again, by any later run.
  *   bun run preflight --rust --no-main --except=parity:   a job's units alone (CI's jobs run in parallel)
  *   bun run preflight --rust --no-main --only=parity:     `--only` and `--except` take unit id prefixes, by commas
  * Under `CI`, the log of a unit that did not pass is printed, since the runner's files are gone after the run.
