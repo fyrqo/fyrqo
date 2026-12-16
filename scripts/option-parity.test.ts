@@ -43,6 +43,10 @@ const OPTIONS = [
 const ONE_SIDED: Record<string, string> = {
   'ServeOptions.perProcess':
     'TS workers are processes, so it warns that in-memory state is split; Rust workers are threads of one process',
+  'ServeOptions.restartDelay':
+    'TS workers are processes (Deno: threads) a supervisor starts again; Rust workers are threads of one process',
+  'TlsOptions.altSvcMaxAge':
+    'what `Alt-Svc` announces of HTTP/3, which only the Rust server has; TS hosts say so at start',
   'CacheOptions.maxHosts':
     'TS bounds the hosts it remembers for stores without keys(); the Rust stores list their keys',
   'FetchOptions.idlePerHost':

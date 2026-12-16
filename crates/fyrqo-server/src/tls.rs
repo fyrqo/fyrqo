@@ -372,8 +372,9 @@ pub fn http3(tls: &TlsOptions) -> bool {
     tls.http3.unwrap_or(d::TLS_HTTP3)
 }
 
-/// The `Alt-Svc` value that tells browsers HTTP/3 is on this port.
-pub fn alt_svc(port: u16) -> http::HeaderValue {
-    http::HeaderValue::from_str(&format!("h3=\":{port}\"; ma={}", d::ALT_SVC_MAX_AGE))
+/// The `Alt-Svc` value that tells browsers HTTP/3 is on this port, for `server.tls.altSvcMaxAge` seconds.
+pub fn alt_svc(port: u16, tls: &TlsOptions) -> http::HeaderValue {
+    let max_age = tls.alt_svc_max_age.unwrap_or(d::ALT_SVC_MAX_AGE);
+    http::HeaderValue::from_str(&format!("h3=\":{port}\"; ma={max_age}"))
         .unwrap_or_else(|_| http::HeaderValue::from_static("clear"))
 }

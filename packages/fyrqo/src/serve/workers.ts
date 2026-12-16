@@ -1,4 +1,4 @@
-import { ENV_WORKERS } from '#config/defaults'
+import { ENV_WORKERS, WORKER_RESTART_DELAY } from '#config/defaults'
 
 /** `server.workers`: `'auto'` (every core the process may use) or a count. */
 export type Workers = 'auto' | number
@@ -8,6 +8,11 @@ export function parseWorkers(value: string): Workers | undefined {
   if (value === 'auto') return 'auto'
   const n = Number(value)
   return Number.isInteger(n) && n >= 1 ? n : undefined
+}
+
+/** `server.restartDelay`: milliseconds before a worker that died is started again. */
+export function restartDelay(opts: { restartDelay?: number | undefined }): number {
+  return Math.max(0, opts.restartDelay ?? WORKER_RESTART_DELAY)
 }
 
 /** What the host can do: the cores this process may use, and whether processes can share one port. */

@@ -208,16 +208,24 @@ const scriptKey = (r: ReportedScript): string =>
 const reported = new Set<string>()
 let warnedFull = false
 
-/** The differences not reported yet, now remembered as reported. Past the bound, none (said once). */
-export function unreported(build: string, route: string, found: Differences): Differences {
+/**
+ * The differences not reported yet, now remembered as reported. Past `max` remembered (`security.reportMaxEntries`),
+ * none (said once).
+ */
+export function unreported(
+  build: string,
+  route: string,
+  found: Differences,
+  max = SECURITY_REPORT_MAX_ENTRIES,
+): Differences {
   const fresh = <T>(items: T[], key: (item: T) => string): T[] =>
     items.filter((item) => {
       const k = `${build}\n${route}\n${key(item)}`
       if (reported.has(k)) return false
-      if (reported.size >= SECURITY_REPORT_MAX_ENTRIES) {
+      if (reported.size >= max) {
         if (!warnedFull)
           console.warn(
-            `[fyrqo] security.report: ${SECURITY_REPORT_MAX_ENTRIES} differences reported; this process reports no new ones.`,
+            `[fyrqo] security.report: ${max} differences reported; this process reports no new ones (security.reportMaxEntries).`,
           )
         warnedFull = true
         return false
@@ -279,7 +287,12 @@ export function checkPage(
     const text = await html
     const scripts =
       text === undefined ? [] : await scriptDifferences(inventory, route, pageScripts(text))
-    const found = unreported(inventory.build, route, { scripts, headers: changed })
+    const found = unreported(
+      inventory.build,
+      route,
+      { scripts, headers: changed },
+      target.options.maxEntries,
+    )
     if (found.scripts.length === 0 && found.headers.length === 0) return
     deliver(
       {

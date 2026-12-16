@@ -1043,6 +1043,9 @@ export async function build(
       ? {
           securityReport: {
             ...(typeof report === 'string' ? { url: report } : {}),
+            ...(security.reportMaxEntries === undefined
+              ? {}
+              : { maxEntries: security.reportMaxEntries }),
             inventory,
           },
         }

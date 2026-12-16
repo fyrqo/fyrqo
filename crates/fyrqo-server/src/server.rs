@@ -216,12 +216,17 @@ pub fn telemetry_of(options: &ServeOptions) -> Result<Option<Telemetry>, String>
         .map(|h| h.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
         .unwrap_or_default();
     headers.extend(crate::otlp::otel_headers(setting(options, d::OTEL_HEADERS_ENV).as_deref()));
+    let count = |k: &str, default: u64| o.get(k).and_then(serde_json::Value::as_u64).unwrap_or(default);
     Ok(Some(Telemetry {
-        exporter: crate::otlp::Exporter::new(&endpoint, service, headers)?,
+        exporter: crate::otlp::Exporter::new(
+            &endpoint,
+            service,
+            headers,
+            count("batch", d::OTLP_BATCH),
+            count("queue", d::OTLP_QUEUE),
+        )?,
         sample: o.get("sample").and_then(serde_json::Value::as_f64).unwrap_or(d::TELEMETRY_SAMPLE as f64),
-        interval: std::time::Duration::from_millis(
-            o.get("interval").and_then(serde_json::Value::as_u64).unwrap_or(d::OTLP_INTERVAL),
-        ),
+        interval: std::time::Duration::from_millis(count("interval", d::OTLP_INTERVAL)),
         since: crate::otlp::now_nanos(),
     }))
 }
@@ -278,6 +283,10 @@ impl Server {
                 path: o.get("path").and_then(|v| v.as_str()).unwrap_or(d::PROFILE_PATH).to_string(),
                 heap: open,
                 cpu: open,
+                cpu_max: o
+                    .get("cpuMaxSeconds")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(d::PROFILE_CPU_MAX_SECONDS),
                 timing: open,
                 slow: o.get("slow").and_then(serde_json::Value::as_f64),
                 token,
@@ -663,7 +672,10 @@ impl Server {
         let _permit = match &self.capacity {
             Some(c) => match c.admit().await {
                 Some(p) => Some(p),
-                None => return (crate::capacity::busy(), id, ip, log_path),
+                None => {
+                    let retry_after = self.options.retry_after.unwrap_or(d::CAPACITY_RETRY_AFTER);
+                    return (crate::capacity::busy(retry_after), id, ip, log_path);
+                }
             },
             None => None,
         };

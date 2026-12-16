@@ -181,3 +181,38 @@ async fn audit_events_carry_the_trace_id() {
         events[0]
     );
 }
+
+/// The spans in each send to `/v1/traces`, in order.
+fn spans_per_send(sent: &Sent) -> Vec<usize> {
+    let sent = sent.lock().unwrap();
+    sent.iter()
+        .filter(|(head, _)| head.starts_with("POST /v1/traces "))
+        .map(|(_, b)| b.matches("\"spanId\"").count())
+        .collect()
+}
+
+#[tokio::test]
+async fn batch_and_queue_bound_the_spans_per_send_and_held() {
+    // `batch: 1`: each span is sent on its own, as soon as it ends.
+    let (endpoint, sent) = collector().await;
+    let options =
+        ServeOptions::from_json(&serde_json::json!({ "telemetry": { "endpoint": endpoint, "batch": 1 } }).to_string())
+            .unwrap();
+    let s = Server::new(Arc::new(app()), options);
+    for _ in 0..2 {
+        s.fetch(get("/cart", &[("traceparent", PARENT)]), None).await;
+    }
+    assert_eq!(spans_per_send(&sent), [1, 1]);
+    // `queue: 1`: while nothing is sent, only the newest span is held.
+    let (endpoint, sent) = collector().await;
+    let options = ServeOptions::from_json(
+        &serde_json::json!({ "telemetry": { "endpoint": endpoint, "batch": 10, "queue": 1 } }).to_string(),
+    )
+    .unwrap();
+    let s = Server::new(Arc::new(app()), options);
+    for _ in 0..3 {
+        s.fetch(get("/cart", &[("traceparent", PARENT)]), None).await;
+    }
+    s.flush_telemetry().await;
+    assert_eq!(spans_per_send(&sent), [1]);
+}

@@ -793,6 +793,12 @@ const ScriptInventory = s
 const SecurityReportOptions = s
   .object({
     url: s.string().optional().describe('Where each report is posted, as JSON.'),
+    maxEntries: u64()
+      .min(1)
+      .optional()
+      .describe(
+        'Differences one process remembers, each reported once; past it, none new are reported (said once). Default 1000.',
+      ),
     inventory: ScriptInventory,
   })
   .named('SecurityReportOptions')
@@ -930,6 +936,11 @@ const AppOptions = s
       .optional()
       .describe(
         'Milliseconds a page may wait for its data (loaders, `<Await>`, async components). Past it, the page fails with 504, or a streamed region keeps its fallback. Default 10 000.',
+      ),
+    deferMaxTasks: u64()
+      .optional()
+      .describe(
+        '`ctx.defer` tasks running at once per instance; past it, a response waits for its own deferred work (back-pressure, nothing dropped). `0`: every response waits for its own. Default 1024.',
       ),
     trailingSlash: TrailingSlash.optional().describe('Default `never`.'),
     csrf: s
@@ -1235,6 +1246,11 @@ const TlsOptions = s
       .describe(
         'HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start.',
       ),
+    altSvcMaxAge: u64()
+      .optional()
+      .describe(
+        'Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day.',
+      ),
     reload: u64()
       .optional()
       .describe(
@@ -1320,7 +1336,21 @@ const ServeOptions = s
     queue: u64()
       .optional()
       .describe(
-        'Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024.',
+        'Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024.',
+      ),
+    reserveInterval: u64()
+      .min(1)
+      .optional()
+      .describe(
+        'Milliseconds between two measurements of the CPU the server uses, for `reserve`. Default 1000.',
+      ),
+    retryAfter: u64()
+      .optional()
+      .describe('`Retry-After` seconds of the `503` a full `queue` answers. Default 1.'),
+    restartDelay: u64()
+      .optional()
+      .describe(
+        'Milliseconds before a TypeScript worker process (or Deno thread) that died is started again. Default 1000.',
       ),
     perProcess: s
       .array(s.string())
@@ -1374,6 +1404,12 @@ const ServeOptions = s
           path: s.string().optional(),
           heap: s.boolean().optional(),
           cpu: s.boolean().optional(),
+          cpuMaxSeconds: u64()
+            .min(1)
+            .optional()
+            .describe(
+              'The longest CPU profile one request may ask for (`?cpu=<seconds>`). Default 60.',
+            ),
           slow: nonNeg().optional(),
         }),
       ])
@@ -1389,6 +1425,16 @@ const ServeOptions = s
           serviceName: s.string().optional(),
           headers: s.record(s.string()).optional(),
           interval: nonNeg().optional(),
+          batch: u64()
+            .min(1)
+            .optional()
+            .describe('Spans per request to the collector. Default 512.'),
+          queue: u64()
+            .min(1)
+            .optional()
+            .describe(
+              'Spans held while the collector is slow or away; past it the oldest go. Default 2048.',
+            ),
           sample: s.number().min(0).max(1).optional(),
         }),
       ])

@@ -284,8 +284,8 @@ It costs the page nothing:
   where the host has it); a streamed page is read from a copy as it is sent.
 - Each route's allowed set is made once, from the inventory; a page is one scan of its `<script>` tags and island
   modules, and a SHA-256 of each inline script.
-- Each difference is reported once per route and process. A process remembers at most 1,000 (RFC 0017); past them it
-  says so once and reports no new ones.
+- Each difference is reported once per route and process. A process remembers at most 1,000
+  (`security.reportMaxEntries`, RFC 0017); past them it says so once and reports no new ones.
 - Off in dev, and off outside the strict preset unless `report` is set. `report: false` turns it off in the preset.
 
 Not compared: pages served as files (prerendered pages a static host or the file server sends), and the HTML of an

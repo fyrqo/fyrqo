@@ -12,6 +12,7 @@ function app(options: {
   hooks?: Hooks
   layout?: Partial<LayoutModule>
   endpoint?: RouteDef['endpoint']
+  options?: Parameters<typeof createHandler>[0]['options']
 }) {
   const layouts: LayoutModule[] = options.layout
     ? [{ default: () => null as never, ...options.layout }]
@@ -27,6 +28,7 @@ function app(options: {
       },
     ],
     ...(options.hooks ? { hooks: options.hooks } : {}),
+    ...(options.options ? { options: options.options } : {}),
   })
 }
 const get = (h: ReturnType<typeof app>, init?: RequestInit) =>
@@ -199,6 +201,36 @@ describe('before and after hooks (RFC 0019 §6)', () => {
     expect(await (await response).text()).toBe('ok')
     await Promise.all(tasks)
     expect(done).toBe(BACKGROUND_MAX_TASKS + 1)
+  })
+
+  test('app.deferMaxTasks sets the bound: with 0, a response waits for its own deferred work', async () => {
+    let open = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    let done = 0
+    const h = app({
+      options: { deferMaxTasks: 0 },
+      endpoint: {
+        GET: (ctx) => {
+          ctx.defer(async () => {
+            await gate
+            done++
+          })
+          return new Response('ok')
+        },
+      },
+    })
+    let answered = false
+    const response = get(h).then((r) => {
+      answered = true
+      return r
+    })
+    await Bun.sleep(20)
+    expect(answered).toBe(false)
+    open()
+    expect(await (await response).text()).toBe('ok')
+    expect(done).toBe(1)
   })
 })
 

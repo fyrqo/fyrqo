@@ -15,6 +15,8 @@ pub struct Profile {
     pub heap: bool,
     /// CPU profiles are served: with a token, or in `dev`.
     pub cpu: bool,
+    /// `profile.cpuMaxSeconds`: the longest CPU profile one request may ask for.
+    pub cpu_max: u64,
     /// `Server-Timing` is sent: to requests with the token, or in `dev` when none is set.
     pub timing: bool,
     /// `profile.slow`: requests slower than this many milliseconds are logged with their phases.
@@ -59,10 +61,10 @@ pub fn heap_profile() -> Option<String> {
     None
 }
 
-/// The seconds `?cpu=<seconds>` asks for: digits with an optional fraction, more than 0 and at most
-/// `PROFILE_CPU_MAX_SECONDS`; `?cpu` alone is `PROFILE_CPU_SECONDS`. `None` for anything else (`fyrqo/serve` reads it
+/// The seconds `?cpu=<seconds>` asks for: digits with an optional fraction, more than 0 and at most `max`
+/// (`profile.cpuMaxSeconds`); `?cpu` alone is `PROFILE_CPU_SECONDS`. `None` for anything else (`fyrqo/serve` reads it
 /// by the same rule).
-pub fn cpu_seconds(value: &str) -> Option<f64> {
+pub fn cpu_seconds(value: &str, max: u64) -> Option<f64> {
     if value.is_empty() {
         return Some(d::PROFILE_CPU_SECONDS as f64);
     }
@@ -72,7 +74,7 @@ pub fn cpu_seconds(value: &str) -> Option<f64> {
         return None;
     }
     let n: f64 = value.parse().ok()?;
-    (n > 0.0 && n <= d::PROFILE_CPU_MAX_SECONDS as f64).then_some(n)
+    (n > 0.0 && n <= max as f64).then_some(n)
 }
 
 /// A CPU profile for `?cpu=<value>`: pprof's gzipped protobuf, or the status and message that refuse it (the same
@@ -82,11 +84,8 @@ pub async fn cpu_profile(p: &Profile, value: &str) -> Result<Vec<u8>, (u16, Stri
     if !p.cpu {
         return Err((404, "CPU profiles need FYRQO_PROFILE_TOKEN outside dev.".into()));
     }
-    let Some(seconds) = cpu_seconds(value) else {
-        return Err((
-            400,
-            format!("?cpu takes the seconds to sample: more than 0 and at most {}.", d::PROFILE_CPU_MAX_SECONDS),
-        ));
+    let Some(seconds) = cpu_seconds(value, p.cpu_max) else {
+        return Err((400, format!("?cpu takes the seconds to sample: more than 0 and at most {}.", p.cpu_max)));
     };
     #[cfg(feature = "cpu-profile")]
     return cpu::sample(seconds).await;

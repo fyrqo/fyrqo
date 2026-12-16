@@ -993,8 +993,9 @@ export function createHandler(app: App): Handler {
       console.error('[fyrqo] audit failed:', e)
     }
   }
-  /** Deferred work (`ctx.defer`, `background()`) still running, across requests. */
+  /** Deferred work (`ctx.defer`, `background()`) still running, across requests; past `app.deferMaxTasks`, it waits. */
   let pending = 0
+  const deferMax = app.options?.deferMaxTasks ?? BACKGROUND_MAX_TASKS
   /** Logs an unexpected error and tells `handleError`, which can't break the answer. */
   const report = (
     error: unknown,
@@ -1617,7 +1618,7 @@ export function createHandler(app: App): Handler {
         .finally(() => {
           pending--
         })
-      if (++pending > BACKGROUND_MAX_TASKS) waitFor.push(run)
+      if (++pending > deferMax) waitFor.push(run)
       waitUntil(platform, run)
     }
     const reading = sessions
@@ -1683,7 +1684,7 @@ export function createHandler(app: App): Handler {
   /**
    * Runs a request's answer in its scope: one instance of each store for its hooks, guards, loaders, actions,
    * endpoints and renders (made here, so a render's copy of the scope shares it), the session's part only when there
-   * is one. Waits for the deferred work past `BACKGROUND_MAX_TASKS`, then writes the session.
+   * is one. Waits for the deferred work past `app.deferMaxTasks`, then writes the session.
    */
   async function inRequest(
     url: URL,

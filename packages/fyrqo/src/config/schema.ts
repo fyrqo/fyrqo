@@ -3,7 +3,16 @@
  * path, and to generate the options reference in the docs.
  */
 export type Spec =
-  | { type: 'string' | 'number' | 'boolean' | 'function' | 'any'; doc?: string; default?: unknown }
+  | { type: 'string' | 'boolean' | 'function' | 'any'; doc?: string; default?: unknown }
+  | {
+      type: 'number'
+      doc?: string
+      default?: unknown
+      /** The smallest value allowed. */
+      min?: number
+      /** Whole numbers only. */
+      integer?: boolean
+    }
   | {
       type: 'enum'
       values: readonly (string | number | boolean | null)[]
@@ -67,11 +76,18 @@ function check(value: unknown, spec: Spec, path: string, out: Issue[]): void {
   switch (spec.type) {
     case 'any':
       return
-    case 'string':
     case 'number':
+      if (typeof value !== 'number' || Number.isNaN(value)) fail()
+      else if ((spec.integer && !Number.isInteger(value)) || value < (spec.min ?? -Infinity))
+        out.push({
+          path,
+          message: `expected ${spec.integer ? 'a whole number' : 'a number'}${spec.min === undefined ? '' : ` of at least ${spec.min}`}, got ${value}`,
+        })
+      return
+    case 'string':
     case 'boolean':
     case 'function':
-      if (typeof value !== spec.type || (spec.type === 'number' && Number.isNaN(value))) fail()
+      if (typeof value !== spec.type) fail()
       return
     case 'enum':
       if (!spec.values.includes(value as never)) fail()

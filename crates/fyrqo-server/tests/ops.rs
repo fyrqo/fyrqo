@@ -210,10 +210,17 @@ async fn cpu_profiles_want_the_token_and_bounded_seconds() {
         assert_eq!(r.status(), 400, "{bad}");
         assert!(text(r).await.contains("at most 60"), "{bad}");
     }
-    assert_eq!(fyrqo_server::profile::cpu_seconds(""), Some(5.0));
-    assert_eq!(fyrqo_server::profile::cpu_seconds("0.25"), Some(0.25));
-    assert_eq!(fyrqo_server::profile::cpu_seconds("60"), Some(60.0));
-    assert_eq!(fyrqo_server::profile::cpu_seconds("60.5"), None);
+    assert_eq!(fyrqo_server::profile::cpu_seconds("", 60), Some(5.0));
+    assert_eq!(fyrqo_server::profile::cpu_seconds("0.25", 60), Some(0.25));
+    assert_eq!(fyrqo_server::profile::cpu_seconds("60", 60), Some(60.0));
+    assert_eq!(fyrqo_server::profile::cpu_seconds("60.5", 60), None);
+    // `profile.cpuMaxSeconds` sets the bound.
+    let short =
+        server(App::builder().build().unwrap(), serde_json::json!({ "profile": { "cpuMaxSeconds": 2 }, "env": env }));
+    let r = short.fetch(get("/_fyrqo/profile?cpu=3", &auth), None).await;
+    assert_eq!(r.status(), 400);
+    assert_eq!(text(r).await, "?cpu takes the seconds to sample: more than 0 and at most 2.");
+    assert_eq!(fyrqo_server::profile::cpu_seconds("2.5", 2), None);
     // The query is percent-decoded, as `URLSearchParams` does: `?cpu=%35` is 5 seconds, and `?cpu=%30.%35` 0.5.
     // Past the bounds check either way: without the profiler 501, with it a profile (the 409 test runs one).
     #[cfg(not(feature = "cpu-profile"))]

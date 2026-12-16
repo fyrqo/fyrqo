@@ -5,7 +5,12 @@ import { join } from 'node:path'
 import { parseArgs, withDeployArgs } from '../../src/serve/args.ts'
 import { Capacity } from '../../src/serve/capacity.ts'
 import { createServer } from '../../src/serve/server.ts'
-import { parseWorkers, perProcessWarning, workerCount } from '../../src/serve/workers.ts'
+import {
+  parseWorkers,
+  perProcessWarning,
+  restartDelay,
+  workerCount,
+} from '../../src/serve/workers.ts'
 
 describe('admission (RFC 0026)', () => {
   test('below the limit nothing waits; at it, requests queue up to `queue`, then are refused', async () => {
@@ -76,6 +81,44 @@ describe('admission (RFC 0026)', () => {
     expect(text).toContain('fyrqo_requests_total{method="GET",route="",status="200"} 2')
   })
 
+  test('retryAfter: the Retry-After of a full queue', async () => {
+    const capacity = new Capacity(0.1, 0)
+    let open = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const s = createServer(
+      async () => {
+        await gate
+        return new Response('done')
+      },
+      { retryAfter: 7 },
+      { capacity },
+    )
+    capacity.setLimit(1)
+    const first = s.fetch(new Request('http://x/a'))
+    const full = await s.fetch(new Request('http://x/b'))
+    expect([full.status, full.headers.get('retry-after')]).toEqual([503, '7'])
+    open()
+    expect(await (await first).text()).toBe('done')
+  })
+
+  test('reserveInterval: how often the CPU is measured', async () => {
+    const capacity = new Capacity(0.1, 10)
+    for (let i = 0; i < 10; i++) capacity.admit()
+    // Each reading: a second of CPU more, far above the target.
+    let used = 0
+    const cpu = (): number => {
+      used += 1_000_000
+      return used
+    }
+    const s = createServer(() => new Response('ok'), { reserveInterval: 5 }, { capacity, cpu })
+    // Measured every 5 ms, not every second: the limit has come down already.
+    for (let i = 0; i < 100 && capacity.limit === Number.POSITIVE_INFINITY; i++) await Bun.sleep(5)
+    expect(capacity.limit).toBeLessThan(10)
+    s.drain()
+  })
+
   test('the reserve is off without a CPU clock, or with reserve 0', async () => {
     const s = createServer(() => new Response('ok'), { reserve: 0 }, { cpu: () => 0 })
     expect((await s.fetch(new Request('http://x/'))).status).toBe(200)
@@ -117,6 +160,12 @@ describe('workers', () => {
     expect(refused.note).toContain('Bun on darwin')
     expect(workerCount('auto', 0, linux)).toEqual({ count: 1 })
     expect(workerCount(2, 0, linux).note).toContain('fixed port')
+  })
+
+  test('restartDelay: how long a worker that died waits to start again', () => {
+    expect(restartDelay({})).toBe(1000)
+    expect(restartDelay({ restartDelay: 0 })).toBe(0)
+    expect(restartDelay({ restartDelay: 250 })).toBe(250)
   })
 
   test('state kept per process is said once, with how to share it', () => {

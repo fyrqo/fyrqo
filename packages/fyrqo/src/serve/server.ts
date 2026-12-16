@@ -2,6 +2,8 @@ import { readEnv, resolveEnv, type Stage, type TraceContext, traceFor } from '#c
 import {
   BODY_LIMIT,
   CACHE_STATE_HEADER,
+  CAPACITY_INTERVAL,
+  CAPACITY_RETRY_AFTER,
   COMPRESSION,
   ENV_STAGE,
   HEALTH_PATH,
@@ -11,8 +13,11 @@ import {
   OTEL_ENDPOINT_ENV,
   OTEL_HEADERS_ENV,
   OTEL_SERVICE_NAME_ENV,
+  OTLP_BATCH,
   OTLP_ENDPOINT,
   OTLP_INTERVAL,
+  OTLP_QUEUE,
+  PROFILE_CPU_MAX_SECONDS,
   PROFILE_PATH,
   PROFILE_TOKEN_ENV,
   READY_PATH,
@@ -121,7 +126,10 @@ export function profileOf(
   stage: Stage,
   tokenSet: unknown,
 ): Profile | null {
-  const on = feature<{ path?: string; heap?: boolean; slow?: number }>(option, stage)
+  const on = feature<{ path?: string; heap?: boolean; cpuMaxSeconds?: number; slow?: number }>(
+    option,
+    stage,
+  )
   if (!on) return null
   const token = typeof tokenSet === 'string' ? tokenSet : ''
   const open = token !== '' || stage === 'dev'
@@ -130,6 +138,7 @@ export function profileOf(
     token,
     heap: open,
     cpu: open,
+    cpuMax: on.cpuMaxSeconds ?? PROFILE_CPU_MAX_SECONDS,
     timing: open,
     ...(typeof on.slow === 'number' ? { slow: on.slow } : {}),
   }
@@ -177,6 +186,8 @@ export function createServer(
     serviceName?: string
     headers?: Record<string, string>
     interval?: number
+    batch?: number
+    queue?: number
     sample?: number
   }>(options.telemetry, stage)
   // Telemetry sends the metrics too, whether or not they are also served to a scraper.
@@ -215,7 +226,15 @@ export function createServer(
     internals.capacity ??
     (reserve > 0 && internals.cpu ? new Capacity(reserve, options.queue ?? SERVER_QUEUE) : null)
   const unwatch =
-    capacity && internals.cpu ? watchCpu(capacity, internals.cpu, internals.cores ?? 1) : null
+    capacity && internals.cpu
+      ? watchCpu(
+          capacity,
+          internals.cpu,
+          internals.cores ?? 1,
+          Math.max(1, options.reserveInterval ?? CAPACITY_INTERVAL),
+        )
+      : null
+  const retryAfter = options.retryAfter ?? CAPACITY_RETRY_AFTER
 
   let draining = false
   let inflight = 0
@@ -250,6 +269,8 @@ export function createServer(
           setting(OTEL_SERVICE_NAME_ENV) ?? telemetry.serviceName ?? TELEMETRY_SERVICE_NAME,
         headers: { ...telemetry.headers, ...otelHeaders(setting(OTEL_HEADERS_ENV)) },
         fetch: internals.fetch ?? fetch,
+        batch: Math.max(1, telemetry.batch ?? OTLP_BATCH),
+        queue: Math.max(1, telemetry.queue ?? OTLP_QUEUE),
         metrics: metrics
           ? () => ({ snapshot: metrics.snapshot(), inflight, start: metricsSince })
           : undefined,
@@ -371,7 +392,7 @@ export function createServer(
       return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
     let admitted = capacity.admit()
     if (typeof admitted !== 'boolean') admitted = await admitted
-    if (!admitted) return { response: busy(), id, ip }
+    if (!admitted) return { response: busy(retryAfter), id, ip }
     try {
       return { response: await run(request, id, ip, upgrade, trace, observe, peer), id, ip }
     } finally {

@@ -150,7 +150,7 @@ what a hook adds. `sequence(a, b)` keeps what `a` and `b` add.
 - **`ctx.defer(task)`** does the same from a handler or hook: `ctx.defer(() => sendEmail(user))`.
 
 The host keeps such work alive (`waitUntil` on Workers, Vercel and Netlify; Fyrqo's server finishes it before a
-graceful stop). A failure goes to `handleError` with `where: 'background'`. At most `BACKGROUND_MAX_TASKS` (1024) run at
+graceful stop). A failure goes to `handleError` with `where: 'background'`. At most `app.deferMaxTasks` (1024) run at
 once per process: past that, a response waits for its own deferred work, so nothing is dropped and memory stays bounded.
 
 ### Channel connections

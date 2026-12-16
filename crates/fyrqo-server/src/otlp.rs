@@ -4,7 +4,6 @@
 
 use crate::metrics::Snapshot;
 use crate::trace::TraceContext;
-use fyrqo::defaults as d;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -72,6 +71,10 @@ pub struct Exporter {
     url: String,
     service: String,
     headers: Vec<(String, String)>,
+    /// `telemetry.batch`: spans per request to the collector.
+    batch: usize,
+    /// `telemetry.queue`: spans held while the collector is slow or away; past it the oldest go.
+    bound: usize,
     queue: Mutex<VecDeque<ServerSpan>>,
     /// Spans dropped because the collector could not keep up (the queue is bounded).
     pub dropped: AtomicU64,
@@ -80,12 +83,22 @@ pub struct Exporter {
 }
 
 impl Exporter {
-    pub fn new(url: &str, service: String, headers: Vec<(String, String)>) -> Result<Exporter, String> {
+    /// An exporter to `url` that sends `batch` spans per request and holds at most `queue` (both at least 1).
+    pub fn new(
+        url: &str,
+        service: String,
+        headers: Vec<(String, String)>,
+        batch: u64,
+        queue: u64,
+    ) -> Result<Exporter, String> {
+        let size = |n: u64| usize::try_from(n.max(1)).unwrap_or(usize::MAX);
         Ok(Exporter {
             endpoint: Endpoint::parse(url)?,
             url: url.to_string(),
             service,
             headers,
+            batch: size(batch),
+            bound: size(queue),
             queue: Mutex::new(VecDeque::new()),
             dropped: AtomicU64::new(0),
             failing: AtomicBool::new(false),
@@ -108,11 +121,11 @@ impl Exporter {
         }
         let mut q = self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         q.push_back(span);
-        if q.len() as u64 > d::OTLP_QUEUE {
+        if q.len() > self.bound {
             q.pop_front();
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
-        q.len() as u64 >= d::OTLP_BATCH
+        q.len() >= self.batch
     }
 
     /// The OTLP JSON for `spans`.
@@ -229,7 +242,7 @@ impl Exporter {
         loop {
             let batch: Vec<ServerSpan> = {
                 let mut q = self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let n = q.len().min(usize::try_from(d::OTLP_BATCH).unwrap_or(512));
+                let n = q.len().min(self.batch);
                 q.drain(..n).collect()
             };
             if batch.is_empty() {

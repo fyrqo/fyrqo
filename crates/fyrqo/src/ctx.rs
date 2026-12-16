@@ -75,6 +75,8 @@ pub struct Ctx {
     pub(crate) audit_sink: Option<crate::app::AuditFn>,
     /// `handleError` from hooks: where a failure of deferred work (`ctx.defer`) is reported.
     pub(crate) on_error: Option<crate::app::ErrorFn>,
+    /// `app.deferMaxTasks`: deferred tasks running at once per instance; past it, `defer` awaits its task.
+    pub(crate) defer_max: usize,
     /// What this request tells the server in front (its route, its phases), when asked or in dev. Shared by the copies
     /// made past routing.
     pub(crate) observed: Option<Arc<crate::timing::Observed>>,
@@ -120,6 +122,7 @@ impl Ctx {
             request_id: Arc::default(),
             audit_sink: None,
             on_error: None,
+            defer_max: usize::try_from(crate::defaults::BACKGROUND_MAX_TASKS).unwrap_or(usize::MAX),
             observed: None,
             codecs: std::sync::OnceLock::new(),
         }
@@ -176,6 +179,7 @@ impl Ctx {
             request_id: self.request_id.clone(),
             audit_sink: self.audit_sink.clone(),
             on_error: self.on_error.clone(),
+            defer_max: self.defer_max,
             observed: self.observed.clone(),
             codecs: self.codecs.clone(),
         })
@@ -372,7 +376,7 @@ impl Ctx {
 
     /// `ctx.defer(task)`: runs `task` after the response has been sent, never delaying it (the host keeps it
     /// alive; servers finish it before a graceful stop). A failure goes to `handleError` (`where: "background"`).
-    /// Past `BACKGROUND_MAX_TASKS` at once, it is awaited here instead: back-pressure, not an unbounded queue.
+    /// Past `app.deferMaxTasks` at once, it is awaited here instead: back-pressure, not an unbounded queue.
     pub async fn defer(self: &Arc<Self>, task: crate::BoxFuture<'static, Result<Value>>) {
         let ctx = self.clone();
         let run = async move {
@@ -388,8 +392,7 @@ impl Ctx {
             }
             DEFERRED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         };
-        let max = usize::try_from(crate::defaults::BACKGROUND_MAX_TASKS).unwrap_or(usize::MAX);
-        if DEFERRED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= max {
+        if DEFERRED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= self.defer_max {
             run.await;
         } else {
             self.platform.wait_until(Box::pin(run));

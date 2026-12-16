@@ -237,15 +237,17 @@ fn script_key(r: &ReportedScript) -> String {
 static REPORTED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static WARNED_FULL: AtomicBool = AtomicBool::new(false);
 
-/// The differences not reported yet, now remembered as reported. Past the bound, none (said once).
+/// The differences not reported yet, now remembered as reported. Past `max` remembered (`security.reportMaxEntries`),
+/// none (said once).
 pub fn unreported(
     build: &str,
     route: &str,
     scripts: Vec<ReportedScript>,
     headers: Vec<ReportedHeader>,
+    max: u64,
 ) -> (Vec<ReportedScript>, Vec<ReportedHeader>) {
     let Ok(mut seen) = REPORTED.lock() else { return (Vec::new(), Vec::new()) };
-    let max = usize::try_from(d::SECURITY_REPORT_MAX_ENTRIES).unwrap_or(usize::MAX);
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
     let mut fresh = |key: String| {
         let k = format!("{build}\n{route}\n{key}");
         if seen.contains(&k) {
@@ -253,7 +255,9 @@ pub fn unreported(
         }
         if seen.len() >= max {
             if !WARNED_FULL.swap(true, Ordering::Relaxed) {
-                eprintln!("[fyrqo] security.report: {max} differences reported; this process reports no new ones.");
+                eprintln!(
+                    "[fyrqo] security.report: {max} differences reported; this process reports no new ones (security.reportMaxEntries)."
+                );
             }
             return false;
         }
@@ -308,7 +312,8 @@ fn check(
 ) {
     let scripts = html.map_or_else(Vec::new, |h| monitor.script_differences(route, &page_scripts(h)));
     let build = &monitor.inventory().build;
-    let (scripts, headers) = unreported(build, route, scripts, headers);
+    let max = monitor.options.max_entries.unwrap_or(d::SECURITY_REPORT_MAX_ENTRIES);
+    let (scripts, headers) = unreported(build, route, scripts, headers, max);
     if scripts.is_empty() && headers.is_empty() {
         return;
     }

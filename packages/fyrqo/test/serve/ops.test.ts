@@ -194,15 +194,19 @@ describe('profile', () => {
       token: '',
       heap: true,
       cpu: true,
+      cpuMax: 60,
       timing: true,
     })
     expect(profileOf(true, 'production', undefined)?.heap).toBe(false)
     expect(profileOf(true, 'preview', 't')?.heap).toBe(true)
-    expect(profileOf({ path: '/p', heap: true, slow: 250 }, 'production', 7)).toEqual({
+    expect(
+      profileOf({ path: '/p', heap: true, cpuMaxSeconds: 5, slow: 250 }, 'production', 7),
+    ).toEqual({
       path: '/p',
       token: '',
       heap: false,
       cpu: false,
+      cpuMax: 5,
       timing: false,
       slow: 250,
     })

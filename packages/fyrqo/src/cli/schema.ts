@@ -4,6 +4,14 @@ import * as d from '#config/all-defaults'
 const str = (doc: string, def?: unknown): Spec => ({ type: 'string', doc, default: def })
 const num = (doc: string, def?: unknown): Spec => ({ type: 'number', doc, default: def })
 const bool = (doc: string, def?: unknown): Spec => ({ type: 'boolean', doc, default: def })
+/** A whole number of at least `min`: a count, or a time in whole units. */
+const whole = (doc: string, def: unknown, min: number): Spec => ({
+  type: 'number',
+  doc,
+  default: def,
+  min,
+  integer: true,
+})
 
 /** A path in a rule: a base path, or `{ path, exact: true }` for that path alone. */
 const pathRule: Spec = {
@@ -194,6 +202,11 @@ export const appSpec: Spec = {
     ),
     navigation,
     renderTimeout: num('Milliseconds a page may wait for its data.', d.RENDER_TIMEOUT),
+    deferMaxTasks: whole(
+      '`ctx.defer` tasks running at once per instance. Past it a response waits for its own deferred work: back-pressure, nothing dropped. `0`: every response waits for its own.',
+      d.BACKGROUND_MAX_TASKS,
+      0,
+    ),
     trailingSlash: {
       type: 'enum',
       values: ['never', 'always', 'ignore'],
@@ -392,8 +405,23 @@ export const serverSpec: Spec = {
       d.SERVER_RESERVE,
     ),
     queue: num(
-      'Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After: 1`, counted in the metrics.',
+      'Requests that may wait while the server is at its limit. Past it: `503` with `Retry-After` (`retryAfter`), counted in the metrics.',
       d.SERVER_QUEUE,
+    ),
+    reserveInterval: whole(
+      'Milliseconds between two measurements of the CPU the server uses, for `reserve`: shorter follows a peak sooner, and measures more often.',
+      d.CAPACITY_INTERVAL,
+      1,
+    ),
+    retryAfter: whole(
+      '`Retry-After` seconds of the `503` a full `queue` answers.',
+      d.CAPACITY_RETRY_AFTER,
+      0,
+    ),
+    restartDelay: whole(
+      'Milliseconds before a TypeScript worker process (a thread on Deno) that died is started again: it keeps one that dies at once from restarting in a tight loop. Rust workers are threads of one process.',
+      d.WORKER_RESTART_DELAY,
+      0,
     ),
     static: {
       type: 'object',
@@ -590,6 +618,11 @@ export const serverSpec: Spec = {
               doc: 'Rust: build the binary with the CPU profiler (pprof), for `?cpu=<seconds>`. It costs nothing until a profile is asked for. TS hosts take CPU profiles without it.',
               default: false,
             },
+            cpuMaxSeconds: whole(
+              "The longest CPU profile one request may ask for, in seconds (`?cpu=<seconds>`): the request holds the process's profiler that long.",
+              d.PROFILE_CPU_MAX_SECONDS,
+              1,
+            ),
             slow: {
               type: 'number',
               doc: 'Milliseconds: a request slower than this is logged as one JSON line (`{"slow":{…}}`, on stderr) with its id, method, path, route, status, total time and phases. Off unless set; every request is then timed.',
@@ -621,6 +654,12 @@ export const serverSpec: Spec = {
               doc: `Headers on every send (a vendor's key). \`${d.OTEL_HEADERS_ENV}\` (\`k=v,k2=v2\`) adds to them; keep keys there, not in the config.`,
             },
             interval: num('Milliseconds between sends.', d.OTLP_INTERVAL),
+            batch: whole('Spans per request to the collector.', d.OTLP_BATCH, 1),
+            queue: whole(
+              'Spans held while the collector is slow or away; past it the oldest go, counted as dropped.',
+              d.OTLP_QUEUE,
+              1,
+            ),
             sample: num(
               "Share of new traces recorded, 0 to 1. A trace continued from `traceparent` keeps its caller's choice.",
               d.TELEMETRY_SAMPLE,
@@ -690,6 +729,11 @@ export const serverSpec: Spec = {
             http3: bool(
               'HTTP/3 (QUIC, over UDP) on the same port, advertised with `Alt-Svc`. The Rust server has it; other hosts say so at start.',
               d.TLS_HTTP3,
+            ),
+            altSvcMaxAge: whole(
+              'With `http3`: seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`).',
+              d.ALT_SVC_MAX_AGE,
+              0,
             ),
             reload: num(
               'Seconds between checks for a renewed certificate, used without a restart. `0`: never.',
@@ -1149,6 +1193,11 @@ export const configSpec: Spec = {
           doc: "Change reporting (PCI DSS 11.6.1): a response whose scripts or security headers differ from the build's inventory (`security/scripts.json`) is reported once per route and difference, to `securityReport` in `src/hooks.ts`, to this URL (a JSON `POST`), or else the console. `true`: the hook or the console. Never in dev; the strict preset turns it on.",
           default: false,
         },
+        reportMaxEntries: whole(
+          'With `report`: the differences one process remembers, each reported once. Past it none new are reported (said once), so memory stays bounded.',
+          d.SECURITY_REPORT_MAX_ENTRIES,
+          1,
+        ),
         scripts: {
           type: 'record',
           of: { type: 'string' },

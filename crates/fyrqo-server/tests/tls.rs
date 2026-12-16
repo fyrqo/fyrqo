@@ -379,3 +379,11 @@ fn an_unreadable_cert_or_key_never_puts_its_value_in_the_error() {
     assert!(error.contains("server.tls.cert: can't read the file it names"), "the error names the option");
     assert!(!error.contains(bare), "the error never repeats the value");
 }
+
+#[test]
+fn alt_svc_max_age_sets_how_long_http3_is_announced() {
+    use fyrqo_server::spec::TlsOptions;
+    assert_eq!(fyrqo_server::tls::alt_svc(443, &TlsOptions::default()), "h3=\":443\"; ma=86400");
+    let tls = TlsOptions { alt_svc_max_age: Some(3600), ..Default::default() };
+    assert_eq!(fyrqo_server::tls::alt_svc(8443, &tls), "h3=\":8443\"; ma=3600");
+}

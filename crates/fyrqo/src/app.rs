@@ -1394,6 +1394,9 @@ impl App {
         ctx.jobs = inner.jobs.clone();
         ctx.audit_sink = inner.audit.clone();
         ctx.on_error = inner.on_error.clone();
+        if let Some(max) = inner.options.defer_max_tasks {
+            ctx.defer_max = usize::try_from(max).unwrap_or(usize::MAX);
+        }
         ctx.cdn = inner.cdn.clone();
         let answered_by = ctx.rules.clone();
         // `ctx.session`: read before hooks, so they and every loader see it; written once the answer is ready.

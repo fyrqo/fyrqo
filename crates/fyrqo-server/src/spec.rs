@@ -138,9 +138,18 @@ pub struct ServeOptions {
     /// The part of the CPU the server leaves free: above `1 - reserve`, new requests wait in the queue. `0` turns it off. Default 0.1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reserve: Option<f64>,
-    /// Requests that may wait while the server is at its limit; past it, `503` with `Retry-After: 1`. Default 1024.
+    /// Requests that may wait while the server is at its limit; past it, `503` with `Retry-After` (`retryAfter`). Default 1024.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<u64>,
+    /// Milliseconds between two measurements of the CPU the server uses, for `reserve`. Default 1000.
+    #[serde(rename = "reserveInterval", default, skip_serializing_if = "Option::is_none")]
+    pub reserve_interval: Option<u64>,
+    /// `Retry-After` seconds of the `503` a full `queue` answers. Default 1.
+    #[serde(rename = "retryAfter", default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<u64>,
+    /// Milliseconds before a TypeScript worker process (or Deno thread) that died is started again. Default 1000.
+    #[serde(rename = "restartDelay", default, skip_serializing_if = "Option::is_none")]
+    pub restart_delay: Option<u64>,
     /// Written by the build: what the app keeps in one process's memory (`cache`, `kv`, `rateLimit`, `channels`). The TypeScript server says so when it starts more than one worker.
     #[serde(rename = "perProcess", default, skip_serializing_if = "Option::is_none")]
     pub per_process: Option<Vec<String>>,
@@ -267,6 +276,9 @@ pub struct TlsOptions {
     /// HTTP/3 (QUIC, UDP) on the same port, advertised with `Alt-Svc`. Off by default; the Rust server has it, other hosts say so at start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http3: Option<bool>,
+    /// Seconds `Alt-Svc` tells browsers HTTP/3 stays available on this port (`ma=`). Default 86 400, a day.
+    #[serde(rename = "altSvcMaxAge", default, skip_serializing_if = "Option::is_none")]
+    pub alt_svc_max_age: Option<u64>,
     /// Seconds between checks of the files: a renewed certificate is used without a restart. Default 60; `0`: never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reload: Option<u64>,

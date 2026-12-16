@@ -57,6 +57,8 @@ export interface SecurityConfig {
    * strict preset turns it on.
    */
   report?: boolean | string
+  /** With `report`: the differences one process remembers, each reported once; past it none new are. Default 1000. */
+  reportMaxEntries?: number
   /**
    * Scripts of the app's own that pages may run, for the inventory: a URL (`https://js.example.com/v3`) or an inline
    * script's `sha256-…` → why the page needs it.

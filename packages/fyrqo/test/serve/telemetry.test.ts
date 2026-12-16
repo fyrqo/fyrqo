@@ -138,3 +138,39 @@ describe('telemetry', () => {
     })
   })
 })
+
+describe('telemetry bounds', () => {
+  /** The spans in each send to `/v1/traces`, in order. */
+  const spansPerSend = (sent: ReturnType<typeof collector>['sent']): number[] =>
+    sent
+      .filter((x) => x.url.endsWith('/v1/traces'))
+      .map((x) => JSON.stringify(x.body).split('"spanId"').length - 1)
+
+  test('batch: the spans per send', async () => {
+    const c = collector()
+    const s = createServer(
+      async () => new Response('x'),
+      { telemetry: { endpoint: 'http://collector:4318', batch: 1 } },
+      { fetch: c.fetch },
+    )
+    for (let i = 0; i < 2; i++)
+      await s.fetch(new Request('http://x/', { headers: { traceparent: PARENT } }))
+    s.drain()
+    await s.idle()
+    expect(spansPerSend(c.sent)).toEqual([1, 1])
+  })
+
+  test('queue: the spans held while nothing is sent; past it the oldest go', async () => {
+    const c = collector()
+    const s = createServer(
+      async () => new Response('x'),
+      { telemetry: { endpoint: 'http://collector:4318', batch: 10, queue: 1 } },
+      { fetch: c.fetch },
+    )
+    for (let i = 0; i < 3; i++)
+      await s.fetch(new Request('http://x/', { headers: { traceparent: PARENT } }))
+    s.drain()
+    await s.idle()
+    expect(spansPerSend(c.sent)).toEqual([1])
+  })
+})

@@ -1,4 +1,4 @@
-import { SERVER_RESERVE, WORKER_RESTART_DELAY } from '#config/defaults'
+import { SERVER_RESERVE } from '#config/defaults'
 import { hasMethods, isRecord } from '#config/guards'
 import { withDeployArgs } from '../args.ts'
 import type { CpuClock } from '../capacity.ts'
@@ -15,7 +15,7 @@ import {
 import { tlsNotes } from '../tls.ts'
 import type { AppLike, ServeOptions } from '../types.ts'
 import { SocketShim } from '../websocket.ts'
-import { perProcessWarning, workerCount } from '../workers.ts'
+import { perProcessWarning, restartDelay, workerCount } from '../workers.ts'
 import { loadTls } from './certs.ts'
 import { inspectorProfiler } from './inspector.ts'
 import { clearSocketFile } from './listeners.ts'
@@ -104,7 +104,12 @@ function denoCpu(): CpuClock | undefined {
  * Deno's parallel serving: `count - 1` worker threads run the main module again, each serving the same port
  * (`reusePort`, spread over them by Linux). One that fails is started again; `stop` drains them all.
  */
-function threads(count: number, main: string, timeout: number): { stop(): Promise<void> } {
+function threads(
+  count: number,
+  main: string,
+  timeout: number,
+  delay: number,
+): { stop(): Promise<void> } {
   let stopping = false
   const live = new Set<Worker>()
   const start = (): void => {
@@ -116,7 +121,7 @@ function threads(count: number, main: string, timeout: number): { stop(): Promis
       worker.terminate()
       if (stopping) return
       console.error('[fyrqo] a worker thread failed: starting another')
-      setTimeout(start, WORKER_RESTART_DELAY)
+      setTimeout(start, delay)
     })
   }
   for (let i = 1; i < count; i++) start()
@@ -289,7 +294,7 @@ export async function serveDeno(
   }
   const others =
     inThread === undefined && count > 1
-      ? threads(count, deno.mainModule, shutdownTimeout(opts))
+      ? threads(count, deno.mainModule, shutdownTimeout(opts), restartDelay(opts))
       : null
   if (inThread === undefined) removeSignals = onSignals(opts, running.stop)
   // A thread stops when the main one asks.
