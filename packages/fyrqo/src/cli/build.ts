@@ -730,6 +730,8 @@ export async function build(
         ...builtInEnv(dev),
         ...imageDefine,
         ...i18nDefine,
+        // The router's code for pages with their own stylesheets ships only when they have them.
+        __FYRQO_CSS_SPLIT__: String(config.css.split && !dev),
       },
       plugins: [
         frameworkResolver(config.root),

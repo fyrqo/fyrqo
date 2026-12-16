@@ -3105,7 +3105,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
 | `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `sbom?` | `boolean` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json` on every production build: its npm packages, those bundled into the browser build, and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
-| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 7 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
+| `navigation?` | `AppOptions['navigation']` | `document` (default): normal page loads, made instant by prerendering, 0 KB of JS. `client`: links and forms update the page in place (about 6 KB), with navigation state, loading UI, prefetching and enhanced forms. Same as `app.navigation`. |
 | `port?` | `number` | Dev server port; preview uses the next one. Taken ports fall through to the next free one. |
 | `portAttempts?` | `number` | How many ports dev/preview try when the port is taken. |
 

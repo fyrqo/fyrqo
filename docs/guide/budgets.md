@@ -42,6 +42,7 @@ export default defineConfig({
 | A counter island | ≈0.2 KB | when it's needed |
 | `defineStore` + persistence | {{size:store}} | pages whose islands use stores |
 | Client router (opt-in) | {{size:router}} | apps with `navigation: 'client'` |
+| Client router with [`css.split`](/docs/styling#one-stylesheet-or-one-per-page) | {{size:router-split}} | apps with client navigation whose pages have their own stylesheets |
 | [`<Image>`](/docs/images) in an island | {{size:image}} | islands that render images (server-rendered images ship no JS) |
 | [Typed client](/docs/openapi#typed-client) (`createClient`) | {{size:client}} | islands that call the API |
 | Typed client with `backoff()` | {{size:client-retry}} | islands that retry failed calls |
@@ -61,6 +62,7 @@ The Fyrqo repository checks its own bundles on every pull request (`bun run size
 | Store | {{size:store}} | {{budget:store}} |
 | Store, every export | {{size:store-full}} | {{budget:store-full}} |
 | Client router | {{size:router}} | {{budget:router}} |
+| Client router with `css.split` | {{size:router-split}} | {{budget:router-split}} |
 | Typed client | {{size:client}} | {{budget:client}} |
 | Typed client with `backoff()` | {{size:client-retry}} | {{budget:client-retry}} |
 | Typed client with `credentials()` | {{size:client-auth}} | {{budget:client-auth}} |

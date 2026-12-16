@@ -201,6 +201,26 @@ export function Panel() {
   })
 })
 
+describe('the client router', () => {
+  /** The router chunk of a build of an app with client navigation and `css`. */
+  const router = async (css: string): Promise<string> => {
+    const result = await buildApp(
+      create({
+        'fyrqo.config.ts': `export default { app: { navigation: 'client' }, css: ${css} }\n`,
+        'src/app.css': 'body { margin: 0; }\n',
+        'src/routes/+page.tsx': page('Home'),
+      }),
+    )
+    const url = manifestOf(result.clientDir).router ?? ''
+    return readFileSync(join(result.clientDir, url), 'utf8')
+  }
+
+  test('ships the code for pages with their own stylesheets only with css.split', async () => {
+    expect(await router('{}')).not.toContain('not all')
+    expect(await router('{ split: true }')).toContain('not all')
+  })
+})
+
 describe('css.transpile and css.minify', () => {
   const MODERN = {
     'src/app.css':

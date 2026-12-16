@@ -112,6 +112,13 @@ const keyOf = (url: URL): string => url.pathname + url.search
 /* ---------------------------------------------------------------- stylesheets */
 
 /**
+ * `css.split`: pages have stylesheets of their own. The build defines it, so an app without it ships none of the code
+ * below (unused costs nothing); undefined (the router's own tests set it on `globalThis`) is off. Written out where
+ * it is read: a constant holding it would be kept, and the code with it.
+ */
+declare const __FYRQO_CSS_SPLIT__: boolean | undefined
+
+/**
  * The stylesheets of `doc` this page has no link to (`css.split`: the next page's own): no stylesheet, or with
  * `any` no link of any kind (a preload).
  */
@@ -126,6 +133,14 @@ const newSheets = (doc: Document, any?: boolean): HTMLLinkElement[] =>
 
 /** Sheets loading for the next page, and the media each had: off (`not all`) until the swap. */
 let loadingSheets: [HTMLLinkElement, string | null][] = []
+
+/** The next page's sheets apply now, with the page: as they are in it, so the merge keeps them in place. */
+function sheetsOn(): void {
+  for (const [el, media] of loadingSheets)
+    if (media === null) el.removeAttribute('media')
+    else el.media = media
+  loadingSheets = []
+}
 
 /**
  * Loads the next page's new stylesheets before the swap, so it never shows unstyled: each is added where it goes,
@@ -340,7 +355,7 @@ function prefetch(url: URL): void {
     if (prefetched.get(key) !== hit) return
     if (!p || p.noStore) drop(key)
     else {
-      preloadSheets(p)
+      if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) preloadSheets(p)
       prefetchedBytes += hit.size = p.html.length * 2
       trim()
     }
@@ -380,11 +395,7 @@ function swap(next: Document): void {
   for (const el of document.querySelectorAll<HTMLElement>(':popover-open')) el.hidePopover()
   for (const el of document.querySelectorAll<HTMLDialogElement>('dialog[open]'))
     if (!served.get(el)) el.close()
-  // The next page's sheets apply now, with the page: as they are in it, so the merge keeps them in place.
-  for (const [el, media] of loadingSheets)
-    if (media === null) el.removeAttribute('media')
-    else el.media = media
-  loadingSheets = []
+  if (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__) sheetsOn()
   mergeHead(next)
   // The language and its direction (`fyrqo/i18n`): a page in another locale brings both.
   for (const a of ['lang', 'dir']) {
@@ -593,7 +604,10 @@ async function go(href: string, options: GoOptions): Promise<void> {
       return
     }
     // Nothing changes on screen until what the new page needs is here (a locale's catalogs, its stylesheets).
-    await Promise.all([swapHooks()?.prepare(next), loadSheets(next)])
+    // (Written twice so that without `css.split` it is the one call it always was.)
+    await (typeof __FYRQO_CSS_SPLIT__ !== 'undefined' && __FYRQO_CSS_SPLIT__
+      ? Promise.all([swapHooks()?.prepare(next), loadSheets(next)])
+      : swapHooks()?.prepare(next))
     if (ctl !== controller) return
     const final = new URL(loaded.url)
     if (!final.hash) final.hash = to.hash

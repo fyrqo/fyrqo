@@ -136,6 +136,8 @@ beforeAll(async () => {
     unobserve(): void {}
     disconnect(): void {}
   } as unknown as typeof IntersectionObserver
+  // `css.split` on, as its build defines it: the router's stylesheet code runs (the last describe tests it).
+  Object.assign(globalThis, { __FYRQO_CSS_SPLIT__: true })
   await import('../../src/dom/router.ts')
 })
 
