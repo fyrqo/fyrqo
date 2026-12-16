@@ -2917,6 +2917,7 @@ function underAssets(assetsPrefix: string, url: string): string
 | `Budgets` |  |
 | `ClientConfig` | One client of `clients`. |
 | `ConfigOverrides` | Overrides from the command line; they win over the environment and the config file. |
+| `CssOptions` | How `fyrqo build` writes the stylesheets (the dev server always writes one, unminified). |
 | `DevPlatform` | A running dev platform (see `Adapter.devPlatform`). |
 | `FyrqoConfig` |  |
 | `I18nConfig` | `i18n` in `fyrqo.config.ts` (RFC 0007 §10). |
@@ -3017,7 +3018,7 @@ What `types` and `devPlatform` receive.
 | Member | Type | What it is |
 | --- | --- | --- |
 | `clientJs?` | `number` | Max brotli-compressed KB for any single page's island JS (all islands loaded). |
-| `css?` | `number` | Max brotli-compressed KB for CSS. |
+| `css?` | `number` | Max brotli-compressed KB for the CSS one page loads (with `css.split`: the shared sheet and the largest route sheet). |
 
 #### `ClientConfig`
 
@@ -3035,6 +3036,18 @@ Overrides from the command line; they win over the environment and the config fi
 | Member | Type | What it is |
 | --- | --- | --- |
 | `runtime?` | `string \| undefined` |  |
+
+#### `CssOptions`
+
+How `fyrqo build` writes the stylesheets (the dev server always writes one, unminified).
+
+| Member | Type | What it is |
+| --- | --- | --- |
+| `split?` | `boolean` | `false` (default): one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import (RFC 0009). |
+| `shared?` | `number` | With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout and of the boundary pages always do. Default `0.5`; `1`: only those; `0`: every file. |
+| `warnConflicts?` | `boolean` | With `split`: warn when two files styling the same selector reach a page in another order. Default `true`. |
+| `transpile?` | `boolean` | Lower the CSS for Chrome 80 and Safari 14 with Bun's bundler. Default `false`: served as written. |
+| `minify?` | `boolean` | Drop comments and spare whitespace from production stylesheets. Default `true`. |
 
 #### `DevPlatform`
 
@@ -3088,6 +3101,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `inlineCssLimit?` | `number` | CSS at or under this many bytes is inlined into `<head>`. |
 | `cssAssetInlineLimit?` | `number` | Fonts and images referenced from CSS under this many bytes stay inline as data URLs. |
 | `fontPreloads?` | `number` | Latin font files preloaded from CSS. |
+| `css?` | `CssOptions` | How `fyrqo build` writes the stylesheets: one for the app or one per route, as written or lowered, minified. |
 | `budgets?` | `Budgets` | Size budgets enforced by `fyrqo build`. |
 | `sourcemap?` | `boolean \| 'hidden'` | Source maps of a production build. `'hidden'`: written to `dist/sourcemaps/`, never served or linked, for an error reporter to read stacks with; `true`: next to the files, linked, so anyone can read the source. The dev server always has them. |
 | `sbom?` | `boolean` | Write the app's SBOM (CycloneDX JSON) to `dist/sbom.cdx.json` on every production build: its npm packages, those bundled into the browser build, and the crates of the Rust server binary. `fyrqo build --sbom` turns it on for one build. |
@@ -3182,6 +3196,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `inlineCssLimit` | `number` |  |
 | `cssAssetInlineLimit` | `number` |  |
 | `fontPreloads` | `number` |  |
+| `css` | `Required<CssOptions>` |  |
 | `budgets` | `Required<Budgets>` |  |
 | `sourcemap` | `boolean \| 'hidden'` |  |
 | `sbom` | `boolean` |  |

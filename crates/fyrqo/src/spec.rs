@@ -324,8 +324,12 @@ pub struct ClientManifest {
     /// Island module id → client chunk URL.
     #[serde(default)]
     pub islands: IndexMap<String, String>,
+    /// The stylesheet every page links: the whole app's, or with `css.split` the shared one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub css: Option<Css>,
+    /// With `css.split`: route pattern → its own stylesheet. A route without one has only the shared sheet.
+    #[serde(rename = "routeCss", default)]
+    pub route_css: IndexMap<String, RouteCss>,
     /// Minified island loader, inlined on pages that use islands.
     #[serde(default)]
     pub loader: String,
@@ -1060,6 +1064,15 @@ pub struct RevalidateDefaults {
     /// Seconds past `after` a stale copy may still be served while a fresh one renders, for routes that don't set `stale`; `false`: never serve a stale copy. Default 86 400.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale: Option<Toggle<u64>>,
+}
+
+/// A route's own stylesheet (`css.split`), after the shared one.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct RouteCss {
+    pub css: Css,
+    /// Font files its sheet adds to preload, after the shared sheet's.
+    #[serde(default)]
+    pub fonts: Vec<String>,
 }
 
 /// Which routes this build serves (`backend.routes`); a route left out is not built and answers 404. `FYRQO_ROUTES_INCLUDE` / `FYRQO_ROUTES_EXCLUDE` (comma-separated paths) narrow it at deploy time.

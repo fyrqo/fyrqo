@@ -151,6 +151,10 @@ const navigation: Spec = {
         viewTransition: bool('Animate page swaps.', d.NAV_VIEW_TRANSITION),
         showAfter: num('Milliseconds before `<html data-nav>` is set.', d.NAV_SHOW_AFTER),
         prefetchTtl: num('Milliseconds a prefetched page stays fresh.', d.NAV_PREFETCH_TTL),
+        cssTimeout: num(
+          "Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway.",
+          d.NAV_CSS_TIMEOUT,
+        ),
       },
     },
   ],
@@ -1702,6 +1706,32 @@ export const configSpec: Spec = {
       d.CSS_ASSET_INLINE_LIMIT,
     ),
     fontPreloads: num('Latin font files preloaded from CSS.', d.FONT_PRELOADS),
+    css: {
+      type: 'object',
+      doc: 'How `fyrqo build` writes the stylesheets. The dev server always writes one, unminified.',
+      keys: {
+        split: bool(
+          "`false`: one stylesheet for the app, linked by every page. `true`: a shared stylesheet plus one per route, so a page loads only the CSS its layouts, page and components import; the client router loads the next page's sheet before it swaps (RFC 0009).",
+          d.CSS_SPLIT,
+        ),
+        shared: num(
+          'With `split`: a CSS file used by more than this fraction of the routes goes into the shared sheet. `app.css` and the CSS of the root layout, `+error`, `+404` and `+loading` files always do. `1`: only those; `0`: every file.',
+          d.CSS_SHARED,
+        ),
+        warnConflicts: bool(
+          'With `split`: warn when two files that style the same selector reach a page in another order than one stylesheet had them.',
+          d.CSS_WARN_CONFLICTS,
+        ),
+        transpile: bool(
+          "`false`: CSS is served as written (nesting, `light-dark()`, `:is()`), which every browser Fyrqo supports reads. `true`: each stylesheet goes through Bun's bundler, which lowers it for Chrome 80 and Safari 14.",
+          d.CSS_TRANSPILE,
+        ),
+        minify: bool(
+          'Drop comments and spare whitespace from production stylesheets.',
+          d.CSS_MINIFY,
+        ),
+      },
+    },
     budgets: {
       type: 'object',
       doc: 'Size budgets enforced by `fyrqo build`.',
@@ -1710,7 +1740,10 @@ export const configSpec: Spec = {
           'Brotli KB for all island JS together (every page and shared chunk).',
           d.BUDGET_CLIENT_JS,
         ),
-        css: num('Brotli KB for CSS.', d.BUDGET_CSS),
+        css: num(
+          'Brotli KB for the CSS one page loads: the stylesheet, or with `css.split` the shared one and the largest route sheet.',
+          d.BUDGET_CSS,
+        ),
       },
     },
     sourcemap: {

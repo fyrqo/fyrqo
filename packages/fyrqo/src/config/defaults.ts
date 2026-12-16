@@ -213,6 +213,23 @@ export const INLINE_CSS_LIMIT = 14_000
 export const CSS_ASSET_INLINE_LIMIT = 2048
 /** Latin font files preloaded from CSS. */
 export const FONT_PRELOADS = 3
+/** `css.split`: one stylesheet for the whole app (`false`), or a shared one plus one per route (`true`, RFC 0009). */
+export const CSS_SPLIT = false
+/**
+ * `css.shared`: with `css.split`, a CSS file used by more than this fraction of the routes goes into the shared sheet
+ * (cached once) rather than into each route's. `1`: only `app.css` and the root layout's and boundaries' CSS are
+ * shared; `0`: every file is.
+ */
+export const CSS_SHARED = 0.5
+/** `css.warnConflicts`: with `css.split`, warn when two files style the same selector in another order than before. */
+export const CSS_WARN_CONFLICTS = true
+/**
+ * `css.transpile`: CSS is served as written (Baseline Widely available browsers read it), not lowered by Bun's
+ * bundler for Chrome 80 and Safari 14.
+ */
+export const CSS_TRANSPILE = false
+/** `css.minify`: production stylesheets lose comments and spare whitespace (the dev server never minifies). */
+export const CSS_MINIFY = true
 /** Brotli KB budget for all island JS together (every page and shared chunk). */
 export const BUDGET_CLIENT_JS = 30
 /** Production builds write no source maps unless `sourcemap` asks. */
@@ -337,6 +354,11 @@ export const NAV_PREFETCH_MAX_ENTRIES = 32
 export const NAV_PREFETCH_MAX_BYTES = 8_000_000
 /** Milliseconds the client router waits for its own step out of an overlay's history entry before going on without it. */
 export const NAV_STEP_TIMEOUT = 1000
+/**
+ * Milliseconds the client router waits for the next page's new stylesheets (`css.split`) before it swaps anyway: a
+ * sheet that is slow or fails never holds a navigation for longer.
+ */
+export const NAV_CSS_TIMEOUT = 3000
 
 // Security headers (`security` in fyrqo.config.ts): none is sent unless asked for, or `preset: 'strict'` sets it.
 export const CONTENT_TYPE_OPTIONS = 'nosniff'

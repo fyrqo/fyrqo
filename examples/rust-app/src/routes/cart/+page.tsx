@@ -4,6 +4,7 @@ import { useStore } from 'fyrqo/store'
 import { CartBadge } from '../../components/CartBadge.tsx'
 import { cartStore } from '../../stores/cart.ts'
 import { visitsStore } from '../../stores/visits.ts'
+import './cart.css'
 
 export const head: HeadData = { title: 'Cart' }
 
@@ -19,7 +20,7 @@ export default function Cart({ data }: PageProps<'/cart'>) {
   return (
     <>
       <h1>Cart</h1>
-      <p>
+      <p class="cart-count">
         {data.count} items, visit {data.views}.
       </p>
       <CartBadge />

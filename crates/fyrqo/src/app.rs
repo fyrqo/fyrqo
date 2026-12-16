@@ -11,7 +11,7 @@ use crate::defaults as d;
 use crate::html::{SWAP_SCRIPT, escape, tag, with_nonce};
 use crate::http_rules::none_match;
 use crate::js::Value;
-use crate::options::{AppOptions, ClientManifest, Css};
+use crate::options::{AppOptions, ClientManifest, Css, RouteCss};
 use crate::render::{IslandUse, Render};
 use crate::response::{Buffered, html, json_status, redirect, text};
 use crate::router::{Matcher, Params, PrefixMatcher};
@@ -1057,6 +1057,8 @@ struct PageExtras {
     seo: String,
 }
 
+/// Everything up to and including `<body>`. `streaming`: regions will follow the shell. `own`: the route's own
+/// stylesheet (`css.split`), after the shared one.
 #[allow(clippy::too_many_arguments)]
 fn document_start(
     o: &AppOptions,
@@ -1067,6 +1069,7 @@ fn document_start(
     extras: Option<&PageExtras>,
     path: &str,
     nonce: Option<&str>,
+    own: Option<&RouteCss>,
 ) -> String {
     let nav = o.client_navigation();
     let mut h = String::from("<meta charset=\"utf-8\">");
@@ -1128,16 +1131,27 @@ fn document_start(
     if !style.is_empty() {
         h.push_str(&format!("<style>{}</style>", replace_ci(&style, "</style", "<\\/style")));
     }
-    for href in &m.fonts {
+    for href in m.fonts.iter().chain(own.map_or(&[][..], |c| &c.fonts[..])) {
         h.push_str(&tag(
             "link",
             &[("rel", "preload"), ("href", href), ("as", "font"), ("type", "font/woff2"), ("crossorigin", "")],
         ));
     }
-    if let Some(Css::Href { href }) = &m.css {
-        let mut a = vec![("rel", "stylesheet"), ("href", href.as_str())];
+    let stylesheet = |href: &str| {
+        let mut a = vec![("rel", "stylesheet"), ("href", href)];
         a.extend(m.integrity.get(href).map(|i| ("integrity", i.as_str())));
-        h.push_str(&tag("link", &a));
+        tag("link", &a)
+    };
+    if let Some(Css::Href { href }) = &m.css {
+        h.push_str(&stylesheet(href));
+    }
+    // The route's own sheet comes after the shared one: its rules win over shared rules of equal specificity.
+    match own.map(|c| &c.css) {
+        Some(Css::Inline { inline }) => {
+            h.push_str(&format!("<style>{}</style>", replace_ci(inline, "</style", "<\\/style")));
+        }
+        Some(Css::Href { href }) => h.push_str(&stylesheet(href)),
+        None => {}
     }
     let mut preload: Vec<&str> = Vec::new();
     let preloads = o.islands.as_ref().and_then(|i| i.preload).unwrap_or(d::ISLAND_PRELOAD);
@@ -2251,7 +2265,8 @@ impl Inner {
                     false,
                     extras.as_ref(),
                     &ctx.url.pathname,
-                    nonce
+                    nonce,
+                    self.route_css(ctx),
                 )
             );
             return Ok(html_response(doc, status, headers));
@@ -2269,6 +2284,7 @@ impl Inner {
             extras.as_ref(),
             &ctx.url.pathname,
             ctx.nonce.as_deref(),
+            self.route_css(ctx),
             {
                 let (me, c) = (self.clone(), ctx.clone());
                 let f: StreamErrorFn =
@@ -2276,6 +2292,11 @@ impl Inner {
                 f
             },
         ))
+    }
+
+    /// `css.split`: the stylesheet of the route the request matched (an error page under a route links it too).
+    fn route_css(&self, ctx: &Ctx) -> Option<&RouteCss> {
+        ctx.route_id().and_then(|id| self.manifest.route_css.get(id))
     }
 
     /// What a page adds to the document for its locale and the reader's preferences (`None`:
@@ -2368,6 +2389,7 @@ impl Inner {
         extras: Option<&PageExtras>,
         path: &str,
         nonce: Option<&str>,
+        own: Option<&RouteCss>,
         on_error: StreamErrorFn,
     ) -> Response {
         // The island loader goes out once, after the first HTML that holds an island: a page without one sends no
@@ -2385,7 +2407,7 @@ impl Inner {
         }
         let first = format!(
             "{}{shell}{}{}",
-            document_start(&self.options, &self.manifest, head, islands, true, extras, path, nonce),
+            document_start(&self.options, &self.manifest, head, islands, true, extras, path, nonce, own),
             state_chunk(&render, true, &on_error),
             if islands.is_empty() { None } else { loader.take() }.as_deref().unwrap_or("")
         );

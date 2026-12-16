@@ -9,6 +9,9 @@ export default defineConfig({
     beforePaint: ['./src/before-paint.ts'],
   },
   adapter: rustAdapter(),
+  // Each page loads only its own CSS (RFC 0009): `/` the shared sheet alone, `/cart` its own inlined, `/greet/[name]`
+  // its own linked (it names an image). Both runtimes write the same links (scripts/rust-parity.ts).
+  css: { split: true },
   // Dev runs the TS; `fyrqo build` compiles pages, loaders and endpoints to Rust.
   backend: { runtime: 'rust' },
   // `security` in the document and the typed client only (the default `api.securityCheck`): /api/documented lets a

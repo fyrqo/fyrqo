@@ -190,6 +190,43 @@ describe('handler', () => {
     expect(inlineScriptBodies(sriManifest)).toContain(importMap)
   })
 
+  test('css.split: a page links the shared sheet, then its own (inlined or linked), with its fonts', async () => {
+    const page = (text: string): PageModule => ({ default: () => text })
+    const handle = createHandler({
+      routes: [
+        { id: '/', pattern: '/', page: page('home'), layouts: [] },
+        { id: 'docs', pattern: '/docs', page: page('docs'), layouts: [] },
+        { id: 'blog/[slug]', pattern: '/blog/[slug]', page: page('post'), layouts: [] },
+      ],
+      manifest: {
+        ...manifest,
+        css: { href: '/_fyrqo/shared.css' },
+        fonts: ['/_fyrqo/a-1.woff2'],
+        routeCss: {
+          '/docs': { css: { href: '/_fyrqo/docs.css' }, fonts: ['/_fyrqo/a-2.woff2'] },
+          '/blog/[slug]': { css: { inline: '.post{margin:0}</style>' }, fonts: [] },
+        },
+        integrity: { '/_fyrqo/docs.css': 'sha384-DOCS' },
+      },
+    })
+    const font = (n: number): string =>
+      `<link rel="preload" href="/_fyrqo/a-${n}.woff2" as="font" type="font/woff2" crossorigin="">`
+    const shared = '<link rel="stylesheet" href="/_fyrqo/shared.css">'
+    // Shared only.
+    const home = await (await handle(get('/'))).text()
+    expect(home).toContain(`${font(1)}${shared}<`)
+    expect(home).not.toContain('docs.css')
+    expect(home).not.toContain('.post')
+    // Its own sheet after the shared one, its fonts after the shared ones, with its integrity.
+    const docs = await (await handle(get('/docs'))).text()
+    expect(docs).toContain(
+      `${font(1)}${font(2)}${shared}<link rel="stylesheet" href="/_fyrqo/docs.css" integrity="sha384-DOCS">`,
+    )
+    // Inlined by the route's pattern, after the shared sheet, its text unable to close the element.
+    const post = await (await handle(get('/blog/hello'))).text()
+    expect(post).toContain(`${shared}<style>.post{margin:0}<\\/style></style>`)
+  })
+
   test('routes params, endpoints, actions, redirects and errors', async () => {
     const page: PageModule = {
       default: (p) =>

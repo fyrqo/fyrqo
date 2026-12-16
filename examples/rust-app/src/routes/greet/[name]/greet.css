@@ -1,0 +1,4 @@
+.greeting {
+  padding-inline-end: 2.5rem;
+  background: url(./wave.svg) no-repeat right center / 2rem;
+}

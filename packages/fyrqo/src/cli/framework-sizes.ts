@@ -8,6 +8,7 @@
  *   store:       defineStore/useStore with persistence + sync, on top of the runtime (core excluded)
  *   store-full:  every #store export (drivers, persisted, searchParam, resource)
  *   router:      the opt-in client router (navigation: 'client'); core excluded
+ *   router-split: the same with `css.split` (it waits for each page's own stylesheets); core excluded
  *   stream-swap: the inline script streamed pages start with
  *   image:       `<Image>` in an island (fyrqo/image), compiled for the browser; core and dom excluded
  *   i18n:        the fyrqo/i18n runtime of a translated app (lookups, links, locale); core excluded
@@ -153,7 +154,13 @@ export const BUDGETS = {
   // page's whole life made an app's own resize a "ResizeObserver loop" error): +17 B (6,470 → 6,487 B).
   // 6.34 KB until a custom element the router starts again leaves the boxes it sits in where they were scrolled (a
   // sidebar went to its top on every page while the new element drew): +97 B (6,487 → 6,584 B).
-  router: 6.43 * 1024,
+  // 6.43 KB until the router's code for pages with their own stylesheets (RFC 0009, `css.split`) was added behind a
+  // build define: an app without it ships none of it, +4 B brotli, which the new defaults alone add (measured with no
+  // router change; 6,584 → 6,588 B).
+  router: 6.44 * 1024,
+  // With `css.split`: the next page's new stylesheets are added before the swap, off (`media="not all"`) until it,
+  // waited for up to `navigation.cssTimeout`, and a prefetched page's are fetched ahead: +327 B (6,588 → 6,915 B).
+  'router-split': 6.76 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
@@ -259,7 +266,11 @@ export async function measureSizes(): Promise<Size[]> {
       await measure('loader', `import ${q('#dom/loader')}`),
       await measure('store', `export { defineStore, useStore } from ${q('#store')}`, ['#core']),
       await measure('store-full', `export * from ${q('#store')}`, ['#core']),
-      await measure('router', '', ['#core'], at('#dom/router')),
+      // As an app's build defines it: without `css.split`, then with it (the code for pages' own stylesheets).
+      await measure('router', '', ['#core'], at('#dom/router'), { __FYRQO_CSS_SPLIT__: 'false' }),
+      await measure('router-split', '', ['#core'], at('#dom/router'), {
+        __FYRQO_CSS_SPLIT__: 'true',
+      }),
       size('stream-swap', new TextEncoder().encode(SWAP_SCRIPT)),
       // The compiled `<Image>` imports the DOM runtime as `@fyrqo/dom`, the specifier the compiler emits.
       await measure('image', `export { Image } from ${q('#image')}`, ['#core', '@fyrqo/dom']),

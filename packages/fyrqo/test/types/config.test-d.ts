@@ -10,6 +10,7 @@ import {
   type Budgets,
   type ClientConfig,
   type ConfigOverrides,
+  type CssOptions,
   checkAdapter,
   type DevPlatform,
   defineConfig,
@@ -48,6 +49,20 @@ expectTypeOf<FyrqoConfig['i18n']>().toEqualTypeOf<I18nConfig | undefined>()
 expectTypeOf<FyrqoConfig['routes']>().toEqualTypeOf<RoutesConfig | undefined>()
 expectTypeOf<FyrqoConfig['serverOnly']>().toEqualTypeOf<ServerOnlyConfig | undefined>()
 expectTypeOf<FyrqoConfig['budgets']>().toEqualTypeOf<Budgets | undefined>()
+expectTypeOf<FyrqoConfig['css']>().toEqualTypeOf<CssOptions | undefined>()
+expectTypeOf<CssOptions>().toEqualTypeOf<{
+  split?: boolean
+  shared?: number
+  warnConflicts?: boolean
+  transpile?: boolean
+  minify?: boolean
+}>()
+// `css` (RFC 0009): one stylesheet or one per route, as written or lowered, minified; every key optional.
+defineConfig({
+  css: { split: true, shared: 0.5, warnConflicts: false, transpile: true, minify: false },
+})
+// @ts-expect-error `split` is on or off
+defineConfig({ css: { split: 'routes' } })
 
 // Runtime and the backend.
 expectTypeOf<Runtime>().toEqualTypeOf<'ts' | 'rust'>()
@@ -138,6 +153,7 @@ expectTypeOf(loadConfig('.')).toEqualTypeOf<Promise<ResolvedConfig>>()
 expectTypeOf<ResolvedConfig['backend']['runtime']>().toEqualTypeOf<Runtime>()
 expectTypeOf<ResolvedConfig['port']>().toEqualTypeOf<number>()
 expectTypeOf<ResolvedConfig['budgets']>().toEqualTypeOf<Required<Budgets>>()
+expectTypeOf<ResolvedConfig['css']>().toEqualTypeOf<Required<CssOptions>>()
 expectTypeOf<ResolvedConfig['i18n']>().toEqualTypeOf<ResolvedI18n | undefined>()
 expectTypeOf<ResolvedConfig['api']>().toEqualTypeOf<ResolvedApi>()
 // @ts-expect-error the stage is a known one

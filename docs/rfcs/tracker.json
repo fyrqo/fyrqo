@@ -6,7 +6,7 @@
       "adds": "`fyrqo dev` updates pages in place on every change (morph, CSS-only swaps), keeps memory flat across rebuilds and rebuilds only what a change affects"
     },
     "0009": {
-      "adds": "Each page loads only the CSS it uses: the build splits the app's styles by page and inlines or links what that page needs"
+      "adds": "Each page can load only the CSS it uses (opt-in, `css.split`): the build splits the app's styles into a shared sheet and one per page and inlines or links what that page needs"
     },
     "0014": {
       "adds": "Your own small scripts that run before the first paint, stores reflected to `<html>` with no script to write, and whether the server's or the browser's data shows first"

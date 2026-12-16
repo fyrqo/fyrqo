@@ -412,7 +412,17 @@
           "description": "Island module id → client chunk URL."
         },
         "css": {
-          "$ref": "#/$defs/Css"
+          "$ref": "#/$defs/Css",
+          "description": "The stylesheet every page links: the whole app's, or with `css.split` the shared one."
+        },
+        "routeCss": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RouteCss",
+            "description": "A route's own stylesheet (`css.split`), after the shared one."
+          },
+          "default": {},
+          "description": "With `css.split`: route pattern → its own stylesheet. A route without one has only the shared sheet."
         },
         "loader": {
           "type": "string",
@@ -499,6 +509,12 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Milliseconds a prefetched page stays fresh. Default 30 000."
+        },
+        "cssTimeout": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Milliseconds to wait for the next page's new stylesheets (`css.split`) before swapping anyway. Default 3000."
         }
       },
       "required": ["mode"]
@@ -1617,6 +1633,24 @@
       },
       "additionalProperties": false,
       "description": "Defaults for the routes' `export const revalidate`."
+    },
+    "RouteCss": {
+      "type": "object",
+      "properties": {
+        "css": {
+          "$ref": "#/$defs/Css"
+        },
+        "fonts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Font files its sheet adds to preload, after the shared sheet's."
+        }
+      },
+      "required": ["css"],
+      "description": "A route's own stylesheet (`css.split`), after the shared one."
     },
     "RouteLists": {
       "type": "object",
