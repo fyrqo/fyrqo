@@ -185,10 +185,24 @@ function syncAttributes(a: Element, b: Element, skip = ''): void {
     if (name !== skip && a.getAttribute(name) !== value) a.setAttribute(name, value)
 }
 
-/** Puts `fresh` in the place of `a`: a custom element is new, and starts from what the server sent. */
+/**
+ * Puts `fresh` in the place of `a`: a custom element is new, and starts from what the server sent. The boxes it sits
+ * in keep their scroll position: until the new element draws its content, a box around it may have nothing to scroll
+ * and go back to its start (a sidebar would jump to its top on every page).
+ */
 function replace(a: Element, b: Element): Node {
+  const kept: [Element, number, number][] = []
+  for (let box = a.parentElement; box && box !== document.scrollingElement; box = box.parentElement)
+    if (box.scrollTop || box.scrollLeft) kept.push([box, box.scrollLeft, box.scrollTop])
   const fresh = adopt(b)
   a.replaceWith(fresh)
+  // Again once the element has drawn (a component library renders in a microtask), and before the next paint.
+  const put = () => {
+    for (const [box, left, top] of kept) box.scrollTo({ left, top, behavior: 'instant' })
+  }
+  put()
+  queueMicrotask(put)
+  requestAnimationFrame(put)
   return fresh
 }
 
