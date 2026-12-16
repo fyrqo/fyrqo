@@ -1,5 +1,18 @@
 # fyrqo
 
+## 0.12.0
+
+### Minor Changes
+
+- edd7c42: Nine bounds and intervals that were fixed are now options, with the same defaults, on both runtimes: `server.telemetry.batch` (512) and `server.telemetry.queue` (2048), `security.reportMaxEntries` (1000), `app.deferMaxTasks` (1024), `server.reserveInterval` (1000 ms), `server.retryAfter` (1 s), `server.profile.cpuMaxSeconds` (60), `server.restartDelay` (1000 ms, TypeScript workers) and `server.tls.altSvcMaxAge` (86 400 s, Rust's HTTP/3). A value that is not a whole number from its least value is a config error naming the option.
+- 9193138: Each page can load only its own CSS (RFC 0009), opt-in with `css: { split: true }`. The build writes a shared stylesheet (`src/app.css`, the root layout's CSS, the error, not-found and loading pages' CSS, and files more than `css.shared` of the routes use, half by default) and one per route with the rest of the CSS its layouts, page and components import. A page links the shared sheet, then its own; small sheets are inlined, each on its own. Both runtimes write the same links. The client router loads the next page's new stylesheet before it swaps (at most `navigation.cssTimeout`, 3 seconds by default) and prefetching fetches it ahead. The build warns when two files that style the same selector reach a page in another order than one stylesheet had them (`css.warnConflicts: false` turns it off). Off by default: one stylesheet, as before, and the client router without the code for it (its size unchanged).
+
+### Patch Changes
+
+- 9193138: CSS rules come in import order, the same on every build: `src/app.css`, then the root layout, then each route by id (its layouts, then its page), each module's imports in the order they are written. Before, the order followed the bundler's parallel load order and could change between builds.
+- 9193138: `css.transpile: true` sends the stylesheets through Bun's bundler again, which lowers them for Chrome 80 and Safari 14 as before 0.11.3; by default CSS is still served as written. `css.minify: false` keeps comments and whitespace in production stylesheets.
+- 9193138: `fyrqo preview` of a static build no longer compresses when the app sets `server.compression: false`. Unset, it still compresses as a static host does; settings you give are used as given.
+
 ## 0.11.3
 
 ### Patch Changes
