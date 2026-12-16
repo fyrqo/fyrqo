@@ -1,5 +1,12 @@
 # fyrqo
 
+## 0.11.3
+
+### Patch Changes
+
+- 803a43e: The stylesheet is bundled and minified as written. Bun's bundler rewrote modern CSS for Chrome 80 and Safari 14 (`light-dark()` into variable toggles, `:is()` into `-webkit-any()` and `-moz-any()` copies, nesting flattened), and it has no setting to stop. That grew a stylesheet by more than a third: www.fyrqo.com's went from 321 KB to 441 KB (33.70 to 35.99 KB with brotli). Fyrqo now inlines `@import`s itself, keeping their layer, supports and media conditions, and reads `url()` assets as before. Every browser Fyrqo supports (Baseline Widely available) reads the CSS as written.
+- 803a43e: `fyrqo preview` of a static build compresses its files, as every static host does, using `server.compression`'s settings when you give some. It said it did, but `server.compression` is off by default (it's the setting of `fyrqo serve`), so a local Lighthouse run measured every file uncompressed.
+
 ## 0.11.2
 
 ### Patch Changes
