@@ -404,6 +404,32 @@ describe('defined custom elements run their own DOM', () => {
     document.body.innerHTML = ''
   })
 
+  test('the boxes a restarted element sits in keep their scroll position', async () => {
+    // As a browser does: until the new element draws its content, the box has nothing to scroll and goes to its start.
+    class Filter extends HTMLElement {
+      connectedCallback() {
+        const box = this.parentElement
+        if (box) box.scrollTop = 0
+      }
+    }
+    customElements.define('x-filter', Filter)
+    const nav = (at: string): string =>
+      `<aside id="side"><x-filter>${['a', 'b']
+        .map((p) => `<a href="/${p}"${p === at ? ' aria-current="page"' : ''}>${p}</a>`)
+        .join('')}</x-filter></aside>`
+    document.body.innerHTML = nav('a')
+    remember()
+    const filter = document.querySelector('x-filter')
+    const side = document.getElementById('side')
+    if (side) side.scrollTop = 120
+    morph(document.body, parse(nav('b')))
+    expect(document.querySelector('x-filter')).not.toBe(filter)
+    expect(side?.scrollTop).toBe(120)
+    await new Promise((done) => requestAnimationFrame(done))
+    expect(side?.scrollTop).toBe(120)
+    document.body.innerHTML = ''
+  })
+
   test('a custom element that is not defined is morphed like any element', () => {
     document.body.innerHTML = page('Code')
     const later = document.querySelector('x-later')

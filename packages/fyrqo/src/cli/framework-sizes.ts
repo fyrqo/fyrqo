@@ -151,7 +151,9 @@ export const BUDGETS = {
   // 6.32 KB until one path rule for every option (see `store`), which the document-policy check uses: +4 B.
   // 6.33 KB until the page is watched as it grows only while a scroll position is owed (an observer of <html> for the
   // page's whole life made an app's own resize a "ResizeObserver loop" error): +17 B (6,470 → 6,487 B).
-  router: 6.34 * 1024,
+  // 6.34 KB until a custom element the router starts again leaves the boxes it sits in where they were scrolled (a
+  // sidebar went to its top on every page while the new element drew): +97 B (6,487 → 6,584 B).
+  router: 6.43 * 1024,
   'stream-swap': 0.25 * 1024,
   // Only islands that render `<Image>` load it (RFC 0005): the markup rules and the loader URLs.
   image: 1.5 * 1024,
