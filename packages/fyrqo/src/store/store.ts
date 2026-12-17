@@ -340,11 +340,9 @@ function signalFields(state: object): Fields {
 const values = (fields: Fields): Data => Object.fromEntries(fields.map(([k, s]) => [k, s.peek()]))
 
 /**
- * Returns the store instance:
- *   - in the browser: one instance per page, shared by every island;
- *   - during server rendering: one instance per request, serialized for the client;
- *   - elsewhere on the server (outside a render): a fresh instance, so nothing leaks between requests.
- * With `key`, an instance of its own per key, in each of these.
+ * Returns the store instance shared by the islands on this page. Server rendering creates
+ * an instance for each request and serializes it for the browser. Outside a render, each
+ * server call gets a fresh instance. The `key` option selects a separate instance for each key.
  */
 export function useStore<T extends object>(
   def: StoreDefinition<T, false>,

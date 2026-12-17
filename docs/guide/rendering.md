@@ -70,9 +70,11 @@ The object form says more:
 
 ```ts
 export const revalidate = { after: 60, stale: 600 }    // stale after 60 s; a stale copy may be served up to 600 s while it refreshes
-export const revalidate = { every: 60 }                 // refreshed on a timer every 60 s, requests or not
-export const revalidate = { after: 60, stale: false }   // never serve stale: the visitor waits for the fresh copy
-export const revalidate = { after: 3600, tags: ['news'] } // revalidateTag('news') refreshes it
+
+// To use an alternative, replace the export above.
+// export const revalidate = { every: 60 }                 // refreshed on a timer every 60 s, requests or not
+// export const revalidate = { after: 60, stale: false }   // never serve stale: the visitor waits for the fresh copy
+// export const revalidate = { after: 3600, tags: ['news'] } // revalidateTag('news') refreshes it
 ```
 
 | Key | What it does |
@@ -202,8 +204,10 @@ A store may answer late: a write can show before its promise resolves, or after.
 
 ```ts
 export const cache = 'public, max-age=300'
-export const cache = { public: true, maxAge: 300, sMaxAge: 600, staleWhileRevalidate: 60 }
-export const cache = false // no-store
+
+// To use an alternative, replace the export above.
+// export const cache = { public: true, maxAge: 300, sMaxAge: 600, staleWhileRevalidate: 60 }
+// export const cache = false // no-store
 ```
 
 The object takes `public`, `private`, `noStore`, `noCache`, `mustRevalidate`, `immutable` (flags) and `maxAge`, `sMaxAge`, `staleWhileRevalidate` (seconds). When set, it wins over the header `revalidate` derives. A route whose `cache` says `private` or `no-store` is never stored in the shared cache, whatever its `revalidate`. A loader's or handler's own `Cache-Control` still wins over both.

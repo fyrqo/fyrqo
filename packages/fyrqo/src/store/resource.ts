@@ -533,7 +533,10 @@ export interface Mutation<I, R> {
 /**
  * A write to the server with its state, an optimistic update undone when it fails (each write undoes only its own
  * change, even with others on the page), and the resources it makes stale.
- *   const save = mutation((todo: Todo) => api.save(todo), { optimistic: (t) => todos.update(...), invalidate: [['todos']] })
+ *   const save = mutation((todo: Todo) => api.save(todo), {
+ *     optimistic: (todo) => todos.update((list) => list.map((t) => t.id === todo.id ? todo : t)),
+ *     invalidate: [['todos']],
+ *   })
  */
 export function mutation<I, R>(
   write: (input: I) => Promise<R>,
