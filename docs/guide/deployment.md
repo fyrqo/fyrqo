@@ -31,6 +31,8 @@ export default defineConfig({ adapter: cloudflareAdapter() })
 
 With `backend: { runtime: 'rust' }` the same app is compiled to native Rust: see [Runtimes](/docs/runtimes).
 
+An API build containing only endpoints and no HTML error pages skips the browser router, islands and app CSS. Layout rules still apply. Files in `public/` are copied as usual.
+
 ## Static
 
 ```ts

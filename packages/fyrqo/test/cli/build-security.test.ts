@@ -66,3 +66,16 @@ describe('security.sri', () => {
     expect(csp?.[1]).toContain(`'sha256-${hash}'`)
   }, 60_000)
 })
+
+test('API-only builds leave out the browser code of layouts used for rules', async () => {
+  const root = create({
+    ...files(false, { backend: { routes: { include: ['/api'] } }, navigation: { mode: 'client' } }),
+    'src/routes/+layout.tsx':
+      "import {Counter} from '../components/Counter.tsx'; export default function Layout(){ return <Counter client:load/> }",
+    'src/routes/api/+server.ts': "export function GET(){ return new Response('api') }",
+    'src/app.css': 'body{color:red}',
+  })
+  const config = await loadConfig(root)
+  await build(config, { env: {} })
+  expect(scan(join(config.outDir, 'client'), '**/*.{js,css}')).toEqual([])
+})

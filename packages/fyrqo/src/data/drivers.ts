@@ -146,6 +146,14 @@ function filesOf(o: DriverOptions | undefined, bindings: Bindings): FileStore {
   throw new Error(`data.files: unknown driver "${driver}"`)
 }
 
+// Only maps made here validate their drivers on access. External store maps still need validation.
+const managed = new WeakMap<object, 'kvs' | 'dbs'>()
+
+/** Whether the named stores validate each value in its getter. */
+export function checksOnAccess(map: object, kind: 'kvs' | 'dbs'): boolean {
+  return managed.get(map) === kind
+}
+
 /** Named stores: the options' and the app's own, by name (the app's own wins, with a warning). */
 function named<T>(
   option: 'kvs' | 'dbs',
@@ -176,6 +184,7 @@ function named<T>(
     // Made on first use, like the others: a driver function may need the first request's bindings.
     Object.defineProperty(out, name, { get, enumerable: true })
   }
+  managed.set(out, option)
   return Object.freeze(out)
 }
 

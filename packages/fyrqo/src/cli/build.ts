@@ -734,11 +734,19 @@ export async function build(
   }
   read(server.metafile, process.cwd())
 
+  // API endpoints import layouts for their rules. Only an HTML route or boundary can mount their UI.
+  const apiOnly =
+    routeScan.routes.length > 0 &&
+    !routeScan.notFound &&
+    !routeScan.fallbacks.length &&
+    routeScan.routes.every((r) => !r.page && !r.error && !r.notFound)
+  if (apiOnly) islands.clear()
+
   // 2. Client islands: one entry per island module, shared chunks split out.
   const manifestIslands: Record<string, string> = {}
   const sizes: BuildResult['sizes'] = []
   // The client router shares chunks (and so signals and stores) with the islands.
-  const nav = config.app.navigation
+  const nav = apiOnly ? undefined : config.app.navigation
   const routerEntry = nav && nav !== 'document' ? join(genDir, 'fyrqo-router.js') : null
   if (routerEntry) {
     mkdirSync(dirname(routerEntry), { recursive: true })
@@ -970,7 +978,7 @@ export async function build(
   const first = existsSync(appCss) ? [appCss] : []
   const cssGraph = importGraph(server.metafile, process.cwd())
   const sources = cssSources(routeScan, config.routesDir)
-  const allCss = cssOrder(cssGraph, sources, first, cssFiles)
+  const allCss = apiOnly ? [] : cssOrder(cssGraph, sources, first, cssFiles)
   let styles: Styles
   try {
     styles = await buildStyles({
@@ -980,7 +988,7 @@ export async function build(
       assetDir,
       assetsPrefix,
       files: allCss,
-      ...(config.css.split && !dev
+      ...(!apiOnly && config.css.split && !dev
         ? { plan: planCss(cssGraph, sources, first, allCss, config.css.shared) }
         : {}),
     })
