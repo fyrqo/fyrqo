@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { build } from '../../src/cli/build.ts'
 import { buildServices } from '../../src/cli/build-command.ts'
-import { positionals } from '../../src/cli/cli.ts'
+import { positionals, run } from '../../src/cli/cli.ts'
 import { loadConfig } from '../../src/cli/config.ts'
 import type { DevApp } from '../../src/cli/dev.ts'
 import { pickService } from '../../src/cli/dev-services.ts'
@@ -230,6 +230,25 @@ describe("a service's plugins module", () => {
 })
 
 describe('the types of an app with services', () => {
+  test('sync collects Rust and public env types without adding an API crate to the web build', async () => {
+    const root = twoServices(
+      `export default { services: {
+      web: { entry: 'src/server.ts' },
+      billing: { entry: 'services/billing/server.ts', env: { public: { FYRQO_PUBLIC_CURRENCY: {} } } },
+    } }`,
+      {
+        'services/billing/crate/Cargo.toml': '[package]\nname = "invoice"\nversion = "0.1.0"\n',
+        'services/billing/crate/src/lib.rs': '#[fyrqo::export]\npub fn total() -> u32 { 42 }\n',
+      },
+    )
+    await run(['sync', '--root', root])
+    const types = join(root, '.fyrqo', 'types')
+    expect(readFileSync(join(types, 'rust.d.ts'), 'utf8')).toContain('rust:invoice')
+    expect(readFileSync(join(types, 'env.d.ts'), 'utf8')).toContain('FYRQO_PUBLIC_CURRENCY')
+    const web = await loadConfig(root, 'production', {}, 'web')
+    expect(web.backend.crate).not.toContain('billing')
+  })
+
   test('`Services` has one entry per service, of the endpoints it serves', async () => {
     const root = twoServices(CONFIG)
     const all = await loadServices(root, 'dev')

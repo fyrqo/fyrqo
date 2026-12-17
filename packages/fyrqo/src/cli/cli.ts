@@ -134,65 +134,64 @@ export async function run(args: string[]): Promise<void> {
     return
   }
   if (command === 'sync') {
-    const config = await loadConfig(root, 'dev', overrides)
-    const crates = findCrates(root, config.backend.crate)
+    const { app: config, services } = await loadServices(root, 'dev', overrides)
     // Files are named as the app sees them: relative to its root, in its work folder.
     const shown = (...path: string[]): string =>
       relative(root, join(config.workDir, ...path))
         .split(sep)
         .join('/')
-    writeAppTypes(
-      config.workDir,
-      {
-        hooksFile: hooksModule(config.hooksFile),
-        data: config.app.data,
-      },
-      Object.keys(config.app.api?.security ?? {}),
-    )
-    writePluginTypes(config.workDir, root, config.plugins)
-    if (config.plugins.length > 0)
+    if (services.length) {
+      const r = await writeServicesTypes(config, services)
       console.log(
-        `  ${shown('types', 'plugins.d.ts')}: ${config.plugins.length} plugin${config.plugins.length === 1 ? '' : 's'}`,
+        `  ${shown('types', 'services.d.ts')}: ${Object.keys(config.services).join(', ')} (${r.routes} route${r.routes === 1 ? '' : 's'})`,
       )
-    // Services (RFC 0031 §3): the types of all of them, `Services` with one entry each.
-    const services = Object.keys(config.services)
-    if (services.length > 0) {
-      const all = await loadServices(root, 'dev', overrides)
-      const r = await writeServicesTypes(all.app, all.services)
+    } else {
+      const crates = findCrates(root, config.backend.crate)
+      writeAppTypes(
+        config.workDir,
+        {
+          hooksFile: hooksModule(config.hooksFile),
+          data: config.app.data,
+        },
+        Object.keys(config.app.api?.security ?? {}),
+      )
+      writePluginTypes(config.workDir, root, config.plugins)
+      if (config.plugins.length > 0)
+        console.log(
+          `  ${shown('types', 'plugins.d.ts')}: ${config.plugins.length} plugin${config.plugins.length === 1 ? '' : 's'}`,
+        )
+      if (config.routes.types) {
+        const r = await writeRouteTypes(config.workDir, config.routesDir, {
+          channels: channelFiles(config.channelsDir),
+          rust: crates.length > 0,
+          apiBase: config.api.base,
+          jobs: jobFiles(config),
+          hooksFile: config.hooksFile,
+        })
+        console.log(
+          `  ${shown('types', 'routes.d.ts')}: ${r.routes} route${r.routes === 1 ? '' : 's'}`,
+        )
+        if (crates.length) console.log(`  ${shown('rust', 'routes.rs')}: for fyrqo::routes!()`)
+      }
+      writeRustTypes(config.workDir, crates)
+      // `import.meta.env.FYRQO_PUBLIC_X`: the public variables the config declares.
+      writeEnvTypes(config.workDir, config.env)
+      const declared = Object.keys(config.env.public).length
+      if (declared > 0)
+        console.log(
+          `  ${shown('types', 'env.d.ts')}: ${declared} public variable${declared === 1 ? '' : 's'}`,
+        )
+      const n = crates.reduce((a, c) => a + c.exports.length, 0)
       console.log(
-        `  ${shown('types', 'services.d.ts')}: ${services.join(', ')} (${r.routes} route${r.routes === 1 ? '' : 's'})`,
+        `  ${shown('types', 'rust.d.ts')}: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
       )
-    } else if (config.routes.types) {
-      const r = await writeRouteTypes(config.workDir, config.routesDir, {
-        channels: channelFiles(config.channelsDir),
-        rust: crates.length > 0,
-        apiBase: config.api.base,
-        jobs: jobFiles(config),
-        hooksFile: config.hooksFile,
-      })
-      console.log(
-        `  ${shown('types', 'routes.d.ts')}: ${r.routes} route${r.routes === 1 ? '' : 's'}`,
-      )
-      if (crates.length) console.log(`  ${shown('rust', 'routes.rs')}: for fyrqo::routes!()`)
     }
-    writeRustTypes(config.workDir, crates)
-    // `import.meta.env.FYRQO_PUBLIC_X`: the public variables the config declares.
-    writeEnvTypes(config.workDir, config.env)
-    const declared = Object.keys(config.env.public).length
-    if (declared > 0)
-      console.log(
-        `  ${shown('types', 'env.d.ts')}: ${declared} public variable${declared === 1 ? '' : 's'}`,
-      )
     if (config.i18n) {
       // `ctx.locale` and `Locale`: the configured locales.
       mkdirSync(join(config.workDir, 'types'), { recursive: true })
       writeFileSync(join(config.workDir, 'types', 'i18n.d.ts'), localeTypes(config.i18n))
       console.log(`  ${shown('types', 'i18n.d.ts')}: ${config.i18n.locales.length} locales`)
     }
-    const n = crates.reduce((a, c) => a + c.exports.length, 0)
-    console.log(
-      `  ${shown('types', 'rust.d.ts')}: ${n} Rust function${n === 1 ? '' : 's'} from ${crates.length} crate${crates.length === 1 ? '' : 's'}`,
-    )
     // The only command that fetches a client's document: builds read the copy it keeps.
     for (const c of await syncClients(config, { offline: false })) {
       if (c.warning) console.warn(`  clients.${c.name}: ${c.warning}`)

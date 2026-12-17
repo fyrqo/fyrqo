@@ -55,6 +55,10 @@ export default defineService({ adapter: staticAdapter() })
 
 Each service's options are the app's (`fyrqo.config.ts`), its start file's over them, and its config entry's over both. Objects merge one level deep: `app: { head }` in a start file keeps the config's `app.lang`. `plugins` add up: the config's run first, then the start file's. At deploy time `--port`, `--host`, `--include`, `--exclude`, `PORT`, `HOST` and the other [server variables](/docs/deployment#where-it-listens) win, as for one app.
 
+Set `backend.crate` in a service entry file when only that service uses a native crate.
+`fyrqo sync` collects the service's Rust module declarations and public environment types for
+the whole project. A crate in the root config is inherited by other services as well.
+
 ## Check and generate
 
 `fyrqo check --json` inspects all service source directories. Use

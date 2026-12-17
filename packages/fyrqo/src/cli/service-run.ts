@@ -12,9 +12,11 @@ import { hooksModule, writeAppTypes, writeIfChanged } from './app-types.ts'
 import { importReaches } from './boundary.ts'
 import { channelFiles } from './build.ts'
 import { type ConfigOverrides, loadConfig, type ResolvedConfig } from './config.ts'
+import { type CrateInfo, findCrates } from './crates.ts'
 import { writeEnvTypes } from './env.ts'
 import { jobFiles } from './jobs-build.ts'
 import { writePluginTypes } from './plugins.ts'
+import { writeRustTypes } from './rust.ts'
 import { ownerOf, resolveService, type ServiceOwnership, within } from './services.ts'
 
 /** The app's config and each service's, in the order of `services` (or of `names`). */
@@ -71,6 +73,12 @@ export async function writeServicesTypes(
 ): Promise<{ routes: number }> {
   const outDir = join(app.workDir, 'types')
   const scans = await Promise.all(services.map(scanOf))
+  // Share declarations across the project without making one service link another's crate.
+  const crates = new Map<string, CrateInfo>()
+  for (const dir of new Set([app, ...services].map((s) => s.backend.crate))) {
+    for (const crate of findCrates(app.root, dir)) crates.set(crate.dir, crate)
+  }
+  writeRustTypes(app.workDir, [...crates.values()])
   const hooks = services.map((s) => hooksModule(s.hooksFile)).find((f) => f !== undefined)
   const kvs = Object.assign({}, ...services.map((s) => s.app.data?.kvs ?? {}))
   const dbs = Object.assign({}, ...services.map((s) => s.app.data?.dbs ?? {}))
