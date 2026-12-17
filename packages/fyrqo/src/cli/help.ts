@@ -14,6 +14,8 @@ Commands:
             jobs send <name> [json]: the dead letters and the queue of the database driver
   add       Add npm packages, crates with crate:<name> (fyrqo add zod crate:argon2), or what a feature needs:
             images, icons, og, cloudflare, tauri (each runs the install command its docs give)
+  check     Check project conventions and list islands without bundling (--json for tools)
+  mcp       Serve the installed guide and project tools over stdio
   doctor    Check the project's setup (versions, config, generated types, secrets in git) and say how to fix it
   info      Versions, runtime, adapter, OS and features in use, for a bug report (no secrets)
   sync      Write generated types (.fyrqo/types: routes, CSS imports, rust: imports, locales, adapter bindings,

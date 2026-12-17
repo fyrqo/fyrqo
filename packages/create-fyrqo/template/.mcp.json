@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "fyrqo": { "command": "bunx", "args": ["--no-install", "fyrqo", "mcp"] }
+  }
+}

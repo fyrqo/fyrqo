@@ -60,7 +60,7 @@ function newest(dir: string): number {
 export async function doctor(
   root: string,
   version: string,
-  runtime: { bun?: string } = { bun: Bun.version },
+  runtime: { bun?: string; redact?: boolean } = { bun: Bun.version },
 ): Promise<Finding[]> {
   const out: Finding[] = []
   const pkg = json(join(root, 'package.json'))
@@ -96,8 +96,14 @@ export async function doctor(
     // Options that no longer exist, values of the wrong type: the config says which.
     out.push({
       level: 'error',
-      message: e instanceof Error ? e.message.replace(/^\[fyrqo\]\s*/, '') : String(e),
-      fix: 'change fyrqo.config.ts as the message says (docs: /docs/config)',
+      message: runtime.redact
+        ? 'Could not load fyrqo.config.ts'
+        : e instanceof Error
+          ? e.message.replace(/^\[fyrqo\]\s*/, '')
+          : String(e),
+      fix: runtime.redact
+        ? 'Run fyrqo doctor locally to inspect the configuration error'
+        : 'change fyrqo.config.ts as the message says (docs: /docs/config)',
     })
     return out
   }

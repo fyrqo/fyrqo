@@ -28,28 +28,39 @@ export async function projectCommand(command: string, args: string[], root: stri
   const [kind, path, ...extra] = rest.filter((a) => a !== '--dry-run')
   if (!kind || !path || extra.length || !Object.hasOwn(routes, kind))
     throw new Error('Usage: fyrqo generate page|layout|server|error|404 <route> [--dry-run]')
+  console.log(await generateRoute(root, kind, path, rest.includes('--dry-run')))
+}
+
+/** Generate one new route inside the configured directory, refusing existing paths. */
+export async function generateRoute(
+  root: string,
+  kind: string,
+  path: string,
+  dryRun: boolean,
+): Promise<string> {
+  if (!Object.hasOwn(routes, kind) || !path) throw new Error('Invalid route')
   const config = await loadConfig(root, 'dev')
   const route = routes[kind]
   if (!route) throw new Error('Unknown route kind')
   const parts = path === '/' ? [] : path.replace(/^\//, '').split('/')
   if (parts.some((part) => !/^[-a-zA-Z0-9_.()[\]]+$/.test(part) || part === '.' || part === '..'))
-    throw new Error('Invalid route path: ' + path)
+    throw new Error(`Invalid route path: ${path}`)
   const file = join(config.routesDir, ...parts, route.file)
   const name = relative(root, file)
-  if (isAbsolute(name) || name.startsWith('..' + sep))
+  if (isAbsolute(name) || name.startsWith(`..${sep}`))
     throw new Error('Route must be inside the project')
   let dir = root
   for (const part of name.split(sep)) {
     dir = join(dir, part)
     const stat = lstatSync(dir, { throwIfNoEntry: false })
     if (stat?.isSymbolicLink() || (stat && dir === file))
-      throw new Error('Refusing to overwrite ' + dir)
+      throw new Error(`Refusing to overwrite ${dir}`)
   }
-  if (!rest.includes('--dry-run')) {
+  if (!dryRun) {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, route.source, { flag: 'wx' })
   }
-  console.log(name)
+  return name
 }
 
 const routes: Record<string, { file: string; source: string }> = {

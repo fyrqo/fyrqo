@@ -97,6 +97,22 @@ export async function run(args: string[]): Promise<void> {
     return
   }
   if (command === 'dev') return dev(root, port, strict, overrides)
+  if (command === 'mcp') {
+    const { mcp } = await import('./mcp.ts')
+    return mcp(root, VERSION)
+  }
+  if (command === 'check') {
+    const { projectCheck } = await import('./check.ts')
+    const result = await projectCheck(root, VERSION)
+    if (args.includes('--json')) console.log(JSON.stringify(result))
+    else {
+      for (const issue of result.issues)
+        console.log([issue.level, issue.message, issue.fix].join('  '))
+      console.log(`Island modules: ${result.islands.length}`)
+    }
+    if (result.issues.some((i) => i.level === 'error')) process.exitCode = 1
+    return
+  }
   if (command === 'info') {
     for (const l of await info(root, VERSION)) console.log(l)
     return

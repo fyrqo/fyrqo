@@ -1123,7 +1123,30 @@ export async function build(
         declared: security.scripts,
       })
     : undefined
-  if (inventory) writeInventory(outDir, inventory)
+  if (inventory) {
+    writeInventory(outDir, inventory)
+    const bytes = new Map(sizes.map((s) => [`/${s.file.split('\\').join('/')}`, s.brotli]))
+    const routes = Object.fromEntries(
+      Object.entries(inventory.routes ?? {}).map(([route, scripts]) => {
+        const files = [
+          ...new Set(scripts.flatMap((s) => (s.src && bytes.has(s.src) ? [s.src] : []))),
+        ]
+        return [
+          route,
+          { files, brotli: files.reduce((sum, file) => sum + (bytes.get(file) ?? 0), 0) },
+        ]
+      }),
+    )
+    mkdirSync(config.workDir, { recursive: true })
+    writeFileSync(
+      join(config.workDir, 'sizes.json'),
+      JSON.stringify({
+        routes,
+        budgetKB: config.budgets.clientJs,
+        brotli: sizes.reduce((sum, s) => sum + s.brotli, 0),
+      }),
+    )
+  }
   const report = security.report
   const appOptions = {
     ...baseOptions,

@@ -44,7 +44,7 @@ bunx fyrqo g server api/status
 
 | Command | What it does |
 | --- | --- |
-| `bun run dev` | Dev server with live reload. Rebuilds in tens of milliseconds. |
+| `bun run dev` | Dev server with live updates and CSS swaps. |
 | `bun run build` | Production build: hashed assets, size report, budgets, then the adapter. |
 | `bun run preview` | Serves the production build locally. |
 
