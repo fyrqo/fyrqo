@@ -14,7 +14,7 @@ import { type CssPlan, cssConflicts, selectors } from './css-split.ts'
 
 /** What the styles step needs from the build. */
 export interface StylesInput {
-  measure?: (text: string) => number
+  measure?: (text: string) => number | Promise<number>
   config: Pick<
     ResolvedConfig,
     'css' | 'inlineCssLimit' | 'cssAssetInlineLimit' | 'fontPreloads' | 'root' | 'workDir'
@@ -42,6 +42,8 @@ export interface Styles {
   bytes: number
   /** Every file read. */
   inputs: string[]
+  /** Generated sheets and extracted assets relative to the client directory. */
+  outputs: string[]
   /** The text of every sheet written, by its path in the browser build. */
   written: { file: string; text: string }[]
 }
@@ -58,10 +60,11 @@ const brotli = (text: string): number => brotliCompressSync(text).byteLength
 /** Writes the build's stylesheets. */
 export async function buildStyles(input: StylesInput): Promise<Styles> {
   const { config, plan } = input
-  const out: Styles = { routeCss: {}, fonts: [], bytes: 0, inputs: [], written: [] }
+  const out: Styles = { routeCss: {}, fonts: [], bytes: 0, inputs: [], written: [], outputs: [] }
   if (input.files.length === 0) return out
   const dir = join(input.clientDir, input.assetDir)
   mkdirSync(dir, { recursive: true })
+  const emitted = new Set<string>()
   const minify = config.css.minify && !input.dev
   const bundle = (files: string[], already: Iterable<string>): Promise<CssBundle> | CssBundle =>
     config.css.transpile
@@ -71,20 +74,30 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
   const sheet = async (files: string[], already: Iterable<string>): Promise<Sheet | null> => {
     const bundled = await bundle(files, already)
     out.inputs.push(...bundled.inputs)
-    const text = extractDataUrls(bundled.css, dir, input.assetsPrefix, config.cssAssetInlineLimit)
+    const text = extractDataUrls(
+      bundled.css,
+      dir,
+      input.assetsPrefix,
+      config.cssAssetInlineLimit,
+      emitted,
+    )
     if (!text.trim()) return null
     const file = join(dir, `styles-${Bun.hash(text).toString(36).slice(0, 8)}.css`)
     // Scanned for secrets either way; written only when it is linked.
     out.written.push({ file: relative(input.clientDir, file), text })
     const small = text.length <= config.inlineCssLimit && !text.includes('url(')
-    if (!small) writeFileSync(file, text)
+    if (!small && !emitted.has(file)) {
+      writeFileSync(file, text)
+      emitted.add(file)
+    }
     const css: Css = small
       ? { inline: text }
       : { href: `/${relative(input.clientDir, file).split('\\').join('/')}` }
-    return { css, text, bytes: input.dev ? 0 : (input.measure ?? brotli)(text) }
+    return { css, text, bytes: input.dev ? 0 : await (input.measure ?? brotli)(text) }
   }
   if (!plan) {
     const one = await sheet(input.files, [])
+    out.outputs = [...emitted].map((file) => relative(input.clientDir, file))
     if (one) {
       out.css = one.css
       out.fonts = latinFonts(one.text, config.fontPreloads)
@@ -113,6 +126,7 @@ export async function buildStyles(input: StylesInput): Promise<Styles> {
       .slice(0, room)
     out.routeCss[pattern] = { css: own.css, fonts }
   }
+  out.outputs = [...emitted].map((file) => relative(input.clientDir, file))
   out.bytes = (shared?.bytes ?? 0) + largest
   if (config.css.warnConflicts) warnConflicts(plan, config.root)
   return out

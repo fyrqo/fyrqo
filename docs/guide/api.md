@@ -3249,6 +3249,7 @@ A running dev platform (see `Adapter.devPlatform`).
 | `backend?` | `BackendOptions` | Which runtime serves the app, and what it serves. |
 | `server?` | `ServerOptions` | The production server: compression, limits, proxies, request ids, health, logs, shutdown. |
 | `typescript?` | `TypeScriptOptions` | Fyrqo apps are TypeScript: which tsconfig to check and how strict it must be. |
+| `types?` | `{ /** Each command is an executable followed by its literal arguments. */ generate: readonly (readonly [string, ...string[]])[]; /** Input files watched by dev, relative to the project root. */ inputs?: readonly string[]; }` | Repository generators run by sync and dev before writing the framework declarations. |
 | `portable?` | `boolean` | Keep server-side TS translatable to Rust, so \`--runtime rust\` always builds. Default \`true\`. \`false\` allows npm packages and all of TS on the server (TS runtime only). |
 | `api?` | `ApiConfig` | OpenAPI document and API reference page. Both off unless enabled. |
 | `clients?` | `Record<string, ClientConfig>` | Other services' APIs, by name, from their OpenAPI documents (RFC 0019 §4): `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, so `createClient<Clients['billing']>()` is typed. Default: none. |
@@ -3357,6 +3358,7 @@ type Isolation = 'error' | 'warn' | 'off'
 | `backend` | `{ runtime: Runtime; routes: SpecRouteLists \| undefined; crate: string; cors: CorsOptions \| false; }` |  |
 | `server` | `ServerOptions` |  |
 | `typescript` | `TypeScriptOptions` |  |
+| `types?` | `NonNullable<FyrqoConfig['types']>` |  |
 | `portable` | `boolean` |  |
 | `deps` | `{ map: Record<string, DepEquivalent>; }` |  |
 | `api` | `ResolvedApi` |  |

@@ -1355,6 +1355,22 @@ export const configSpec: Spec = {
       },
     },
     portable: bool('Keep server-side TS translatable to Rust.', d.PORTABLE),
+    types: {
+      type: 'object',
+      doc: 'Repository type generation before sync and development. Production builds use existing files.',
+      keys: {
+        generate: {
+          type: 'array',
+          of: { type: 'array', of: { type: 'string' } },
+          doc: 'Ordered commands for `fyrqo sync` and `fyrqo dev`. Each array starts with an executable followed by literal arguments. Runs in the project root without a shell.',
+        },
+        inputs: {
+          type: 'array',
+          of: { type: 'string' },
+          doc: 'Input files relative to the root. A change reruns the generators during development. Leave out generated outputs.',
+        },
+      },
+    },
     clients: {
       type: 'record',
       doc: "Other services' APIs, by name, from their OpenAPI 3.x documents: `fyrqo sync` writes `.fyrqo/types/clients/<name>.d.ts`, which types `createClient<Clients['<name>']>()`.",

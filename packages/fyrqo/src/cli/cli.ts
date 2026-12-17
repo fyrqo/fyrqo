@@ -28,6 +28,7 @@ import { formatRouteReport, routeReport } from './routes.ts'
 import { cargoBin, fyrqoDep, localCrates, writeRustTypes } from './rust.ts'
 import { loadServices, writeServicesTypes } from './service-run.ts'
 import { startCommand } from './start.ts'
+import { typeGenerators } from './type-generators.ts'
 
 const PKG: unknown = await Bun.file(join(import.meta.dir, '..', '..', 'package.json')).json()
 const VERSION: string = field(PKG, 'version') ?? '0.0.0'
@@ -144,6 +145,7 @@ export async function run(args: string[]): Promise<void> {
   }
   if (command === 'sync') {
     const { app: config, services } = await loadServices(root, 'dev', overrides)
+    await typeGenerators()(config)
     // Files are named as the app sees them: relative to its root, in its work folder.
     const shown = (...path: string[]): string =>
       relative(root, join(config.workDir, ...path))

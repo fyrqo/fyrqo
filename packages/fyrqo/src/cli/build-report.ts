@@ -103,16 +103,21 @@ export function buildReport(
     pattern?: string,
   ) {
     if (!header) {
-      log('  Mode          Bytes Assets    JS  Lazy    JS KiB  Response   Route')
+      log('  Mode          Bytes Assets    JS  Lazy Eager KiB   All KiB  Response   Route')
       header = true
     }
     const js = pattern && sizes ? sizes[pattern] : undefined
     const scripts = js
-      ? [js.files.length, js.lazyFiles, (js.brotli / 1024).toFixed(2)]
-      : ['—', '—', '—']
+      ? [
+          js.files.length,
+          js.lazyFiles,
+          ((js.brotli - js.lazyBrotli) / 1024).toFixed(2),
+          (js.brotli / 1024).toFixed(2),
+        ]
+      : ['—', '—', '—', '—']
     const bytes = size === undefined ? '—' : String(size)
     log(
-      `  ${mode.padEnd(8)} ${bytes.padStart(10)} ${String(refs ?? '—').padStart(6)} ${String(scripts[0]).padStart(5)} ${String(scripts[1]).padStart(5)} ${String(scripts[2]).padStart(9)}  ${kind.padEnd(10)} ${label(path)}`,
+      `  ${mode.padEnd(8)} ${bytes.padStart(10)} ${String(refs ?? '—').padStart(6)} ${String(scripts[0]).padStart(5)} ${String(scripts[1]).padStart(5)} ${String(scripts[2]).padStart(9)} ${String(scripts[3]).padStart(9)}  ${kind.padEnd(10)} ${label(path)}`,
     )
   }
   const rendered: Rendered = (path, page, body, seed, pattern) => {

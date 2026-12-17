@@ -186,3 +186,36 @@ test('live server edits share browser bytes and skip writing host packages', asy
   rmSync(firstDir, { recursive: true })
   for (const file of browser.files) expect(existsSync(join(second.clientDir, file))).toBe(true)
 })
+
+test('code-only edits reuse current styles, fonts and loader until the CSS entry order changes', async () => {
+  const root = create({
+    'fyrqo.config.ts': 'export default { inlineCssLimit: 0, cssAssetInlineLimit: 0 }',
+    'src/routes/+page.tsx': PAGE,
+    'src/components/Cart.tsx': island(),
+    'src/app.css': '@font-face{font-family:Test;src:url("./font.woff2")}',
+    'src/font.woff2': 'initial bytes',
+    'src/extra.css': 'h1{color:red}',
+  })
+  const config = await loadConfig(root, 'dev')
+  const options = { dev: true, devClient: '', env: {} }
+  const dir = (n: number) => join(config.workDir, 'dev', String(n))
+  const first = await build(config, { ...options, outDir: dir(1) })
+  if (!first.devStyles) throw new Error('Missing styles')
+  const previous = { styles: first.devStyles, dir: first.clientDir }
+  const next = await build(config, { ...options, outDir: dir(2), previous })
+  expect(next.devStyles?.sheet).toBe(first.devStyles.sheet)
+  expect(next.devStyles?.manifest.loader).toBeTruthy()
+  const outputs = first.devStyles.sheet.outputs
+  expect(outputs.some((f) => f.endsWith('.woff2'))).toBe(true)
+  expect(outputs.some((f) => f.endsWith('.css'))).toBe(true)
+  for (const f of outputs) {
+    const a = join(first.clientDir, f)
+    const b = join(next.clientDir, f)
+    expect(await Bun.file(b).text()).toBe(await Bun.file(a).text())
+    if (process.platform === 'linux') expect(statSync(b).ino).toBe(statSync(a).ino)
+  }
+  await Bun.write(join(root, 'src/routes/+page.tsx'), `import '../extra.css'\n${PAGE}`)
+  const changed = await build(config, { ...options, outDir: dir(3), previous })
+  expect(changed.devStyles?.sheet).not.toBe(first.devStyles.sheet)
+  expect(changed.devStyles?.sheet.written[0]?.text).toContain('color:red')
+})

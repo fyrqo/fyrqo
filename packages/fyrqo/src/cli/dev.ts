@@ -1,5 +1,5 @@
 import { type FSWatcher, realpathSync, rmSync, watch } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { DevTransforms } from '#compiler'
 import { DEV_BATCH_MS, DEV_PATH_PREFIX, PROFILE_TOKEN_ENV } from '#config/defaults'
 import type { HeaderRule } from '#config/headers'
@@ -20,6 +20,7 @@ import { ImagePipeline } from './images/index.ts'
 import { listen, movedNote } from './listen.ts'
 import { buildAddon, checkPortable } from './rust.ts'
 import { releaseBuildModules, removeStaleSessions } from './sessions.ts'
+import { typeGenerators } from './type-generators.ts'
 
 type Handler = ((request: Request, platform?: unknown) => Promise<Response>) & {
   jobs?: JobsHost
@@ -115,6 +116,7 @@ export interface DevApp {
 export interface DevAppOptions {
   root: string
   overrides: ConfigOverrides
+  generate?: ReturnType<typeof typeGenerators>
   /** A service of `services`: its config instead of the app's. */
   service?: string
   /** Before each line it logs: `''`, or the service's name. */
@@ -129,6 +131,7 @@ export interface DevAppOptions {
  */
 export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const { root, overrides } = options
+  const generate = options.generate ?? typeGenerators()
   const say = options.label ? `${options.label}: ` : ''
   const load = (): Promise<ResolvedConfig> => loadConfig(root, 'dev', overrides, options.service)
   let config: ResolvedConfig = await load()
@@ -246,18 +249,23 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
     }
   }
 
-  const rebuild = async (serverEdit = false): Promise<void> => {
+  const rebuild = async (edits: string[] = []): Promise<void> => {
     const started = performance.now()
     console.log(`${say}building…`)
     await rebuildAddon()
     const outDir = join(session, String(++generation))
     try {
+      const generated = await generate(config)
+      if (generated) edits = []
       const result = await build(config, {
         dev: true,
         devClient: devClient(),
         transforms,
         packages,
-        ...(serverEdit && reuse ? { reuse } : {}),
+        ...(edits.length && styles ? { previous: { styles, dir: clientDir } } : {}),
+        ...(edits.length && reuse && edits.every((file) => !reuse?.inputs.includes(file))
+          ? { reuse }
+          : {}),
         outDir,
         images,
         ...(addon ? { addon } : {}),
@@ -417,6 +425,15 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
   const inputNames = new Map<string, Set<string>>()
   const watchInputs = (): void => {
     const wanted = inputWatches(inputs, [config.srcDir, config.publicDir, config.workDir])
+    // Watch the parent even when an input is temporarily absent during a save.
+    for (const input of config.types?.inputs ?? []) {
+      const file = resolve(root, input)
+      const dir = dirname(file)
+      if (inside(config.srcDir, file) || inside(config.publicDir, file)) continue
+      const names = wanted.get(dir) ?? new Set<string>()
+      names.add(basename(file))
+      wanted.set(dir, names)
+    }
     for (const [dir, w] of inputWatchers)
       if (!wanted.has(dir)) {
         w.close()
@@ -468,10 +485,11 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
       const current = styles
       if (
         kind === 'css' &&
+        !config.types?.inputs?.some((input) => files.includes(resolve(root, input))) &&
         !buildError &&
         current &&
         swaps < 64 &&
-        files.every((f) => f && current.files.includes(f))
+        files.every((f) => f && current.sheet.inputs.includes(f))
       ) {
         const start = performance.now()
         try {
@@ -482,7 +500,7 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           if (sheet.css) current.manifest.css = sheet.css
           else delete current.manifest.css
           current.manifest.fonts = sheet.fonts
-          current.files = sheet.inputs
+          current.sheet = sheet
           inputs.push(...sheet.inputs.filter((f) => !inputs.includes(f)))
           swaps++
           console.log(`${say}CSS updated in ${Math.round(performance.now() - start)} ms`)
@@ -490,19 +508,19 @@ export async function devApp(options: DevAppOptions): Promise<DevApp> {
           buildError = fail(e)
         }
       } else {
-        const browser = reuse
-        const serverEdit =
+        // Only a known code input can keep the last sheet. A new import can still change
+        // the list or cascade order, which the build checks after resolving the module graph.
+        const codeOnly =
           !buildError &&
           kind === 'update' &&
-          browser !== undefined &&
           files.every(
-            (file) =>
+            (file): file is string =>
               file !== null &&
               /\.tsx?$/.test(file) &&
               inputs.includes(file) &&
-              !browser.inputs.includes(file),
+              !styles?.sheet.inputs.includes(file),
           )
-        await rebuild(serverEdit)
+        await rebuild(codeOnly ? files : [])
       }
       watchInputs()
       app.publish(

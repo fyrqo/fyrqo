@@ -38,6 +38,7 @@ export type AppOnly =
   | 'services'
   | 'isolation'
   | 'dev'
+  | 'types'
   | 'srcDir'
   | 'routesDir'
   | 'channelsDir'
