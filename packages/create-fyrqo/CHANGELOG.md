@@ -1,5 +1,11 @@
 # create-fyrqo
 
+## 0.10.0
+
+### Minor Changes
+
+- 6422cca: Use fyrqo check --json to inspect routes and islands. Connect fyrqo mcp to search the installed guide offline, inspect an app and generate route files.
+
 ## 0.9.1
 
 ### Patch Changes
