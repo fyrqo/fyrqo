@@ -10,7 +10,7 @@
  */
 import type { SecurityConfig } from '#config/headers'
 import type { PluginTypes } from '#router'
-import type { CompressionOptions } from '#serve'
+import type { CompressionOptions } from '#serve/types'
 import type * as Spec from '#spec'
 import type { BuiltinPluginName } from './builtins.ts'
 

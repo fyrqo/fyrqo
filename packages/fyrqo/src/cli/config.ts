@@ -14,7 +14,7 @@ import type { JsonSchemaConverter, OpenApiOptions, SecurityScheme, WebhookSpec }
 import type { Rules } from '#router'
 import { pathRules } from '#router/rules'
 import { basePrefix } from '#router/scan'
-import type { ServeOptions } from '#serve'
+import type { ServeOptions } from '#serve/types'
 import type { AppOptions, CorsOptions, Plugin } from '#server'
 import type {
   ApiOptions,

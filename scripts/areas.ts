@@ -70,7 +70,9 @@ export const AREAS = {
     match: 'match.ts',
     codecs: 'codecs.ts',
   },
-  serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts' },
+  // `types`: the server's options, for the config and `fyrqo/server`, without the index whose `serve()` imports
+  // every host (a Workers app would type-check Node's modules).
+  serve: { bun: 'hosts/bun.ts', node: 'hosts/node.ts', deno: 'hosts/deno.ts', types: 'types.ts' },
   server: {
     runtime: 'runtime.ts',
     cookies: 'cookies.ts',
