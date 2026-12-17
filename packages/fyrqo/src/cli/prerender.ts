@@ -2,7 +2,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { checkOutputFiles, renderNative } from '#adapters/utils'
+import { renderPath } from '#adapters/utils/paths'
 import { PRERENDER_HEADER } from '#config/defaults'
+import type { TrailingSlash } from '#config/paths'
 import { type PrefixRoot, prefixRoot, type StaticPage, sitemap, staticPages } from '#i18n/static'
 import { buildPath, fileFor, prerenderEntries, type RouteDef } from '#router'
 import { buildRules } from '#router/rules'
@@ -12,7 +14,7 @@ import type { I18nOptions, RulesByPath } from '#spec'
 interface ServerEntry {
   handler: (request: Request) => Promise<Response>
   routes: RouteDef[]
-  options?: { i18n?: I18nOptions; rules?: RulesByPath[] }
+  options?: { trailingSlash?: TrailingSlash; i18n?: I18nOptions; rules?: RulesByPath[] }
 }
 
 /** The files of a prerendered page: one per locale with `i18n`. */
@@ -140,7 +142,7 @@ export async function prerenderPages(
   if (native) {
     const jobs = (list: Job[]) =>
       list.map((f) => ({
-        path: f.url,
+        path: renderPath(f.url, options?.trailingSlash),
         file: f.file,
         page: f.page,
         ...(f.headers ? { headers: f.headers } : {}),
@@ -163,7 +165,8 @@ export async function prerenderPages(
     }
   } else
     for (const job of [...files, ...seeds]) {
-      const url = job.url.startsWith('http') ? job.url : `http://localhost${job.url}`
+      const path = renderPath(job.url, options?.trailingSlash)
+      const url = path.startsWith('http') ? path : `http://localhost${path}`
       const res = await handler(
         new Request(url, {
           headers: {

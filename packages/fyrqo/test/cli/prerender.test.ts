@@ -184,3 +184,16 @@ describe('prefix locales: the page at / that opens the source locale', () => {
     expect(existsSync(join(client, 'en', 'about.html'))).toBe(true)
   })
 })
+
+test('TS and native renderers request trailing slashes without changing output file names', async () => {
+  for (const runtime of ['ts', 'rust']) {
+    const dir = mkdtempSync(join(root, 'slash-'))
+    const client = join(dir, 'client')
+    mkdirSync(client)
+    const native = runtime === 'rust' ? { binary: fakeBinary(dir), outDir: dir } : undefined
+    const file = entry(dir, routes, "{trailingSlash:'always'}")
+    await prerenderPages(file, client, () => {}, native)
+    expect(readFileSync(join(client, 'titles/a.html'), 'utf8')).toEndWith('/titles/a/')
+    expect(readFileSync(join(client, 'feed.json'), 'utf8')).toEndWith('/feed.json')
+  }
+})

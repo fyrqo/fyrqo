@@ -220,3 +220,15 @@ describe('route rules on a static host', () => {
     )
   })
 })
+
+test('always requests canonical URLs for static pages, endpoints and the 404 page', async () => {
+  const ctx = app(`[
+    { id: '/about', pattern: '/about', layouts: [], page: {} },
+    { id: '/feed.xml', pattern: '/feed.xml', layouts: [], endpoint: {GET(){}} },
+  ]`)
+  await staticAdapter().build({ ...ctx, trailingSlash: 'always', log: () => {} })
+  const read = (file: string) => readFileSync(join(ctx.outDir, 'static', file), 'utf8')
+  expect(read('about.html')).toBe('/about/')
+  expect(read('feed.xml')).toBe('/feed.xml')
+  expect(read('404.html')).toBe('/__fyrqo_404__/')
+})

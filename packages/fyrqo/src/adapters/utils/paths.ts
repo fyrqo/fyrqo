@@ -1,6 +1,7 @@
 import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { within } from '#config/fs'
+import { type TrailingSlash, trailingSlash } from '#config/paths'
 
 /** A file or folder a recursive removal must leave alone, with the name to report it by. */
 export interface Kept {
@@ -63,4 +64,13 @@ export function outputFolder(outDir: string, dir: string, label: string): string
   )
     throw new Error(`[fyrqo] ${label}: dir "${dir}" must be a folder inside outDir`)
   return out
+}
+
+/** The renderer requests the canonical page directly. The output file and cache key stay slashless. */
+export function renderPath(path: string, mode?: TrailingSlash): string {
+  if (mode !== 'always') return path
+  const url = new URL(path, 'http://localhost')
+  const next = trailingSlash(url.pathname, mode)
+  if (!next || !('redirect' in next)) return path
+  return (path.startsWith('http') ? url.origin : '') + next.redirect + url.search
 }

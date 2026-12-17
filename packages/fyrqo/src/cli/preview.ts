@@ -55,6 +55,7 @@ export async function preview(
   // Static files as production serves them: the build's files are cached for good wherever `assetsPrefix` puts them.
   const files = {
     ...config.server.static,
+    ...(config.app.trailingSlash ? { trailingSlash: config.app.trailingSlash } : {}),
     immutablePrefix: config.server.static?.immutablePrefix ?? config.assetsPrefix,
     ...(built ? { headers: built } : {}),
   }

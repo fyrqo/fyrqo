@@ -7,8 +7,9 @@ import {
   renderNative,
   writeHeaders,
 } from '#adapters/utils'
-import { outputFolder } from '#adapters/utils/paths'
+import { outputFolder, renderPath } from '#adapters/utils/paths'
 import { PRERENDER_HEADER } from '#config/defaults'
+import type { TrailingSlash } from '#config/paths'
 import { prefixRoot, sitemap, staticPages } from '#i18n/static'
 import { builtJobs } from '#jobs'
 import type { RouteDef } from '#router'
@@ -26,6 +27,7 @@ export interface StaticAdapterOptions {
 }
 
 interface ContextLike extends HeadersContext {
+  trailingSlash?: TrailingSlash
   outDir: string
   clientDir: string
   serverEntry: string
@@ -201,6 +203,7 @@ export function staticAdapter(options: StaticAdapterOptions = {}): {
       const root = i18n && prefixRoot(i18n, written)
       // Before writing anything: a file two inputs (or an input and `public/`) would both write.
       checkOutputFiles(root ? [...all, root] : all, out)
+      for (const job of all) job.path = renderPath(job.path, ctx.trailingSlash)
       if (ctx.rust) await renderNative(ctx.rust.binary, ctx.outDir, out, all)
       else
         for (const job of all) {
