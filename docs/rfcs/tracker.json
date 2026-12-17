@@ -76,7 +76,9 @@
       "rfc": "dev",
       "id": "dev-memory",
       "feature": "fyrqo dev memory stays flat across rebuilds (soak test)",
-      "status": "todo"
+      "status": "done",
+      "commit": "e6a81a5",
+      "date": "2026-12-17"
     },
     {
       "rfc": "dev",
