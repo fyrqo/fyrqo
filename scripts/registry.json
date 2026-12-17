@@ -64,7 +64,7 @@
     "e2e": {"about":"the browser, adapter and runtime tests and their fixture apps","modules":36,"files":73},
     "scripts": {"about":"code generation, checks, release and parity scripts","modules":1,"files":89},
     "docs": {"about":"the user docs (docs/guide, copied by www.fyrqo.com), the RFCs, decisions and repository guides","modules":5,"files":95},
-    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":8},
+    "ci": {"about":"the workflows, the changesets and the git hooks","modules":3,"files":9},
     "repo": {"about":"the workspace: dependencies, compiler, linter and Cargo settings","modules":2,"files":13},
     "not tested": {"about":"files no unit tests (NOT_TESTED in scripts/registry.config.ts)","modules":6,"files":26}
   },
@@ -527,6 +527,7 @@
   "files": {
     ".cargo/config.toml": {"module":".cargo"},
     ".changeset/config.json": {"module":".changeset"},
+    ".changeset/strict-starter.md": {"module":".changeset"},
     ".editorconfig": {"module":". (not tested)"},
     ".github/CODEOWNERS": {"module":".github"},
     ".github/ISSUE_TEMPLATE/bug.yml": {"module":".github/ISSUE_TEMPLATE"},
@@ -1073,7 +1074,7 @@
     "packages/create-fyrqo/template/src/routes/+layout.tsx": {"module":"packages/create-fyrqo/template/src/routes","imports":["packages/fyrqo/package.json","packages/fyrqo/src/cli/jsx-runtime.ts"],"types":["packages/fyrqo/src/cli/index.ts"]},
     "packages/create-fyrqo/template/src/routes/+page.tsx": {"module":"packages/create-fyrqo/template/src/routes","imports":["packages/create-fyrqo/template/src/components/Counter.tsx","packages/fyrqo/package.json","packages/fyrqo/src/cli/jsx-runtime.ts"],"types":["packages/fyrqo/src/cli/index.ts"]},
     "packages/create-fyrqo/template/tsconfig.json": {"module":"packages/create-fyrqo/template"},
-    "packages/create-fyrqo/test/create.test.ts": {"module":"packages/create-fyrqo/test","imports":["packages/create-fyrqo/src/index.ts","packages/create-fyrqo/src/versions.ts","packages/fyrqo/src/cli/add.ts"],"lazy":["packages/fyrqo/package.json","packages/fyrqo/src/adapters/static/index.ts"],"reads":["package.json"]},
+    "packages/create-fyrqo/test/create.test.ts": {"module":"packages/create-fyrqo/test","imports":["packages/create-fyrqo/src/index.ts","packages/create-fyrqo/src/versions.ts","packages/fyrqo/src/cli/add.ts"],"lazy":["packages/fyrqo/package.json","packages/fyrqo/src/adapters/static/index.ts"],"reads":["package.json","packages/create-fyrqo/template/fyrqo.config.ts"]},
     "packages/fyrqo/CHANGELOG.md": {"module":"packages/fyrqo"},
     "packages/fyrqo/LICENSE": {"module":"packages/fyrqo"},
     "packages/fyrqo/README.md": {"module":"packages/fyrqo","generatedBy":"generated:npm README"},

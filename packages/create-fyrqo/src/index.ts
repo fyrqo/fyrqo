@@ -284,17 +284,12 @@ export function wranglerStarter(name: string): string {
 export const workerName = (app: string): string =>
   trimDashes(app.toLowerCase().replace(/[^a-z0-9-]+/g, '-')).slice(0, 63) || 'fyrqo-app'
 
-function configFile(o: Options): string {
-  const imports = ["import { defineConfig } from 'fyrqo/config'"]
-  const lines = [
-    `  app: {
-    lang: 'en',
-    head: '<link rel="icon" href="/favicon.svg" type="image/svg+xml"><meta name="theme-color" content="#FF6A00">',
-  },`,
-  ]
+function configFile(o: Options, template: string): string {
+  let config = template
+  const lines: string[] = []
   if (o.adapter !== 'bun') {
     const adapter = o.adapter === 'aws-lambda' ? 'awsLambdaAdapter' : o.adapter + 'Adapter'
-    imports.unshift(`import { ${adapter} } from 'fyrqo/adapters/${o.adapter}'`)
+    config = `import { ${adapter} } from 'fyrqo/adapters/${o.adapter}'\n${config}`
     lines.push(`  adapter: ${adapter}(),`)
   }
   const backend: string[] = []
@@ -321,7 +316,10 @@ function configFile(o: Options): string {
     ]
     lines.push(`${why.join('\n')}\n  backend: { ${backend.join(', ')} },`)
   }
-  return `${imports.join('\n')}\n\nexport default defineConfig({\n${lines.join('\n')}\n})\n`
+  if (!lines.length) return config
+  const end = config.lastIndexOf('\n})')
+  if (end < 0) throw new Error('Expected the starter config to end with defineConfig({ … })')
+  return `${config.slice(0, end)}\n${lines.join('\n')}${config.slice(end)}`
 }
 
 /** The "This app" section of the starter's AGENTS.md: what this adapter and backend mean for code. */
@@ -381,7 +379,8 @@ export function scaffold(o: Options, target: string, version: string): void {
       o.adapter === 'cloudflare' ? { ...DEV_DEPENDENCIES, ...CLOUDFLARE_DEV } : DEV_DEPENDENCIES,
   }
   writeFileSync(join(target, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
-  writeFileSync(join(target, 'fyrqo.config.ts'), configFile(o))
+  const config = join(target, 'fyrqo.config.ts')
+  writeFileSync(config, configFile(o, readFileSync(config, 'utf8')))
   const agents = join(target, 'AGENTS.md')
   writeFileSync(
     agents,
