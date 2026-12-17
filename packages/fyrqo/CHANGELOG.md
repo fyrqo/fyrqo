@@ -1,5 +1,20 @@
 # fyrqo
 
+## 0.15.0
+
+### Minor Changes
+
+- 6422cca: Use fyrqo check --json to inspect routes and islands. Connect fyrqo mcp to search the installed guide offline, inspect an app and generate route files.
+
+### Patch Changes
+
+- 6422cca: Keep named driver factories lazy so static pages do not open unrelated databases. Skip layout islands, client navigation and app CSS for endpoints-only builds without HTML boundaries.
+- e91e1b5: Skip production compression during development, reuse the server module during discovery and update CSS independently. Keep the last working build on errors and retain the previous generation for outstanding requests. Explain secret scan matches in the terminal and hide the details in browser errors.
+  
+  Reuse unchanged client output on server edits and handle same-origin links inside open shadow roots with the client router.
+- 6422cca: Render pages, endpoints and the static 404 at the correct URL with app.trailingSlash set to always. Respect the setting in static preview.
+- 6422cca: Upgrade registered custom elements before binding their properties. Components mounted inside Show now receive synchronous updates without reverting to stale values.
+
 ## 0.14.1
 
 ### Patch Changes
