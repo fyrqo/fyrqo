@@ -3,6 +3,7 @@ import { existsSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { projectCheck } from '../../src/cli/check.ts'
 import { reply } from '../../src/cli/mcp.ts'
+import { projectCommand } from '../../src/cli/project.ts'
 import { projects } from './fixtures/app.ts'
 
 const { create, remove } = projects()
@@ -71,4 +72,49 @@ test('project configuration exceptions stay out of assistant output', async () =
     })
     expect(JSON.stringify(response)).not.toContain('sensitive-config-detail')
   }
+})
+
+test('project tools respect service boundaries and route filters', async () => {
+  const app = create({
+    'package.json': '{"dependencies":{"fyrqo":"1.0.0"}}',
+    'fyrqo.config.ts': `export default { portable: false, services: {
+      site: { entry: 'site/server.ts', routes: { exclude: ['/internal'] } },
+      api: { entry: 'api/server.ts', routes: { include: ['/items'] } },
+    }}`,
+    'site/server.ts': 'export default {}',
+    'api/server.ts': 'export default {}',
+    'site/routes/+page.tsx': 'export default function Page(){return <main/>}',
+    'site/routes/internal/+page.tsx': 'export default function Hidden(){return <main/>}',
+    'site/components/Toggle.tsx':
+      "'use island'; export function Toggle(){return <button>Go</button>}",
+    'api/routes/items/+server.ts': 'export function GET(){return new Response()}',
+    '.fyrqo/services/site/sizes.json': '{"routes":{"/":{"brotli":624}}}',
+  })
+  const invoke = async (name: string, args: unknown = {}) =>
+    JSON.stringify(
+      await reply(app, '1.0.0', {
+        id: 1,
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: { name, arguments: args },
+      }),
+    )
+  const routes = await invoke('routes')
+  expect(routes).toContain('site/routes/+page.tsx')
+  expect(routes).toContain('api/routes/items/+server.ts')
+  expect(routes).not.toContain('internal')
+  expect(await invoke('check')).toContain('Toggle')
+  expect(await invoke('size', { service: 'site', route: '/' })).toContain('624')
+  const page = { id: '/news', kind: 'page' }
+  expect(await invoke('create_route', page)).toContain('isError')
+  expect(await invoke('create_route', { ...page, service: 'unknown' })).toContain('isError')
+  expect(await invoke('create_route', { ...page, service: 'site' })).toContain(
+    'site/routes/news/+page.tsx',
+  )
+  await projectCommand('generate', ['server', '/items/new', '--service', 'api'], app)
+  expect(existsSync(join(app, 'api/routes/items/new/+server.ts'))).toBe(true)
+  await expect(projectCommand('g', ['page', '/news', '--service'], app)).rejects.toThrow(
+    '--service',
+  )
+  expect(existsSync(join(app, 'src/routes/news/+page.tsx'))).toBe(false)
 })

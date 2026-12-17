@@ -3,7 +3,7 @@ export const HELP = `Usage: fyrqo <command> [options]
 
 Commands:
   init      Initialize a directory, preserving existing files (--dry-run for a preview, --yes for defaults)
-  generate  Create a page, layout, server, error or 404 route file (alias: g)
+  generate  Create a page, layout, server, error or 404 route file (alias: g). Use --service <name> in a services project
   dev       Start the dev server with live reload (with \`services\`: every service)
   build     Build for production (runs the configured adapter); build <service>…: those services, into dist/<service>
   preview   Serve the production build locally

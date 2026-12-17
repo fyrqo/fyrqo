@@ -26,6 +26,10 @@ so reading it works offline. No account or model API key is needed.
   chunks, including lazy imports. The configured budget still covers the whole application.
 - **create_route** writes a new page, layout, server endpoint, error or 404 file using the project's route directory. Review the path first. Existing files and symlinks are refused.
 
+For [services](/docs/services), `routes` lists the service name on each route and respects each
+service's include and exclude lists. `check` visits every service. Pass the `service` name to
+`size` or `create_route` to select the right build or routes directory.
+
 ## Build a screen with Prismora
 
 From a new Fyrqo app with Bun installed, preview the integration before writing any files.

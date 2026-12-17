@@ -5,11 +5,16 @@ import { loadConfig } from './config.ts'
 /** The starter travels with the release. In the workspace, run the source directly. */
 export async function projectCommand(command: string, args: string[], root: string): Promise<void> {
   const rest: string[] = []
+  let service: string | undefined
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (arg === '--root') {
       const value = args[++i]
       if (!value || value.startsWith('-')) throw new Error('--root needs a directory')
+    } else if (arg === '--service' && command !== 'init') {
+      const value = args[++i]
+      if (service || !value || value.startsWith('-')) throw new Error('--service needs one name')
+      service = value
     } else if (arg) rest.push(arg)
   }
   if (command === 'init') {
@@ -27,8 +32,19 @@ export async function projectCommand(command: string, args: string[], root: stri
   }
   const [kind, path, ...extra] = rest.filter((a) => a !== '--dry-run')
   if (!kind || !path || extra.length || !Object.hasOwn(routes, kind))
-    throw new Error('Usage: fyrqo generate page|layout|server|error|404 <route> [--dry-run]')
-  console.log(await generateRoute(root, kind, path, rest.includes('--dry-run')))
+    throw new Error(
+      'Usage: fyrqo generate page|layout|server|error|404 <route> [--service name] [--dry-run]',
+    )
+  console.log(await generateRoute(root, kind, path, rest.includes('--dry-run'), service))
+}
+
+/** Never let a tool silently fall back to an unused root directory in a service project. */
+export async function projectTarget(root: string, service?: string) {
+  const config = await loadConfig(root, 'dev', {}, service)
+  if (!config.service && Object.keys(config.services).length) {
+    throw new Error('Choose a service with --service <name>')
+  }
+  return config
 }
 
 /** Generate one new route inside the configured directory, refusing existing paths. */
@@ -37,9 +53,10 @@ export async function generateRoute(
   kind: string,
   path: string,
   dryRun: boolean,
+  service?: string,
 ): Promise<string> {
   if (!Object.hasOwn(routes, kind) || !path) throw new Error('Invalid route')
-  const config = await loadConfig(root, 'dev')
+  const config = await projectTarget(root, service)
   const route = routes[kind]
   if (!route) throw new Error('Unknown route kind')
   const parts = path === '/' ? [] : path.replace(/^\//, '').split('/')

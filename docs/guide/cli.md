@@ -14,7 +14,7 @@ fyrqo <command> [options]
 | Command | What it does |
 | --- | --- |
 | `fyrqo init` | Preview with `--dry-run`, then add missing starter files in the current folder or `--root <dir>`. Existing files stay untouched. |
-| `fyrqo generate <kind> <route>` | Create a `page`, `layout`, `server`, `error` or `404` file under the configured routes folder. Alias `fyrqo g`. Use `--dry-run` to preview the path. |
+| `fyrqo generate <kind> <route>` | Create a `page`, `layout`, `server`, `error` or `404` file under the configured routes folder. Alias `fyrqo g`. Use `--dry-run` to preview the path. In projects with services, choose one with `--service <name>`. |
 | `fyrqo dev` | Dev server with live updates. Rebuilds on save and updates open pages in place (see [Live updates](#live-updates)); build errors show in the terminal and as an overlay in the browser. With [`services`](/docs/services#fyrqo-dev), every service |
 | `fyrqo build` | Production build: server bundle, island chunks, CSS, size report and budgets, then the adapter. With [`services`](/docs/services), each one into `dist/<name>/`; `fyrqo build billing` builds that one |
 | `fyrqo preview` | Serves the production build: the server bundle, or the Rust binary with `--runtime rust`. A static build is served as a static host serves it: compressed unless `server.compression` says otherwise (`false` serves it uncompressed, settings are used as given), so a local Lighthouse run measures what visitors download |

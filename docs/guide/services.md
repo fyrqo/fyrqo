@@ -55,6 +55,12 @@ export default defineService({ adapter: staticAdapter() })
 
 Each service's options are the app's (`fyrqo.config.ts`), its start file's over them, and its config entry's over both. Objects merge one level deep: `app: { head }` in a start file keeps the config's `app.lang`. `plugins` add up: the config's run first, then the start file's. At deploy time `--port`, `--host`, `--include`, `--exclude`, `PORT`, `HOST` and the other [server variables](/docs/deployment#where-it-listens) win, as for one app.
 
+## Check and generate
+
+`fyrqo check --json` inspects all service source directories. Use
+`fyrqo generate page /reports --service web --dry-run` to preview the destination before writing
+a route. The service's route lists still decide whether the build serves it.
+
 ## `fyrqo dev`
 
 `fyrqo dev` builds and serves every service, each with its own rebuilds, live updates and error overlay. A service that fails to build answers 503 with its error until it builds again, and the others keep serving. Each log line starts with the service's name.
