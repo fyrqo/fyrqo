@@ -42,10 +42,19 @@ test('crate names are valid Cargo package names', () => {
   expect(performance.now() - start).toBeLessThan(250)
 })
 
+test('the default starter keeps the template config including strict security headers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'create-fyrqo-'))
+  scaffold({ name: 'shop', adapter: 'bun', backend: 'ts' }, dir, '0.1.0')
+  const config = readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')
+  expect(config).toEqual(readFileSync(join(import.meta.dir, '../template/fyrqo.config.ts'), 'utf8'))
+  expect(config).toContain("securityHeaders({ preset: 'strict' })")
+})
+
 test('a Rust-backend app gets a server crate, a rust: route and the rust adapter', () => {
   const dir = join(mkdtempSync(join(tmpdir(), 'create-fyrqo-')), 'shop')
   scaffold({ name: 'shop', adapter: 'rust', backend: 'rust' }, dir, '0.1.0')
   const config = readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')
+  expect(config).toContain("securityHeaders({ preset: 'strict' })")
   expect(config).toContain("backend: { runtime: 'rust' }")
   expect(config).toContain('adapter: rustAdapter()')
   const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
@@ -133,6 +142,7 @@ test('--include and --exclude choose the routes the app serves (backend.routes)'
     '0.1.0',
   )
   const config = readFileSync(join(dir, 'fyrqo.config.ts'), 'utf8')
+  expect(config).toContain("securityHeaders({ preset: 'strict' })")
   expect(config).toContain("backend: { runtime: 'rust', routes: { include: ['/api'] } },")
 })
 
