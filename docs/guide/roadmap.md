@@ -55,13 +55,13 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | RFC | What it adds | Built |
 | --- | --- | --- |
 | The dev server | `fyrqo dev` updates pages in place on every change (morph, CSS-only swaps), keeps memory flat across rebuilds and rebuilds only what a change affects | 1 of 3 |
-| [0009 Each page loads only its own CSS](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0009-page-css.md) | Each page can load only the CSS it uses (opt-in, `css.split`): the build splits the app's styles into a shared sheet and one per page and inlines or links what that page needs | 0 of 1 |
+| [0009 Each page loads only its own CSS](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0009-page-css.md) | Each page can load only the CSS it uses (opt-in, `css.split`): the build splits the app's styles into a shared sheet and one per page and inlines or links what that page needs | 1 of 1 |
 | [0014 Before-paint scripts](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0014-before-paint.md) | Your own small scripts that run before the first paint, stores reflected to `<html>` with no script to write, and whether the server's or the browser's data shows first | 2 of 2 |
 | [0015 Server-only code and public environment variables](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0015-server-only-code.md) | `*.server.ts`, `src/server/` and `fyrqo/server-only` can't reach the browser (the build fails); only `FYRQO_PUBLIC_` environment variables do | 3 of 3 |
 | [0016 Updates only for real changes, keyed lists, and complete async state](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0016-state-equality-and-async.md) | The same stores in the browser and on the server (request, session or app scope), updates only for real changes, keyed lists, nested updates, resources with a shared cache and retries, mutations with rollback, typed serialization, reset, revert, dirty tracking, undo and redo | 11 of 11 |
 | [0017 Performance and memory contract](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0017-performance-contract.md) | Every cache bounded, unused features cost nothing, and CI checks for speed, memory and leaks in both runtimes | 4 of 4 |
 | [0018 Enterprise readiness: security, compliance, operations and support](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0018-enterprise-readiness.md) | Cookies, sessions, guards and auth recipes, rate limits, idempotency keys, logs, OpenTelemetry, audit events, SBOM and signed releases, a strict security preset (CSP nonces, SRI, Trusted Types, PCI script inventory), accessibility checks, a support policy | 21 of 23 |
-| [0019 Complete APIs, and end-to-end types in every topology](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0019-apis-and-end-to-end-types.md) | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client | 11 of 14 |
+| [0019 Complete APIs, and end-to-end types in every topology](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0019-apis-and-end-to-end-types.md) | One app, app and API on two domains, isolated services in one repository, or separate repositories: every caller typed from the server's schemas. Plus typed errors, uploads, ranges, pagination, webhooks, versions, a breaking-change check and an in-process test client | 12 of 14 |
 | [0020 Fyrqo's principles, enforced by CI](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0020-principles-enforced.md) | Every default changeable or listed as fixed by design, no-JS and type-escape checks in CI, type tests for every public export | 5 of 5 |
 | [0021 Schemas and types from any source](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0021-schemas-from-any-source.md) | Fyrqo's `s.*`, JSON Schema (TypeBox) or any Standard Schema library (Zod, Valibot, ArkType), ORM recipes, validators compiled ahead of time on both runtimes | 2 of 4 |
 | [0022 Project setup: interactive create, init, add and generate](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0022-project-setup.md) | `bun create fyrqo` asks what you're building (app with API, app only, API only, static), the layout, types, schema library, runtime, host and extras; `fyrqo init`, `fyrqo add` and `fyrqo generate` for existing projects | 2 of 5 |
@@ -72,7 +72,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 | [0027 Custom elements: defined when a page has them, typed in JSX](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0027-custom-elements.md) | Custom elements: their definitions load only on the pages that have them, and their attributes and events are typed in JSX | 0 of 1 |
 | [0028 The API framework and its transports](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0028-api-framework-and-transports.md) | Fyrqo's own API framework, inside the one fyrqo package, with route lists choosing what each deployment serves, over every transport: HTTP/1.1, 2 and 3, TLS, WebSocket, SSE, WebTransport, gRPC and Connect | 3 of 8 |
 | [0029 Profiling and maintainability](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0029-profiling-and-maintainability.md) | Server-Timing and CPU profiles on both runtimes, per-unit time and memory trends with flaky-test detection in the preflight, and ratchets on file length, function length and duplicated code | 5 of 6 |
-| [0031 Plugins, services and the server](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0031-plugins-services-and-the-server.md) | every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments | 13 of 15 |
+| [0031 Plugins, services and the server](https://github.com/fyrqo/fyrqo/blob/main/docs/rfcs/0031-plugins-services-and-the-server.md) | every server capability as an opt-in plugin on one public API (Fyrqo's own included), services with their own start file, port and host, self-signed and mutual TLS, an admin port, lifecycle hooks, body codecs, and an API reference page with groups, lifecycle dates, versions and live environments | 14 of 15 |
 
 ### Every feature
 
@@ -84,7 +84,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 
 #### RFC 0009: Each page loads only its own CSS
 
-- per-page CSS: a page loads only the CSS it uses
+- ✅ per-page CSS: a page loads only the CSS it uses ([9193138](https://github.com/fyrqo/fyrqo/commit/9193138), 2026-12-16)
 
 #### RFC 0014: Before-paint scripts
 
@@ -155,7 +155,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ the route rules model (rules in config, layouts, routes and methods, with precedence), CDN purge by tag, fyrqo routes showing the effective rules of each route ([9335ae5](https://github.com/fyrqo/fyrqo/commit/9335ae5), 2026-12-15)
 - ✅ typed errors, dev response validation, client timeout, retry and hooks ([21d2c2a](https://github.com/fyrqo/fyrqo/commit/21d2c2a), 2026-12-14)
 - ✅ clients from OpenAPI documents, fyrqo api diff ([6c9df0e](https://github.com/fyrqo/fyrqo/commit/6c9df0e), 2026-12-15)
-- services: config, build, dev, isolation check, generated types
+- ✅ services: config, build, dev, isolation check, generated types ([fdfde18](https://github.com/fyrqo/fyrqo/commit/fdfde18), 2026-12-17)
 - uploads (s.file), Range downloads, pagination, typed streams
 - ✅ security schemes, versions and deprecation headers ([1559b32](https://github.com/fyrqo/fyrqo/commit/1559b32), 2026-12-15)
 - ✅ webhooks ([f733d53](https://github.com/fyrqo/fyrqo/commit/f733d53), 2026-12-15)
@@ -247,7 +247,7 @@ Fyrqo is a long-term project. Versions follow semver. Until 1.0, minor versions 
 - ✅ a separate admin port for health, readiness, metrics and profiles ([79b7c49](https://github.com/fyrqo/fyrqo/commit/79b7c49), 2026-12-15)
 - ✅ PROXY protocol v1 and v2 for the client address behind an L4 load balancer ([79b7c49](https://github.com/fyrqo/fyrqo/commit/79b7c49), 2026-12-15)
 - ✅ onStart and onStop in hooks and plugins, on both runtimes ([12c0f8a](https://github.com/fyrqo/fyrqo/commit/12c0f8a), 2026-12-15)
-- services as start files (defineService) with port, host, TLS, runtime and route lists; fyrqo start <service>; host routing; start() from fyrqo/serve, with onStart and onStop
+- ✅ services as start files (defineService) with port, host, TLS, runtime and route lists; fyrqo start <service>; host routing; start() from fyrqo/serve, with onStart and onStop ([fdfde18](https://github.com/fyrqo/fyrqo/commit/fdfde18), 2026-12-17)
 - ✅ API reference: nested groups from route(), docs exports and folders, with order, descriptions and hidden routes ([0aa4c9a](https://github.com/fyrqo/fyrqo/commit/0aa4c9a), 2026-12-15)
 - ✅ API reference: status, deprecated-since and sunset dates, successor, badges and filters, versions with a changelog from fyrqo api diff ([0aa4c9a](https://github.com/fyrqo/fyrqo/commit/0aa4c9a), 2026-12-15)
 - ✅ API reference: environments from servers, Try it with credentials and a request builder, rate limits, cache, webhooks, schemas, code samples, a service switcher ([0aa4c9a](https://github.com/fyrqo/fyrqo/commit/0aa4c9a), 2026-12-15)

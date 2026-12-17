@@ -88,7 +88,9 @@
       "rfc": "0009",
       "id": "page-css",
       "feature": "per-page CSS: a page loads only the CSS it uses",
-      "status": "todo"
+      "status": "done",
+      "commit": "9193138",
+      "date": "2026-12-16"
     },
     {
       "rfc": "0014",
@@ -506,7 +508,9 @@
       "rfc": "0019",
       "id": "services",
       "feature": "services: config, build, dev, isolation check, generated types",
-      "status": "todo"
+      "status": "done",
+      "commit": "fdfde18",
+      "date": "2026-12-17"
     },
     {
       "rfc": "0019",
@@ -942,7 +946,9 @@
       "rfc": "0031",
       "id": "service-entries",
       "feature": "services as start files (defineService) with port, host, TLS, runtime and route lists; fyrqo start <service>; host routing; start() from fyrqo/serve, with onStart and onStop",
-      "status": "todo"
+      "status": "done",
+      "commit": "fdfde18",
+      "date": "2026-12-17"
     },
     {
       "rfc": "0031",
