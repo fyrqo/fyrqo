@@ -185,3 +185,44 @@ test('a drivers.pubsub that is not a PubSub is refused when first used, saying w
     setStoreSync(undefined)
   }
 })
+
+test('unrelated requests leave named databases and KV stores unopened', async () => {
+  const opened: string[] = []
+  const handler = createHandler({
+    manifest: { islands: {}, loader: '' },
+    hooks: {
+      drivers: {
+        dbs: {
+          reporting: () => {
+            opened.push('db')
+            return countingDb()
+          },
+        },
+        kvs: {
+          cache: () => {
+            opened.push('kv')
+            return memoryKv()
+          },
+        },
+      },
+    },
+    routes: [
+      {
+        id: '/x',
+        pattern: '/x',
+        layouts: [],
+        endpoint: {
+          GET(ctx: RequestContext) {
+            if (ctx.url.searchParams.has('report')) return new Response(ctx.dbs.reporting?.dialect)
+            return new Response(Object.keys(ctx.dbs).join(','))
+          },
+        },
+      },
+    ],
+  })
+  expect(await (await handler(new Request('http://localhost/x'))).text()).toBe('reporting')
+  expect(opened).toEqual([])
+  for (let i = 0; i < 2; i++)
+    expect(await (await handler(new Request('http://localhost/x?report'))).text()).toBe('sqlite')
+  expect(opened).toEqual(['db'])
+})

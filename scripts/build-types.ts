@@ -73,3 +73,6 @@ for (const part of ['src', 'template']) {
     { recursive: true },
   )
 }
+
+// Installed tools read the matching version of the guide, including when offline.
+cpSync(join(root, 'docs/guide'), join(root, 'packages/fyrqo/dist/docs'), { recursive: true })

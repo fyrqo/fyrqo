@@ -62,23 +62,38 @@ TypeScript checks side-effect imports such as `import '../app.css'`. Fyrqo decla
 
 ## Using a design system: Prismora
 
-This site is built with [Prismora](https://www.prismora.design), a design system whose components are plain CSS classes. That's a perfect fit for Fyrqo, because static pages stay at 0 KB of JavaScript:
+[Prismora](https://www.prismora.design) offers CSS classes and interactive custom elements.
+Use `bunx @prismora/cli init --framework fyrqo` from your app root. Review its changes to the
+root layout, scripts and theme. The foundation and generated theme belong in the root layout.
+Edit the theme configuration and run `bunx prismora theme build` to regenerate the CSS.
+
+For a static link, import `@prismora/elements/css/components/button.css` and use the CSS class.
 
 ```tsx
 <a class="pm-button" data-variant="solid" href="/docs">Get started</a>
-
-<article class="pm-card" data-reveal>
-  <div class="pm-card-body">…</div>
-</article>
 ```
 
-Prismora themes come from one seed colour. This site's theme is generated at build time:
+For an interactive control, register the element in the island that uses it. Put the directive
+at the top of a component module such as `src/components/Counter.tsx`.
 
-```ts title="scripts/build-theme.ts"
-import { buildThemeCss, defineTheme } from '@prismora/elements/theme'
+```tsx
+'use island'
+import { signal } from 'fyrqo'
+import '@prismora/elements/button'
 
-const css = buildThemeCss(defineTheme({ seed: '#FF6A00', secondary: '#FF2D75', radius: 'soft' }))
+export function Counter() {
+  const count = signal(0)
+  return <pm-button onClick={() => count.value++}>Count {count.value}</pm-button>
+}
 ```
+
+Import the component into a page and render `<Counter client:load />`. The framework sends the
+markup with the page and attaches the handler in the browser. To fill a named slot, place the
+island inside an element such as `<div slot="end"><Counter client:load /></div>`.
+
+When a `<Show>` opens, Fyrqo creates the elements in the page's document before setting their
+properties. A registered element's `value` setter receives later writes in the same event handler.
+Check the property or the rendered text. A component may leave the HTML attribute unchanged.
 
 ## Dark mode without a flash
 

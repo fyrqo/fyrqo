@@ -13,6 +13,7 @@ import type { Database, FileStore, KvStore, RunResult, StoredFile } from './type
 import { encode, expired, expiresAt } from './values.ts'
 
 export {
+  checksOnAccess,
   createData,
   createPubSub,
   type Data,

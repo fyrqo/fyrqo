@@ -469,3 +469,25 @@ export function Profile() {
     observer.disconnect()
   })
 })
+
+test('Show tracks writes to sibling signals immediately after opening', async () => {
+  const { el } = await mount(
+    `import { Show, signal, computed } from 'fyrqo'
+export function Team() {
+  const account = signal(false), member = signal(true), paid = signal(0), entries = signal<number[]>([])
+  const amount = computed(() => paid.value + ' MAV'), count = computed(() => entries.value.length)
+  function open() {
+    account.value = true
+    paid.value = 240.5
+    entries.value = [1,2,3,4]
+  }
+  return <div><button onClick={open}>Open</button><Show when={account.value && member.value}>
+    <pm-stat value={amount.value}>{count.value}</pm-stat>
+  </Show></div>
+}`,
+    'Team',
+  )
+  click(el.querySelector('button'))
+  expect(el.querySelector('pm-stat')?.textContent).toBe('4')
+  expect(el.querySelector('pm-stat')).toHaveProperty('value', '240.5 MAV')
+})

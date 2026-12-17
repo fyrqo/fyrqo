@@ -1,0 +1,74 @@
+import { afterAll, expect, test } from 'bun:test'
+import { existsSync, readFileSync, symlinkSync } from 'node:fs'
+import { join } from 'node:path'
+import { projectCheck } from '../../src/cli/check.ts'
+import { reply } from '../../src/cli/mcp.ts'
+import { projects } from './fixtures/app.ts'
+
+const { create, remove } = projects()
+afterAll(remove)
+const root = create({
+  'package.json': '{"dependencies":{"fyrqo":"1.0.0"}}',
+  'fyrqo.config.ts': 'export default {portable:false}',
+  'src/routes/(app)/+layout.tsx':
+    "import type {LayoutProps} from 'fyrqo'; export default function Layout(props: LayoutProps<'/'>) {return <div>{props.children}</div>}",
+  'src/routes/(app)/+page.tsx': 'export default function Page(){return <main>Example</main>}',
+  'src/components/Click.tsx': "'use island'; export function Click(){return <button>Go</button>}",
+  '.fyrqo/sizes.json': '{"routes":{"/":{"brotli":673}}}',
+})
+const rpc = async (method: string, params: unknown = {}) =>
+  JSON.stringify(await reply(root, '1.0.0', { id: 1, jsonrpc: '2.0', method, params }))
+const call = (name: string, args: unknown = {}) => rpc('tools/call', { name, arguments: args })
+
+test('local project tools use the guide, schema and compiler', async () => {
+  expect(await rpc('initialize')).toContain('protocolVersion')
+  expect(await rpc('tools/list')).toContain('docs_search')
+  expect(await rpc('unknown')).toContain('-32601')
+  expect(
+    await reply(root, '1.0.0', { jsonrpc: '2.0', method: 'notifications/initialized' }),
+  ).toBeUndefined()
+  expect(await rpc('resources/list')).toContain('fyrqo://docs/cli')
+  expect(await rpc('resources/read', { uri: 'fyrqo://app/routes' })).toContain(
+    'src/routes/(app)/+page.tsx',
+  )
+  expect(await rpc('resources/read', { uri: 'fyrqo://docs/quick-start' })).toContain('create')
+  expect(await rpc('prompts/get', { name: 'fyrqo' })).toContain('TSX')
+  expect(await call('docs_read', { page: 'cli' })).toContain('fyrqo check')
+  expect(await call('docs_search', { query: 'islands' })).toContain('islands')
+  expect(await call('config', { key: 'budgets.clientJs' })).toContain('Brotli')
+  expect(await call('routes')).toContain('src/routes/(app)/+layout.tsx')
+  expect(await call('size', { route: '/' })).toContain('673')
+  expect(await call('check')).toContain('Click')
+  const result = await projectCheck(root, '1.0.0')
+  expect(result.issues.some((i) => i.fix.includes("LayoutProps<'/(app)'>"))).toBe(true)
+})
+
+test('MCP refuses traversal, symlinks, bad arguments and accidental overwrites', async () => {
+  for (const id of ['../oops', '/a/../../b', '/a//b'])
+    expect(await call('create_route', { id, kind: 'page' })).toContain('isError')
+  expect(await call('docs_read', { page: '../package' })).toContain('isError')
+  expect(await call('docs_read', {})).toContain('isError')
+  expect(await call('config', { extra: true })).toContain('isError')
+  expect(await call('check', { files: [false] })).toContain('isError')
+  const alias = join(root, 'src/routes/alias')
+  symlinkSync(root, alias, 'dir')
+  expect(await call('create_route', { id: '/alias', kind: 'page' })).toContain('isError')
+  expect(existsSync(join(root, '+page.tsx'))).toBe(false)
+  const args = { id: '/new', kind: 'page' }
+  expect(await call('create_route', args)).toContain('src/routes/new/+page.tsx')
+  expect(await call('create_route', args)).toContain('isError')
+  expect(readFileSync(join(root, 'src/routes/new/+page.tsx'), 'utf8')).toContain('New page')
+})
+
+test('project configuration exceptions stay out of assistant output', async () => {
+  const root = create({ 'fyrqo.config.ts': 'throw new Error("sensitive-config-detail")' })
+  for (const name of ['routes', 'check', 'size']) {
+    const response = await reply(root, '1.0.0', {
+      id: 2,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { name },
+    })
+    expect(JSON.stringify(response)).not.toContain('sensitive-config-detail')
+  }
+})

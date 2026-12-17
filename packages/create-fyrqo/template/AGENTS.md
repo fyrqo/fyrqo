@@ -8,6 +8,16 @@ https://www.fyrqo.com/llms.txt (index) and https://www.fyrqo.com/llms-full.txt (
 
 <!-- this app -->
 
+<!-- fyrqo -->
+## Inspect this app first
+
+Use the installed Fyrqo MCP tools (configured in .mcp.json) to search the matching guide, read routes
+and inspect config. Without MCP, use `bunx fyrqo info`, `bunx fyrqo routes` and `bunx fyrqo check --json`.
+Generate a file with `bunx fyrqo generate page /account --dry-run`, then omit the preview flag to write it.
+Keep credentials in server modules. Never put a secret under the public prefix to silence a diagnostic.
+If Prismora is installed, follow its project notes and ask for Fyrqo TSX when generating controls.
+<!-- /fyrqo -->
+
 ## Commands
 
 ```sh

@@ -131,9 +131,10 @@ export const drivers = {
   `database` [job queue](/docs/jobs) use `ctx.kv` and `ctx.db`, so they use your driver too.
 - **Why not `fyrqo.config.ts`.** The config's options reach the built server as JSON, where an object loses its
   methods; a driver there is refused when the config is read, with where it goes. Secrets stay out of the build too:
-  a driver function reads them when the server starts.
+  a driver function reads them when the driver is created.
 - **A function or an object.** A function gets `{ env }`: the host's bindings (Workers `env`) over the process
-  environment, and runs at the first request or job, when they are known. An object is used as it is: open its
+  environment. Named driver functions run when the request or job first reads that particular store.
+  Listing names with `Object.keys(ctx.dbs)` leaves connections unopened. An object is used as it is: open its
   connection lazily, since the module is also loaded by the build.
 - A driver that isn't a store (a `Database` without `run`…) fails on first use, naming what it lacks; a `data`
   option and a driver of the same name is a warning, and the driver wins.

@@ -4,7 +4,7 @@
  * each is checked to be a store before it is handed out as that type.
  */
 import { hasMethods } from '#config/guards'
-import type { Data } from '#data'
+import { checksOnAccess, type Data } from '#data'
 import type { AppDatabase, AppDbs, AppFiles, AppKv, AppKvs } from './types.ts'
 
 const isKv = (v: unknown): v is AppKv => hasMethods(v, 'get', 'set', 'delete')
@@ -13,11 +13,11 @@ const isFiles = (v: unknown): v is AppFiles => hasMethods(v, 'get', 'put', 'dele
 const isKvs = (v: unknown): v is AppKvs =>
   typeof v === 'object' &&
   v !== null &&
-  Object.values(v).every((s) => hasMethods(s, 'get', 'set', 'delete'))
+  (checksOnAccess(v, 'kvs') || Object.values(v).every((s) => hasMethods(s, 'get', 'set', 'delete')))
 const isDbs = (v: unknown): v is AppDbs =>
   typeof v === 'object' &&
   v !== null &&
-  Object.values(v).every((s) => hasMethods(s, 'query', 'run'))
+  (checksOnAccess(v, 'dbs') || Object.values(v).every((s) => hasMethods(s, 'query', 'run')))
 
 /** What a request's or a job's context holds of the app's stores. */
 export interface ContextStores {

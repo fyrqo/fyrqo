@@ -156,7 +156,9 @@ describe('hashes', () => {
     ])
       expect(moved, u).toContain(u)
     expect(moved).not.toContain('test:core')
-    expect(moved).not.toContain('e2e:workflow')
+    expect(moved).not.toContain('test:dom')
+    // Every CLI app can read the bundled guide. Its generated config page reaches rustfmt.
+    expect(moved).toContain('e2e:workflow')
     // Cargo.lock is a file of every crate.
     const lock = changedBy(['Cargo.lock'])
     expect(lock.has('cargo-test:fyrqo')).toBe(true)

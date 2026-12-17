@@ -252,4 +252,6 @@ export default defineConfig({ app: { trailingSlash: 'always' } })
 
 Routes are matched without the slash in every mode, so `src/routes/about/+page.tsx` serves both forms and `ctx.url.pathname` is `/about`. With `'always'`, paths whose last segment has a dot (`/feed.xml`) and realtime channels keep no slash. With `'ignore'`, each page gets a `<link rel="canonical">` to the URL without the slash, unless it sets its own (with [`i18n`](/docs/i18n), its own canonical link already has no slash), so search engines index one URL.
 
+With `'always'`, the static adapter requests `/about/` at build time and keeps the file at `about.html`. The local preview follows the configured rule. Configure the static host to serve the same clean URLs.
+
 Prerendered pages follow the same rule on Fyrqo's servers (`fyrqo/serve` and the Rust server). On Cloudflare, `'always'` sets `assets.html_handling` to `force-trailing-slash`; Cloudflare can't serve both forms, so `'ignore'` keeps `drop-trailing-slash` for the static files. On Vercel, `'always'` adds a CDN route that sends prerendered pages to the URL with the slash, and the function applies the rule to everything else. Netlify and other static hosts decide for themselves.
