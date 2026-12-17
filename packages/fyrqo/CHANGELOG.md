@@ -1,5 +1,33 @@
 # fyrqo
 
+## 0.13.0
+
+### Minor Changes
+
+- fdfde18: Fyrqo's built-in HTTP features are plugins now (RFC 0031 §1), from the new `fyrqo/plugins`: `cors()`, `rateLimit()`,
+  `cache()` (the response cache's store and CDN purge by tag), `compression()`, `etag()` and `securityHeaders()`
+  (everything `security` holds, `preset: 'strict'`, CSP nonces, SRI, Trusted Types and change reports included). Each
+  takes the options of the config key it replaces and answers as it did, at the same place in the request, on both
+  runtimes. Nothing is on unless listed. A build that doesn't list one has none of its code: the server entry passes
+  the handler only the built-ins in use, and the Rust binary is built with only their Cargo features (`cors`,
+  `rate-limit`, `cache`, `etag`, `security-headers` of the `fyrqo` crate, `compression` of `fyrqo-server`). An app's
+  plain server bundle is about 13 kB smaller (minified).
+  
+  The old keys (`backend.cors`, `app.rateLimit`, `app.cache`, `app.cdn`, `server.compression`, `app.etag`, `security`)
+  keep working until 1.0. Each warns once per start with the line to write, and `fyrqo doctor` lists them. With both,
+  the plugin wins. `definePlugin()` refuses the built-ins' names. An app's own Rust crate should depend on `fyrqo` with
+  `default-features = false` (new crates do), so that the build decides which built-ins are in the binary. The starter
+  lists `securityHeaders({ preset: 'strict' })` in place of `security`.
+- fdfde18: Services (RFC 0031 §3): `services` in `fyrqo.config.ts` splits one repository into services, each with its own start
+  file (`defineService()` from `fyrqo/server`: its routes, hooks, plugins and any option of an app), port, host, TLS,
+  runtime, route lists and environment. `fyrqo dev` serves them all, on one port with a prefix or host each, or on a
+  port each (`dev.servicePorts`), and one that fails to build leaves the others serving. `fyrqo build` writes each into
+  `dist/<name>/`, deployable alone (`fyrqo build billing` builds one), `fyrqo start billing` runs one, on the TS server
+  or its Rust binary, and `start()` from the new `fyrqo/serve` does it from code. `fyrqo sync` writes `Services`, so
+  `createClient<Services['billing']>()` is typed from the service's schemas. An isolation check (`isolation: 'warn'` by
+  default, `'error'`, `'off'`) names the import chain when a service imports another's runtime code. Each service has
+  its own OpenAPI document and reference page, with a switcher to the others'. Without `services`, nothing changes.
+
 ## 0.12.0
 
 ### Minor Changes
